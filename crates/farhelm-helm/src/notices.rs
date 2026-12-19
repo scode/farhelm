@@ -603,18 +603,18 @@ impl HelmStore {
             .await
     }
 
-    /// Apply the desktop's lookup result before the first client reads its notices.
-    /// One recurrence keeps its identity and any read state until explicitly cleared.
-    pub(crate) async fn record_desktop_login_path(&self, available: bool) -> anyhow::Result<()> {
+    /// Resolve history from an older desktop before the first client reads it.
+    /// The fleet feed doesn't exist yet, so the opening snapshot sees the result.
+    pub(crate) async fn resolve_desktop_login_path_notice(&self) -> anyhow::Result<()> {
         self.conn()
-            .call("desktop login PATH notice task panicked", move |conn| {
+            .call("desktop login PATH notice task panicked", |conn| {
                 let tx = conn.transaction()?;
                 reconcile_condition(
                     &tx,
                     None,
                     "desktop_login_path_unavailable",
                     NoticeContent::DesktopLoginPathUnavailable,
-                    !available,
+                    false,
                 )?;
                 tx.commit()?;
                 Ok(())
@@ -714,6 +714,13 @@ pub(crate) mod tests {
     use farhelm_proto::{ArchivedCheckout, CheckoutTrashIssue, CheckoutTrashStuck, ControlMsg};
     use futures_util::FutureExt;
     use tower::ServiceExt;
+
+    /// Seed the row as older desktops wrote it. Using the current serializer
+    /// would hide a change that made existing notices unreadable.
+    pub(crate) const INSERT_HISTORICAL_PATH_NOTICE: &str = r#"
+        INSERT INTO notices (host_id, kind, condition_key, raised_at, read, resolved, content)
+        VALUES (NULL, 'desktop_login_path_unavailable', '', 1, 0, 0, '{"kind":"desktop_login_path_unavailable"}')
+    "#;
 
     /// Supply real capable-listing evidence without requiring filesystem removal
     /// in storage tests; the supervisor owns and tests that safety boundary.
@@ -1008,16 +1015,7 @@ pub(crate) mod tests {
             assert!(reconcile_session_limit(&tx, Some(host), true).unwrap());
             assert!(reconcile_session_limit(&tx, None, true).unwrap());
             assert!(reconcile_session_limit(&tx, None, false).unwrap());
-            assert!(
-                reconcile_condition(
-                    &tx,
-                    None,
-                    "desktop_login_path_unavailable",
-                    NoticeContent::DesktopLoginPathUnavailable,
-                    true
-                )
-                .is_err()
-            );
+            assert!(tx.execute(INSERT_HISTORICAL_PATH_NOTICE, []).is_err());
             tx.execute(
                 "UPDATE sqlite_sequence SET seq = 100 WHERE name = 'notices'",
                 [],
@@ -1030,7 +1028,11 @@ pub(crate) mod tests {
 
         let upgraded = HelmStore::open(&path).await.unwrap();
         assert_eq!(upgraded.notices().await.unwrap().notices, old);
-        upgraded.record_desktop_login_path(false).await.unwrap();
+        upgraded
+            .connection_for_test()
+            .lock()
+            .execute(INSERT_HISTORICAL_PATH_NOTICE, [])
+            .unwrap();
         let after = upgraded.notices().await.unwrap().notices;
         let added = after
             .iter()

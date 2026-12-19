@@ -125,11 +125,12 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 
 **The login PATH notice**
 
-- R-4XSVF: A desktop launch that cannot read its interactive login shell's PATH raises one app-wide notice.
-- R-GX2M8: The PATH notice explains tools like ssh use the app's starting PATH, says it should only happen if the shell
-  takes over five seconds, and offers **Send feedback**.
-- R-R41H3: A later successful PATH lookup resolves the notice; repeats keep its identity and read state; a cleared
-  notice is raised anew on the next failure.
+- R-4XSVF: The app-wide login PATH notice survives only in history. A failed lookup stops startup under R-0Q0JE without
+  raising or reopening a notice.
+- R-GX2M8: The PATH notice says tools such as ssh used the app's inherited PATH on an earlier launch and offers **Send
+  feedback**. It does not claim to know why the lookup failed.
+- R-R41H3: The next desktop startup with a successful lookup resolves any old PATH notice and marks it read. Its ID
+  stays the same until cleared. A helm started without a desktop result leaves it alone.
 
 ## Rules
 
@@ -482,15 +483,13 @@ enforced_by: review
 
 ### R-4XSVF: The login PATH notice
 
-enforced_by: test:crates/farhelm-helm/src/lib.rs::desktop_login_path_notice_tracks_startup_and_resolution
+enforced_by: test:crates/farhelm-desktop/src/lib.rs::login_path_failures_refuse_before_bootstrap, review
 
 ### R-GX2M8: What the PATH notice says
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::desktop_login_path_notice_explains_the_fallback_and_opens_feedback
 
-### R-R41H3: The PATH notice resolves and recurs quietly
-
-A notice that reopens from retained resolved history stays quiet.
+### R-R41H3: Resolution of a historical PATH notice
 
 enforced_by: test:crates/farhelm-helm/src/lib.rs::desktop_login_path_notice_tracks_startup_and_resolution

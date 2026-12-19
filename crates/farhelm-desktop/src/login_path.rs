@@ -11,19 +11,53 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-pub(crate) const TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 const OUTPUT_FILE: &str = "FARHELM_LOGIN_PATH_FILE";
 // The private file already exists. Appending also works for login shells
 // configured to refuse overwriting an existing file with `>`.
 const PRINT_PATH: &str = r#"exec /bin/sh -c 'printf "%s\n" "$1"' farhelm-login-path "$PATH" >> "$FARHELM_LOGIN_PATH_FILE""#;
 const MAX_PATH: u64 = 1024 * 1024;
 
-/// Startup can continue with the inherited PATH for each of these failures.
+/// Only a deadline expiry tells us that shell startup took too long.
 #[derive(Debug)]
 pub(crate) enum LookupError {
+    /// Includes creating or reading the result file and waiting for the child.
     Start(io::Error),
     NoPath,
     Timeout,
+}
+
+impl std::fmt::Display for LookupError {
+    /// The same diagnostic reaches stderr, Console and the startup alert.
+    /// A wrapped I/O error can contain a path from the environment, so
+    /// rebuild the OS message from errno or use just the error kind.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Start(error) => {
+                let reason = match error.raw_os_error() {
+                    Some(code) => io::Error::from_raw_os_error(code).to_string(),
+                    None => error.kind().to_string(),
+                };
+                write!(
+                    f,
+                    "Farhelm couldn't read your login shell's PATH — {reason}. \
+                    Check that your login shell can run and your temporary folder is writable, \
+                    then reopen Farhelm."
+                )
+            }
+            Self::NoPath => f.write_str(
+                "Your login shell didn't return a usable PATH. \
+                Check that your shell startup files set PATH and finish without errors, \
+                then reopen Farhelm.",
+            ),
+            Self::Timeout => write!(
+                f,
+                "Your login shell didn't return PATH within {} seconds. \
+                Check your shell startup files for commands that take too long or wait for input, then reopen Farhelm.",
+                TIMEOUT.as_secs()
+            ),
+        }
+    }
 }
 
 /// Read PATH after interactive login startup without taking
@@ -42,7 +76,7 @@ pub(crate) fn lookup(shell: &Path, timeout: Duration) -> Result<OsString, Lookup
         .as_file()
         .take(MAX_PATH + 1)
         .read_to_end(&mut path)
-        .map_err(|_| LookupError::NoPath)?;
+        .map_err(LookupError::Start)?;
     if path.len() as u64 > MAX_PATH
         || path.pop() != Some(b'\n')
         || path.is_empty()
@@ -69,7 +103,7 @@ fn spawn_shell(shell: &Path, output: &Path) -> io::Result<Child> {
 }
 
 /// Wait without starting a runtime. The leader's exit status confirms the
-/// file was written. On timeout, the inherited PATH stays in effect.
+/// command succeeded. The caller still has to check the result file.
 fn wait_for_shell(mut child: Child, deadline: Instant) -> Result<(), LookupError> {
     loop {
         match child.try_wait() {
@@ -149,8 +183,8 @@ eval "$4"
         );
     }
 
-    /// Each quick failure preserves the inherited PATH. A successful exit
-    /// without a value is still a failure, as is an exported empty value.
+    /// A successful exit without a value and an exported empty value both
+    /// warrant a different remedy from a shell that could not start.
     #[test]
     fn distinguishes_a_shell_that_cannot_start_from_one_without_a_path() {
         let dir = tempfile::tempdir().unwrap();
@@ -158,12 +192,35 @@ eval "$4"
             lookup(&dir.path().join("missing"), TIMEOUT),
             Err(LookupError::Start(_))
         ));
-        for behavior in ["exit 0", "PATH=; export PATH; exec /bin/sh -c \"$4\""] {
+        for behavior in [
+            "exit 1",
+            "exit 0",
+            "PATH=; export PATH; exec /bin/sh -c \"$4\"",
+        ] {
             assert!(matches!(
                 lookup(&shell(dir.path(), behavior), TIMEOUT),
                 Err(LookupError::NoPath)
             ));
         }
+    }
+
+    /// The same slow shell must finish under a generous deadline and time
+    /// out under a short one. A fixed timeout would give the same result twice.
+    #[test]
+    fn slow_startup_can_finish_within_the_shell_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = shell(
+            dir.path(),
+            r#"/bin/sleep 1 || exit 1
+PATH=/tools
+eval "$4"
+"#,
+        );
+        assert_eq!(lookup(&shell, Duration::from_secs(6)).unwrap(), "/tools");
+        assert!(matches!(
+            lookup(&shell, Duration::from_millis(200)),
+            Err(LookupError::Timeout)
+        ));
     }
 
     /// The leader exiting cannot stand in for group cleanup. The script

@@ -302,36 +302,14 @@ links the current step to its larger objective and goes before any assignment (`
 
 ## Immediate
 
-- **Recover from login PATH lookup failure on macOS.** Twice after a macOS upgrade reboot, a Tailscale SSH host stayed
-  at “Unreachable, retrying” when Farhelm started at login. Manual retry didn't help the first time. On 0.48.0-rc.2 the
-  peer was online, advertised three SSH host keys and accepted TCP on port 22. An ordinary SSH host connected. Details
-  said `Could not read the local Tailscale status: expected value at line 1 column 1`. This fails locally before SSH
-  gets a chance to connect.
-
-  The desktop asks an interactive login shell for PATH once at startup (`crates/farhelm-desktop/src/lib.rs` and
-  `login_path.rs`). A start failure, unusable result or five-second timeout leaves it using the inherited PATH for the
-  rest of the run. The managed supervisor had `/usr/bin:/bin:/usr/sbin:/sbin` and no `FARHELM_SESSION_START_PATH`, which
-  the desktop sets on successful lookup. The helm's `desktop_login_path_unavailable` notice was unresolved. It predates
-  the reboot, so the problem may be older. A slow shell under startup load is plausible. We didn't capture the timeout
-  warning. Distinguish the three failure cases and investigate recovery after a transient failure without blocking
-  startup. Other tools outside the inherited PATH can disappear too. Restarting Farhelm gives the lookup another chance.
-
-  With that PATH, `crates/farhelm-helm/src/ssh/tailscale.rs` missed the working `/usr/local/bin/tailscale` wrapper and
-  fell back to the app executable (the separate `TAILSCALE_BE_CLI=1` fix makes that fallback work on its own, but login
-  PATH recovery still matters for other tools outside the inherited PATH). Give a useful diagnostic for a successful
-  exit with non-JSON output without dumping tailnet data (see also the GUI failure-details entry below). Verify recovery
-  without restarting the desktop. The retry timer already works. macOS logs matched `manager.rs` at roughly 0, 1, 3, 7,
-  15, 30 and 60 seconds, then every 45 seconds indefinitely. Each retry repeats the lookup with the same PATH, so
-  waiting or retrying by hand can't fix a missed PATH lookup. Plan: `plans/queue/login-path-startup-error.md`.
-
-- **Expose actual host-connection and local-command failure details in the GUI.** Separate from the login PATH and
-  `TAILSCALE_BE_CLI=1` entry above, hitting that failure on a new laptop (0.48.0-rc.2, macOS; write-up in
-  https://snippets.scode.org/s/farhelm-tailscale-status-error/) showed that nothing you click in the GUI lets you see
-  what actually failed without reproducing it outside the app. Farhelm failed locally before starting SSH, yet the host
-  first sat at "Connecting" and then "Unreachable, retrying" under the "1 host needs attention" banner. Clicking
-  **Details** on the attention banner opened the Hosts view with its own **Details** switch still off. Turning that on
-  only showed `Could not read the local Tailscale status: expected value at line 1 column 1`, hiding which executable
-  ran, its arguments, its exit status (`0`), and the stdout line that actually explained the failure
+- **Expose actual host-connection and local-command failure details in the GUI.** A Tailscale status failure on a new
+  laptop (0.48.0-rc.2, macOS; write-up in https://snippets.scode.org/s/farhelm-tailscale-status-error/) showed that
+  nothing you click in the GUI lets you see what actually failed without reproducing it outside the app. Farhelm failed
+  locally before starting SSH, yet the host first sat at "Connecting" and then "Unreachable, retrying" under the "1 host
+  needs attention" banner. Clicking **Details** on the attention banner opened the Hosts view with its own **Details**
+  switch still off. Turning that on only showed
+  `Could not read the local Tailscale status: expected value at line 1 column 1`, hiding which executable ran, its
+  arguments, its exit status (`0`), and the stdout line that actually explained the failure
   (`The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.`).
 
   Fix this so a user can inspect the real failure directly in the GUI:

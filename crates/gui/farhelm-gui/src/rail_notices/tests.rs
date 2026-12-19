@@ -368,12 +368,12 @@ fn session_limit_notices_explain_the_two_lists_and_open_feedback(cx: &mut TestAp
     assert_eq!(focused_id(cx).as_deref(), Some(BELL_ID));
 }
 
-/// The startup notice names the inherited PATH fallback and offers the
-/// ordinary feedback dialog, with the same acknowledgement and focus return.
+/// The old notice recorded a fallback but no cause. Even after resolution it should
+/// explain that earlier launch without guessing at a timeout and still open feedback.
 #[gpui::test]
 fn desktop_login_path_notice_explains_the_fallback_and_opens_feedback(cx: &mut TestAppContext) {
     let held = [json!({
-        "id": 1, "host": null, "raised_at": 10, "read": false, "resolved": false,
+        "id": 1, "host": null, "raised_at": 10, "read": true, "resolved": true,
         "content": { "kind": "desktop_login_path_unavailable" }
     })];
     let (mut fake, cx) = open(cx, &held);
@@ -386,17 +386,20 @@ fn desktop_login_path_notice_explains_the_fallback_and_opens_feedback(cx: &mut T
         Some("Could not read your login shell's PATH")
     );
     let text = painted(&nodes).join(" ");
-    assert!(text.contains("the app's default PATH"), "{text}");
-    assert!(text.contains("more than 5 seconds"), "{text}");
+    assert!(text.contains("Resolved"), "{text}");
+    assert!(text.contains("On an earlier launch"), "{text}");
+    assert!(
+        text.contains("PATH it inherited to find tools like ssh"),
+        "{text}"
+    );
+    assert!(text.contains("Tools outside that PATH"), "{text}");
+    assert!(!text.contains("more than 5 seconds"), "{text}");
     test_support::click(cx, "rail-notice-send-feedback-1");
     test_support::settle(cx);
     let nodes = frame(cx);
     assert!(node(&nodes, PANEL_ID).is_none());
     assert!(node(&nodes, "feedback-cancel").is_some());
-    assert_eq!(
-        marks(&mut fake, cx, 200),
-        [json!({ "action": "read", "ids": [1] })]
-    );
+    assert!(marks(&mut fake, cx, 200).is_empty());
     test_support::click(cx, "feedback-cancel");
     assert_eq!(focused_id(cx).as_deref(), Some(BELL_ID));
 }

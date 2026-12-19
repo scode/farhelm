@@ -157,9 +157,10 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-G7PC5: The session environment is evaluated at each launch: rc-file edits apply to the next launch or Restart, not
   to running sessions.
 - R-H0FBP: Farhelm trusts the user's own local configuration.
-- R-0Q0JE: The desktop app reads the login-shell PATH once at startup for the programs it, its helm and its local
-  supervisor run by name (session shells keep the inherited PATH); on failure or after five seconds it logs a warning
-  and uses its inherited PATH.
+- R-0Q0JE: On macOS and Linux the desktop reads its interactive login shell's PATH once at startup for tools the app,
+  its helm and a local supervisor it starts run by name. Session shells keep the inherited starting PATH. If the lookup
+  cannot run, returns no usable PATH or times out after 30 seconds, the app refuses to start, explains which happened
+  and what to do, and gives the limit on timeout.
 - R-ESR6G: The user owns the flags in a custom command, including Muse hook settings that can clash with Farhelm's hooks
   (accepted).
 - R-9MA1H: The user manages unusually large agent settings files; the one-time Claude and Codex settings cleanups read
@@ -633,7 +634,9 @@ This applies on macOS and Linux. The app, its helm and a local supervisor it sta
 by name, including ssh and Linux's `pw-play`. Session shells start from the PATH the app originally inherited, and a
 supervisor already running keeps the PATH it started with.
 
-enforced_by: test:crates/farhelm-desktop/src/login_path.rs::timeout_ends_the_startup_process_group, review
+enforced_by: test:crates/farhelm-desktop/src/login_path.rs::timeout_ends_the_startup_process_group,
+test:crates/farhelm-desktop/src/lib.rs::login_path_failures_refuse_before_bootstrap,
+test:crates/farhelm-desktop/src/lib.rs::login_path_is_for_tools_only, review
 
 ### R-ESR6G: Custom command flags are the user's
 

@@ -355,9 +355,9 @@ enforced_by: review
 
 ### R-8NGCK: Resolving a Tailscale node
 
-On macOS, a GUI-only `Tailscale.app` installation in `~/Applications` or `/Applications` (checking `~/Applications`
-before `/Applications`, matching Apple's user-before-local domain order) with no `tailscale` CLI binary or wrapper on
-`PATH` works without a terminal environment or login-shell `PATH` lookup.
+After desktop startup (R-0Q0JE), the helm can use a GUI-only `Tailscale.app` on macOS without a terminal environment, a
+`tailscale` binary or wrapper on PATH, or a login-shell lookup of its own. It checks `~/Applications` before
+`/Applications`, matching Apple's user-before-local domain order.
 
 enforced_by: test:crates/farhelm-helm/src/ssh/tailscale.rs::finds_peers_by_ip_and_name,
 test:crates/farhelm-helm/src/ssh/tailscale.rs::discovers_executable_cli,
