@@ -369,6 +369,12 @@ links the current step to its larger objective and goes before any assignment (`
   in place of the copies in `terminal_host_stop.rs`, `terminal_host_spawn.rs` and `terminal_host_client.rs`. Keep the
   existing conditions, timeouts and polling intervals.
 
+- **Audit the entire codebase for overzealous redaction decisions.** I was just planning some stuff with an agent, and
+  it kept trying to make ridiculous behavioral decisions because of redaction concerns. Oh my god, SSH might print back
+  the password after an authentication failure, so we can't give the user the actual fucking error that happened. This
+  is insane, and I want to retroactively go and see where we are redacting things that make things harder to debug,
+  harder for the user to understand what went wrong, etc., and reevaluate those cases.
+
 ## Plan follow-ups
 
 - **Check and port the agent host's high-water-mark shutdown tests to the terminal host.** During the
