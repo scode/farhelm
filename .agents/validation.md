@@ -1370,7 +1370,7 @@ systemd or SSH substrate ran.
   of feedback, chain fences with recorded skips and stop scopes, independent P0 pairs, the three-stable historical
   upgrade cap, a prerelease plan without an updater pair, stable discovery failure, explicit scope restoration with
   feedback consent, refusal to continue runs planned under the earlier layout, and remote launcher visibility guidance.
-  The operator trial tests cover bounded background sampling, redacted diagnostics, assignment order, independent probes, installer handoffs, separate reporting and
+  The operator trial tests cover bounded background sampling, redacted diagnostics, whole-pair assignments, independent probes, installer handoffs, separate reporting and
   retained pairs using fictional guests. Use a substrate that permits process-group inspection. Linux continuity cases
   skip on macOS. These tests prove harness contracts, not native GUI behavior or a release pass. Actual native fixture
   probes and release checks retain their own private evidence. The guest-only Swift geometry helper needs separate SDK
