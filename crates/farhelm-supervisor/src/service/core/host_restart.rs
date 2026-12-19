@@ -1242,6 +1242,55 @@ enum FailedRestartHost {
     },
 }
 
+/// On the supervisor's one expected starter wait, bring any late host
+/// to readiness before reaping the stand-in. The stand-in doesn't name
+/// the socket on its command line, so even the client's process search finds
+/// nothing there. Only the wait on the recorded identity releases the start.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) async fn waiting_replacement(
+    state: &Path,
+    scopes: crate::scope::ScopeManager,
+    start: impl Fn() -> Option<crate::hosts::StartingHost> + Send + Sync + 'static,
+) -> (Arc<Supervisor>, crate::hosts::HostProcess) {
+    use super::{FaultHooks, SupervisorSeams, SupervisorTimeouts, tests::dummy_exe};
+
+    let child = tokio::process::Command::new("sleep")
+        .arg("600")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let starter = crate::hosts::HostProcess::current(child.id().unwrap()).unwrap();
+    let child = std::sync::Mutex::new(Some(child));
+    let waiting = move || {
+        let mut child = child.lock().unwrap().take().expect("one starter wait");
+        assert!(starter.is_running().unwrap());
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async {
+                if let Some(host) = start() {
+                    host.finish().await.expect("the late host reported ready");
+                }
+                child.kill().await.unwrap();
+            })
+        });
+    };
+    let sup = Supervisor::new_with_seams(
+        state,
+        dummy_exe(),
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            scopes: Arc::new(scopes),
+            faults: FaultHooks {
+                launch_starter_waiting: Some(Arc::new(waiting)),
+                ..FaultHooks::default()
+            },
+            ..SupervisorSeams::default()
+        },
+    )
+    .await
+    .unwrap();
+    (sup, starter)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1249,6 +1298,111 @@ mod tests {
     use super::super::tests::{StateDir, dummy_exe, entry_with};
     use super::super::{RelaunchDisposition, SupervisorSeams, SupervisorTimeouts};
     use super::*;
+
+    /// An empty scope can still acquire an agent while its starter runs.
+    /// Only a socket that stays vacant through the fence lets the unwind
+    /// sweep and release the previous terminal for restoration. An answer
+    /// there must survive with the failed launch's evidence.
+    /// This checks the unwind's decision. Restart acts on it later,
+    /// outside this test, when it restores or retains the launch.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn failed_terminal_restart_checks_again_after_the_starter_ends() {
+        use super::super::host_launch::LaunchHostRecord;
+        use crate::hosts::{self, ConnectError, HostConnection, HostRole, HostTag};
+        use crate::scope::{ScopeManager, ScopeOp};
+
+        for late in [false, true] {
+            let state = StateDir::new();
+            let id = uuid::Uuid::new_v4().to_string();
+            let unit = crate::scope::unit_name(&id, 2).unwrap();
+            let ops = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let sink = Arc::clone(&ops);
+            let scopes = ScopeManager::fake_vanishing(
+                0,
+                Arc::new(move |op| {
+                    sink.lock().unwrap().push(op.clone());
+                }),
+            );
+            let name = hosts::free_host_name(state.path()).unwrap();
+            let socket = name.socket_in(&hosts::hosts_dir(state.path()));
+            let (sup, starter) = waiting_replacement(state.path(), scopes, {
+                let name = name.clone();
+                let dir = state.path().to_path_buf();
+                let tag = HostTag {
+                    session_id: id.clone(),
+                    created_ns: hosts::tag::creation_stamp(),
+                    role: HostRole::Agent { generation: 2 },
+                };
+                move || {
+                    late.then(|| {
+                        hosts::start_host(
+                            &hosts::test_program::unit_test_host_program(),
+                            &dir,
+                            name.clone(),
+                            hosts::ChildSpec {
+                                argv: vec!["/bin/true".into()],
+                                cwd: dir.clone(),
+                                env: vec![],
+                                size: terminal_host::protocol::Size { cols: 80, rows: 24 },
+                                journal_cap: hosts::DEFAULT_JOURNAL_CAP,
+                                initial_snapshot: None,
+                            },
+                            &tag,
+                        )
+                        .unwrap()
+                    })
+                }
+            })
+            .await;
+            let artifacts = LaunchArtifacts::for_launch(state.path(), &id, 2);
+            let record = LaunchHostRecord {
+                socket: name,
+                starter,
+            }
+            .encode();
+            std::fs::write(artifacts.host(), &record).unwrap();
+            std::fs::write(artifacts.spec(), "unconsumed").unwrap();
+            assert!(starter.is_running().unwrap());
+            assert!(matches!(
+                HostConnection::connect(&socket).await,
+                Err(ConnectError::Gone(_))
+            ));
+            assert!(sup.seams.scopes.available().await);
+            assert!(!sup.seams.scopes.exists(&unit).await.unwrap());
+            ops.lock().unwrap().clear();
+            let failure = sup
+                .unwind_failed_host_relaunch(
+                    &id,
+                    Some(&unit),
+                    HostLeft::MayRemain {
+                        socket: socket.clone(),
+                    },
+                    &artifacts,
+                    anyhow::anyhow!("start failed"),
+                )
+                .await;
+            assert!(!starter.is_running().unwrap());
+            assert_eq!(ops.lock().unwrap().contains(&ScopeOp::Exists(unit)), !late);
+            assert_eq!(failure.scope_cleanup_unconfirmed, late);
+            if late {
+                assert_eq!(failure.disposition, RelaunchDisposition::Ambiguous);
+                assert!(
+                    format!("{:#}", failure.error).contains("is still running"),
+                    "{:#}",
+                    failure.error
+                );
+                assert_eq!(std::fs::read_to_string(artifacts.host()).unwrap(), record);
+                assert!(artifacts.spec().is_file());
+                assert_replacement_answers(&socket, &id, 2).await;
+                sup.end_launch_host(None, &socket, &id).await.unwrap();
+            } else {
+                assert_eq!(failure.disposition, RelaunchDisposition::Definitive);
+                assert!(!artifacts.host().try_exists().unwrap());
+                assert!(!artifacts.spec().try_exists().unwrap());
+            }
+        }
+    }
 
     /// The portable sweep cannot confirm a scrubbed process in a recorded scope.
     /// Restart keeps the failed generation when the scope manager is unavailable,
