@@ -1,9 +1,9 @@
 //! Opt-in checks that the installed CLIs still accept Farhelm's launch and resume commands.
 //!
-//! Each test owns a new workspace, supervisor state and terminal host. Vendors keep their ordinary login and
-//! settings. An agent whose Farhelm hooks are global files gets Farhelm's real setup run into a private copy of its
-//! configuration instead of the maintainer's (`private_config`). Each category declares which agents it exercises
-//! and reuses this module's supervisor, terminal and verdict handling.
+//! Each test owns a new workspace, supervisor state and terminal host. Vendors normally keep their login and
+//! settings. Browser opener cases start logged out in private homes. An agent whose Farhelm hooks are global files
+//! gets Farhelm's real setup run into a private copy of its configuration (`private_config`). Each category declares
+//! which agents it exercises and reuses this module's supervisor, terminal and verdict handling.
 
 mod private_config;
 
@@ -1340,7 +1340,7 @@ fn omp_update_override(state: &Path) -> anyhow::Result<Vec<String>> {
 /// workspace as the session that produced its conversation.
 struct DriftEnv<'a> {
     harness: LaunchHarness,
-    sup: &'a Supervisor,
+    sup: &'a Arc<Supervisor>,
     client: &'a SupervisorClient,
     work: &'a Path,
     state: &'a Path,
@@ -1795,6 +1795,7 @@ macro_rules! drift_cases {
 }
 
 mod base;
+mod browser_opener;
 mod capture_timing_hooks;
 mod conversation_rotation;
 mod initial_prompt;

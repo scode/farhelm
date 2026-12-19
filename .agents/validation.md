@@ -1282,13 +1282,13 @@ systemd or SSH substrate ran.
   are kept. Publication stand-ins check rollback after a failed write and recovery after an interrupted pair swap. The
   recorded agent screen fixtures selection independently checks the Rust guard.
 - `python3 -B scripts/test-run-harness-drift.py` — the drift runner's build and category discovery, default base
-  selection, refusal when any named harness has no matching case, child environment, timeouts, verdicts and evidence
-  against stand-ins, including cancellation without a failing drift verdict. A Grok case needs a leading 2.x version in
-  the final probe before the runner starts it. The tests also check the once-per-harness upgrade step
-  (`scripts/harness_upgrades.py`): recipes for exactly the base cases' binaries, versions around each updater, stdin
-  closed, the fallback installer only after a failed updater, HTTPS throughout the download, and a failed upgrade
-  failing the run; and each updater's transient user scope against stand-ins whose workers detach with `setsid` (a
-  worker that finishes after the updater exits waited for, one still running at the deadline or behind an overrunning
+  selection, refusal when any named harness has no matching case, removal of inherited `BROWSER` and session markers,
+  timeouts, verdicts and evidence against stand-ins, including cancellation without a failing drift verdict. A Grok case
+  needs a leading 2.x version in the final probe before the runner starts it. The tests also check the once-per-harness
+  upgrade step (`scripts/harness_upgrades.py`): recipes for exactly the base cases' binaries, versions around each
+  updater, stdin closed, the fallback installer only after a failed updater, HTTPS throughout the download, and a failed
+  upgrade failing the run; and each updater's transient user scope against stand-ins whose workers detach with `setsid`
+  (a worker that finishes after the updater exits waited for, one still running at the deadline or behind an overrunning
   updater stopped with it, SIGTERM stopping the scope before the cancellation ends the run, a signal as the updater
   starts, no user manager failing without running anything, a scope that cannot be confirmed stopped ending the run).
   The scope tests and the stand-in updater tests (versions around each updater, stdin closed, installer order) need a
@@ -1301,8 +1301,9 @@ systemd or SSH substrate ran.
   files and the directories above them private, everything else linked, rewritten files copied back only over an
   unchanged original, unconfirmed teardown skips write-back, and a failed replacement leaves later copies eligible but
   fails the case) and guard that every agent with global hook files has a drift profile and hook paths that copy can
-  hold. Run both with `cargo nextest run -p farhelm --test e2e -E 'test(/^real_agent_capture::drift::/)'` when the drift
-  test or persistent hook setup changes.
+  hold. The `browser_opener` tests check harness coverage, URL matching and independence from an inherited `BROWSER`.
+  Run them with `cargo nextest run -p farhelm --test e2e -E 'test(/^real_agent_capture::drift::/)'` when the drift test
+  or persistent hook setup changes.
 - `python3 -B scripts/run-harness-drift.py` — manual, opt-in Linux checks. The default `base` category checks agent
   launch flags, conversation reports and Restart. Select categories with repeatable `--category` or pass
   `--category all`, optionally filtered by `--harness`. It upgrades each selected CLI once (`--no-upgrade` skips that).
@@ -1311,6 +1312,9 @@ systemd or SSH substrate ran.
   2.x and report COULD NOT RUN without a verified 2.x version. See `docs/harness-drift-tests.md` for credentials, and
   for the private copy of the vendor configuration that Grok's and Antigravity's cases set their hooks up in. The
   ignored cases stay out of default nextest, deflake, CI and release gates.
+- `python3 -B scripts/run-harness-drift.py --no-upgrade --category browser_opener` — check how the installed Codex and
+  Claude Code pass their login URLs to the remote browser opener. The cases use private homes and stop before sign-in.
+  No vendor turns.
 - `python3 -B scripts/run-harness-drift.py --category model_selection` — verify the agents' model selection against the
   current launcher catalog, after the same upgrade as the base category (`--no-upgrade` only to reproduce a result on
   the installed versions). Goose, Pi and OMP also check that an active model is shown when they start without a model or

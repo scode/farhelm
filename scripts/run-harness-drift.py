@@ -39,11 +39,14 @@ class Result(NamedTuple):
 
 
 def child_environment(environment: dict[str, str]) -> dict[str, str]:
-    """Keep the caller's vendor logins without nesting the agent inside the invoking session."""
+    """Keep the caller's vendor logins without nesting the agent inside the invoking session.
+
+    A remote session's BROWSER can point at the installed Farhelm. Drop even an empty value (R-PN7QM).
+    """
     return {
         key: value
         for key, value in environment.items()
-        if key not in (*OUTER_SESSION_MARKERS, "TMUX", "TMUX_PANE") and not key.startswith("FARHELM_")
+        if key not in (*OUTER_SESSION_MARKERS, "TMUX", "TMUX_PANE", "BROWSER") and not key.startswith("FARHELM_")
     }
 
 

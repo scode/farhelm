@@ -3094,7 +3094,7 @@ impl SupervisorClient {
 
     /// Configure placement before this connection may launch any agent or terminal tab.
     /// A success reply means the supervisor applied the policy, not merely queued it.
-    pub(crate) async fn set_browser_forwarding(&self, enabled: bool) -> anyhow::Result<()> {
+    pub async fn set_browser_forwarding(&self, enabled: bool) -> anyhow::Result<()> {
         let req_id = self.req_id();
         match self
             .request(req_id, ControlMsg::SetBrowserForwarding { req_id, enabled })
