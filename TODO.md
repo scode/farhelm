@@ -331,12 +331,6 @@ links the current step to its larger objective and goes before any assignment (`
 
 ## Plan follow-ups
 
-- **Keep the agent’s `/clear` selected across prompt history.** Pick the agent’s `/clear`, hide the menu by shrinking
-  the available space, then go up into history and back down. Preserve the choice and test that Enter can’t silently run
-  Farhelm’s `/clear` and discard queued prompts. Cover the existing review item
-  `trailing-history-walk-hidden-slash-drops-pick`. Effort: `efforts/direct-agent-prompt-management.md`. Plan:
-  `plans/queue/hidden-clear-history.md`.
-
 - **Check recovery after taking back two queued prompts.** Disconnect after the host has saved only the first removal,
   then repeat with both saved. Compare the restored queue, what the user saw before the disconnect and when Farhelm
   warns that a prompt may still be sent. Use the existing direct-agent recovery fixtures. Effort:

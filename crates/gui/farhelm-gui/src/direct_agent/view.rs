@@ -2818,7 +2818,7 @@ impl DirectAgentView {
     /// `/clear`, or for any arrow pick the agent withdrew before a shown frame drew it highlighted (R-51AQN), whether
     /// gone when the arrow reached it or just after. A pick in the open menu that Enter refused as gone stays refused,
     /// even once the agent lists it again, until a frame drawn after the refusal and shown draws it highlighted
-    /// (R-TS3VJ). A pick the menu lost when it closed with the editor ([`slash::Slash::lost`]) counts as a hidden one
+    /// (R-TS3VJ). A pick the menu lost on automatic closure ([`slash::Slash::lost`]) counts as a hidden one
     /// until the user edits the draft. A recalled or put-back prompt goes out as that prompt whatever its own row's
     /// state. A default highlight runs only once a shown frame drew it highlighted and in view: one that moved since
     /// that frame is refused with the choose-again note, one merely out of view is scrolled back without one. With no
@@ -2933,9 +2933,8 @@ impl DirectAgentView {
                         (self.slash.unseen_pick_held(&text) && pick_withdrawn)
                             || draft_stands_in_for(picked, &typed)
                     });
-                // The same for a pick the menu lost when it closed with the editor (an inert surface, a pane not
-                // shown): nobody dismissed it, so it is still the user's, and Enter asks for a fresh choice rather than
-                // reading the draft until they edit it. The draft, its chips and the queue stay as they are.
+                // Losing the editor or walking history can close the menu without a dismissal.
+                // A conflict still calls for a fresh choice (R-51AQN). Keep the draft, chips and queue intact.
                 let lost_pick_gone = self.lost_pick_conflicts(&text);
                 // A completed agent command the agent has since withdrawn is still a pick Farhelm's `/clear` must
                 // not stand in for, with the menu closed or not.
@@ -3628,12 +3627,23 @@ impl DirectAgentView {
         let newest = entries.len().saturating_sub(1);
         let walk = match self.history.take() {
             Some(walk) => walk.step(older, newest),
-            None if older => Browse {
-                index: newest,
-                draft: state.text(cx).to_string(),
-                completed: self.slash.completed.take(),
-                lost: self.slash.lost.take(),
-            },
+            None if older => {
+                let draft = state.text(cx).to_string();
+                // Up can reach history while the menu is hidden for lack of room. Keep its pick with
+                // this draft (R-51AQN). Check the live layer since dismissal can precede the next draw.
+                if self.slash.lost.is_none() && self.slash.is_open(window, cx) {
+                    // The default may have moved since the last save. A view remade during the walk
+                    // needs the same pick Down would restore, even if nothing else saves the draft.
+                    self.keep_draft(cx);
+                    self.slash.lose(self.shown_pick(cx), draft.clone());
+                }
+                Browse {
+                    index: newest,
+                    draft,
+                    completed: self.slash.completed.take(),
+                    lost: self.slash.lost.take(),
+                }
+            }
             None => return false,
         };
         let (text, history) = walk.show(&entries, &mut self.slash);

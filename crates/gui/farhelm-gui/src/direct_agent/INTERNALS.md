@@ -376,21 +376,22 @@ and Enter sends it. An edit is that fresh choice. The lost pick is kept with the
 It opens only on the user's own edit that leaves a one-line draft starting with `/`, with that edit's mark (R-35JH4). A
 restored draft (R-F8PMQ), a prompt put back after a reattach or a retraction and a history walk are not edits and never
 open it; the view's own changes (a completion, a command run) may close it, never open it; Ctrl+C's clear and a history
-walk close it, the walk even when the menu is not drawn for want of room. Its rows are read from the draft at every
-draw, so the command list and a value command's choices are one menu that changes in place, never a popover opened from
-another (R-9B0KF). Up to 512 advertised entries draw at a computed width (R-44AXK). An advertised command named as a
-built-in is listed as the agent's own row after the built-ins, so the built-in is the default highlight on the typed
-name and Enter on it runs the built-in, menu open or closed, whatever the agent's row says or where the agent lists it;
-the agent's row runs only when picked explicitly (an arrow, a click, Tab, or a recalled prompt, below). Each command row
-shows whose it is: Farhelm's mark or the session's harness mark before its words, both from the harness map
-(`crate::harness`, R-48XTJ), a pill naming Farhelm or the harness (while the session's row is not listed yet, a plain
-"Agent" with the Terminal mark, which claims no harness) in a slot of its own after the words, which the cut of a long
-description never reaches, and an accessible name opening with the same name ("Farhelm command: …"), app words put
-before the row's host sentence, never into it (R-N9C6S). A quiet section header, which is no row and takes no highlight,
-heads each origin's run. Both marks turn to the fill's ink on the highlighted row (R-AVK7G), the harness mark keeping
-its identity color elsewhere (R-KZ1EX), and the pill is one neutral treatment for both origins, never a warning's. A
-value command's choices have no origin and draw neither. The headers are children of the list, so scrolling to a row and
-the rows a frame counts in view go by the row's place among the list's children, never its index among the rows.
+walk close it. The walk closes even a menu hidden for lack of room, keeping its pick with the set-aside draft (R-F8PMQ).
+Its rows are read from the draft at every draw, so the command list and a value command's choices are one menu that
+changes in place, never a popover opened from another (R-9B0KF). Up to 512 advertised entries draw at a computed width
+(R-44AXK). An advertised command named as a built-in is listed as the agent's own row after the built-ins, so the
+built-in is the default highlight on the typed name and Enter on it runs the built-in, menu open or closed, whatever the
+agent's row says or where the agent lists it; the agent's row runs only when picked explicitly (an arrow, a click, Tab,
+or a recalled prompt, below). Each command row shows whose it is: Farhelm's mark or the session's harness mark before
+its words, both from the harness map (`crate::harness`, R-48XTJ), a pill naming Farhelm or the harness (while the
+session's row is not listed yet, a plain "Agent" with the Terminal mark, which claims no harness) in a slot of its own
+after the words, which the cut of a long description never reaches, and an accessible name opening with the same name
+("Farhelm command: …"), app words put before the row's host sentence, never into it (R-N9C6S). A quiet section header,
+which is no row and takes no highlight, heads each origin's run. Both marks turn to the fill's ink on the highlighted
+row (R-AVK7G), the harness mark keeping its identity color elsewhere (R-KZ1EX), and the pill is one neutral treatment
+for both origins, never a warning's. A value command's choices have no origin and draw neither. The headers are children
+of the list, so scrolling to a row and the rows a frame counts in view go by the row's place among the list's children,
+never its index among the rows.
 
 While it is open, Up and Down move its highlight over the rows last shown for the draft (on screen, not merely drawn,
 R-TS3VJ, as far as that signal tells: a frame whose rows the agent changed before its callback is not counted, so an
@@ -520,7 +521,7 @@ test:tests.rs::the_highlight_scrolled_to_under_the_headers_is_the_row_in_view,
 test:tests.rs::an_uncertain_send_stays_visible_beside_an_upload_failure,
 test:tests.rs::clear_leaves_the_count_to_the_host,
 test:tests.rs::a_refused_clear_keeps_the_draft_and_the_upload_warning,
-test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin,
+test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin, test:tests.rs::hidden_clear_history_returns_to_the_draft,
 test:tests.rs::a_withdrawn_agent_clear_never_runs_the_builtin,
 test:tests.rs::a_missing_agent_clear_never_submits_the_partial_draft,
 test:tests.rs::a_withdrawn_agent_command_never_falls_back_to_clear,
@@ -744,20 +745,21 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_r
 Every edit, every change the surface makes itself (`set_text` reports none) and every change to the slash-command menu's
 pick (an arrow, a close that lost it) writes the draft and chips to `drafts::PromptDrafts` under the current UI session,
 with the agent command name Farhelm wrote into it (Tab's completion, or a prompt put back or retracted) while that name
-is intact (R-51AQN), and the slash-command menu's pick (the open menu's highlighted row, or a pick it lost when it
-closed with the editor) while the draft is still the text it was picked over (R-51AQN); the editor is seeded from it
-when made. A reset makes a new UI session, which finds nothing (R-PFA82). A history walk shows entries without touching
-the kept draft; stepping back out of the walk (Down past the newest entry, or either arrow when the history emptied
-under the walk) restores the set-aside draft, its intact command record and its lost pick into the editor without adding
-it to the prompt history. Leaving a walk any other way — sending a prompt, running a built-in, clearing a non-empty
-shown entry with Ctrl+C, editing a shown entry, or pasting over a shown entry's escaped command name — appends a
-non-empty set-aside draft to the view's in-memory prompt history (not `drafts::PromptDrafts`, matching a draft cleared
-with Ctrl+C) with its intact completed command record and without attachment chips or a lost slash-menu pick. On Ctrl+C
-over a non-empty shown entry, the shown entry is appended first and the set-aside draft after it, so Up recalls the
-set-aside draft before that entry: next, unless prompts the host holds or that are still on their way, which the history
-lists after kept drafts, come first.
+is intact (R-51AQN), and the slash-command menu's pick (the open menu's highlighted row, or a pick it lost when the
+editor went or a history walk closed the hidden menu) while the draft is still the text it was picked over (R-51AQN);
+the editor is seeded from it when made. A reset makes a new UI session, which finds nothing (R-PFA82). A history walk
+shows entries without touching the kept draft; stepping back out of the walk (Down past the newest entry, or either
+arrow when the history emptied under the walk) restores the set-aside draft, its intact command record and its lost pick
+into the editor without adding it to the prompt history. Leaving a walk any other way — sending a prompt, running a
+built-in, clearing a non-empty shown entry with Ctrl+C, editing a shown entry, or pasting over a shown entry's escaped
+command name — appends a non-empty set-aside draft to the view's in-memory prompt history (not `drafts::PromptDrafts`,
+matching a draft cleared with Ctrl+C) with its intact completed command record and without attachment chips or a lost
+slash-menu pick. On Ctrl+C over a non-empty shown entry, the shown entry is appended first and the set-aside draft after
+it, so Up recalls the set-aside draft before that entry: next, unless prompts the host holds or that are still on their
+way, which the history lists after kept drafts, come first.
 
 enforced_by: test:tests.rs::up_and_down_walk_the_prompt_history_back_to_the_draft,
+test:tests.rs::hidden_clear_history_saves_the_pick_across_a_remount,
 test:tests.rs::a_remounted_view_opens_on_the_kept_draft, test:tests.rs::a_view_made_again_keeps_what_tab_completed,
 test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced,
 test:tests.rs::a_view_made_again_keeps_the_menus_pick,

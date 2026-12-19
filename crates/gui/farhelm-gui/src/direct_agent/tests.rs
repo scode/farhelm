@@ -21410,6 +21410,115 @@ fn escape_then_a_view_made_again_is_still_a_dismissal(cx: &mut TestAppContext) {
     assert!(!h.has_element(CLEAR_REFUSAL_ID));
 }
 
+impl Harness<'_> {
+    /// A host-held prompt gives Up something to recall and Farhelm's `/clear` something to discard.
+    /// An in-flight send would keep the old view alive and defeat the remount test.
+    fn attach_with_queued_prompt_and_clear(&mut self) {
+        let mut meta = settings();
+        meta.commands.push(command("clear", None));
+        self.attach(advertising(
+            holding(snapshot(Vec::new(), turn_one(), Vec::new()), &["keep"]),
+            meta,
+        ));
+        self.choose();
+        assert_eq!(self.held(), ["keep"]);
+        assert!(self.in_flight().is_empty());
+    }
+
+    /// Shrink the pane after the arrow pick. Up must now walk history, leaving the pick
+    /// with the draft even though the menu was still open when the walk started.
+    fn walk_from_hidden_clear(&mut self) {
+        self.attach_with_queued_prompt_and_clear();
+        self.attach_file(real_file(), "/srv/keep");
+        self.attach_file(real_file(), "/srv/second");
+        assert!(self.editor_focused());
+        self.type_in("/clear");
+        keys(self.cx, "down");
+        assert!(test_support::drawn(self.cx, super::slash::MENU_ID));
+        assert_eq!(
+            self.highlighted().as_ref().map(super::slash::row_id),
+            Some(agent_clear_row())
+        );
+        let anchor = test_support::bounds(self.cx, super::slash::ANCHOR_ID);
+        self.resize(PANE.1 - f32::from(anchor.top()) + 40.);
+        assert!(self.menu_open());
+        assert!(!test_support::drawn(self.cx, super::slash::MENU_ID));
+        assert_eq!(
+            self.highlighted().as_ref().map(super::slash::row_id),
+            Some(agent_clear_row())
+        );
+        assert!(self.editor_focused());
+        keys(self.cx, "up");
+        assert_eq!(
+            self.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("keep")
+        );
+        assert_eq!(self.read(|view, cx| view.lost_pick(cx)), None);
+        self.resize(PANE.1);
+        assert!(!self.menu_open());
+    }
+
+    /// Refusing a conflicting pick must leave the restored draft usable for a fresh choice.
+    fn check_hidden_clear_after_history(&mut self, chips: &[&str]) {
+        assert!(!self.menu_open());
+        assert!(self.editor_focused());
+        assert_eq!(
+            self.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("/clear")
+        );
+        assert_eq!(self.read(|view, _| view.chips()), chips);
+        assert_eq!(self.held(), ["keep"]);
+        keys(self.cx, "enter");
+        assert_eq!(self.sent(), []);
+        assert_eq!(
+            test_support::label(self.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again.")
+        );
+        assert_eq!(
+            self.read(|view, cx| view.lost_pick(cx)),
+            Some(agent_clear_row())
+        );
+        assert_eq!(
+            self.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("/clear")
+        );
+        assert_eq!(self.read(|view, _| view.chips()), chips);
+        assert_eq!(self.held(), ["keep"]);
+    }
+}
+
+/// Losing the arrow pick would let Farhelm's `/clear` discard a held prompt.
+///
+/// Once the agent's highlighted `/clear` is hidden for lack of room, Up and Down must bring
+/// the pick back with the draft. Enter asks for a fresh choice and leaves the queue intact.
+#[test]
+fn hidden_clear_history_returns_to_the_draft() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.walk_from_hidden_clear();
+        keys(h.cx, "down");
+        h.check_hidden_clear_after_history(&["/srv/keep", "/srv/second"]);
+    });
+}
+
+/// Removing a chip while browsing saves the displaced draft again. Losing the hidden agent
+/// pick in that save would let Enter discard a held prompt after switching sessions.
+///
+/// The new view must restore `/clear` with the remaining chip and refuse to run either command.
+#[test]
+fn hidden_clear_history_saves_the_pick_across_a_remount() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.walk_from_hidden_clear();
+        click(h.cx, "direct-agent-chip-1");
+        assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+        assert!(h.sent().is_empty());
+        h.remount();
+        h.attach_with_queued_prompt_and_clear();
+        h.check_hidden_clear_after_history(&["/srv/keep"]);
+    });
+}
+
 /// Why: a history walk replaces the draft without an edit and its way back restores it; a pick lost over that draft
 /// must come back with it, or Enter after Up and Down would read `/clear` as Farhelm's `/clear` (R-51AQN).
 ///
