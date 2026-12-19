@@ -340,6 +340,20 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   - Cover the one-click path with a regression test using a fake status command that exits 0 and prints the GUI error to
     stdout, verifying the details stay exposed even while the next retry is in progress.
 
+- **Fix the readiness race in the descendant PTY test.** This is the terminal-host failure tracked under
+  [Deflake](#deflake). Have a separate process write the helper's PID to the readiness FIFO so the helper's stdout stays
+  on the PTY throughout. Even `echo $$ >&3` can temporarily redirect stdout. Keep the check at child exit and the check
+  for output afterwards. Close the Deflake entry and remove the test exclusion with the fix.
+
+- **Make direct-agent message delivery states explicit.** First cover recovery with multiple messages across a
+  disconnect, including one the host accepted but hasn't written and one it never accepted. Then replace the coupled
+  flags and optional position on `Intent` in `crates/farhelm-supervisor/src/direct_agent/runtime.rs` with an enum. Keep
+  checkpoint coverage independent of delivery state. Preserve the wire and checkpoint formats.
+
+- **Reuse the terminal-host tests' polling helper.** In `crates/farhelm/tests/`, use `terminal_host_support::eventually`
+  in place of the copies in `terminal_host_stop.rs`, `terminal_host_spawn.rs` and `terminal_host_client.rs`. Keep the
+  existing conditions, timeouts and polling intervals.
+
 ## Plan follow-ups
 
 - **Check and port the agent host's high-water-mark shutdown tests to the terminal host.** During the
