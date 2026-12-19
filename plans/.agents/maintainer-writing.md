@@ -37,3 +37,8 @@ A report has these sections, in this order: what this was about; things you shou
 follow-ups; the PRs, one line each; checks run, reused and skipped, with the reason for each; the review gate's outcome.
 In a later round, a "since the last review" section comes first and names which PRs changed, were added, or were
 dropped.
+
+For a plan with a `## Effort` section, use the open questions and possible follow-ups section to answer the plan's
+reassessment question. Say what the evidence changed, including any reason to abandon the proposed direction. Recommend
+stopping or describe one independently useful next step and what it would tell us. Leave the decision to the maintainer
+at review.

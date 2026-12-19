@@ -141,14 +141,15 @@ second clippy run on floating stable is needed.
   `scripts/plans-watch.sh`, `scripts/test-plans-watch.sh` and `scripts/publish-docs-shots.sh`
 - `python3 -B scripts/plans-landing/test-landing.py`, `deno check` and `deno test -A` on
   `scripts/plans-landing/idle-watch.ts`, and `shellcheck scripts/plans-landing/notify.sh` (the landing monitor's round
-  tooling, including the Python module import before checking the round safeguards)
+  tooling, including the Python module import, round safeguards and effort review page)
 - `python3 scripts/record-test-run.py --kind development --selection 'xtask records tool' --concurrency 'cargo test default threads' -- cargo test --manifest-path xtask/Cargo.toml --target-dir target/xtask`,
   with `cargo fmt --manifest-path xtask/Cargo.toml -- --check` and
   `cargo clippy --manifest-path xtask/Cargo.toml --target-dir target/xtask --all-targets -- -D warnings` (the agent
   records tool, its own workspace that the root fmt and clippy runs do not reach), and
   `python3 -B scripts/test-records-git-credential.py` (the attended clones' credential helper)
 - `python3 -B scripts/todo-picker.py check` and `python3 scripts/test-todo-picker.py` (TODO assignments, provenance,
-  effort discovery, extraction and legacy standalone checklist)
+  effort discovery, extraction and legacy standalone checklist). Queue grammar changes also need these picker tests, and
+  queue grammar or picker changes need the landing Python tests for effort review and approval.
 - `python3 -B scripts/test-capture-agent-screens.py` (fixture URL privacy, terminal host ownership and cleanup when the
   control socket cannot be created, frame retention on drive failure, and rollback and recovery after a partial pair
   swap, using stand-ins with zero vendor turns)

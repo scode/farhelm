@@ -86,6 +86,9 @@ class ParsingTest(unittest.TestCase):
             picker.parse_bucket(assigned + " Plan: `plans/queue/another.md`.", "Immediate")
         with self.assertRaisesRegex(picker.PickerError, "nested"):
             picker.parse_bucket(assigned + "\n  - more work", "Immediate")
+        for broken in ("(Plan: `plans/queue/x.md`.)", "**Plan:** `plans/queue/x.md`."):
+            with self.assertRaisesRegex(picker.PickerError, "one final"):
+                picker.parse_bucket(source + " " + broken, "Immediate")
 
     def test_a_file_left_for_review_does_not_count_as_a_queued_plan(self):
         """Checking file existence alone would hide a leftover from landing until report approval."""
@@ -154,9 +157,10 @@ class EffortsTest(unittest.TestCase):
         """A source decision in one bucket must not strand a different bucket or offer duplicate work."""
         path = self.root / "TODO.md"
         path.write_text(self.assigned + "\n## Other\n- **Second.** Still available.", encoding="utf-8")
-        with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()) as out:
-            args = ["--todo", str(path)]
+        args = ["--todo", str(path)]
+        with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(picker.main(args + ["check"]), 1)
+        with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(picker.main(args + ["skeleton", "--bucket", "Other"]), 0)
         self.assertIn("no queued plan first", err.getvalue())
         self.assertEqual([row["key"] for row in json.loads(out.getvalue())["entries"]], ["Second."])
@@ -164,19 +168,54 @@ class EffortsTest(unittest.TestCase):
             self.assertEqual(picker.check_board(self.root, self.assigned, strict=False)["connect"].state, "check source")
         self.assertEqual(picker.skeleton(self.assigned, "Immediate")[0]["entries"], [])
 
+    def test_broken_effort_leaves_ordinary_items_selectable(self):
+        """Discovery can still offer ordinary work without trusting an ambiguous effort list."""
+        path = self.root / "TODO.md"
+        path.write_text(self.step + "\n- **Ordinary.** Other work.", encoding="utf-8")
+        self.brief.unlink()
+        with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(picker.main(["--todo", str(path), "skeleton", "--bucket", "Immediate"]), 0)
+        self.assertIn("missing effort connect", err.getvalue())
+        self.assertEqual([entry["key"] for entry in json.loads(out.getvalue())["entries"]], ["Ordinary."])
+
     def test_only_one_current_step_and_only_while_open(self):
         """The picker must not offer parallel increments or revive parked work by accident."""
         self.assertEqual(picker.skeleton(self.step, "Immediate")[0]["entries"][0]["effort"], "connect")
-        with self.assertRaisesRegex(picker.PickerError, "one open"):
+        with self.assertRaisesRegex(picker.PickerError, "multiple TODOs"):
             picker.check_board(self.root, self.step + "\n## Later\n- **Second.** Effort: `efforts/connect.md`.")
         for status in ("paused", "finished"):
             self.brief.write_text(f"# Connect\n\nStatus: {status}\n", encoding="utf-8")
             self.assertEqual(picker.check_board(self.root, "")["connect"].state, status)
-            with self.assertRaisesRegex(picker.PickerError, "one open"):
+            with self.assertRaisesRegex(picker.PickerError, "is " + status):
                 picker.check_board(self.root, self.step)
         self.brief.unlink()
         with self.assertRaisesRegex(picker.PickerError, "missing effort"):
             picker.check_board(self.root, self.step)
+
+    def test_ambiguous_links_and_briefs_are_never_offered_as_ordinary_work(self):
+        """Misplacing a link or writing a second status must not sever the step from its constraints."""
+        for broken in (self.step[:-1], self.step + " Effort: `efforts/connect.md`.", self.step + "\n  - more"):
+            with self.assertRaisesRegex(picker.PickerError, "one Effort"):
+                picker.skeleton(broken, "Immediate")
+        for broken in ("Status: open", "# Test\nStatus: other", "# Test\nStatus: open\nStatus: paused"):
+            self.brief.write_text(broken, encoding="utf-8")
+            with self.assertRaisesRegex(picker.PickerError, "invalid effort"):
+                picker.check_board(self.root, self.step)
+
+    def test_examples_never_claim_an_effort(self):
+        """A quoted template can appear anywhere in a plan. Only a real, unambiguous section binds."""
+        example = "~~~md\n## Effort\n\n`efforts/example.md`\n~~~\n"
+        self.index.write_text(self.queued, encoding="utf-8")
+        self.plan.write_text(example, encoding="utf-8")
+        self.assertIsNone(picker.check_board(self.root, self.step)["connect"].plan)
+        linked = example + "## Effort\n\n`efforts/connect.md`\n"
+        self.plan.write_text(linked, encoding="utf-8")
+        self.assertEqual(picker.check_board(self.root, self.assigned)["connect"].plan, "first")
+        with self.assertRaisesRegex(picker.PickerError, "missing effort link"):
+            picker.check_board(self.root, "## Immediate\n- **First.** Plan: `plans/queue/first.md`.")
+        self.plan.write_text(linked + "`efforts/extra.md`\n", encoding="utf-8")
+        with self.assertRaisesRegex(picker.PickerError, "invalid or missing effort"):
+            picker.check_board(self.root, self.assigned)
 
     def test_follow_up_and_approval_without_a_todo(self):
         """A follow-up reuses the plan. Only approval frees the effort for another increment."""
@@ -190,9 +229,14 @@ class EffortsTest(unittest.TestCase):
             state(self.assigned)
         self.plan.write_text("## Effort\n\n`efforts/connect.md`\n", encoding="utf-8")
         self.assertEqual(state(self.assigned), "queued")
+        self.assertEqual(picker.check_board(self.root, self.assigned)["connect"].queue_state, "pending")
         self.index.write_text("", encoding="utf-8")
         self.reports.write_text("- [`first`](reports/first.report.md) landed 2026-10-01 in #1: done\n", encoding="utf-8")
         self.assertEqual(state(), "review")
+        for status in ("paused", "finished"):
+            self.brief.write_text(f"# Connect\n\nStatus: {status}\n", encoding="utf-8")
+            self.assertEqual(state(), "review")
+        self.brief.write_text("# Connect\n\nStatus: open\n", encoding="utf-8")
         with self.assertRaisesRegex(picker.PickerError, "matching plan"):
             state(self.step)
         self.reports.write_text("", encoding="utf-8")

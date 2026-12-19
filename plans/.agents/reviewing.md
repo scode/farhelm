@@ -68,6 +68,11 @@ picker id. The summary and the leftovers are the session's own clarified restate
 section raise (verified against the code or diffs whenever the report is unclear), never unrelated new review findings.
 The skill's Submit and wait mechanism collects the choices, comments and suggestions.
 
+For each plan with a `## Effort` section, read `efforts/AGENTS.md` and the linked brief. Review the report's
+reassessment against the result on main. Include the evidence and your recommendation in the page summary's
+`recommendation` field. Show the same separate decision in a one-at-a-time walkthrough. Say what the proposed next TODO
+would cover, even if the report lists several possibilities, or why you would stop.
+
 Write the body fragment as `page.html` in a private directory inside your scratch directory (`AGENTS.md`, "Agent scratch
 space"). `scripts/plans-landing/landing.py review-page` builds it from your summaries, written as JSON
 (`scripts/plans-landing/README.md` gives the shape), and the reports in your checkout, escaping all report text. Follow
@@ -77,6 +82,7 @@ why.
 
 Act on each submission:
 
+- for a linked plan, apply "Reviewing an effort" below before any approval, including batch approval;
 - an "approve" pick is an approval (`queue approve`, as the approve item in this section says;
   `scripts/plans-landing/landing.py approve` runs it for several plans in a row from a plain git clone);
 - a comment with an instruction is that instruction, whether or not "approve" is selected: a follow-up, a TODO.md entry
@@ -117,7 +123,8 @@ what landed, the things they should know, the open questions and possible follow
   but not built yet, add `--hold`.
 - something that deserves its own plan, a TODO.md entry, or a small direct edit: handled per the request (planning, or a
   `jjstack` PR landed by default as above once clean; TODO entries placed per `plans/AGENTS.md`, "Follow-up TODO
-  entries", unless the maintainer names another bucket), after which this plan can be approved.
+  entries", unless the maintainer names another bucket), after which this plan can be approved. For a successor in the
+  same effort, reverse that order per "Reviewing an effort".
 - leave it for later, which changes nothing.
 
 For each blocked plan, start with the same context, then present the Blocked question, and ask for a decision:
@@ -142,4 +149,47 @@ through the question and its answer) or drop the dependency (`--dependents drop-
 source (the TODO entry goes back to unplanned, or the triage outcome's Execution back to `pending`, or something else),
 and land that as its own PR per `jjstack`. Abandoning leaves whatever already reached main in place, so for a plan with
 merged PRs, ask whether a revert is wanted. A landed plan cannot be abandoned: its work is on main, and undoing it is a
-follow-up.
+follow-up. Before abandonment note any effort link and what already landed. In the source PR preserve that link if
+returning the step to unplanned, or settle the brief with the maintainer if dropping it. A follow-up may have no TODO
+left. Verify the result with `python3 -B scripts/todo-picker.py check`.
+
+## Reviewing an effort
+
+Approval ends tracking for this plan. The separate `effort:<plan-slug>` picker decides what to do with the larger
+effort. Neither choice implies the other. Read both text fields and anchored comments first. Answer questions and
+resolve conflicting instructions before acting. An effort choice alone leaves the report open. Keep the answer on the
+page and record any settled direction and agreed wording in the brief against this report's slug and landed PRs, leaving
+the effort open until the plan is resolved. When reopening review, show that decision with the recommendation and carry
+it forward unless revised or withdrawn. A blank picker on a fresh page doesn't withdraw it.
+
+On a partial submission, answer questions and prepare changes but leave both pickers on the page. Defer approval
+(including batch approval), follow-up, brief changes and successor capture until the pass closes. Reconcile both answers
+then, including unchanged earlier picks and withdrawals. The maintainer may have reached only one picker when sending a
+partial answer.
+
+- **Continue** means capture one next TODO on approval. Use the proposed step unless the maintainer changes it. If the
+  proposal was to stop or the next step is unclear, settle its scope first.
+- **Reconsider** means revisit the approach with the maintainer. Record the new direction or outstanding question. Leave
+  the effort open with no new TODO unless the maintainer also settles and requests one.
+- **Pause** and **Finish** set the brief's status to `paused` or `finished`. Retain the findings either way.
+- **Approval alone** with no settled effort decision leaves the effort open for reassessment, without a new TODO.
+
+A correction to this increment uses `queue follow-up`. Keep the same plan and link, with no successor. If a prior review
+already recorded a pause or finish in preparation for approval, restore `Status: open` before sending the plan back.
+Preserve findings from this round before another report replaces them.
+
+For approval, use the review's normal follow-up PR rules above:
+
+1. Before `queue approve` deletes the report and plan, land a brief update under `## Review of <plan-slug>` (the literal
+   plan slug without backticks). The batch approval helper checks for this heading. Record PR links, what was learned,
+   the decision and any agreed next TODO wording and bucket. Set the agreed status here. A plan awaiting review still
+   takes precedence over a recorded pause or finish until approval.
+2. Refresh main and confirm the same report still awaits review. Approve it, handling a lost race or ambiguous result
+   per `plans/.agents/queue.md`. If it went back for a follow-up, reconcile the brief and defer any successor.
+3. Only after approval, land any agreed successor as a normal linked TODO in Plan follow-ups unless the maintainer chose
+   another bucket. Check for existing work first. Run `python3 -B scripts/todo-picker.py check`. Do not plan it without
+   a planning request.
+
+On interruption check main, queue history and the brief before repeating any action. An agreed continuation still
+missing its TODO shows up for reassessment. Finish the agreed capture once, even if approval already removed the report.
+Never infer permission to continue from an executor's recommendation.

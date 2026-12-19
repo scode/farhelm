@@ -27,8 +27,9 @@ through the planner. A change to a brief never revises an existing plan.
 An open effort with no step needs reassessment. Read the brief, revisit the question against what's actually on main and
 recommend one next step or stopping. Resume a paused effort by setting `Status: open`. To set `Status: paused` or
 `Status: finished`, settle any outstanding TODO with the maintainer and end any plan through its normal review or
-abandonment flow. Keep the brief either way. Finishing can mean the remaining ideas aren't worth doing. Never schedule
-or promote an idea automatically.
+abandonment flow. During approval, record the decision before the report disappears, as described in
+`plans/.agents/reviewing.md`, "Reviewing an effort". Keep the brief either way. Finishing can mean the remaining ideas
+aren't worth doing. Never schedule or promote an idea automatically.
 
 Run `python3 -B scripts/todo-picker.py check` on changes to links or briefs. Investigate a stale assignment before
 reoffering the item. An unrelated, pre-existing dangling assignment awaiting its own source decision can be reported and

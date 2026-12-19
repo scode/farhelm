@@ -21,7 +21,9 @@ a short label and a one-to-two sentence summary.
   the default page only, separately show open efforts marked `reassess` with their question and a free-text field to
   discuss next steps. Use separate IDs, no plan checkbox and no defaults for these. Text there starts a discussion only.
   Agree and capture a concrete TODO before offering it for planning. Surface stale references separately and leave the
-  affected work out of selection.
+  affected work out of selection. If effort discovery fails, report it and use the skeletons for ordinary work only.
+  Leave malformed buckets out. Compare diagnostics before and after planning so a pre-existing issue in unrelated work
+  doesn't prevent planning or hide a new problem.
 - For each covered bucket, run `python3 scripts/todo-picker.py skeleton --bucket "<bucket>"` and save its output in your
   scratch directory (`AGENTS.md`, "Agent scratch space"). It lists every entry without a plan, in file order, and
   reports the skipped ones on stderr.
@@ -66,7 +68,9 @@ For a linked TODO read `efforts/AGENTS.md` and its brief before drafting or revi
 plan. Give the spec reviewer the brief alongside the verbatim TODO. Carry its constraints, the reassessment question and
 the stopping point into the goal. The selected TODO defines the scope. Leave tentative later steps out. Add a
 `## Effort` section before `## Spec compliance` containing only the path `efforts/<slug>.md` in backticks. Keep that
-section on revisions and the TODO's link when appending the assignment. Executors never edit the brief.
+section on revisions and the TODO's link when appending the assignment. Tell the executor in the goal itself to report
+what it learned and recommend a next step or stopping, leaving the brief and any successor to review. That way an
+executor already waiting for work gets the instruction when it reads the freshly fetched plan.
 
 For each plan, run `scode-build-goal` with the entry's text (and whatever the maintainer said about it) as the goal,
 with these overrides on top of the skill's own rules:

@@ -20,6 +20,7 @@ import argparse
 import contextlib
 import importlib.util
 import io
+import json
 import pathlib
 import re
 import sys
@@ -428,13 +429,65 @@ class ReviewPage(unittest.TestCase):
         """Reports are executor-written text shown on a page the maintainer acts on; none of it may become markup."""
         plans = [{"slug": "a", "prs": [7], "summary": "<b>s</b>", "done": "d&d",
                   "leftovers": [{"text": "<i>x</i>", "decision_needed": True}]}]
-        page = landing.review_page(plans, {"a": "<script>r</script>"}, "o/n", "running", "3", "")
+        page = landing.review_page(plans, {"a": "<script>r</script>"}, "o/n", "running", "3", "", efforts={})
         self.assertNotIn("<script>", page)
         self.assertNotIn("<b>s</b>", page)
         self.assertIn("&lt;script&gt;", page)
         self.assertIn("<strong>Decision needed:</strong> &lt;i&gt;x&lt;/i&gt;", page)
         self.assertIn('href="https://github.com/o/n/pull/7/changes"', page)
         self.assertIn('data-pick="a"', page)
+        self.assertNotIn('data-pick="effort:', page)
+
+    def test_review_recovers_the_effort_after_the_source_is_gone(self):
+        """The recommendation must accompany approval even when the reviewer forgot the link.
+        A separate picker leaves approval alone meaningful, including on a page of unrelated reports.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            queue = root / "plans/queue"
+            queue.mkdir(parents=True)
+            (queue / "INDEX.md").touch()
+            (queue / "one.md").write_text("## Effort\n\n`efforts/bigger.md`\n", encoding="utf-8")
+            (queue / "two.md").write_text("# Ordinary plan\n", encoding="utf-8")
+            (root / "efforts").mkdir()
+            (root / "efforts/bigger.md").write_text("# A <goal>\n\nStatus: open\n", encoding="utf-8")
+            # A broken link outside the selected reports must not block their review or approval.
+            (queue / "other.md").write_text("## Effort\n\n`efforts/missing.md`\n", encoding="utf-8")
+            (root / "plans/reports").mkdir()
+            plans = []
+            lines = []
+            for n, slug in enumerate(("one", "two"), 1):
+                (root / f"plans/reports/{slug}.report.md").write_text("done", encoding="utf-8")
+                lines.append(f"- [`{slug}`](reports/{slug}.report.md) landed 2026-10-01 in #{n}: done")
+                plans.append(dict(slug=slug, prs=[n], summary="summary", done="done", leftovers=[]))
+            (root / "plans/REPORTS.md").write_text("\n".join(lines), encoding="utf-8")
+            summaries = root / "summaries.json"
+            summaries.write_text(json.dumps(plans), encoding="utf-8")
+            args = argparse.Namespace(parts=[summaries], out=root / "page.html", monitor_status="ok", total="2", note="")
+            ctx = landing.Ctx(root, "o/n")
+            with self.assertRaisesRegex(landing.Refusal, "recommendation for effort bigger"):
+                landing.cmd_review_page(ctx, args)
+            self.assertFalse(args.out.exists())
+            plans[0]["recommendation"] = "Test <more> next."
+            summaries.write_text(json.dumps(plans), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                landing.cmd_review_page(ctx, args)
+            page = args.out.read_text(encoding="utf-8")
+            self.assertEqual(re.findall(r'data-pick="([^"]+)"', page), ["one", "effort:one", "two"])
+            self.assertIn('href="https://github.com/o/n/blob/main/efforts/bigger.md"', page)
+            self.assertIn("A &lt;goal&gt;", page)
+            self.assertIn("Test &lt;more&gt; next.", page)
+            for choice in ("continue", "reconsider", "pause", "finish"):
+                self.assertEqual(page.count(f'data-value="{choice}"'), 1)
+
+            # Only linked reports need a durable record before the batch helper can delete them.
+            landing.require_review_record(ctx, "two")
+            with self.assertRaisesRegex(landing.Refusal, "Review of one"):
+                landing.require_review_record(ctx, "one")
+            (root / "efforts/bigger.md").write_text(
+                "# A <goal>\n\nStatus: paused\n\n## Review of one\n\nPause here.\n", encoding="utf-8")
+            self.assertEqual(landing.review_efforts(ctx, ["one"]), {"one": ("bigger", "A <goal>")})
+            landing.require_review_record(ctx, "one")
 
 
 class Repo(unittest.TestCase):
