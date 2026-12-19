@@ -4760,6 +4760,162 @@ fn an_adopted_clear_unwritten_through_a_gap_keeps_waiting() {
     }
 }
 
+/// Only the request id distinguishes a late success for an abandoned
+/// clear from the reply that should release the retry's queued prompt.
+///
+/// The first reply leaves the old history, loss warning and queue intact.
+/// The retry's reply releases one prompt to the new conversation, which
+/// becomes available for capture only once the host saves the switch.
+#[test]
+fn a_late_clear_reply_cannot_release_a_prompt_held_for_a_retry() {
+    // Both clears reach the agent. Only the retry gets an acknowledgement
+    // back to this supervisor, so keep the first pre-send checkpoint.
+    let clear = |core: &mut Core, next, now| {
+        assert_eq!(listed(core), SessionStatus::Idle);
+        assert!(snapshot_queue(core).is_empty());
+        core.on_input(DirectAgentInput::NewConversation, now)
+            .expect("an idle session clears");
+        assert!(core.assign(next));
+        assert_eq!(core.intents.len(), 1);
+        let (start, bytes) = core.next_unsent().expect("clear request");
+        assert_eq!(start, next);
+        let request: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(request["method"], "session/new");
+        let id = request["id"].as_u64().expect("request id");
+        let stored = core.checkpoint_body();
+        core.recorded_through(core.input_mark());
+        core.mark_sent(start);
+        (id, start + bytes.len() as u64, stored)
+    };
+    let mut old = idle_with_history();
+    let (first, first_end, stored) = clear(&mut old, 1_000, 5);
+    let at = old.offset();
+    let tail = b"cut off\n";
+    let tail_start = at + 256;
+    let info = Info {
+        checkpoint_offset: at,
+        checkpoint_seq: 4,
+        tail_start,
+        ..info_with_output(first_end, first_end, tail_start + tail.len() as u64)
+    };
+    let mut core = from_checkpoint(stored, at);
+    assert_eq!(core.intents.len(), 1);
+    core.reconcile(&info);
+    core.warn_about_lost_input(&old);
+    assert!(core.intents.is_empty(), "the host wrote the first clear");
+    assert!(!core.caught_up_with(&info));
+    core.on_gap(at, tail_start, 6);
+    stdout(&mut core, tail, 7);
+    assert_eq!(core.offset(), info.end);
+    assert!(core.caught_up_with(&info));
+    assert_eq!(core.status().conversation.as_deref(), Some("s1"));
+    let DirectAgentOutput::Snapshot(restored) = core.snapshot() else {
+        panic!("expected a snapshot");
+    };
+    assert!(restored.earlier_omitted);
+    let history = restored.transcript;
+    assert_eq!(said(&history), "old reply");
+    assert!(history.contains(&DirectAgentOutput::OutputGap { omitted: None }));
+    assert_eq!(
+        warnings(&history),
+        [
+            "The conversation was not cleared: some of the agent's output was lost before it \
+             answered; it goes on as before"
+        ]
+    );
+
+    let (retry, retry_end, _) = clear(&mut core, first_end, 8);
+    assert_ne!(first, retry);
+    core.acknowledged(retry_end, InputOutcome::Written);
+    let text = "after the retry";
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: text.into(),
+            attachments: vec![],
+        },
+        9,
+    )
+    .expect("held for the retry");
+    assert!(core.clear_holds_prompts());
+    assert_eq!(snapshot_queue(&core), [text]);
+    assert!(core.intents.is_empty());
+
+    // Feed both answers the same way so only the request id can tell
+    // the driver which opening succeeded.
+    let answer = |core: &mut Core, id: u64, session: &str, now| {
+        let line = agent_line(serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "result": {"sessionId": session}
+        }));
+        assert!(core.stdout.partial.is_empty() && !core.stdout.skipping);
+        let end = core.offset() + line.len() as u64;
+        stdout(core, &line, now);
+        assert_eq!(core.offset(), end);
+        assert!(core.stdout.partial.is_empty() && !core.stdout.skipping);
+    };
+    answer(&mut core, first, "s2", 10);
+    assert_eq!(core.status().conversation.as_deref(), Some("s1"));
+    assert_eq!(transcript_of(&core.snapshot()), history);
+    assert_eq!(listed(&core), SessionStatus::Idle);
+    assert_eq!(snapshot_queue(&core), [text]);
+    assert!(core.clear_holds_prompts());
+    assert!(core.intents.is_empty(), "nothing offered on the late reply");
+
+    answer(&mut core, retry, "s3", 11);
+    assert!(core.opening_unsaved());
+    assert_eq!(core.status().conversation, None);
+    assert!(core.assign(retry_end));
+    let switch = core.checkpoint_body();
+    assert_eq!(core.status().conversation, None);
+    core.recorded_through(core.input_mark());
+    assert_eq!(core.status().conversation.as_deref(), Some("s3"));
+    assert!(!core.clear_holds_prompts());
+    let DirectAgentOutput::Snapshot(fresh) = core.snapshot() else {
+        panic!("expected a snapshot");
+    };
+    assert!(fresh.queued_prompts.is_empty());
+    assert!(!fresh.earlier_omitted);
+    assert!(said(&fresh.transcript).is_empty());
+    assert!(warnings(&fresh.transcript).is_empty());
+    assert!(
+        !fresh
+            .transcript
+            .iter()
+            .any(|event| matches!(event, DirectAgentOutput::OutputGap { .. }))
+    );
+    assert_eq!(
+        fresh
+            .transcript
+            .iter()
+            .filter_map(|event| match event {
+                DirectAgentOutput::UserPrompt { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        [text]
+    );
+
+    assert_eq!(core.intents.len(), 1);
+    let (start, bytes) = core.next_unsent().expect("released prompt");
+    assert_eq!(start, retry_end);
+    assert_eq!(
+        switch.runtime.intents,
+        [IntentV1 {
+            start: Some(start),
+            kind: OutboundKind::Prompt,
+            bytes: checkpoint::base64(&bytes),
+        }]
+    );
+    let saved = from_checkpoint(switch, core.offset());
+    assert_eq!(saved.status().conversation.as_deref(), Some("s3"));
+    let request: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(request["method"], "session/prompt");
+    assert_eq!(request["params"]["sessionId"], "s3");
+    assert_eq!(request["params"]["prompt"][0]["text"], text);
+    core.mark_sent(start);
+    core.acknowledged(start + bytes.len() as u64, InputOutcome::Written);
+    assert!(core.intents.is_empty());
+}
+
 /// Why: a clear's setup steps (the Guarded mode switch, the carried model
 /// and effort) wait on the agent's answer just as its `session/new` does,
 /// so an adopted setup step the host had not written yet must survive a
