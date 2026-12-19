@@ -67,3 +67,87 @@ verified the descriptions of the host's combined output and how repeated reports
 
 Gemini 4 Neon reviewed the in-app text at high effort. I applied 13 wording changes to Restart and recovery errors and
 retained two messages that identify exactly which field in a damaged checkpoint caused the failure.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since the plan's base, main gained host-connection-diagnostics (#5734, #5735),
+which changes how the helm and Hosts report a failed host connection; closed-editor-notice (#5751), which retires the
+desktop's returned-prompt note when a direct agent's editor closes; clear-retry-late-reply (#5750), a supervisor test
+for a late reply during a `/clear` retry; and documentation, queue and TODO bookkeeping. The rebase applied without
+conflicts and left the plan's changes exactly as the executor delivered them.
+
+The landing's cross-plan review found no interaction. As the report asked, it checked the late-reply test against this
+plan: the test's session has no saved model or effort, so it still checks what it was written to check (a late reply
+releases no prompt held for the retry), now through the new checkpoint format. It doesn't exercise a saved pair across a
+clear; this plan's own tests do. The closed-editor change doesn't interact with Restart's new refusal (Restart now
+refuses when it can't save the latest choice first), because that refusal happens before anything stops, so the editor
+stays open. Neither side bumped the wire protocol.
+
+#### The landing's spec review
+
+The spec review ran because main had gained code since the plan's base. Three reviewers each took part of the rules this
+change touches. The rule changes you approved on 2026-12-19 use the approved wording exactly: Restart keeps the
+session's model and effort choices, and "Restart with…" opens on the launch settings and clears the saved choices
+(R-QHC43, R-RXD4A). The executor's other rule edits follow from those decisions. Nothing main gained changes a rule this
+plan relies on.
+
+The review found two short rule summaries the plan rewrote that, read alone, allowed something their own details forbid;
+the landing fixed both (next section). The reviewers also noted optional items; none of them blocks the landing:
+
+- The docs pages for Antigravity, working in a session, and stop, restart and resume still say Restart goes back to the
+  launch's model and effort. The plan's note for the next docs refresh already names all three.
+- The plan's release-note question said no release note was needed, but the changelog entry the plan added describes the
+  new Restart behavior for users. Repository rules ask for one on a feature change, so the entry is right; the release
+  curation decides its wording.
+- Two narrow limits that other rules already state aren't repeated in the main rule for these choices: a switch made
+  before an already running session was upgraded isn't remembered, and a sudden power loss can lose a choice made just
+  before it. The report covers both.
+- The rule for `farhelm agent restart` says it runs only the session's stored launch. Read with the related rules, saved
+  choices still apply, but its wording could say so directly.
+
+#### Fixes the landing made
+
+- The summary of the rule on how saved choices apply at Restart (R-A6JEC) said Restart uses the exact saved model and
+  effort IDs. It did not say that the saved pair replaces both launch settings, so a setting the pair leaves unset is
+  left to the agent instead of reverting to the launch's choice. The summary now says so, as its detail already did.
+- The summary of the rule on when the supervisor records reported conversations and choices (R-K32D7) had dropped two
+  limits its detail keeps: nothing is recorded from a session the supervisor is still restoring, and each reported
+  conversation is tried only once, with retries only after a failed save. Both are back in the summary.
+
+Neither fix changes behavior or code. The landing didn't send them back for another review: each follows from detail the
+reviewers had already checked, the spec check still reports no errors and no new warnings, and neither touches a rule
+the reviewers hadn't already covered.
+
+Nothing in the executor's report became untrue.
+
+#### Checks
+
+Checks run now, on the plan's stack rebased onto the latest main with the landing's fixes (`57c794ca`), which is the
+tree that landed: `python3 -B scripts/spec-for check` (0 errors),
+`cargo fmt -p farhelm-supervisor -p farhelm-proto -p farhelm-fixtures -p farhelm -- --check`, `dprint check` on the
+changed Markdown, `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+`python3 scripts/check-agents-md.py`, `python -B scripts/check-test-sleeps.py` (no unexplained delays) and
+`git diff --check` on the stack's changes. All passed. After the merge, the landing confirmed that main matches the
+tested tree apart from the queue's own files.
+
+These ran on an arm64 Linux test machine against the rebased stack at `f0df5b6d`, before the landing's fixes. Those
+fixes changed only spec text, so the runs cover the code that landed. All passed:
+
+- `cargo clippy --all-targets -- -D warnings`.
+- The recorder run of `cargo nextest run -p farhelm-supervisor --lib` (run 3e0b86d9-3485-4fe3-baac-047b91a15603, 2116
+  passed). Twelve tests skipped because they are off by default: fixture writers, child-process helpers and
+  measurements.
+- The recorder run of the end-to-end direct agent and agent listing tests,
+  `cargo nextest run -p farhelm --test e2e -E 'test(/^direct_agents::/) | test(/^agent_listing_real_stack::/)'` (run
+  c914b8b1-4c33-4f65-ac03-35bcb2741e34, 40 passed). One passed test reported that it skipped its login-shell check
+  because that machine has no zsh, as in the executor's run.
+
+Reused: nothing from the executor's test runs. Main had gained a supervisor test in the code this plan changes since
+they ran, so the landing ran the affected suites again.
+
+Skipped: the full workspace suite, the GUI, installer and desktop suites, and live agent tests. The plan changes the
+supervisor, its tests and test fixtures, and the supervisor's database version number, none of it GUI, installer or
+desktop code; nothing main gained touches the GUI's handling of these choices, and live agent tests need a separate
+opt-in.
