@@ -331,11 +331,6 @@ links the current step to its larger objective and goes before any assignment (`
 
 ## Plan follow-ups
 
-- **Check recovery after taking back two queued prompts.** Disconnect after the host has saved only the first removal,
-  then repeat with both saved. Compare the restored queue, what the user saw before the disconnect and when Farhelm
-  warns that a prompt may still be sent. Use the existing direct-agent recovery fixtures. Effort:
-  `efforts/direct-agent-recovery.md`. Plan: `plans/queue/two-prompt-retractions.md`.
-
 - **Share the checks for a session that could still start after Restart failed.** Cover terminal and direct-agent
   restarts where the helper that starts the replacement might still be running. Check how Farhelm stops that helper and
   checks again for a newly started session. Share the common checks where the evidence and timing agree. Keep the
