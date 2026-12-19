@@ -33,3 +33,17 @@ the editor, including a notice still justified by attached files.
 After this step, can a caller still lose a draft or leave a stale notice by forgetting one of the operations? If notice
 handling outside history still drifts, consider sharing that next. Only consider a broader draft replacement operation
 once the common rules are clear. Stop if moving more state would duplicate the editor or obscure timing differences.
+
+## Review of prompt-history-exit
+
+[#5729](https://github.com/scode/farhelm/pull/5729/changes) put the decisions about the displaced draft and its notice
+together. Exiting history can restore a command choice only if entering history saved it. The existing review finding
+`trailing-history-walk-hidden-slash-drops-pick` describes losing the choice on entry when the menu runs out of room.
+Leave undo, paste timing and the separate notice after agent exit alone.
+
+Continue. Next TODO in Plan follow-ups
+
+**Keep the agent’s `/clear` selected across prompt history.** Pick the agent’s `/clear`, hide the menu by shrinking the
+available space, then go up into history and back down. Preserve the choice and test that Enter can’t silently run
+Farhelm’s `/clear` and discard queued prompts. Cover the existing review item
+`trailing-history-walk-hidden-slash-drops-pick`.
