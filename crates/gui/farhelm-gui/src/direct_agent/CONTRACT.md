@@ -45,9 +45,10 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 - R-A70GF: Beyond R-PXT0D, nothing is resent: an in-flight prompt settles on the supervisor's answer, returns refused
   once a later one settles, or on reattach by the snapshot, put back (a cut-off retraction only if it never went) or
   named beside a draft (uncertain after `/clear`); new runs and closed sessions drop it with a note. A put-back note
-  retires (keeping any count of others in history) when the editor empties (no text or chips), on `/clear`, or when an
-  edit or paste ends a walk without chips; refused setting changes, and setting changes leaving chips, keep it, and
-  setting changes leave all other notes intact (gaps in detail).
+  retires when the editor empties (no text or chips), when the closed status line replaces the editor, on `/clear`, or
+  when an edit or paste ends a walk without chips (keep the count of others in history, omitting Up while closed, unless
+  a new dropped-prompt warning takes precedence). Refused setting changes, and setting changes leaving chips, keep it,
+  and setting changes leave all other notes intact (gaps in detail).
 - R-48NJ4: An undecodable binary frame or a catch-up shape breach (each attachment starts with its one snapshot) is a
   protocol fault the surface restarts on the terminal's fault ladder, ending on a red "Agent stream error" band.
 - R-67S0N: Beyond R-TVR0D, all agent/host text renders via the host-text element; completions and restored command names
@@ -162,8 +163,10 @@ chip then retires the note only when that draft is empty, R-F8PMQ), when `/clear
 chips remain, since they belong to the next prompt, R-QHC43), or when an edit—or a paste over an escaped command name,
 whether or not the text changes—ends a history walk onto a recalled entry with no attachment chips (leaving the
 set-aside draft out of the editor, R-F8PMQ; stepping back out of a walk with `Down` keeps the note). Uploads still under
-way do not hold the note. When that note also counted other prompts handed back to the prompt history, retiring it keeps
-that standalone count (and its lost-attachment count) rather than clearing the note.
+way do not hold the note. The note also retires when the closed status line replaces the editor (R-F20D9), even with a
+kept draft or visible chips. When that note also counted other prompts handed back to the prompt history, retiring it
+keeps that standalone count (and its lost-attachment count) rather than clearing the note. On a closed surface the
+standalone count omits the Up hint. A new warning naming a dropped prompt still takes precedence.
 
 A setting change such as `/model` or `/effort` sends no prompt and settles none, so if it is refused it leaves every
 note this rule describes in place, and if it is dispatched it leaves every note in place except a put-back note when the
@@ -186,7 +189,7 @@ the agent, one held), the two rows can show the wrong way round until both settl
 
 Accepted gap: outside a history walk, replacing the entire put-back prompt's text with non-empty text in one edit or
 paste (such as Select All followed by typing or pasting) never empties the editor, so the put-back note stays until the
-editor empties or a prompt or command clears it.
+editor empties, a prompt or command clears the note, or the closed status line replaces the editor.
 
 enforced_by: test:tests.rs::a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent,
 test:tests.rs::a_replacement_run_drops_prompts_on_their_way_with_a_note_even_without_a_separator,
@@ -225,6 +228,10 @@ test:tests.rs::a_restart_names_an_attachment_only_prompt_rather_than_taking_it_f
 test:tests.rs::the_editors_refusals_show_beside_the_note_about_a_prompt_put_back,
 test:tests.rs::emptying_the_editor_retires_the_note_that_a_prompt_is_back_in_it,
 test:tests.rs::the_note_over_a_put_back_prompt_goes_with_its_last_chip,
+test:tests.rs::an_exit_retires_the_put_back_note_and_keeps_the_draft,
+test:tests.rs::a_failed_setup_retires_the_put_back_note_even_with_a_chip,
+test:tests.rs::a_closed_snapshot_keeps_the_history_count_without_up_even_before_replay_ends,
+test:tests.rs::a_new_dropped_prompt_warning_takes_precedence_over_the_history_count,
 test:tests.rs::clear_retires_the_note_that_a_prompt_is_back_in_the_editor,
 test:tests.rs::clearing_the_editor_leaves_the_notes_naming_prompts_never_put_back,
 test:tests.rs::emptying_the_editor_keeps_the_count_of_prompts_left_in_the_history,

@@ -851,10 +851,6 @@ consequences.
   instead of `sent_prompts()`, so an earlier attachment-only prompt causes a retracted attachment-only prompt to route
   to `maybe_sent` and drop its chips into prompt history (`R-A70GF`/`R-DBDAA` also still say "of its text").
 
-- [`trailing-closed-agent-leaves-put-back-note.md`](trailing-closed-agent-leaves-put-back-note.md) —
-  `DirectAgentView::drop_unsendable` omits `put_back_gone()` when `self.restore` and `self.in_flight` are empty, leaving
-  `Unsent::Restored` ("it is back in the editor") stuck above a closed surface with no editor and no way to dismiss it.
-
 - [`trailing-screenshot-scenes-stale-5669-waits.md`](trailing-screenshot-scenes-stale-5669-waits.md) — Maintainer
   tooling: 15 scenes in `docs/gpui/screenshot-scenes.json` still wait (`--text`/`--gone`) on pre-`#5669` strings across
   launcher/templates, Containers settings, session list/sort menus, Add host, host menu, host settings, and host
