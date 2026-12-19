@@ -1,9 +1,9 @@
 //! Opt-in checks that the installed CLIs still accept Farhelm's launch and resume commands.
 //!
-//! Each test owns a new workspace, supervisor state and terminal host. Vendors normally keep their login and
-//! settings. Browser opener cases start logged out in private homes. An agent whose Farhelm hooks are global files
-//! gets Farhelm's real setup run into a private copy of its configuration (`private_config`). Each category declares
-//! which agents it exercises and reuses this module's supervisor, terminal and verdict handling.
+//! Each test owns a new workspace, supervisor state and terminal host. Most use the ordinary vendor login and
+//! settings. Browser opener and credential delivery cases start in private homes with no login. Agents with global
+//! hook files get Farhelm's real setup in a private copy of their configuration (`private_config`). Each category
+//! declares which agents it exercises and reuses this module's supervisor, terminal and verdict handling.
 
 mod private_config;
 
@@ -1445,17 +1445,13 @@ impl DriftEnv<'_> {
         extras: farhelm_helm::CreateExtras,
         check: impl AsyncFnOnce(&str) -> Result<T, DriftError>,
     ) -> Result<T, DriftError> {
+        let work = self.work.to_str().ok_or_else(|| {
+            anyhow::anyhow!("drift workspace is not UTF-8: {}", self.work.display())
+        })?;
         self.session_cleanup.begin_create();
         let session = self
             .client
-            .create_session_with_extras(
-                &self.work.to_string_lossy(),
-                launch,
-                None,
-                COLS,
-                ROWS,
-                extras,
-            )
+            .create_session_with_extras(work, launch, None, COLS, ROWS, extras)
             .await?;
         self.session_cleanup
             .check_and_delete(check(&session.id), self.client.delete_session(&session.id))
@@ -1491,6 +1487,11 @@ fn prepare_private_codex_home(home: &Path) -> anyhow::Result<()> {
         .mode(0o600)
         .open(home.join("auth.json"))?
         .write_all(br#"{"OPENAI_API_KEY":"sk-farhelm-probe"}"#)?;
+    prepare_private_codex_home_without_auth(home)
+}
+
+/// Credential delivery needs the same updater settings but must reach its endpoint with no login of its own.
+fn prepare_private_codex_home_without_auth(home: &Path) -> anyhow::Result<()> {
     std::fs::write(home.join("config.toml"), "")?;
     let (settings, contents) = DAEMON_SETTINGS;
     let settings = home.join(settings);
@@ -1512,9 +1513,12 @@ fn prepare_private_codex_home(home: &Path) -> anyhow::Result<()> {
 /// (R-T7RS3), and that probe would follow a wrapper too; the launch environment gives the login shell, the probe and
 /// Codex the same private home without any case composing a wrapper, so the profile lands where Codex reads it.
 fn codex_home_launch_env(home: &Path) -> anyhow::Result<(String, String)> {
-    let home = home
-        .to_str()
-        .ok_or_else(|| anyhow::anyhow!("the private CODEX_HOME path is not UTF-8"))?;
+    let home = home.to_str().ok_or_else(|| {
+        anyhow::anyhow!(
+            "the private CODEX_HOME path is not UTF-8: {}",
+            home.display()
+        )
+    })?;
     Ok(("CODEX_HOME".into(), home.into()))
 }
 
@@ -1798,6 +1802,7 @@ mod base;
 mod browser_opener;
 mod capture_timing_hooks;
 mod conversation_rotation;
+mod credential_delivery;
 mod initial_prompt;
 mod instructions_delivery;
 mod model_selection;

@@ -222,11 +222,6 @@ links the current step to its larger objective and goes before any assignment (`
 
 ### Drift test feature coverage
 
-- **Drift tests: environment and recipe credential delivery.** Using isolated Claude (`CLAUDE_CONFIG_DIR`) and Codex
-  (`CODEX_HOME`) directories and a local loopback stub HTTP endpoint (zero API cost), verify real Claude and Codex CLIs
-  still honor Farhelm's generated credential configuration and send requests to the configured `base_url` with the
-  expected auth header. Plan: `plans/queue/drift-credential-delivery.md`.
-
 - **Drift tests: wrapper prefixes and declared command launches.** Verify shell (`bash -c`) and `env` wrapper prefixes
   and declared command launches (`{farhelm_args}`, `{cwd}`, `{codex:trusted-cwd}`) end to end across agents,
   specifically proving conversation capture and Restart survive `exec`-based wrappers on Grok and OMP and resident
