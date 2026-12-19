@@ -97,6 +97,7 @@ use std::sync::Arc;
 /// Shared machine execution routes for transport, provisioning and credentials.
 mod access;
 mod client;
+mod diagnostic;
 mod downloads;
 mod environment;
 pub use client::{

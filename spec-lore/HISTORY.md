@@ -691,6 +691,9 @@ retired: R-976QA
   two sections carry an unsaved dot. R-FDMZZ now names the sidebar and the shown section's heading among what stays put;
   R-WTKZZ's button is now the footer's Save rather than Save credentials, with the whole selection and delivery
   unchanged; source: maintainer decision 2026-12-18 on the planning questions page of `redesign-host-settings-dialog`.
+- 2026-12-19 (R-9AFPY): The maintainer approved showing SSH’s own errors after a question, accepting that SSH may echo
+  an answer in the local GUI and Copy. Farhelm never saves the answer to scrub it from output. Source is the
+  host-connection-diagnostics plan.
 
 ## Host setup and provisioning
 

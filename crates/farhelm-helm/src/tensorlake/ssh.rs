@@ -133,11 +133,9 @@ impl TensorlakeSshAccess {
     /// is an error and still shows (checked live), which is all
     /// [`classify`] reads.
     ///
-    /// Not for a host's shared connections: their failure text is ssh's
-    /// stderr tail, and OpenSSH logs a server's disconnect reason
-    /// ("Received disconnect from …", how the gateway says why it refused a
-    /// connection) at its informational level, which `LogLevel=ERROR` would
-    /// hide from the host's diagnostics.
+    /// Host connections leave the log level alone. OpenSSH logs the server's
+    /// disconnect reason ("Received disconnect from …") below ERROR. The
+    /// bounded stderr excerpt can then show why the gateway refused a host.
     pub(crate) fn oneshot_options(&self) -> Result<Vec<String>, String> {
         let mut options = self.options()?;
         options.push("LogLevel=ERROR".to_string());

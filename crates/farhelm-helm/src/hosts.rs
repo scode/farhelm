@@ -248,7 +248,9 @@ pub use farhelm_proto::is_development_build;
 /// answers an agent's `hosts` verb from this exact listing rather than a
 /// second one of its own — the point of routing an agent's questions
 /// through the helm is that the agent and the user see one fleet, and two
-/// assemblies would eventually disagree. It takes `&AppState` and no axum
+/// assemblies would eventually disagree. Only the GUI can receive this
+/// view whole. The relay's projection omits private connection failures.
+/// This takes `&AppState` and no axum
 /// extractor, so there is nothing to unwrap for a non-HTTP caller.
 pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>> {
     let rows: std::collections::HashMap<HostId, HostRow> = state
@@ -339,6 +341,7 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                 icon: registry.map(|row| row.icon).unwrap_or_default(),
                 color: registry.map(|row| row.color).unwrap_or_default(),
                 state: HostStateView::from(&snapshot.state),
+                connection_failure: snapshot.connection_failure,
                 incarnation: snapshot.incarnation,
                 trash_epoch: state.trash_requests.epoch(snapshot.id),
                 wake_outcome: state.manager.wake_outcome(snapshot.id),

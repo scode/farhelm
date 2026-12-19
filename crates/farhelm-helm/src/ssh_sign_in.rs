@@ -17,6 +17,7 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 use uuid::Uuid;
 
 use crate::askpass::{self, Answer, Questions};
+use crate::diagnostic::CommandFailure;
 use crate::ssh::{self, SharedConnection, SshAccess};
 use crate::transport::{SshExit, SshObservation, SshSnapshot};
 
@@ -163,7 +164,17 @@ impl SignIn {
             SharedConnection::Provisioning,
             &access,
         )?;
-        control_is_live(program, &args, deadline).await
+        Ok(matches!(
+            check_master(
+                program,
+                &args,
+                deadline,
+                SharedConnection::Provisioning,
+                false
+            )
+            .await?,
+            Master::Live
+        ))
     }
 
     /// Reuse a live shared connection, even one Farhelm did not start. If sharing is unavailable the ordinary client
@@ -186,15 +197,22 @@ impl SignIn {
             return Ok(());
         };
         let args = ssh::ssh_base_args(destination, &self.state_dir, connection, &access)?;
-        if control_is_live(program, &args, deadline).await? {
+        let sessions = connection == SharedConnection::Supervisor;
+        if matches!(
+            check_master(program, &args, deadline, connection, false).await?,
+            Master::Live
+        ) {
             return Ok(());
         }
-        let path = control_path(program, &args, deadline).await?;
+        let path = control_path(program, &args, deadline, connection).await?;
         let gate = self.gate(path);
         let _turn = timeout_at(deadline, gate.lock())
             .await
             .context("waiting for an SSH sign-in turn")?;
-        if control_is_live(program, &args, deadline).await? {
+        if matches!(
+            check_master(program, &args, deadline, connection, false).await?,
+            Master::Live
+        ) {
             return Ok(());
         }
 
@@ -238,7 +256,11 @@ impl SignIn {
             .env(askpass::ASKPASS_SSH_PROGRAM_ENV, program)
             .env("PATH", search)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(if sessions {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         // SAFETY: setsid is async-signal-safe. It drops the controlling terminal and puts ssh, the helper and any
@@ -252,7 +274,11 @@ impl SignIn {
                 }
             });
         }
-        let mut process = InteractiveChild::new(command.spawn().context("starting SSH sign-in")?);
+        let child = command
+            .spawn()
+            .context("starting SSH sign-in")
+            .map_err(|error| launch_failure(&command, "SSH sign-in", connection, error))?;
+        let mut process = InteractiveChild::new(child, sessions);
         let result = process
             .run(listener, &self.questions, attempt, deadline, on_question)
             .await;
@@ -263,21 +289,64 @@ impl SignIn {
             Ok(status) => status,
             Err(error) => {
                 let _ = process.cancel().await;
-                return Err(if process.has_asked() {
+                // The run loop only returns local errors here. Neither
+                // question text nor answers are part of those errors.
+                let cause = (!error.is::<SignInNeeded>() && !error.is::<BeforeQuestion>())
+                    .then(|| format!("{error:#}"));
+                let failure = if process.has_asked() {
                     SignInNeeded.into()
                 } else {
                     error
-                });
+                };
+                if !sessions {
+                    return Err(failure);
+                }
+                // A local kill is no evidence of a natural exit by SSH.
+                let mut evidence = process.output.failure(&command, process.step, None).await;
+                if let Some(cause) = cause {
+                    evidence = evidence.with_cause(&cause);
+                }
+                return Err(attach(failure, evidence));
             }
         };
         // A host may restrict the commands it will run. The socket's answer proves authentication even if the
         // throwaway command was refused. Explicit cancellation never reaches this check.
-        match control_is_live(program, &args, Instant::now() + connect_timeout).await {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(process.without_master(status).await),
-            _ if process.has_asked() => Err(SignInNeeded.into()),
-            Err(error) => Err(error),
+        let check = check_master(
+            program,
+            &args,
+            Instant::now() + connect_timeout,
+            connection,
+            sessions && status.success(),
+        )
+        .await;
+        let (error, check_evidence) = match check {
+            Ok(Master::Live) => return Ok(()),
+            Ok(Master::Missing(evidence)) => (process.without_master(status).await, evidence),
+            Err(error) => {
+                let evidence = error.downcast_ref::<CommandFailure>().cloned();
+                (
+                    if process.has_asked() {
+                        SignInNeeded.into()
+                    } else {
+                        error
+                    },
+                    evidence,
+                )
+            }
+        };
+        if !sessions {
+            return Err(error);
         }
+        let step = if status.success() {
+            "SSH sign-in finished, but Farhelm could not verify the shared connection"
+        } else {
+            "SSH sign-in"
+        };
+        let mut evidence = process.output.failure(&command, step, Some(status)).await;
+        if let Some(check) = check_evidence {
+            evidence = evidence.and_then_command(check);
+        }
+        Err(attach(error, evidence))
     }
 }
 
@@ -290,58 +359,328 @@ fn inspection(program: &Path, args: &[String], inserted: &[&str]) -> Command {
         .args(inserted)
         .args(destination)
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     command
 }
 
-async fn control_is_live(
+/// Keep the manager's two classification markers downcastable. For other
+/// failures it prints the entire chain. Wrapping the public message around
+/// the same error would repeat it in logs and agent refusals.
+fn attach(error: anyhow::Error, detail: CommandFailure) -> anyhow::Error {
+    if error.is::<SignInNeeded>() || error.is::<BeforeQuestion>() {
+        error.context(detail)
+    } else {
+        detail.with_message(format!("{error:#}")).into()
+    }
+}
+
+/// A spawn error has no exit status or child output. Preserve the local
+/// cause, including the underlying OS error when the caller added context.
+fn launch_failure(
+    command: &Command,
+    step: &str,
+    connection: SharedConnection,
+    error: anyhow::Error,
+) -> anyhow::Error {
+    if connection == SharedConnection::Provisioning {
+        return error;
+    }
+    let evidence =
+        command_failure(command, step, false, None, &[], &[]).with_cause(&format!("{error:#}"));
+    attach(error, evidence)
+}
+
+/// Capture only the invocation itself. In particular the environment holds
+/// the path to the private askpass socket.
+fn command_failure(
+    command: &Command,
+    step: &str,
+    started: bool,
+    status: Option<ExitStatus>,
+    stderr: &[u8],
+    stdout: &[u8],
+) -> CommandFailure {
+    let command = command.as_std();
+    let args = command
+        .get_args()
+        .map(ToOwned::to_owned)
+        .collect::<Vec<_>>();
+    CommandFailure::new(
+        step,
+        started,
+        command.get_program(),
+        &args,
+        status,
+        stderr,
+        stdout,
+    )
+}
+
+/// A missing socket is expected before sign-in and after a failed login.
+/// Only a missing socket after exit 0 needs a separate explanation.
+enum Master {
+    Live,
+    Missing(Option<CommandFailure>),
+}
+
+/// A normal negative check drives the next step. A failure to run the
+/// check at all ends sign-in, even before SSH has asked anything.
+async fn check_master(
     program: &Path,
     args: &[String],
     deadline: Instant,
-) -> anyhow::Result<bool> {
-    let status = timeout_at(
-        deadline,
-        inspection(program, args, &["-O", "check"])
-            .stdout(Stdio::null())
-            .status(),
-    )
-    .await
-    .context("checking the shared SSH socket timed out")??;
-    Ok(status.success())
+    connection: SharedConnection,
+    explain_missing: bool,
+) -> anyhow::Result<Master> {
+    let mut command = inspection(program, args, &["-O", "check"]);
+    let step = "Checking the shared SSH connection";
+    let mut child = command
+        .spawn()
+        .map_err(|error| launch_failure(&command, step, connection, error.into()))?;
+    let mut output = SignInOutput::new(&mut child, true);
+    let result = timeout_at(deadline, child.wait())
+        .await
+        .context("checking the shared SSH socket timed out")
+        .and_then(|status| status.map_err(anyhow::Error::from));
+    match result {
+        Ok(status) if status.success() => Ok(Master::Live),
+        Ok(status) if explain_missing => Ok(Master::Missing(Some(
+            output.failure(&command, step, Some(status)).await,
+        ))),
+        Ok(_) => Ok(Master::Missing(None)),
+        Err(error) if connection == SharedConnection::Provisioning => Err(error),
+        Err(error) => {
+            let evidence = output
+                .failure(&command, step, None)
+                .await
+                .with_cause(&error.to_string());
+            Err(attach(error, evidence))
+        }
+    }
 }
 
+/// Read the control path from the config in full, separately from diagnostics.
+/// Even a failed or partial dump can contain credentials in e.g. ProxyCommand.
 async fn control_path(
     program: &Path,
     args: &[String],
     deadline: Instant,
+    connection: SharedConnection,
 ) -> anyhow::Result<PathBuf> {
-    let mut child = inspection(program, args, &["-G"])
-        .stdout(Stdio::piped())
-        .spawn()?;
-    // A local configuration may contain arbitrary names, but an oversized dump cannot hold memory or a turn open.
-    let mut output = Vec::new();
+    let mut command = inspection(program, args, &["-G"]);
+    let step = "Reading the shared SSH socket path";
+    let mut child = command
+        .spawn()
+        .map_err(|error| launch_failure(&command, step, connection, error.into()))?;
     let mut stdout = child
         .stdout
         .take()
         .expect("ssh -G stdout is piped")
         .take(128 * 1024);
-    let status = timeout_at(deadline, async {
-        stdout.read_to_end(&mut output).await?;
-        child.wait().await
-    })
-    .await
-    .context("reading the shared SSH socket path timed out")??;
-    anyhow::ensure!(
-        status.success(),
-        "could not read the shared SSH socket path"
-    );
-    let words = std::str::from_utf8(&output).context("SSH configuration is not UTF-8")?;
-    let path = words
-        .lines()
-        .find_map(|line| line.strip_prefix("controlpath "))
-        .context("SSH did not report a shared socket")?;
-    Ok(PathBuf::from(path))
+    let mut output = SignInOutput::new(&mut child, true);
+    let mut config = Vec::new();
+    let mut exit = None;
+    let result: anyhow::Result<PathBuf> = async {
+        let status = timeout_at(deadline, async {
+            stdout.read_to_end(&mut config).await?;
+            child.wait().await
+        })
+        .await
+        .context("reading the shared SSH socket path timed out")??;
+        exit = Some(status);
+        anyhow::ensure!(
+            status.success(),
+            "could not read the shared SSH socket path"
+        );
+        let words = std::str::from_utf8(&config).context("SSH configuration is not UTF-8")?;
+        let path = words
+            .lines()
+            .find_map(|line| line.strip_prefix("controlpath "))
+            .context("SSH did not report a shared socket")?;
+        Ok(PathBuf::from(path))
+    }
+    .await;
+    match result {
+        Ok(path) => Ok(path),
+        Err(error) if connection == SharedConnection::Provisioning => Err(error),
+        Err(error) => {
+            observe_outside_config(&config, &output.stdout);
+            let evidence = output
+                .failure(&command, step, exit)
+                .await
+                .with_cause(&error.to_string());
+            Err(attach(error, evidence))
+        }
+    }
+}
+
+/// A wrapper can print errors on either side of an incomplete `ssh -G`
+/// dump. Omit everything from the first recognized directive through the
+/// last, including unknown directives in between. A new keyword on its own
+/// is indistinguishable from prose. Treat assignments and quoted values
+/// as settings even when a wrapper uses mixed-case names.
+fn observe_outside_config(config: &[u8], output: &SshObservation) {
+    const SCALAR: &str = "
+        addressfamily batchmode bindaddress canonicalizefallbacklocal canonicalizehostname
+        canonicalizemaxdots checkhostip clearallforwardings compression connectionattempts
+        connecttimeout controlmaster controlpersist enableescapecommandline enablesshkeysign
+        escapechar exitonforwardfailure fingerprinthash forkafterauthentication forwardx11
+        forwardx11timeout forwardx11trusted gatewayports gssapiauthentication gssapidelegatecredentials
+        gssapikeyexchange gssapirenewalforcesrekey gssapitrustdns hashknownhosts host
+        hostbasedauthentication hostname identitiesonly kbdinteractiveauthentication loglevel
+        nohostauthenticationforlocalhost numberofpasswordprompts obscurekeystroketiming
+        passwordauthentication permitlocalcommand port proxyusefdpass pubkeyauthentication
+        requesttty requiredrsasize serveralivecountmax serveraliveinterval sessiontype stdinnull
+        streamlocalbindmask streamlocalbindunlink stricthostkeychecking syslogfacility tcpkeepalive
+        tunnel tunneldevice updatehostkeys usekeychain user verifyhostkeydns visualhostkey";
+    // Paths, commands and lists can all contain spaces. Err on the side of
+    // withholding an ambiguous record, especially for proxy and environment data.
+    const FREE_FORM: &str = "
+        addkeystoagent bindinterface canonicaldomains canonicalizepermittedcnames casignaturealgorithms
+        certificatefile channeltimeout ciphers controlpath dynamicforward forwardagent globalknownhostsfile
+        gssapiclientidentity gssapikexalgorithms gssapiserveridentity hostbasedacceptedalgorithms
+        hostkeyalgorithms hostkeyalias identityagent identityfile ignoreunknown include ipqos
+        kbdinteractivedevices kexalgorithms knownhostscommand localcommand localforward logverbose macs
+        match permitremoteopen pkcs11provider preferredauthentications proxycommand proxyjump
+        pubkeyacceptedalgorithms pubkeyacceptedkeytypes rekeylimit remotecommand remoteforward
+        revokedhostkeys securitykeyprovider sendenv setenv tag userknownhostsfile xauthlocation";
+    let mut first = None;
+    let mut end = 0;
+    let mut offset = 0;
+    for line in config.split_inclusive(|b| *b == b'\n') {
+        let record = line.trim_ascii();
+        let key = record
+            .split(|b| b.is_ascii_whitespace() || *b == b'=')
+            .next()
+            .unwrap_or_default();
+        // A resolved host or user normally has one value. A sentence
+        // such as "Host key verification failed." can start with the
+        // same word. Never apply this heuristic to free-form commands.
+        let value = record[key.len()..].trim_ascii_start();
+        let scalar = matches!(value.first(), Some(b'=' | b'"' | b'\''))
+            || !value.iter().any(u8::is_ascii_whitespace);
+        let matches_key = |name: &str| key.eq_ignore_ascii_case(name.as_bytes());
+        if !value.is_empty()
+            && (FREE_FORM.split_ascii_whitespace().any(matches_key)
+                || (scalar && SCALAR.split_ascii_whitespace().any(matches_key)))
+        {
+            first.get_or_insert(offset);
+            end = offset + line.len();
+        }
+        offset += line.len();
+    }
+    if let Some(start) = first {
+        output.observe_chunk(&config[..start]);
+    }
+    output.observe_chunk(&config[end..]);
+}
+
+/// Sign-in output has no tracing relay. Keep the same bounded tail as the
+/// supervisor dial and close the pipes on cancellation even if a proxy
+/// inherited them.
+struct SignInOutput {
+    stderr: SshObservation,
+    stdout: SshObservation,
+    drain: Option<tokio::task::JoinHandle<()>>,
+    question_seen: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl SignInOutput {
+    /// Setup still discards everything after the first question. Only a
+    /// failed sessions sign-in can surface a peer's echo in the local GUI.
+    fn new(child: &mut Child, sessions: bool) -> Self {
+        let stderr = SshObservation::new();
+        let stdout = SshObservation::new();
+        let question_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let drain = child.stderr.take().map(|pipe| {
+            let out = child.stdout.take();
+            let err_tail = stderr.clone();
+            let out_tail = stdout.clone();
+            let asked = Arc::clone(&question_seen);
+            tokio::spawn(async move {
+                tokio::join!(
+                    Self::read(pipe, err_tail, || sessions
+                        || !asked.load(std::sync::atomic::Ordering::Acquire)),
+                    async {
+                        if let Some(out) = out {
+                            Self::read(out, out_tail, || true).await;
+                        }
+                    },
+                );
+            })
+        });
+        Self {
+            stderr,
+            stdout,
+            drain,
+            question_seen,
+        }
+    }
+
+    /// Even after setup stops retaining output we must drain it. A blocked
+    /// SSH child cannot finish authenticating or leave us its master.
+    async fn read(
+        mut pipe: impl tokio::io::AsyncRead + Unpin,
+        tail: SshObservation,
+        retain: impl Fn() -> bool,
+    ) {
+        let mut bytes = [0u8; 4096];
+        while let Ok(count @ 1..) = pipe.read(&mut bytes).await {
+            if retain() {
+                tail.observe_chunk(&bytes[..count]);
+            }
+        }
+    }
+
+    /// Share one short allowance between public pre-question and GUI-only
+    /// snapshots. Never wait for a proxy that outlived the SSH client.
+    async fn settle(&mut self) {
+        // Keep the handle in self across the await so cancellation still
+        // runs the abort in Drop.
+        if let Some(drain) = &mut self.drain {
+            if tokio::time::timeout(DIAGNOSTIC_SETTLE, &mut *drain)
+                .await
+                .is_err()
+            {
+                drain.abort();
+            }
+            self.drain = None;
+        }
+    }
+
+    /// Snapshot immediately on a timeout. Only a natural exit gets a
+    /// chance to collect the last bytes still in the pipes.
+    async fn failure(
+        &mut self,
+        command: &Command,
+        step: &str,
+        status: Option<ExitStatus>,
+    ) -> CommandFailure {
+        if status.is_some() {
+            self.settle().await;
+        }
+        let (stderr, err_cut) = self.stderr.snapshot().diagnostic_stderr();
+        let (stdout, out_cut) = self.stdout.snapshot().diagnostic_stderr();
+        let mut evidence = command_failure(command, step, true, status, &stderr, &stdout);
+        if err_cut {
+            evidence = evidence.stderr_truncated();
+        }
+        if out_cut {
+            evidence.stdout_truncated()
+        } else {
+            evidence
+        }
+    }
+}
+
+impl Drop for SignInOutput {
+    fn drop(&mut self) {
+        if let Some(drain) = self.drain.take() {
+            drain.abort();
+        }
+    }
 }
 
 /// The socket remains open until cancellation has signalled the process group. Giving a still-running ssh an EOF
@@ -349,43 +688,24 @@ async fn control_path(
 struct InteractiveChild {
     child: Child,
     helper: Option<UnixStream>,
-    stderr: SshObservation,
-    drain: Option<tokio::task::JoinHandle<()>>,
-    question_seen: Arc<std::sync::atomic::AtomicBool>,
+    output: SignInOutput,
+    step: &'static str,
 }
 
 impl InteractiveChild {
     /// Once any question was shown, another automatic attempt could prompt again after the user chose to stop.
     fn has_asked(&self) -> bool {
-        self.question_seen
+        self.output
+            .question_seen
             .load(std::sync::atomic::Ordering::Acquire)
     }
 
-    /// Drain stderr without tracing it. Once a question is visible, its remote peer could echo whatever the user
-    /// sends. Only output from a command that asked nothing can contribute to a connection diagnosis.
-    fn new(mut child: Child) -> Self {
-        use std::sync::atomic::{AtomicBool, Ordering};
-
-        let stderr = SshObservation::new();
-        let question_seen = Arc::new(AtomicBool::new(false));
-        let drain = child.stderr.take().map(|mut pipe| {
-            let observed = stderr.clone();
-            let question_seen = Arc::clone(&question_seen);
-            tokio::spawn(async move {
-                let mut bytes = [0u8; 4096];
-                while let Ok(count @ 1..) = pipe.read(&mut bytes).await {
-                    if !question_seen.load(Ordering::Acquire) {
-                        let _ = observed.observe_chunk(&bytes[..count]);
-                    }
-                }
-            })
-        });
+    fn new(mut child: Child, sessions: bool) -> Self {
         Self {
+            output: SignInOutput::new(&mut child, sessions),
             child,
             helper: None,
-            stderr,
-            drain,
-            question_seen,
+            step: "SSH sign-in",
         }
     }
 
@@ -437,7 +757,8 @@ impl InteractiveChild {
                 Err(error) => return Err(error).context("reading the SSH question"),
             };
             deadline = Instant::now() + QUESTION_LIFETIME;
-            self.question_seen
+            self.output
+                .question_seen
                 .store(true, std::sync::atomic::Ordering::Release);
             on_question(true);
             let mut question = questions.open(
@@ -460,7 +781,10 @@ impl InteractiveChild {
             tokio::select! {
                 biased;
                 status = self.child.wait() => return status.context("waiting for the SSH sign-in client"),
-                _ = sleep_until(deadline) => return Err(SignInNeeded.into()),
+                _ = sleep_until(deadline) => {
+                    self.step = "SSH sign-in question expired";
+                    return Err(SignInNeeded.into());
+                }
                 ended = stream.read_u8() => {
                     if !notice || !ended.is_err_and(|error| error.kind() == std::io::ErrorKind::UnexpectedEof) {
                         return Err(SignInNeeded.into());
@@ -472,7 +796,11 @@ impl InteractiveChild {
                             return Err(SignInNeeded.into());
                         }
                     }
-                    Ok(Answer::Cancel) | Err(_) => return Err(SignInNeeded.into()),
+                    Ok(Answer::Cancel) => {
+                        self.step = "SSH sign-in cancelled";
+                        return Err(SignInNeeded.into());
+                    }
+                    Err(_) => return Err(SignInNeeded.into()),
                 },
             }
             drop(question);
@@ -481,6 +809,8 @@ impl InteractiveChild {
         }
     }
 
+    /// Preserve the public failure classification. After a question the
+    /// only public information is the freeze, even on exit 255.
     async fn without_master(&mut self, status: ExitStatus) -> anyhow::Error {
         if self.has_asked() {
             SignInNeeded.into()
@@ -489,10 +819,8 @@ impl InteractiveChild {
         } else if status.code() != Some(255) {
             anyhow::anyhow!("the SSH sign-in command exited with {status}")
         } else {
-            if let Some(drain) = &mut self.drain {
-                let _ = tokio::time::timeout(DIAGNOSTIC_SETTLE, drain).await;
-            }
-            let mut stderr = self.stderr.snapshot();
+            self.output.settle().await;
+            let mut stderr = self.output.stderr.snapshot();
             stderr.exit = Some(SshExit::Status(status));
             BeforeQuestion {
                 snapshot: stderr,
@@ -503,12 +831,13 @@ impl InteractiveChild {
     }
 
     /// Before a question opens, carry only real diagnostic evidence into the ordinary connection failure.
-    fn expired(&self) -> anyhow::Error {
+    fn expired(&mut self) -> anyhow::Error {
+        self.step = "SSH sign-in timed out";
         if self.has_asked() {
             SignInNeeded.into()
         } else {
             BeforeQuestion {
-                snapshot: self.stderr.snapshot(),
+                snapshot: self.output.stderr.snapshot(),
                 timed_out: true,
             }
             .into()
@@ -519,9 +848,6 @@ impl InteractiveChild {
 impl Drop for InteractiveChild {
     fn drop(&mut self) {
         self.stop();
-        if let Some(drain) = self.drain.take() {
-            drain.abort();
-        }
     }
 }
 

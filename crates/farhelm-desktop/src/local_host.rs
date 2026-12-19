@@ -88,6 +88,7 @@ pub(crate) mod tests {
             icon: Default::default(),
             color: Default::default(),
             state,
+            connection_failure: None,
             incarnation: 0,
             trash_epoch: 0,
             wake_outcome: None,

@@ -3,6 +3,7 @@
 //! The local daemon supplies both the connection address and the SSH host keys. Keep them together so a name
 //! resolved from Tailscale never sends OpenSSH to a different address or falls back to its ordinary trust store.
 
+use crate::diagnostic::CommandFailure;
 use anyhow::{Context, anyhow, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
@@ -18,12 +19,13 @@ use std::{
         fs::{DirBuilderExt, FileTypeExt as _, MetadataExt, PermissionsExt},
     },
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{ExitStatus, Stdio},
     sync::{Arc, LazyLock, Mutex, Weak},
     time::Duration,
 };
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
+const STATUS_ARGS: [&str; 2] = ["status", "--json"];
 const CONTROL_DIR_PREFIX: &str = "fhs-";
 const CONTROL_DIR_RANDOM_BYTES: usize = 10;
 const CONTROL_DIR_BASENAME_LEN: usize = CONTROL_DIR_PREFIX.len() + CONTROL_DIR_RANDOM_BYTES;
@@ -109,7 +111,8 @@ impl TailscaleSshAccess {
         } else {
             Vec::new()
         };
-        let program = find_program(std::env::var_os("PATH").as_deref(), &fallbacks)?;
+        let program = find_program(std::env::var_os("PATH").as_deref(), &fallbacks)
+            .map_err(|error| status_failure(Path::new("tailscale"), None, &[], None, error))?;
         Self::prepare_with(&program, state, Path::new("/tmp"), destination).await
     }
 
@@ -121,33 +124,7 @@ impl TailscaleSshAccess {
         destination: &str,
     ) -> anyhow::Result<Self> {
         let host = destination_host(destination)?;
-        let output = tokio::time::timeout(STATUS_TIMEOUT, status_command(program).output())
-            .await
-            .context("Tailscale took too long to answer. Check that it is running and retry.")?
-            .context("Could not run the local Tailscale command")?;
-        // Some non-running states still emit JSON and return nonzero. Preserve the useful daemon verdict.
-        let status: Status = serde_json::from_slice(&output.stdout).map_err(|error| {
-            if output.status.success() {
-                anyhow!(error).context("Could not read the local Tailscale status")
-            } else {
-                anyhow!("Could not read Tailscale status. Start Tailscale and retry.")
-            }
-        })?;
-        ensure!(
-            status.backend_state == "Running",
-            "Tailscale is not running. Start Tailscale and retry."
-        );
-        ensure!(
-            output.status.success(),
-            "Could not read Tailscale status. Check that it is running and retry."
-        );
-        let (address, keys) = status.resolve(host)?;
-        let proxy = if status.tun {
-            "ProxyCommand=none".into()
-        } else {
-            proxy_option(program)?
-        };
-        let contents = key_lines(address, keys)?;
+        let (contents, address, proxy) = resolve_peer(program, host).await?;
         let path = known_hosts_path(state, destination, &contents)?;
         let known_hosts = super::ssh_config_path_option(
             "UserKnownHostsFile",
@@ -427,11 +404,139 @@ fn sockets_in(directory: &Path) -> anyhow::Result<Vec<PathBuf>> {
 fn status_command(program: &Path) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(program);
     command
-        .args(["status", "--json"])
+        .args(STATUS_ARGS)
         .env(TAILSCALE_CLI_MODE_ENV, "1")
         .stdin(Stdio::null())
         .kill_on_drop(true);
     command
+}
+
+/// Resolve the peer before dropping the command observation. A stopped daemon or a missing key is
+/// also a failure at this step. Once we have the pins, errors publishing them are local file errors.
+async fn resolve_peer(program: &Path, host: &str) -> anyhow::Result<(String, IpAddr, String)> {
+    use tokio::io::AsyncReadExt as _;
+
+    // Keep what we observed if a wrapper prints an error and stalls, or exits leaving a pipe open.
+    // Command::output would throw both streams and the exit status away on timeout.
+    let (mut stdout, mut stderr, mut exit) = (Vec::new(), Vec::new(), None);
+    let run = async {
+        let mut child = status_command(program)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut out = child.stdout.take().expect("piped stdout");
+        let mut err = child.stderr.take().expect("piped stderr");
+        tokio::try_join!(
+            out.read_to_end(&mut stdout),
+            err.read_to_end(&mut stderr),
+            async {
+                exit = Some(child.wait().await?);
+                Ok(())
+            }
+        )?;
+        Ok::<_, std::io::Error>(())
+    };
+    let result = tokio::time::timeout(STATUS_TIMEOUT, run).await;
+    let mut unparsed_stdout = Some(stdout.as_slice());
+    let resolve = || {
+        result
+            .context("Tailscale took too long to answer. Check that it is running and retry.")?
+            .context("Could not run the local Tailscale command")?;
+        let success = exit.is_some_and(|status| status.success());
+        // Some non-running states still emit JSON and return nonzero. Preserve the daemon
+        // verdict. A deserializer error can quote values from the status, so never relay it.
+        let status: Status = serde_json::from_slice(&stdout).map_err(|_| {
+            if success {
+                anyhow!("Could not read the local Tailscale status")
+            } else {
+                anyhow!("Could not read Tailscale status. Start Tailscale and retry.")
+            }
+        })?;
+        // From here on stdout is entirely status data. Only the validation error
+        // explains why a successful command can still leave us unable to connect.
+        unparsed_stdout = None;
+        ensure!(
+            status.backend_state == "Running",
+            "Tailscale is not running. Start Tailscale and retry."
+        );
+        ensure!(
+            success,
+            "Could not read Tailscale status. Check that it is running and retry."
+        );
+        let (address, keys) = status.resolve(host)?;
+        let proxy = if status.tun {
+            "ProxyCommand=none".into()
+        } else {
+            proxy_option(program)?
+        };
+        Ok((key_lines(address, keys)?, address, proxy))
+    };
+    resolve().map_err(|error| status_failure(program, exit, &stderr, unparsed_stdout, error))
+}
+
+/// Only the host connection uses the private evidence. Setup and logs still format the public
+/// reason, including the existing advice for a missing node or advertised key.
+fn status_failure(
+    program: &Path,
+    exit: Option<ExitStatus>,
+    stderr: &[u8],
+    unparsed_stdout: Option<&[u8]>,
+    reason: anyhow::Error,
+) -> anyhow::Error {
+    let stderr = outside_status(stderr);
+    let stdout = unparsed_stdout.map(outside_status).unwrap_or_default();
+    let failure = CommandFailure::new(
+        "Reading Tailscale status",
+        false,
+        program.as_os_str(),
+        &STATUS_ARGS.map(Into::into),
+        exit,
+        &stderr,
+        &stdout,
+    );
+    let reason = format!("{reason:#}");
+    // An unfamiliar wrapper error is more useful than a generic parse failure.
+    // Keep the latter only if there's no error text to show.
+    let failure = if exit.is_none()
+        || unparsed_stdout.is_none()
+        || (stderr.trim_ascii().is_empty() && stdout.trim_ascii().is_empty())
+    {
+        failure.with_cause(&reason)
+    } else {
+        failure
+    };
+    failure.with_message(reason).into()
+}
+
+/// A wrapper can print a diagnostic before or after the daemon's JSON. Keep the text on
+/// either side, even on success. If the object is incomplete, omit the rest of the stream
+/// since we cannot tell where the private data ends.
+fn outside_status(mut bytes: &[u8]) -> Vec<u8> {
+    // Keep bracketed log prefixes like "[daemon]" while excluding structured output.
+    if bytes.trim_ascii_start().starts_with(b"[")
+        && serde_json::from_slice::<serde::de::IgnoredAny>(bytes).is_ok()
+    {
+        return Vec::new();
+    }
+    let mut text = Vec::new();
+    while let Some(start) = bytes.iter().position(|&byte| byte == b'{') {
+        text.extend_from_slice(&bytes[..start]);
+        // A literal placeholder in an error (e.g. `unknown {route}`) isn't a JSON object.
+        let after = &bytes[start + 1..];
+        if !matches!(after.trim_ascii_start().first(), Some(b'"' | b'}') | None) {
+            text.push(b'{');
+            bytes = after;
+            continue;
+        }
+        let mut values = serde_json::Deserializer::from_slice(&bytes[start..])
+            .into_iter::<serde::de::IgnoredAny>();
+        let Some(Ok(_)) = values.next() else {
+            return text;
+        };
+        bytes = &bytes[start + values.byte_offset()..];
+    }
+    text.extend_from_slice(bytes);
+    text
 }
 
 /// Where a macOS install of the Tailscale app keeps its executable, in the order discovery tries them: the user's own
@@ -767,6 +872,9 @@ fn proxy_option(program: &Path) -> anyhow::Result<String> {
 }
 
 #[cfg(test)]
+pub(crate) use tests::failed_status;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::ssh::{
@@ -981,6 +1089,116 @@ mod tests {
             b"/Users/caf\xe9/Applications/Tailscale.app/Contents/MacOS/Tailscale".as_slice()
         );
         assert_eq!(fallbacks[1], system);
+    }
+
+    /// Run the actual preparation command with controlled output. The fake checks its arguments
+    /// so a change to the request cannot accidentally pass a test of the recorded command.
+    pub(crate) async fn failed_status(stdout: &str, stderr: &str, code: u8) -> anyhow::Error {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("tailscale");
+        let state = dir.path().join("state");
+        fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\n[ \"$#:$1:$2\" = '2:status:--json' ] || exit 91\nprintf '%s' {}\nprintf '%s' {} >&2\nexit {code}\n",
+                super::super::shell_quote(stdout),
+                super::super::shell_quote(stderr),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        let error = TailscaleSshAccess::prepare_with(&program, &state, dir.path(), "dev")
+            .await
+            .unwrap_err();
+        assert!(!state.exists());
+        let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
+        assert!(detail.contains("/tailscale"));
+        assert!(detail.contains("status") && detail.contains("--json"));
+        assert!(detail.contains(&format!("Exit status: {code}")));
+        error
+    }
+
+    /// A CLI wrapper can fail without a nonzero exit. Its words belong to the local
+    /// diagnostic, including unfamiliar messages, never to the error setup or logging prints.
+    #[farhelm_testtrace::test]
+    async fn status_failure_keeps_private_output_even_on_success() {
+        for (code, message) in [
+            (
+                0,
+                "The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.",
+            ),
+            (17, "[daemon] an unfamiliar {route} refusal"),
+        ] {
+            let error = super::failed_status(message, "private warning\x1b[2J", code).await;
+            let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
+            assert!(detail.contains(message));
+            assert!(detail.contains("private warning"));
+            assert!(!detail.contains('\x1b'));
+            let public = format!("{error:#} {error:?} {error:#?}");
+            assert!(!public.contains(message));
+            assert!(!public.contains("private warning"));
+            assert!(!public.contains("/tailscale status"));
+        }
+
+        let error = failed_status(&"unknown ".repeat(300), "", 0).await;
+        let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
+        assert!(detail.contains("unknown") && detail.contains("[truncated]"));
+    }
+
+    /// A successful status command can still leave SSH without a trusted key. Copy
+    /// must explain the refusal even with unrelated stderr and omit the peer list.
+    /// A silent command with no usable status needs a reason too.
+    #[farhelm_testtrace::test]
+    async fn status_failure_keeps_the_reason_when_the_command_does_not_explain_it() {
+        let no_keys = FIXTURE.replace(r#""ssh-ed25519 AAAA""#, "");
+        for (stdout, stderr, reason) in [
+            (
+                no_keys.as_str(),
+                "warning",
+                "does not advertise SSH host keys",
+            ),
+            ("", "", "Could not read the local Tailscale status"),
+        ] {
+            let error = failed_status(stdout, stderr, 0).await;
+            let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
+            assert!(detail.contains(reason));
+            assert!(!detail.contains("tail.example"));
+            assert!(!detail.contains("ssh-ed25519"));
+        }
+    }
+
+    /// Failed and incomplete status replies can contain the entire tailnet. A banner
+    /// around the JSON is useful evidence, while even a parser's quoted field is private.
+    #[farhelm_testtrace::test]
+    async fn status_failure_omits_the_tailnet() {
+        for (code, stdout) in [
+            (1, FIXTURE.replace("Running", "Stopped")),
+            (0, format!("wrapper failed\n{FIXTURE}\ntrailing error")),
+            (
+                0,
+                format!("wrapper failed\n{}", FIXTURE.trim_end_matches(['}', '\n'])),
+            ),
+            (0, r#"{"TUN":"private-field"}"#.into()),
+        ] {
+            let error = failed_status(&stdout, "daemon unavailable", code).await;
+            let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
+            assert!(detail.contains("daemon unavailable"));
+            if stdout.starts_with("wrapper") {
+                assert!(detail.contains("wrapper failed"));
+            }
+            if stdout.ends_with("trailing error") {
+                assert!(detail.contains("trailing error"));
+            }
+            for field in [
+                "BackendState",
+                "tail.example",
+                "ssh-ed25519",
+                "private-field",
+            ] {
+                assert!(!detail.contains(field));
+                assert!(!format!("{error:#}").contains(field));
+            }
+        }
     }
 
     /// A later lookup must leave the earlier prepared command pointing at its own complete pin file.

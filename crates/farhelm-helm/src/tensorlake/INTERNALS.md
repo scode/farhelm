@@ -364,7 +364,8 @@ test:crates/farhelm-helm/src/tensorlake/ssh.rs::options_name_farhelms_key_and_kn
 
 `LogLevel=ERROR` drops the gateway's login banner from every builder command's stderr.
 
-Why: a host's failure text is ssh's stderr tail, and OpenSSH logs a server's disconnect reason below `ERROR`.
+OpenSSH logs the server's disconnect reason below `ERROR`. Host connections keep that evidence for diagnosis. R-SGMFC
+limits what reaches the user.
 
 enforced_by: review
 
