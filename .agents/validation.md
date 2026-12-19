@@ -1267,10 +1267,11 @@ systemd or SSH substrate ran.
   offered over plain HTTP or to any host but an Artifacts one, `store` and `erase` leave the token file alone, failures
   print no password, and a clone made with the exact command `.agents/agent-records.md` documents gets the token from it
   through real `git credential fill`. Seconds, no network. Run it when the helper changes.
-- `python3 scripts/test-todo-picker.py` — TODO extraction and the legacy standalone checklist
-  (`scripts/todo-picker.py`): how TODO.md buckets and entries are read, that entries with a plan are left out, that a
-  summaries file written against an older TODO.md is refused, and that summaries are escaped into the page. Run it when
-  the script changes; seconds, no network.
+- `python3 -B scripts/todo-picker.py check` checks current TODO assignments against the queue.
+  `python3 scripts/test-todo-picker.py` tests provenance, stale assignments, TODO extraction and the legacy standalone
+  checklist (`scripts/todo-picker.py`): how TODO.md buckets and entries are read, that entries with a plan are left out,
+  that a summaries file written against an older TODO.md is refused, and that summaries are escaped into the page. Run
+  it when the script changes; seconds, no network.
 - `python3 -B scripts/test-capture-agent-screens.py` — the fixture scrubber's replacement and refusal of private IPv4
   and IPv6 proxy URLs, including authorities with multiple `@` signs, punctuation and adjacent prose. Public links still
   pass. Stand-ins also exercise the resolved executable, cleanup after startup metadata fails, shutdown after control

@@ -49,11 +49,12 @@ request identifies entries in bulk ("all the items in the near term bucket"). Wh
 related, you may propose merging them into one plan, but planning each entry alone is the default and merging needs the
 maintainer's agreement. A merged plan references every entry it covers, and each of those entries references the plan.
 
-Apply the clean-main boundary first, then work from the latest `main@origin`. An entry that already references a plan is
-skipped and reported, not planned again; a request to revise an existing plan updates that plan's file in place, which
-is allowed only while the plan is `pending`, `held` or `blocked`. Never reuse a slug that has ever existed under
-`plans/`: `queue check-slug <slug>` refuses one, because an old plan's working log still exists as its record
-(`plans/.agents/outside-files.md`, "Files outside the repository") and a new plan with that name would resume from it.
+Apply the clean-main boundary first, then work from the latest `main@origin`. Check the board per `plans/AGENTS.md`,
+"Layout". An entry with a current `Plan:` assignment is skipped and reported, not planned again; a request to revise an
+existing plan updates that plan's file in place, which is allowed only while the plan is `pending`, `held` or `blocked`.
+Never reuse a slug that has ever existed under `plans/`: `queue check-slug <slug>` refuses one, because an old plan's
+working log still exists as its record (`plans/.agents/outside-files.md`, "Files outside the repository") and a new plan
+with that name would resume from it.
 
 For each plan, run `scode-build-goal` with the entry's text (and whatever the maintainer said about it) as the goal,
 with these overrides on top of the skill's own rules:
@@ -120,7 +121,8 @@ with these overrides on top of the skill's own rules:
   sections. It is for the release that ships the work, not an instruction to the executor (`plans/.agents/executing.md`,
   "Executing one plan", step 8, says what the executor does with it). A request to revise the plan may revise this
   section too.
-- A TODO plan's last code PR removes the TODO entries it covers.
+- A TODO plan's last code PR removes the TODO entries it covers. If the maintainer explicitly retains a remainder,
+  replace its assignment with ``From plan `<slug>`.`` so the picker can offer the remainder.
 - The done criterion: every PR exists and has passed its review gate, and the latest `## Decisions` entry, if any, is
   satisfied. Delivering the report is the executor's closing step, not part of the goal.
 - The unattended fallback blocks per `plans/.agents/executing.md`, "Executing one plan" (Blocking), and states the rule
@@ -158,12 +160,13 @@ the later work idles until the earlier work lands.
 
 When every plan in the request is written, land them as one commit and one PR per the `jjstack` skill, on top of the
 latest `main@origin`: the plan files, their `INDEX.md` lines, and the TODO.md references, all together. Validate with
-`dprint check` on the changed files, `python3 releasing/check-changelog.py plan-note` on every plan file the PR adds or
-revises (after `dprint fmt`, since it reads the section as dprint left it), `queue check`, and `queue check --base main`
-after the final rebase. A `--base` violation on a line or report the PR did not touch means main moved under the check
-(another executor claimed or delivered): fetch, rebase, and run it again. Ask the maintainer to approve, and merge per
-`jjstack` once they do. If the merge is refused because main moved, rebase, check again, and retry. A plan that only
-lives in a working copy does not exist as far as an executor is concerned, because executors only read plans from main.
+`python3 -B scripts/todo-picker.py check`, `dprint check` on the changed files,
+`python3 releasing/check-changelog.py plan-note` on every plan file the PR adds or revises (after `dprint fmt`, since it
+reads the section as dprint left it), `queue check`, and `queue check --base main` after the final rebase. A `--base`
+violation on a line or report the PR did not touch means main moved under the check (another executor claimed or
+delivered): fetch, rebase, and run it again. Ask the maintainer to approve, and merge per `jjstack` once they do. If the
+merge is refused because main moved, rebase, check again, and retry. A plan that only lives in a working copy does not
+exist as far as an executor is concerned, because executors only read plans from main.
 
 ## The spec-compliance review at planning
 

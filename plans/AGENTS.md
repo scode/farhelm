@@ -73,6 +73,11 @@ Every plan has a source that references it, so nobody plans or executes the same
 `` planned in `plans/queue/<slug>.md` ``. Having a plan does not move an entry between TODO.md buckets; in particular it
 has nothing to do with the `Planned` bucket, which means something else (see TODO.md's own header).
 
+Reserve the final ``Plan: `plans/queue/<slug>.md`.`` for the plan that will address that TODO. On a decision, follow-up
+or retained remainder, use ``From plan `<slug>`.`` for provenance. Otherwise the picker skips new work as already
+assigned. Check with `python3 -B scripts/todo-picker.py check` before planning and on the planning PR. Resolve dangling
+references against the plan's history and any abandonment decision before offering the work again.
+
 ## Follow-up TODO entries
 
 Every TODO.md entry that comes out of a plan goes in TODO.md's `## Plan follow-ups` bucket, and nowhere else. That

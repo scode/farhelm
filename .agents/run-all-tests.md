@@ -147,7 +147,8 @@ second clippy run on floating stable is needed.
   `cargo clippy --manifest-path xtask/Cargo.toml --target-dir target/xtask --all-targets -- -D warnings` (the agent
   records tool, its own workspace that the root fmt and clippy runs do not reach), and
   `python3 -B scripts/test-records-git-credential.py` (the attended clones' credential helper)
-- `python3 scripts/test-todo-picker.py` (TODO extraction and legacy standalone checklist)
+- `python3 -B scripts/todo-picker.py check` and `python3 scripts/test-todo-picker.py` (TODO assignments, provenance,
+  extraction and legacy standalone checklist)
 - `python3 -B scripts/test-capture-agent-screens.py` (fixture URL privacy, terminal host ownership and cleanup when the
   control socket cannot be created, frame retention on drive failure, and rollback and recovery after a partial pair
   swap, using stand-ins with zero vendor turns)
