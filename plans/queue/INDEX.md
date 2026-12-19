@@ -3,7 +3,7 @@
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
 - [in-flight 4d3b53] `host-connection-diagnostics.md` — Show why a host connection failed
-- [complete] `prompt-history-exit.md` — Keep drafts safe when leaving prompt history
+- [landing 95dcda] `prompt-history-exit.md` — Keep drafts safe when leaving prompt history
 - [complete] `direct-agent-delivery-state.md` — Distinguish retries from duplicate messages
 - [complete] `failed-restart-cleanup-record.md` — Record cleanup after a failed restart
 - [complete] `terminal-test-polling.md` — Share the terminal tests’ polling helper
