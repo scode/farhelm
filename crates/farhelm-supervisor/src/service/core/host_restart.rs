@@ -1746,36 +1746,91 @@ mod tests {
         );
     }
 
-    /// Why: a failed direct Restart of a session that still exists must not
-    /// add a start-up retry case (R-SQ6T4, R-7NVTN): as a terminal Restart
-    /// does, it leaves its launch record for the session's own next Restart
-    /// or Delete. Only a session deleted meanwhile has nothing left to
-    /// settle that launch, and only it records the pending cleanup.
-    ///
-    /// Specified: with the session's row present, leaving a failed
-    /// generation's unconfirmed scope records no pending scope cleanup;
-    /// with no row, it records exactly that session and generation.
+    /// Both Restart paths have to distinguish a failed lookup from proof of deletion (R-9A5TQ).
+    #[cfg(target_os = "linux")]
+    #[derive(Clone, Copy, Debug)]
+    enum RestartRow {
+        Present,
+        Deleted,
+        Unreadable,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl RestartRow {
+        const CASES: [Self; 3] = [Self::Present, Self::Deleted, Self::Unreadable];
+
+        /// Establish what the failed Restart will see. For a lookup failure break only the
+        /// session decoder. Closing the database would mask an attempted write.
+        async fn prepare(self, store: &crate::store::SessionStore, db: &Path, id: &str) {
+            match self {
+                Self::Present => assert!(store.session(id).await.unwrap().is_some()),
+                Self::Deleted => {
+                    store.delete_session(id, None).await.unwrap();
+                    assert!(store.session(id).await.unwrap().is_none());
+                }
+                Self::Unreadable => {
+                    let changed = rusqlite::Connection::open(db)
+                        .unwrap()
+                        .execute(
+                            "UPDATE sessions SET outcome_state = 'teleported' WHERE id = ?1",
+                            [id],
+                        )
+                        .unwrap();
+                    assert_eq!(changed, 1);
+                    assert!(store.session(id).await.is_err());
+                }
+            }
+        }
+
+        /// Check the entire list before the positive control so a write for the wrong launch
+        /// can't pass. The control must work even with the unreadable row still in place.
+        async fn check(self, sup: &Supervisor, id: &str, generation: i64) {
+            // The terminal start hook uses a separate connection. Check the premise on the
+            // supervisor's own connection too, before testing that it can still write.
+            let row = sup.store.session(id).await;
+            match self {
+                Self::Present => assert!(row.unwrap().is_some()),
+                Self::Deleted => assert!(row.unwrap().is_none()),
+                Self::Unreadable => assert!(row.is_err()),
+            }
+            let pending = sup.store.pending_scope_cleanups().await.unwrap();
+            let expected = [(id.to_owned(), generation)];
+            match self {
+                Self::Deleted => assert_eq!(pending, expected),
+                Self::Present | Self::Unreadable => {
+                    assert!(
+                        pending.is_empty(),
+                        "{self:?}: unexpected cleanup {pending:?}"
+                    );
+                    sup.store
+                        .record_pending_scope_cleanup(id, generation)
+                        .await
+                        .unwrap();
+                    assert_eq!(sup.store.pending_scope_cleanups().await.unwrap(), expected);
+                }
+            }
+        }
+    }
+
+    /// After a failed direct sweep only a deleted session leaves a startup retry. A surviving
+    /// session can settle the launch itself, even if Restart couldn't read its row.
+    /// Recording cleanup for it would widen the approved startup retry (R-TTSY5, R-7NVTN).
     #[cfg(target_os = "linux")]
     #[farhelm_testtrace::test]
     async fn a_kept_sessions_failed_direct_restart_records_no_pending_cleanup() {
         use crate::scope::ScopeManager;
 
-        let state = StateDir::new();
-        let sup = supervisor_with_scopes(&state, ScopeManager::disabled()).await;
-        let kept = uuid::Uuid::new_v4().to_string();
-        store_launching_row(&sup, &kept, 1, true, None).await;
-        sup.leave_failed_direct_restart_scope(&kept, 2).await;
-        assert!(
-            sup.store.pending_scope_cleanups().await.unwrap().is_empty(),
-            "a kept session's failed restart leaves its scope to its next Restart or Delete"
-        );
-
-        let deleted = uuid::Uuid::new_v4().to_string();
-        sup.leave_failed_direct_restart_scope(&deleted, 2).await;
-        assert_eq!(
-            sup.store.pending_scope_cleanups().await.unwrap(),
-            [(deleted, 2)]
-        );
+        for row in RestartRow::CASES {
+            let state = StateDir::new();
+            let sup = supervisor_with_scopes(&state, ScopeManager::disabled()).await;
+            let id = uuid::Uuid::new_v4().to_string();
+            // Any surviving generation counts, even one older than the failed replacement.
+            store_launching_row(&sup, &id, 1, true, None).await;
+            row.prepare(&sup.store, &state.path().join("supervisor.db"), &id)
+                .await;
+            sup.leave_failed_direct_restart_scope(&id, 2).await;
+            row.check(&sup, &id, 2).await;
+        }
     }
 
     /// Why: a failed direct Restart of a kept session leaves its launch
@@ -1920,11 +1975,20 @@ mod tests {
             .expect("end the running launch's host");
     }
 
-    /// A failed first stage can leave a scope even after the session's row is gone.
-    /// Ordinary Delete waits for the lifecycle claim, so remove the row at the start seam.
+    /// A failed first stage can leave a scope. Keep the launch record in all three cases,
+    /// but arrange a startup retry only when deletion leaves nobody to settle the launch.
     #[cfg(target_os = "linux")]
     #[farhelm_testtrace::test(flavor = "multi_thread")]
     async fn a_failed_replacement_keeps_scope_cleanup_when_its_row_is_deleted() {
+        for row in RestartRow::CASES {
+            fail_terminal_replacement(row).await;
+        }
+    }
+
+    /// Ordinary Delete waits for the lifecycle claim. Change the row at the start seam so
+    /// the claim succeeds and only the unwind sees the deletion or lookup error.
+    #[cfg(target_os = "linux")]
+    async fn fail_terminal_replacement(case: RestartRow) {
         use super::super::{FaultHooks, RelaunchPlan};
         use crate::scope::ScopeManager;
         use std::os::unix::fs::PermissionsExt;
@@ -1939,15 +2003,15 @@ mod tests {
         std::fs::write(&program, "#!/bin/sh\ncat >/dev/null\nexit 1\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         let db_path = state.path().join("supervisor.db");
-        let delete_id = id.clone();
+        let session_id = id.clone();
         let on_start = move || {
             tokio::task::block_in_place(|| {
                 tokio::runtime::Handle::current().block_on(async {
                     let store = crate::store::SessionStore::open(&db_path, false).await?;
-                    let row = store.session(&delete_id).await?.expect("replacement row");
+                    let row = store.session(&session_id).await?.expect("replacement row");
                     assert_eq!(row.generation, 1);
                     assert!(row.launch_scoped);
-                    store.delete_session(&delete_id, None).await?;
+                    case.prepare(&store, &db_path, &session_id).await;
                     Ok(())
                 })
             })
@@ -1992,10 +2056,10 @@ mod tests {
             format!("{error:#}").contains("process tree could not be swept"),
             "{error:#}"
         );
-        assert!(sup.store.session(&id).await.unwrap().is_none());
+        case.check(&sup, &id, 1).await;
         assert_eq!(
-            sup.store.pending_scope_cleanups().await.unwrap(),
-            [(id.clone(), 1)]
+            sup.sessions.lock().await.contains_key(&id),
+            !matches!(case, RestartRow::Deleted)
         );
         assert!(
             LaunchArtifacts::for_launch(state.path(), &id, 1)

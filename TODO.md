@@ -329,11 +329,6 @@ links the current step to its larger objective and goes before any assignment (`
   checkpoint coverage independent of delivery state. Preserve the wire and checkpoint formats. Effort:
   `efforts/direct-agent-recovery.md`. Plan: `plans/queue/direct-agent-delivery-state.md`.
 
-- **Share the decision to record cleanup after a failed restart.** Cover a present session, a confirmed deletion and a
-  failed lookup for terminal and direct-agent sessions when process cleanup is uncertain. Share the decision where that
-  makes the evidence clearer. Keep the tests even if it doesn't. Leave process and socket operations alone. Effort:
-  `efforts/failed-restart-cleanup.md`. Plan: `plans/queue/failed-restart-cleanup-record.md`.
-
 - **Reuse the terminal-host tests' polling helper.** In `crates/farhelm/tests/`, use `terminal_host_support::eventually`
   in place of the copies in `terminal_host_stop.rs`, `terminal_host_spawn.rs` and `terminal_host_client.rs`. Keep the
   existing conditions, timeouts and polling intervals. Plan: `plans/queue/terminal-test-polling.md`.
