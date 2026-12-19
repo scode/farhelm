@@ -208,6 +208,22 @@ consequences.
   key-triggered dirty draw after a reconnect snapshot admits a `/clear` click before the new transcript is presented
   (retained after `DR1` `DISAGREE`; related to `trailing-slash-menu-click-on-unshown-frame.md`).
 
+- [`trailing-trash-delete-all-cancel-delayed-focus-jump.md`](trailing-trash-delete-all-cancel-delayed-focus-jump.md) —
+  On macOS, cancelling or dismissing Trash Delete all when prior focus was on an entry's Delete/Retry button (or an
+  unavailable non-asking host's Delete all on) hits `InLayer::Wait`, leaves focus elsewhere during the 400 ms settle
+  pause, and jumps focus onto the unconfirmed permanent Delete button with no presentation guard (`trash/dialog.rs:274`;
+  borderline `highest`/`high`).
+
+- [`trailing-skip-confirmations-help-drops-single.md`](trailing-skip-confirmations-help-drops-single.md) —
+  `environment_ui::skip_session_confirmations_help()` (`environment_ui.rs:1013`) dropped "single", falsely stating that
+  deleting any session with open terminal tabs still confirms (violating `R-0CP42`; bulk Delete skips confirmations per
+  `R-PAD9D`; borderline `highest`/`high`).
+
+- [`trailing-agent-trust-scope-disclosure-inaccurate.md`](trailing-agent-trust-scope-disclosure-inaccurate.md) —
+  `TRUST_LAUNCHES` in `settings/agent_trust.rs:60-62` misstates `Restart with` as keeping original trust (`R-ZTZX0` vs
+  `R-JRBR8`), misstates persistent Tensorlake sandbox hosts as trusting by default (`R-DAWVX` vs `R-WCNA4`), and drops
+  the auto-approved agent folder warning and Command-launch exclusion (borderline `highest`/`high`/`other`).
+
 ## High priority: material UX degradation
 
 - [`trailing-grok-enrichment-overwrites-resumable.md`](trailing-grok-enrichment-overwrites-resumable.md) —
@@ -301,6 +317,17 @@ consequences.
   menu reopens over a withdrawn Tab-completed choice-named agent command (`#5649`), `composer_changed` assigns the agent
   row ID to `highlighted`, leaving no choice highlighted and breaking Tab and non-exact-filter Enter (borderline
   `high`/`other`).
+
+- [`trailing-stale-report-file-terminal-less-spin-loop.md`](trailing-stale-report-file-terminal-less-spin-loop.md) —
+  Removing `TerminalKind::Tmux => Conflict` in `owned_terminal_anchor` (`core.rs:17454-17471`) returns
+  `ErrorKind::Internal` on terminal-less `Interrupted`/`Exited` `Host` rows (including schema-42 migrated tmux rows),
+  causing `report_watch` to enter a permanent ~10 Hz rename/read/SQLite/relink spin loop and permanently blocking bulk
+  Replace for that session (borderline `high`/`other`).
+
+- [`trailing-host-own-sessions-help-contradicts-commands.md`](trailing-host-own-sessions-help-contradicts-commands.md) —
+  `Permission::OwnSessions` help (`hosts/settings.rs:567-581`) unconditionally says agents must ask for same-host,
+  other-host, and template actions even when "Run farhelm commands without asking" is on, contradicting active
+  permissions (`R-4WE27`/`R-532BN`; borderline `high`/`other`, elevated from reviewer's `other`).
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
@@ -826,3 +853,130 @@ consequences.
 - [`trailing-closed-agent-leaves-put-back-note.md`](trailing-closed-agent-leaves-put-back-note.md) —
   `DirectAgentView::drop_unsendable` omits `put_back_gone()` when `self.restore` and `self.in_flight` are empty, leaving
   `Unsent::Restored` ("it is back in the editor") stuck above a closed surface with no editor and no way to dismiss it.
+
+- [`trailing-screenshot-scenes-stale-5669-waits.md`](trailing-screenshot-scenes-stale-5669-waits.md) — Maintainer
+  tooling: 15 scenes in `docs/gpui/screenshot-scenes.json` still wait (`--text`/`--gone`) on pre-`#5669` strings across
+  launcher/templates, Containers settings, session list/sort menus, Add host, host menu, host settings, and host
+  remove/uninstall.
+
+- [`trailing-hardcoded-provider-wording-outside-env-ui.md`](trailing-hardcoded-provider-wording-outside-env-ui.md) —
+  Shared UI modules (launcher, Settings, notices, session list/pane, and `hosts/identity/phase.rs`) hardcode "sandbox or
+  container", "Tensorlake, Podman, or both", and "Container is stopped" outside `environment_ui.rs`
+  (`R-C2J4H`/`R-48XTJ`).
+
+- [`trailing-experimental-direct-agent-hardcodes-antigravity.md`](trailing-experimental-direct-agent-hardcodes-antigravity.md)
+  — `terminal/set.rs:751` (`main_tab_words`) and `direct_agent/view.rs:363` (`EXPERIMENTAL_NOTICE`) hardcode
+  "Antigravity (ACP)" in shared experimental direct-agent code (`R-MVNCQ`/`R-48XTJ`/`R-X7A0R`).
+
+- [`trailing-r-ejqpf-pick-vs-choose.md`](trailing-r-ejqpf-pick-vs-choose.md) — Spec text:
+  `CONTRACT/launcher-flow.md:243` (`R-EJQPF`) quotes "Pick the host or folder again" while `launcher/draft.rs:467`
+  (`FOLDER_INSTALLATION_MOVED`) renders "Choose the host or folder again".
+
+- [`trailing-custom-agent-supports-resumption-label.md`](trailing-custom-agent-supports-resumption-label.md) —
+  `launcher/custom_registration.rs:71` tells users to turn on "Supports resumption" in Settings, whereas the checkbox in
+  `settings/custom_agents.rs:712` is labeled "Supports session resumption".
+
+- [`trailing-permission-help-omits-always-allow-and-yolo-claim.md`](trailing-permission-help-omits-always-allow-and-yolo-claim.md)
+  — `permission/words.rs:103,116-119` dropped "always-allow answers" from the Guarded caveat (`R-X68AF`) and states YOLO
+  as an unqualified runtime claim rather than Farhelm's classification (`R-PE5YE`).
+
+- [`trailing-template-shortcut-help-drops-uniqueness.md`](trailing-template-shortcut-help-drops-uniqueness.md) —
+  `templates/shortcuts.rs:198-248` and `templates/editor.rs:1219` drop key uniqueness and ineligible-bolt context
+  (`R-MMHY4`) and blur Agent vs Command quick-launch eligibility (`R-W7W3F`).
+
+- [`trailing-yolo-refusal-hardcodes-press-launch-again.md`](trailing-yolo-refusal-hardcodes-press-launch-again.md) —
+  `launcher/view/yolo_question.rs:382,501` hardcode "Press Launch again" instead of interpolating `launcher.verb(cx)` in
+  Replace with and Restart with modes.
+
+- [`trailing-restart-with-hardcodes-conversation-id.md`](trailing-restart-with-hardcodes-conversation-id.md) —
+  `launcher/request.rs:404` and `launcher/view.rs:3199` hardcode "conversation ID" even for session-file agents (Pi,
+  OMP) whose field is labeled "Session file" (`R-2H1PS`/`R-QD59H`).
+
+- [`trailing-updater-warnings-claim-only-automatic-paused.md`](trailing-updater-warnings-claim-only-automatic-paused.md)
+  — `farhelm-desktop/src/updater.rs:563,569,586,1084` claim only automatic updates are paused or disabled when all
+  self-updates (automatic and manual) are blocked (`R-D93D2`/`R-VJ0SC`).
+
+- [`trailing-feedback-close-tooltip-after-sent.md`](trailing-feedback-close-tooltip-after-sent.md) — `feedback.rs:809`
+  unconditionally sets the header Close (×) tooltip to "Close without sending" even in `Phase::Sent` (unlike the footer
+  button at line 757).
+
+- [`trailing-r-nfhe1-summary-mismatch-and-history-word.md`](trailing-r-nfhe1-summary-mismatch-and-history-word.md) —
+  Spec text: `store/CONTRACT.md:133-134` (`R-NFHE1` summary) still requires porting "old app" wording, contradicting its
+  edited detail (`:419-424`) and triggering a `spec-for` history-word warning.
+
+- [`trailing-spec-rules-stale-after-5669-wording.md`](trailing-spec-rules-stale-after-5669-wording.md) — Spec text:
+  `R-B54V2`, `R-RGF7Y`, `R-5YFKT`, and `R-VCW6N` still cite pre-`#5669` UI labels and idle-readout hover text
+  (`welcome/content.rs:126`, `settings/transfer.rs:786`, `update_readout.rs:272`).
+
+- [`trailing-shortcuts-dialog-launch-sequence-digits.md`](trailing-shortcuts-dialog-launch-sequence-digits.md) —
+  `shortcuts.rs:223-231` lists "Letters / digits" right above "1–9, 0" for launch sequences without explaining when
+  digits continue a name versus queue a numbered template, and omits punctuation (`R-93XYS`).
+
+- [`trailing-hook-band-copy-misstates-opt-in-and-suppression.md`](trailing-hook-band-copy-misstates-opt-in-and-suppression.md)
+  — `session_pane/hook_band.rs:163-209` says Farhelm "couldn't" track when opt-in was not enabled and omits that "Don't
+  show again" also suppresses the launcher's setup prompt (`R-DWXAQ`).
+
+- [`trailing-attachment-bad-reply-contradicts-itself.md`](trailing-attachment-bad-reply-contradicts-itself.md) —
+  `terminal/attachments.rs:249` (`NO_PATH_TEXT`) combines "Upload succeeded" with `UNKNOWN_TEXT` ("couldn't confirm
+  whether it uploaded") on `TransferError::BadReply` (`R-632BV`).
+
+- [`trailing-tunnel-list-offline-note-contradicts-r-psnsb.md`](trailing-tunnel-list-offline-note-contradicts-r-psnsb.md)
+  — `terminal/tunnels.rs:1357` tells users open tunnels "stay active even if the host goes offline", contradicting
+  `R-PSNSB` (relays end while offline; only local listeners stay open).
+
+- [`trailing-trash-confirmation-dangling-also.md`](trailing-trash-confirmation-dangling-also.md) —
+  `trash/listing.rs:274` (`confirmation_text`) unconditionally emits "Also try to delete ..." even when `count == 0` and
+  nothing precedes it.
+
+- [`trailing-too-new-host-hover-drops-protocol-version.md`](trailing-too-new-host-hover-drops-protocol-version.md) —
+  `hosts/identity/phase.rs:233-244` dropped `PROTOCOL_VERSION` from the same-protocol "Too new" hover (violating
+  `R-15A3P`) and weakened its enforcing test (`phase/tests.rs:179-189`).
+
+- [`trailing-host-credentials-first-contact-replaced-alert.md`](trailing-host-credentials-first-contact-replaced-alert.md)
+  — `hosts/settings/credentials.rs:900,946` display "This host was replaced or reinstalled while settings were open"
+  (and "before the host changed") on ordinary `None -> Some` first contact.
+
+- [`trailing-focus-rs-cites-r-sd38r-without-pin.md`](trailing-focus-rs-cites-r-sd38r-without-pin.md) — Spec manifest:
+  `focus.rs:372` cites `R-SD38R` without `focus/CONTRACT.md` pinning it in `implements_rules`, producing a new
+  `spec-for check --warnings` warning.
+
+- [`trailing-host-credentials-save-frame-omits-discard-offer.md`](trailing-host-credentials-save-frame-omits-discard-offer.md)
+  — `HostCredentialsSection::save_frame` (`hosts/settings/credentials.rs:212`) omits `!self.saving` (Discard presence)
+  from its `ActionFrame` `Offer`, letting an unpresented Discard fire after identity arrival/change + save refusal
+  (`R-G9KB0`/`R-2JC9M`/`R-VJ0D4`).
+
+- [`trailing-split-body-page-pane-collapses-short-window.md`](trailing-split-body-page-pane-collapses-short-window.md) —
+  `settings/frame.rs:242` (`page_pane`) puts a fixed 58 px heading band inside `DialogFrame::split_body`'s 36 px
+  `BODY_MIN_HEIGHT` floor, collapsing the scrollable body to 0 px below `MIN_WINDOW_SIZE` (`R-FDMZZ`/`R-GN61V`).
+
+- [`trailing-host-settings-connection-sidebar-omits-unsaved-dot.md`](trailing-host-settings-connection-sidebar-omits-unsaved-dot.md)
+  — `HostSettingsDialog::page_edited` (`hosts/settings.rs:1609-1620`) unconditionally returns `false` for
+  `Page::Connection` despite `#5705` keeping off-screen saving/refused Destination/Alias drafts in the close guard
+  (`R-VJ0D4`).
+
+- [`trailing-overview-pillar-svg-advertises-retired-cursor.md`](trailing-overview-pillar-svg-advertises-retired-cursor.md)
+  — `website/scripts/render-svgs.mjs:238-240` (rewritten in `#5672`) and its rendered `pillars-{dark,light}.svg` still
+  advertise built-in integration for retired Cursor (`R-WQSFF`).
+
+- [`trailing-agent-host-out-of-descriptors-macos-rlim-infinity.md`](trailing-agent-host-out-of-descriptors-macos-rlim-infinity.md)
+  — Test portability (`likely`, unverified on macOS): `OutOfDescriptors::drop`
+  (`crates/agent-host/src/host.rs:3654-3670`) unconditionally restores `self.old` via `setrlimit(RLIMIT_NOFILE)`, which
+  macOS `setrlimit(2)` documents rejecting with `EINVAL` when `rlim_cur == RLIM_INFINITY`.
+
+- [`trailing-spec-for-since-bookkeeping-suppresses-escalation.md`](trailing-spec-for-since-bookkeeping-suppresses-escalation.md)
+  — Maintainer tooling: `scripts/spec-for:3350-3363` (`is_bookkeeping_only_expansion`) suppresses a real
+  `INDEX -> SUMMARY` escalation from `newly_routed` when a `[[bookkeeping]]` file is also added in that module.
+
+- [`trailing-trial-override-races-updater-startup-log.md`](trailing-trial-override-races-updater-startup-log.md) —
+  Maintainer tooling: `releasing/mac-vm-test/trial_guest.py:124-132` checks `update_logs` once immediately after
+  `wait_running()` (which the reused detached supervisor satisfies before `updater::start()` logs), spuriously aborting
+  `p0-updater-upgrade` pairs.
+
+- [`trailing-trial-staging-failure-wedges-pair.md`](trailing-trial-staging-failure-wedges-pair.md) — Maintainer tooling:
+  `releasing/mac-vm-test/trial.py:345-359` persists `pending_task` before `root.mkdir()`, wedging `ask`, `collect`,
+  `inspect`, and `stop` when staging fails early.
+
+- [`trailing-trial-ps-lstart-tz-and-width-mismatch.md`](trailing-trial-ps-lstart-tz-and-width-mismatch.md) — Maintainer
+  tooling: `releasing/mac-vm-test/trial_commands.py:55-61` preserves ambient `TZ` and omits `-ww`, while
+  `trial_monitor.py:44-45` strips `TZ` and passes `-ww`, breaking `observed_prefix()` restart matching when `TZ` differs
+  from `/etc/localtime`.
