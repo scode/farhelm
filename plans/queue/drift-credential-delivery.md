@@ -297,24 +297,53 @@ None.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-19 (claim ac8305).
+### 2026-12-19: answer to a blocked question
 
-### Claude Code asks for a login when the endpoint has no token
+The question, as the executor put it:
 
-A recipe can give Claude Code a custom API endpoint with no token. On a clean host, Claude Code 2.1.353 then shows “Not
-logged in · Please run /login” instead of sending the prompt to that endpoint. There is no request whose headers we can
-check. A user with a local server that needs no authentication cannot start a turn this way.
+> Blocked on 2026-12-19 (claim ac8305).
+>
+> ### Claude Code asks for a login when the endpoint has no token
+>
+> A recipe can give Claude Code a custom API endpoint with no token. On a clean host, Claude Code 2.1.353 then shows
+> “Not logged in · Please run /login” instead of sending the prompt to that endpoint. There is no request whose headers
+> we can check. A user with a local server that needs no authentication cannot start a turn this way.
+>
+> The plan requires a request without an Authorization header from both agents. The new test uses the supervisor's
+> normal launch path with a private home, no login and a loopback server. Claude sent the expected bearer token when
+> configured. With an empty token it stopped before the Messages request, both after a tokenized launch and on a fresh
+> first launch (runs `41b9a200-8502-4c73-901a-61b3af757963` and `1a070fec-42eb-4a97-bc7a-b00a8a17052e`). Codex 0.179.0
+> sent both expected requests (run `38d573bb-fa5c-47ff-bef1-d06d64c2d1f2`). All 104 ordinary drift tests passed.
+>
+> Should the opt-in Claude check keep reporting this failure while a separate product change addresses tokenless
+> endpoints, or should this plan wait for that change? I recommend keeping the failing check and allowing delivery with
+> that one known failure. That gives us coverage now, but a full drift run will stay red until the issue is resolved.
+> Waiting keeps the suite green and delays the other three checks. Supplying a dummy key or accepting the login prompt
+> as success would leave the tokenless request untested.
 
-The plan requires a request without an Authorization header from both agents. The new test uses the supervisor's normal
-launch path with a private home, no login and a loopback server. Claude sent the expected bearer token when configured.
-With an empty token it stopped before the Messages request, both after a tokenized launch and on a fresh first launch
-(runs `41b9a200-8502-4c73-901a-61b3af757963` and `1a070fec-42eb-4a97-bc7a-b00a8a17052e`). Codex 0.179.0 sent both
-expected requests (run `38d573bb-fa5c-47ff-bef1-d06d64c2d1f2`). All 104 ordinary drift tests passed.
+The maintainer's answer:
 
-Should the opt-in Claude check keep reporting this failure while a separate product change addresses tokenless
-endpoints, or should this plan wait for that change? I recommend keeping the failing check and allowing delivery with
-that one known failure. That gives us coverage now, but a full drift run will stay red until the issue is resolved.
-Waiting keeps the suite green and delays the other three checks. Supplying a dummy key or accepting the login prompt as
-success would leave the tokenless request untested.
+### Answered by the landing monitor (2026-12-19)
+
+The landing monitor answered this block on the maintainer's behalf under its standing delegation for blocks that are not
+huge (`plans/.agents/landing.md`, "Answering blocks"). A later change of mind is a follow-up, not a reason to stop the
+plan.
+
+Keep the opt-in Claude tokenless check as written and deliver with that one known failure. The check is right: Farhelm
+promises that a recipe can point Claude Code at an endpoint that needs no token, and on a clean host Claude Code 2.1.353
+asks for a login instead. Reporting that is exactly what a drift test is for. Do not make the check pass by supplying a
+dummy key or by treating the login prompt as success, and do not wait for a product fix.
+
+What this means for the plan:
+
+- The acceptance criterion that the live `credential_delivery` run passes for both agents is waived for the Claude
+  tokenless case only. Every other case (Claude tokenized, both Codex cases) must still pass live.
+- Make the failure easy to recognize for whoever runs the drift suite next: the test's documentation and its failure
+  message say that a login prompt with an empty token is the known Claude Code behavior found on 2026-12-19, not a
+  harness fault.
+- The report's "things you should know" states the product gap in user terms (a user whose local Claude-compatible
+  server needs no authentication cannot start a turn on a clean host), with the run ids, and its open questions say that
+  a product change for tokenless Claude endpoints is still needed. The monitor records this decision for the maintainer
+  to revisit.
