@@ -637,3 +637,55 @@ code review, scope reassessment, or unaffected runtime checks.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked while landing on 2026-12-19 (claim 74ad9a).
+
+### Startup PATH lookup: background jobs from login startup files can now be killed
+
+The landing monitor blocked this plan at landing. None of its four PRs has merged, and main holds none of its work.
+
+**What this is about.** When the desktop app starts, it runs your login shell once to learn your PATH. If that lookup
+fails, the app refuses to start. Before this plan the refusal only said that the lookup failed, and whatever the shell
+printed to its error output was thrown away. At planning you decided (decision 5) that the refusal should also show the
+shell's path, its exit status, any error starting it, and a short single-line excerpt of the shell's error output. The
+plan said to collect that excerpt in a private temporary file, the way the lookup already collects the PATH value, so
+that the lookup never waits on background jobs that keep the shell's output open.
+
+**What execution did instead.** The executor collected the error output through a pipe that the app reads only while the
+shell runs and closes as soon as the shell exits. It rejected the temporary file for this reason: a background job that
+your login startup files start during the lookup inherits the shell's error output, and if that job kept writing, the
+deleted temporary file would keep growing on disk for as long as the job lives.
+
+**The side effect nobody approved.** Closing that pipe changes what happens to such background jobs. Before this plan,
+their error output was discarded. Now, if a job started by your startup files during the app's lookup writes error
+output after the lookup shell has exited, the write fails, and by default the operating system kills the job. This can
+happen on every app start, not only when the lookup fails. It affects only jobs started by the app's own lookup shell,
+not shells you open in a terminal, and not daemons that send their own output elsewhere, as most do. Nobody knows how
+common an affected job is. The plan's spec text states this as an accepted limitation (rule R-GNYSX), and its design
+history entry presents it as something you confirmed. You did not; decision 5 covered only what the refusal shows.
+
+**Question.** Is it acceptable that a background job started from your login startup files during the app's PATH lookup
+can be killed if it later writes error output?
+
+1. Accept it as built. Only the history entry is corrected. Risk: a user whose startup files start a long-lived job that
+   occasionally writes errors sees that job die after the app starts, with nothing pointing at the app.
+2. Use the temporary file the plan described. Such jobs keep running, and their error output goes to a deleted file
+   whose disk space is freed only when the job exits. A job that writes a lot uses disk without limit for as long as it
+   lives.
+3. Keep the pipe, and once the app has finished setting its PATH, keep reading it in the background and discard what
+   arrives until every job has closed it. Jobs behave as they did before this plan (their writes succeed and the output
+   is discarded), nothing grows on disk, and the lookup still never waits for them. Cost: a little more code, and one
+   idle background reader for as long as such a job lives. Nothing reads the pipe between the end of the lookup and the
+   point where the app has set its PATH (that step must run on a single thread). A job that writes more than a small
+   buffer in that short window pauses until reading resumes; it is not killed.
+
+All three options make the refusal show everything decision 5 asked for; they differ only in what happens to background
+jobs.
+
+Recommendation: option 3. It keeps the behavior users had before this plan and avoids both the killed job and the
+growing file.
+
+The landing review's other findings are small text and logging fixes that follow from decisions already made; they need
+no decision and will be listed in the answer.
