@@ -76,11 +76,10 @@ these deserve a note:
 - The arithmetic of `EXIT_DRAIN_BYTES` and `OUTGOING_HIGH_WATER` (five mutants) is caught only through the named
   premises of the tests that depend on them. A retune within R-WK4CM that breaks such a premise is not a host bug: it
   means that test's fixture needs resizing.
-- `replace > with >= in Host::act_on_buffered` and `replace < with <= in Host::refill_outgoing`, which the terminal host
-  lists as performance only. A queue at exactly the high-water mark is only a delay for a client that keeps reading; for
-  one that has stopped, a held `Shutdown` would wait forever, and the host would neither cut off stdin nor end at its
-  flush bound (`a_frame_at_the_high_water_mark_is_acted_on`, `the_stream_queue_is_not_refilled_at_the_high_water_mark`).
-  The same reasoning probably applies to the terminal host's entries; nobody has checked.
+- `replace > with >= in Host::act_on_buffered` and `replace < with <= in Host::refill_outgoing`. Above the high-water
+  mark a client that stops reading can leave `Shutdown` waiting forever. Either change lets that happen at the mark too,
+  before the host cuts off stdin. The terminal host has the same risk and the same tests
+  (`a_frame_at_the_high_water_mark_is_acted_on`, `the_stream_queue_is_not_refilled_at_the_high_water_mark`).
 
 ### Running it
 

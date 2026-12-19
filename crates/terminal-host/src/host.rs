@@ -3447,6 +3447,81 @@ mod tests {
         assert_eq!(next, end);
     }
 
+    /// A connected client with exactly the high-water mark unsent and more
+    /// records ready. Drive the two parts of the loop directly from here.
+    /// A whole step could write to the socket and lose the exact byte count.
+    fn at_the_high_water_mark() -> (Stepped, Peer) {
+        let mut host = stepped(
+            tempfile::tempdir().unwrap(),
+            &["/bin/sleep", "1000"],
+            1 << 20,
+        );
+        let peer = host.connect(false);
+        assert_eq!(host.unsent(), 0, "Welcome is out");
+
+        // The mark counts encoded bytes (SPEC.md, "Resource bounds").
+        // Three full blocks and part of a fourth make four Output frames.
+        let one_byte = HostMessage::Output {
+            offset: 0,
+            data: vec![b'a'],
+        };
+        let header = encode_host(&one_byte).len() - 1;
+        let last = OUTGOING_HIGH_WATER - 3 * MAX_OUTPUT_CHUNK - 4 * header;
+        assert!(
+            (1..MAX_OUTPUT_CHUNK).contains(&last),
+            "the fourth block is partial"
+        );
+        host.host
+            .journal
+            .push_output(&vec![b'a'; 3 * MAX_OUTPUT_CHUNK + last]);
+        host.host.handle(ClientMessage::Read(Position::default()));
+        host.host.refill_outgoing();
+        assert_eq!(host.client().outgoing.len(), 4);
+        assert_eq!(host.unsent(), OUTGOING_HIGH_WATER);
+
+        // Make more records available only now, so even a refill that
+        // queues too much starts the test at exactly the mark. Either
+        // record would be enough to put the queue over the mark.
+        let size = host.host.journal.size();
+        host.host.journal.push_resize(size);
+        host.host.journal.push_output(b"more");
+        assert!(!host.caught_up(), "the stream has more to queue");
+        (host, peer)
+    }
+
+    /// One more frame fits the memory bound but puts the queue over the
+    /// limit for acting on client messages. If the socket stays full, a
+    /// `Shutdown` arriving then would wait forever. At exactly
+    /// `OUTGOING_HIGH_WATER`, a refill must leave the queue and byte count
+    /// alone even with more records ready (SPEC.md, "Input" and "Resource bounds").
+    #[test]
+    fn the_stream_queue_is_not_refilled_at_the_high_water_mark() {
+        let (mut host, _peer) = at_the_high_water_mark();
+        let frames = host.client().outgoing.len();
+        host.host.refill_outgoing();
+        assert_eq!(host.client().outgoing.len(), frames, "a frame was queued");
+        assert_eq!(host.unsent(), OUTGOING_HIGH_WATER);
+    }
+
+    /// Above the mark, a client that never reads can keep the pty open
+    /// even after sending `Shutdown`. At exactly `OUTGOING_HIGH_WATER`,
+    /// a buffered `Shutdown` starts the `Goodbye` flush without waiting
+    /// for a write (SPEC.md, "Input" and "Ending").
+    #[test]
+    fn a_frame_at_the_high_water_mark_is_acted_on() {
+        let (mut host, _peer) = at_the_high_water_mark();
+        host.host.client.as_mut().unwrap().buf = encode_client(&ClientMessage::Shutdown);
+        host.host.act_on_buffered();
+        assert_eq!(
+            host.host.ended,
+            Some(Ended::Shutdown),
+            "the Shutdown was held"
+        );
+        assert!(host.client().buf.is_empty());
+        assert_eq!(host.queued(), vec![HostMessage::Goodbye]);
+        assert!(host.client().flush_deadline.is_some());
+    }
+
     /// Replies count against the same budget as the stream: while more than
     /// `OUTGOING_HIGH_WATER` waits unsent, the host acts on none of the
     /// client's frames and reads them only until its buffer holds one

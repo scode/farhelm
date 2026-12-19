@@ -242,12 +242,6 @@ a system call that returns EAGAIN, or the same work done later in the same itera
 These change how much work one iteration or one call does, with no difference a client can observe. A test could pin
 them only by measuring time.
 
-- `replace < with <= in Host::refill_outgoing` (`unsent < OUTGOING_HIGH_WATER`). Differs only when exactly
-  `OUTGOING_HIGH_WATER` bytes are unsent, and then queues one more frame. The bound tests allow up to one frame over the
-  mark, as the original does.
-- `replace > with >= in Host::act_on_buffered` (`unsent > OUTGOING_HIGH_WATER`). Differs only when exactly
-  `OUTGOING_HIGH_WATER` bytes are unsent, and then holds the next frame until the client takes one more byte. The budget
-  tests allow up to one reply over the mark either way.
 - `replace * with + in receive` on the chunk size (`64 * 1024` becomes 1088 bytes). This means more `recv` calls per
   call, but the same bytes: how much a call reads is set by its limit, which
   `one_receive_call_reads_up_to_its_limit_and_no_further` pins.
@@ -347,6 +341,16 @@ From the second round: `replace > with >= in Host::refuse_client`, on keeping th
 was listed as behavior the spec left open. SPEC.md ("Ending" and "Host messages") now says that `Error` and `Goodbye`
 both go out next, after at most a `Welcome` not written yet and the rest of a frame partly written; the code is shared
 (`end_connection` and `drop_unstarted`), and `shutdown_drops_what_was_not_started` kills the mutant there.
+
+A targeted rerun on 2026-12-19 with one test thread selected just the two comparisons below and caught both mutants.
+They were previously listed as performance only. Above the mark, a connected client that stops reading can already leave
+`Shutdown` waiting forever (SPEC.md, "Input"). Either change lets that happen at the mark too, before the host starts
+its `Goodbye` flush deadline.
+
+- `replace < with <= in Host::refill_outgoing` queues one more record at exactly `OUTGOING_HIGH_WATER`, putting the
+  queue over the limit for acting on client messages (`the_stream_queue_is_not_refilled_at_the_high_water_mark`).
+- `replace > with >= in Host::act_on_buffered` holds the buffered frame at the mark even without that extra record
+  (`a_frame_at_the_high_water_mark_is_acted_on`).
 
 ### protocol.rs and spawn.rs
 
