@@ -4,9 +4,8 @@
 //! The fixtures are the GPUI prototype's recordings in the grid protocol's JSON form (`tests/fixtures/terminal/`, with
 //! their provenance in its README); tests encode them through the real encoder before the model sees them, so a fixture
 //! cannot bypass the protocol's width, style and ordering checks. Pixel output is the screenshot goldens' job
-//! (`goldens/`); these tests pin geometry and redraws, which the fake text system can show. The one test that needs
-//! real font metrics, the cell's size, measures the bundled font in a headless app (`test_support::headless`), which
-//! needs no renderer until something is drawn.
+//! (`goldens/`). The font tests measure the bundled font in a headless app (`test_support::headless`). The hyperlink
+//! tests that need both real text and simulated input use the launcher's test app.
 
 use std::rc::Rc;
 
@@ -1070,6 +1069,110 @@ fn a_hovered_link_is_underlined_and_dropped_when_its_text_changes(cx: &mut TestA
         None
     );
     assert_eq!(terminal.read_with(cx, |view, _| view.underlined_rows()), []);
+}
+
+/// A history append can change a label without touching any visible cells. It must refresh the resting hover, but
+/// the hidden prefix gets an underline only once scrolled into view.
+#[test]
+fn a_hyperlink_that_begins_in_history_underlines_only_visible_rows() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let terminal = attached_with_history(cx);
+        terminal.update(cx, |view, cx| {
+            let screen = messages(
+                r#"{"t":"rows","rows":[[0,{"w":false,"r":[[0,4,"here",[0,-1,-1],0]]}]],"links":[["tag","https://evil.test/"]]}
+{"t":"frame","rev":2,"cols":20,"rows":4,"cursor":{"x":2,"y":2,"visible":true,"shape":"block","blink":true}}"#,
+            );
+            let (_, applied) = view.apply(screen, cx);
+            applied.unwrap();
+            view.set_hover(Some((2, 0)), cx);
+        });
+        cx.run_until_parked();
+        terminal.update(cx, |view, cx| {
+            let link = view.hovered_link().unwrap();
+            assert!(view.link_disclosure(link).unwrap().warning.is_none());
+            assert_eq!(view.underlined_rows(), [(0, 0..4)]);
+            // A nonempty append would move the absolute screen rows and change the link.
+            // Isolate history damage so only the repaint for an unchanged hover can help.
+            let before = link.clone();
+            assert!(view.painted_grid.get().is_some());
+            let (_, applied) = view.apply(
+                messages(r#"{"t":"history","first":44,"cols":20,"rows":[]}"#),
+                cx,
+            );
+            applied.unwrap();
+            assert_eq!(view.hovered_link(), Some(&before));
+            assert!(view.painted_grid.get().is_none());
+        });
+        cx.run_until_parked();
+        terminal.update(cx, |view, cx| {
+            assert!(view.painted_grid.get().is_some());
+            let prefix = messages(
+                r#"{"t":"history","first":44,"cols":20,"rows":[{"w":false,"r":[[0,17,"https://bank.test",[0,-1,-1],0]]}],"links":[["tag","https://evil.test/"]]}"#,
+            );
+            let (_, applied) = view.apply(prefix, cx);
+            applied.unwrap();
+        });
+        cx.run_until_parked();
+        terminal.update(cx, |view, cx| {
+            assert!(view.painted_grid.get().is_some());
+            let link = view.hovered_link().unwrap();
+            assert!(view.link_disclosure(link).unwrap().warning.is_some());
+            assert_eq!(view.underlined_rows(), [(0, 0..4)]);
+            view.scroll_lines(-1, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            terminal.read_with(cx, |view, _| view.underlined_rows()),
+            [(0, 0..17), (1, 0..4)]
+        );
+    });
+}
+
+/// A label just over the row limit still discloses the destination. Only the stretch under the pointer may look
+/// active, even with several other rows in view.
+#[test]
+fn an_over_budget_hyperlink_underlines_only_the_hovered_stretch() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (terminal, _window) = terminal_window(cx);
+        // Reuse the fixture's state and first frame. Replace the screen and all of its history with one hyperlink.
+        let mut batch = messages(ATTACH);
+        batch.truncate(4);
+        batch[0] = serde_json::from_value(serde_json::json!({
+            "t":"hello","cols":20,"rows":4,"history_cap":128
+        }))
+        .unwrap();
+        let row = serde_json::json!({"w":false,"r":[[0,4,"here",[0,-1,-1],0]]});
+        let target = "https://example.com/";
+        batch[2] = serde_json::from_value(serde_json::json!({
+            "t":"rows","rows":[[0,row]],"links":[["tag",target]]
+        }))
+        .unwrap();
+        batch.push(
+            serde_json::from_value(serde_json::json!({
+                "t":"history","first":0,"cols":20,"rows":vec![row;128],"links":[["tag",target]]
+            }))
+            .unwrap(),
+        );
+        terminal.update(cx, |view, cx| {
+            let (_, applied) = view.apply(batch, cx);
+            applied.unwrap();
+            view.mark_replay_complete(cx).unwrap();
+            view.scroll_lines(-2, cx);
+            assert_eq!(view.line_at_row(0), Some(126));
+            for row in 0..=2 {
+                view.set_hover(Some((2, row)), cx);
+                assert_eq!(view.underlined_rows(), [(usize::from(row), 0..4)]);
+                let panel = view.link_disclosure(view.hovered_link().unwrap()).unwrap();
+                assert_eq!(panel.target, target);
+                let warning = panel.warning.unwrap();
+                assert_eq!(
+                    warning.reasons,
+                    [farhelm_grid_model::WarningReason::Incomplete]
+                );
+                assert!(warning.label.is_empty());
+            }
+        });
+    });
 }
 
 /// Output elsewhere on the screen leaves a hover alone: an agent redraws its spinner or status row many times a second,

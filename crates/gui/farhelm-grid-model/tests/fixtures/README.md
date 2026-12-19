@@ -37,8 +37,12 @@ they bind in one direction only. Where the old client warned (`mismatch: true` i
 `grids`) on a web destination, the hover must still warn; where it warned on a complete label for a mismatch, the label
 the hover shows, escaped, must equal `claimed`, which keeps row joining honest. Quiet answers are not asserted: the
 address tables in `src/link_claims/tests.rs` and the multi-row cases in `links.rs` are the quiet side's specification.
-Everything else (the cells of each link, its identity and evidence, the escaping and shortening, the parsed host and
-target) still binds exactly, and the 414 policy cases with a non-web destination must stay outside the warning
+
+The old client recorded one answer per visible OSC 8 stretch on the queried row. The test splits a whole hyperlink back
+into those stretches for comparison, so the cells on that row still have to match exactly. In grids 11 and 12 the
+resolver can stop collecting evidence when it runs out of budget. Those cases check that the evidence includes the
+queried row and the hover warns with an empty label. All other evidence, link identities, escaping, shortening, parsed
+hosts and targets still bind exactly. The 414 policy cases with a non-web destination must stay outside the warning
 altogether.
 
 `links-oracle-exceptions.json` is the record of every place the new rules make the hover depart from the safety check.

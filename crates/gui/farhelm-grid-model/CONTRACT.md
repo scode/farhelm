@@ -33,8 +33,11 @@ in the crate's `README.md` and has no rules here yet.
 - R-V6974: A run is unseen when it has something to draw and its WCAG contrast against its background is below 1.35:1
   (dim text modeled as a half-alpha blend of encoded sRGB): printed URL detection blanks it and hyperlink identity
   leaves it out.
-- R-WESKB: Unseen ink of the hovered hyperlink's target appearing or going on the hovered row changes the link, so a
-  resting hover is judged again and a press released after it is refused.
+- R-D3RVW: U+2500–U+259F delimit printed URLs on the grid and in `text_links`.
+- R-53NPC: One OSC 8 resolver gives all visible ranges and one disclosure per link (R-CS2FZ). Over budget (R-6JPXJ),
+  return only the hovered range and warn incomplete with no label on every row.
+- R-WESKB: Within budget, changes to visible text or unseen target ink on any row change the link, prompting a fresh
+  hover judgment and invalidating a press.
 
 **Link warnings**
 
@@ -120,18 +123,36 @@ enforced_by: test:src/colors.rs::unseen_is_concealed_or_low_contrast_with_someth
 test:src/colors.rs::a_dim_glyph_is_the_srgb_midpoint_of_its_colors,
 test:tests/links.rs::a_printed_link_ends_before_hidden_text
 
+### R-D3RVW: Table borders end printed URLs
+
+Box Drawing and Block Elements often frame table cells. A border against a host name can make the URL unparseable.
+Against a path it can silently include the next column.
+
+enforced_by: test:tests/links.rs::table_borders_end_printed_urls_on_and_off_the_grid
+
+### R-53NPC: One extent for the link and its warning
+
+The same resolution supplies `TerminalLink::ranges` with every visible stretch in row order and `link_disclosure` with
+the rows, seams and unseen evidence it judges. Separate stretches confined to a single row resolve independently
+(R-CS2FZ). The fallback range for an over-budget label must never be judged as a complete label.
+
+enforced_by: test:tests/links.rs::pinned_cell_links_and_label_join_oracle,
+test:tests/links.rs::an_explicit_label_over_the_row_budget_is_incomplete_from_every_row, review
+
 ### R-WESKB: Unseen evidence is part of link equality
 
-`TerminalLink::unseen` carries the hovered row's half of the unseen evidence into the link's equality, beside
-`osc_label_ambiguous`.
+Within budget, every stretch of a multi-row hyperlink gives an equal `TerminalLink`. Equality covers the whole label,
+its visible ranges, unseen ink, ambiguity and whether the label exceeded the budget. Moving between rows keeps the same
+hover, but a redraw can change the warning even when the text under the pointer stays put.
 
 enforced_by: test:tests/links.rs::a_run_turning_hidden_on_the_hovered_row_changes_the_link,
+test:tests/links.rs::sibling_row_edits_change_the_link_even_when_the_ranges_stay_put,
 test:tests/links.rs::a_default_color_change_that_hides_a_run_changes_the_link
 
 ### R-6JPXJ: Label reading budget
 
-The label reader in `src/link_disclosure.rs` reads each row's visible stretches of the hyperlink, stops at a row with
-none, and gives up past 128 rows or 8,192 UTF-16 units (a one-row label's stretches each get the unit budget).
+The resolver (R-53NPC) reads each row's visible stretches of the hyperlink, stops at a row with none, and gives up past
+128 rows or 8,192 UTF-16 units (a one-row label's stretches each get the unit budget).
 
 enforced_by: test:tests/links.rs::an_explicit_label_over_the_row_budget_is_incomplete_from_every_row,
 test:tests/links.rs::an_explicit_label_over_the_text_budget_is_incomplete_from_every_row,

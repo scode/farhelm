@@ -1189,7 +1189,7 @@ fn ready_for_requires_the_same_cells_and_file() {
         ranges: span(0, 11),
         evidence: [2, 3, 4, 5, 6].into_iter().collect(),
         label: String::new(),
-        osc_label_ambiguous: false,
+        osc: None,
         unseen: false,
     };
     let mut files = FileLinks::new("s1".into(), None);
@@ -1295,7 +1295,7 @@ fn ready_for_a_transcript_stretch_requires_the_same_row_range_and_file() {
         ranges: Vec::new(),
         evidence: Default::default(),
         label: String::new(),
-        osc_label_ambiguous: false,
+        osc: None,
         unseen: false,
     });
     assert!(!files.ready_for(&grid), "a grid link is never a stretch");

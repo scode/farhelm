@@ -99,9 +99,8 @@ fn a_wrapped_program_label_warns_on_an_address_anywhere_in_it() {
             );
             let start = grid.link_at(Position { line: 0, col: 0 }).unwrap();
             let end = grid.link_at(Position { line: 1, col: 0 }).unwrap();
-            assert_eq!(start.label, first);
-            assert_eq!(end.label, last);
-            assert_eq!(start.kind, end.kind, "both rows share the explicit tag");
+            assert_eq!(start.label, label);
+            assert_eq!(start, end, "both rows resolve the whole hyperlink");
             for link in [start, end] {
                 let disclosure = grid.link_disclosure(&link).unwrap();
                 let warning = disclosure.warning;
@@ -209,9 +208,9 @@ fn repeated_quoted_addresses_each_match_the_destination() {
         vec![ascii(first, false, Some(0)), ascii(second, false, Some(0))],
         vec![json!(["tag", "https://example.test/"])],
     );
-    for (line, label) in [(0, first), (1, second)] {
+    for line in [0, 1] {
         let link = grid.link_at(Position { line, col: 0 }).unwrap();
-        assert_eq!(link.label, label);
+        assert_eq!(link.label, format!("{first}{second}"));
         let disclosure = grid.link_disclosure(&link).unwrap();
         assert_eq!(disclosure.target, "https://example.test/");
         assert_eq!(disclosure.warning, None);
@@ -222,8 +221,7 @@ fn repeated_quoted_addresses_each_match_the_destination() {
 /// can't be checked whole: a gap is how a program would keep part of an address out of the comparison. Spec: with
 /// `<https://example.test/>`, a gap and `more` on row 0 and `continuation` on row 1, all one hyperlink to the address
 /// row 0 names, the first stretch's hover is incomplete (it mentions an address), shows every piece as the partial
-/// label (the break before `continuation` joins, as in a complete label), and quotes no address. Updated from a warning that quoted the stretch as a mismatching claim: incomplete is
-/// now its own reason, and an address that matches is no mismatch.
+/// label (the break before `continuation` joins, as in a complete label), and quotes no address.
 #[test]
 fn a_quoted_address_fragment_warns_when_the_full_label_is_ambiguous() {
     let address = "<https://example.test/>";
@@ -240,16 +238,49 @@ fn a_quoted_address_fragment_warns_when_the_full_label_is_ambiguous() {
         ],
         vec![json!(["tag", target])],
     );
-    let fragments = grid.row_links(0);
-    assert_eq!(fragments.len(), 2);
-    assert_eq!(fragments[0].kind, fragments[1].kind);
-    assert_eq!(fragments[0].label, address);
-    let disclosure = grid.link_disclosure(&fragments[0]).unwrap();
+    let links = grid.row_links(0);
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].label, format!("{address}morecontinuation"));
+    let disclosure = grid.link_disclosure(&links[0]).unwrap();
     assert_eq!(disclosure.target, target);
     let warning = disclosure.warning.unwrap();
     assert_eq!(warning.reasons, [Incomplete]);
     assert_eq!(warning.label, format!("{address} morecontinuation"));
     assert_eq!(warning.address, None);
+}
+
+/// A table border flush against a host can spoil parsing, and one after a path can silently extend it into
+/// the next column. Both the grid and a transcript must stop at the border (R-D3RVW).
+#[test]
+fn table_borders_end_printed_urls_on_and_off_the_grid() {
+    for url in ["https://example.test", "https://example.test/path"] {
+        for border in ['─', '│', '\u{257f}', '▀', '█', '\u{259f}'] {
+            let text = format!("{url}{border}next");
+            let width = text.chars().count();
+            let row = json!({"w":false,"r":[
+                [0,url.len(),url,[0,-1,-1]],
+                [url.len(),1,border,[0,-1,-1]],
+                [url.len()+1,4,"next",[0,-1,-1]]
+            ]});
+            let grid = model(width as u16, vec![row], vec![]);
+            let col = url.len() as u16;
+            let link = grid
+                .link_at(Position {
+                    line: 0,
+                    col: col - 1,
+                })
+                .unwrap();
+            assert_eq!(link.kind, LinkKind::Text);
+            assert_eq!(link.uri, url, "{text}");
+            assert_eq!(link.ranges[0].end, Position { line: 0, col });
+            assert!(grid.link_at(Position { line: 0, col }).is_none());
+            assert_eq!(
+                farhelm_grid_model::text_links(&text),
+                [(LinkKind::Text, 0..url.len())],
+                "{text}"
+            );
+        }
+    }
 }
 
 /// A URL can continue over soft wraps; underlining follows cell ranges, while
@@ -372,10 +403,11 @@ fn osc_continuation_looks_past_the_styled_padding_run() {
                 id: "1_alacritty".into()
             }
         );
-        assert_eq!(below.kind, above.kind);
+        assert_eq!(below, above);
+        assert_eq!(above.ranges.len(), 2);
         assert_eq!(above.ranges[0].end.col, 3);
         assert_eq!(
-            below.ranges[0].end,
+            below.ranges[1].end,
             Position {
                 line: 1,
                 col: width
@@ -425,8 +457,9 @@ fn osc_disclosure_excludes_padding_inside_a_link_run() {
         );
         let first = model.link_at(Position { line: 0, col: 1 }).unwrap();
         let last = model.link_at(Position { line: 1, col: 0 }).unwrap();
-        assert_eq!(first.kind, last.kind);
-        assert_eq!(first.label, "https://a.test/");
+        assert_eq!(first, last);
+        assert_eq!(first.label, "https://a.test/界");
+        assert_eq!(first.ranges[0].end.col, 15);
         assert!(model.link_at(Position { line: 0, col: 15 }).is_none());
         let shown = warning(&model, 0, 1);
         assert_eq!(shown, warning(&model, 1, 0));
@@ -758,16 +791,27 @@ fn a_concealed_gap_splits_the_hit_ranges_of_an_explicit_program_link() {
         );
         assert_out_of_sight(&grid, 0, 1, gap);
         let links = grid.row_links(0);
-        assert_eq!(links.len(), 2);
-        assert_eq!(links[0].kind, links[1].kind);
-        assert_eq!(links[0].label, address);
-        assert_eq!(links[0].ranges[0].end.col, split as u16);
-        assert_eq!(links[1].label, "more");
-        assert_eq!(links[1].ranges[0].start.col, (split + 2) as u16);
+        assert_eq!(links.len(), 1);
+        let link = &links[0];
+        assert_eq!(link.label, format!("{address}morecontinuation"));
+        let split = split as u16;
+        let cells: Vec<_> = link
+            .ranges
+            .iter()
+            .map(|range| {
+                assert_eq!(range.start.line, range.end.line);
+                assert_eq!(&grid.link_at(range.start).unwrap(), link);
+                (range.start.line, range.start.col, range.end.col)
+            })
+            .collect();
+        assert_eq!(
+            cells,
+            [(0, 0, split), (0, split + 2, split + 6), (1, 0, 12)]
+        );
         assert_eq!(
             grid.link_at(Position {
                 line: 0,
-                col: split as u16
+                col: split
             }),
             None
         );
@@ -803,7 +847,7 @@ fn revealing_a_second_stretch_invalidates_a_wrapped_link_disclosure() {
         assert_out_of_sight(&grid, 0, 1, way);
         let hovered = Position { line: 0, col: 0 };
         let before = grid.link_at(hovered).unwrap();
-        assert_eq!(before.label, prefix);
+        assert_eq!(before.label, format!("{prefix}x"));
         let shown = warning(&grid, 0, 0).unwrap();
         assert_eq!(shown.reasons, [Mismatch, Hidden], "{way}");
         assert_eq!(shown.label, format!("{prefix} x"), "{way}");
@@ -817,9 +861,9 @@ fn revealing_a_second_stretch_invalidates_a_wrapped_link_disclosure() {
             json!({"t":"frame","rev":2,"cols":48,"rows":2,"cursor":{"x":0,"y":0,"visible":true,"shape":"block","blink":false}}),
         );
         let after = grid.link_at(hovered).unwrap();
-        assert_eq!(grid.row_links(0).len(), 2, "the second stretch is visible");
-        assert_eq!(after.label, before.label);
-        assert_eq!(after.ranges, before.ranges);
+        assert_eq!(after.ranges.len(), 3, "the second stretch is visible");
+        assert_eq!(after.label, format!("{prefix}morex"));
+        assert_ne!(after.ranges, before.ranges);
         assert_eq!(after.evidence, before.evidence);
         assert_eq!(after.uri, before.uri);
         assert_eq!(after.kind, before.kind);
@@ -1017,8 +1061,8 @@ fn grid_exceptions() -> BTreeSet<(usize, u64, usize)> {
     grids
 }
 
-/// Recognition and label joining are evaluated together against the old web client's recorded answers. Which cells
-/// form which link (kind, target, ranges, evidence, identity) and the destination a hover names still bind exactly.
+/// Recognition and label joining are evaluated together against the old web client's recorded answers. The cells
+/// on the queried row, link identity and the destination a hover names still bind exactly.
 /// The warning binds in the safety direction only: where the old client warned, the hover must still warn, and where it
 /// warned on a complete label for a mismatch, the label the hover shows, escaped, must be the text the old client
 /// quoted. That last check keeps row joining honest: a reader that joined rows differently would show a different
@@ -1038,15 +1082,29 @@ fn pinned_cell_links_and_label_join_oracle() {
         );
         for question in case["questions"].as_array().unwrap() {
             let line = question["line"].as_u64().unwrap();
-            let links = model.row_links(line);
+            // The web client returned one answer per OSC stretch on this row. Compare every such stretch,
+            // including both answers for the split row in grid 9. Printed URLs already spanned rows.
+            let resolved = model.row_links(line);
+            let mut links = Vec::new();
+            for link in &resolved {
+                if matches!(link.kind, LinkKind::Osc { .. }) {
+                    assert!(link.ranges.iter().any(|range| range.start.line == line));
+                    for range in link.ranges.iter().filter(|range| range.start.line == line) {
+                        links.push((link, std::slice::from_ref(range)));
+                    }
+                } else {
+                    links.push((link, link.ranges.as_slice()));
+                }
+            }
             let expected = question["expected"].as_array().unwrap();
             assert_eq!(links.len(), expected.len(), "grid {index}, row {line}");
-            for (result, (link, expected)) in links.iter().zip(expected).enumerate() {
+            for (result, ((link, ranges), expected)) in links.into_iter().zip(expected).enumerate()
+            {
                 let disclosure = model.link_disclosure(link);
                 let mut actual = json!({
                     "kind": match &link.kind { LinkKind::Osc { .. } => "osc", LinkKind::Text => "text", LinkKind::Path => "path" },
                     "uri": link.uri,
-                    "ranges": link.ranges.iter().map(|range| json!({
+                    "ranges": ranges.iter().map(|range| json!({
                         "start": {"abs": range.start.line, "col": range.start.col},
                         "end": {"abs": range.end.line, "col": range.end.col},
                     })).collect::<Vec<_>>(),
@@ -1059,6 +1117,14 @@ fn pinned_cell_links_and_label_join_oracle() {
                     actual["id"] = json!(id);
                 }
                 let mut exact = expected.clone();
+                // The two over-budget fixtures used to collect evidence beyond the point where label reading
+                // stopped. A bounded walk may stop there. Its fallback must still cover the queried row and warn.
+                if matches!(index, 11 | 12) {
+                    assert_eq!(disclosure.as_ref().unwrap().warning, over_budget());
+                    assert!(link.evidence.contains(&line));
+                    actual.as_object_mut().unwrap().remove("evidence");
+                    exact.as_object_mut().unwrap().remove("evidence");
+                }
                 let claimed = exact["disclosure"]
                     .as_object_mut()
                     .and_then(|display| display.remove("claimed"));
@@ -1328,14 +1394,28 @@ fn over_budget() -> Option<LinkWarning> {
 
 /// A label longer than the budget can't be checked, and must say so from every row: if it were read whole from one end
 /// and in part from the other, the quieter row would be the one to click. Spec: one explicit hyperlink over 129 rows
-/// of honest text is incomplete with no label when hovered at its first, middle and last row; over 128 rows, the
-/// budget's edge, it is read whole and quiet.
+/// of honest text is incomplete with no label and covers just the hovered stretch at its first, middle and last row.
+/// At 128 rows the whole link is covered and quiet.
 #[test]
 fn an_explicit_label_over_the_row_budget_is_incomplete_from_every_row() {
     for (count, expected) in [(129, over_budget()), (128, None)] {
         let rows = (0..count).map(|_| ascii("abcd", false, Some(0))).collect();
         let grid = model(8, rows, vec![json!(["tag", "https://example.test/"])]);
         for line in [0, count / 2, count - 1] {
+            let link = grid.link_at(Position { line, col: 0 }).unwrap();
+            assert_eq!(link.osc.as_ref().unwrap().over_budget(), count == 129);
+            if count == 129 {
+                assert_eq!(link.ranges.len(), 1);
+                assert_eq!(link.ranges[0].start, Position { line, col: 0 });
+                assert_eq!(link.ranges[0].end, Position { line, col: 4 });
+                assert_eq!(
+                    grid.link_disclosure(&link).unwrap().target,
+                    "https://example.test/"
+                );
+            } else {
+                assert_eq!(link.ranges.len(), 128);
+                assert_eq!(link, grid.link_at(Position { line: 0, col: 0 }).unwrap());
+            }
             assert_eq!(
                 warning(&grid, line, 0),
                 expected,
@@ -1346,7 +1426,8 @@ fn an_explicit_label_over_the_row_budget_is_incomplete_from_every_row() {
 }
 
 /// The text budget applies independently of the row count. One extra UTF-16 unit makes the whole label unreadable
-/// from either end, so moving the pointer cannot trade an incomplete warning for a partial label.
+/// from either end, so moving the pointer cannot trade an incomplete warning for a partial label. Only the
+/// hovered stretch remains underlined, including when the last cell holds more than one UTF-16 unit.
 #[test]
 fn an_explicit_label_over_the_text_budget_is_incomplete_from_every_row() {
     let text = "a".repeat(128);
@@ -1357,6 +1438,14 @@ fn an_explicit_label_over_the_text_budget_is_incomplete_from_every_row() {
         rows.push(json!({"w":false,"r":[[0,126,prefix,[0,-1,-1],0],[126,1,last,[0,-1,-1],0]]}));
         let grid = model(128, rows, vec![json!(["tag", "https://example.test/"])]);
         for line in [0, 32, 63] {
+            let link = grid.link_at(Position { line, col: 0 }).unwrap();
+            if expected.is_some() {
+                assert_eq!(link.ranges.len(), 1);
+                assert_eq!(link.ranges[0].start.line, line);
+                assert_eq!(link.ranges[0].end.col, if line == 63 { 127 } else { 128 });
+            } else {
+                assert_eq!(link.ranges.len(), 64);
+            }
             assert_eq!(
                 warning(&grid, line, 0),
                 expected,
@@ -1444,6 +1533,13 @@ fn stretches_of_a_one_row_label_are_judged_on_their_own() {
         ]})],
         vec![json!(["tag", "https://a.test/"])],
     );
+    let links = grid.row_links(0);
+    assert_eq!(links.len(), 2);
+    for (link, col) in links.iter().zip([0, 16]) {
+        assert_eq!(link.ranges.len(), 1);
+        assert_eq!(link.ranges[0].start.col, col);
+        assert_eq!(link.ranges[0].end.col, col + 15);
+    }
     assert_eq!(warning(&grid, 0, 0), None);
     let shown = warning(&grid, 0, 16).unwrap();
     assert_eq!(shown.reasons, [Mismatch]);
@@ -1811,11 +1907,11 @@ fn redraw_row(grid: &mut GridModel, y: usize, row: Value, links: &[Value], rev: 
 }
 
 /// A resting hover keeps its answer for as long as the link under the pointer compares equal, so a change that adds or
-/// drops the hidden reason must change the hovered link, even when its own text and range stay the same. Spec: row 0
+/// drops the hidden reason must change the hovered link, even when the stretch under the pointer stays the same. Row 0
 /// holds `click here` and, after a gap, `x`, one hyperlink. Recoloring `x` to the background makes the link at
 /// `click here` compare unequal and its hover warn hidden; recoloring it back restores the original link. Recoloring
-/// `x` to green, which stays readable, leaves the link equal. Hiding part of the same link on the next row leaves it
-/// equal while enough remains visible to connect the rows. A new hover reads the other row's warning evidence.
+/// `x` to green, which stays readable, leaves the link equal. Hiding part of the same link on the next row also
+/// invalidates the hover, even though the first row hasn't changed.
 #[test]
 fn a_run_turning_hidden_on_the_hovered_row_changes_the_link() {
     let links = [json!(["tag", "https://example.test/"])];
@@ -1838,10 +1934,8 @@ fn a_run_turning_hidden_on_the_hovered_row_changes_the_link() {
     redraw_row(&mut grid, 0, row(json!([0, 0, -1])), &links, 2);
     assert_out_of_sight(&grid, 0, 1, "background-colored");
     let hidden = grid.link_at(at).unwrap();
-    assert_eq!(
-        (&hidden.label, &hidden.ranges),
-        (&original.label, &original.ranges)
-    );
+    assert_eq!(hidden.ranges[0], original.ranges[0]);
+    assert!(hidden.unseen);
     assert_ne!(hidden, original, "turning hidden changes the link");
     assert_eq!(reasons(&warning(&grid, 0, 2)), [Hidden]);
 
@@ -1861,12 +1955,43 @@ fn a_run_turning_hidden_on_the_hovered_row_changes_the_link() {
 
     redraw_row(&mut grid, 1, other(json!([0, 0, -1])), &links, 5);
     assert_out_of_sight(&grid, 1, 1, "background-colored");
-    assert_eq!(
-        grid.link_at(at).unwrap(),
-        original,
-        "another row is not watched"
-    );
+    let changed = grid.link_at(at).unwrap();
+    assert_ne!(changed, original);
+    assert!(changed.unseen);
+    assert_eq!(changed, grid.link_at(Position { line: 1, col: 0 }).unwrap());
     assert!(reasons(&warning(&grid, 0, 2)).contains(&Hidden));
+}
+
+/// A press can span a redraw of just the second row. Even if the target, cell coverage and presence of
+/// hidden ink are unchanged, editing either the visible or concealed text must invalidate the old link.
+#[test]
+fn sibling_row_edits_change_the_link_even_when_the_ranges_stay_put() {
+    let tags = [json!(["tag", "https://example.test/"])];
+    let row = |visible: &str, hidden: &str| {
+        json!({"w":false,"r":[
+            [0,1,visible,[0,-1,-1],0],[1,1,hidden,[style_flags::HIDDEN,-1,-1],0]
+        ]})
+    };
+    let mut grid = model(
+        12,
+        vec![ascii("click", false, Some(0)), row("x", "a")],
+        tags.to_vec(),
+    );
+    let at = Position { line: 0, col: 1 };
+    assert_out_of_sight(&grid, 1, 1, "concealed");
+    let original = grid.link_at(at).unwrap();
+    assert!(original.unseen);
+    assert_eq!(original.label, "clickx");
+    for (rev, visible, hidden) in [(2, "y", "a"), (3, "x", "b")] {
+        redraw_row(&mut grid, 1, row(visible, hidden), &tags, rev);
+        assert_out_of_sight(&grid, 1, 1, "concealed");
+        let current = grid.link_at(at).unwrap();
+        assert_eq!(current.ranges, original.ranges);
+        assert_eq!(current.label, format!("click{visible}"));
+        assert!(current.unseen);
+        assert_ne!(original, current);
+        assert_eq!(current, grid.link_at(Position { line: 1, col: 0 }).unwrap());
+    }
 }
 
 /// The program's own default colors decide what is hidden too, so an OSC 10 that sets the default foreground to the
