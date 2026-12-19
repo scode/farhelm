@@ -234,10 +234,6 @@ links the current step to its larger objective and goes before any assignment (`
   Today the drift categories under `crates/farhelm/tests/e2e/real_agent_capture/drift/` skip `AntigravityAcp` and
   nothing exercises ACP.
 
-- **Drift tests: remote `BROWSER` opener integration.** Verify how real agent CLIs on Linux — especially Codex and
-  Claude Code, which differ in whether they accept a command template or only a single executable path — invoke
-  Farhelm's remote `BROWSER` opener. Plan: `plans/queue/drift-browser-opener.md`.
-
 - **Address why a wrapped long link gets the "differs from where it goes" warning.** An agent printed a bullet of the
   form `Unsubscribe from <list> (<https URL>) — 16 emails`, where "Unsubscribe from <list>" is a link and the URL in
   parentheses (a mailing list's unsubscribe link, about 600 characters with a long `unsubscribedata=` query) is also

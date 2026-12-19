@@ -75,6 +75,14 @@ class DriftRunnerTests(unittest.TestCase):
         self.assertEqual(runner["child_environment"](environment), auth)
         self.assertEqual(environment, {**outer, **auth})
 
+    def test_child_environment_drops_inherited_browser(self):
+        """The test session must get its own opener even when the caller set BROWSER to an empty string."""
+        for browser in ("", "/outer/farhelm agent open-url -- %s"):
+            with self.subTest(browser=browser):
+                environment = {"BROWSER": browser, "PATH": "bin"}
+                self.assertEqual(runner["child_environment"](environment), {"PATH": "bin"})
+                self.assertEqual(environment["BROWSER"], browser)
+
     def test_missing_invalid_and_inconsistent_verdicts_fail(self):
         """A passing libtest or a stale success record alone cannot establish coverage."""
         read = runner["read_verdict"]

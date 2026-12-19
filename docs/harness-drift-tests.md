@@ -19,6 +19,7 @@ python3 -B scripts/run-harness-drift.py --no-upgrade --category persistent_hooks
 python3 -B scripts/run-harness-drift.py --no-upgrade --category screen_status
 python3 -B scripts/run-harness-drift.py --no-upgrade --category subagent_rejection
 python3 -B scripts/run-harness-drift.py --no-upgrade --category prompt_delivery
+python3 -B scripts/run-harness-drift.py --no-upgrade --category browser_opener
 python3 -B scripts/run-harness-drift.py --upgrade-only
 ```
 
@@ -83,6 +84,28 @@ rest of that time. Each case has up to 1000 seconds, including startup, checks a
 more: the Codex base case gets 1800, Antigravity's `permission_modes` case 1140, and the `conversation_rotation`,
 `subagent_rejection`, `named_conversation`, `prompt_delivery`, `screen_status` and `capture_timing_hooks` categories
 between 1080 and 3120 (`scripts/run-harness-drift.py` lists each case's limit and how it was counted).
+
+The `browser_opener` category checks what happens to a login link in a remote session. It runs `codex login` and
+`claude auth login` in private, empty homes. Neither case spends a model turn or completes the login. The test enables
+remote forwarding on its own supervisor and records the request at the helm end of the connection without opening a
+browser. It deletes each session to stop the local login listener. The runner strips inherited `BROWSER` for all
+categories. These cases also clear it in the launch shell so they work when run directly. Even an empty value would take
+precedence over Farhelm's `<absolute-path-to-farhelm> agent open-url -- %s`.
+
+Codex has to forward exactly the authorization URL it prints. Codex 0.179.0 listens on localhost port 1455 for the login
+callback. The case reports COULD NOT RUN if it cannot bind that port before starting Codex. Avoid running another Codex
+login at the same time. The test has to release the port after checking it, so another login could take it before Codex
+starts.
+
+Claude Code on Linux has treated the whole command as one executable name. Any request through Farhelm's template fails
+the Claude case so a change in that
+[documented limitation](../CONTRACT/harness-claude.md#r-c9dam-claude-code-and-browser) gets noticed. If no request
+arrives after Claude prints its link, the test runs the login again with `BROWSER` set to the path of a script. The
+script has to receive an authorization URL. Otherwise the case could pass even if Claude ignored `BROWSER` altogether.
+
+Claude Code 2.1.353 printed an opaque link for manual login and sent the script a different authorization URL with a
+localhost callback. For that pair the test checks the shape of both URLs from the same session. It cannot tell whether
+they carry the same OAuth state.
 
 The `model_selection` category launches the current catalog models and checks which model the agent shows as active.
 Goose, Pi and OMP also start without provider or model flags and check that the agent shows an active model. Their
@@ -337,10 +360,10 @@ that has no drift profile.
 
 ## Prerequisites
 
-The test uses the vendor's existing credentials. You do not need to set up any agent's hooks first; the runner handles
-updates and each case handles hook setup as described above. An agent running this suite reports a missing login as
-COULD NOT RUN and reports an UPGRADE FAILED line with the agent and the updater's reason. The rules in
-`.agents/real-agent-tui.md` apply.
+The `browser_opener` cases need no login. Cases that spend model turns use your existing vendor credentials. You do not
+need to set up any agent's hooks first. The runner handles updates and each case handles hook setup as described above.
+An agent running this suite reports a missing login as COULD NOT RUN and reports an UPGRADE FAILED line with the agent
+and the updater's reason. The rules in `.agents/real-agent-tui.md` apply.
 
 ## Reading the result
 
