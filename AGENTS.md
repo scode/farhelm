@@ -14,10 +14,8 @@ hostnames, or details of local environments.
 
 ## Reading these instructions
 
-NOTE: Every agent gets this file without asking. It holds the rules for any task and a map of every flow; the procedures
-live in the files it names. Codex injects only its first 32 KiB, so it stays under 28 KiB
-(`scripts/check-agents-md.py`). It ends with `# End of AGENTS.md`; if that heading is not in your context, read this
-file from disk.
+Codex injects only the first 32 KiB, so this file stays under 28 KiB (`scripts/check-agents-md.py`). If the final
+`# End of AGENTS.md` heading is missing from context, read this file from disk.
 
 - Start agents at the checkout root; from anywhere else, also read the `AGENTS.md` files between the root and there.
 - A pointer (a "before ..., read X" or "when ..., read X" line, a "Flows" entry, an "Instructions by path" entry) is
@@ -265,6 +263,7 @@ changelog PRs, RC announcements PRs, run-all-tests fixes, the todo flow.
 Before creating, editing or deleting anything under these paths, read the file named:
 
 - `plans/`: `plans/AGENTS.md`.
+- `efforts/`: `efforts/AGENTS.md`.
 - `releasing/` (except fragment files under `releasing/changelog.d/`), `CHANGELOG.md`, the version in `Cargo.toml` or
   `packaging/farhelm-desktop/dist.toml`, `.github/workflows/release.yml` (generated: never hand-edit it),
   `dist-workspace.toml`, `.github/dist-build-setup.yml`: `releasing/AGENTS.md`.
@@ -305,9 +304,9 @@ Each entry: trigger phrases, the file to read in full before the first action, a
 - **devbuild** ("devbuild <thing to test>", or any other request to try a PR or branch on the maintainer's Mac, or to
   run, test or see it there): `.agents/devbuild.md`. Fence: say so when the target changes a database schema or bumps
   the protocol.
-- **TODO board and todo flow** ("tldr todo", "what's in the todo", a message starting with "todo flow,"):
-  `.agents/todo.md`. Fence: the implied merge applies ONLY while TODO.md is the only file the session has changed;
-  otherwise commit or merge nothing automatically, say so and ask.
+- **TODOs and efforts** ("tldr todo", "what's in the todo", effort capture or review, "todo flow,"): `.agents/todo.md`.
+  Fence: implied merge ONLY for "todo flow," sessions changing solely TODO.md or effort briefs. Otherwise commit or
+  merge nothing automatically under that flow, say so and ask.
 - **Deflake run** ("start a deflake run"): `deflake/AGENTS.md`. Fence: never poll; act only when
   `deflake/bin/deflake wait` returns.
 - **Run all tests and fix** (and similar wording asking for every test to be run and the failures fixed):

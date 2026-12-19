@@ -278,9 +278,10 @@ Answer every other block:
    entry per call, in TODO.md's `## Plan decisions to revisit` section, never another bucket, starting with a bold
    `**Revisit <the decision>.**` handle and saying what was decided on the maintainer's behalf, on which date, for which
    plan (use ``From plan `<slug>`.``, never a `Plan:` assignment), and what the alternative was. Land the entries as a
-   TODO-only PR per `jjstack`, on the latest main, with `dprint check TODO.md` as the only check; CI runs only on
-   demand, so land without waiting for checks. Do it from a clean `main` in the monitor's checkout, never while a check
-   run or a landing is using that checkout; until then, keep the pending entries in the monitor log.
+   TODO-only PR per `jjstack`, on the latest main, with `dprint check TODO.md` and
+   `python3 -B scripts/todo-picker.py check`. Report unrelated pre-existing dangling assignments and carry on. CI runs
+   only on demand, so land without waiting for checks. Do it from a clean `main` in the monitor's checkout, never while
+   a check run or a landing is using that checkout; until then, keep the pending entries in the monitor log.
    `landing.py land-docs-prs` opens and lands such a PR from a committed bookmark and a message file.
 5. Do not notify: nothing waits on the maintainer. Record the answer and the TODO PR in the monitor log.
 

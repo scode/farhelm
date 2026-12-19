@@ -16,6 +16,12 @@ maybe later") covers that bucket alone. The page lists every entry in the covere
 a short label and a one-to-two sentence summary.
 
 - Apply the clean-main boundary, then work from the latest `main@origin`, so the page shows TODO.md as it is now.
+- Read `efforts/AGENTS.md` and run `python3 -B scripts/todo-picker.py efforts`. For a linked TODO show the effort's
+  title, path, objective and why this step is next alongside the ordinary choice. Keep the usual Immediate default. On
+  the default page only, separately show open efforts marked `reassess` with their question and a free-text field to
+  discuss next steps. Use separate IDs, no plan checkbox and no defaults for these. Text there starts a discussion only.
+  Agree and capture a concrete TODO before offering it for planning. Surface stale references separately and leave the
+  affected work out of selection.
 - For each covered bucket, run `python3 scripts/todo-picker.py skeleton --bucket "<bucket>"` and save its output in your
   scratch directory (`AGENTS.md`, "Agent scratch space"). It lists every entry without a plan, in file order, and
   reports the skipped ones on stderr.
@@ -55,6 +61,12 @@ existing plan updates that plan's file in place, which is allowed only while the
 Never reuse a slug that has ever existed under `plans/`: `queue check-slug <slug>` refuses one, because an old plan's
 working log still exists as its record (`plans/.agents/outside-files.md`, "Files outside the repository") and a new plan
 with that name would resume from it.
+
+For a linked TODO read `efforts/AGENTS.md` and its brief before drafting or revising. Keep the increment in its own
+plan. Give the spec reviewer the brief alongside the verbatim TODO. Carry its constraints, the reassessment question and
+the stopping point into the goal. The selected TODO defines the scope. Leave tentative later steps out. Add a
+`## Effort` section before `## Spec compliance` containing only the path `efforts/<slug>.md` in backticks. Keep that
+section on revisions and the TODO's link when appending the assignment. Executors never edit the brief.
 
 For each plan, run `scode-build-goal` with the entry's text (and whatever the maintainer said about it) as the goal,
 with these overrides on top of the skill's own rules:
@@ -122,7 +134,8 @@ with these overrides on top of the skill's own rules:
   "Executing one plan", step 8, says what the executor does with it). A request to revise the plan may revise this
   section too.
 - A TODO plan's last code PR removes the TODO entries it covers. If the maintainer explicitly retains a remainder,
-  replace its assignment with ``From plan `<slug>`.`` so the picker can offer the remainder.
+  replace its assignment with ``From plan `<slug>`.`` so the picker can offer the remainder. For a linked step remove
+  the effort link too. Decide any successor in review. Never pre-file it from the goal.
 - The done criterion: every PR exists and has passed its review gate, and the latest `## Decisions` entry, if any, is
   satisfied. Delivering the report is the executor's closing step, not part of the goal.
 - The unattended fallback blocks per `plans/.agents/executing.md`, "Executing one plan" (Blocking), and states the rule
