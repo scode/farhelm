@@ -71,6 +71,7 @@ use crate::transport::{ProcessRoute, SshDiagnostics, SshExit, SshObservation, Ss
 pub use crate::ui_channel::UiSeat;
 
 use crate::client::{SessionListing, SupervisorClient, SupervisorError, SupervisorTransportError};
+use crate::diagnostic::CommandFailure;
 use crate::environment::{ConnectedResources, EnvironmentStatus, Providers, StatusUnanswered};
 use crate::session_cache::{creation_order, eviction_victim, merge_cached_session};
 use crate::store::{
@@ -78,6 +79,7 @@ use crate::store::{
 };
 use anyhow::Context as _;
 use farhelm_proto::io::VersionSkew;
+use farhelm_proto::ui_channel::ConnectionFailure;
 use farhelm_proto::{
     ErrorKind, SESSIONS_CHANGED_MIN_GAP, SessionInfo, SessionStatus, WhenStatusUnanswered,
 };
@@ -761,6 +763,9 @@ pub struct HostSnapshot {
     /// snapshot-based display derives the same host name.
     pub alias: Option<String>,
     pub state: HostState,
+    /// The last completed failure survives retry progress. Only the local
+    /// GUI may see this detail. Session refusals and logs use the state.
+    pub connection_failure: Option<ConnectionFailure>,
     /// The sessions this host is serving from MEMORY rather than from
     /// helm.db — non-empty only for a connected host that reports no
     /// identity, which therefore caches nothing.
@@ -1006,6 +1011,8 @@ impl Drop for ProvisionLockGuard {
 #[derive(Clone)]
 struct ActorStatus {
     state: HostState,
+    /// Published under the same withdrawal guard as the attempt's state.
+    connection_failure: Option<ConnectionFailure>,
     client: Option<Arc<SupervisorClient>>,
     /// Latest evidence the environment ran, in unix milliseconds. A Farhelm
     /// suspend time older than this belongs to an episode that ended.
@@ -1717,7 +1724,7 @@ fn same_connection(
 /// Whether an edit changed how this host is REACHED, as opposed to
 /// anything else a row carries.
 ///
-/// The three fields below are exactly the transport's inputs (see
+/// The four fields below are exactly the transport's inputs (see
 /// [`HostTransport::connect`]), so a change to any of them means the live
 /// connection — if there is one — is to the wrong place, or reaches the
 /// right place a different way. Identity is deliberately not among them: a
@@ -1938,6 +1945,7 @@ impl ConnectionManager {
             let mut hold = 0;
             handle.status.send_modify(|status| {
                 status.state = shown;
+                status.connection_failure = None;
                 withdrawn = status.client.take();
                 status.live_sessions = None;
                 status.incarnation = self
@@ -2193,6 +2201,7 @@ impl ConnectionManager {
                         let mut withdrawn = None;
                         handle.status.send_modify(|status| {
                             status.takeover = None;
+                            status.connection_failure = None;
                             status.state = HostState::Connecting {
                                 attempt: 0,
                                 stage: ConnectionStage::WaitingToConnect,
@@ -2289,6 +2298,7 @@ impl ConnectionManager {
     /// before releasing its start gate.
     fn spawn_actor(&self, row: HostRow, startup: bool) -> ActorHandle {
         let status = Arc::new(watch::Sender::new(ActorStatus {
+            connection_failure: None,
             state: HostState::Connecting {
                 attempt: 0,
                 stage: ConnectionStage::WaitingToConnect,
@@ -2426,6 +2436,7 @@ impl ConnectionManager {
             // where nobody else is left to tear its connection down.
             let mut withdrawn = None;
             supervised.send_modify(|status| {
+                status.connection_failure = None;
                 status.state = HostState::Retired {
                     reason: reason.to_string(),
                 };
@@ -2492,6 +2503,7 @@ impl ConnectionManager {
                 // documents: a state and the list it implies must never be
                 // read either side of a transition.
                 let published = handle.status.borrow();
+                let sealed = self.sealed_state(handle.row.id);
                 HostSnapshot {
                     id: handle.row.id,
                     entry_uuid: handle.row.entry_uuid.clone(),
@@ -2501,9 +2513,12 @@ impl ConnectionManager {
                     alias: handle.row.alias.clone(),
                     // A sealed host shows its deletion, whatever its
                     // connection last published (see `sealed`).
-                    state: self
-                        .sealed_state(handle.row.id)
-                        .unwrap_or_else(|| published.state.clone()),
+                    connection_failure: if sealed.is_some() {
+                        None
+                    } else {
+                        published.connection_failure.clone()
+                    },
+                    state: sealed.unwrap_or_else(|| published.state.clone()),
                     live_sessions: published.live_sessions.clone(),
                     list_truncated: published.list_truncated,
                     incarnation: published.incarnation,
@@ -3504,6 +3519,7 @@ impl ConnectionManager {
             if matches!(status.state, HostState::Retired { .. }) {
                 return;
             }
+            status.connection_failure = None;
             status.state = HostState::Connecting {
                 attempt: 0,
                 stage: ConnectionStage::WaitingToConnect,
@@ -4087,6 +4103,9 @@ struct StoppedEpisode {
     attempted: bool,
     start: Option<tokio::task::JoinHandle<anyhow::Result<()>>>,
     failed: Option<String>,
+    /// Repeated Stopped observations report the same owned start until
+    /// this episode ends. Its command text is private to the GUI.
+    diagnostic: Option<ConnectionFailure>,
 }
 
 /// What [`HostActor::reload_row`] found, distinguishing "removed" from
@@ -4286,7 +4305,7 @@ fn environment_gate(
             | EnvironmentStatus::Missing(reason)
             | EnvironmentStatus::Unknown(reason),
         ) => EnvironmentGate::Refuse(reason),
-        Err(StatusUnanswered(reason)) => match when_unanswered {
+        Err(StatusUnanswered(reason, _)) => match when_unanswered {
             WhenStatusUnanswered::DialAnyway => EnvironmentGate::Dial {
                 unanswered: Some(reason),
             },
@@ -4307,8 +4326,9 @@ pub(crate) fn unix_millis() -> i64 {
 /// named so [`HostActor::run`]'s loop reads as the state machine it is
 /// rather than as nested error handling.
 enum AttemptOutcome {
-    /// A question was shown. Retrying immediately would ask the same user again without their consent.
-    SignInNeeded,
+    /// Only the freeze survives a restart. The private SSH error belongs
+    /// to this dial and an explicit retry may replace it.
+    SignInNeeded(ConnectionFailure),
     /// Hello succeeded and the identity question was settled.
     Connected {
         client: Arc<SupervisorClient>,
@@ -4348,7 +4368,11 @@ enum AttemptOutcome {
     /// but whose identity recording or browser-link setup then failed.
     Failed {
         cause: UnreachableCause,
+        /// Logged on every failed attempt and used for session refusals.
         error: String,
+        /// Command evidence travels separately. The deadline owner fills
+        /// in the observed stage when no command supplied a diagnosis.
+        diagnostic: Option<ConnectionFailure>,
     },
     /// The manager interrupted this phase (a registry edit, or an explicit
     /// retry): nothing was settled and nothing should be published — the
@@ -4376,6 +4400,52 @@ struct AttemptProgress {
     /// shared attempt budget expires. Cancellation drops this owner too.
     ssh: Option<SshDiagnostics>,
     prior_marker_seen: bool,
+    /// Malformed hello data outranks any exit observed while we wait for
+    /// the command's remaining output, even if the deadline wins that wait.
+    protocol_error: Option<anyhow::Error>,
+    /// A status lookup can be waiting for a probe before any command has
+    /// started. Keep the boundary independent of observed child evidence.
+    checking_status: bool,
+    status_command: Option<CommandFailure>,
+}
+
+impl AttemptProgress {
+    /// Keep the protocol diagnosis in the deadline owner's hands for the
+    /// entire settle allowance. A completed wait returns it to the ordinary
+    /// error path, which already owns the process snapshot.
+    async fn settle_protocol_error(
+        &mut self,
+        error: anyhow::Error,
+        settle: impl std::future::Future<Output = SshSnapshot>,
+    ) -> (anyhow::Error, SshSnapshot) {
+        self.protocol_error = Some(error);
+        let snapshot = settle.await;
+        (
+            self.protocol_error
+                .take()
+                .expect("the pending protocol error"),
+            snapshot,
+        )
+    }
+
+    /// After cancellation only the evidence already in hand counts. A
+    /// natural exit can explain silence, but cannot explain away a bad frame.
+    fn timeout_detail(&self, row: &HostRow, snapshot: Option<SshSnapshot>) -> String {
+        if self.checking_status {
+            return "checking environment status".into();
+        }
+        match snapshot {
+            Some(snapshot) => ssh_failure_detail(
+                row,
+                self.stage,
+                self.prior_marker_seen,
+                &snapshot,
+                self.protocol_error.is_none(),
+                self.protocol_error.as_ref(),
+            ),
+            None => stage_failure_context(self.stage).to_string(),
+        }
+    }
 }
 
 /// A bounded, process-local capability fact for exactly one dial configuration.
@@ -4433,7 +4503,7 @@ fn take_settled_outcome(
     let Some(request) = taken_nudge(nudge) else {
         return Some(outcome);
     };
-    if request.preserves_sign_in() && matches!(outcome, AttemptOutcome::SignInNeeded) {
+    if request.preserves_sign_in() && matches!(outcome, AttemptOutcome::SignInNeeded(_)) {
         return Some(outcome);
     }
     *active |= request.fresh_window;
@@ -4600,7 +4670,13 @@ impl HostActor {
     /// publish was dropped waits for nothing and starts the next pass
     /// ([`overtaken_refusal`]).
     #[must_use]
-    fn set_refusal(&self, state: HostState, attempt: u64, incarnation: u64) -> Option<u64> {
+    fn set_refusal(
+        &self,
+        state: HostState,
+        attempt: u64,
+        incarnation: u64,
+        diagnostic: Option<ConnectionFailure>,
+    ) -> Option<u64> {
         self.publish_refresh(
             state,
             None,
@@ -4611,6 +4687,7 @@ impl HostActor {
                 attempt,
                 after_interrupt: false,
             }),
+            diagnostic,
         )
     }
 
@@ -4744,7 +4821,8 @@ impl HostActor {
                     active = true;
                     continue;
                 }
-                let Some(published) = self.set_refusal(HostState::SignInNeeded, 0, incarnation)
+                let Some(published) =
+                    self.set_refusal(HostState::SignInNeeded, 0, incarnation, None)
                 else {
                     restore_sign_in_freeze = true;
                     active |= overtaken_refusal(&mut nudge);
@@ -4813,7 +4891,7 @@ impl HostActor {
                 && matches!(
                     &outcome,
                     AttemptOutcome::Failed { .. }
-                        | AttemptOutcome::SignInNeeded
+                        | AttemptOutcome::SignInNeeded(_)
                         | AttemptOutcome::Stopped
                         | AttemptOutcome::Suspended { .. }
                 )
@@ -4821,11 +4899,17 @@ impl HostActor {
                 // A failed retry or a stopped supervisor provides no new
                 // ownership evidence. Keep provisioning blocked, including
                 // while the attempt is in flight above.
-                let Some(published) = self.set_refusal(refusal, attempt, incarnation) else {
+                let diagnostic = match &outcome {
+                    AttemptOutcome::Failed { diagnostic, .. } => diagnostic.clone(),
+                    AttemptOutcome::SignInNeeded(detail) => Some(detail.clone()),
+                    _ => None,
+                };
+                let Some(published) = self.set_refusal(refusal, attempt, incarnation, diagnostic)
+                else {
                     active |= overtaken_refusal(&mut nudge);
                     continue;
                 };
-                if matches!(outcome, AttemptOutcome::SignInNeeded) {
+                if matches!(outcome, AttemptOutcome::SignInNeeded(_)) {
                     // Persisted like the plain freeze below: a restarted
                     // helm has no ownership evidence to show, so it shows
                     // Sign-in needed and still dials nothing. A hold ends
@@ -4923,6 +5007,7 @@ impl HostActor {
                             attempt,
                             after_interrupt,
                         }),
+                        None,
                     );
                     active = self.hold(&mut nudge, self.cadence.reprobe).await;
                 }
@@ -4932,6 +5017,7 @@ impl HostActor {
                             HostState::IdentityMismatch { recorded, reported },
                             attempt,
                             incarnation,
+                            None,
                         )
                         .is_none()
                     {
@@ -4962,6 +5048,7 @@ impl HostActor {
                             },
                             attempt,
                             incarnation,
+                            None,
                         )
                         .is_none()
                     {
@@ -4971,10 +5058,13 @@ impl HostActor {
                     next_nudge(&mut nudge).await;
                     active = true;
                 }
-                AttemptOutcome::SignInNeeded => {
-                    let Some(published) =
-                        self.set_refusal(HostState::SignInNeeded, attempt, incarnation)
-                    else {
+                AttemptOutcome::SignInNeeded(diagnostic) => {
+                    let Some(published) = self.set_refusal(
+                        HostState::SignInNeeded,
+                        attempt,
+                        incarnation,
+                        Some(diagnostic),
+                    ) else {
                         active |= overtaken_refusal(&mut nudge);
                         continue;
                     };
@@ -4996,6 +5086,7 @@ impl HostActor {
                             HostState::IdentityUnverified { recorded },
                             attempt,
                             incarnation,
+                            None,
                         )
                         .is_none()
                     {
@@ -5024,6 +5115,7 @@ impl HostActor {
                             HostState::Duplicate { twin, identity },
                             attempt,
                             incarnation,
+                            None,
                         )
                         .is_none()
                     {
@@ -5036,11 +5128,19 @@ impl HostActor {
                     next_nudge(&mut nudge).await;
                     active = true;
                 }
-                AttemptOutcome::Failed { cause, error } => {
-                    self.set_state(HostState::Unreachable {
-                        cause,
-                        last_error: error,
-                    });
+                AttemptOutcome::Failed {
+                    cause,
+                    error,
+                    diagnostic,
+                } => {
+                    self.set_state(
+                        HostState::Unreachable {
+                            cause,
+                            last_error: error,
+                        },
+                        incarnation,
+                        diagnostic,
+                    );
                     active = self.hold(&mut nudge, self.cadence.reprobe).await;
                 }
                 AttemptOutcome::Suspended { resume_failed } => {
@@ -5056,17 +5156,21 @@ impl HostActor {
                     if previous.is_none() {
                         self.transport.release_shared_connections(&row).await;
                     }
-                    self.set_state(HostState::Suspended {
-                        observed_at: previous
-                            .unwrap_or_else(|| unix_millis().max(running_seen_at.unwrap_or(0))),
-                        suspended_by_farhelm_at: suspended_by_farhelm_at
-                            .or_else(|| {
-                                row.environment_binding()
-                                    .and_then(|binding| binding.handle.suspended_at())
-                            })
-                            .filter(|&stamp| running_seen_at.is_none_or(|seen| stamp >= seen)),
-                        resume_failed,
-                    });
+                    self.set_state(
+                        HostState::Suspended {
+                            observed_at: previous
+                                .unwrap_or_else(|| unix_millis().max(running_seen_at.unwrap_or(0))),
+                            suspended_by_farhelm_at: suspended_by_farhelm_at
+                                .or_else(|| {
+                                    row.environment_binding()
+                                        .and_then(|binding| binding.handle.suspended_at())
+                                })
+                                .filter(|&stamp| running_seen_at.is_none_or(|seen| stamp >= seen)),
+                            resume_failed,
+                        },
+                        incarnation,
+                        None,
+                    );
                     active = self.hold(&mut nudge, self.cadence.reprobe).await;
                 }
                 AttemptOutcome::Stopped => {
@@ -5087,10 +5191,14 @@ impl HostActor {
                         });
                     // Publish first. The owned operation may immediately take
                     // a hold, whose intent must not be overwritten afterwards.
-                    self.set_state(HostState::Stopped {
-                        start_failed: stopped.failed.clone(),
-                        waiting_for_place: !gate,
-                    });
+                    self.set_state(
+                        HostState::Stopped {
+                            start_failed: stopped.failed.clone(),
+                            waiting_for_place: !gate,
+                        },
+                        incarnation,
+                        stopped.diagnostic.clone(),
+                    );
                     if !stopped.attempted
                         && gate
                         && let Some(manager) = self.manager.upgrade()
@@ -5113,12 +5221,19 @@ impl HostActor {
                                 }
                             } => {
                                 stopped.start = None;
+                                stopped.diagnostic = match &result {
+                                    Ok(Err(error)) => error.downcast_ref::<CommandFailure>().cloned().map(CommandFailure::into_view),
+                                    _ => None,
+                                };
                                 stopped.failed = match result {
                                     Ok(Ok(())) => None,
                                     Ok(Err(error)) => Some(diagnostic_excerpt(&error.to_string(), 2000)),
                                     Err(_) => Some("the automatic start task did not finish; use Resume to try again".into()),
                                 };
-                                self.set_state(HostState::Stopped { start_failed: stopped.failed.clone(), waiting_for_place: !gate });
+                                self.set_state(
+                                    HostState::Stopped { start_failed: stopped.failed.clone(), waiting_for_place: !gate },
+                                    incarnation, stopped.diagnostic.clone(),
+                                );
                             }
                         }
                     }
@@ -5191,7 +5306,7 @@ impl HostActor {
         );
         for attempt in 0..=ladder.len() as u32 {
             if active && (!confirmed_suspend || attempt > 0) {
-                self.publish_refresh(
+                self.set_state(
                     HostState::Connecting {
                         attempt,
                         stage: ConnectionStage::WaitingToConnect,
@@ -5200,11 +5315,11 @@ impl HostActor {
                             _ => None,
                         },
                     },
-                    None,
-                    LiveSessions::Clear,
-                    None,
-                    PublishGuard::WhileIncarnation(incarnation),
-                    None,
+                    incarnation,
+                    match &last {
+                        Some(AttemptOutcome::Failed { diagnostic, .. }) => diagnostic.clone(),
+                        _ => None,
+                    },
                 );
             }
             if attempt > 0 {
@@ -5257,13 +5372,22 @@ impl HostActor {
                 }
             };
             match &outcome {
-                AttemptOutcome::Failed { error, .. } => {
+                AttemptOutcome::Failed {
+                    error, diagnostic, ..
+                } => {
                     warn!(
                         attempt,
                         destination = %self.destination(),
                         error = error.as_str(),
                         "host connection attempt failed"
                     );
+                    // Two paths skip the next backoff publication. An
+                    // ownership refusal keeps its phase through retries,
+                    // and Attach can restart the ladder after a question.
+                    // In both cases this completed failure is still new.
+                    if fresh_after_question || (!active && (attempt as usize) < ladder.len()) {
+                        self.publish_failure(incarnation, diagnostic.clone());
+                    }
                     // An answer got SSH through. If the new supervisor was still coming up, Attach's fresh
                     // retry window starts now, even when this was the last dial of the old window.
                     if fresh_after_question {
@@ -5307,6 +5431,9 @@ impl HostActor {
             incarnation,
             ssh: None,
             prior_marker_seen,
+            protocol_error: None,
+            checking_status: false,
+            status_command: None,
         };
         // Sign-in has its own bounded dial and a longer deadline while the user answers. The established
         // connection then gets the normal deadline for opening the supervisor stream and completing its hello.
@@ -5324,25 +5451,43 @@ impl HostActor {
         // ordinary supervisor dial through the authenticated master, so an old hello cannot decide this run.
         asked.store(false, Ordering::Relaxed);
         if let Err(error) = sign_in {
+            let command = error.downcast_ref::<CommandFailure>().cloned();
             if error.is::<crate::ssh_sign_in::SignInNeeded>() {
-                return AttemptOutcome::SignInNeeded;
-            }
-            if let Some(preflight) = error.downcast_ref::<crate::ssh_sign_in::BeforeQuestion>() {
-                let detail = ssh_failure_detail(
-                    row,
-                    ConnectionStage::ConnectingToHost,
-                    prior_marker_seen,
-                    &preflight.snapshot,
-                    true,
-                    None,
+                return AttemptOutcome::SignInNeeded(
+                    command
+                        .unwrap_or_else(|| {
+                            CommandFailure::reason("SSH sign-in", true, "Sign-in did not finish.")
+                        })
+                        .into_view(),
                 );
-                return if preflight.timed_out {
+            }
+            let preflight = error.downcast_ref::<crate::ssh_sign_in::BeforeQuestion>();
+            let started = preflight.is_some();
+            let mut outcome = if let Some(preflight) = preflight {
+                // This child is opening a master. Even a natural exit 75
+                // here says nothing about a remote supervisor.
+                let mut detail =
+                    "SSH sign-in failed while connecting or logging in to the host".to_owned();
+                append_process_detail(&mut detail, &preflight.snapshot, "SSH", false);
+                if preflight.timed_out {
                     self.connection_timeout(row, detail)
                 } else {
                     failure(row, anyhow::anyhow!("{detail}"))
-                };
+                }
+            } else {
+                failure(row, error)
+            };
+            if let AttemptOutcome::Failed {
+                error, diagnostic, ..
+            } = &mut outcome
+            {
+                *diagnostic = Some(
+                    command
+                        .unwrap_or_else(|| CommandFailure::reason("SSH sign-in", started, error))
+                        .into_view(),
+                );
             }
-            return failure(row, error);
+            return outcome;
         }
         let mut outcome = match tokio::time::timeout(
             self.cadence.attempt_timeout,
@@ -5355,27 +5500,50 @@ impl HostActor {
                 // Snapshot now, with no settlement after the deadline. The
                 // timeout has already dropped the attempt and its pipes, but
                 // this outer owner still holds any natural exit evidence.
-                let context = match progress.ssh.as_ref() {
-                    Some(ssh) => ssh_failure_detail(
-                        row,
-                        progress.stage,
-                        progress.prior_marker_seen,
-                        &ssh.snapshot(),
-                        true,
-                        None,
-                    ),
-                    None => stage_failure_context(progress.stage).to_string(),
-                };
+                let context = progress
+                    .timeout_detail(row, progress.ssh.as_ref().map(SshDiagnostics::snapshot));
                 self.connection_timeout(row, context)
             }
         };
-        // A too-long state path still permits ordinary key authentication. Explain its effect on interactive
-        // sign-in only when that batch attempt fails before a supervisor can answer.
-        if progress.stage == ConnectionStage::ConnectingToHost
-            && let AttemptOutcome::Failed { error, .. } = &mut outcome
-            && let Some(unavailable) = self.transport.sign_in_unavailable(row)
+        if let AttemptOutcome::Failed {
+            error, diagnostic, ..
+        } = &mut outcome
         {
-            *error = format!("{unavailable} {error}");
+            if progress.checking_status {
+                // The public deadline identifies the step even if we were
+                // still waiting for a status check to start. Only an observed
+                // command can say whether SSH ran.
+                *diagnostic = Some(ConnectionFailure {
+                    detail: progress.status_command.as_ref().map_or_else(
+                        || error.clone(),
+                        |command| format!("{} · {error}", command.detail()),
+                    ),
+                });
+                return outcome;
+            }
+            // A too-long state path still permits ordinary key authentication. Explain its effect on interactive
+            // sign-in only when that batch attempt fails before a supervisor can answer.
+            if progress.stage == ConnectionStage::ConnectingToHost
+                && let Some(unavailable) = self.transport.sign_in_unavailable(row)
+            {
+                *error = format!("{unavailable} {error}");
+                if let Some(detail) = diagnostic {
+                    detail.detail = format!("{unavailable} · {}", detail.detail);
+                }
+            }
+            if let Some(command) = progress.ssh.as_ref().and_then(|ssh| ssh.command_failure()) {
+                // The public diagnosis already includes the bounded stderr
+                // tail and (when exact) the start command. Keep the private
+                // invocation and unexpected stdout out of that error.
+                *diagnostic = Some(ConnectionFailure {
+                    detail: format!("{} · {error}", command.detail()),
+                });
+            } else if diagnostic.is_none() {
+                *diagnostic = Some(
+                    CommandFailure::reason("Connecting to the supervisor", false, error)
+                        .into_view(),
+                );
+            }
         }
         outcome
     }
@@ -5418,6 +5586,7 @@ impl HostActor {
             None,
             PublishGuard::WhileIncarnation(incarnation),
             None,
+            None,
         );
     }
 
@@ -5456,6 +5625,7 @@ impl HostActor {
             LiveSessions::Retain,
             None,
             PublishGuard::WhileIncarnation(progress.incarnation),
+            None,
             None,
         );
     }
@@ -5533,14 +5703,34 @@ impl HostActor {
         // provisioning hold alone cannot survive a manager restart.
         if row.remote_farhelm.is_none() || row.remote_state_dir.is_none() {
             return AttemptOutcome::Failed {
+                diagnostic: Some(
+                    CommandFailure::reason(
+                        "Preparing the environment",
+                        false,
+                        binding.handle.initial_setup_refusal(),
+                    )
+                    .into_view(),
+                ),
                 cause: UnreachableCause::TransportFailure,
                 error: binding.handle.initial_setup_refusal().into(),
             };
         }
+        progress.checking_status = true;
         let observed = match self.providers.get(binding.provider()) {
-            Ok(provider) => provider.status(&binding).await,
+            Ok(provider) => {
+                crate::environment::observe_status_command(
+                    &mut progress.status_command,
+                    provider.status(&binding),
+                )
+                .await
+            }
             Err(reason) => Err(reason),
         };
+        progress.checking_status = false;
+        let command = observed
+            .as_ref()
+            .err()
+            .and_then(|unanswered| unanswered.1.clone());
         let gate = environment_gate(observed, binding.provider().when_status_unanswered());
         if progress.active
             && matches!(gate, EnvironmentGate::Dial { .. })
@@ -5564,6 +5754,7 @@ impl HostActor {
                 None,
                 PublishGuard::WhileIncarnation(progress.incarnation),
                 None,
+                None,
             );
         }
         match gate {
@@ -5577,8 +5768,13 @@ impl HostActor {
                 // The dial is what failed, but the user also needs to know
                 // the status check could not tell whether the sandbox was
                 // even running.
-                AttemptOutcome::Failed { cause, error } => AttemptOutcome::Failed {
+                AttemptOutcome::Failed {
                     cause,
+                    error,
+                    diagnostic,
+                } => AttemptOutcome::Failed {
+                    cause,
+                    diagnostic,
                     error: format!("{error} ({})", peer_text(&reason)),
                 },
                 outcome => {
@@ -5594,6 +5790,15 @@ impl HostActor {
             EnvironmentGate::Stopped => AttemptOutcome::Stopped,
             EnvironmentGate::Refuse(error) => AttemptOutcome::Failed {
                 cause: UnreachableCause::TransportFailure,
+                // Missing, Changing and Unknown are answers. A status
+                // answer doesn't say whether the provider ran SSH to get
+                // it. Only the failed command can supply that evidence.
+                diagnostic: Some(command.map_or_else(
+                    || ConnectionFailure {
+                        detail: format!("Checking environment status · {}", peer_text(&error)),
+                    },
+                    CommandFailure::into_view,
+                )),
                 error,
             },
         }
@@ -5870,12 +6075,16 @@ impl HostActor {
                 if let Some(ssh) = progress.ssh.as_ref() {
                     let may_classify = handshake_termination(&error);
                     // Pipe closure and process exit are independently scheduled.
-                    // Only an early termination gets a short settle, inside
-                    // this same 20-second budget. Protocol errors stay errors.
-                    let snapshot = if may_classify {
-                        ssh.settle().await
+                    // Give unexpected command output the same short settle
+                    // as early termination. It still cannot authorize exit
+                    // classification over the protocol error.
+                    let (error, snapshot) = if may_classify {
+                        (error, ssh.settle().await)
+                    } else if ssh.unexpected_stdout() {
+                        let ssh = ssh.clone();
+                        progress.settle_protocol_error(error, ssh.settle()).await
                     } else {
-                        ssh.snapshot()
+                        (error, ssh.snapshot())
                     };
                     return attempt_failure(row, error, progress, may_classify, Some(snapshot));
                 }
@@ -6041,6 +6250,7 @@ impl HostActor {
                      what the previous configuration reported"
                 );
                 AttemptOutcome::Failed {
+                    diagnostic: None,
                     cause: UnreachableCause::TransportFailure,
                     error: "the host was reconfigured while this connection attempt was in flight"
                         .to_string(),
@@ -6132,6 +6342,7 @@ impl HostActor {
             live,
             None,
             PublishGuard::WhileIncarnation(incarnation),
+            None,
             None,
         );
         let mut ended = "the peer closed the connection";
@@ -6242,6 +6453,7 @@ impl HostActor {
                 step.live,
                 step.truncated,
                 PublishGuard::WhileCurrent,
+                None,
                 None,
             );
             // The publication gate may have yielded to a retarget. Hold the
@@ -6736,13 +6948,36 @@ impl HostActor {
         }
     }
 
-    /// Publish a state with no client attached — the shape every
-    /// non-connected state has.
-    ///
-    /// Split from [`Self::publish`] purely so the overwhelmingly common
-    /// call reads as one argument rather than a `None` at every site.
-    fn set_state(&self, state: HostState) {
-        self.publish(state, None);
+    /// A retry can finish without changing the phase. Keep the published
+    /// state and refusal ticket intact, even if they changed during the
+    /// dial. As with a full publication, withdrawal wins under the lock.
+    fn publish_failure(&self, incarnation: u64, diagnostic: Option<ConnectionFailure>) {
+        if self.status.send_if_modified(|status| {
+            if status.hold.is_some()
+                || status.incarnation != incarnation
+                || status.connection_failure == diagnostic
+            {
+                return false;
+            }
+            status.connection_failure = diagnostic;
+            true
+        }) {
+            self.events.bump();
+        }
+    }
+
+    /// Publish an attempt's progress or failure only while the dial still
+    /// owns this row. A retarget withdraws the state and evidence together.
+    fn set_state(&self, state: HostState, incarnation: u64, diagnostic: Option<ConnectionFailure>) {
+        self.publish_refresh(
+            state,
+            None,
+            LiveSessions::Clear,
+            None,
+            PublishGuard::WhileIncarnation(incarnation),
+            None,
+            diagnostic,
+        );
     }
 
     /// Publish this actor's state and its live client together, logging
@@ -6772,7 +7007,7 @@ impl HostActor {
         client: Option<Arc<SupervisorClient>>,
         live: LiveSessions,
     ) {
-        self.publish_refresh(state, client, live, None, PublishGuard::Always, None);
+        self.publish_refresh(state, client, live, None, PublishGuard::Always, None, None);
     }
 
     /// Publish one coherent refresh and its truncation evidence. A failed
@@ -6787,7 +7022,8 @@ impl HostActor {
     ///
     /// ## The changed-only rule lives here
     ///
-    /// This is the one place an actor's publication meets [`FleetEvents`],
+    /// This is where a state publication meets [`FleetEvents`]
+    /// (see [`Self::publish_failure`] for a change to the diagnostic alone),
     /// and the comparison is by VALUE rather than by "we published
     /// something": a connected host republishes an identical
     /// `Connected { last_refresh: Ok { .. } }` every refresh tick, so a
@@ -6795,7 +7031,8 @@ impl HostActor {
     /// read on every refresh of every host — strictly worse than the polling
     /// the feed replaces. What counts as a change is exactly what a client
     /// can see through the hosts read and the merged list: the state itself
-    /// (including a refresh's health and its session count) and the
+    /// (including a refresh's health and its session count), the
+    /// last completed failure (even when only its private text changed), and the
     /// in-memory list an identity-less host serves from. A new skew incarnation also
     /// wakes automatic updates when the refusal itself looks identical. The CACHED
     /// sessions of every other host are published separately, by the write
@@ -6816,6 +7053,7 @@ impl HostActor {
     // Every argument is one field of the single `send_modify` this function
     // exists to make atomic; bundling them into a struct would only rename
     // them at each of the few call sites.
+    #[allow(clippy::too_many_arguments)]
     fn publish_refresh(
         &self,
         state: HostState,
@@ -6824,6 +7062,7 @@ impl HostActor {
         truncated: Option<bool>,
         guard: PublishGuard,
         refusal: Option<RefusalPublication>,
+        diagnostic: Option<ConnectionFailure>,
     ) -> Option<u64> {
         let previous = self.status.borrow().state.phase();
         let next = state.phase();
@@ -6914,10 +7153,18 @@ impl HostActor {
             if let Some(truncated) = truncated {
                 status.list_truncated = truncated;
             }
+            // A question or a fresh retry ladder can erase last_error. Keep
+            // the completed attempt separate from that progress. A settled
+            // refusal or a successful connection replaces both together.
+            let replace = diagnostic.is_some() || !matches!(state, HostState::Connecting { .. });
             observable_change = new_skew
+                || (replace && status.connection_failure != diagnostic)
                 || status.state != state
                 || published_live.as_deref() != live_sessions.as_deref()
                 || published_truncated != status.list_truncated;
+            if replace {
+                status.connection_failure = diagnostic;
+            }
             status.state = state;
             status.client = client;
             status.live_sessions = live_sessions;
@@ -7138,6 +7385,29 @@ fn ssh_failure_detail(
         ProcessRoute::LocalPodman => "container exec",
     };
 
+    append_process_detail(&mut detail, snapshot, process, can_classify);
+    if let Some(error) = error {
+        detail.push_str("; cause: ");
+        detail.push_str(&diagnostic_excerpt(
+            &format!("{}; {error:#}", error.root_cause()),
+            320,
+        ));
+    }
+    detail
+}
+
+/// Sign-in and supervisor dials share the line cap and report literal
+/// status unless the dial already interpreted it at a known boundary.
+fn append_process_detail(
+    detail: &mut String,
+    snapshot: &SshSnapshot,
+    process: &str,
+    can_classify: bool,
+) {
+    let code = match &snapshot.exit {
+        Some(SshExit::Status(status)) => status.code(),
+        _ => None,
+    };
     // Keep peer output ahead of the command/error chain: a long configured
     // path or contextual error must not consume the whole-message cap first.
     if let Some(refusal) = &snapshot.session_refusal
@@ -7185,14 +7455,6 @@ fn ssh_failure_detail(
     if snapshot.stderr_read_failed {
         detail.push_str(&format!("; {process} stderr could not be read completely"));
     }
-    if let Some(error) = error {
-        detail.push_str("; cause: ");
-        detail.push_str(&diagnostic_excerpt(
-            &format!("{}; {error:#}", error.root_cause()),
-            320,
-        ));
-    }
-    detail
 }
 
 /// Preserve setup/protocol errors while adding only the process evidence this
@@ -7243,6 +7505,10 @@ fn failure(row: &HostRow, error: anyhow::Error) -> AttemptOutcome {
     };
     AttemptOutcome::Failed {
         cause,
+        diagnostic: error
+            .downcast_ref::<CommandFailure>()
+            .cloned()
+            .map(CommandFailure::into_view),
         // Bounded and escaped: an anyhow chain from a dial can carry the
         // peer's own words (SSH diagnostics, a supervisor's
         // refusal), and this string is both logged and RETAINED in the
@@ -7648,6 +7914,57 @@ mod tests {
         assert!(!protocol.contains("supervisor run"), "{protocol}");
     }
 
+    /// A child can exit 75 while a malformed hello is settling and the
+    /// attempt deadline can then cancel the stderr wait. Only the protocol
+    /// error explains this failure. An identical exit without bad protocol
+    /// data must still offer the remote start command.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_deadline_during_settlement_preserves_the_protocol_error() {
+        let row = diagnostic_ssh_row();
+        let mut progress = AttemptProgress {
+            stage: ConnectionStage::ConnectingToHost,
+            active: true,
+            incarnation: 1,
+            ssh: None,
+            prior_marker_seen: false,
+            protocol_error: None,
+            checking_status: false,
+            status_command: None,
+        };
+        let snapshot = || {
+            Some(SshSnapshot {
+                exit: Some(diagnostic_status(75)),
+                ..Default::default()
+            })
+        };
+        assert!(
+            progress
+                .timeout_detail(&row, snapshot())
+                .contains("supervisor run")
+        );
+        let malformed = anyhow::anyhow!("invalid control frame");
+        assert!(!handshake_termination(&malformed));
+        let (malformed, _) = progress
+            .settle_protocol_error(malformed, std::future::ready(SshSnapshot::default()))
+            .await;
+        assert!(
+            progress.protocol_error.is_none(),
+            "a finished wait returns ownership to the caller"
+        );
+        assert!(
+            tokio::time::timeout(
+                Duration::from_secs(1),
+                progress.settle_protocol_error(malformed, std::future::pending()),
+            )
+            .await
+            .is_err()
+        );
+        let detail = progress.timeout_detail(&row, snapshot());
+        assert!(detail.contains("invalid control frame"), "{detail}");
+        assert!(detail.contains("SSH exited with status 75"), "{detail}");
+        assert!(!detail.contains("supervisor run"), "{detail}");
+    }
+
     /// Keep both recent lines ahead of a noisy error chain, then escape once
     /// at the existing boundary. The root cause must survive long outer text;
     /// invalid UTF-8, control bytes and each kind of clipping remain explicit.
@@ -7788,6 +8105,112 @@ mod tests {
             assert!(!SshCapability::for_dial(&mut slot, &changed).seen);
             assert!(!SshCapability::for_dial(&mut slot, &original).seen);
         }
+    }
+
+    /// Exercise the GUI's fixture at its source. A successful exit with
+    /// unexpected stdout must survive a retry that asks a question. The
+    /// private text must stay out of the public failure, Debug and the
+    /// actor's log even though every failed attempt is logged.
+    #[farhelm_testtrace::test]
+    async fn a_tailscale_failure_reaches_hosts_while_the_retry_waits_for_sign_in() {
+        let captured = crate::test_capture::current();
+        // Only the first preflight fails. Keep its successor in the
+        // question callback's waiting stage until manager shutdown.
+        struct Preflight {
+            host: HostId,
+            failure: Mutex<Option<anyhow::Error>>,
+        }
+        impl HostTransport for Preflight {
+            fn sign_in<'a>(
+                &'a self,
+                row: &'a HostRow,
+                _timeout: Duration,
+                _startup: bool,
+                question: &'a mut (dyn FnMut(bool) + Send),
+            ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + 'a>> {
+                Box::pin(async move {
+                    if row.id == self.host {
+                        if let Some(error) = self.failure.lock().unwrap().take() {
+                            return Err(error);
+                        }
+                        question(true);
+                    }
+                    std::future::pending().await
+                })
+            }
+
+            fn connect<'a>(
+                &'a self,
+                _: &'a HostRow,
+            ) -> Pin<Box<dyn Future<Output = anyhow::Result<TransportConnection>> + Send + 'a>>
+            {
+                panic!("neither attempt finished sign-in")
+            }
+        }
+        let error = crate::ssh::tailscale::failed_status(
+            "The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.", "", 0,
+        ).await;
+        // Only the manager uses virtual time. The command above needs a
+        // chance to reach its real OS exit before its own deadline.
+        tokio::time::pause();
+        let dir = tempfile::tempdir().unwrap();
+        let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        let host = store
+            .add_ssh_host("tail.example", None, None)
+            .await
+            .unwrap();
+        let transport = Arc::new(Preflight {
+            host,
+            failure: Mutex::new(Some(error)),
+        });
+        let manager = ConnectionManager::start(store, transport, Cadence::default())
+            .await
+            .unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            manager.wait_for_state(host, |state| {
+                matches!(
+                    state,
+                    HostState::Connecting {
+                        attempt: 1,
+                        stage: ConnectionStage::WaitingForSignIn,
+                        ..
+                    }
+                )
+            }),
+        )
+        .await
+        .expect("the first retry must ask")
+        .unwrap();
+        let row = manager
+            .snapshots()
+            .into_iter()
+            .find(|row| row.id == host)
+            .unwrap();
+        assert!(!format!("{row:?}").contains("Another instance"));
+        assert!(
+            matches!(&row.state, HostState::Connecting { last_error: Some(error), .. } if !error.contains("Another instance"))
+        );
+        crate::diagnostic::tests::assert_fixture(row.connection_failure.as_ref().unwrap());
+        let failures = crate::test_capture::matching(&captured, "host connection attempt failed");
+        assert!(
+            failures
+                .iter()
+                .any(|event| event.field("destination") == Some("tail.example")
+                    && event.field("error").is_some()),
+            "the failed attempt must have reached the log"
+        );
+        assert!(
+            captured
+                .matching_events(|event| event
+                    .fields
+                    .values()
+                    .chain(event.span_fields.values())
+                    .any(|value| value.contains("Another instance")))
+                .expect("the capture must cover every event")
+                .is_empty()
+        );
+        manager.shutdown_and_wait().await;
     }
 
     /// A silent preflight on the startup dial is an ordinary connection timeout. The actor keeps its retry
@@ -8447,6 +8870,7 @@ mod tests {
         assert!(
             take_settled_outcome(
                 AttemptOutcome::Failed {
+                    diagnostic: None,
                     cause: UnreachableCause::TransportFailure,
                     error: "old destination".to_string(),
                 },
@@ -8738,6 +9162,8 @@ mod tests {
         reachable: bool,
         /// The sessions sign-in stopped before a supervisor dial. A test can clear this and issue the ordinary Retry.
         sign_in_needed: bool,
+        /// A private error can change while the public refusal stays identical.
+        sign_in_error: &'static str,
         protocol: u32,
         build: String,
         /// The identity the peer's hello reports. `None` models a
@@ -8814,6 +9240,7 @@ mod tests {
             Script {
                 reachable: true,
                 sign_in_needed: false,
+                sign_in_error: "private sign-in evidence",
                 protocol: PROTOCOL_VERSION,
                 build: "peer-build".to_string(),
                 identity: Some("identity-a".to_string()),
@@ -9016,14 +9443,16 @@ mod tests {
             _startup: bool,
             _on_question: &'a mut (dyn FnMut(bool) + Send),
         ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + 'a>> {
-            let needs_sign_in = self
+            let sign_in_error = self
                 .scripts
                 .lock()
                 .expect("script mutex")
                 .get(&host.id)
-                .is_some_and(|script| script.sign_in_needed);
-            Box::pin(std::future::ready(if needs_sign_in {
-                Err(crate::ssh_sign_in::SignInNeeded.into())
+                .filter(|script| script.sign_in_needed)
+                .map(|script| script.sign_in_error);
+            Box::pin(std::future::ready(if let Some(reason) = sign_in_error {
+                Err(anyhow::Error::new(crate::ssh_sign_in::SignInNeeded)
+                    .context(CommandFailure::reason("SSH sign-in", true, reason)))
             } else {
                 Ok(())
             }))
@@ -9875,10 +10304,102 @@ mod tests {
         );
     }
 
+    /// A retry can reset progress or ask a question before the next failure.
+    /// Keep the previous answer until the dial settles, but never carry its
+    /// output over to another destination. A silent hello holds the retry
+    /// open so a subsequent failure cannot masquerade as retention.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn sign_in_evidence_survives_a_fresh_ladder_but_not_a_retarget() {
+        let fixture = fixture(Cadence::default(), |store, transport| async move {
+            let host = store
+                .add_ssh_host("before.example", None, None)
+                .await
+                .unwrap();
+            transport.set_script(
+                host,
+                Script {
+                    sign_in_needed: true,
+                    ..Script::default()
+                },
+            );
+        })
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        let manager = &fixture.manager;
+        let snapshot = || {
+            manager
+                .snapshots()
+                .into_iter()
+                .find(|row| row.id == host)
+                .unwrap()
+        };
+        wait_for_exact_state(manager, host, HostState::SignInNeeded).await;
+        let first = snapshot();
+        assert!(
+            first
+                .connection_failure
+                .as_ref()
+                .unwrap()
+                .detail
+                .contains("private sign-in evidence")
+        );
+        assert!(!format!("{first:?}").contains("private sign-in evidence"));
+        fixture
+            .transport
+            .edit(host, |script| script.sign_in_error = "replacement evidence");
+        let mut publications = status_receiver(manager, host);
+        assert!(manager.retry_now(host).await.unwrap());
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            publications.wait_for(|status| {
+                status
+                    .connection_failure
+                    .as_ref()
+                    .is_some_and(|detail| detail.detail.contains("replacement evidence"))
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let replacement = snapshot();
+        assert_eq!(first.state, replacement.state);
+        assert_ne!(first.connection_failure, replacement.connection_failure);
+
+        fixture.transport.edit(host, |script| {
+            script.sign_in_needed = false;
+            script.silent_hello = true;
+        });
+        manager
+            .retry_now_with_fresh_window(host)
+            .await
+            .unwrap()
+            .unwrap();
+        fixture.transport.wait_for_attempts(host, 1).await;
+        let retry = snapshot();
+        assert!(matches!(
+            retry.state,
+            HostState::Connecting {
+                last_error: None,
+                ..
+            }
+        ));
+        assert_eq!(retry.connection_failure, replacement.connection_failure);
+        fixture
+            .store
+            .update_ssh_destination(host, "after.example")
+            .await
+            .unwrap();
+        manager.sync_registry().await.unwrap();
+        let edited = snapshot();
+        assert_eq!(edited.destination.as_deref(), Some("after.example"));
+        assert!(edited.connection_failure.is_none());
+    }
+
     /// A host that comes back while it is being re-probed must reconnect
     /// on its own, with no user action — R-HJNNB's "a host that comes back
     /// overnight reappears without user action", pinned at the cadence it
-    /// promises.
+    /// promises. Its previous failure must disappear on the same publication
+    /// that makes the connection usable.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn a_returning_host_reconnects_on_the_reprobe_cadence() {
         let fixture = fixture(Cadence::default(), |store, transport| async move {
@@ -9902,6 +10423,8 @@ mod tests {
             .wait_for_state(host, |state| matches!(state, HostState::Unreachable { .. }))
             .await
             .expect("actor is running");
+        let published = status_receiver(&fixture.manager, host);
+        assert!(published.borrow().connection_failure.is_some());
         fixture
             .transport
             .edit(host, |script| script.reachable = true);
@@ -9915,6 +10438,7 @@ mod tests {
             unreachable!("filtered on is_connected");
         };
         assert_eq!(identity.as_deref(), Some("identity-a"));
+        assert!(published.borrow().connection_failure.is_none());
         // The recovery rode the next scheduled probe, not a new ladder:
         // the eighth dial is the first one after the active window.
         assert_eq!(seconds(&fixture.transport.attempts(host))[7], 105);
@@ -10117,7 +10641,8 @@ mod tests {
 
     /// A successful sign-in can reach a supervisor that refuses our protocol.
     /// The host becomes eligible for a fresh automatic update even though
-    /// signing in did not provide a usable supervisor client.
+    /// signing in did not provide a usable supervisor client. Skew must
+    /// supersede the previous failure even without a live connection.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn signing_in_to_an_older_host_establishes_a_new_incarnation() {
         let fixture = fixture(Cadence::default(), |store, transport| async move {
@@ -10140,6 +10665,7 @@ mod tests {
             .expect("the attempted sign-in must stop before dialing")
             .clone();
         assert!(fixture.transport.attempts(host).is_empty());
+        assert!(stopped.connection_failure.is_some());
         let revision = fixture.manager.events().revision();
 
         fixture
@@ -10153,6 +10679,7 @@ mod tests {
             .clone();
         assert_eq!(fixture.transport.attempts(host).len(), 1);
         assert!(skewed.client.is_none());
+        assert!(skewed.connection_failure.is_none());
         assert!(skewed.incarnation > stopped.incarnation);
         assert!(fixture.manager.events().revision() > revision);
     }
@@ -10283,7 +10810,8 @@ mod tests {
     /// sign-in must not ask again at every launch). Specified: a host whose attempt stopped on a
     /// question has its freeze persisted; a new manager over the same store shows it as
     /// Sign-in needed without signing in, and stays that way past several re-probe intervals
-    /// (R-Y54PP: no timer re-probes it); Retry then signs in and lifts the persisted freeze.
+    /// (R-Y54PP: no timer re-probes it). Only the freeze survives. The
+    /// diagnostic disappears on restart and Retry lifts the freeze.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn a_restarted_helm_keeps_a_frozen_sign_in_waiting_for_retry() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -10296,6 +10824,12 @@ mod tests {
         let before = SignInCounter::new(host, true);
         let first = start_manager(&store, &before).await;
         wait_for_exact_state(&first, host, HostState::SignInNeeded).await;
+        assert!(
+            status_receiver(&first, host)
+                .borrow()
+                .connection_failure
+                .is_some()
+        );
         assert_eq!(before.sign_ins(), 1, "premise: exactly one sign-in asked");
         wait_for_persisted_freeze(&store, host, true).await;
         first.shutdown_and_wait().await;
@@ -10304,6 +10838,12 @@ mod tests {
         let after = SignInCounter::new(host, true);
         let restarted = start_manager(&store, &after).await;
         wait_for_exact_state(&restarted, host, HostState::SignInNeeded).await;
+        assert!(
+            status_receiver(&restarted, host)
+                .borrow()
+                .connection_failure
+                .is_none()
+        );
         assert_eq!(
             after.sign_ins(),
             0,
@@ -16337,6 +16877,8 @@ mod tests {
     /// real manager hold from an owned resume task, with a counted refusal.
     struct ScriptedEnvironments {
         answer: Mutex<Result<EnvironmentStatus, StatusUnanswered>>,
+        /// Leave the status lookup pending without launching a command.
+        stall_status: bool,
         checks: watch::Sender<Vec<Duration>>,
         origin: tokio::time::Instant,
         starts: watch::Sender<u64>,
@@ -16347,6 +16889,7 @@ mod tests {
         fn new(answer: Result<EnvironmentStatus, StatusUnanswered>) -> Arc<Self> {
             Arc::new(Self {
                 answer: Mutex::new(answer),
+                stall_status: false,
                 checks: watch::Sender::new(Vec::new()),
                 origin: tokio::time::Instant::now(),
                 starts: watch::Sender::new(0),
@@ -16432,6 +16975,9 @@ mod tests {
         ) -> Result<EnvironmentStatus, StatusUnanswered> {
             let at = self.origin.elapsed();
             self.checks.send_modify(|log| log.push(at));
+            if self.stall_status {
+                return std::future::pending().await;
+            }
             self.answer.lock().unwrap().clone()
         }
 
@@ -16588,7 +17134,7 @@ mod tests {
                 );
             }
         }
-        let unanswered = Err(StatusUnanswered("could not ask".into()));
+        let unanswered = Err(StatusUnanswered("could not ask".into(), None));
         assert_eq!(
             environment_gate(
                 unanswered.clone(),
@@ -16776,7 +17322,10 @@ mod tests {
             1,
             "premise: the first owned start failed after its hold parked"
         );
-        source.answer(Err(StatusUnanswered("scripted unanswered read".into())));
+        source.answer(Err(StatusUnanswered(
+            "scripted unanswered read".into(),
+            None,
+        )));
         // The outer failure transition runs after the retry ladder settles.
         // A retry nudge during the ladder could bypass that transition.
         fixture
@@ -17145,13 +17694,39 @@ mod tests {
         );
     }
 
+    /// A status lookup can spend the whole attempt waiting for a probe.
+    /// The failure must name that boundary without inferring a supervisor
+    /// dial or SSH invocation from the environment's normal route.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_status_deadline_before_spawn_does_not_claim_a_dial() {
+        let mut source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Running));
+        Arc::get_mut(&mut source).unwrap().stall_status = true;
+        let (fixture, host) = sandbox_fixture(Arc::clone(&source), Script::default()).await;
+        let mut published = status_receiver(&fixture.manager, host);
+        let status = tokio::time::timeout(
+            CONNECT_ATTEMPT_TIMEOUT * 2,
+            published.wait_for(|status| status.connection_failure.is_some()),
+        )
+        .await
+        .expect("a stalled lookup should time out on the first attempt")
+        .unwrap();
+        assert_eq!(source.checks().len(), 1);
+        assert!(fixture.transport.attempts(host).is_empty());
+        let detail = &status.connection_failure.as_ref().unwrap().detail;
+        assert!(detail.contains("checking environment status"));
+        assert!(detail.contains("did not complete"));
+        assert!(!detail.contains("SSH started"));
+        assert!(!detail.contains("supervisor"));
+    }
+
     /// Why: a sandbox deleted outside Farhelm can never come back, so the
     /// host must say so and how to remove it, without dialing a name that no
     /// longer exists.
     ///
     /// Spec: with Tensorlake reporting no such sandbox, every attempt of the
     /// ladder fails without a dial and the host settles Unreachable with the
-    /// delete remedy.
+    /// delete remedy. The answer identifies the step but says nothing
+    /// about the transport the provider used to obtain it.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn a_deleted_sandbox_is_unreachable_with_the_remedy() {
         let sandboxes = ScriptedEnvironments::new(Ok(crate::tensorlake::hosts::missing(
@@ -17167,6 +17742,12 @@ mod tests {
             unreachable!()
         };
         assert!(last_error.contains("Delete this host"), "{last_error}");
+        let published = status_receiver(&fixture.manager, host);
+        let status = published.borrow();
+        let detail = &status.connection_failure.as_ref().unwrap().detail;
+        assert!(detail.contains("Checking environment status"));
+        assert!(detail.contains("Delete this host"));
+        assert!(!detail.contains("SSH started"));
         assert!(fixture.transport.attempts(host).is_empty(), "never dialed");
         assert_eq!(
             sandboxes.checks().len(),

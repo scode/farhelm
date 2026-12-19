@@ -120,9 +120,10 @@ pub(crate) fn missing(sandbox: &str) -> EnvironmentStatus {
 
 /// Keep vendor context in the provider so the actor can append it unchanged.
 pub(crate) fn unanswered(reason: String) -> StatusUnanswered {
-    StatusUnanswered(format!(
-        "Farhelm could not ask Tensorlake whether the sandbox is running: {reason}"
-    ))
+    StatusUnanswered(
+        format!("Farhelm could not ask Tensorlake whether the sandbox is running: {reason}"),
+        None,
+    )
 }
 
 #[async_trait::async_trait]

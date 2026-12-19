@@ -344,6 +344,7 @@ The states are:
   settings starts another attempt; a restarted helm does not, and keeps the host waiting (R-MX1T3);
 - **connected**;
 - **version-skew**: the hello was answered and refused;
+- **owned-elsewhere** when another helm owns the host (R-QPEP8, R-Y54PP).
 - **identity-mismatch**: frozen, carrying both identities, connecting nothing until the user adopts or fixes the
   destination;
 - **identity-unverified**: the peer cannot confirm the recorded identity, so nothing is connected (R-6E0GJ);
@@ -353,7 +354,8 @@ The states are:
 
 Environment hosts add **suspended** (the provider reports suspension or a failed resume, and nothing is dialed), a
 reason-bearing changing state during a lifecycle transition, and Podman's distinct stopped/start-failed state (the
-environments-sandbox-sessions and tensorlake-hosts parts).
+environments-sandbox-sessions and tensorlake-hosts parts). Environment hosts also have **deleting**, including a sealed
+host whose deletion failed (R-9WKD8).
 
 Why: folding the refusal states into "unreachable" would throw away the only information that makes the situation
 fixable.

@@ -1,7 +1,7 @@
 //! The local rendezvous between OpenSSH's askpass child and the helm's pending sign-in list.
 //!
-//! ssh receives the answer on its helper's stdout. The helm never places an answer in an argument, environment
-//! variable, event, persisted record or diagnostic. An attempt owns its private socket and removes its question when
+//! ssh receives the answer on its helper's stdout. Keep that path separate from SSH's own error stream (R-9AFPY).
+//! An attempt owns its private socket and removes its question when
 //! the helper exits. A question id is valid for one prompt, even when ssh asks several questions on one connection.
 
 use std::collections::BTreeMap;

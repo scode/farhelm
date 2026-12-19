@@ -893,7 +893,7 @@ async fn the_status_check_tells_answers_from_unavailability() {
     let (_dir, store, tensorlake) = service(&api).await;
     assert!(matches!(
         tensorlake.check_sandbox("farhelm-host-a").await,
-        Err(StatusUnanswered(reason)) if reason.contains("rejected the API key")
+        Err(StatusUnanswered(reason, _)) if reason.contains("rejected the API key")
     ));
     assert_eq!(
         tensorlake.check_sandbox("farhelm-host-a").await,
@@ -923,7 +923,7 @@ async fn the_status_check_tells_answers_from_unavailability() {
     let calls = api.calls().len();
     assert!(matches!(
         tensorlake.check_sandbox("farhelm-host-a").await,
-        Err(StatusUnanswered(reason)) if reason.contains("no Tensorlake API key")
+        Err(StatusUnanswered(reason, _)) if reason.contains("no Tensorlake API key")
     ));
     assert_eq!(api.calls().len(), calls, "no key, no call");
 }

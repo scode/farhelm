@@ -64,6 +64,8 @@ pub(crate) mod podman;
 pub(crate) mod podman_probe;
 pub(crate) mod recipes;
 
+pub(crate) use podman_probe::observe_status_command;
+
 use crate::{
     client::SupervisorClient,
     feed::FleetEvents,
@@ -427,8 +429,12 @@ pub(crate) enum EnvironmentStatus {
 
 /// No status answer was obtained. The complete provider-written sentence is
 /// suitable as a refusal or as context after a failed independent dial.
+/// Only the local GUI may see the accompanying command evidence.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct StatusUnanswered(pub(crate) String);
+pub(crate) struct StatusUnanswered(
+    pub(crate) String,
+    pub(crate) Option<crate::diagnostic::CommandFailure>,
+);
 
 /// Cached place availability. Reading this never fans out network probes.
 pub(crate) struct EnvironmentPlace {
@@ -698,10 +704,10 @@ impl Providers {
     ) -> Result<&dyn EnvironmentProvider, StatusUnanswered> {
         match kind {
             ProviderKind::Tensorlake => self.tensorlake.as_deref().ok_or_else(|| {
-                StatusUnanswered("Farhelm could not ask Tensorlake whether the sandbox is running: this helm has no Tensorlake account to ask".into())
+                StatusUnanswered("Farhelm could not ask Tensorlake whether the sandbox is running: this helm has no Tensorlake account to ask".into(), None)
             }),
             ProviderKind::Podman => self.podman.as_deref().ok_or_else(|| {
-                StatusUnanswered("Farhelm could not ask Podman whether the container is running: this helm has no Podman provider".into())
+                StatusUnanswered("Farhelm could not ask Podman whether the container is running: this helm has no Podman provider".into(), None)
             }),
         }
     }

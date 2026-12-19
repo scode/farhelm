@@ -185,7 +185,9 @@ pub enum ServerMessage {
 }
 
 /// The helm's answer to one command.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// Debug omits every body. The untyped JSON can contain private host diagnostics.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reply {
     /// The [`Command::id`] this answers.
     pub id: u64,
@@ -209,6 +211,18 @@ pub struct Reply {
     /// string otherwise, absent when it was empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<serde_json::Value>,
+}
+
+impl std::fmt::Debug for Reply {
+    /// Host edits can return a whole host. Once encoded as JSON its private
+    /// connection failure no longer has the typed value's Debug protection.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Reply")
+            .field("id", &self.id)
+            .field("status", &self.status)
+            .field("markers", &self.markers)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A fact about a command's outcome that only the helm's own code can state:
@@ -372,12 +386,23 @@ pub const ANNOUNCEMENTS_KEY: &str = "announcements";
 /// is exactly one definition of what identifies an entry, and a GUI never has
 /// to know which field of which type carries it. Keys are what
 /// [`CollectionMeta::order`] and [`CollectionChanges::remove`] name.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Debug omits values for every collection because a host entry can
+/// contain private command output and the entry has no collection tag.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct KeyedEntry {
     pub key: String,
     /// The entry as the collection's GET route serves it; it decodes as the
     /// collection's entry type (see [`Collection`]'s variants).
     pub value: serde_json::Value,
+}
+
+impl std::fmt::Debug for KeyedEntry {
+    /// Snapshots and changes carry the same private host JSON as [`Reply`].
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeyedEntry")
+            .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
 }
 
 /// One collection as a whole, in a [`ServerMessage::Snapshot`].
@@ -953,6 +978,20 @@ pub const TERMINAL_TEXT_SIZE_RANGE: std::ops::RangeInclusive<u32> = 9..=28;
 
 // Host entries.
 
+/// Evidence from a completed connection attempt for the local GUI. An SSH
+/// error can include an echoed answer (R-9AFPY), so Debug omits the payload.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConnectionFailure {
+    /// Bounded, untrusted display text. Never interpret it as a command.
+    pub detail: String,
+}
+
+impl std::fmt::Debug for ConnectionFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectionFailure").finish_non_exhaustive()
+    }
+}
+
 /// One registered host as `GET /api/hosts` reports it.
 ///
 /// Flat rather than nested under a `registry`/`connection` split: every
@@ -1034,6 +1073,10 @@ pub struct HostView {
     /// Identity tint only; connection and permission colors stay separate.
     pub color: crate::host_appearance::HostColor,
     pub state: HostStateView,
+    /// The last failure stays available while `state` describes a retry.
+    /// A sign-in freeze can survive a helm restart without its evidence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection_failure: Option<ConnectionFailure>,
     /// Which CONNECTION this host is on — an opaque, monotonic token that
     /// changes whenever the host's client does, including when it goes away.
     /// An older supervisor can establish a new incarnation by refusing our
@@ -1584,6 +1627,29 @@ mod tests {
         let debug = format!("{:?}", ClientMessage::Command(command));
         assert!(debug.contains("id: 42") && debug.contains("/api/credentials"));
         assert!(!debug.contains("sample-private-token") && !debug.contains("body:"));
+    }
+
+    /// The GUI must receive SSH's error even if it echoes an answer. Debug
+    /// must omit it both before and after the channel turns it into JSON.
+    #[test]
+    fn connection_failure_is_private_in_debug_including_channel_payloads() {
+        let failure = ConnectionFailure {
+            detail: "private-ssh-error".into(),
+        };
+        let value = serde_json::json!({ "connection_failure": failure });
+        assert_eq!(value["connection_failure"]["detail"], failure.detail);
+        assert!(!format!("{failure:?}").contains(&failure.detail));
+        let entry = KeyedEntry {
+            key: "1".into(),
+            value: value.clone(),
+        };
+        let reply = ServerMessage::Reply(Reply {
+            id: 1,
+            status: 200,
+            markers: vec![],
+            body: Some(value),
+        });
+        assert!(!format!("{entry:?} {reply:?}").contains(&failure.detail));
     }
 
     /// The method's JSON spelling is wire format: the helm shipped before it

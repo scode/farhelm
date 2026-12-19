@@ -149,6 +149,7 @@ fn host_list_body() -> serde_json::Value {
         icon: Default::default(),
         color: Default::default(),
         state,
+        connection_failure: None,
         incarnation: 4,
         trash_epoch: 0,
         wake_outcome: None,
