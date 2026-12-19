@@ -25,8 +25,9 @@ step. Every entry, not a selection — the point is to see the whole board at a 
 of each line so an entry can be referred to by name afterwards.
 
 For linked entries, name the effort. Also run `python3 -B scripts/todo-picker.py efforts` and show a separate short list
-of open and paused efforts, including those without a TODO. Say what's queued, awaiting review, ready for reassessment
-or awaiting source repair. Include finished efforts only on request.
+of open and paused efforts, including those without a TODO. Say what's queued (call out held and blocked plans),
+awaiting review, ready for reassessment or awaiting source repair. Include finished efforts only on request or when
+their report still awaits approval.
 
 ### Todo flow
 
@@ -38,8 +39,9 @@ In such a session, each TODO or effort capture carries an implied "jjstack make 
 done, meaning the entry is written and nothing about it is waiting on the maintainer's answer. Load the `jjstack` skill,
 put the change on the latest main, open the draft PR, and land it per that skill. A later revision of an entry that
 already landed is a new PR of its own. Run `dprint check` on changed files, `python3 -B scripts/todo-picker.py check`
-and, for a new file, `python3 -B scripts/spec-for check`. These commits and PRs skip the `scode-commit-msg-reviewer`
-cold read, even where standing instructions say to always use it: for a one-line TODO capture it is not worth the wait.
+and, for a new file, `python3 -B scripts/spec-for check`. Report unrelated pre-existing dangling assignments and
+continue with unaffected captures. These commits and PRs skip the `scode-commit-msg-reviewer` cold read, even where
+standing instructions say to always use it: for a one-line TODO capture it is not worth the wait.
 
 Capturing is verbatim by default: write the issue down in the maintainer's own words and add nothing else. No up-front
 investigation, no reproduction attempt, no reading the code to check or refine the claim, and no findings appended after

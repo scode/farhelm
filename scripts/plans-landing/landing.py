@@ -798,6 +798,28 @@ def cmd_land_docs_prs(ctx: Ctx, args) -> None:
     print("DONE")
 
 
+def review_efforts(ctx: Ctx, slugs: list[str]) -> dict[str, tuple[str, str]]:
+    """Use the board's plan parser even after the last code PR has removed the source TODO."""
+    result = ctx.run([sys.executable, "-B", str(SCRIPT_CHECKOUT / "scripts/todo-picker.py"),
+                      "--todo", str(ctx.checkout / "TODO.md"), "efforts", "--review", *slugs])
+    return {row["plan"]: (slug, row["title"]) for slug, row in json.loads(result.stdout).items()
+            if row["state"] == "review"}
+
+
+def require_review_record(ctx: Ctx, plan: str) -> None:
+    """Catch an accidental batch approval before it deletes a linked plan and report.
+
+    The reviewer still checks the record against the current report. The heading alone cannot establish
+    that it describes the latest round or that the maintainer approved anything.
+    """
+    link = review_efforts(ctx, [plan]).get(plan)
+    if link:
+        brief = ctx.checkout / f"efforts/{link[0]}.md"
+        heading = f"## Review of {plan}"
+        if heading not in brief.read_text(encoding="utf-8").splitlines():
+            raise Refusal(f"before approving {plan}, land '{heading}' in efforts/{brief.name}")
+
+
 def cmd_approve(ctx: Ctx, args) -> None:
     """`queue approve` for each slug in order (reviewing.md), each from a freshly fetched origin/main, stopping at the
     first failure so nothing is approved twice or skipped silently. Exit 10 (no longer awaiting review: someone else
@@ -811,6 +833,7 @@ def cmd_approve(ctx: Ctx, args) -> None:
     for slug in args.slugs:
         ctx.run(["git", "-C", str(ctx.checkout), "fetch", "-q", "origin", "main"])
         ctx.run(["git", "-C", str(ctx.checkout), "checkout", "-q", "--detach", "origin/main"])
+        require_review_record(ctx, slug)
         r = ctx.queue("approve", slug)
         print(slug, "exit", r.returncode, r.stdout.strip()[-120:], r.stderr.strip()[-200:])
         if r.returncode not in (0, 10):
@@ -818,11 +841,36 @@ def cmd_approve(ctx: Ctx, args) -> None:
     print("DONE")
 
 
-def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: str, total: str, note: str) -> str:
+def effort_picker(repo: str, plan: dict, effort: str, title: str) -> str:
+    """Keep approval independent of deciding what to do next. A colon cannot occur in a plan slug,
+    so even a plan called 'effort' can't steal the answer to a reassessment question.
+    """
+    recommendation = plan.get("recommendation")
+    if not isinstance(recommendation, str) or not recommendation.strip():
+        raise Refusal(f"{plan['slug']}: include a recommendation for effort {effort}")
+    e = html.escape
+    url = f"https://github.com/{e(repo)}/blob/main/efforts/{e(effort)}.md"
+    return (
+        f'<h3>What next for <a href="{url}">{e(title)}</a>?</h3>'
+        f'<p>{e(recommendation)}</p>'
+        '<p>Approve above to close this plan. Leave blank to keep an earlier decision or decide later. '
+        'Continue puts the agreed next step on the TODO list after approval.</p>'
+        f'<div data-pick="effort:{e(plan["slug"])}" data-label="{e(title)}" '
+        'data-placeholder="Next step, change of direction or question">'
+        '<span data-value="continue">Continue</span>'
+        '<span data-value="reconsider">Reconsider</span>'
+        '<span data-value="pause">Pause</span>'
+        '<span data-value="finish">Finish</span></div>'
+    )
+
+
+def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: str, total: str, note: str,
+                *, efforts: dict[str, tuple[str, str]]) -> str:
     """The review page's body fragment (reviewing.md, "Reviewing the plans"): per plan its PRs and summary, what was
     done, the leftovers ("Decision needed:" marked), the full report collapsed, and an approve picker keyed by slug.
 
-    `plans` is what the reading sub-agents wrote: `{slug, prs, summary, done, leftovers: [{text, decision_needed}]}`.
+    The reviewer supplies the summaries and recommendations. The checkout supplies the effort links keyed
+    by plan, so omitting a field in a summary cannot silently drop a decision from the page.
     Every string from a report or a summary is HTML-escaped; only the page's own markup is not.
     """
     e = html.escape
@@ -856,6 +904,8 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
         parts.append(f'<div data-pick="{e(slug)}" data-label="{e(slug)}" '
                      'data-placeholder="Comment or instruction: follow-up, TODO entry, question">'
                      '<span data-value="approve">Approve</span></div>')
+        if slug in efforts:
+            parts.append(effort_picker(repo, p, *efforts[slug]))
         parts.append("<hr>")
     return "\n".join(parts) + "\n"
 
@@ -867,7 +917,8 @@ def cmd_review_page(ctx: Ctx, args) -> None:
         plans += json.loads(pathlib.Path(part).read_text(encoding="utf-8"))
     reports = {p["slug"]: (ctx.checkout / "plans/reports" / f"{p['slug']}.report.md").read_text(encoding="utf-8")
                for p in plans}
-    args.out.write_text(review_page(plans, reports, ctx.repo, args.monitor_status, args.total, args.note),
+    efforts = review_efforts(ctx, [p["slug"] for p in plans])
+    args.out.write_text(review_page(plans, reports, ctx.repo, args.monitor_status, args.total, args.note, efforts=efforts),
                         encoding="utf-8")
     print(args.out, len(plans))
 

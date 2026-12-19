@@ -212,15 +212,16 @@ that changes GitHub. A failed `path` or `push` stops the flow before that step, 
     effort via Antigravity; never run per-PR at step 8). Fold accepted wording fixes back into their owning PRs, update
     any affected hardcoded-string unit tests (and GUI goldens if rendered scenes changed), verify affected tests pass
     and check `.agents/spec-compliance-review.md`, "Repeating a review" (pure UI-copy fixes close locally under Tier 0;
-    run Tier 1b `--since` only if a spec rule's scope changed). Then write the report
-    (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"), saying what the spec-compliance review
-    concluded (distinguishing "reviewed clean at this revision", "reviewed, then verified via delta review", and
-    "reviewed, then corrected locally"), any record-only finding the maintainer should see, and what the user-facing
-    text review concluded (or that it was skipped because no user-facing text changed), and have a sub-agent cold-read
-    it, asking whether the maintainer could approve or ask for a follow-up from it alone and whether it breaks
-    public-repo hygiene. Revise until it passes, write `delivering` to the executor log, push `plan/<slug>` and
-    `executor`, and run `queue deliver <slug> --claim <id> --report <file>`. The plan is now `[complete]`, and the
-    monitor lands it from there.
+    run Tier 1b `--since` only if a spec rule's scope changed). For a plan with a `## Effort` section, confirm the
+    completed TODO is gone, leave the brief alone and include the reassessment in the report. Never take the next step
+    on the strength of the brief or create a TODO for it. Then write the report (`plans/.agents/maintainer-writing.md`,
+    "Writing for the maintainer"), saying what the spec-compliance review concluded (distinguishing "reviewed clean at
+    this revision", "reviewed, then verified via delta review", and "reviewed, then corrected locally"), any record-only
+    finding the maintainer should see, and what the user-facing text review concluded (or that it was skipped because no
+    user-facing text changed), and have a sub-agent cold-read it, asking whether the maintainer could approve or ask for
+    a follow-up from it alone and whether it breaks public-repo hygiene. Revise until it passes, write `delivering` to
+    the executor log, push `plan/<slug>` and `executor`, and run `queue deliver <slug> --claim <id> --report <file>`.
+    The plan is now `[complete]`, and the monitor lands it from there.
 12. Close: return to clean `main` with the reset under `plans/.agents/close-reset.md`, "Clean-main boundary", prune
     build leftovers (`plans/.agents/close-reset.md`, "Pruning build leftovers"), stop its resource watchdog, write a
     closing entry for the plan in the executor log that names any paths the reset discarded and roughly what the prune
