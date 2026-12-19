@@ -2040,3 +2040,387 @@ fn a_printed_address_off_the_grid_discloses_as_it_does_on_it() {
     assert_eq!(printed.warning, None);
     assert_eq!(LinkDisclosure::printed("javascript:alert(1)"), None);
 }
+
+/// Vary how an application paints the same cells. An explicit id and an anonymous link held open across cursor
+/// movements both supply an identity. Only the other two need the grid to infer continuation from the layout.
+mod wrapped_layouts {
+    use super::*;
+    use farhelm_grid_model::Selection;
+
+    /// Which cells share an OSC 8 id before the model resolves anonymous continuations.
+    #[derive(Clone, Copy, Debug)]
+    enum Emitter {
+        Explicit,
+        Held,
+        Reopened,
+        PartialRedraw,
+    }
+    use Emitter::{Explicit, Held, PartialRedraw, Reopened};
+    const EMITTERS: [Emitter; 4] = [Explicit, Held, Reopened, PartialRedraw];
+
+    /// The partial redraw leaves an old prefix beside a newly painted suffix. Checking both ends of each row
+    /// catches a lookup that carries the prefix's identity across rows but loses the suffix (or vice versa).
+    fn paint(
+        emitter: Emitter,
+        pieces: &[(u16, &str)],
+        wraps: bool,
+        target: &str,
+    ) -> (Vec<Value>, Vec<Value>) {
+        let mut links = Vec::new();
+        let mut rows = Vec::new();
+        for &(col, text) in pieces {
+            assert!(text.is_ascii() && text.len() >= 2);
+            let mut runs = Vec::new();
+            if col > 0 {
+                runs.push(json!([0, col, " ".repeat(usize::from(col)), [0, -1, -1]]));
+            }
+            let mut add = |start: u16, part: &str| {
+                let id = match emitter {
+                    Explicit => "tag".to_owned(),
+                    Held => "1_alacritty".to_owned(),
+                    Reopened | PartialRedraw => format!("{}_alacritty", links.len() + 1),
+                };
+                if links.is_empty() || matches!(emitter, Reopened | PartialRedraw) {
+                    links.push(json!([id, target]));
+                }
+                runs.push(json!([
+                    start,
+                    part.len(),
+                    part,
+                    [0, -1, -1],
+                    links.len() - 1
+                ]));
+            };
+            // Repaint alternate rows on long chains so the fixture fits one
+            // link table. Every row still starts with a fresh anonymous id.
+            if matches!(emitter, PartialRedraw)
+                && (pieces.len() <= 128 || rows.len().is_multiple_of(2))
+            {
+                let (left, right) = text.split_at(text.len() / 2);
+                add(col, left);
+                add(col + left.len() as u16, right);
+            } else {
+                add(col, text);
+            }
+            rows.push(json!({"w":wraps && rows.len()+1 < pieces.len(),"r":runs}));
+        }
+        (rows, links)
+    }
+
+    /// Derive the expected cells from the printed pieces, independently of both hit testing and disclosure.
+    fn extent(pieces: &[(u16, &str)]) -> Vec<Selection> {
+        pieces
+            .iter()
+            .enumerate()
+            .map(|(line, &(col, text))| {
+                let start = Position {
+                    line: line as u64,
+                    col,
+                };
+                Selection::new(
+                    start,
+                    Position {
+                        col: col + text.len() as u16,
+                        ..start
+                    },
+                    SelectionMode::Linear,
+                )
+            })
+            .collect()
+    }
+
+    /// All four emissions should give the same extent and verdict on a genuine wrap. Check a different destination
+    /// too, since a reader that drops the address altogether can make a false warning go away.
+    #[test]
+    fn a_redraw_preserves_the_whole_address_and_warning_across_wraps() {
+        let address = "https://example.test/abcdefgh";
+        for (cols, wraps, indent) in [(21, true, 0), (21, false, 0), (23, false, 4)] {
+            let pieces = [(0, "https://example.test/"), (indent, "abcdefgh")];
+            for target in [address, "https://other.test/"] {
+                let mut baseline = None;
+                for emitter in EMITTERS {
+                    let (rows, links) = paint(emitter, &pieces, wraps, target);
+                    let grid = model(cols, rows, links);
+                    let first = grid.link_at(Position { line: 0, col: 0 }).unwrap();
+                    assert_eq!(first.ranges, extent(&pieces), "{emitter:?} {cols} {wraps}");
+                    let shown = grid.link_disclosure(&first).unwrap();
+                    assert_eq!(shown.target, target);
+                    if target == address {
+                        assert_eq!(shown.warning, None);
+                    } else {
+                        assert_eq!(reasons(&shown.warning), [Mismatch]);
+                        assert_eq!(shown.warning.as_ref().unwrap().label, address);
+                    }
+                    assert_eq!(baseline.get_or_insert_with(|| shown.clone()), &shown);
+                    for range in &first.ranges {
+                        for col in [range.start.col, range.end.col - 1] {
+                            let link = grid.link_at(Position { col, ..range.start }).unwrap();
+                            assert_eq!(link, first);
+                            assert_eq!(grid.link_disclosure(&link).as_ref(), Some(&shown));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Codex 0.179.0 printed a parenthesized URL below a bullet and moved the cursor to column five on each new
+    /// row. Comparing just the prefix to the destination gave a false warning. Every row must show the whole
+    /// link without warning, leaving both parentheses and the hanging indent outside the underline.
+    #[test]
+    fn codex_six_row_bulleted_url() {
+        let target = format!("https://example.test/{}", "a".repeat(400));
+        let mut pieces = vec![(5, &target[..74])];
+        for chunk in target.as_bytes()[74..].chunks(75) {
+            pieces.push((4, std::str::from_utf8(chunk).unwrap()));
+        }
+        assert_eq!(pieces.len(), 6);
+        for held_after_restart in [false, true] {
+            let (mut rows, mut links) = paint(Reopened, &pieces, false, &target);
+            if held_after_restart {
+                // The second id can stay open across cursor moves. Once row two
+                // inherits row one's key, the later rows have to inherit it too.
+                links.truncate(2);
+                for row in &mut rows[2..] {
+                    row["r"][1][4] = json!(1);
+                }
+            }
+            rows[0]["r"][0][2] = json!("    (");
+            let end = 4 + pieces[5].1.len();
+            rows[5]["r"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!([end, 1, ")", [0, -1, -1]]));
+            rows.insert(0, ascii("  - Unsubscribe from Example List", false, None));
+            let grid = model(80, rows, links);
+            let mut expected = extent(&pieces);
+            for range in &mut expected {
+                range.start.line += 1;
+                range.end.line += 1;
+            }
+            for range in &expected {
+                let link = grid.link_at(range.start).unwrap();
+                assert_eq!(link.ranges, expected);
+                let shown = grid.link_disclosure(&link).unwrap();
+                assert_eq!(shown.target, target);
+                assert_eq!(shown.warning, None);
+            }
+        }
+    }
+
+    /// An indent containing a bullet or hidden ink isn't padding. Nor can the
+    /// link itself supply a separating blank and still look like a split word,
+    /// even if a style change puts that blank in its own run.
+    #[test]
+    fn an_indented_restart_needs_a_clean_break_inside_a_word() {
+        for (head, tail, prefix, split) in [
+            ("abcd", "efgh", "- ", false),
+            ("abc ", "efgh", "  ", false),
+            ("abc ", "efgh", "  ", true),
+            ("abcd", " fgh", "  ", false),
+            ("abcd", " fgh", "  ", true),
+        ] {
+            let (mut rows, links) = paint(
+                Reopened,
+                &[(0, head), (2, tail)],
+                false,
+                "https://example.test/",
+            );
+            if split {
+                let plain = [0, -1, -1];
+                let bold = [i32::from(style_flags::BOLD), -1, -1];
+                if head.ends_with(' ') {
+                    rows[0]["r"] = json!([[0, 3, "abc", plain, 0], [3, 1, " ", bold, 0]]);
+                } else {
+                    rows[1]["r"] = json!([
+                        [0, 2, prefix, plain],
+                        [2, 1, " ", bold, 1],
+                        [3, 3, "fgh", plain, 1]
+                    ]);
+                }
+            } else {
+                rows[1]["r"][0][2] = json!(prefix);
+            }
+            let grid = model(8, rows, links);
+            for range in extent(&[(0, head), (2, tail)]) {
+                for col in [range.start.col, range.end.col - 1] {
+                    let link = grid.link_at(Position { col, ..range.start }).unwrap();
+                    assert_eq!(link.ranges, [range], "{head:?} {tail:?} {split}");
+                }
+            }
+        }
+        for (way, style) in out_of_sight() {
+            let (mut rows, links) = paint(
+                Reopened,
+                &[(0, "abcd"), (2, "efgh")],
+                false,
+                "https://example.test/",
+            );
+            rows[1]["r"][0] = json!([1, 1, "x", style, 1]);
+            let grid = model(8, rows, links);
+            assert_out_of_sight(&grid, 1, 0, way);
+            assert_eq!(
+                grid.link_at(Position { line: 1, col: 2 })
+                    .unwrap()
+                    .ranges
+                    .len(),
+                1
+            );
+            assert!(reasons(&warning(&grid, 1, 2)).contains(&Hidden));
+        }
+    }
+
+    /// A double-width glyph takes two cells irrespective of its byte count.
+    /// With the margin reserved it fits in two columns but not one.
+    #[test]
+    fn the_wrap_test_uses_terminal_columns() {
+        for (cols, count) in [(9, 2), (10, 1)] {
+            let (mut rows, links) = paint(
+                Reopened,
+                &[(0, "abcd"), (2, "ef")],
+                false,
+                "https://example.test/",
+            );
+            rows[1]["r"][1][2] = json!("界");
+            let grid = model(cols, rows, links);
+            assert_eq!(
+                grid.link_at(Position { line: 1, col: 2 })
+                    .unwrap()
+                    .ranges
+                    .len(),
+                count
+            );
+        }
+    }
+
+    /// After exit, primary history and the alternate screen are visible together.
+    /// Even touching pieces may not inherit an id from the other buffer.
+    #[test]
+    fn a_restart_in_the_alternate_screen_keeps_its_own_id() {
+        let target = "https://example.test/";
+        let mut grid = model(
+            4,
+            vec![ascii("efgh", false, Some(0))],
+            vec![json!(["2_alacritty", target])],
+        );
+        apply_message(
+            &mut grid,
+            json!({"t":"history","first":0,"cols":4,"rows":[ascii("abcd",false,Some(0))],"links":[["1_alacritty",target]]}),
+        );
+        apply_message(
+            &mut grid,
+            json!({"t":"state","mouse":"off","focus":false,"alt_screen":true,"default_fg":null,"default_bg":null,"history_trimmed":false,"exit":{"code":0}}),
+        );
+        assert!(grid.link_at(Position { line: 0, col: 3 }).is_some());
+        let tail = grid.link_at(Position { line: 1, col: 0 }).unwrap();
+        assert_eq!(
+            tail.kind,
+            LinkKind::Osc {
+                id: "2_alacritty".into()
+            }
+        );
+        assert_eq!(tail.ranges.len(), 1);
+    }
+
+    /// Joining a short host to the line below it can make a spoof go quiet. Only a shared identity can span
+    /// this much unused space. A fresh anonymous id instead leaves the first address to warn on its own.
+    #[test]
+    fn short_stacked_links_do_not_inherit_identity_from_their_destination() {
+        for tail in ["https://github.com", ".evil.test/"] {
+            let pieces = [(0, "https://github.com"), (4, tail)];
+            let expected = extent(&pieces);
+            for emitter in EMITTERS {
+                let (rows, links) = paint(emitter, &pieces, false, "https://github.com.evil.test/");
+                let grid = model(80, rows, links);
+                let first = grid.link_at(expected[0].start).unwrap();
+                let second = grid.link_at(expected[1].start).unwrap();
+                match emitter {
+                    Explicit | Held => {
+                        assert_eq!(first.ranges, expected);
+                        assert_eq!(first, second);
+                    }
+                    Reopened | PartialRedraw => {
+                        assert_eq!(first.ranges, expected[..1]);
+                        assert_eq!(second.ranges, expected[1..]);
+                        assert_eq!(reasons(&warning(&grid, 0, 0)), [Mismatch]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// With eight free columns and a four-column margin, four cells still fit.
+    /// A redraw can split the first word, and later words don't count towards its width.
+    #[test]
+    fn only_the_leading_token_spends_the_wrap_allowance() {
+        for emitter in [Reopened, PartialRedraw] {
+            for (tail, joins) in [("abcd abc", false), ("abcde fg", true)] {
+                let pieces = [(0, "abcdefgh"), (2, tail)];
+                let (mut rows, links) = paint(emitter, &pieces, false, "https://example.test/");
+                // An explicitly painted right margin reaches the edge just like a link would.
+                rows[0]["r"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!([8, 8, "        ", [0, -1, -1]]));
+                let grid = model(16, rows, links);
+                let first = grid.link_at(Position { line: 0, col: 0 }).unwrap();
+                let second = grid.link_at(Position { line: 1, col: 2 }).unwrap();
+                assert_eq!(first == second, joins, "{emitter:?} {tail}");
+                assert_eq!(first.ranges.len(), if joins { 2 } else { 1 });
+            }
+        }
+    }
+
+    /// A hidden character fits in the right margin. Skipping past it as padding would let two anonymous links
+    /// fuse. A link kept open still owns both visible pieces, but the hidden cell itself never hits.
+    #[test]
+    fn unseen_ink_blocks_an_indented_restart() {
+        let pieces = [(0, "abcdefgh"), (2, "ijklmnop")];
+        let expected = extent(&pieces);
+        for (way, style) in out_of_sight() {
+            for emitter in EMITTERS {
+                let (mut rows, links) = paint(emitter, &pieces, false, "https://example.test/");
+                let runs = rows[0]["r"].as_array_mut().unwrap();
+                let hidden = runs.len();
+                runs.push(json!([8, 1, "x", style, 0]));
+                let grid = model(10, rows, links);
+                assert_out_of_sight(&grid, 0, hidden, way);
+                assert_eq!(grid.link_at(Position { line: 0, col: 8 }), None);
+                let first = grid.link_at(expected[0].start).unwrap();
+                let second = grid.link_at(expected[1].start).unwrap();
+                assert!(reasons(&warning(&grid, 0, 0)).contains(&Hidden));
+                match emitter {
+                    Explicit | Held => {
+                        assert_eq!(first.ranges, expected);
+                        assert_eq!(first, second);
+                    }
+                    Reopened | PartialRedraw => {
+                        assert_eq!(first.ranges, expected[..1]);
+                        assert_eq!(second.ranges, expected[1..]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Even the last row of a chain one row over the label budget must warn. A partial lookup there could
+    /// otherwise present a reassuring suffix, or underline a guessed subset as if it were the whole link.
+    #[test]
+    fn bridged_chains_fall_back_to_the_hovered_stretch_from_every_row() {
+        for emitter in EMITTERS {
+            for (cols, indent) in [(8, 0), (12, 2)] {
+                let pieces = [(indent, "abcdefgh"); 129];
+                let target = "https://example.test/";
+                let (rows, links) = paint(emitter, &pieces, false, target);
+                let grid = model(cols, rows, links);
+                for range in extent(&pieces) {
+                    let link = grid.link_at(range.start).unwrap();
+                    assert_eq!(link.ranges, [range], "{emitter:?} {indent}");
+                    let shown = grid.link_disclosure(&link).unwrap();
+                    assert_eq!(shown.target, target);
+                    assert_eq!(shown.warning, over_budget(), "{emitter:?} {range:?}");
+                }
+            }
+        }
+    }
+}

@@ -104,11 +104,14 @@ enforced_by: test:src/link_claims/tests.rs::the_ending_lists_come_from_the_snaps
 ### R-XZPGE: Soft and hard seams
 
 `GridModel::edge_seam` finds a soft seam when the previous row's piece reaches its last text column and this row's
-starts at column 0: the geometry `GridModel::wrap_seam` gives generated-id continuation, without the wrap flag, because
-a program that fills a row and writes CR LF draws exactly what a wrap draws.
+starts at column 0. A program that fills a row and writes CR LF draws exactly what a wrap draws. Generated ids can
+continue both there and across an indented break that passes the wrap-fit test (R-4F29C). In the latter case the seam
+stays hard for the two readings (R-6P3VV). An identity lookup includes up to 128 preceding rows so that even the last
+piece of an over-budget chain sees the overflow (R-6JPXJ).
 
-The recorded link oracle (`tests/fixtures/links-oracle.json`) guards only the safety direction; the cases these rules
-quiet are listed in `tests/fixtures/links-oracle-exceptions.json` (documented in `tests/fixtures/README.md`).
+The recorded link oracle (`tests/fixtures/links-oracle.json`) checks each queried row's coverage even when the link
+extends beyond that row. It guards warnings only in the safety direction. The cases these rules quiet are listed in
+`tests/fixtures/links-oracle-exceptions.json` (documented in `tests/fixtures/README.md`).
 
 enforced_by: test:tests/links.rs::a_seam_is_soft_only_where_the_hyperlink_itself_wraps,
 test:tests/links.rs::a_hyperlink_that_fills_its_row_joins_the_next_row_without_a_wrap,

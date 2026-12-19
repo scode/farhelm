@@ -1209,6 +1209,11 @@ retired: R-M5WZD
   Beyond the label budget only the hovered stretch underlines, keeping the incomplete warning and full destination.
   Source: planning answers for `wrapped-link-underline`.
 
+- 2026-12-19 (R-4F29C, R-6KVKF): the maintainer confirmed joining anonymous links to the same target across edge-to-edge
+  breaks and indented wraps with a four-column margin. This covers programs that repaint each line separately. A host
+  split over such a break can still read as the destination, as with a single hyperlink. Source: planning answers for
+  `wrapped-link-underline`.
+
 ## Attachments, file links and downloads
 
 - 2026-10-10 (R-ZG8YS): confirmed that the attachment failure guarantee covers Farhelm's own failures and crashes, and
