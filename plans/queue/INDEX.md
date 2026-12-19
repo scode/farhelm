@@ -6,5 +6,5 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 4d3b53] `host-connection-diagnostics.md` — Show why a host connection failed
 - [complete] `prompt-history-exit.md` — Keep drafts safe when leaving prompt history
 - [in-flight 808dcd] `direct-agent-delivery-state.md` — Distinguish retries from duplicate messages
-- [in-flight 900585] `failed-restart-cleanup-record.md` — Record cleanup after a failed restart
+- [complete] `failed-restart-cleanup-record.md` — Record cleanup after a failed restart
 - [complete] `terminal-test-polling.md` — Share the terminal tests’ polling helper
