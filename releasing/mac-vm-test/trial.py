@@ -9,10 +9,14 @@ import argparse
 import hashlib
 import json
 import sys
+import time
 import uuid
 
-from brick_test import ORIGIN, artifact, download
-from control import Refused
+from brick_test import artifact
+from control import Refused, atomic_json
+from fixture_probe import require_clean_pair
+from trial_assignment import assignment
+from trial_guest import FRESH, INSTALLER, UPDATER
 import trial_guest
 import trial_lifecycle as lifecycle
 
@@ -32,61 +36,26 @@ CHECKS = {
 }
 
 
-def next_step(entry, pair):
-    """Keep release selection at the action boundary and probes between handoffs.
-
-    Operator actions are intentionally absent. A coordinator can split a
-    scenario across several replies without advancing a command check.
-    """
-    for check, last in CHECKS[pair].items():
-        result = entry['observations'].get(check)
-        if not result:
-            break
-        if result['status'] != 'pass':
-            return None, None
-    else:
-        return None, None
-
-    steps = ['stage', 'installed', 'launch']
-    if pair != 'p0-fresh':
-        if pair == 'p0-installer-upgrade':
-            steps.append('old-remote')
-        steps.append('select-update')
-        if pair == 'p0-installer-upgrade':
-            steps.append('upgrade')
-        elif entry.get('update_path') == 'override':
-            steps.append('override')
-        elif entry.get('update_path') == 'manual':
-            steps.append('discovery unavailable')
-        steps += ['pending', 'restarted', 'local', 'remote', 'local-agent', 'remote-agent']
-    for step in steps:
-        if step == 'select-update':
-            if 'latest_at_selection' not in entry:
-                return check, step
-        elif step not in entry.get('probes', {}):
-            return check, step
-        if step == last:
-            return check, 'result'
+SCENARIOS = {FRESH: 'fresh', INSTALLER: 'upgrade', UPDATER: 'updater'}
 
 
 def report(run):
-    """Show every result, including an absent prerelease pair and lost evidence."""
+    """Recheck the private files even after retirement. A trial never issues a release verdict."""
     checks, pairs = {}, {}
     for pair, names in CHECKS.items():
         if pair not in run.data['plan']['p0_sequence']:
-            checks['click-to-upgrade'] = {'status': 'skipped', 'detail': 'stable discovery only'}
+            checks['click-to-upgrade'] = {'status': 'skipped', 'detail': run.planned_discovery_skip()}
             continue
         entry = run.selected(pair)
         pairs[pair] = {key: entry[key] for key in (
-            'phase', 'previous', 'latest_at_selection', 'update_path', 'pending_task',
-            'tasks', 'in_flight', 'probes', 'preparation_error', 'trial_setup_error', 'guests', 'ssh') if key in entry}
-        pairs[pair]['next_check'], pairs[pair]['next_probe'] = next_step(entry, pair)
+            'phase', 'previous', 'latest_at_selection', 'update_path', 'pending_task', 'tasks', 'timing',
+            'preparation_error', 'trial_setup_error', 'guests', 'ssh', 'evidence', 'monitor') if key in entry}
         blocked = entry.get('preparation_error') or entry.get('trial_setup_error')
         for check in names:
             result = entry['observations'].get(check)
             if result:
                 row = result.copy()
-                if not run.result_evidence_retained(row):
+                if not row.get('sha256') or not run.result_evidence_retained(row):
                     row['evidence_problem'] = 'missing or changed evidence'
                     if row['status'] == 'pass':
                         row['status'] = 'blocked'
@@ -95,128 +64,342 @@ def report(run):
             else:
                 row = {'status': 'not yet run'}
             checks[check] = row
-            if row['status'] in ('fail', 'blocked') and not blocked:
-                blocked = check
+    count = sum('assignment' in task for entry in pairs.values()
+                for task in [*entry['tasks'], entry.get('pending_task') or {}])
     return {'mode': 'P0 rehearsal only', 'candidate': run.data['plan']['candidate'],
-            'pairs': pairs, 'checks': checks}
+            'candidate_commit': run.data['plan']['candidate_commit'],
+            'sha256sums_sha256': run.data['plan']['sha256sums_sha256'],
+            'latest_at_plan': run.data['plan']['latest_at_plan'],
+            'assignments': count, 'pairs': pairs, 'checks': checks,
+            'seven_checks_complete': all(row['status'] in ('pass', 'fail') for row in checks.values())}
 
 
-def note(text):
-    """Allow literal stdin so operator text never needs shell interpolation."""
-    value = (text if text is not None else sys.stdin.read(4097)).strip()
-    if not value or len(value) > 4096:
-        raise Refused('supply a nonempty note of at most 4096 characters')
+def unique_fields(items):
+    """Don't let a second status in hand-entered JSON silently overwrite a failure."""
+    if len(dict(items)) != len(items):
+        raise Refused('duplicate report field')
+    return dict(items)
+
+
+def reply(pair, text):
+    """The coordinator maps the operator's prose once. Missing observations cannot pass."""
+    if len(text) > 8192:
+        raise Refused('reply exceeds 8192 characters')
+    value = json.loads(text, object_pairs_hook=unique_fields)
+    if (not isinstance(value, dict) or set(value) != {'report', 'checks'}
+            or not isinstance(value['report'], str) or not value['report'].strip()
+            or not isinstance(value['checks'], dict) or value['checks'].keys() - CHECKS[pair].keys()):
+        raise Refused('expected one report and checks for this pair')
+    for name, row in value['checks'].items():
+        allowed = {'status', 'detail', 'latest'} if pair == UPDATER else {'status', 'detail'}
+        if (not isinstance(row, dict) or row.keys() - allowed or row.get('status') not in ('pass', 'fail', 'blocked')
+                or not isinstance(row.get('detail'), str) or not row['detail'].strip()
+                or not isinstance(row.get('latest', ''), str)):
+            raise Refused(f'invalid observation for {name}')
     return value
 
 
-def transition(run, args):
-    """Run under the trial lock. Persist the assignment before giving it out.
+def transfer(run, pair, action):
+    """Bind every receipt to the one outstanding assignment before trusting its contents."""
+    entry = run.selected(pair)
+    task = entry['pending_task']
+    ref = trial_guest.execute(run, pair, action)['evidence']
+    if not ref.startswith(pair + '/'):
+        raise Refused('wrong evidence directory')
+    raw = artifact(run.directory, ref)
+    body = json.loads(raw)
+    if (body.get('action') != action or body.get('run_id') != run.data['run_id']
+            or body.get('pass_id') != pair or body.get('task_id') != task['id']):
+        raise Refused('guest evidence does not match this assignment')
+    if action == 'stage':
+        task['stage'] = ref
+    entry.setdefault('evidence', {})[ref] = hashlib.sha256(raw).hexdigest()
+    run.save()
+    return body
 
-    If a command dies midway, even a missing receipt cannot prove that it
-    never acted. Leave the marker for diagnosis and allow a blocked result.
+
+def save_evidence(run, pair, label, data):
+    """Keep interrupted imports alongside later reads. Never replace the previous attempt."""
+    ref = f'{pair}/{label}-{uuid.uuid4()}.json'
+    atomic_json(run.directory / ref, data)
+    run.selected(pair)['evidence'][ref] = hashlib.sha256(artifact(run.directory, ref)).hexdigest()
+
+
+def record(entry, pair, completed, problem):
+    """Judge each check only from its own UI observation and the required prefix of guest receipts."""
+    task = entry['pending_task']
+    blocked = None
+    for name, last in CHECKS[pair].items():
+        row = task['reply']['checks'].get(name, {'status': 'blocked', 'detail': 'missing operator observation'})
+        status, detail = row['status'], row['detail']
+        if blocked:
+            status, detail = 'blocked', f'depends on {blocked}'
+        elif pair == UPDATER and completed.get('select-update', {}).get('update_path') == 'manual':
+            status, detail = 'fail', 'stable discovery unavailable'
+        elif status == 'pass':
+            if last not in completed:
+                status, detail = 'blocked', problem or f'missing {last}'
+            elif pair == UPDATER and entry['update_path'] == 'override':
+                latest = completed[last].get('latest', {}).get('version')
+                if not latest or latest != entry['latest_at_selection'] or row.get('latest') != latest:
+                    status, detail = 'blocked', 'override removal unproved'
+        entry['observations'][name] = dict(status=status, detail=detail, replies=[task['id']],
+                                           sha256=entry['evidence'].copy())
+        if status != 'pass' and not blocked:
+            blocked = name
+
+
+def verify_stage(run, pair, facts):
+    """The assignment promises verified installers. Check that promise before handing it out."""
+    plan = run.data['plan']
+    old = run.selected(pair)['previous']
+    require_clean_pair(facts['clean'])
+    versions = {'candidate': plan['candidate']}
+    if pair != FRESH:
+        versions['previous'] = old
+    for name, version in versions.items():
+        receipt = facts[name]
+        if (receipt['version'] != version or receipt['previous_trust_ring'] != old
+                or any(receipt[field] != 'verified' for field in ('signature', 'trusted_comment', 'installer_checksum'))
+                or not receipt['installer_sha256'] or not receipt['sha256sums_sha256']
+                or name == 'candidate' and receipt['sha256sums_sha256'] != plan['sha256sums_sha256']):
+            raise Refused('signed input verification differs from plan')
+
+
+def validate_gate(run, pair, action, facts):
+    """Cross-check exported facts against the plan independently of the guest's success bit."""
+    entry = run.selected(pair)
+    candidate = run.data['plan']['candidate']
+    old = entry['previous']
+    if action == 'stage':
+        staged = json.loads(artifact(run.directory, entry['pending_task']['stage']))
+        if staged['observations'] != facts or staged['ok'] is not True:
+            raise Refused('staging evidence changed')
+        verify_stage(run, pair, facts)
+        return
+    before = action in ('installed', 'launch', 'old-remote', 'select-update', 'upgrade', 'override')
+    installed = old if before and pair != FRESH else candidate
+    if pair != FRESH and (before or action == 'pending') and facts['automatic_updates'] is not False:
+        raise Refused('automatic updates not disabled')
+    live = facts['launch']['running'] if action in ('launch', 'override') else facts['versions']
+    supervisor = old if action == 'pending' else installed
+    trial_guest.require_versions(live, installed, None if action in ('installed', 'restarted') else supervisor)
+    if live['desktop_pids'] != ([] if action == 'installed' else [facts['desktop']['pid']]):
+        raise Refused('desktop identity mismatch')
+    if action == 'override' and facts['override_active'] is not True:
+        raise Refused('override startup unproved')
+    if action == 'pending' and pair == UPDATER and facts['updater_installed'] is not True:
+        raise Refused('no updater installation evidence')
+    if action in ('old-remote', 'upgrade', 'remote', 'remote-agent'):
+        remote = facts['remote']
+        if (not remote['pid'] or not remote['active'] or not remote['running']
+                or remote['version'] != installed.removeprefix('v')):
+            raise Refused('remote service mismatch')
+    if action in ('local', 'remote') and facts['sessions'] != []:
+        raise Refused('initial sessions present')
+    if action.endswith('-agent'):
+        session, = facts['sessions']
+        host, = facts['hosts']
+        child, = host['children']
+        if (not session['id'] or type(session['generation']) is not int
+                or not all(p['pid'] and p['start'] for p in (host, child))
+                or facts['agent'] != 'codex' or facts['model'] != run.profile.values['guest_tester']['settings']['model']):
+            raise Refused('agent evidence mismatch')
+
+
+def observed_prefix(run, pair, monitor, steps):
+    """Bound proof by the last reliable Mac sample when the sampler disappears.
+
+    The old process can exit and the desktop can briefly be absent. Seeing
+    an intermediate third process makes automatic return ambiguous. Separate
+    the intentional override launch by starting this comparison at pending.
+    Linux replies arrive asynchronously and can't order the Mac transition.
     """
+    events = monitor['events']
+    mac = []
+    for index, event in enumerate(events, 1):
+        if (event.get('run_id') != run.data['run_id'] or event.get('pass_id') != pair
+                or event.get('seq') != index):
+            return [], 'monitor identity or sequence mismatch'
+        if event.get('source') == 'mac':
+            mac.append(event)
+    # Discovery ended without a restart. The signed fixture and the public
+    # default suffice to prove failure even if observation stopped meanwhile.
+    unavailable = (pair == UPDATER and steps and steps[-1]['action'] == 'select-update'
+                   and steps[-1]['facts'].get('update_path') == 'manual')
+    if not mac or not any(e['kind'] == 'change' and 'desktop' in e['observations'] for e in mac):
+        if unavailable:
+            return steps, 'missing Mac observation'
+        return [], 'missing Mac observation'
+    complete = (monitor['healthy'] is True and events[-1]['kind'] == 'stop'
+                and events[-1]['observations'] == {'reason': 'requested'})
+    through = max(e['at'] for e in mac if e['kind'] in ('change', 'heartbeat'))
+    pending = None
+    for index, step in enumerate(steps):
+        if not step.get('ok'):
+            break
+        if not complete and not unavailable and step['at'] > through:
+            return steps[:index], 'incomplete monitoring history'
+        if step['action'] == 'pending':
+            pending = step
+        if step['action'] == 'restarted' and pending:
+            old, new = (row['facts'].get('desktop') for row in (pending, step))
+            returned = False
+            for event in mac:
+                if not pending['at'] <= event['at'] <= step['at']:
+                    continue
+                if event['kind'] == 'gap':
+                    return steps[:index], 'monitor gap during restart'
+                if event['kind'] == 'change':
+                    desktops = [dict(pid=p['pid'], start=p['started']) for p in event['observations']['desktop']]
+                    if desktops != [new] and (returned or desktops not in ([], [old])):
+                        return steps[:index], 'ambiguous restart in Mac observations'
+                    returned = desktops == [new]
+    return steps, None if complete else 'incomplete monitoring history'
+
+
+def reconcile(run, pair, steps):
+    """Recompute discovery from the observation taken at the action boundary.
+
+    Run.select_update persists the choice. An interruption after that write
+    permits importing the same observation again, never choosing a new one.
+    """
+    from trial_commands import actions
+
+    entry = run.selected(pair)
+    expected = actions(pair, entry['update_path'])
+    completed = {}
+    desktop = {}
+    for index, step in enumerate(steps):
+        action = step['action']
+        if index >= len(expected) or expected[index] != action:
+            return {}, 'unexpected guest action order'
+        if step.get('ok') is not True:
+            return completed, f'{action} stopped: {step.get("error", "incomplete")}'
+        facts = step['facts']
+        try:
+            validate_gate(run, pair, action, facts)
+            if action == 'select-update':
+                latest = facts['latest']
+                if 'latest_at_selection' not in entry:
+                    run.select_update(pair, latest)
+                if latest != entry['latest_at_selection'] or facts['update_path'] != entry['update_path']:
+                    return completed, 'update decision mismatch'
+                expected = actions(pair, entry['update_path'])
+            if action not in ('stage', 'installed'):
+                identity = facts['desktop']
+                if not identity.get('pid') or not identity.get('start'):
+                    return completed, 'missing desktop identity'
+                trial_guest.track_desktop(desktop, action, identity)
+            completed[action] = facts
+        except (KeyError, TypeError, RuntimeError, ValueError) as error:
+            return completed, f'{action} evidence rejected: {error}'
+    return completed, None
+
+
+def timeline(run, pair, task, steps, monitor):
+    """Keep measurements on guest time and the operator's account on host time.
+
+    Only measured commands have a known duration. Don't count the time the
+    conversation sat idle as either guest work or a known human delay.
+    """
+    events = list(monitor['events'])
+    active = waiting = 0
+    for step in steps:
+        elapsed = max(0, step['at'] - step['started'])
+        wait = min(elapsed, step.get('wait_seconds', 0))
+        active += elapsed - wait
+        waiting += wait
+        events.append(dict(at=step['at'], source='gate', **{key: step[key] for key in
+                           ('action', 'ok', 'started', 'error') if key in step}))
+    events.sort(key=lambda row: row['at'])
+    total = max(0, task['received'] - task['started'])
+    timing = dict(elapsed_seconds=total, measured_command_seconds=active,
+                  known_wait_seconds=waiting, unknown_seconds=max(0, total - active - waiting))
+    save_evidence(run, pair, 'timeline', dict(id=task['id'], timing=timing, measured=events, operator=task))
+    return timing
+
+
+def collect(run, pair):
+    """A transport failure leaves the original reply and task intact for collection only."""
+    entry = run.selected(pair)
+    task = entry['pending_task']
+    if 'assignment' in task and 'reply' not in task:
+        raise Refused('wait for the outstanding reply')
+    if 'reply' not in task:
+        task.update(received=time.time(), reply={'report': 'staging interrupted', 'checks': {}})
+        run.save()
+    body = transfer(run, pair, 'export')
+    if body.get('ok') is not True:
+        raise Refused('evidence export failed')
+    steps, monitor = body['steps'], body['monitor']
+    entry['timing'] = timeline(run, pair, task, steps, monitor)
+    entry['monitor'] = dict(healthy=monitor['healthy'], gaps=monitor['gaps'])
+    prefix, interruption = observed_prefix(run, pair, monitor, steps)
+    completed, problem = reconcile(run, pair, prefix)
+    problem = problem or interruption
+    if not run.result_evidence_retained({'sha256': entry['evidence']}):
+        raise Refused('missing or changed evidence before import')
+    if body.get('in_flight'):
+        entry['monitor']['interrupted_step'] = body['in_flight']
+    if problem:
+        entry['monitor']['evidence_problem'] = problem
+    record(entry, pair, completed, problem)
+    entry['tasks'].append(entry.pop('pending_task'))
+    run.save()
+    return entry['observations']
+
+
+def transition(run, args):
+    """Reserve the only assignment before staging so a lost terminal cannot repeat it."""
     pair = args.pair
     entry = run.selected(pair)
     if entry['phase'] != 'ready' or not entry.get('guests'):
         raise Refused('this pair is not ready')
     pending = entry.get('pending_task')
-    if args.command == 'reply':
-        if not pending or args.id != pending['id']:
-            raise Refused('no matching assignment; reconcile before continuing')
-        entry['tasks'].append(dict(pending, reply=note(args.text)))
-        del entry['pending_task']
-        run.save()
-        return entry['tasks'][-1]
-    if args.command == 'guest' and args.action == 'inspect':
-        return trial_guest.execute(run, pair, 'inspect')
-    if pending:
-        raise Refused('wait for the outstanding reply')
-    check, expected = next_step(entry, pair)
-    if not check:
-        raise Refused('no remaining check on this pair')
-    if args.command == 'result':
-        return record(run, entry, pair, args, check, expected)
-    if entry.get('in_flight'):
-        raise Refused('uncertain command outcome; inspect and record the interruption')
     if args.command == 'ask':
-        entry['pending_task'] = {'id': uuid.uuid4().hex[:8], 'check': check,
-                                 'before': expected, 'assignment': note(args.text)}
+        if pending or entry['tasks'] or entry.get('in_flight') or entry['observations']:
+            raise Refused('assignment already started')
+        lifecycle.require_owner(run)
+        task = entry['pending_task'] = dict(id=SCENARIOS[pair] + '-' + uuid.uuid4().hex[:8], started=time.time())
         run.save()
-        return entry['pending_task']
-    action = args.action if args.command == 'guest' else args.command
-    if action != expected:
-        raise Refused(f'{check} expects {expected}')
-    # A reply about installation can't also be the operator's account of
-    # Restart, or of an app that had yet to launch when they replied.
-    if action not in ('stage', 'launch', 'upgrade', 'select-update') and not any(
-            task['before'] == action for task in entry['tasks']):
-        raise Refused(f'collect the operator observation before {action}')
-    if action == 'select-update':
-        run.select_update(pair, download(ORIGIN + '/latest').decode().strip())
-        return {key: entry[key] for key in ('latest_at_selection', 'update_path')}
-    entry['in_flight'] = action
-    run.save()
-    receipt = trial_guest.execute(run, pair, action)
-    ref = receipt['evidence']
-    raw = artifact(run.directory, ref)
-    body = json.loads(raw)
-    if (body.get('ok') is not True or body.get('action') != action or body.get('pass_id') != pair
-            or body.get('run_id') != run.data['run_id']):
-        raise Refused('guest evidence does not match this probe')
-    entry.setdefault('probes', {})[action] = {'file': ref, 'digest': hashlib.sha256(raw).hexdigest()}
-    del entry['in_flight']
-    run.save()
-    return receipt
-
-
-def record(run, entry, pair, args, check, expected):
-    """Keep the operator account separate from machine evidence.
-
-    Successful probes are necessary but cannot establish what was visible.
-    The coordinator must judge the replies before claiming a trial success.
-    """
-    if args.check != check:
-        raise Refused(f'next check is {check}')
-    tasks = [task for task in entry['tasks'] if task['check'] == check]
-    replies = [task['id'] for task in tasks]
-    if args.status == 'pass' and (pair == 'p0-fresh' or entry.get('update_path') == 'override'):
-        if not any(task['before'] == 'result' for task in tasks):
-            raise Refused('collect the final UI observation after launch or override removal')
-    if args.status == 'pass' and (not replies or expected != 'result' or entry.get('in_flight')):
-        raise Refused('need operator observation and completed independent checks')
-    hashes = {v['file']: v['digest'] for v in entry.get('probes', {}).values()}
-    for ref in args.evidence:
-        if not ref.startswith(pair + '/') or '..' in ref.split('/'):
-            raise Refused('use evidence from this pair')
-        hashes.setdefault(ref, hashlib.sha256(artifact(run.directory, ref)).hexdigest())
-    row = dict(status=args.status, detail=note(args.text), replies=replies, sha256=hashes)
-    if args.status == 'pass' and not run.result_evidence_retained(row):
-        raise Refused('evidence changed; inspect before reporting')
-    entry['observations'][check] = row
-    run.save()
-    return row
+        stage = transfer(run, pair, 'stage')
+        if stage.get('ok') is not True:
+            raise Refused('staging failed, collect diagnostics')
+        verify_stage(run, pair, stage['observations'])
+        lifecycle.require_owner(run)
+        task['assignment'] = assignment(run, pair, task['id'])
+        run.save()
+        return task['assignment']
+    if not pending:
+        raise Refused('no outstanding assignment')
+    lifecycle.require_owner(run)
+    if args.command == 'inspect':
+        return transfer(run, pair, 'inspect')
+    if args.command == 'reply':
+        if pending['id'] != args.id or 'assignment' not in pending or 'reply' in pending:
+            raise Refused('no matching outstanding assignment')
+        pending.update(reply=reply(pair, args.text if args.text is not None else sys.stdin.read(8193)),
+                       received=time.time())
+        run.save()
+    elif args.command != 'collect':
+        raise Refused('unexpected coordinator action')
+    return collect(run, pair)
 
 
 def main(argv=None):
-    """Use only trial storage, even for status and shutdown."""
+    """Only ask prints a message to forward. Reports stay in the private coordinator session."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('init').add_argument('version')
-    for name in ('status', 'serve', 'stop', 'finish', 'guest', 'ask', 'reply', 'select-update', 'result'):
+    for name in ('status', 'serve', 'stop', 'finish', 'inspect', 'ask', 'reply', 'collect'):
         sub = commands.add_parser(name)
         sub.add_argument('directory')
         if name != 'status':
             sub.add_argument('pair', choices=CHECKS)
-        if name == 'guest':
-            sub.add_argument('action', choices=trial_guest.ACTIONS)
         if name == 'reply':
             sub.add_argument('id')
-        if name == 'result':
-            sub.add_argument('check')
-            sub.add_argument('status', choices=('pass', 'fail', 'blocked'))
-            sub.add_argument('--evidence', action='append', default=[])
-        if name in ('ask', 'reply', 'result'):
-            sub.add_argument('text', nargs='?')
+            sub.set_defaults(text=None)
     args = parser.parse_args(argv)
     if args.command == 'init':
         print(lifecycle.init(args.version))
@@ -227,7 +410,7 @@ def main(argv=None):
         return
     with run.locked():
         value = report(run) if args.command == 'status' else transition(run, args)
-        print(json.dumps(value, indent=2))
+        print(value if args.command == 'ask' else json.dumps(value, indent=2))
 
 
 if __name__ == '__main__':

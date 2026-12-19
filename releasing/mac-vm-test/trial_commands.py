@@ -1,0 +1,362 @@
+"""Execute one staged P0 scenario, with no host round trips between commands.
+
+The foreground helper and collection share the lock on the sequence.
+The independent sampler never writes the sequence or any managed receipt.
+An unfinished step stays failed even if a later sample looks OK.
+"""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import shlex
+import sys
+import time
+import uuid
+
+from guest_operations import Operations, write_json
+from guest_ui import wait_running
+from trial_guest import FRESH, INSTALLER, UPDATER, install_command, observe, track_desktop
+
+
+def groups(pair, path):
+    """One guest command can establish several ordered facts before returning to the UI."""
+    stages = {'stage': ['stage'], 'install': ['installed', 'launch']}
+    if pair == INSTALLER:
+        stages.update(upgrade=['old-remote', 'select-update', 'upgrade'], pending=['pending'],
+                      check=['restarted', 'local', 'remote'], local=['local-agent'], remote=['remote-agent'])
+    elif pair == UPDATER:
+        stages['upgrade'] = ['select-update']
+        if path == 'manual':
+            return stages
+        if path == 'override':
+            stages['override'] = ['override']
+        stages.update(pending=['pending'], check=['restarted'])
+    elif pair != FRESH:
+        raise RuntimeError('unsupported trial pair')
+    return stages
+
+
+def actions(pair, path):
+    """The host can check any completed prefix against this same ordering."""
+    return [step for steps in groups(pair, path).values() for step in steps]
+
+
+def operations(task, action):
+    """Use the native probe's check IDs so remote_version verifies the right release."""
+    check = {'stage': 'old-fixture', 'launch': 'app-start' if task['pass_id'] == FRESH else 'old-fixture',
+             'old-remote': 'old-fixture', 'upgrade': 'old-fixture', 'override': 'update-discovery',
+             'remote': 'remote-supervisor-upgrade', 'remote-agent': 'remote-supervisor-agent'}.get(action, action)
+    output = Path(task['context']['pass_directory']) / str(uuid.uuid4()) / 'output'
+    (output / 'work').mkdir(parents=True)
+    return Operations(dict(task, check_id=check), output)
+
+
+def desktop(ops, value):
+    """A PID alone isn't a persistent identity. Recheck its program when sampling the start."""
+    pid, = value['desktop_pids']
+    row = ops.command(['/bin/ps', '-p', str(pid), '-o', 'lstart=,comm='],
+                      env=dict(os.environ, LC_ALL='C'))['stdout'].split(None, 5)
+    if len(row) != 6 or row[5].strip() != str(ops.home / 'Applications/Farhelm.app/Contents/MacOS/farhelm-desktop'):
+        raise RuntimeError('desktop changed during observation')
+    return {'pid': pid, 'start': ' '.join(row[:5])}
+
+
+class Settling(RuntimeError):
+    """A successful SSH observation caught systemd between two versions."""
+
+
+def service(ops, receipt):
+    """The binary on disk can already be new while systemd still runs the old one."""
+    binary, unit = json.loads(receipt['stdout'])
+    fields = dict(line.split('=', 1) for line in unit['stdout'].splitlines() if '=' in line)
+    pid = int(fields['MainPID'])
+    if pid <= 0 or fields['ActiveState'] != 'active' or fields['SubState'] != 'running':
+        raise Settling('no active supervisor service')
+    # Comparing executable identities avoids executing an unchecked PID's program.
+    script = f"""from pathlib import Path
+import subprocess
+p = Path('/proc/{pid}/exe')
+try:
+    matches = p.samefile(Path.home() / '.local/lib/farhelm/farhelm')
+except FileNotFoundError:
+    matches = False
+if not matches:
+    print('replacing')
+    raise SystemExit(0)
+print(subprocess.check_output(['systemctl','--user','show','farhelm-supervisor.service',
+                               '--property=MainPID','--value'],timeout=10,text=True).strip())
+"""
+    if ops.ssh(script)['stdout'].strip() != str(pid):
+        raise Settling('supervisor changed during observation')
+    return dict(version=binary['stdout'].strip().removeprefix('farhelm '), pid=pid, active=True, running=True)
+
+
+# Return only the launch identity. Even on failure never move a raw launch
+# command, template, token or terminal transcript across the SSH boundary.
+AGENT = """from pathlib import Path
+import json, sqlite3
+db = Path.home() / '.local/state/farhelm/supervisor.db'
+with sqlite3.connect(db.as_uri() + '?mode=ro', uri=True) as conn:
+    (row,) = conn.execute('SELECT id, cwd, session_launch FROM sessions LIMIT 2')
+    launch = json.loads(row[2])
+    selection = launch.get('selection', {})
+    print(json.dumps([row[0], row[1] == str(Path.home()), launch.get('kind'),
+                      selection.get('harness'), selection.get('model')]))
+"""
+
+
+def agent(ops, side, facts):
+    """Match the sole new session to a live terminal and its configured Codex launch."""
+    row, = facts['sessions']
+    result = (ops.ssh(AGENT) if side == 'remote' else
+              ops.command([sys.executable, '-B', '-'], data=AGENT.encode()))
+    model = ops.task['settings']['model']
+    if (json.loads(result['stdout']) != [row['id'], True, 'agent', 'codex', model]
+            or type(row.get('generation')) is not int):
+        raise RuntimeError('unexpected agent launch')
+    hosts, _ = ops.sample_hosts(side)
+    if len(hosts) != 1 or len(hosts[0]['children']) != 1:
+        raise RuntimeError('expected a single live terminal host and child')
+    facts.update(hosts=hosts, agent='codex', model=model)
+
+
+def retained(facts):
+    """Keep the checked parts of receipts, also on failure. Logs have a separate filtered export."""
+    result = {key: facts[key] for key in (
+        'candidate', 'previous', 'homes', 'clean', 'automatic_updates', 'desktop', 'installer_log_bytes',
+        'latest', 'update_path', 'updater_installed', 'hosts', 'model', 'agent', 'override_active') if key in facts}
+
+    def versions(value):
+        """The CLI receipt also contains stderr and argv. Neither belongs in this report."""
+        return dict(installed=value['installed'], bundle=value['bundle'], desktop_pids=value['desktop_pids'],
+                    running_versions=value['running_versions'],
+                    cli={'stdout': value.get('cli', {}).get('stdout', '').strip()[:100]})
+
+    if 'versions' in facts:
+        result['versions'] = versions(facts['versions'])
+    if 'launch' in facts:
+        result['launch'] = {'running': versions(facts['launch']['running'])}
+    if 'remote' in facts and 'pid' in facts['remote']:
+        result['remote'] = facts['remote']
+    if 'sessions' in facts:
+        result['sessions'] = [{k: row.get(k) for k in ('id', 'generation', 'captured_conversation')}
+                              for row in facts['sessions'][:2]]
+    return result
+
+
+def install(ops, state, update):
+    """Recheck both inputs against the original verification immediately before execution."""
+    candidate = update or ops.task['pass_id'] == FRESH
+    report = state['steps'][0]['facts']['candidate' if candidate else 'previous']
+    directory = ops.pass_dir / ('signed-inputs' if candidate else 'old-signed-inputs')
+    if json.loads((directory / 'verification.json').read_text()) != report:
+        raise RuntimeError('verification changed since staging')
+    command = install_command(directory, report['version'], update, report['sha256sums_sha256'])
+    ops.command(['/bin/sh', '-c', command], timeout=210)
+
+
+def gate(ops, state, action, facts):
+    """Never retry a mutation. Wait only on read-only readiness observations."""
+    ctx = ops.context
+    if action == 'installed':
+        install(ops, state, False)
+    if action in ('restarted', 'local'):
+        old = [state['trial_desktop']['pid']] if action == 'restarted' else None
+        start = time.monotonic()
+        try:
+            wait_running(ops, ctx['candidate'].removeprefix('v'), label=action,
+                         previous_pids=old, supervisor=action == 'local')
+        finally:
+            facts['wait_seconds'] = time.monotonic() - start
+    deadline = time.monotonic() + 60
+    while True:
+        try:
+            observe(ops, action, facts)
+            if 'remote' in facts:
+                facts['remote'] = service(ops, facts['remote'])
+            break
+        except RuntimeError as error:
+            # The automatic remote upgrade can still be settling. An SSH
+            # error, lost app or unexpected session is a hard stop.
+            temporary = isinstance(error, Settling) or str(error) in (
+                    'remote binary is not the expected release', 'remote supervisor is not active and running')
+            if action != 'remote' or not temporary or time.monotonic() >= deadline:
+                raise
+            before = time.monotonic()
+            time.sleep(1)
+            facts['wait_seconds'] = facts.get('wait_seconds', 0) + time.monotonic() - before
+    if action in ('stage', 'installed'):
+        return
+    live = facts['launch']['running'] if 'launch' in facts else facts['versions']
+    facts['desktop'] = desktop(ops, live)
+    track_desktop(state, action, facts['desktop'])
+    if action == 'override':
+        facts['override_active'] = True
+    if action == 'select-update':
+        ctx.update(update_path=facts['update_path'], latest_at_selection=facts['latest'])
+    if action == 'upgrade':
+        install(ops, state, True)
+    if action.endswith('-agent'):
+        agent(ops, action.split('-')[0], facts)
+        if action == 'local-agent' and ops.perform('remote_inspect_state')['supervisor.db']['sessions']:
+            raise RuntimeError('remote agent launched before local check')
+
+
+def failure(action, error):
+    """Only forward fixed reasons. A command exception can contain arbitrary guest output."""
+    safe = {
+        'public default changed beyond this candidate; inspect and replan',
+        'public latest response is malformed', 'missing override startup announcement',
+        'public default changed since override selection', 'missing evidence of updater activity',
+        'verification changed since staging', 'verified installation inputs changed',
+        'installer inputs differ from the verified release', 'old app must have automatic updates disabled',
+        'unexpected desktop identity across installation or restart', 'unexpected local supervisor version',
+        'remote binary is not the expected release', 'remote supervisor is not active and running',
+        'supervisor changed during observation', 'no active supervisor service',
+        'unexpected agent launch', 'expected a single live terminal host and child',
+        'expected one new session on the selected host', 'unexpected session before the first agent launch',
+        'remote agent launched before local check', 'app did not return a running expected version before native binding',
+        'installed marker, bundle and CLI must agree with the requested release',
+    }
+    reason = str(error) if str(error) in safe else type(error).__name__
+    return f'{action} failed ({reason})'
+
+
+def advance(root, state, command):
+    """Persist intent first. Ctrl-C or a lost Terminal cannot enable a second installation."""
+    task = state['task']
+    ctx = task['context']
+    plan = groups(task['pass_id'], ctx['update_path'])
+    ordered = actions(task['pass_id'], ctx['update_path'])
+    completed = [row['action'] for row in state['steps']]
+    if (state.get('in_flight') or (root / 'closed').exists() or any(not row['ok'] for row in state['steps'])
+            or command not in plan or completed != ordered[:len(completed)]
+            or len(completed) >= len(ordered)
+            or ordered[len(completed)] != plan[command][0]):
+        raise RuntimeError('command out of sequence or prior outcome uncertain')
+    for action in plan[command]:
+        state['in_flight'] = action
+        write_json(root / 'sequence.json', state, replace=True)
+        facts = {}
+        step = dict(action=action, ok=False, started=time.time())
+        try:
+            ops = operations(task, action)
+            gate(ops, state, action, facts)
+            if action == 'stage':
+                import trial_monitor
+
+                wrappers(ops)
+                trial_monitor.start(ops)
+            step['ok'] = True
+        except Exception as error:
+            step['error'] = failure(action, error)
+        step.update(facts=retained(facts), at=time.time(), wait_seconds=facts.get('wait_seconds', 0))
+        state['steps'].append(step)
+        del state['in_flight']
+        write_json(root / 'sequence.json', state, replace=True)
+        if not step['ok']:
+            break
+
+
+def wrappers(ops):
+    """Give the operator short, argument-free commands in this disposable guest only.
+
+    Refuse to replace any previous directory. The command names bind to the
+    private run directory and an immutable assignment ID, never shell input.
+    """
+    directory = ops.home / 'trial'
+    directory.mkdir(mode=0o700)
+    for command in groups(ops.task['pass_id'], 'override'):
+        if command == 'stage':
+            continue
+        argv = [sys.executable, '-B', str(ops.pass_dir / 'trial_commands.py'), ops.task['task_id'], command]
+        path = directory / command
+        path.write_text('#!/bin/sh\nexec ' + shlex.join(argv) + ' "$@"\n')
+        path.chmod(0o700)
+
+
+def transfer(task, action):
+    """Freeze an export before sending it. A dropped transport can fetch the same evidence again."""
+    import trial_monitor
+
+    root = Path(task['context']['pass_directory'])
+    with (root / 'sequence.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        record = {k: task[k] for k in ('run_id', 'pass_id', 'task_id')}
+        record.update(action=action, ok=True)
+        path = root / 'sequence.json'
+        if action == 'stage':
+            if path.exists():
+                raise RuntimeError('already staged')
+            state = dict(task=task, steps=[])
+            advance(root, state, 'stage')
+            row = state['steps'][0]
+            return dict(record, ok=row['ok'], observations=row['facts'], error=row.get('error'))
+        # A staging failure before the first write can have no sequence.
+        # Once issued, even an unanswered assignment may have run an installer.
+        if not path.exists() and task.get('issued', True):
+            raise RuntimeError('lost guest action history')
+        state = json.loads(path.read_text()) if path.exists() else dict(task=task, steps=[])
+        if task.get('issued', True) and not state['steps']:
+            raise RuntimeError('empty guest action history')
+        saved = state['task']
+        if (any(task[k] != saved[k] for k in ('run_id', 'pass_id', 'task_id', 'settings'))
+                or any(task['context'][k] != saved['context'][k] for k in (
+                    'candidate', 'previous', 'previous_commit', 'digest', 'ssh', 'old_supports_override'))):
+            raise RuntimeError('guest task differs from staged binding')
+        if action == 'inspect':
+            # No Operations.command calls here. Even a failed command can
+            # rewrite managed state used by an active desktop launch.
+            return dict(record, steps=state['steps'], in_flight=state.get('in_flight'))
+        if action != 'export':
+            raise RuntimeError('unexpected transfer action')
+        (root / 'closed').touch()
+        result = root / 'export.json'
+        if not result.exists():
+            monitor = trial_monitor.finish(operations(saved, action))
+            record.update(steps=state['steps'], monitor=monitor, in_flight=state.get('in_flight'))
+            write_json(result, record)
+        return json.loads(result.read_text())
+
+
+def message(command, task):
+    """Make branch selection visible before the next UI action."""
+    pair, path = task['pass_id'], task['context']['update_path']
+    if command == 'upgrade':
+        if pair == INSTALLER:
+            return 'INSTALLED WHILE RUNNING'
+        return {'ordinary': 'ORDINARY', 'override': 'QUIT FOR OVERRIDE',
+                'manual': 'STOP - stable discovery unavailable'}[path]
+    if command == 'check':
+        return 'READY FOR AGENT TESTS' if pair == INSTALLER else 'RESTART VERIFIED'
+    return {'install': 'INSTALLED AND LAUNCHED', 'override': 'OVERRIDE ACTIVE', 'pending': 'READY TO RESTART',
+            'local': 'READY FOR REMOTE AGENT', 'remote': 'AGENTS VERIFIED'}[command]
+
+
+def main():
+    """Terminal input selects one fixed group. Never accept extra arguments or echo raw failures."""
+    os.umask(0o077)
+    root = Path(__file__).resolve().parent
+    try:
+        _, identity, command = sys.argv
+        with (root / 'sequence.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            state = json.loads((root / 'sequence.json').read_text())
+            if identity != state['task']['task_id'] or command == 'stage':
+                raise RuntimeError('wrong assignment')
+            advance(root, state, command)
+            last = state['steps'][-1]
+            if not last['ok']:
+                print('STOP -', last['error'])
+                return 1
+            reply = message(command, state['task'])
+            print(reply)
+            return int(reply.startswith('STOP'))
+    except Exception:
+        print('STOP - wrong order, busy helper or uncertain outcome. Do not retry.')
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

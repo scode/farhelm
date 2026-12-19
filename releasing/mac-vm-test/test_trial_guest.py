@@ -3,15 +3,19 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from trial_guest import FRESH, INSTALLER, UPDATER, install_command, observe, track_desktop
+import trial_commands as commands
+from trial_guest import STAGED_FILES, FRESH, INSTALLER, UPDATER, install_command, observe, track_desktop
 
 
 class TrialGuestTests(unittest.TestCase):
-    """Use a fictional guest home and explicit version samples. No process runs."""
+    """Use a fictional guest home and explicit version samples. The isolated import uses just Python."""
 
     def setUp(self):
         """The installer fixture starts on a verified previous release, before first launch."""
@@ -84,13 +88,15 @@ class TrialGuestTests(unittest.TestCase):
         obs = dict(desktop_pids=[1], installed='1.1.0', bundle='1.1.0', cli={'stdout': 'farhelm 1.1.0'},
                    running_versions=['1.0.0'])
         self.ops.version.return_value = obs
-        entry = {'trial_desktop': [1]}
-        for action, pid, expected in [('pending', 2, False), ('pending', 1, True),
-                                      ('restarted', 1, False), ('restarted', 2, True)]:
-            obs['desktop_pids'] = [pid]
-            record = dict(ok=True, observations=dict(versions=obs))
-            track_desktop(entry, action, record)
-            self.assertEqual(record['ok'], expected)
+        old = {'pid': 1, 'start': 'first'}
+        entry = {'trial_desktop': old}
+        track_desktop(entry, 'pending', old)
+        with self.assertRaisesRegex(RuntimeError, 'desktop identity'):
+            track_desktop(entry, 'pending', dict(old, start='reused'))
+        with self.assertRaisesRegex(RuntimeError, 'desktop identity'):
+            track_desktop(entry, 'restarted', old)
+        track_desktop(entry, 'restarted', {'pid': 2, 'start': 'second'})
+        obs['desktop_pids'] = [2]
         observe(self.ops, 'restarted', {})
         with self.assertRaisesRegex(RuntimeError, 'local supervisor'):
             observe(self.ops, 'local', {})
@@ -109,12 +115,151 @@ class TrialGuestTests(unittest.TestCase):
         """A P0 turn needs a new row. Capturing its conversation for resume is a separate test."""
         self.ops.version.return_value.update(desktop_pids=[2], installed='1.1.0', bundle='1.1.0',
                                              running_versions=['1.1.0'], cli={'stdout': 'farhelm 1.1.0'})
-        self.ops.sample_sessions.return_value = []
+        rows = []
+        self.ops.perform.return_value = {'supervisor.db': {'sessions': rows}}
         observe(self.ops, 'remote', {})
-        self.ops.sample_sessions.assert_called_once_with('remote')
+        self.ops.perform.assert_called_with('remote_inspect_state')
         with self.assertRaisesRegex(RuntimeError, 'new session'):
             observe(self.ops, 'remote-agent', {})
-        self.ops.sample_sessions.return_value = [{'id': 'new'}]
+        rows.append({'id': 'new'})
         with self.assertRaisesRegex(RuntimeError, 'unexpected session'):
             observe(self.ops, 'remote', {})
         observe(self.ops, 'remote-agent', {})
+
+    def test_isolated_guest_import(self):
+        """The guest only gets staged files. A local host-only import would break all commands."""
+        root = self.ops.home / 'stage'
+        root.mkdir()
+        for name in STAGED_FILES:
+            shutil.copyfile(Path(__file__).with_name(name), root / name)
+        code = """import sys
+sys.path.insert(0, sys.argv[1])
+import trial_commands, trial_monitor
+from update_path import update_path
+print(update_path('v1.1.0', 'v1.1.0', False))
+"""
+        output = subprocess.check_output([sys.executable, '-I', '-B', '-c', code, str(root)], timeout=10)
+        self.assertEqual(output.strip(), b'ordinary')
+
+    def test_install_rechecks_original_receipt(self):
+        """Replacing even the verification file cannot bless edited installer bytes."""
+        self.verified(self.old, "v1.0.0")
+        report = json.loads((self.old / 'verification.json').read_text())
+        state = {'steps': [{'facts': {'previous': report}}]}
+        commands.install(self.ops, state, False)
+        self.ops.command.assert_called_once()
+        changed = b'another installer'
+        (self.old / 'install.sh').write_bytes(changed)
+        (self.old / 'verification.json').write_text(json.dumps(
+            dict(report, installer_sha256=hashlib.sha256(changed).hexdigest())))
+        with self.assertRaisesRegex(RuntimeError, 'verification changed'):
+            commands.install(self.ops, state, False)
+        self.ops.command.assert_called_once()
+
+    def test_service_pid_rechecked(self):
+        """The running service must still own the executable whose version the probe checked."""
+        value = {'stdout': json.dumps([dict(stdout='farhelm 1.1.0'),
+                                       dict(stdout='MainPID=42\nActiveState=active\nSubState=running')])}
+        self.ops.ssh.return_value = {'stdout': '42'}
+        self.assertEqual(commands.service(self.ops, value)['pid'], 42)
+        self.assertIn('/proc/42/exe', self.ops.ssh.call_args.args[0])
+        self.ops.ssh.return_value = {'stdout': '43'}
+        with self.assertRaisesRegex(RuntimeError, 'changed during'):
+            commands.service(self.ops, value)
+
+    def test_service_settling(self):
+        """An old executable may outlive replacement on disk. Wait only for a bounded handover."""
+        value = {'stdout': json.dumps([dict(stdout='farhelm 1.1.0'),
+                                       dict(stdout='MainPID=42\nActiveState=active\nSubState=running')])}
+        facts = {'remote': value, 'versions': {}}
+        with (patch.object(commands, 'observe'), patch.object(commands, 'desktop', return_value={'pid': 1}),
+              patch.object(commands.time, 'sleep') as sleep, patch.object(commands.time, 'monotonic') as clock):
+            clock.side_effect = [0, 1, 1, 2, 0, 61]
+            self.ops.ssh.side_effect = [{'stdout': 'replacing'}, {'stdout': '42'}, {'stdout': 'replacing'}]
+            commands.gate(self.ops, {'trial_desktop': {'pid': 1}}, 'remote', facts)
+            self.assertEqual(facts['remote']['pid'], 42)
+            with self.assertRaises(commands.Settling):
+                commands.gate(self.ops, {}, 'remote', {'remote': value})
+            sleep.assert_called_once_with(1)
+
+    def test_missing_sequence(self):
+        """Export must not manufacture a clean history after a staged installer might have run."""
+        task = dict(run_id='r', pass_id=FRESH, task_id='t', issued=True,
+                    context={'pass_directory': str(self.ops.home)})
+        with self.assertRaisesRegex(RuntimeError, 'lost guest action history'):
+            commands.transfer(task, 'export')
+        self.assertFalse((self.ops.home / 'closed').exists())
+
+    def test_failure_reasons(self):
+        """Preserve actionable public-default refusals without leaking arbitrary command errors."""
+        reason = 'public default changed beyond this candidate; inspect and replan'
+        self.assertIn(reason, commands.failure('select-update', ValueError(reason)))
+        self.assertNotIn('secret', commands.failure('launch', RuntimeError('secret')))
+
+    def test_launch_requires_configured_codex_and_live_child(self):
+        """A shell can create a session and show text, so check both launch and process."""
+        self.ops.task['settings'] = {'model': 'model'}
+        facts = {'sessions': [{'id': 'new', 'generation': 0}]}
+        self.ops.ssh.return_value = {'stdout': json.dumps(['new', True, 'command', None, None])}
+        with self.assertRaisesRegex(RuntimeError, 'unexpected agent'):
+            commands.agent(self.ops, 'remote', facts)
+        self.ops.ssh.return_value = {'stdout': json.dumps(['new', True, 'agent', 'codex', 'model'])}
+        self.ops.sample_hosts.return_value = ([{'children': []}], 0)
+        with self.assertRaisesRegex(RuntimeError, 'live terminal'):
+            commands.agent(self.ops, 'remote', facts)
+        self.ops.sample_hosts.return_value = ([{'children': [{'pid': 3, 'start': 'abc'}]}], 0)
+        commands.agent(self.ops, 'remote', facts)
+        self.assertEqual(facts['hosts'][0]['children'][0]['pid'], 3)
+
+    def test_pending_needs_actual_installation_log(self):
+        """The updater's startup message alone can't establish discovery."""
+        self.ops.task['pass_id'] = UPDATER
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_text('{"install_updates_automatically":false}')
+        self.ops.version.return_value.update(desktop_pids=[1], installed='1.1.0', bundle='1.1.0',
+                                             running_versions=['1.0.0'], cli={'stdout': 'farhelm 1.1.0'})
+        self.ops.perform.return_value = {'lines': ['updater: active for bundle']}
+        with self.assertRaisesRegex(RuntimeError, 'updater activity'):
+            observe(self.ops, 'pending', {})
+        self.ops.perform.return_value['lines'].append('updater: 1.1.0 is installed; a restart finishes the update')
+        facts = {}
+        observe(self.ops, 'pending', facts)
+        self.assertTrue(facts['updater_installed'])
+
+    def test_interrupted_group_cannot_replay(self):
+        """A killed installer must leave intent on disk before any possible side effect."""
+        root = self.ops.home
+        state = dict(task=dict(pass_id=INSTALLER, context={'update_path': 'manual'}),
+                     steps=[dict(action='stage', ok=True)])
+        with patch.object(commands, 'operations', return_value=self.ops), patch.object(
+                commands, 'gate', side_effect=KeyboardInterrupt) as gate:
+            with self.assertRaisesRegex(RuntimeError, 'sequence'):
+                commands.advance(root, state, 'upgrade')
+            gate.assert_not_called()
+            with self.assertRaises(KeyboardInterrupt):
+                commands.advance(root, state, 'install')
+            saved = json.loads((root / 'sequence.json').read_text())
+            self.assertEqual(saved['in_flight'], 'installed')
+            with self.assertRaisesRegex(RuntimeError, 'uncertain'):
+                commands.advance(root, saved, 'install')
+            gate.assert_called_once()
+
+    def test_export_freezes_partial_failure(self):
+        """Lost transfer can re-fetch the same evidence and never restart a failed launch."""
+        task = dict(run_id='r', pass_id=FRESH, task_id='t', settings={},
+                    context=dict(self.ops.context, pass_directory=str(self.ops.home), ssh={},
+                                 previous_commit='abc', old_supports_override=False))
+        state = dict(task=task, steps=[dict(action='stage', ok=True)])
+        with patch.object(commands, 'operations', return_value=self.ops), patch.object(
+                commands, 'gate', side_effect=[None, RuntimeError('private error')]), patch(
+                'trial_monitor.finish', return_value={'events': []}) as finish:
+            commands.advance(self.ops.home, state, 'install')
+            self.assertEqual([step['ok'] for step in state['steps']], [True, True, False])
+            self.assertNotIn('private error', json.dumps(state))
+            with self.assertRaisesRegex(RuntimeError, 'binding'):
+                commands.transfer(dict(task, task_id='stale'), 'export')
+            finish.assert_not_called()
+            result = commands.transfer(task, 'export')
+            self.assertEqual(result['steps'], state['steps'])
+            self.assertEqual(result, commands.transfer(task, 'export'))
+            finish.assert_called_once()

@@ -226,7 +226,8 @@ second clippy run on floating stable is needed.
   medians and spreads for typical, true-color and image-like output. It asserts fixture shape and repeated bytes, not
   speed; the workspace batteries skip this ignored measurement too.
 - The recorded portable brick-test helper suite from `.agents/validation.md`, including native-runtime and Codex model
-  selection, shared guest update selection, manual restart readiness and automatic remote upgrade continuity, with process-group inspection available;
+  selection, shared guest update selection, manual restart readiness and automatic remote upgrade continuity,
+  with process-group inspection available;
   this exercises Rust/Python upgrade-floor agreement, fixed-floor baseline selection, compiled task contracts, fixed
   operations, fresh-versus-update installer entrypoints, fixed command-only execution and provenance, bounded pre-action
   provider recovery with checkpoint floors, attempt-local continuity exports on deferral, same-attempt quit and launch
@@ -239,7 +240,8 @@ second clippy run on floating stable is needed.
   discovery skip continuation, stable discovery failure, consent-checked scope restoration, signed-announcement launch
   isolation and missing-feed reporting, remote launcher visibility, retained permission blocks and scoped cleanup
   evidence, including cleanup of the prepared untested remote Mac pair after stopping at P0. The same suite exercises
-  the separate operator trial with fictional guests, including bounded monitoring, redaction, whole-pair assignments and retained disks. The guest-only Swift helper
+  the separate operator trial with fictional guests, including bounded monitoring, redaction, whole-pair assignments,
+  ordered guest commands, consolidated replies, failed exports and retained disks. The guest-only Swift helper
   separately needs SDK type-check and read-only runtime validation in an owned disposable guest. None establishes live
   release product checks. Report platform skips.
 - Terminal host and agent host coverage and mutation testing from `.agents/validation.md`
