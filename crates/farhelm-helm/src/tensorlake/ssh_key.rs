@@ -38,6 +38,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use farhelm_proto::text::escaped;
 
 /// The key directory's name under the helm's Tensorlake directory, and the
 /// key file names inside it.
@@ -167,31 +168,44 @@ impl SshKeyStore {
         match tokio::fs::metadata(&dir).await {
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(format!("Farhelm could not read {}", dir.display())),
+            Err(error) => {
+                return Err(format!(
+                    "Farhelm could not read {}: {error}",
+                    escaped(&dir.to_string_lossy())
+                ));
+            }
         }
         let private_key_path = private_key_path(&self.tensorlake_dir);
         let public_key_path = dir.join(PUBLIC_KEY);
-        let unreadable = || {
+        // Keep the remedy on every refusal. Only filesystem errors can
+        // contribute detail, never the bytes of either half of the key.
+        let unreadable = |cause: Option<io::Error>| {
+            let detail = cause.map(|error| format!(" — {error}")).unwrap_or_default();
             format!(
-                "Farhelm's SSH key in {} is incomplete or unreadable. Remove that folder and create a new key; if the old one was registered, first remove it from your Tensorlake account with `tl sbx ssh keys rm`, since the new key gets the same name",
-                dir.display()
+                "Farhelm's SSH key in {} is incomplete or unreadable{detail}. Remove that folder and create a new key. If the old one was registered, first remove it from your Tensorlake account with `tl sbx ssh keys rm`, since the new key gets the same name.",
+                escaped(&dir.to_string_lossy())
             )
         };
         // Metadata alone cannot tell whether the helm account can open the private half.
         if !tokio::fs::metadata(&private_key_path)
             .await
-            .is_ok_and(|meta| meta.is_file())
-            || tokio::fs::File::open(&private_key_path).await.is_err()
+            .map_err(|error| unreadable(Some(error)))?
+            .is_file()
         {
-            return Err(unreadable());
+            return Err(unreadable(None));
         }
-        let public_key = tokio::fs::read_to_string(&public_key_path)
+        tokio::fs::File::open(&private_key_path)
             .await
-            .map_err(|_| unreadable())?
+            .map_err(|error| unreadable(Some(error)))?;
+        let bytes = tokio::fs::read(&public_key_path)
+            .await
+            .map_err(|error| unreadable(Some(error)))?;
+        let public_key = String::from_utf8(bytes)
+            .map_err(|_| unreadable(None))?
             .trim()
             .to_string();
         if !public_key.starts_with("ssh-ed25519 ") || public_key.contains('\n') {
-            return Err(unreadable());
+            return Err(unreadable(None));
         }
         Ok(Some(SshKey {
             private_key_path,
@@ -204,14 +218,20 @@ impl SshKeyStore {
     /// directory into place.
     async fn generate(&self, comment: &str) -> Result<(), String> {
         let parent = &self.tensorlake_dir;
-        create_private_dir(parent)
-            .await
-            .map_err(|_| format!("Farhelm could not create {}", parent.display()))?;
+        create_private_dir(parent).await.map_err(|error| {
+            format!(
+                "Farhelm could not create {}: {error}",
+                escaped(&parent.to_string_lossy())
+            )
+        })?;
         remove_leftovers(parent).await;
         let temp = parent.join(format!("{TEMP_PREFIX}{}", uuid::Uuid::new_v4()));
-        create_private_dir(&temp)
-            .await
-            .map_err(|_| format!("Farhelm could not create {}", temp.display()))?;
+        create_private_dir(&temp).await.map_err(|error| {
+            format!(
+                "Farhelm could not create {}: {error}",
+                escaped(&temp.to_string_lossy())
+            )
+        })?;
         let result = async {
             self.keygen
                 .generate(&temp.join(PRIVATE_KEY), comment)
@@ -224,13 +244,17 @@ impl SshKeyStore {
                 std::fs::Permissions::from_mode(0o600),
             )
             .await
-            .map_err(|_| "Farhelm could not restrict its ssh key's permissions".to_string())?;
-            tokio::fs::rename(&temp, self.key_dir()).await.map_err(|_| {
-                format!(
-                    "Farhelm could not move its new ssh key into {}",
-                    parent.display()
-                )
-            })
+            .map_err(|error| {
+                format!("Farhelm could not restrict its SSH key's permissions: {error}")
+            })?;
+            tokio::fs::rename(&temp, self.key_dir())
+                .await
+                .map_err(|error| {
+                    format!(
+                        "Farhelm could not move its new SSH key into {}: {error}",
+                        escaped(&parent.to_string_lossy())
+                    )
+                })
         }
         .await;
         if result.is_err() {
@@ -285,15 +309,15 @@ async fn run_keygen(private_key: &Path, comment: &str) -> Result<(), String> {
         .kill_on_drop(true);
     let child = command.spawn().map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
-            "ssh-keygen is not installed on the helm's machine; install OpenSSH's client tools to create Farhelm's ssh key".to_string()
+            format!("ssh-keygen is not installed on the helm's machine — {error}. Install OpenSSH's client tools to create Farhelm's SSH key.")
         } else {
-            "Farhelm could not run ssh-keygen".to_string()
+            format!("Farhelm could not run ssh-keygen: {error}")
         }
     })?;
     let output = tokio::time::timeout(KEYGEN_TIMEOUT, child.wait_with_output())
         .await
         .map_err(|_| "ssh-keygen did not finish in time".to_string())?
-        .map_err(|_| "Farhelm could not run ssh-keygen".to_string())?;
+        .map_err(|error| format!("Farhelm could not run ssh-keygen: {error}"))?;
     if output.status.success() {
         return Ok(());
     }
@@ -311,4 +335,27 @@ async fn run_keygen(private_key: &Path, comment: &str) -> Result<(), String> {
     } else {
         format!("ssh-keygen failed: {detail}")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Missing and malformed public halves both rule out regeneration. Only
+    /// the missing file should contribute an OS cause to the settings error.
+    #[farhelm_testtrace::test]
+    async fn an_incomplete_key_reports_io_but_never_key_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let store = SshKeyStore::new(root.path().to_owned());
+        let dir = store.key_dir();
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join(PRIVATE_KEY), b"fictional-private").unwrap();
+        let path = dir.join(PUBLIC_KEY);
+        let cause = std::fs::read(&path).unwrap_err();
+        let missing = store.read().await.unwrap_err();
+        assert!(missing.contains(&cause.to_string()) && !missing.contains("fictional"));
+        std::fs::write(path, b"fictional-public\xff").unwrap();
+        let malformed = store.read().await.unwrap_err();
+        assert!(!malformed.contains("os error") && !malformed.contains("fictional"));
+    }
 }

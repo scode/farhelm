@@ -4265,7 +4265,7 @@ mod tests {
     async fn adopting_a_new_identity_clears_the_hosts_credential_warning() {
         let (harness, host, mut peer) = spliced_ssh_helm().await;
         create_credential(&harness, "gh", "github_token").await;
-        let refused = "could not install the GitHub token";
+        let refused = r#"could not install the GitHub token: "fixture refusal""#;
         let path = format!("/api/hosts/{host}/credentials");
         let ((status, saved, text), slot) = tokio::join!(
             call(&harness, "PUT", &path, Some(build_host_save())),
@@ -4465,7 +4465,7 @@ mod tests {
         assert_eq!(saved["host"]["state"]["phase"], "connected");
         assert_eq!(
             saved["host"]["credential_warning"],
-            "could not install the GitHub token"
+            r#"could not install the GitHub token: "fixture refusal""#
         );
         assert_eq!(saved["delivery"], "unconfirmed", "{saved}");
     }

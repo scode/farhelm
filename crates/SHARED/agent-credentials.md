@@ -28,8 +28,9 @@ reads them at spawn. Which credentials a user can pick, and where, is the enviro
 - R-EAJ19: The GitHub slot atomically installs a 0600 token file, through stdin (environment hosts) or
   `SyncCredentialFile` (ordinary SSH hosts), at the shared `github-token` path in the supervisor's state directory, or
   unlinks only that file for None.
-- R-EWAC4: The supervisor's token reader trims the file and rejects empty, NUL-containing or unreadable values with
-  fixed errors; a missing file leaves the child environment ordinary.
+- R-EWAC4: The supervisor's token reader trims the file, rejects an unreadable file with the OS I/O error (never file
+  contents) and empty, NUL-containing or invalid-UTF-8 values with fixed errors; a missing file leaves the child
+  environment ordinary.
 - R-7TQEK: `LaunchSpec`, launch records and host argv and environment never carry the GitHub token.
 - R-X41BC: Container environments use the same in-container GitHub token host file.
 
@@ -82,8 +83,9 @@ test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_d
 
 ### R-EWAC4: Reading the GitHub token file
 
-The supervisor's reader is path-injected. It trims the value and rejects an empty value, one containing NUL, or an
-unreadable file with fixed errors; a missing file (NotFound) keeps the ordinary child environment.
+The supervisor's reader is path-injected. A missing file (NotFound) keeps the ordinary child environment. Other read
+failures report the OS error without any file contents. Invalid UTF-8, NUL, and values empty after trimming get fixed
+refusals.
 
 enforced_by:
 test:crates/farhelm-common/src/github_token.rs::each_injection_reads_the_current_file_and_preserves_unmanaged_environment,

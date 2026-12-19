@@ -12,7 +12,8 @@
 //! than a truncation. And the whole run, reading included, ends at a
 //! deadline. A program's stdin is the null device, except for
 //! [`run_until_answered`], which writes one request, keeps stdin open until
-//! stdout answers it, and only then closes it.
+//! stdout answers it, and only then closes it. Its diagnostic stderr
+//! alone may be truncated without failing the run.
 
 use std::io;
 use std::process::{ExitStatus, Output, Stdio};
@@ -233,17 +234,29 @@ pub enum Asked<T> {
     /// the time this is returned, stdin has been closed and the group killed
     /// and reaped.
     Answered(T),
-    /// The run ended with no answer, as [`Ended`] says. `Exited` carries the
-    /// stdout the program printed (its stderr is always empty: a run that
-    /// asks discards stderr).
-    Unanswered(Ended),
+    /// Keep the diagnostic prefix even on a timeout or stdout overflow.
+    Unanswered(ProbeEnd, Vec<u8>),
 }
+
+/// Unlike [`Ended`], a probe reports the leader's status even when the
+/// group needed killing. The leader may have failed independently long
+/// before a descendant holding stdout caused the timeout.
+#[derive(Debug)]
+pub enum ProbeEnd {
+    Exited(Output),
+    TimedOut(ExitStatus),
+    OutputOverCap(ExitStatus),
+}
+
+/// The caller may display this much of an unanswered probe's stderr.
+/// Keep a token's worth of lookahead beyond it for detecting echoes.
+pub(crate) const PROBE_STDERR_PREFIX: usize = 1024;
 
 /// Run `command` as its own process group, write `request` to its stdin,
 /// and read its stdout until `answer` finds an answer there; only then close
 /// stdin. The run ends at the answer, at the end of stdout, at `deadline`,
-/// or once stdout passes `stdout_cap` bytes with no answer yet. Stderr goes
-/// to the null device.
+/// or once stdout passes `stdout_cap` bytes with no answer yet. Drain stderr
+/// concurrently even past the diagnostic cap so it cannot block an answer.
 ///
 /// This is for a program that serves requests on stdin until its input
 /// ends, as an agent's JSON-RPC server does. Why stdin stays open until the
@@ -287,12 +300,63 @@ pub async fn run_until_answered<T>(
     stdout_cap: usize,
     mut answer: impl FnMut(&[u8]) -> Option<T>,
 ) -> io::Result<Asked<T>> {
-    use tokio::io::AsyncWriteExt as _;
+    const STDERR_CAP: usize = PROBE_STDERR_PREFIX + farhelm_proto::recipes::TOKEN_CAP;
     let caps = OutputCaps {
         stdout: stdout_cap,
-        stderr: None,
+        stderr: Some(STDERR_CAP),
     };
     let mut child = GroupChild::spawn_with_stdin(command, caps, Stdio::piped())?;
+    let mut stderr = child.child.stderr.take().expect("stderr is piped at spawn");
+    let mut prefix = Vec::new();
+    let exchange = exchange_request(
+        &mut child,
+        request,
+        deadline,
+        exit_grace,
+        stdout_cap,
+        &mut answer,
+    );
+    let result = {
+        let drain = async {
+            let _ = (&mut stderr)
+                .take(STDERR_CAP as u64)
+                .read_to_end(&mut prefix)
+                .await;
+            discard(stderr).await;
+        };
+        tokio::pin!(drain, exchange);
+        tokio::select! {
+            () = &mut drain => exchange.await?,
+            outcome = &mut exchange => {
+                let result = outcome?;
+                if result.is_err() {
+                    // The last write can be ready in the pipe before the
+                    // reactor reports it. Give it one bounded chance even
+                    // if a background descendant retained the descriptor.
+                    let settle = deadline.min(Instant::now() + Duration::from_millis(100));
+                    let _ = tokio::time::timeout_at(settle, drain).await;
+                }
+                result
+            }
+        }
+    };
+    Ok(match result {
+        Ok(found) => Asked::Answered(found),
+        Err(end) => Asked::Unanswered(end, prefix),
+    })
+}
+
+/// Own stdin, stdout and process cleanup while the caller drains stderr.
+/// The inner result distinguishes an unanswered exchange from I/O failure.
+async fn exchange_request<T>(
+    child: &mut GroupChild,
+    request: &[u8],
+    deadline: Instant,
+    exit_grace: Duration,
+    stdout_cap: usize,
+    answer: &mut impl FnMut(&[u8]) -> Option<T>,
+) -> io::Result<Result<T, ProbeEnd>> {
+    use tokio::io::AsyncWriteExt as _;
     // This run reads stdout itself, so `finish` must never be called on it.
     child.stdout_open = false;
     let mut stdout = child.child.stdout.take().expect("stdout is piped at spawn");
@@ -309,7 +373,7 @@ pub async fn run_until_answered<T>(
     };
     let exchange = async {
         let mut write = std::pin::pin!(write);
-        let mut read = std::pin::pin!(read_until_answer(&mut stdout, stdout_cap, &mut answer));
+        let mut read = std::pin::pin!(read_until_answer(&mut stdout, stdout_cap, answer));
         let mut written = None;
         let read = loop {
             tokio::select! {
@@ -326,12 +390,10 @@ pub async fn run_until_answered<T>(
     };
     let (reading, written) = match tokio::time::timeout_at(deadline, exchange).await {
         Err(_) => {
-            child.kill_and_reap().await?;
-            return Ok(Asked::Unanswered(Ended::TimedOut));
+            return Ok(Err(ProbeEnd::TimedOut(child.kill_and_reap().await?)));
         }
         Ok((Err(error), _)) if is_over_cap(&error) => {
-            child.kill_and_reap().await?;
-            return Ok(Asked::Unanswered(Ended::OutputOverCap));
+            return Ok(Err(ProbeEnd::OutputOverCap(child.kill_and_reap().await?)));
         }
         Ok((Err(error), _)) => {
             child.kill_group();
@@ -344,15 +406,14 @@ pub async fn run_until_answered<T>(
             let settle = deadline.min(Instant::now() + exit_grace);
             let _ = tokio::time::timeout_at(settle, discard(&mut stdout)).await;
             child.kill_and_reap().await?;
-            Ok(Asked::Answered(found))
+            Ok(Ok(found))
         }
         Reading::Ended(output) => {
             // Stdout has ended, so the program is gone or going; the deadline
             // still bounds a leader that closed stdout and lingers.
             let status = match tokio::time::timeout_at(deadline, child.child.wait()).await {
                 Err(_) => {
-                    child.kill_and_reap().await?;
-                    return Ok(Asked::Unanswered(Ended::TimedOut));
+                    return Ok(Err(ProbeEnd::TimedOut(child.kill_and_reap().await?)));
                 }
                 Ok(status) => status?,
             };
@@ -360,7 +421,7 @@ pub async fn run_until_answered<T>(
             if let Some(Err(error)) = written {
                 return Err(error);
             }
-            Ok(Asked::Unanswered(Ended::Exited(Output {
+            Ok(Err(ProbeEnd::Exited(Output {
                 status,
                 stdout: output,
                 stderr: Vec::new(),
@@ -773,7 +834,7 @@ mod tests {
         };
 
         let asked = ask("printf 'noise\\n'; exit 3", b"request\n").await;
-        let Asked::Unanswered(Ended::Exited(output)) = asked else {
+        let Asked::Unanswered(ProbeEnd::Exited(output), _) = asked else {
             panic!("expected an exit: {asked:?}");
         };
         assert_eq!(output.status.code(), Some(3));
@@ -782,7 +843,7 @@ mod tests {
         let large = vec![b'x'; 1 << 20];
         let asked = ask("printf noise; exit 0", &large).await;
         assert!(
-            matches!(asked, Asked::Unanswered(Ended::Exited(ref output)) if output.stdout == b"noise"),
+            matches!(asked, Asked::Unanswered(ProbeEnd::Exited(ref output), _) if output.stdout == b"noise"),
             "{asked:?}"
         );
 
@@ -799,7 +860,7 @@ mod tests {
             let started = Instant::now();
             let asked = ask(script, b"request\n").await;
             assert!(
-                matches!(asked, Asked::Unanswered(Ended::OutputOverCap)),
+                matches!(asked, Asked::Unanswered(ProbeEnd::OutputOverCap(status), _) if !status.success()),
                 "{script}: {asked:?}"
             );
             assert!(

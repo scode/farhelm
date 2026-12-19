@@ -16,14 +16,16 @@ pub fn host_file(state_dir: &Path) -> PathBuf {
 }
 
 /// Share the container reader's validation without sharing its absence policy.
-/// Only NotFound means absent; other I/O failures and malformed values refuse
-/// delivery with fixed text that cannot quote the file's contents.
+/// Only NotFound means absent. Decode separately so an OS error can reach
+/// the user without ever forwarding a decoder error holding private bytes.
 pub fn read_file(path: &Path) -> anyhow::Result<Option<String>> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => anyhow::bail!("could not read the GitHub token file"),
+        Err(error) => anyhow::bail!("could not read the GitHub token file: {error}"),
     };
+    let text = String::from_utf8(bytes)
+        .map_err(|_| anyhow::anyhow!("could not read the GitHub token file"))?;
     parse(&text).map(Some)
 }
 
@@ -94,11 +96,21 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             let mut env = vec![("KEEP".into(), "kept".into())];
             let error = inject(&mut env, &path).unwrap_err();
+            if bytes.ends_with(&[0xff]) {
+                assert_eq!(format!("{error:#}"), "could not read the GitHub token file");
+            }
             assert!(!format!("{error:#}").contains("fictional-private-marker"));
             assert_eq!(env, vec![("KEEP".into(), "kept".into())]);
         }
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        assert!(read_file(&path).is_err(), "unreadable is not absent");
+        // An unreadable file should tell the user what the OS refused.
+        let cause = std::fs::read(&path).unwrap_err();
+        assert!(
+            read_file(&path)
+                .unwrap_err()
+                .to_string()
+                .contains(&cause.to_string())
+        );
     }
 }

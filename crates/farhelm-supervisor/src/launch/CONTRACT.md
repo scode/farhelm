@@ -81,9 +81,10 @@ the environment a launch hands the agent, and checkout preparation in the sessio
   no absolute `HOME`; for any profile: unwritable), an unwritable record or a non-regular file at the destination
   refuses the launch through the sentinel (detail), and a failed exec unlinks the file again.
 - R-JNRYZ: A profile's home probe runs the given argv with one request line on stdin, in the agent's directory and
-  environment minus the session token and supervisor socket, as its own process group with stdout capped and one
-  deadline; no usable answer refuses the launch through the sentinel, naming the agent, the reason and the probe's
-  advice but never the probe's output, and writes no profile and no record (detail).
+  environment minus the session token and supervisor socket, as its own process group with stdout and stderr capped and
+  one deadline; no usable answer refuses the launch through the sentinel, naming the agent, the reason, exit status when
+  available, bounded control-escaped stderr (never stdout) and the probe's advice, and writes no profile and no record
+  (detail).
 
 **Checkout preparation**
 
@@ -124,8 +125,8 @@ the environment a launch hands the agent, and checkout preparation in the sessio
   or an ordinary SSH host) from its private state file on every spawn, terminal tabs and Restart included.
 - R-SQYV8: The supervisor reads one agent-credentials snapshot per host-terminal agent, agent-host or tab spawn; Restart
   uses the agent path.
-- R-FXQYA: A missing credentials snapshot leaves the composed environment unchanged; a malformed one refuses the spawn
-  with fixed diagnostics.
+- R-FXQYA: A missing credentials snapshot leaves the composed environment unchanged; an unreadable one refuses the spawn
+  with the OS I/O error (never file contents), and a malformed one refuses with fixed diagnostics.
 
 **BROWSER forwarding**
 
@@ -134,7 +135,8 @@ the environment a launch hands the agent, and checkout preparation in the sessio
 - R-KG8T1: Tabs get BROWSER in their host child's environment without a PATH change; explicit launch seams and an
   inherited BROWSER win, then shell startup can override it.
 - R-RRG5H: Beyond R-BYMTZ, the BROWSER generator rejects relative paths and paths with whitespace, colon, percent,
-  quotes, backslash or glob characters, logging a generic reason without the path.
+  quotes, backslash or glob characters, logging the control-escaped executable path and the constraint or character that
+  caused rejection.
 
 ## Rules
 
@@ -308,20 +310,21 @@ a spec written by a development build of the profile change) resolves the home f
 The shim runs the probe after the trust edit and right before the profile write, with the agent's environment contract
 (PATH, session markers, the spec's extra environment, `PWD`) but without the session token and supervisor socket: the
 probe is not the agent and authorizes nothing. It writes the request line and a newline to the probe's stdin and keeps
-stdin open until a stdout line answers, then closes it; it discards the probe's stderr, reads at most 64 KiB of stdout
-before the answer, and gives it 30 seconds to answer (a wrapper may start a container or fetch Codex first); at the
-deadline or past the cap it kills the probe's process group. An answered probe gets up to 2 seconds more (never past the
-30) to exit at the end of its input, and its process group is then killed whether or not it did, so nothing it started
-outlives the probe. The answer is the first stdout line that parses as JSON, carries the request's `id` when the request
-has one, and holds a nonempty absolute path at the pointer; the exit status is not consulted. A relative or empty path,
-other output, a probe that cannot be started, a timeout and a flood are no answer.
+stdin open until a stdout line answers, then closes it. It captures a bounded prefix of stderr and drains the rest so a
+noisy wrapper can still answer. It reads at most 64 KiB of stdout before the answer, and gives it 30 seconds to answer
+(a wrapper may start a container or fetch Codex first); at the deadline or past the stdout cap it kills the probe's
+process group. An answered probe gets up to 2 seconds more (never past the 30) to exit at the end of its input, and its
+process group is then killed whether or not it did, so nothing it started outlives the probe. The answer is the first
+stdout line that parses as JSON, carries the request's `id` when the request has one, and holds a nonempty absolute path
+at the pointer. With an answer the exit status is ignored. A relative or empty path, other output, a probe that cannot
+be started, a timeout and a flood are no answer.
 
 With no answer, the shim refuses the launch through the sentinel before it records or writes anything, so no profile and
 no profile record are left behind. The sentinel's text is the error the session shows: Farhelm could not ask the agent
-where its configuration folder is, the reason, that the session was not started without its settings, then the probe's
-advice (Codex's names `app-server`). It never contains the probe's output. With an answer, the home is used as reported:
-a write there that fails refuses the launch like any other unwritable home (R-R2YMX). The shim never falls back to the
-login shell's home for a profile with a probe. Codex's use of it is R-T7RS3.
+where its configuration folder is, the reason, any observed exit status and bounded control-escaped stderr (never
+stdout), that the session was not started without its settings, then the probe's advice (Codex's names `app-server`).
+With an answer, the home is used as reported: a write there that fails refuses the launch like any other unwritable home
+(R-R2YMX). The shim never falls back to the login shell's home for a profile with a probe. Codex's use of it is R-T7RS3.
 
 Why: an agent's command can change its home after the login shell (a wrapper prefix, a wrapper program on `PATH`), and
 an agent that ignores a profile it cannot find makes a file in the wrong home a silent loss. Running the command itself
@@ -498,8 +501,8 @@ enforced_by: test:crates/farhelm-common/src/recipe_credentials.rs::codex_endpoin
 
 ### R-FXQYA: A missing or malformed credentials file
 
-enforced_by: test:crates/farhelm-common/src/recipe_credentials.rs::malformed_recipe_credentials_do_not_leak_the_file,
-review
+enforced_by: test:crates/farhelm-common/src/recipe_credentials.rs::unreadable_recipe_credentials_report_the_os_error,
+test:crates/farhelm-common/src/recipe_credentials.rs::malformed_recipe_credentials_do_not_leak_the_file, review
 
 ### R-BCPHA: BROWSER for the agent
 
@@ -520,8 +523,8 @@ test:crates/farhelm-supervisor/src/service/core.rs::browser_forwarding_is_remote
 
 ### R-RRG5H: Unusable executable paths
 
-R-BYMTZ omits such a path with a diagnostic. Beyond it: relative paths are rejected too, and the logged reason is
-generic and does not expose the path.
+R-BYMTZ omits such a path with a diagnostic. Relative paths are rejected too. The local supervisor log gives the
+control-escaped executable path and identifies the constraint or character that caused rejection.
 
 Why: common BROWSER readers split on colon and whitespace; Python also removes shell quotes and backslashes, and
 xdg-open's word expansion and printf interpret glob characters and backslashes.

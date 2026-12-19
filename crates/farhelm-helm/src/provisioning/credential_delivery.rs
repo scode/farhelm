@@ -2011,7 +2011,8 @@ impl CredentialDelivery {
     ///
     /// Errors carry `failed`: [`StepError::Replaced`] when the supervisor
     /// answers Replaced, with nothing resent, and [`StepError::Failed`] for
-    /// everything else. A caller delivering a stamped slot has already made
+    /// everything else. Only a correlated supervisor refusal can add
+    /// bounded detail. A caller delivering a stamped slot has already made
     /// the stamp unknown ([`Self::forget_before_send`]), and the resend leaves
     /// it so until that caller records the outcome. A local host's take-over
     /// removals have no stamp to forget.
@@ -2030,8 +2031,40 @@ impl CredentialDelivery {
             match client
                 .sync_credential_file(slot, order, content.clone())
                 .await
-                .map_err(|_| failed)?
-            {
+                .map_err(|error| {
+                    let Some(reply) = error
+                        .downcast_ref::<crate::client::SupervisorError>()
+                        .filter(|reply| {
+                            reply.origin() == crate::client::ErrorOrigin::SupervisorReply
+                        })
+                    else {
+                        return failed.to_owned();
+                    };
+                    // R-4FXJF keeps the supervisor's messages content-free,
+                    // but the peer is untrusted. Check for an echoed payload
+                    // or individual token before cutting the message. Only
+                    // decode the snapshot this helm just composed locally.
+                    let message = reply.message();
+                    if let Some(SecretText(sent)) = &content {
+                        if message.contains(sent) {
+                            return failed.to_owned();
+                        }
+                        if slot == CredentialFileSlot::AgentCredentials {
+                            let Ok(snapshot) = serde_json::from_str::<RecipeCredentials>(sent)
+                            else {
+                                return failed.to_owned();
+                            };
+                            if snapshot.env.iter().any(|(name, value)| {
+                                name != "ANTHROPIC_BASE_URL"
+                                    && !value.is_empty()
+                                    && message.contains(value)
+                            }) {
+                                return failed.to_owned();
+                            }
+                        }
+                    }
+                    format!("{failed}: {}", crate::manager::peer_text(message))
+                })? {
                 CredentialFileSync::Synced => return Ok(()),
                 CredentialFileSync::Replaced => {
                     return Err(StepError::Replaced {

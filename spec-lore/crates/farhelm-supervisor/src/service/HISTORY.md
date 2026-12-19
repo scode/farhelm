@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-19 (R-4FXJF): the maintainer confirmed that failed credential writes and removals should return the OS error
+  so the helm can explain the failure. Refusals for invalid content still use fixed text to avoid echoing the
+  credential.
+
 - 2026-12-08 (R-B18YY): the maintainer accepted, as a known limitation with no code change, that an owed hint can stay
   owed behind terminal output on a saturated connection until the helm's 30-second backstop poll, so a host's session
   list can lag by up to about 30 seconds; preferred over queueing the owed hint in line with the output or the helm

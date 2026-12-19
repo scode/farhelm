@@ -22,7 +22,7 @@
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt as _;
@@ -167,8 +167,8 @@ const RULE: &str =
 /// # Safety
 ///
 /// Call once from the binary's main thread, with no other threads running
-/// or able to start until bootstrap. Startup replaces the process PATH
-/// before starting any runtimes, the supervisor, or the GUI.
+/// or able to start until the process PATH has been replaced. On success
+/// the login shell's stderr reader is the first thread we start.
 pub unsafe fn run() -> anyhow::Result<()> {
     init_tracing();
     // A second launch of the Linux app hands its activation token to the app already open and exits, before it takes
@@ -204,11 +204,15 @@ pub unsafe fn run() -> anyhow::Result<()> {
     let announcements_from_bell =
         announcements_path.as_deref() == Some(OsStr::new(BRICK_ANNOUNCEMENTS_PATH));
     let mut desktop =
-        match bootstrap_with_login_path(login, original.as_deref(), |path, session_path| {
+        match bootstrap_with_login_path(login, original.as_deref(), |login, session_path| {
             let _ = INHERITED_PATH.set(original.clone());
-            // SAFETY: per run's contract this is still the only thread.
-            // Only a timeout can start a reaper, and then we never get here.
-            unsafe { std::env::set_var("PATH", path) };
+            login
+                .apply(|path| {
+                    // SAFETY: run starts single-threaded. Only a failed lookup
+                    // can start a reaper, and apply starts its reader afterward.
+                    unsafe { std::env::set_var("PATH", path) };
+                })
+                .context("could not keep reading login shell error output")?;
             DesktopBootstrap::start(session_path, announcements_path)
         }) {
             Ok(desktop) => desktop,
@@ -332,14 +336,14 @@ fn readout_feed(
 /// distinct (R-C9ZH7) and leave the process-wide swap to the caller so
 /// the startup decision is testable without changing the environment.
 fn bootstrap_with_login_path<T>(
-    login: Result<OsString, login_path::LookupError>,
+    login: Result<login_path::LoginPath, login_path::LookupError>,
     original: Option<&OsStr>,
-    start: impl FnOnce(&OsStr, &OsStr) -> anyhow::Result<T>,
+    start: impl FnOnce(login_path::LoginPath, &OsStr) -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
     let path = login.map_err(|error| anyhow::anyhow!("{error}"))?;
     let session_path =
         original.unwrap_or_else(|| OsStr::new(farhelm_supervisor::service::DEFAULT_SESSION_PATH));
-    start(&path, session_path)
+    start(path, session_path)
 }
 
 /// Why this launch must refuse for want of a Wayland session, or `None` when it has one (or is not on Linux).
@@ -1839,27 +1843,32 @@ mod tests {
     use std::time::Instant;
 
     /// Even the failure paths that never started a shell must stop before
-    /// bootstrap can replace a supervisor. Show a remedy without including
-    /// private paths from a wrapped I/O error. Only a real timeout should
+    /// bootstrap can replace a supervisor. Show the full OS error and
+    /// remedy without echoing the inherited PATH. Only a real timeout should
     /// tell the user that Farhelm waited the full 30 seconds.
     #[test]
     fn login_path_failures_refuse_before_bootstrap() {
-        use login_path::LookupError;
+        use login_path::{Failure, LookupError};
         assert_eq!(login_path::TIMEOUT, Duration::from_secs(30));
-        let other = io::ErrorKind::Other.to_string();
-        for (error, reason) in [
+        for (failure, reason) in [
             (
-                LookupError::Start(io::Error::other("private\nfile")),
-                other.as_str(),
+                Failure::Start(io::Error::other("missing\nfile")),
+                "missing<U+000A>file",
             ),
             (
-                LookupError::Start(io::Error::from_raw_os_error(libc::ECHILD)),
+                Failure::Start(io::Error::from_raw_os_error(libc::ECHILD)),
                 "os error",
             ),
-            (LookupError::NoPath, "usable PATH"),
-            (LookupError::Timeout, "wait for input"),
+            (Failure::NoPath, "usable PATH"),
+            (Failure::Timeout, "wait for input"),
         ] {
-            let timed_out = matches!(error, LookupError::Timeout);
+            let timed_out = matches!(failure, Failure::Timeout);
+            let error = LookupError {
+                failure,
+                shell: "/bin/test\nshell".into(),
+                status: None,
+                stderr: String::new(),
+            };
             let message =
                 bootstrap_with_login_path::<()>(Err(error), Some(OsStr::new("private")), |_, _| {
                     panic!("bootstrap ran")
@@ -1867,6 +1876,7 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(message.contains(reason), "{message}");
+            assert!(message.contains("/bin/test<U+000A>shell"), "{message}");
             assert_eq!(message.contains("30 seconds"), timed_out, "{message}");
             assert!(message.contains("reopen Farhelm"), "{message}");
             assert!(
@@ -1882,9 +1892,12 @@ mod tests {
     fn login_path_is_for_tools_only() {
         for original in [Some("/initial"), Some(""), None] {
             let (tools, sessions) = bootstrap_with_login_path(
-                Ok("/tools".into()),
+                Ok(login_path::LoginPath {
+                    path: "/tools".into(),
+                    stderr: std::os::unix::net::UnixStream::pair().unwrap().0,
+                }),
                 original.map(OsStr::new),
-                |tools, sessions| Ok((tools.to_owned(), sessions.to_owned())),
+                |tools, sessions| Ok((tools.path, sessions.to_owned())),
             )
             .unwrap();
             assert_eq!(tools, "/tools");
