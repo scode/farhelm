@@ -296,3 +296,25 @@ None.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-19 (claim ac8305).
+
+### Claude Code asks for a login when the endpoint has no token
+
+A recipe can give Claude Code a custom API endpoint with no token. On a clean host, Claude Code 2.1.353 then shows “Not
+logged in · Please run /login” instead of sending the prompt to that endpoint. There is no request whose headers we can
+check. A user with a local server that needs no authentication cannot start a turn this way.
+
+The plan requires a request without an Authorization header from both agents. The new test uses the supervisor's normal
+launch path with a private home, no login and a loopback server. Claude sent the expected bearer token when configured.
+With an empty token it stopped before the Messages request, both after a tokenized launch and on a fresh first launch
+(runs `41b9a200-8502-4c73-901a-61b3af757963` and `1a070fec-42eb-4a97-bc7a-b00a8a17052e`). Codex 0.179.0 sent both
+expected requests (run `38d573bb-fa5c-47ff-bef1-d06d64c2d1f2`). All 104 ordinary drift tests passed.
+
+Should the opt-in Claude check keep reporting this failure while a separate product change addresses tokenless
+endpoints, or should this plan wait for that change? I recommend keeping the failing check and allowing delivery with
+that one known failure. That gives us coverage now, but a full drift run will stay red until the issue is resolved.
+Waiting keeps the suite green and delays the other three checks. Supplying a dummy key or accepting the login prompt as
+success would leave the tokenless request untested.
