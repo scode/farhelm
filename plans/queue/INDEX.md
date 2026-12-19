@@ -6,5 +6,5 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 0008f3] `new-terminal-button-placement.md` — Unpin New terminal (+) button when tabs fit and disarm new-tab hover close
 - [complete] `terminal-host-high-water-tests.md` — Port high-water-mark shutdown tests to terminal-host and update TESTING.md
 - [in-flight 53ff6a] `muse-waiting-status-detection.md` — Recognize Muse Code questions and approval dialogs as Waiting and update Muse test model
-- [pending] `drift-credential-delivery.md` — Add zero-cost loopback drift tests for Claude and Codex endpoint credential delivery
+- [in-flight ac8305] `drift-credential-delivery.md` — Add zero-cost loopback drift tests for Claude and Codex endpoint credential delivery
 - [pending] `drift-browser-opener.md` — Add zero-cost drift tests for remote BROWSER opener integration on Codex and Claude
