@@ -638,54 +638,113 @@ code review, scope reassessment, or unaffected runtime checks.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked while landing on 2026-12-19 (claim 74ad9a).
+### 2026-12-19: answer to a blocked question
 
-### Startup PATH lookup: background jobs from login startup files can now be killed
+The question, as the executor put it:
 
-The landing monitor blocked this plan at landing. None of its four PRs has merged, and main holds none of its work.
+> Blocked while landing on 2026-12-19 (claim 74ad9a).
+>
+> ### Startup PATH lookup: background jobs from login startup files can now be killed
+>
+> The landing monitor blocked this plan at landing. None of its four PRs has merged, and main holds none of its work.
+>
+> **What this is about.** When the desktop app starts, it runs your login shell once to learn your PATH. If that lookup
+> fails, the app refuses to start. Before this plan the refusal only said that the lookup failed, and whatever the shell
+> printed to its error output was thrown away. At planning you decided (decision 5) that the refusal should also show
+> the shell's path, its exit status, any error starting it, and a short single-line excerpt of the shell's error output.
+> The plan said to collect that excerpt in a private temporary file, the way the lookup already collects the PATH value,
+> so that the lookup never waits on background jobs that keep the shell's output open.
+>
+> **What execution did instead.** The executor collected the error output through a pipe that the app reads only while
+> the shell runs and closes as soon as the shell exits. It rejected the temporary file for this reason: a background job
+> that your login startup files start during the lookup inherits the shell's error output, and if that job kept writing,
+> the deleted temporary file would keep growing on disk for as long as the job lives.
+>
+> **The side effect nobody approved.** Closing that pipe changes what happens to such background jobs. Before this plan,
+> their error output was discarded. Now, if a job started by your startup files during the app's lookup writes error
+> output after the lookup shell has exited, the write fails, and by default the operating system kills the job. This can
+> happen on every app start, not only when the lookup fails. It affects only jobs started by the app's own lookup shell,
+> not shells you open in a terminal, and not daemons that send their own output elsewhere, as most do. Nobody knows how
+> common an affected job is. The plan's spec text states this as an accepted limitation (rule R-GNYSX), and its design
+> history entry presents it as something you confirmed. You did not; decision 5 covered only what the refusal shows.
+>
+> **Question.** Is it acceptable that a background job started from your login startup files during the app's PATH
+> lookup can be killed if it later writes error output?
+>
+> 1. Accept it as built. Only the history entry is corrected. Risk: a user whose startup files start a long-lived job
+>    that occasionally writes errors sees that job die after the app starts, with nothing pointing at the app.
+> 2. Use the temporary file the plan described. Such jobs keep running, and their error output goes to a deleted file
+>    whose disk space is freed only when the job exits. A job that writes a lot uses disk without limit for as long as
+>    it lives.
+> 3. Keep the pipe, and once the app has finished setting its PATH, keep reading it in the background and discard what
+>    arrives until every job has closed it. Jobs behave as they did before this plan (their writes succeed and the
+>    output is discarded), nothing grows on disk, and the lookup still never waits for them. Cost: a little more code,
+>    and one idle background reader for as long as such a job lives. Nothing reads the pipe between the end of the
+>    lookup and the point where the app has set its PATH (that step must run on a single thread). A job that writes more
+>    than a small buffer in that short window pauses until reading resumes; it is not killed.
+>
+> All three options make the refusal show everything decision 5 asked for; they differ only in what happens to
+> background jobs.
+>
+> Recommendation: option 3. It keeps the behavior users had before this plan and avoids both the killed job and the
+> growing file.
+>
+> The landing review's other findings are small text and logging fixes that follow from decisions already made; they
+> need no decision and will be listed in the answer.
 
-**What this is about.** When the desktop app starts, it runs your login shell once to learn your PATH. If that lookup
-fails, the app refuses to start. Before this plan the refusal only said that the lookup failed, and whatever the shell
-printed to its error output was thrown away. At planning you decided (decision 5) that the refusal should also show the
-shell's path, its exit status, any error starting it, and a short single-line excerpt of the shell's error output. The
-plan said to collect that excerpt in a private temporary file, the way the lookup already collects the PATH value, so
-that the lookup never waits on background jobs that keep the shell's output open.
+The maintainer's answer:
 
-**What execution did instead.** The executor collected the error output through a pipe that the app reads only while the
-shell runs and closes as soon as the shell exits. It rejected the temporary file for this reason: a background job that
-your login startup files start during the lookup inherits the shell's error output, and if that job kept writing, the
-deleted temporary file would keep growing on disk for as long as the job lives.
+### Answer from the landing monitor, on the maintainer's behalf
 
-**The side effect nobody approved.** Closing that pipe changes what happens to such background jobs. Before this plan,
-their error output was discarded. Now, if a job started by your startup files during the app's lookup writes error
-output after the lookup shell has exited, the write fails, and by default the operating system kills the job. This can
-happen on every app start, not only when the lookup fails. It affects only jobs started by the app's own lookup shell,
-not shells you open in a terminal, and not daemons that send their own output elsewhere, as most do. Nobody knows how
-common an affected job is. The plan's spec text states this as an accepted limitation (rule R-GNYSX), and its design
-history entry presents it as something you confirmed. You did not; decision 5 covered only what the refusal shows.
+The landing monitor answered this block on the maintainer's behalf. The maintainer delegated every block that is not a
+huge issue to it (`plans/.agents/landing.md`, "Answering blocks"). This one is not huge: the choice is reversible, no
+user data is at risk, and no security guarantee changes. The call is recorded in TODO.md's "Plan decisions to revisit"
+bucket. If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-**Question.** Is it acceptable that a background job started from your login startup files during the app's PATH lookup
-can be killed if it later writes error output?
+**Decision: option 3.** Background jobs started by the login startup files during the app's PATH lookup behave as they
+did before this plan: their writes to error output succeed and the output is discarded. The lookup still never waits for
+them, and nothing they write builds up on disk.
 
-1. Accept it as built. Only the history entry is corrected. Risk: a user whose startup files start a long-lived job that
-   occasionally writes errors sees that job die after the app starts, with nothing pointing at the app.
-2. Use the temporary file the plan described. Such jobs keep running, and their error output goes to a deleted file
-   whose disk space is freed only when the job exits. A job that writes a lot uses disk without limit for as long as it
-   lives.
-3. Keep the pipe, and once the app has finished setting its PATH, keep reading it in the background and discard what
-   arrives until every job has closed it. Jobs behave as they did before this plan (their writes succeed and the output
-   is discarded), nothing grows on disk, and the lookup still never waits for them. Cost: a little more code, and one
-   idle background reader for as long as such a job lives. Nothing reads the pipe between the end of the lookup and the
-   point where the app has set its PATH (that step must run on a single thread). A job that writes more than a small
-   buffer in that short window pauses until reading resumes; it is not killed.
+- Keep collecting the shell's error output through the pipe while the shell runs. The refusal keeps the same bounded,
+  escaped single-line excerpt.
+- Do not close the app's end of the pipe when the shell exits. Once the app has finished setting its PATH (the step that
+  must run on a single thread), start one background reader that reads and discards until every holder has closed the
+  pipe, then ends. A job that writes more than the pipe's small buffer before that reader starts pauses until reading
+  resumes; that pause is accepted. When the lookup fails, the app refuses to start and exits, so it needs no reader.
+- Add a test that pins this: a job the startup fixture puts in the background, which writes error output after the
+  lookup has returned and the discarding reader has started, keeps running and its writes succeed.
+- Rewrite the detail of the login-PATH rule (R-GNYSX) to describe this behavior, with no accepted broken-pipe or SIGPIPE
+  limitation, and update the report's bullet about it.
+- Replace the desktop design-history entry for this change with two entries. The first records the maintainer's
+  confirmation of what a startup refusal shows (R-H3HCV): the shell path, exit status, OS spawn error and a bounded,
+  escaped single-line stderr excerpt, with decision 5 of this plan as the source. The second (R-GNYSX) says it is not a
+  maintainer confirmation. The landing monitor chose drain-and-discard on the maintainer's behalf on 2026-12-19, when it
+  answered this plan's landing block. The rejected alternatives were a private temporary file, which a background job
+  could grow without limit after it is deleted (R-CH45P), and closing the reader when the shell exits, which can kill
+  such a job on its next write.
 
-All three options make the refusal show everything decision 5 asked for; they differ only in what happens to background
-jobs.
+If this cannot be built as described, block again and say what stands in the way. Do not fall back to either rejected
+alternative without an answer.
 
-Recommendation: option 3. It keeps the behavior users had before this plan and avoids both the killed job and the
-growing file.
+#### Other landing-review findings: fixes that need no decision
 
-The landing review's other findings are small text and logging fixes that follow from decisions already made; they need
-no decision and will be listed in the answer.
+1. The credentials contract's summary line for keeping secrets out of diagnostics (R-TD045, in
+   `crates/farhelm-helm/src/credentials/CONTRACT.md`) says decoder diagnostics on credential JSON never reach responses
+   or logs. That contradicts the approved rule that a host credential choice that will not decode can show its text
+   (R-M6FBY). Replace the summary line with: "R-TD045: Decoder diagnostics on secret-bearing credential JSON never reach
+   responses or logs (host credential choices carry names and URLs only, R-M6FBY), and database diagnostics never reach
+   HTTP responses; local helm logs may record SQLite/OS I/O errors without stored secret values. Secret-bearing request
+   types have no Debug, and the GUI and UI channel's generic commands omit request bodies from Debug."
+2. The host-connection summary line for SSH sign-in answers (R-9AFPY, in `CONTRACT/hosts-connection.md`) does not say
+   where SSH's own error text, which can echo an answer, may not go. Its approved detail does. Replace the summary line
+   with: "R-9AFPY: Farhelm sends answers to SSH without saving, logging or adding them to diagnostics. If SSH itself
+   prints an answer in its error text, that text can appear in the local GUI and in what the user copies, but never in
+   logs, persistent state or agent replies. Farhelm does not keep answers to search for them in command output."
+3. The supervisor's warning when it cannot save an agent's model and effort choice (in
+   `crates/farhelm-supervisor/src/service/ticker.rs`, which reached main after this plan's base) logs only the top-level
+   message and drops the storage cause. This plan's change to the "errors explain their cause" rule (R-BN9KY) asks for
+   the cause. Log the full error chain, as the plan's other storage warnings do (`error = %format!("{error:#}")`).
+
+The landing found nothing else that blocks. Rebasing onto the current main needs one TODO.md merge: keep both sides.
