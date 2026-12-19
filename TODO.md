@@ -41,7 +41,8 @@ links the current step to its larger objective and goes before any assignment (`
   the block on your behalf: `+` stays at the right end of the space the tabs can use, just left of the tunnel pill, so
   adding a tab never moves it. With few tabs open it sits away from them, with empty space between. The alternatives
   were putting `+` left of the shell tabs (beside the first tab's close slot), disarming a new tab's close button until
-  the pointer leaves it, or landing as built. From plan `terminal-tab-hover-close`.
+  the pointer leaves it, or landing as built. From plan `terminal-tab-hover-close`. Plan:
+  `plans/queue/new-terminal-button-placement.md`.
 
 ## Immediate
 
@@ -63,6 +64,7 @@ links the current step to its larger objective and goes before any assignment (`
   `crates/terminal-host/`, port `a_frame_at_the_high_water_mark_is_acted_on` and
   `the_stream_queue_is_not_refilled_at_the_high_water_mark` from `crates/agent-host/src/host.rs` if so, and update the
   two survivor entries in `crates/terminal-host/TESTING.md`. (From `agent-host-wire-compat-testing` review, 2026-12-18.)
+  Plan: `plans/queue/terminal-host-high-water-tests.md`.
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
   watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening
@@ -144,6 +146,7 @@ links the current step to its larger objective and goes before any assignment (`
 - **Recognize Muse Code questions and approvals.** Detect questions and approval dialogs during a conversation from real
   Muse screens. These can currently look idle while Muse waits for an answer. Capturing them needs an authenticated test
   provider or a documented provider fixture protocol that can ask a real question. From plan `muse-session-tracking`.
+  Plan: `plans/queue/muse-waiting-status-detection.md`.
 
 - **Run the desktop app's own supervisor as the same launchd job remote Macs get.** Asked for by the maintainer on
   2026-11-08 while planning remote macOS hosts: once that plan has landed and remote Macs are validated as stable, move
@@ -207,7 +210,7 @@ links the current step to its larger objective and goes before any assignment (`
 - **Drift tests: environment and recipe credential delivery.** Using isolated Claude (`CLAUDE_CONFIG_DIR`) and Codex
   (`CODEX_HOME`) directories and a local loopback stub HTTP endpoint (zero API cost), verify real Claude and Codex CLIs
   still honor Farhelm's generated credential configuration and send requests to the configured `base_url` with the
-  expected auth header.
+  expected auth header. Plan: `plans/queue/drift-credential-delivery.md`.
 
 - **Drift tests: wrapper prefixes and declared command launches.** Verify shell (`bash -c`) and `env` wrapper prefixes
   and declared command launches (`{farhelm_args}`, `{cwd}`, `{codex:trusted-cwd}`) end to end across agents,
@@ -224,7 +227,7 @@ links the current step to its larger objective and goes before any assignment (`
 
 - **Drift tests: remote `BROWSER` opener integration.** Verify how real agent CLIs on Linux — especially Codex and
   Claude Code, which differ in whether they accept a command template or only a single executable path — invoke
-  Farhelm's remote `BROWSER` opener.
+  Farhelm's remote `BROWSER` opener. Plan: `plans/queue/drift-browser-opener.md`.
 
 - **Address why a wrapped long link gets the "differs from where it goes" warning.** An agent printed a bullet of the
   form `Unsubscribe from <list> (<https URL>) — 16 emails`, where "Unsubscribe from <list>" is a link and the URL in
