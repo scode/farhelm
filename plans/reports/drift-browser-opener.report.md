@@ -53,3 +53,73 @@ Opus 5.5 at high effort reviewed the change. The revisions cover Claude's distin
 uses the template and the Codex port check. The combined spec review found two missing client dependencies and three
 comments that repeated rules. Reviewed, then verified via delta review. No user-facing text review was needed because no
 in-app or end-user CLI wording changed.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since the PR's base, main gained muse-waiting-status-detection (#5760, #5763),
+which teaches Farhelm to recognize Muse Code's question and shell approval prompts and moves the Muse drift tests to the
+Ember model; a TODO entry recording a decision to revisit about a Claude drift check (#5765); and queue bookkeeping. The
+Muse change edits the same drift test module and drift test guide as this plan, in separate places. The rebase applied
+without conflicts and left this plan's changes exactly as the executor delivered them.
+
+The landing's independent review of this PR against what main gained found no interaction. The new browser checks use
+only the Codex and Claude Code test setups and shared helpers that the Muse change left alone, and the drift test guide
+reads coherently with both changes. It also noted that the runner now dropping an inherited `BROWSER` setting helps the
+other drift categories too: before, an agent in a drift check run from inside a Farhelm session could inherit the outer
+session's opener.
+
+One optional improvement, not made at landing: the check that Codex's fixed sign-in callback port is free can report
+"could not run" for about a minute after a real Codex sign-in on the same machine, because the probe does not allow
+reusing a port that was just closed. Codex itself would start fine then. Allowing port reuse in the probe would remove
+that false alarm without weakening it.
+
+#### The landing's spec review
+
+The spec review ran, because main had gained code since the PR's base, and found nothing to fix. The checks confirm the
+existing rules on opening links from remote sessions rather than changing them: Codex 0.179.0 hands Farhelm exactly the
+link it prints on screen, and Claude Code 2.1.353 still runs only a single program name, not the command Farhelm gives
+it, so its sign-in links still do not reach Farhelm (the known limitation). Nothing main gained touches a rule this plan
+relies on.
+
+The reviewer noted optional items:
+
+- The Claude Code rule on browser opening (R-C9DAM) still names 2.1.296 as the version observed; 2.1.353 behaves the
+  same. Naming the new Claude check as that rule's enforcing test would also tie the two together.
+- The drift guide's sentence that even an empty `BROWSER` overrides Farhelm's opener could cite its rule (R-PN7QM).
+
+Neither was made at landing; both are wording only.
+
+#### Fixes the landing made
+
+None.
+
+Nothing in the executor's report became untrue.
+
+#### Checks
+
+Checks run now, on the PR rebased onto the latest main, which is the tree that landed:
+`python3 -B scripts/spec-for check` (0 errors), `cargo fmt -p farhelm -p farhelm-helm -- --check`, `dprint check` on the
+changed guide, client contract and TODO list, `python3 -B scripts/todo-picker.py check`,
+`python3 scripts/check-agents-md.py`, `python -B scripts/check-test-sleeps.py` (no unexplained delays),
+`python3 -B scripts/test-run-harness-drift.py` (34 passed) and `git diff --check` on the PR's changes. All passed.
+`dprint check` still reports formatting differences in `.agents/validation.md` and `.agents/run-all-tests.md`, the lists
+of checks the PR edits, but main's copies already have the same differences and the PR adds none. After the merge, the
+landing confirmed that main matches the tested tree apart from the queue's own files.
+
+These ran on an arm64 Linux test machine against the rebased PR. Both passed:
+
+- `cargo clippy --all-targets -- -D warnings`.
+- The recorder run of `cargo nextest run -p farhelm --test e2e -E 'test(/^real_agent_capture::drift::/)'` (run
+  2bada745-99b9-4805-abcc-dd96d4ed6563, 106 passed, no runtime skips). This covers the non-ignored drift tests, now
+  including the one Muse test main gained.
+
+Reused: the executor's live runs of `python3 -B scripts/run-harness-drift.py --no-upgrade --category browser_opener` for
+Claude Code (ccf21022-bad1-4c13-9348-dc9b6da489fa, with its focused rerun f328170a-4163-4d62-a726-99f7c41dd83a) and
+Codex (e4c303f0-774b-4c42-8508-00917d580cac). The rebase left the PR's changes identical, and nothing main gained
+touches the browser checks, so they still describe the code that landed.
+
+Skipped: other live drift categories and agent upgrades, which spend vendor turns and need a separate opt-in, and the
+full workspace suite, since the PR adds opt-in tests, makes one existing helm client method public without changing it,
+and updates the drift runner and documentation.
