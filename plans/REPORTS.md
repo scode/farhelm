@@ -5,3 +5,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`descendant-pty-readiness`](reports/descendant-pty-readiness.report.md) landed 2026-12-19 in #5727: Fix the terminal test’s readiness race
 - [`login-path-startup-error`](reports/login-path-startup-error.report.md) landed 2026-12-19 in #5728: Explain login shell failures at startup
 - [`prompt-history-exit`](reports/prompt-history-exit.report.md) landed 2026-12-19 in #5729: Keep drafts safe when leaving prompt history
+- [`failed-restart-cleanup-record`](reports/failed-restart-cleanup-record.report.md) landed 2026-12-19 in #5732: Record cleanup after a failed restart

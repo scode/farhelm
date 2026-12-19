@@ -4,5 +4,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight 4d3b53] `host-connection-diagnostics.md` — Show why a host connection failed
 - [complete] `direct-agent-delivery-state.md` — Distinguish retries from duplicate messages
-- [landing dcd4b6] `failed-restart-cleanup-record.md` — Record cleanup after a failed restart
 - [complete] `terminal-test-polling.md` — Share the terminal tests’ polling helper
