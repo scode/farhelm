@@ -132,11 +132,6 @@ links the current step to its larger objective and goes before any assignment (`
   the cache wrapper, the one large lever, which drops a cached view's screen-reader information unless GPUI is patched
   to replay it. Look into caching with that patch, or another way to cut per-element cost.
 
-- **Recognize Muse Code questions and approvals.** Detect questions and approval dialogs during a conversation from real
-  Muse screens. These can currently look idle while Muse waits for an answer. Capturing them needs an authenticated test
-  provider or a documented provider fixture protocol that can ask a real question. From plan `muse-session-tracking`.
-  Plan: `plans/queue/muse-waiting-status-detection.md`.
-
 - **Run the desktop app's own supervisor as the same launchd job remote Macs get.** Asked for by the maintainer on
   2026-11-08 while planning remote macOS hosts: once that plan has landed and remote Macs are validated as stable, move
   the local Mac's supervisor from being started detached by the desktop app to the same per-user launchd job, so every

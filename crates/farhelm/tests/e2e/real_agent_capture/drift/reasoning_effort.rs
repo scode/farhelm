@@ -55,7 +55,7 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
         ));
     }
 
-    let catalog = farhelm_helm::launcher_catalog();
+    let catalog = drift_catalog();
     let choices = boundary_choices(&catalog, harness);
     let turn_effort = choices
         .iter()
@@ -358,7 +358,7 @@ drift_cases! {
 /// Keep registration and boundary selection tied to the latest catalog, including model-specific effort limits.
 #[farhelm_testtrace::test]
 fn effort_cases_cover_every_builtin_with_catalog_efforts() {
-    let catalog = farhelm_helm::launcher_catalog();
+    let catalog = drift_catalog();
     for &harness in LaunchHarness::BUILT_INS {
         if !drifts_in_a_terminal(harness) {
             assert!(!HARNESSES.contains(&harness), "{harness:?}");
@@ -453,8 +453,8 @@ fn effort_witness_comes_from_the_active_status_field() {
     assert_eq!(
         displayed_effort(
             Muse,
-            "muse-spark-1.3-contributor",
-            "muse-spark-1.3-contributor · xhigh · workspace · auto-review"
+            "muse-ember-1.1",
+            "muse-ember-1.1 · xhigh · workspace · auto-review"
         ),
         Some(LaunchEffort::Xhigh)
     );
