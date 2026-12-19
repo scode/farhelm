@@ -2874,6 +2874,187 @@ impl Harness<'_> {
     }
 }
 
+/// An exit after the prompt comes back leaves a draft but no editor to send it from. Delivering the exit before
+/// the reconnect's draw would exercise a different rule, dropping a prompt still waiting to be put back.
+#[gpui::test]
+fn an_exit_retires_the_put_back_note_and_keeps_the_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.put_back_by_a_reconnect("deploy it");
+    assert!(h.has_element(COMPOSER_ID));
+
+    h.send(DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    assert!(!h.has_element(COMPOSER_ID));
+    assert!(h.paints(ENDED_TEXT));
+    assert!(!h.has_element(NOTE_ID));
+    assert_eq!(h.kept_draft(), Some(("deploy it".into(), Vec::new())));
+    assert!(h.sent().is_empty());
+}
+
+/// A temporarily inert pane also hides the editor. The note must come back with it. A failed setup retires
+/// the note even though the returned file still has a remove button beside the failed line.
+#[gpui::test]
+fn a_failed_setup_retires_the_put_back_note_even_with_a_chip(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    h.put_back_by_a_reconnect("review");
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+    settle(h.cx);
+    assert!(!h.has_element(COMPOSER_ID));
+    // Exercise the closure check while the editor is hidden. Toggling the pane alone delivers nothing.
+    h.send(queue_updated(&[], 1));
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+    h.choose();
+    assert!(h.has_element(COMPOSER_ID));
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(UNSENT_TEXT)
+    );
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+
+    h.send(phase_changed(DirectAgentPhase::Failed));
+    assert!(!h.has_element(COMPOSER_ID));
+    assert!(h.paints(FAILED_TEXT));
+    assert!(!h.has_element(NOTE_ID));
+    // The original chip was 0. The reconnect put it back as 1.
+    assert!(h.has_element("direct-agent-chip-1"));
+    click(h.cx, "direct-agent-chip-1");
+    assert_eq!(h.kept_draft(), Some(("review".into(), Vec::new())));
+    assert!(h.sent().is_empty());
+}
+
+/// A snapshot can close the editor a frame before replay ends. Both frames must count the other prompt and
+/// its missing file without suggesting Up. The history is still there, and Up works again on a new run.
+#[gpui::test]
+fn a_closed_snapshot_keeps_the_history_count_without_up_even_before_replay_ends(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("first");
+    h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    h.submit("second");
+    assert_eq!(
+        h.sent(),
+        [
+            send_prompt("first"),
+            send_prompt_with("second", &["/srv/up/Cargo.toml"])
+        ]
+    );
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    let returned =
+        format!("{UNSENT_TEXT} 1 more is in the prompt history (Up) without its 1 file.");
+    assert_eq!(test_support::label(h.cx, NOTE_ID), Some(returned.clone()));
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("first"));
+    assert_eq!(h.history(), ["second"]);
+
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID),
+        Some(returned),
+        "losing the link alone leaves the note"
+    );
+    h.fake().attach();
+    h.fake().output(in_phase(
+        DirectAgentPhase::SessionLost,
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    let count = "1 prompt, unconfirmed when the connection dropped, is in the prompt history without its 1 file.";
+    for live in [false, true] {
+        if live {
+            h.fake().replay_complete();
+        }
+        h.present();
+        assert_eq!(h.read(|view, _| view.is_live()), live);
+        assert!(!h.has_element(COMPOSER_ID));
+        assert!(h.paints(LOST_TEXT));
+        assert!(h.paints(count), "{:?}", h.painted().0);
+        assert_eq!(
+            h.exposed(NOTE_ID),
+            Some((Some(gpui::Role::Label), Some(count.into())))
+        );
+        assert_eq!(h.history(), ["second"]);
+        assert_eq!(h.kept_draft(), Some(("first".into(), Vec::new())));
+        assert!(h.sent().is_empty());
+    }
+
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(of_run(
+        FailedRun::Id([8; 16]),
+        snapshot(Vec::new(), None, Vec::new()),
+    ));
+    assert!(h.has_element(COMPOSER_ID));
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some(
+            "1 prompt, unconfirmed when the connection dropped, is in the prompt history (Up) without its 1 file."
+        )
+    );
+    h.choose();
+    keys(h.cx, "up");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("second"));
+    assert!(h.sent().is_empty());
+}
+
+/// The host's answer can return earlier refusals while a later send is still outstanding. If the agent exits
+/// then, the warning naming that send takes precedence over the count left by retiring the put-back note.
+/// The counted prompt is still in history. The warning is the only place to see the dropped one.
+#[gpui::test]
+fn a_new_dropped_prompt_warning_takes_precedence_over_the_history_count(cx: &mut TestAppContext) {
+    use super::view::{ENDED_UNSENT_TEXT, REFUSED_TEXT};
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    h.submit("first");
+    h.send(refusal_warning());
+    h.submit("second");
+    h.send(refusal_warning());
+    h.submit("held");
+    h.submit("last");
+    assert_eq!(
+        h.sent(),
+        [
+            send_prompt("first"),
+            send_prompt("second"),
+            send_prompt("held"),
+            send_prompt("last")
+        ]
+    );
+    h.send(queue_updated(&["held"], 1));
+    h.present();
+    assert_eq!(h.in_flight(), ["last"]);
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID),
+        Some(format!(
+            "{REFUSED_TEXT} 1 more is in the prompt history (Up)."
+        ))
+    );
+
+    h.send(DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID),
+        Some(format!("{ENDED_UNSENT_TEXT}last"))
+    );
+    assert!(h.history().iter().any(|prompt| prompt == "second"));
+    assert_eq!(h.kept_draft(), Some(("first".into(), Vec::new())));
+    assert!(h.sent().is_empty());
+}
+
 /// Why: the note over a prompt a reconnect put back says "it is back in the editor" (R-A70GF). A review found it
 /// outliving the prompt: cleared with Ctrl+C or erased by hand, the editor read empty under a note still claiming the
 /// prompt was in it. The note must go once the editor holds nothing of the prompt, and not before, since a prompt
@@ -2988,7 +3169,7 @@ fn clear_retires_the_note_that_a_prompt_is_back_in_the_editor(cx: &mut TestAppCo
 ///
 /// Spec: `same` is sent, `/clear` dispatched and `check` sent, then `draft` typed; a reattach to a snapshot holding
 /// none of them names `same` as uncertain and `check` beside the draft. Ctrl+C, then `/clear` and Enter, empty the
-/// editor and leave both notes as they were.
+/// editor and leave both notes as they were. Losing the agent session then leaves both in place too.
 #[gpui::test]
 fn clearing_the_editor_leaves_the_notes_naming_prompts_never_put_back(cx: &mut TestAppContext) {
     use super::view::UNSENT_NAMED_TEXT;
@@ -3030,6 +3211,9 @@ fn clearing_the_editor_leaves_the_notes_naming_prompts_never_put_back(cx: &mut T
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
     assert_eq!(notes(&mut h), both, "the clear left both notes");
+    h.send(phase_changed(DirectAgentPhase::SessionLost));
+    assert!(h.paints(LOST_TEXT));
+    assert_eq!(notes(&mut h), both, "closure left both notes");
 }
 
 /// Why: the note over a prompt put back can also count others handed back with it, which went to the prompt history

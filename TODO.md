@@ -126,12 +126,6 @@ links the current step to its larger objective and goes before any assignment (`
     background commands while pinning the `agy` process, and four overlapping watchdogs (3 s / 10 s / 2 min / 15 min /
     30 min) — and still has residual parallel-wake races, private disk-format fragility, and stuck-running bugs.
 
-- **Retire the returned-prompt notice when the editor disappears.** Reproduce the case where Farhelm returns a prompt to
-  the editor and the agent then exits. Reuse the existing rule for retiring the message that says the prompt is in the
-  editor. Test that information about other prompts in history stays accurate. Cover the existing review item
-  `trailing-closed-agent-leaves-put-back-note`. Effort: `efforts/direct-agent-prompt-management.md`. Plan:
-  `plans/queue/closed-editor-notice.md`.
-
 ## Near term
 
 - **Make the main agent tab closeable like any other terminal tab.** Allow closing the main agent tab on its own while

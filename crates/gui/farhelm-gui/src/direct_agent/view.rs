@@ -84,8 +84,9 @@
 //! the editor is left with no text and no chips (typing, Ctrl+C, removing chips, or dispatching `/model` or
 //! `/effort`), when the user dispatches `/clear`, which empties it and leaves any chips to the next prompt, or when an
 //! edit or a paste over an escaped command name ends a history walk with no chips, moving the draft that walk set
-//! aside to the prompt history. A count of others handed back with it stays, since those are still only in the prompt
-//! history ([`put_back_gone`], R-A70GF). Other notes keep their own lifetimes.
+//! aside to the prompt history. The closed status line replacing the editor also retires the note, even though the
+//! draft survives. A count of others handed back with it stays unless a new warning names a dropped prompt
+//! ([`put_back_gone`], R-A70GF). The count leaves out the Up hint while closed. Other notes keep their own lifetimes.
 //!
 //! Farhelm's `/clear` discards the supervisor's queue (R-QHC43), which reports one count and empties every viewer's
 //! list with a live update; the view discards nothing and counts nothing of its own.
@@ -522,11 +523,11 @@ pub(crate) fn more_unsent_text(lead: HandedBack, more: More, files: bool) -> Str
     }
 }
 
-/// The note left for the prompts handed back to the prompt history beside one put back in the editor, once that one is
-/// gone from the editor ([`put_back_gone`], [`Unsent::Others`]). The note can no longer lead with
-/// "it is back in the editor", so it counts these on their own, with why they came back and how many attachments to
-/// add again, as [`more_unsent_text`] does after that lead.
-fn others_unsent_text(more: More) -> String {
+/// Count the other prompts in history once the lead prompt or the editor itself is gone ([`Unsent::Others`]).
+/// Without the original notice, the count itself has to say why they came back and how many files to attach again.
+/// The count can outlive a closed run, so check at draw time whether the closed line still takes the editor's place.
+fn others_unsent_text(more: More, closed: bool) -> String {
+    let hint = if closed { "" } else { " (Up)" };
     let lost = lost_files_text(more);
     let (prompts, verb) = match more.count {
         1 => ("1 prompt".to_owned(), "is"),
@@ -534,10 +535,10 @@ fn others_unsent_text(more: More) -> String {
     };
     match more.why {
         Some(why) => format!(
-            "{prompts}, {}, {verb} in the prompt history (Up){lost}.",
+            "{prompts}, {}, {verb} in the prompt history{hint}{lost}.",
             handed_back_text(why)
         ),
-        None => format!("{prompts} came back to the prompt history (Up){lost}."),
+        None => format!("{prompts} came back to the prompt history{hint}{lost}."),
     }
 }
 
@@ -920,12 +921,10 @@ enum Unsent {
     /// A handed-back prompt put back in the editor, attachments included; `more` others went to the prompt history
     /// without their attachments. Never left for a lone taken-back prompt, which the user asked for.
     ///
-    /// The note says the prompt "is back in the editor", so it lasts only while that can still be true: leaving the
-    /// editor with no text and no chips (an edit, Ctrl+C, a chip's removal, or a dispatched `/model` or `/effort`),
-    /// dispatching `/clear`, or an edit or a paste over an escaped command name ending a history walk with no chips
-    /// retires it ([`put_back_gone`], R-A70GF), leaving [`Unsent::Others`] when `more` counts any others.
+    /// The note says the prompt "is back in the editor". Once the draft no longer justifies that claim or the
+    /// closed line replaces the editor, [`put_back_gone`] retires it (R-A70GF).
     Restored { why: HandedBack, more: More },
-    /// What is left of [`Unsent::Restored`] once its prompt is gone from the editor: the others handed back with it are
+    /// What is left of [`Unsent::Restored`] once its prompt or the editor is gone. The others handed back with it are
     /// still only in the prompt history, so the note keeps counting them ([`others_unsent_text`]).
     Others(More),
     /// A handed-back prompt named because the editor already held a draft, or because it may have reached the agent
@@ -2510,13 +2509,17 @@ impl DirectAgentView {
     /// the first of them in the note, so nothing typed vanishes unremarked (see "Prompts and the queue"). A retraction
     /// still waiting goes too: the supervisor drops what it held, with a warning naming each prompt.
     ///
-    /// Only once the attachment is live: until then a prompt sent under an earlier attachment is not settled yet, and
-    /// a catch-up whose snapshot and end come in different deliveries would otherwise name a prompt the snapshot shows
-    /// delivered as one the agent's exit left unsent.
+    /// A closed snapshot replaces the editor immediately, even if replay ends in a later delivery. Retire the
+    /// claim about the editor then, but wait for replay to settle earlier sends before naming a dropped prompt.
+    /// Otherwise the warning could name a prompt the snapshot shows delivered.
     fn drop_unsendable(&mut self) {
-        let Some(closed) = self.closed().filter(|_| self.live) else {
+        let Some(closed) = self.closed() else {
             return;
         };
+        put_back_gone(&mut self.unsent);
+        if !self.live {
+            return;
+        }
         self.retracting = None;
         self.expected_dispatch = None;
         // A prompt waiting to be put back (the next draw does that) is the oldest of them: the agent closing before
@@ -5782,7 +5785,9 @@ impl DirectAgentView {
                         sentence.text(more_unsent_text(*why, *more, true))
                     }
                 }
-                Unsent::Others(more) => sentence.text(others_unsent_text(*more)),
+                Unsent::Others(more) => {
+                    sentence.text(others_unsent_text(*more, self.closed().is_some()))
+                }
                 Unsent::Named {
                     why,
                     prompt,
