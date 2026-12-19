@@ -104,9 +104,12 @@ impl TailscaleSshAccess {
 
     /// Ask the local daemon for current keys on each preparation. An unavailable daemon is a connection error.
     pub(crate) async fn prepare(state: &Path, destination: &str) -> anyhow::Result<Self> {
-        let fallback = cfg!(target_os = "macos")
-            .then(|| Path::new("/Applications/Tailscale.app/Contents/MacOS/Tailscale"));
-        let program = find_program(std::env::var_os("PATH").as_deref(), fallback)?;
+        let fallbacks = if cfg!(target_os = "macos") {
+            macos_app_fallbacks(std::env::var_os("HOME").as_deref())
+        } else {
+            Vec::new()
+        };
+        let program = find_program(std::env::var_os("PATH").as_deref(), &fallbacks)?;
         Self::prepare_with(&program, state, Path::new("/tmp"), destination).await
     }
 
@@ -431,19 +434,59 @@ fn status_command(program: &Path) -> tokio::process::Command {
     command
 }
 
-/// PATH wins over the app-bundle fallback, and the resulting absolute executable also supplies the proxy command.
-fn find_program(path: Option<&OsStr>, fallback: Option<&Path>) -> anyhow::Result<PathBuf> {
+/// Where a macOS install of the Tailscale app keeps its executable, in the order discovery tries them: the user's own
+/// `~/Applications` before `/Applications`, the order Apple's application directory search uses (the user domain before
+/// the local one).
+///
+/// `home` is the helm's `HOME`, taken as an `OsStr` so a non-UTF-8 home directory is kept byte for byte (R-039HR). An
+/// unset, empty or relative `HOME` contributes nothing: a relative one would be resolved against whatever directory the
+/// helm happens to run in, so only `/Applications` is tried then. The list is built on every platform so that tests on
+/// Linux exercise it; only the macOS caller uses it (R-4B4CD).
+fn macos_app_fallbacks(home: Option<&OsStr>) -> Vec<PathBuf> {
+    const BUNDLE_EXECUTABLE: &str = "Applications/Tailscale.app/Contents/MacOS/Tailscale";
+    let user = home
+        .map(Path::new)
+        .filter(|home| home.is_absolute())
+        .map(|home| home.join(BUNDLE_EXECUTABLE));
+    user.into_iter()
+        .chain([Path::new("/").join(BUNDLE_EXECUTABLE)])
+        .collect()
+}
+
+/// PATH wins over the app-bundle fallbacks, which are tried in the order given; the first executable found, made
+/// absolute, also supplies the proxy command.
+fn find_program(path: Option<&OsStr>, fallbacks: &[PathBuf]) -> anyhow::Result<PathBuf> {
     let found = path
         .into_iter()
         .flat_map(std::env::split_paths)
         .map(|dir| dir.join("tailscale"))
-        .chain(fallback.map(Path::to_path_buf))
-        .find(|path| {
-            path.metadata()
-                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        })
+        .chain(fallbacks.iter().cloned())
+        .find(|path| is_executable(path))
         .context("Tailscale was not found. Install Tailscale or add its CLI to PATH.")?;
     std::path::absolute(&found).context("Could not resolve the local Tailscale executable")
+}
+
+/// Whether `path` is a regular file the helm itself may execute, asked of the kernel (`faccessat` with the effective
+/// ids, which also sees ACLs) because that is the check the Tailscale child's `execve` will face.
+///
+/// Any execute bit alone is not enough: a file of the user's own with mode 0641 has one, but not for its owner. Taking
+/// it would end discovery on a file that cannot run, so a user's broken `~/Applications` copy would hide a working
+/// `/Applications` one (or a later PATH entry). The terminal host's `PATH` search makes the same check for the same
+/// reason.
+fn is_executable(path: &Path) -> bool {
+    let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: faccessat with a valid NUL-terminated path and no out data.
+    let executable = unsafe {
+        libc::faccessat(
+            libc::AT_FDCWD,
+            c_path.as_ptr(),
+            libc::X_OK,
+            libc::AT_EACCESS,
+        )
+    } == 0;
+    executable && path.metadata().is_ok_and(|meta| meta.is_file())
 }
 
 /// Keep the address format guidance when registration or an edit refuses an otherwise usable SSH destination.
@@ -804,29 +847,140 @@ mod tests {
         }
     }
 
-    /// Tailscale discovery uses only the supplied directories, with the app executable as the fallback.
+    /// Discovery takes the first executable in a fixed order: `tailscale` on PATH, then each app-bundle fallback in the
+    /// order given (on macOS, `~/Applications` before `/Applications`, R-8NGCK).
+    ///
+    /// Why: a Mac can have the CLI on PATH, the app in the user's own Applications folder, the app in /Applications, or
+    /// any mix, and a file that exists but cannot be run must never stop the search early. Spec: PATH wins over both
+    /// fallbacks; the user's app wins over the system one; a missing or non-executable entry anywhere (including one
+    /// whose only execute bit is for other users) falls through to the next executable one; nothing executable is an
+    /// error. Only the supplied directories are searched, so the test machine's own Tailscale install does not matter.
     #[farhelm_testtrace::test]
     fn discovers_executable_cli() {
         let dir = tempfile::tempdir().unwrap();
-        // The fallback lives outside the searched directory: on a case-insensitive volume (a Mac's default) a
-        // `Tailscale` beside the PATH entry would also answer as `tailscale` and hide the fallback.
-        let bundle = dir.path().join("Tailscale.app/Contents/MacOS");
-        std::fs::create_dir_all(&bundle).unwrap();
-        let alternate = bundle.join("Tailscale");
-        assert!(find_program(Some(dir.path().as_os_str()), Some(&alternate)).is_err());
-        std::fs::write(&alternate, "").unwrap();
-        std::fs::set_permissions(&alternate, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(
-            find_program(Some(dir.path().as_os_str()), Some(&alternate)).unwrap(),
-            alternate
+        // Each candidate lives in a directory of its own: on a case-insensitive volume (a Mac's default) an app
+        // executable `Tailscale` beside the PATH entry would also answer as `tailscale` and hide the fallback order.
+        let path_dir = dir.path().join("bin");
+        let bundle = "Applications/Tailscale.app/Contents/MacOS";
+        let user_bundle = dir.path().join("home").join(bundle);
+        let system_bundle = dir.path().join("system").join(bundle);
+        for created in [&path_dir, &user_bundle, &system_bundle] {
+            std::fs::create_dir_all(created).unwrap();
+        }
+        let on_path = path_dir.join("tailscale");
+        let user = user_bundle.join("Tailscale");
+        let system = system_bundle.join("Tailscale");
+        let fallbacks = [user.clone(), system.clone()];
+        let search = Some(path_dir.as_os_str());
+        let install = |file: &Path, mode: u32| {
+            std::fs::write(file, "").unwrap();
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(
+                file.metadata().unwrap().permissions().mode() & 0o777,
+                mode,
+                "premise: {} has mode {mode:o}",
+                file.display()
+            );
+        };
+
+        assert!(
+            find_program(search, &fallbacks).is_err(),
+            "nothing installed"
         );
-        let on_path = dir.path().join("tailscale");
-        std::fs::write(&on_path, "").unwrap();
-        std::fs::set_permissions(&on_path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        install(&system, 0o700);
         assert_eq!(
-            find_program(Some(dir.path().as_os_str()), Some(&alternate)).unwrap(),
-            on_path
+            find_program(search, &fallbacks).unwrap(),
+            system,
+            "only /Applications"
         );
+        install(&user, 0o600);
+        assert_eq!(
+            find_program(search, &fallbacks).unwrap(),
+            system,
+            "a non-executable user app falls through"
+        );
+        // Mode 0641 sets an execute bit, but only for other users, so its owner cannot run it. Whether uid 0 may run it
+        // depends on its capabilities (a container can drop CAP_DAC_OVERRIDE), so the case runs only for an ordinary
+        // test account, where the answer is fixed.
+        // SAFETY: geteuid takes no arguments and reports the effective Unix uid of this process.
+        if unsafe { libc::geteuid() } != 0 {
+            install(&user, 0o641);
+            assert!(
+                !is_executable(&user),
+                "premise: the owner cannot run its own mode 0641 file"
+            );
+            assert_eq!(
+                find_program(search, &fallbacks).unwrap(),
+                system,
+                "a user app its owner cannot run falls through"
+            );
+        }
+        install(&user, 0o700);
+        assert_eq!(
+            find_program(search, &fallbacks).unwrap(),
+            user,
+            "the user's app wins"
+        );
+        install(&on_path, 0o600);
+        assert_eq!(
+            find_program(search, &fallbacks).unwrap(),
+            user,
+            "a non-executable PATH entry falls through"
+        );
+        install(&on_path, 0o700);
+        assert_eq!(
+            find_program(search, &fallbacks).unwrap(),
+            on_path,
+            "PATH wins"
+        );
+        assert_eq!(find_program(search, &[]).unwrap(), on_path, "PATH alone");
+
+        install(&on_path, 0o600);
+        install(&user, 0o600);
+        install(&system, 0o600);
+        assert!(
+            find_program(search, &fallbacks).is_err(),
+            "nothing executable"
+        );
+    }
+
+    /// The macOS fallbacks are the user's `~/Applications` app, then the `/Applications` one, and only the latter
+    /// without a usable home directory.
+    ///
+    /// Why: the user's own Applications folder comes first in Apple's search order, but a `HOME` that is unset, empty
+    /// or relative must not turn into a path resolved against the helm's working directory. Spec: an absolute `HOME`
+    /// gives `<home>/Applications/Tailscale.app/Contents/MacOS/Tailscale` then the `/Applications` one; an unset, empty
+    /// or relative `HOME` gives only the `/Applications` one; a `HOME` that is not UTF-8 is kept byte for byte
+    /// (R-039HR). The home directory is passed in, so the test never touches its own environment.
+    #[farhelm_testtrace::test]
+    fn macos_app_fallbacks_try_the_users_applications_first() {
+        let system = PathBuf::from("/Applications/Tailscale.app/Contents/MacOS/Tailscale");
+        assert_eq!(
+            macos_app_fallbacks(Some(OsStr::new("/Users/someone"))),
+            [
+                PathBuf::from("/Users/someone/Applications/Tailscale.app/Contents/MacOS/Tailscale"),
+                system.clone(),
+            ]
+        );
+        for home in [
+            None,
+            Some(OsStr::new("")),
+            Some(OsStr::new("relative/home")),
+        ] {
+            assert_eq!(
+                macos_app_fallbacks(home),
+                std::slice::from_ref(&system),
+                "{home:?}"
+            );
+        }
+        let raw = OsStr::from_bytes(b"/Users/caf\xe9");
+        let fallbacks = macos_app_fallbacks(Some(raw));
+        assert_eq!(fallbacks.len(), 2);
+        assert_eq!(
+            fallbacks[0].as_os_str().as_bytes(),
+            b"/Users/caf\xe9/Applications/Tailscale.app/Contents/MacOS/Tailscale".as_slice()
+        );
+        assert_eq!(fallbacks[1], system);
     }
 
     /// A later lookup must leave the earlier prepared command pointing at its own complete pin file.
