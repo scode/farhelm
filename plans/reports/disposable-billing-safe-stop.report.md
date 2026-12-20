@@ -82,3 +82,48 @@ All four PRs passed Opus 5.5 high review after corrections. Independent spec rev
 Review caught a bulk skip overwriting recovery and a refusal pointing to a hidden Resume. Both fixes were verified by
 delta review. Gemini 4 Neon high raised 12 wording issues across the stack. I addressed them in the owning PRs and
 verified the copy and matching test changes locally. No consent rule changed in that pass.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since the stack's base, main gained only this plan's own queue line and delivered
+report, so no other change could interact with it, and there was nothing for a separate cross-plan reviewer to examine.
+The rebase applied cleanly and left the plan's changes exactly as delivered.
+
+#### The landing's spec review
+
+It was skipped, as the landing rules allow when all four of these hold: (1) the executor's whole-stack spec review was
+complete and ended with no open findings (its one fix, an error message that told the user to use Resume on a
+disconnected container host where Resume was not shown, was verified by a delta review, and the later wording fixes were
+checked locally); (2) this was the only plan in the round; (3) main gained only queue bookkeeping since the stack's
+base; (4) the rebase changed nothing in the plan's diff.
+
+#### Fixes the landing made
+
+None. Nothing in the executor's report was made untrue by the landing.
+
+#### Checks
+
+Checks run now, on the stack rebased onto the latest main. These passed:
+
+- `python3 -B scripts/spec-for check` (0 errors)
+- `cargo fmt --all -- --check`
+- `dprint check` on the 21 added or changed Markdown files
+- `python3 releasing/check-changelog.py format`
+- `python3 -B scripts/todo-picker.py check`
+- `python3 scripts/check-agents-md.py` (no errors; its one warning is about an archived triage record this plan does not
+  touch)
+- `python -B scripts/check-test-sleeps.py` (no unexplained delays)
+- `git diff --check` on the stack's changes
+
+After the merges, the landing confirmed that main matches the tested tree outside the plan queue's own files.
+
+Reused: the executor's runs, listed in the report above, chiefly the final recorder run of the session list, session
+pane, operations, helm and protocol library tests (1,362 passed, run `64d6c80c-1d2a-4240-bc86-a24cc01dc222`), the
+locally inspected confirmation and outcome screens, and all-target `cargo clippy` with warnings denied for the helm,
+protocol and GUI crates. They still apply: the rebase left the plan's changes exactly as delivered, the landing changed
+nothing, and main gained no code since the stack's base.
+
+Skipped: wider suites, since main gained no code and the executor's runs cover every changed decision; a run against a
+live, billed Tensorlake sandbox, for the reason the report gives; and on-demand CI, which landing does not require.
