@@ -126,10 +126,10 @@ credentials in the environments-credentials part.
 - R-DJ308: Container Suspend uses Podman pause, preserving processes and memory, with the exec connection closed first;
   Resume unpauses a suspended container or starts a stopped one.
 - R-BNK7N: Container suspend controls, card, rows and Stop and suspend outcomes follow the sandbox pattern, saying
-  freezing frees CPU while memory stays in use on the host. Containers keep plain Stop alongside Stop and suspend
-  (R-D683N).
-- R-D683N: Plain Stop ends the selected agent and tabs and leaves the container running; Stop and suspend finishes
-  ordinary Stop before pausing the whole container.
+  freezing frees CPU while memory stays in use on the host. Containers keep plain Stop alongside Stop and suspend in
+  bulk too (R-D683N).
+- R-D683N: Plain Stop ends the selected agent and tabs and leaves the container running; Stop and suspend finishes every
+  selected Stop cleanly before pausing the whole container.
 - R-H5CYA: Container Suspend and Resume affect any leftover sessions in the container too.
 - R-3B3G0: When the helm finds a container Stopped while connected to its host (reboot, external stop, OOM kill), it
   attempts one automatic start.
@@ -561,16 +561,19 @@ review
 
 ### R-BNK7N: Suspend follows the sandbox pattern
 
+Bulk Suspend, Resume and Stop and suspend group sessions by container, even when several containers run on one machine
+(R-KS7NC). The grouped question explains that paused containers still use memory.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::the_suspended_detail_and_the_names_are_the_providers,
 test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_cards_words_and_resume_follow_the_host
 
 ### R-D683N: Stop and Stop and suspend
 
-Plain Stop and Stop and suspend keep their ordinary chosen-session meaning; Stop and suspend then suspends the whole
-container.
+The marked bar and menu offer both plain Stop and Stop and suspend for eligible containers. Both stop only the selected
+sessions. Stop and suspend then pauses the whole container under the same conditions as a sandbox (R-CCZG5).
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::marked_containers_offer_both_stops,
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::an_environment_sessions_stop_question_offers_stop_and_suspend,
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::stop_and_suspend_asks_after_its_read_and_sends_the_clicked_guards,
 review

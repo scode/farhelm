@@ -460,6 +460,20 @@ retired: R-CVE73
 - 2026-12-19 (R-X4PSX): the maintainer confirmed that plain bulk Stop skips session-owned billed environments and
   sessions whose host ownership or provider Farhelm can't verify. Skipped rows keep their marks and explain why, so
   stopping a group can't silently leave a session's own sandbox billing. Source: `disposable-billing-safe-stop`, Q4.
+- 2026-12-20 (R-0QQ0X, R-N0VYH, R-CR7XB, R-HXPNJ, R-BTHWQ, R-MVW5B, R-G7ACS) The maintainer extended the 2026-12-19
+  activity exception to fresh Running status on each eligible marked Stop target whose guard permits stopping a running
+  agent. Quiet hosts with unmarked Idle sessions alone need no question. Skipping session confirmations skips only the
+  tab trigger for Stop and suspend. Mixed selections and active or uncertain hosts still get one question listing the
+  other sessions on every included host. The question can lose targets but never gain them. Resume never asks, even for
+  mixed selections. Source: planning of `disposable-bulk-lifecycle`.
+- 2026-12-20 (R-X4PSX, R-XDAA9, R-RY01J, R-3VDST, R-JNWNQ, R-BNK7N, R-D683N, R-KCWCF, R-KS7NC) The maintainer confirmed
+  grouped environment actions on both marked surfaces, including Stop and suspend alongside plain Stop for Podman
+  containers. Omit plain Stop for billed and retired rows alone, but keep it visible when a non-retired host is
+  unresolved. Source: planning of `disposable-bulk-lifecycle`.
+- 2026-12-20 (R-Q4DVY, R-87FAP, R-CCZG5) The maintainer confirmed that a busy marked sibling holds back the host. Once
+  Stops start, continue after a failure but withhold Suspend and its recovery button there. Explain why on siblings
+  without implying their Stops failed. Admitted failures clear marks like successes. Skipped rows stay marked. Source:
+  planning of `disposable-bulk-lifecycle`.
 
 ## Keyboard focus rulebook
 

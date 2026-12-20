@@ -98,8 +98,7 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 - R-SQ92G: If the replacement is admitted first, Delete removes only the source and Replace succeeds even if it finds
   the source already gone. If Delete seals the sandbox first, creation fails and Replace reports the sandbox is being
   deleted.
-- R-KCWCF: Save as template from an environment launch and bulk Suspend/Resume/Stop and suspend are deferred (not
-  offered).
+- R-KCWCF: Save as template from an environment launch is deferred.
 
 **Delete and the seal**
 
@@ -176,8 +175,8 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   condenses to Stop & suspend to fit beside a tunnel pill at 650 pixels (R-57121).
 - R-W3T7H: Suspend freezes processes without stopping them and Resume continues them; both act on the whole sandbox,
   including leftover sessions.
-- R-N0VYH: Session Suspend uses the host Suspend activity check and confirmation. Stop and suspend excludes only the
-  clicked session's own Running status from that check.
+- R-N0VYH: Session Suspend uses the host activity check. Stop and suspend exempts only fresh Running status on the
+  clicked session or, in bulk, on eligible marked targets whose Stop permits stopping a running agent.
 - R-HE14H: While suspended, Resume is the filled primary control with a play glyph. Stop and suspend, Restart and
   Replace are disabled. Clone and Delete stay available.
 - R-N6RSX: The suspended unavailable card says "Session suspended", explains preserved processes and snapshot-storage
@@ -193,11 +192,12 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   provider is unresolved, withhold plain Stop and explain why. The helm refuses plain UI Stop on session-owned
   sandboxes. Standalone sandboxes and single-session agent Stop keep plain Stop.
 - R-JNWNQ: Stop and suspend is the only stop control in the sandbox row menu and open-session header, even with session
-  confirmations skipped. Its description and hover help warn that other sessions freeze until Resume.
-- R-CCZG5: Stop and suspend requests host Suspend only after a clean Stop. Incomplete cleanup skips suspension and, like
-  a failed Suspend after a clean Stop, offers an activity-checked Suspend recovery button.
+  confirmations skipped. Its description and hover help, including on both marked surfaces, warn that other sessions
+  freeze until Resume.
+- R-CCZG5: Stop and suspend requests host Suspend only after all selected Stops finish cleanly. A failed Stop rules out
+  recovery for the group. Otherwise incomplete cleanup or a failed Suspend offers activity-checked Suspend.
 - R-KND66: If Stop and suspend has not finished within 20 seconds, the answer says it may still be running and that
-  suspension requires a clean Stop.
+  suspension requires every selected Stop on that host to finish cleanly.
 - R-QNYE5: The desktop shows the helm's Stop-and-suspend deadline as a neutral notice in the row, menu and header until
   the host is suspended/deleting or another action starts.
 - R-J29DE: A supervisor timeout during Stop and suspend appears as a Stop failure.
@@ -511,8 +511,7 @@ enforced_by: review
 
 ### R-KCWCF: Deferred conveniences
 
-Accepted gap: Save as template from an environment launch, and bulk Suspend, Resume and Stop and suspend, are not
-offered.
+Accepted gap: Save as template from an environment launch is not offered.
 
 enforced_by: review
 
@@ -764,11 +763,13 @@ review
 
 ### R-N0VYH: The same activity check as Hosts
 
-Stop ends the clicked program first. Its fresh Running status alone need not trigger a question. Unknown or stale status
-still does, even on that session. Every other session and the connected host and complete, fresh listing requirements of
-R-0QQ0X still count. Open terminal tabs still prompt unless the user skips confirmations (R-HXPNJ).
+In grouped Stop and suspend, a skipped row or a Stop guarded by `refuse_if_agent_running` gets no exemption. Unknown or
+stale status still prompts even on selected sessions. Every other session and the connected host and complete, fresh
+listing requirements of R-0QQ0X still count. A confirmed Idle session alone needs no question. Open terminal tabs on a
+Stop target still prompt unless the user skips confirmations (R-HXPNJ).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_headers_suspend_asks_after_its_read,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::only_unconditionally_stopped_fresh_running_rows_are_exempt,
 test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::tabless_stop_and_suspend_ignores_only_its_own_work,
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::suspend_reads_its_hosts_own_listing_before_going_ahead
 
@@ -813,7 +814,8 @@ review
 ### R-JNWNQ: Stop and suspend is the only stop control
 
 The description and hover help say that other sessions freeze until Resume. A quiet host can proceed without a question,
-so the control itself must explain the scope.
+so the control itself must explain the scope. On the marked bar and combined menu, plain Stop can appear alongside Stop
+and suspend for other sessions but never targets a session-owned sandbox (R-X4PSX).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::stop_and_suspend_from_the_menu_describes_only_the_remaining_tabs,
@@ -821,20 +823,26 @@ review
 
 ### R-CCZG5: Suspend only after a clean Stop
 
-The helm marks incomplete cleanup with `StopAndSuspendCleanupIncomplete` and a failed Suspend after a clean Stop with
-`StopAndSuspendSuspendFailed`. Both show the helm's explanation without a Stop prefix. The row and the banner below the
-open session's header offer Suspend alongside it. The menu already has Suspend. Recovery checks host activity afresh,
-including the clicked session, and never retries Stop. It clears when the host is suspended or deleting, or when the
-user starts another action on the session.
+For one session the helm marks incomplete cleanup with `StopAndSuspendCleanupIncomplete` and a failed Suspend after a
+clean Stop with `StopAndSuspendSuspendFailed`. Both show the helm's explanation without a Stop prefix. The row and the
+banner below the open session's header offer Suspend alongside it. The menu already has Suspend. Recovery checks host
+activity afresh, including the clicked session, and never retries Stop. It clears when the host is suspended or
+deleting, or when the user starts another action on the session.
+
+For grouped Stops, `SkippedCleanupIncomplete` and `Failed` after clean Stops offer the same recovery on each affected
+row. Preserve the cleanup notice on each session that has one. If any Stop fails, `SkippedStopFailed` takes precedence
+even over incomplete cleanup. Give no recovery button on that host. Show **Stop:** and the reason on failed rows. On
+siblings explain why suspension was withheld without a Stop prefix, alongside any cleanup notice.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::only_post_stop_failures_offer_recovery,
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::both_post_stop_markers_offer_only_checked_suspend,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_never_suspends_before_its_stop_finishes
 
 ### R-KND66: A slow Stop and suspend
 
-The answer says the action may or may not still be running and that suspension requires a clean Stop. The row and its
-host show the current state.
+One 20-second reply bound covers all selected Stops and Suspend on that host together. The work carries on after the
+answer. Each targeted row shows the neutral notice (R-QNYE5). The rows and host show the current state.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers_at_the_reply_bound_and_suspends_after

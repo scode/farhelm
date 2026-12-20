@@ -58,24 +58,28 @@ sessions-lifecycle, and the main pane in session-view.
 
 **The marked bar and bulk actions**
 
-- R-XDAA9: With any effective marks, the marked bar (count, Stop, Restart/Replace, Delete, metadata menu, Clear)
-  replaces the title, count and icon buttons; filters and warnings stay.
+- R-XDAA9: With any effective marks, the marked bar (count, applicable lifecycle actions, metadata menu, Clear) replaces
+  the title, count and icon buttons; filters and warnings stay.
 - R-RY01J: Bulk Stop and Delete target displayed marks outside environments being deleted. Stop also excludes retired
   sessions, sessions requiring Stop and suspend, and sessions whose host ownership or provider is unresolved. The bar
-  and marked menu omit Stop for retired-only marks. Otherwise they disable an action with no eligible targets and
-  explain why.
+  and marked menu omit plain Stop when every mark is retired or requires Stop and suspend. Unresolved hosts keep Stop
+  visible. Disable and explain any displayed Stop or Delete with no eligible target.
+- R-KS7NC: The bar and combined marked menu offer Stop and suspend, Suspend and Resume for eligible session-owned
+  sandboxes and containers. Each action takes all eligible marked sessions on a host together or none of them.
 - R-6WZNJ: Bulk Pin applies only to unpinned marked rows, Unpin only to pinned ones, and Mark read/unread and
   Mute/Unmute only to rows whose own menus offer them.
 - R-EG5RF: Bulk metadata choices reuse the ordinary writes and row-local errors, and clear the marks once their eligible
   writes are dispatched.
 - R-YRP81: Each bulk Stop, Delete or Restart/Replace batch sends one request at a time per host, hosts independently;
-  concurrent batches each keep their own pace.
+  concurrent batches each keep their own pace. Bulk Suspend, Resume and Stop and suspend send one request per host
+  concurrently across hosts.
 - R-7VQSH: Accepted queued rows stay pending until done; filtering or a listing failure neither cancels accepted work
   nor adds targets.
-- R-87FAP: A bulk failure stays on its own row without undoing siblings; each refused row gets the ordinary
-  action-specific not-started message.
-- R-Q4DVY: A finished batch clears its own targets only if the user made no newer marking choice and opened no marked
-  menu or bulk question since; otherwise the marks stay.
+- R-87FAP: Bulk failures stay on the affected rows. Explain each refusal on its row. For bulk environment actions a busy
+  marked sibling holds back its host. A failed Stop in Stop and suspend prevents suspension there but leaves the other
+  Stops and other hosts independent.
+- R-Q4DVY: A finished batch clears admitted targets, including failures, unless a newer marking choice, marked menu,
+  bulk question or bulk activity check intervened. Skipped rows keep their marks.
 - R-JB2D0: Pending bulk rows do not prevent opening sessions, marking other rows, Clear or actions on other rows.
 - R-Y9ZAR: Automatic selection after Delete waits for every admitted Delete to settle and never opens a session being
   deleted; pending Stops do not delay it.
@@ -414,8 +418,9 @@ enforced_by: review
 
 ### R-XDAA9: The marked bar
 
-The bar shows **N marked**, **Stop**, **Restart/Replace** (R-3V5KZ), **Delete**, a metadata menu and Clear. The filters
-and any truncation or unsupported-filter warning remain available.
+The bar shows **N marked**, **Stop** (R-RY01J), **Restart/Replace** (R-3V5KZ), applicable **Stop and suspend**,
+**Suspend** and **Resume** (R-KS7NC), **Delete**, a metadata menu and Clear. The filters and any truncation or
+unsupported-filter warning remain available.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::the_bar_replaces_the_heading_and_the_cut_band_stays
@@ -423,8 +428,9 @@ test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::the_bar_replaces_
 ### R-RY01J: Bulk Stop and Delete targets
 
 Both actions take the marked rows displayed at acceptance, subject to these exclusions. Retired containerized sessions
-support only Delete. The bar and marked menu omit Stop when every displayed mark is retired. Otherwise, when every
-target of an action is excluded, both surfaces disable it with help explaining why.
+support only Delete. The bar and marked menu omit plain Stop when every displayed mark is retired or belongs to a
+session-owned billed sandbox. Otherwise, when every target of Stop or Delete is excluded, both surfaces disable that
+action with help explaining why. Even one unresolved non-retired row keeps plain Stop visible.
 
 Plain bulk Stop includes ordinary hosts, standalone Tensorlake hosts and Podman containers. It skips session-owned
 environments whose provider replaces plain Stop with Stop and suspend, and sessions whose host details Farhelm can't
@@ -434,7 +440,8 @@ session listing failure alone still leaves accepted work intact (R-7VQSH).
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_explains_exclusions_and_keeps_their_marks,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::queued_stop_checks_the_registry_at_dispatch,
-test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::unresolved_hosts_disable_both_marked_stop_controls
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::unresolved_hosts_disable_both_marked_stop_controls,
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::marked_environment_controls_follow_the_host_phase
 
 ### R-6WZNJ: Bulk metadata targets
 
@@ -447,13 +454,42 @@ test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::the_marked_menu_m
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::metadata_writes_go_once_per_eligible_row_and_clear_the_marks
 
+### R-KS7NC: Acting on marked environments
+
+Show each environment action when at least one displayed mark qualifies. Group by environment host in display order.
+Only session-owned Tensorlake sandboxes and Podman containers qualify. Skip standalone hosts (including standalone
+Tensorlake hosts), retired sessions, environments changing state or being deleted, and hosts whose phase or pending
+launch rules out the action (R-ETMN8). After a failed host refresh a retained host still permits Resume or Suspend where
+otherwise available, with activity uncertain for Suspend. Stop and suspend needs current host details.
+
+Check activity once per host before either action that can suspend (R-BTHWQ). Check the marks, host phase and pending
+launches again after the reads and before dispatch. Hold every eligible marked session on a host for the duration of its
+request. If any marked sibling is locally busy, release the holds just taken there and send nothing to that host
+(R-87FAP).
+
+Suspend and Resume clear pending work on success or a 504 carry-on reply. Follow host updates for the latter. Report
+other failures on each affected row with the action name. For Stop and suspend, a 200 reports each Stop and the host's
+suspension outcome separately (R-CCZG5). Only the helm's marked 504 is a neutral deadline notice on each target
+(R-QNYE5). An unmarked timeout or other request failure reports a Stop failure.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::marked_environment_controls_follow_the_host_phase,
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::marked_containers_offer_both_stops,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_failed_registry_still_allows_checked_suspend,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::grouped_stop_holds_siblings_and_settles_each_result,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::only_a_marked_deadline_is_neutral, review
+
 ### R-YRP81: Batches run one request per host at a time
 
 Different hosts progress independently. A second batch started while the first is still running has its own pace, so it
 can send to a host the first batch is also working on.
 
+For Suspend, Resume and Stop and suspend the one request covers all targets on that host, even for a single marked
+session. In Stop and suspend the helm runs the selected Stops sequentially before attempting one Suspend.
+
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_sends_one_request_per_host_and_a_second_batch_keeps_its_own_pace
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_sends_one_request_per_host_and_a_second_batch_keeps_its_own_pace,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::grouped_stop_holds_siblings_and_settles_each_result
 
 ### R-7VQSH: Accepted work is neither cancelled nor widened
 
@@ -465,9 +501,14 @@ test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::an_action_keeps_i
 
 ### R-87FAP: Bulk failures stay on their rows
 
-A row engaged by its own question or rename also gets the ordinary not-started message.
+Each refused row, including one engaged by its own question or rename, gets the ordinary action-specific not-started
+message. With a locally busy sibling in a bulk environment action every marked row withheld on that host gets a
+not-started explanation. A host failure stays on that host's marked rows. Once grouped Stops start, a failure leaves the
+remaining Stops to run. Report it on the failed row and explain the withheld suspension on siblings without labelling
+their Stops failures (R-CCZG5). Never undo successful work.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_busy_sibling_withholds_only_its_host,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_refused_row_keeps_its_line_and_its_siblings_go_on,
 test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::a_busy_row_gets_the_not_started_line_until_its_next_operation
 
@@ -478,8 +519,13 @@ refused, but only if the user has made no newer marking choice and opened no mar
 Otherwise it leaves the current marks alone, its original targets included, even if that newer menu or question was then
 cancelled. A row that the bulk Stop host check excludes at dispatch (R-X4PSX) leaves the batch and keeps its mark.
 
+Starting a bulk activity check counts as a newer marking choice for earlier batches. Before acceptance, keep only
+original targets still displayed and marked. Environment actions leave excluded rows marked. Once admitted, even a
+failed row or one refused for a busy sibling follows the ordinary batch completion rule.
+
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::completion_keeps_the_marks_of_a_later_question,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::queued_stop_checks_the_registry_at_dispatch,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::an_activity_read_protects_marks_from_an_older_completion,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::completion_keeps_a_target_marked_again,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::completion_keeps_the_marks_under_a_later_menu
 
@@ -596,10 +642,11 @@ review
 
 ### R-3VDST: The combined marked menu
 
-The combined menu holds the bar's applicable lifecycle actions (**Restart/Replace**, **Stop**, **Delete**), then a
-divider and the metadata actions, each acting as the bar's control does. A right press or Shift+F10 on an unmarked row
-opens that row's own menu and leaves the marks as they are; with exactly one row marked, a right press or Shift+F10 on
-it opens its own menu. The row's ⋯ button always opens that row's own menu even while several rows are marked.
+The combined menu holds the bar's applicable lifecycle actions (**Restart/Replace**, **Stop**, **Stop and suspend**,
+**Suspend**, **Resume**, **Delete**), then a divider and the metadata actions, each acting as the bar's control does. A
+right press or Shift+F10 on an unmarked row opens that row's own menu and leaves the marks as they are; with exactly one
+row marked, a right press or Shift+F10 on it opens its own menu. The row's ⋯ button always opens that row's own menu
+even while several rows are marked.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::shift_f10_on_a_marked_row_opens_the_marked_menu_beside_it,

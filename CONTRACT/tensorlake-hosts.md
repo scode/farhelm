@@ -280,12 +280,15 @@ completely. Suspending without asking requires a connected host after the activi
 conclusive non-working statuses. A connected host with a pending or failed session refresh still asks. An offline or
 unknown host asks even when its cached listing is empty.
 
-Stop and suspend ends the clicked program first, so only that session's fresh Running status is exempt. Its own Unknown
-or stale status, every other session and the connection and listing checks still count (R-N0VYH).
+Stop and suspend exempts only the clicked session's fresh Running status. In bulk this applies per host to each eligible
+marked session whose Stop allows ending a running agent. Skipped rows, Unknown or stale status even on a target, every
+other session and the connection and listing checks still count (R-N0VYH). A confirmed Idle unmarked session does not by
+itself trigger the question.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::suspend_goes_at_once_when_every_session_there_is_idle,
-test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::suspend_asks_when_a_session_works_or_its_activity_is_unknown
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::suspend_asks_when_a_session_works_or_its_activity_is_unknown,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::only_unconditionally_stopped_fresh_running_rows_are_exempt
 
 ### R-D008V: The Suspend confirmation
 

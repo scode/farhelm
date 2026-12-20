@@ -141,10 +141,10 @@
 //! Shift-click, Shift-drag and Cmd-click (Ctrl-click on Linux) on a row mark sessions without opening them
 //! ([`marking`]). The marks
 //! belong to the UI session, and every frame projects them onto the rows it shows; while any is shown, the heading's
-//! band is the marked bar ("N marked", Stop, Delete, the marked menu's ⋯ and Clear) in place of the title, the count
-//! and the heading's actions, and Escape anywhere in the list's column clears them. Bulk Stop and Delete, their
-//! question and their per-host pacing are [`bulk`]'s; a bulk Delete's queued rows hold the automatic selection back as
-//! the Deletes in flight do.
+//! band shows the marked count and actions. Escape anywhere in the list's column clears the marks.
+//! [`bulk`] paces Stop and Delete per host. Queued Deletes hold back automatic selection just like
+//! Deletes in flight. [`bulk_environment`] groups marked sessions that share one environment, so
+//! suspending or resuming it takes one request regardless of how many sessions are marked.
 //!
 //! A retired containerized session supports Delete only, so its row, its menu and its open view withdraw everything
 //! else, and the marked bar's Stop leaves it out ([`retired`]).
@@ -156,7 +156,6 @@ pub(crate) mod age;
 mod attention;
 pub(crate) mod availability;
 pub(crate) mod bulk;
-#[allow(dead_code)]
 mod bulk_environment;
 pub(crate) mod delete;
 pub(crate) mod delete_notice;
