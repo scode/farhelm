@@ -197,15 +197,31 @@ raises, so callers can keep supervising a failed start. No timeout force-stops i
             self.processes.append(process)
             self.data['vms'][role]['run_pid'] = process.pid
             self.save()
-            deadline = time.monotonic() + 30
+            # Even for State alone, tart get queries disk capacity. On ASIF
+            # that can take the lock the hypervisor needs to open the image.
+            # Wait for a guest round trip before inspecting the disk. The
+            # desktop or user manager may still be starting at that point.
+            deadline = time.monotonic() + 120
+            booted = False
             while True:
                 if process.poll() is not None:
                     raise Refused('Tart exited before running state was established')
-                if self.state(role)['State'] == 'running':
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    pending = 'running state' if booted else 'guest command channel'
+                    raise Refused(f'Tart child still alive waiting for {pending} at startup timeout')
+                if not booted:
+                    try:
+                        self.command('exec', self.owned(role), '/bin/sh', '-c', ':',
+                                     capture_output=True, timeout=min(5, remaining))
+                    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                        pass
+                    else:
+                        booted = True
+                        continue
+                elif self.state(role)['State'] == 'running':
                     break
-                if time.monotonic() >= deadline:
-                    raise Refused('startup timed out; inspect the recorded process and live VM')
-                time.sleep(0.1)
+                time.sleep(min(0.5, max(0, deadline - time.monotonic())))
         except BaseException as error:
             self.record('result', event, display, f'Startup failed: {type(error).__name__}; inspect live state, no forced-stop fallback.')
             raise
