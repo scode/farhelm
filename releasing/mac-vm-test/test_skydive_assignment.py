@@ -26,6 +26,7 @@ class Assignment(unittest.TestCase):
     def render(self, pair, keys):
         """Every handoff has to identify the exact guest and define a stopping point."""
         text = assignment(self.run, pair, 'current-id', keys)
+        self.assertNotIn('~/', text)
         for token in ('current-id', 'test-window', 'Reply once', 'title and focus', 'authentication',
                       'Window menu', 'unrelated windows', 'Never grant permissions or sign in',
                       'Stop if the test requests OS permission or authentication',
@@ -37,7 +38,7 @@ class Assignment(unittest.TestCase):
             self.assertIn('top of the Hosts panel', text)
             self.assertIn('data kept', text)
             self.assertIn('Never repeat Uninstall', text)
-            self.assertEqual(text.count('~/trial/gone'), 1)
+            self.assertEqual(text.count('/Users/first/trial/gone'), 1)
         return text
 
     def test_installer(self):
@@ -52,7 +53,7 @@ class Assignment(unittest.TestCase):
                 self.assertIn('even with OK', text)
                 self.assertIn('systemd user service and unit', text)
                 self.assertIn('before touching either old session', text)
-            self.assertEqual(re.findall(r'~/trial/(\w+)', text), expected)
+            self.assertEqual(re.findall(r'/Users/first/trial/(\w+)', text), expected)
             for token in ('test-peer', 'chosen-model', '/Users/first', '/home/second'):
                 self.assertIn(token, text)
             self.assertNotIn('Send', text)
@@ -64,15 +65,16 @@ class Assignment(unittest.TestCase):
         """Authorize only one version-specific message, followed by the entire signed feed check."""
         self.run.data['plan']['candidate'] = 'v1.2.3-rc.1'
         text = assignment(self.run, INSTALLER, 'current-id', ['p2-feedback-send', 'p2-announcements'])
+        self.assertNotIn('~/', text)
         self.assertIn('[brick-test] v1.2.3-rc.1\n\nThis is an automated release brick test checking that '
                       'this release can send feedback; no action is needed.\n', text)
         self.assertEqual(text.count('Press Send once'), 1)
-        self.assertNotIn('~/trial/', text)
-        self.assertEqual(re.findall(r'~/p2/(\w+)', text), ['feed', 'bell', 'normal'])
+        self.assertNotIn('/Users/first/trial/', text)
+        self.assertEqual(re.findall(r'/Users/first/p2/(\w+)', text), ['feed', 'bell', 'normal'])
         self.assertIn('blank contact', text)
         self.assertIn('Farhelm brick test announcement', text)
         self.assertIn('action is gone', text)
-        self.assertLess(text.index('If no delivery'), text.index('~/p2/normal'))
+        self.assertLess(text.index('If no delivery'), text.index('/Users/first/p2/normal'))
 
     def test_other_pairs(self):
         """Keep probes on the right side of the UI changes that destroy their evidence."""
@@ -89,11 +91,11 @@ class Assignment(unittest.TestCase):
                 if 'addendum' in keys:
                     keys.append('extra-menu')
                 text = self.render(pair, keys)
-                self.assertEqual(re.findall(r'~/trial/(\w+)', text), expected)
+                self.assertEqual(re.findall(r'/Users/first/trial/(\w+)', text), expected)
                 self.assertEqual('Inspect the launch menu' in text, 'addendum' in keys)
                 self.assertEqual('extra-menu' in text, 'addendum' in keys)
                 self.assertEqual('counter-test-run' in text, pair.startswith('upgrade-'))
-                self.assertNotIn('~/p2/', text)
+                self.assertNotIn('/Users/first/p2/', text)
                 if pair == REMOTE_MAC_PASS:
                     self.assertIn('launchd job and plist', text)
                 if pair == 'fresh':
@@ -102,6 +104,24 @@ class Assignment(unittest.TestCase):
                     if row['gui']:
                         self.assertTrue(states(pair, key), key)
                         self.assertIn(', '.join(states(pair, key)), text)
+
+    def test_shell_paths(self):
+        """Quote each guest's own home in commands. Keep folder fields and the addendum literal."""
+        self.entry['homes'] = {'local': '/Users/a b', 'remote': '/home/a;id'}
+        self.entry['pending_task']['addendum'] = 'Compare ~/trial/install with the notes.'
+        pair = 'upgrade-v1.2.2'
+        text = assignment(self.run, pair, 'current-id', list(checks(pair)))
+        self.assertIn("`'/Users/a b'/trial/install`", text)
+        self.assertIn('folder `/Users/a b`', text)
+        self.assertIn("`python3 '/home/a;id'/farhelm-brick-test/continuity.py run "
+                      "'/home/a;id'/farhelm-brick-test/counter-test-run`", text)
+        self.assertIn(self.entry['pending_task']['addendum'], text)
+
+    def test_missing_home(self):
+        """P2 must never guess the installer's home or fall back to a typed tilde."""
+        del self.entry['homes']
+        with self.assertRaisesRegex(Refused, 'guest home'):
+            assignment(self.run, INSTALLER, 'current-id', ['p2-feedback-send', 'p2-announcements'])
 
     def test_bonus_home(self):
         """Do not splice a guest-controlled second line into the operator's instructions."""

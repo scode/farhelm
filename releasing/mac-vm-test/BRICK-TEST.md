@@ -127,8 +127,9 @@ actual values for VERSION, DIR, PAIR and ID. The coordinator never launches Skyd
 3. In plan order, start `brick serve DIR PAIR` in a supervised foreground session that survives conversation turns.
    Retain the handle. Wait for readiness and check the exact Mac window and pinned peer. Run `brick ask DIR PAIR` once.
    Check the printed binding and commands against this pair. Hand over the entire assignment as one message and end the
-   turn. Keep the owner running. No intermediate probes through chat, confirmations or log requests. The short guest
-   commands share code with the trial. Always use the formal coordinator on the host.
+   turn. Keep the owner running. No intermediate probes through chat, confirmations or log requests. The guest commands
+   share code with the trial. Always use the formal coordinator on the host. Keep the absolute paths from the guest
+   probes. Tart can drop a leading tilde, turning a helper path into a path from the filesystem root.
 4. Recheck status, owner and pending ID on return. Follow [Import a stopped reply](#import-a-stopped-reply). Inspect the
    retained evidence and report the cumulative table after each import. Include the runner, the reliance on visual
    testimony, exchange count, observed waits and unknown intervals. Don't count chat gaps as active time. No
@@ -764,7 +765,7 @@ The bonus checkpoint names retain RECIPE's broader acceptance obligations:
 | Both    | `addendum`              | Filled addendum and applicable extra checks.                                                   |
 
 The tester selects the branch automatically immediately before the first upgrade action. For Skydive the assigned
-`~/trial/upgrade` does this in the guest. Inspect the selection after import. For a separate guest-native inspection,
+`upgrade` helper does this in the guest. Inspect the selection after import. For a separate guest-native inspection,
 `python3 -B releasing/mac-vm-test/brick_test.py select-update "$test_run" <upgrade-pass>` reobserves `/latest` and saves
 `latest-at-selection.json`. Follow the reported `ordinary`, `override` or `manual` branch in RECIPE. Override support
 comes from that actual **old** tag's source. `p0-installer-upgrade` always selects the manual installer branch;

@@ -73,19 +73,18 @@ guest sequence owns ordering and assigns a fresh evidence file to each observati
     signed = Path(ctx['signed_inputs'])
     first = signed if fresh else ops.pass_dir / 'old-signed-inputs'
     if action == 'stage':
-        # The trial only uses agents on the installer pair. Full runs also
-        # need them on the historical and bonus fresh pairs.
-        agents = pair in (INSTALLER, 'fresh') or historical
         if pair == INSTALLER:
             ops.perform('prerequisites')
         ops.perform('fixture_clean')
         facts['clean'] = json.loads((ops.work / 'fixture-clean.json').read_text())
-        require_clean_pair(facts['clean'], 'remote-mac' if pair == 'p1-remote-mac' else 'linux')
-        if agents:
-            homes = {row['role']: row['home'] for row in facts['clean']['observations']}
-            if homes['mac'] != str(ops.home) or not homes['linux'].isprintable():
-                raise RuntimeError('invalid guest home')
-            facts['homes'] = {'local': homes['mac'], 'remote': homes['linux']}
+        peer = 'remote-mac' if pair == 'p1-remote-mac' else 'linux'
+        require_clean_pair(facts['clean'], peer)
+        # Even pairs without agent launches need the absolute path to the
+        # wrappers. P2 reuses the installer pair's binding without a new clean probe.
+        homes = {row['role']: row['home'] for row in facts['clean']['observations']}
+        if homes['mac'] != str(ops.home) or not homes[peer].isprintable():
+            raise RuntimeError('invalid guest home')
+        facts['homes'] = {'local': homes['mac'], 'remote': homes[peer]}
         facts['candidate'] = ops.perform('verify_candidate')['verification']
         digest = facts['candidate']['sha256sums_sha256']
         if digest != ctx['digest']:

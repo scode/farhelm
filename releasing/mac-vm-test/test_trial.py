@@ -73,7 +73,7 @@ class Conversation(unittest.TestCase):
         text = self.step('ask')
         self.id = self.entry['pending_task']['id']
         self.assertIn(self.id, text)
-        self.assertIn('~/trial/install', text)
+        self.assertIn('/Users/test/trial/install', text)
         path = self.entry['update_path']
         self.rows = {'stage': self.stage}
         if pair == INSTALLER:

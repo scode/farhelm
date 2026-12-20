@@ -47,10 +47,14 @@ class TrialGuestTests(unittest.TestCase):
         self.ops.task['pass_id'] = FRESH
         report = json.loads((self.inputs / 'verification.json').read_text())
         self.ops.perform.side_effect = [None, {'verification': report}]
-        (self.ops.work / 'fixture-clean.json').write_text('{}')
+        homes = {'local': str(self.ops.home), 'remote': '/home/other'}
+        clean = dict(observations=[dict(role='mac', home=homes['local']), dict(role='linux', home=homes['remote'])])
+        (self.ops.work / 'fixture-clean.json').write_text(json.dumps(clean))
+        facts = {}
         with patch('fixture_probe.require_clean_pair') as verify:
-            command = observe(self.ops, 'stage', {})
-        verify.assert_called_once_with({}, 'linux')
+            command = observe(self.ops, 'stage', facts)
+        self.assertEqual(facts['homes'], homes)
+        verify.assert_called_once_with(clean, 'linux')
         self.assertEqual([call.args[0] for call in self.ops.perform.call_args_list], ['fixture_clean', 'verify_candidate'])
         self.assertIn('FARHELM_VERSION=v1.1.0', command)
         self.assertIn('-u FARHELM_INSTALL_SUMS_FILE', command)

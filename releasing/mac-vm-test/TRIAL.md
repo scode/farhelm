@@ -97,36 +97,37 @@ operator is still active or ownership or export is uncertain.
 The generated assignment supplies the actual window, commands, versions, verified sources, branch conditions, wait
 limits and stopping points. All pairs require the previous stable's key ring, exact trusted version comment, signed
 checksum file and matching installer hash. Compare the candidate checksum-file digest with the plan. This verification
-is independent of the hand-run installer. The guest commands capture facts that a final snapshot would lose.
+is independent of the hand-run installer. The guest commands capture facts that a final snapshot would lose. The names
+below refer to helpers under the guest home. Use the absolute paths in the assignment. Tart can drop a leading tilde.
 
-- **Every pair.** `~/trial/install` runs the published version-path installer, verifies the installation before launch
-  and starts the app. Both upgrades require automatic updates off before the previous app's first launch. Check the
-  expected app version, usable list and connected Local against the initial machine observations.
+- **Every pair.** `install` runs the published version-path installer, verifies the installation before launch and
+  starts the app. Both upgrades require automatic updates off before the previous app's first launch. Check the expected
+  app version, usable list and connected Local against the initial machine observations.
 - **Fresh** (`fresh-install`). The initial version is the candidate. End here.
-- **Stable updater** (`click-to-upgrade`). `~/trial/upgrade` rechecks the public default. Leave the previous app open on
-  ORDINARY. On QUIT FOR OVERRIDE quit normally and run `~/trial/override` for a verified exit and controlled launch with
-  the startup announcement. Require the old app's Check for updates to discover and install the candidate. Unavailable
+- **Stable updater** (`click-to-upgrade`). `upgrade` rechecks the public default. Leave the previous app open on
+  ORDINARY. On QUIT FOR OVERRIDE quit normally and run `override` for a verified exit and controlled launch with the
+  startup announcement. Require the old app's Check for updates to discover and install the candidate. Unavailable
   stable discovery fails this check. Never substitute a manual install.
 - **Installer** (`installer-upgrade`). On the previous stable provision the pinned Linux host through Add host.
-  `~/trial/upgrade` checks both old supervisors and the running remote service, rechecks the public default and runs the
+  `upgrade` checks both old supervisors and the running remote service, rechecks the public default and runs the
   candidate installer while the old app remains open. Only this install supplies `FARHELM_INSTALL_SUMS_FILE` alongside
   `FARHELM_VERSION`. It skips the old updater's probe and verification.
 - **Both upgrades.** If `/latest` advanced past the candidate, stop and replan. At the actual Restart to update offer,
-  `~/trial/pending` must establish candidate marker, bundle and CLI while the same previous app is running. Require the
-  real restart action once, automatic return, new process and usable candidate UI. No manual relaunch or supervisor
-  kill. After an override, check again in the returned app before `~/trial/check`. Compare the exact latest release
-  readout or tooltip against the fresh public observation. Generic “Up to date” or a default now identical to the
-  override can't establish removal. The updater pair ends with `~/trial/check`.
+  `pending` must establish candidate marker, bundle and CLI while the same previous app is running. Require the real
+  restart action once, automatic return, new process and usable candidate UI. No manual relaunch or supervisor kill.
+  After an override, check again in the returned app before `check`. Compare the exact latest release readout or tooltip
+  against the fresh public observation. Generic “Up to date” or a default now identical to the override can't establish
+  removal. The updater pair ends with `check`.
 - **Installer supervisors** (`local-supervisor-upgrade`, `remote-supervisor-upgrade`). After return exercise Local
-  Update if offered. Linux must update automatically. Run `~/trial/check` even if a host is still connecting. It checks
+  Update if offered. Linux must update automatically. Run `check` even if a host is still connecting. It checks
   relaunch, both candidate supervisors, the Linux service and empty session baselines. Require both connected and READY
   FOR AGENT TESTS before launching either agent. A missing supervisor version in a tooltip is fine when independently
   established.
 - **Installer agents** (`local-supervisor-agent`, `remote-supervisor-agent`). Require a new authenticated Codex session
   through Farhelm on Local, then another on the pinned remote. Check host, model, home folder, blank Initial prompt,
-  distinct questions in the visible terminals, meaningful answers and responsive prompts. Require `~/trial/local` before
-  the remote launch and `~/trial/remote` after its answer. Retain the independent new-session observations. Shell
-  commands and CLI versions can't substitute for agent turns.
+  distinct questions in the visible terminals, meaningful answers and responsive prompts. Require `local` before the
+  remote launch and `remote` after its answer. Retain the independent new-session observations. Shell commands and CLI
+  versions can't substitute for agent turns.
 
 ## Retire each pair
 
