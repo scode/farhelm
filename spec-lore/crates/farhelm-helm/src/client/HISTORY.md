@@ -31,3 +31,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   tries the host again, a known gap for a later code change; source: maintainer decision 2026-12-08
 - 2026-12-19 (R-9242Z): The maintainer approved keeping SSH’s error after a question for local display and Copy on
   failed host connections only. Setup still discards it. Source is the host-connection-diagnostics plan.
+- 2026-12-19 (R-9242Z): The maintainer extended the preceding decision to setup preflights. SSH error text after a
+  question can appear in the local GUI and Copy where offered. It stays out of logs, including automatic Update
+  failures, persistent state and agent replies. Source is decision 2 of the redaction-audit plan.

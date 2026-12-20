@@ -141,7 +141,7 @@ enum DeliveryTransport {
 /// [`CredentialDelivery::apply`].
 #[derive(Debug)]
 enum StepError {
-    /// A failure in fixed wording, reported as the pass's failure.
+    /// The pass can report this message directly, including on a save.
     Failed(String),
     /// The supervisor answered [`CredentialFileSync::Replaced`]: a helm
     /// connection it admitted after the one this pass delivers on has sent it
@@ -199,9 +199,8 @@ impl DeliveryTransport {
     }
 }
 
-/// The fixed wording of one state file's delivery failures. Fixed so a
-/// transport or supervisor diagnostic can never carry the content into a
-/// warning.
+/// Keep the affected file identifiable even when an upload's diagnostics
+/// have to be withheld because stdin contained the credential.
 struct FileWording {
     /// Prefix of the provisioning transport's temporary file, beside the file.
     temporary: &'static str,
@@ -215,13 +214,13 @@ impl FileWording {
         match slot {
             CredentialFileSlot::AgentCredentials => Self {
                 temporary: ".agent-credentials.farhelm-tmp-",
-                prepare: "could not prepare the managed launch credentials directory",
+                prepare: "could not prepare the folder for launch credentials",
                 install: "could not install the managed launch credentials",
                 remove: "could not remove the managed launch credentials",
             },
             CredentialFileSlot::GithubToken => Self {
                 temporary: ".github-token.farhelm-tmp-",
-                prepare: "could not prepare the GitHub token directory",
+                prepare: "could not prepare the folder for the GitHub token",
                 install: "could not install the GitHub token",
                 remove: "could not remove the managed GitHub token",
             },
@@ -1909,8 +1908,9 @@ impl CredentialDelivery {
     /// Over provisioning the helm installs the file itself in the recorded
     /// supervisor state directory; over the supervisor connection the
     /// supervisor writes into its own state directory, so no directory needs
-    /// to be known here. Failures carry fixed wording only; a Replaced answer
-    /// comes back as [`StepError::Replaced`] for the pass to judge.
+    /// to be known here. Only the upload sends secrets to the provisioning
+    /// backend. Directory creation and removal retain stderr (R-JP9V3).
+    /// A Replaced answer comes back as [`StepError::Replaced`] for the pass to judge.
     async fn sync_file(
         &self,
         row: &HostRow,
@@ -1950,7 +1950,7 @@ impl CredentialDelivery {
                             }],
                         )
                         .await
-                        .map_err(|error| error.redacted_reason(wording.prepare))?;
+                        .map_err(|error| format!("{} — {}", wording.prepare, error.rendered()))?;
                     let temporary = path.with_file_name(format!(
                         "{}{}",
                         wording.temporary,
@@ -1964,7 +1964,7 @@ impl CredentialDelivery {
                     backend
                         .remove_owned_file(target, &path)
                         .await
-                        .map_err(|error| error.redacted_reason(wording.remove))?;
+                        .map_err(|error| format!("{} — {}", wording.remove, error.rendered()))?;
                 }
                 Ok(())
             }
@@ -2146,9 +2146,10 @@ impl CredentialDelivery {
                     .backend
                     .as_ref()
                     .ok_or("credential delivery is unavailable")?;
-                let available = backend.setup_github_git(target).await.map_err(|error| {
-                    error.redacted_reason("could not configure GitHub's git helper")
-                })?;
+                let available = backend
+                    .setup_github_git(target)
+                    .await
+                    .map_err(|error| error.rendered())?;
                 if !available {
                     return Err(
                         "GitHub CLI (gh) is missing; private clones need gh installed".into(),
@@ -2325,7 +2326,7 @@ impl CredentialDelivery {
         backend
             .host_home(target)
             .await
-            .map_err(|error| error.redacted_reason("could not read the sandbox's home directory"))
+            .map_err(|error| error.rendered())
     }
 
     /// Retry a concurrent settings save once with the editor's latest bytes.
@@ -2348,7 +2349,7 @@ impl CredentialDelivery {
             let previous = backend
                 .read_small_file(target, &path)
                 .await
-                .map_err(|error| error.redacted_reason("could not read the agent settings"))?;
+                .map_err(|error| error.rendered())?;
             let Some(bytes) = merge(previous.as_deref())? else {
                 return Ok(());
             };
@@ -2364,7 +2365,10 @@ impl CredentialDelivery {
                 )
                 .await
                 .map_err(|error| {
-                    error.redacted_reason("could not prepare the agent settings directory")
+                    format!(
+                        "could not prepare the agent settings folder — {}",
+                        error.rendered()
+                    )
                 })?;
             let temporary =
                 path.with_file_name(format!(".{file}.farhelm-tmp-{}", uuid::Uuid::new_v4()));
@@ -2383,9 +2387,18 @@ impl CredentialDelivery {
                 .await
             {
                 Err(error)
-                    if error.context == super::backend::DESTINATION_CHANGED && attempt == 0 =>
+                    if error.install_refused(super::backend::DESTINATION_CHANGED)
+                        && attempt == 0 =>
                 {
                     continue;
+                }
+                // A linked document can already satisfy the seed. Only a
+                // required write hits this guard (R-VH8QE). Keep the upload's
+                // stderr private even when its exit identifies the cause.
+                Err(error)
+                    if regular_only && error.install_refused(super::backend::NOT_REGULAR) =>
+                {
+                    return Err(format!("~/{file} is a symlink or not a regular file"));
                 }
                 result => {
                     return result.map(|_| ()).map_err(|error| {

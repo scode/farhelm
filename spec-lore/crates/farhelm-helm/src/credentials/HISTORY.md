@@ -7,6 +7,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-13 (R-ZB1PF): confirmed that ordinary credential reads stay metadata only and that the explicit opt-in
   configuration export bundle is the one place a stored secret is returned to a client (delivery to hosts, R-52Y2H, is
   unchanged); source: planning questions page of the `config-export-import` plan
+- 2026-12-19 (R-JS8RW, R-4TX2C): The maintainer approved showing bounded, escaped stderr and exit status for non-secret
+  commands and structural settings parse errors with line and column in host details and credential replacement replies.
+  File contents and secret values stay private. Source is decision 3 of the redaction-audit plan.
 
 ## Protocol and schema changes
 

@@ -15,7 +15,6 @@ use super::{
 };
 use crate::manager::{HostSnapshot, HostState};
 use crate::store::{HostId, HostKind};
-use farhelm_proto::ui_channel::SshSignInOutcome;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::oneshot;
@@ -120,11 +119,11 @@ impl AttemptState {
             Self::PendingSignIn { incarnation, .. } if *incarnation != host.incarnation => false,
             Self::PendingSignIn { work, .. } => match work.sign_in.outcome() {
                 Some(SetupSettlement::Released | SetupSettlement::ReadyForManualAction) => false,
-                Some(SetupSettlement::Finished(SshSignInOutcome::Failed { reason })) => {
+                Some(SetupSettlement::Failed(reason)) => {
                     *self = Self::sign_in_failed(host, &reason);
                     true
                 }
-                Some(SetupSettlement::Finished(SshSignInOutcome::Ready)) => {
+                Some(SetupSettlement::Ready) => {
                     // The continuation can set busy itself while it admits the run. Keep its reservation
                     // until it reports the result, even if the host snapshot now looks busy or disabled.
                     match work.attempted.try_recv() {
@@ -262,8 +261,7 @@ pub(super) async fn scan(
             .await
         {
             Err(error) if error.is::<Pending>() => {
-                match begin_sign_in(service, &host, error.downcast::<Pending>()?, &helm_build).await
-                {
+                match begin_sign_in(service, &host, error.downcast::<Pending>()?).await {
                     Ok(Some(work)) => {
                         attempts.insert(
                             host.id,
@@ -295,26 +293,21 @@ pub(super) async fn scan(
     Ok(())
 }
 
-/// Neither an old plan nor a successful sign-in from an old connection can authorize new work.
-async fn still_eligible(
-    service: &ProvisioningService,
+/// Keep the eligibility check and the snapshot of existing progress
+/// together. Neither may outlive its connection or race another admission.
+async fn eligible_memory<'a>(
+    service: &'a ProvisioningService,
     host: &HostSnapshot,
-    helm_build: &str,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<Option<tokio::sync::MutexGuard<'a, super::ProvisioningMemory>>> {
     if service.store.preferences().await?.auto_update_remote_hosts == Some(false) {
-        return Ok(false);
+        return Ok(None);
     }
     let memory = service.memory.lock().await;
-    Ok(service.manager.status(host.id).is_some_and(|current| {
-        current.entry_uuid == host.entry_uuid
-            && current.incarnation == host.incarnation
-            && eligible(
-                host.kind,
-                &current.state,
-                memory.busy.contains(&host.id) || memory.manual_ssh_handoff_active(host.id),
-                helm_build,
-            )
-    }))
+    Ok((host.kind.panel_updates()
+        && !memory.busy.contains(&host.id)
+        && !memory.manual_ssh_handoff_active(host.id)
+        && service.automatic_connection_matches(host.id, &host.entry_uuid, host.incarnation))
+    .then_some(memory))
 }
 
 /// Once planning yields its slot, order prompt activation against a committing opt-out. The Ready continuation
@@ -328,20 +321,20 @@ async fn begin_sign_in(
     service: &Arc<ProvisioningService>,
     host: &HostSnapshot,
     pending: Pending,
-    helm_build: &str,
 ) -> anyhow::Result<Option<PendingUpdate>> {
     let Some(setup) = &service.setup_sign_in else {
         return Ok(None);
     };
     let _policy = service.automatic_update_admission.lock().await;
-    if !still_eligible(service, host, helm_build).await? {
-        return Ok(None);
-    }
-    let sign_in = setup.start_automatic(pending, service);
+    let sign_in = {
+        let Some(memory) = eligible_memory(service, host).await? else {
+            return Ok(None);
+        };
+        setup.start_automatic(pending, service, host.incarnation, &memory)
+    };
     let ready = sign_in.wait_ready();
     let service = Arc::downgrade(service);
     let host = host.clone();
-    let helm_build = helm_build.to_owned();
     let (finished, attempted) = oneshot::channel();
     let resume = tokio::spawn(async move {
         if !ready.await {
@@ -350,7 +343,11 @@ async fn begin_sign_in(
         let Some(service) = service.upgrade() else {
             return;
         };
-        let disposition = match still_eligible(&service, &host, &helm_build).await {
+        // Drop the progress lock before planning, which takes it again.
+        let eligible = eligible_memory(&service, &host)
+            .await
+            .map(|memory| memory.is_some());
+        let disposition = match eligible {
             Ok(true) => {
                 let plan = service.plan_update(host.id).await;
                 admit(&service, &host, plan, AutomaticAdmission::AnsweredSignIn).await

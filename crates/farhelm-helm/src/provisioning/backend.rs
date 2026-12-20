@@ -327,6 +327,12 @@ pub(crate) struct BackendFailure {
 /// Internal refusal identity, assigned from the final guard rather than peer text.
 pub(super) const DESTINATION_CHANGED: &str = "destination changed before replacement";
 
+/// A second merge cannot fix this. Only the fixed diagnosis may cross
+/// the upload boundary, since the document sent on stdin can contain tokens.
+pub(super) const NOT_REGULAR: &str = "the destination is a symlink or not a regular file";
+
+const CLEANUP_FAILED: &str = "; temporary cleanup also failed";
+
 /// Snapshot of a settings destination before merging its bytes. The Claude
 /// first-run file may be linked by the recipe image, so it needs a physical
 /// file at the selected path before replacement is allowed.
@@ -353,8 +359,18 @@ impl BackendFailure {
         }
     }
 
-    /// Preserve locally classified transport context through sensitive reads.
-    /// Arbitrary peer diagnostics still use the caller's fixed redaction.
+    /// A failed cleanup adds context but leaves the install guard's
+    /// refusal intact. Only compare against locally assigned reasons here.
+    pub(super) fn install_refused(&self, reason: &str) -> bool {
+        self.context
+            .strip_suffix(CLEANUP_FAILED)
+            .unwrap_or(&self.context)
+            == reason
+    }
+
+    /// Both the shell and probe call this only for a refusal classified
+    /// by `nested_session_failure`, which requires an observed SSH exit 255.
+    /// Keep the bare diagnosis for uploads and add the status in `rendered`.
     fn session_limit(reason: crate::transport::SessionLimitRefusal, stderr: String) -> Self {
         Self {
             context: reason.to_string(),
@@ -363,20 +379,8 @@ impl BackendFailure {
         }
     }
 
-    /// A credential-bearing command must never return its stderr. Only the
-    /// typed local diagnosis survives; matching peer text grants no exception.
-    pub(super) fn redacted(mut self, fallback: Self) -> Self {
-        if self.safe_refusal.is_some() {
-            self.stderr.clear();
-            self
-        } else {
-            fallback
-        }
-    }
-
-    /// Credential delivery and proxy inheritance redact at their warning
-    /// boundary. Preserve only the locally typed session-limit diagnosis there;
-    /// arbitrary backend or peer text must use the caller's fixed sentence.
+    /// Secret-bearing uploads suppress peer diagnostics. Only the locally
+    /// typed session-limit diagnosis survives, even if stderr looks identical.
     pub(crate) fn redacted_reason(&self, fallback: &str) -> String {
         if self.safe_refusal.is_some() {
             self.context.clone()
@@ -385,11 +389,22 @@ impl BackendFailure {
         }
     }
 
+    /// Bound and escape host stderr for progress and delivery warnings.
+    /// Use only on steps where the command did not receive a secret.
     pub(crate) fn rendered(&self) -> String {
-        if self.stderr.is_empty() {
-            self.context.clone()
+        let status = if self.safe_refusal.is_some() {
+            " (SSH exit status 255)"
         } else {
-            format!("{}: host stderr {}", self.context, peer_text(&self.stderr))
+            ""
+        };
+        if self.stderr.is_empty() {
+            format!("{}{status}", self.context)
+        } else {
+            format!(
+                "{}{status}: host stderr {}",
+                self.context,
+                peer_text(&self.stderr)
+            )
         }
     }
 }
@@ -1357,7 +1372,7 @@ impl SystemBackend {
                 Ok(()) => Ok(()),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(error) => Err(BackendFailure::new(
-                    format!("removing owned file {}", path.display()),
+                    format!("removing file {}", path.display()),
                     error.to_string(),
                 )),
             },
@@ -1365,7 +1380,7 @@ impl SystemBackend {
                 self.require_shell(
                     target,
                     &format!("rm -f -- {}", shell_path(path)?),
-                    "removing the remote owned file",
+                    "removing the file on the host",
                 )
                 .await?;
                 Ok(())
@@ -1459,7 +1474,7 @@ impl SystemBackend {
                     if let Some(expected) = expected {
                         let present = match tokio::fs::symlink_metadata(destination).await {
                             Ok(metadata) if expected.regular_only && !metadata.is_file() => {
-                                return Err(BackendFailure::new(DESTINATION_CHANGED, ""));
+                                return Err(BackendFailure::new(NOT_REGULAR, ""));
                             }
                             Ok(_) => true,
                             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
@@ -1492,27 +1507,27 @@ impl SystemBackend {
             ProvisioningTarget::Remote { route, .. } => {
                 async {
                     self.remote_put(route, source, temporary).await?;
-                    // Status 79 is reserved for a generation mismatch. Hash/read failures
-                    // use 78 so delivery never retries an ordinary transport or I/O error.
+                    // Only a generation mismatch (79) merits a second merge.
+                    // A link or special file (80) can also appear after a missing
+                    // file read, so check the type before either hash case.
+                    let dest = shell_path(destination)?;
+                    let regular_only = expected.is_some_and(|settings| settings.regular_only);
+                    let type_guard = if regular_only {
+                        format!("if [ -L {dest} ] || {{ [ -e {dest} ] && [ ! -f {dest} ]; }}; then exit 80; fi; ")
+                    } else {
+                        String::new()
+                    };
                     let generation_guard = match expected {
                         None => String::new(),
                         Some(ExpectedSettings { hash: None, .. }) => format!(
-                            "[ ! -e {dest} ] && [ ! -L {dest} ] || exit 79; ",
-                            dest = shell_path(destination)?
+                            "[ ! -e {dest} ] && [ ! -L {dest} ] || exit 79; "
                         ),
-                        Some(ExpectedSettings { hash: Some(hash), regular_only }) => {
-                            let dest = shell_path(destination)?;
-                            let path_guard = if regular_only {
-                                format!("[ -f {dest} ] && [ ! -L {dest} ] || exit 79; ")
-                            } else {
-                                format!("if [ ! -e {dest} ] && [ ! -L {dest} ]; then exit 79; fi; ")
-                            };
-                            format!(
-                                "{path_guard}old=$({sha}) || exit 78; [ \"${{old%% *}}\" = {hash} ] || exit 79; ",
-                                sha = remote_sha256sum(&dest),
-                                hash = crate::ssh::shell_quote(hash)
-                            )
-                        }
+                        Some(ExpectedSettings { hash: Some(hash), .. }) => format!(
+                            "if [ ! -e {dest} ] && [ ! -L {dest} ]; then exit 79; fi; \
+                             old=$({sha}) || exit 78; [ \"${{old%% *}}\" = {hash} ] || exit 79; ",
+                            sha = remote_sha256sum(&dest),
+                            hash = crate::ssh::shell_quote(hash)
+                        ),
                     };
                     // Keep the checksum input on stdin. GNU coreutils escapes
                     // backslashes and newlines in argument-based output; the
@@ -1524,12 +1539,11 @@ impl SystemBackend {
                                 "actual=$({}) || exit; \
                              [ \"${{actual%% *}}\" = {} ] || {{ \
                                printf '%s\\n' 'uploaded payload digest mismatch' >&2; exit 76; \
-                             }}; {generation_guard}chmod -- {mode:o} {} && mv -f -- {} {}",
+                             }}; {type_guard}{generation_guard}chmod -- {mode:o} {} && mv -f -- {} {dest}",
                                 remote_sha256sum(&shell_path(temporary)?),
                                 crate::ssh::shell_quote(source_hash),
                                 shell_path(temporary)?,
                                 shell_path(temporary)?,
-                                shell_path(destination)?
                             ),
                             COMMAND_TIMEOUT,
                         )
@@ -1538,6 +1552,8 @@ impl SystemBackend {
                         return Err(BackendFailure::new(
                             if output.code == Some(79) && expected.is_some() {
                                 DESTINATION_CHANGED.to_owned()
+                            } else if output.code == Some(80) && regular_only {
+                                NOT_REGULAR.to_owned()
                             } else {
                                 format!(
                                     "finishing the atomic {description} install: {}",
@@ -1553,13 +1569,9 @@ impl SystemBackend {
             }
         };
         if let Err(primary) = install {
-            if let Err(cleanup) = self.remove_owned_file(target, temporary).await {
-                return Err(BackendFailure::new(
-                    format!("{}; temporary cleanup also failed", primary.context),
-                    format!("{}; {}", primary.stderr, cleanup.rendered()),
-                ));
-            }
-            return Err(primary);
+            return Err(self
+                .cleanup_temporary_failure(target, temporary, primary)
+                .await);
         }
         Ok(ActionOutcome::Completed)
     }
@@ -1708,7 +1720,7 @@ impl SystemBackend {
         match self.remove_owned_file(target, temporary).await {
             Ok(()) => primary,
             Err(cleanup) => BackendFailure::new(
-                format!("{}; temporary cleanup also failed", primary.context),
+                format!("{}{CLEANUP_FAILED}", primary.context),
                 format!("{}; {}", primary.stderr, cleanup.rendered()),
             ),
         }
@@ -2279,6 +2291,19 @@ where
     // A tagged stderr stream has room for one additional record. The extra
     // space belongs only to a complete matching record, measured in raw bytes.
     let limit = MAX_CHILD_STREAM_BYTES + tag.as_ref().map_or(0, Tag::max_record_bytes);
+    // The owner turns a failed drain's prefix into host stderr. Stdout can
+    // contain a settings file even when the read fails halfway through.
+    let report = |detail: String, bytes: &[u8]| {
+        let _ = signal.send(DrainFailure {
+            stream: name,
+            detail,
+            prefix: if name == "stderr" {
+                bytes.to_vec()
+            } else {
+                Vec::new()
+            },
+        });
+    };
     let overflow = loop {
         match stream.read(&mut buffer).await {
             Ok(0) => break false,
@@ -2291,11 +2316,7 @@ where
             }
             Err(error) => {
                 kept.truncate(MAX_CHILD_STREAM_BYTES);
-                let _ = signal.send(DrainFailure {
-                    stream: name,
-                    detail: error.to_string(),
-                    prefix: kept.clone(),
-                });
+                report(error.to_string(), &kept);
                 return kept;
             }
         }
@@ -2308,11 +2329,10 @@ where
                 kept.drain(range);
             }
             kept.truncate(MAX_CHILD_STREAM_BYTES);
-            let _ = signal.send(DrainFailure {
-                stream: name,
-                detail: format!("exceeded the {MAX_CHILD_STREAM_BYTES}-byte limit"),
-                prefix: kept.clone(),
-            });
+            report(
+                format!("exceeded the {MAX_CHILD_STREAM_BYTES}-byte limit"),
+                &kept,
+            );
         }
     }
     kept
@@ -2723,30 +2743,29 @@ impl ProvisioningBackend for SystemBackend {
 
     async fn setup_github_git(&self, target: &ProvisioningTarget) -> Result<bool, BackendFailure> {
         let output = self.run_shell(target,
-            "command -v gh >/dev/null 2>&1 || exit 42\ngh auth setup-git --force --hostname github.com >/dev/null 2>&1",
+            "command -v gh >/dev/null 2>&1 || exit 42\ngh auth setup-git --force --hostname github.com >/dev/null",
             COMMAND_TIMEOUT).await?;
         match output.code {
             Some(0) => Ok(true),
             Some(42) => Ok(false),
             _ => Err(BackendFailure::new(
-                "could not configure GitHub's git helper",
-                "",
+                format!(
+                    "could not configure GitHub's git helper ({})",
+                    output.failure_status()
+                ),
+                output.stderr,
             )),
         }
     }
     async fn host_home(&self, target: &ProvisioningTarget) -> Result<PathBuf, BackendFailure> {
-        let failure = || BackendFailure::new("could not read the sandbox home", "");
+        let failure = || BackendFailure::new("could not read the host's home folder", "");
         let output = self
-            .run_shell(
+            .require_shell(
                 target,
                 "case \"$HOME\" in /*) cd -P -- \"$HOME\" && printf '%s' \"$PWD\" ;; *) exit 1 ;; esac",
-                COMMAND_TIMEOUT,
+                "could not read the host's home folder",
             )
-            .await
-            .map_err(|error| error.redacted(failure()))?;
-        if output.code != Some(0) {
-            return Err(failure());
-        }
+            .await?;
         let home = PathBuf::from(String::from_utf8(output.stdout).map_err(|_| failure())?);
         if !home.is_absolute() {
             return Err(failure());
@@ -3196,7 +3215,7 @@ impl ProvisioningBackend for SystemBackend {
                         .await
                         .map_err(|error| {
                             BackendFailure::new(
-                                format!("creating directory {}", directory.path.display()),
+                                format!("creating folder {}", directory.path.display()),
                                 error.to_string(),
                             )
                         })?;
@@ -3221,7 +3240,7 @@ impl ProvisioningBackend for SystemBackend {
                     })
                     .collect::<Result<Vec<_>, _>>()?
                     .join(" && ");
-                self.require_shell(target, &commands, "creating provisioning directories")
+                self.require_shell(target, &commands, "creating folders on the host")
                     .await?;
             }
         }
@@ -4537,6 +4556,40 @@ mod tests {
         assert!(failure.context.contains("exceeded the 65536-byte limit"));
     }
 
+    /// Delivery reads private documents on stdout. Even on overflow only
+    /// stderr can contribute bytes to an error, bounded for the host view.
+    #[farhelm_testtrace::test]
+    async fn failed_shell_keeps_only_bounded_stderr() {
+        let control = control_root();
+        let backend = SystemBackend::new(control.path().to_owned());
+        let target = ProvisioningTarget::Local;
+        let overflow = backend
+            .require_shell(
+                &target,
+                &format!(
+                    "printf 'private-token'; head -c {} /dev/zero",
+                    MAX_CHILD_STREAM_BYTES
+                ),
+                "fixture",
+            )
+            .await
+            .unwrap_err();
+        assert!(overflow.context.contains("stdout (exceeded"), "{overflow}");
+        assert!(overflow.stderr.is_empty());
+        let failure = backend
+            .require_shell(
+                &target,
+                "printf 'private-token'; printf 'denied\\n%2048sEND' '' >&2; exit 13",
+                "fixture",
+            )
+            .await
+            .unwrap_err()
+            .rendered();
+        assert!(failure.contains("exit status 13") && failure.contains("denied\\n"));
+        assert!(failure.ends_with("(truncated)"));
+        assert!(!failure.contains("END") && !failure.contains("private-token"));
+    }
+
     /// An empty source cannot fail a data write in the local input feeder.
     /// The earlier remote redirection failure must come from the status record.
     #[farhelm_testtrace::test]
@@ -4770,7 +4823,8 @@ mod tests {
 
     /// Launch setup can fail before any supervisor hello, through a normal
     /// command, payload upload, or discovery. All three must name the place's
-    /// session limit only when the refused mux channel ends in SSH exit 255.
+    /// session limit only when the refused mux channel ends in SSH exit 255,
+    /// and the diagnosis must preserve that status on non-secret commands.
     /// A successful fallback followed by exit 125 retains its actual failure.
     #[farhelm_testtrace::test]
     async fn nested_setup_paths_preserve_mux_refusal_without_masking_remote_failure() {
@@ -4819,6 +4873,7 @@ mod tests {
                 );
                 if code == 255 {
                     assert!(message.contains("place.example"), "{message}");
+                    assert!(message.contains("SSH exit status 255"), "{message}");
                 } else {
                     assert!(
                         message.contains("actual remote command failure"),
@@ -4826,9 +4881,8 @@ mod tests {
                     );
                 }
             }
-            // Credential reads deliberately discard peer diagnostics. The
-            // locally classified place diagnosis survives that redaction,
-            // while a remote exit never gains the same trusted exception.
+            // Home and settings reads keep stderr. The upload boundary below
+            // permits only the locally classified place diagnosis.
             let sensitive_target = ProvisioningTarget::remote(route.clone());
             let home = backend.host_home(&sensitive_target).await.unwrap_err();
             let settings = backend
@@ -4843,7 +4897,11 @@ mod tests {
                     "{message}"
                 );
                 assert!(
-                    !message.contains("actual remote command failure"),
+                    message.contains("actual remote command failure"),
+                    "{message}"
+                );
+                assert!(
+                    message.contains(&format!("exit status {code}")),
                     "{message}"
                 );
                 let warning = error.redacted_reason("fixed credential warning");
@@ -4853,6 +4911,7 @@ mod tests {
                     "{warning}"
                 );
                 assert!(!warning.contains("actual remote command failure"));
+                assert!(!warning.contains("exit status"));
                 if code != 255 {
                     assert_eq!(warning, "fixed credential warning");
                 }

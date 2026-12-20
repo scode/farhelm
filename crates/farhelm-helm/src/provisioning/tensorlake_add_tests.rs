@@ -1376,7 +1376,7 @@ async fn credential_delivery_warning_does_not_abort_tensorlake_setup() {
 /// stop the host connecting.
 /// Specified: with Claude and Codex both None, setup runs the configure-agents
 /// step, which tries to remove the managed launch credentials and reports a
-/// failed removal as a warning on a completed step; no legacy agent settings
+/// failed removal with its command diagnostic on a completed step. No legacy agent settings
 /// are read (a new host has no stamp authorizing it), the Claude onboarding
 /// file is still seeded, nothing private reaches the event log, and the Codex
 /// legacy-cleanup stamp stays unset because reconciling it waits for a
@@ -1389,7 +1389,11 @@ async fn codex_none_enters_setup_without_an_endpoint() {
     recipe.base = RecipeBase::TensorlakeImage {
         image: "example/systemd".into(),
     };
-    std::fs::write(f.root.path().join("backend/config.json"), r#"{"default":{"fail_action":"remove-agent-credentials","message":"fictional-private-diagnostic"}}"#).unwrap();
+    std::fs::write(
+        f.root.path().join("backend/config.json"),
+        r#"{"default":{"fail_action":"remove-agent-credentials","message":"permission denied"}}"#,
+    )
+    .unwrap();
     f.harness
         .store
         .update_tensorlake_recipe("test-recipe".into(), recipe)
@@ -1418,7 +1422,9 @@ async fn codex_none_enters_setup_without_an_endpoint() {
     assert_eq!(step.status, StepStatus::Completed);
     assert_eq!(
         step.message.as_deref(),
-        Some("could not remove the managed launch credentials")
+        Some(
+            r#"could not remove the managed launch credentials — injected remove-agent-credentials failure: host stderr "permission denied""#
+        )
     );
     let events = std::fs::read_to_string(f.root.path().join("backend/events.jsonl")).unwrap();
     f.assert_host_delivery(host, "remove-agent-credentials")
@@ -1432,7 +1438,7 @@ async fn codex_none_enters_setup_without_an_endpoint() {
             .any(|event| event["event"] == "read-agent-settings"),
         "legacy agent settings were read during Codex setup"
     );
-    assert!(!events.contains("fictional-private-diagnostic"));
+    assert!(!events.contains("permission denied"));
     let json: String = f
         .harness
         .store

@@ -34,7 +34,7 @@ async fn cancellation_kills_the_owned_process_and_revokes_the_question() {
         child.try_wait().unwrap().is_none(),
         "the counterpart must be alive when the prompt is installed"
     );
-    let mut process = InteractiveChild::new(child, true);
+    let mut process = InteractiveChild::new(child);
     let questions = Questions::default();
     let events = Arc::new(crate::feed::FleetEvents::new());
     let mut changed = events.subscribe();
@@ -115,7 +115,7 @@ async fn a_silent_peer_expires_without_a_sign_in_question() {
         child.try_wait().unwrap().is_none(),
         "premise: the child is live"
     );
-    let mut process = InteractiveChild::new(child, true);
+    let mut process = InteractiveChild::new(child);
     let questions = Questions::default();
     let error = process
         .run(
@@ -165,6 +165,11 @@ if "-O" in sys.argv:
     print("final socket failure", file=sys.stderr)
     sys.exit(255)
 if "-G" in sys.argv:
+    if mode == "bad-config":
+        print("private-config")
+        print("x" * 262144, file=sys.stderr)
+        print("bad\x1bkeyword", file=sys.stderr)
+        sys.exit(23)
     if mode == "config":
         print("proxycommand private-config")
     elif mode == "wrapper":
@@ -239,7 +244,7 @@ sys.exit(0 if mode == "missing" else 75)
     tokio::pin!(run);
     if !matches!(
         mode,
-        "early" | "early-exit" | "config" | "wrapper" | "mixed" | "capitalized"
+        "early" | "early-exit" | "config" | "bad-config" | "wrapper" | "mixed" | "capitalized"
     ) {
         tokio::select! {
             result = &mut run => panic!("SSH ended before asking: {result:?}"),
@@ -272,9 +277,9 @@ sys.exit(0 if mode == "missing" else 75)
 }
 
 /// A local diagnostic can include an echo from SSH. The ordinary error must
-/// stay safe to report, and setup must discard the same post-question bytes.
+/// stay safe to report for both kinds of shared connection.
 #[farhelm_testtrace::test(flavor = "current_thread")]
-async fn only_the_failed_host_connection_keeps_an_ssh_echo() {
+async fn only_local_sign_in_diagnostics_keep_an_ssh_echo() {
     for mode in [
         "echo",
         "unrelated",
@@ -344,8 +349,39 @@ async fn only_the_failed_host_connection_keeps_an_ssh_echo() {
     .await
     .unwrap_err();
     assert!(setup.is::<SignInNeeded>());
-    assert!(!setup.is::<CommandFailure>());
+    assert!(
+        setup
+            .downcast_ref::<CommandFailure>()
+            .unwrap()
+            .detail()
+            .contains("fixture-code")
+    );
+    assert!(!format!("{setup:#?}").contains("fixture-code"));
     assert!(!setup.is::<BeforeQuestion>());
+}
+
+/// A failed socket check must explain why verification couldn't run.
+/// Losing the SSH executable after a prompt must still keep the original
+/// command's exit and stderr private outside the GUI.
+#[farhelm_testtrace::test]
+async fn setup_keeps_a_failed_final_check_alongside_the_ssh_exit() {
+    let error = sign_in_fixture("lost-client", Attempt::for_draft())
+        .await
+        .unwrap_err();
+    assert!(error.is::<SignInNeeded>());
+    let card = error
+        .downcast_ref::<CommandFailure>()
+        .unwrap()
+        .clone()
+        .into_sign_in_view()
+        .sign_in
+        .unwrap();
+    assert!(card.contains("Exit status: 75"));
+    assert!(card.contains("unrelated"));
+    assert!(card.contains("Checking the shared SSH connection"));
+    assert!(card.contains("SSH started: no"));
+    assert!(card.contains(&std::io::Error::from_raw_os_error(libc::ENOENT).to_string()));
+    assert!(!format!("{error:#}").contains("unrelated"));
 }
 
 /// An authenticated master wins even when the remote refuses the throwaway
@@ -393,8 +429,26 @@ async fn configuration_is_not_an_ssh_error_excerpt() {
     )
     .await
     .unwrap_err();
-    assert!(!setup.is::<CommandFailure>());
+    assert!(
+        !setup
+            .downcast_ref::<CommandFailure>()
+            .unwrap()
+            .detail()
+            .contains("private-config")
+    );
     assert_eq!(format!("{setup:#}"), "SSH did not report a shared socket");
+    // More than a pipeful on stderr before stdout closes exercises
+    // concurrent drainage. Even unrecognized stdout stays private here.
+    let failure = sign_in_fixture("bad-config", Attempt::for_draft())
+        .await
+        .unwrap_err();
+    let diagnostic = failure.downcast_ref::<CommandFailure>().unwrap().detail();
+    assert!(diagnostic.contains("Exit status: 23"));
+    assert!(diagnostic.contains("keyword"));
+    assert!(diagnostic.contains("stderr [truncated]"));
+    assert!(!diagnostic.contains('\x1b'));
+    assert!(!diagnostic.contains("private-config"));
+    assert!(!format!("{failure:#}").contains("keyword"));
     for mode in ["config", "wrapper", "mixed", "capitalized"] {
         let error = sign_in_fixture(mode, Attempt::for_sessions(17, false))
             .await

@@ -1,8 +1,8 @@
 //! Compose private launch credentials and merge the small set of settings Farhelm manages.
 //!
 //! These functions return bytes only. The backend writes them through stdin,
-//! never argv, and parse errors deliberately omit the input and parser detail:
-//! either may contain a token. An incompatible document is refused intact.
+//! never argv. Parse errors report the kind and location only (R-JS8RW).
+//! The parser's message can quote a token even when we omit the source line.
 
 use crate::tensorlake::recipes::ResolvedEndpoint;
 use farhelm_common::recipe_credentials::{
@@ -61,8 +61,7 @@ pub(super) fn seed_claude_onboarding(
     trusted_home: Option<&str>,
 ) -> Result<Option<Vec<u8>>, String> {
     let mut config: Map<String, Value> = match bytes {
-        Some(bytes) => serde_json::from_slice(bytes)
-            .map_err(|_| "~/.claude.json must be a JSON object".to_string())?,
+        Some(bytes) => claude_document(bytes, "~/.claude.json")?,
         None => Map::new(),
     };
     let mut changed = false;
@@ -95,7 +94,7 @@ pub(super) fn seed_claude_onboarding(
 
 /// Remove the three keys an earlier Farhelm could write. Callers establish
 /// that Farhelm previously managed this file. A clean file keeps its exact
-/// bytes, and malformed input receives a fixed diagnostic.
+/// bytes, and malformed input stays untouched.
 ///
 /// `CLAUDE_CODE_OAUTH_TOKEN` stays on the list although Farhelm no longer
 /// delivers subscription logins: a host stamped by an older Farhelm can still
@@ -103,7 +102,7 @@ pub(super) fn seed_claude_onboarding(
 /// (R-3TB7V) is what removes it.
 pub(super) fn clear_claude(bytes: Option<&[u8]>) -> Result<Option<Vec<u8>>, String> {
     let Some(bytes) = bytes else { return Ok(None) };
-    let mut value = claude_document(bytes)?;
+    let mut value = claude_document(bytes, "~/.claude/settings.json")?;
     let Some(env) = value.get_mut("env") else {
         return Ok(None);
     };
@@ -126,14 +125,23 @@ pub(super) fn clear_claude(bytes: Option<&[u8]>) -> Result<Option<Vec<u8>>, Stri
         .transpose()
 }
 
-/// Reject incompatible settings without displaying the parser's input.
-fn claude_document(bytes: &[u8]) -> Result<serde_json::Value, String> {
-    let value: serde_json::Value = serde_json::from_slice(bytes)
-        .map_err(|_| "~/.claude/settings.json is not valid JSON".to_string())?;
-    if !value.is_object() {
-        return Err("~/.claude/settings.json must be a JSON object".into());
-    }
-    Ok(value)
+/// Both Claude files require an object. Deserialize that shape directly so
+/// even a wrong top-level type gets a location without displaying its value.
+fn claude_document(bytes: &[u8], path: &str) -> Result<Map<String, Value>, String> {
+    use serde_json::error::Category;
+    serde_json::from_slice(bytes).map_err(|error| {
+        let kind = match error.classify() {
+            Category::Syntax => "JSON syntax error",
+            Category::Data => "expected a JSON object",
+            Category::Eof => "unexpected end of JSON",
+            Category::Io => "JSON read error",
+        };
+        format!(
+            "{path}: {kind} at line {}, column {}",
+            error.line(),
+            error.column().max(1)
+        )
+    })
 }
 
 /// Retire the bearer and provider selection from a Farhelm-stamped file before the first launch-time override.
@@ -196,18 +204,68 @@ fn remove_codex_key(
     table.remove(key).is_some()
 }
 
-/// Endpoint writes and cleanup share parsing and fixed diagnostics. Returning
-/// a parser's detailed error could disclose an existing token from this file.
+/// TOML spans count bytes. Count characters on the affected line so a
+/// non-ASCII key before the error does not shift the displayed column.
+fn codex_error(kind: &str, prefix: &str) -> String {
+    let line = prefix.bytes().filter(|&byte| byte == b'\n').count() + 1;
+    let column = prefix
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .count()
+        + 1;
+    format!("~/.codex/config.toml: {kind} at line {line}, column {column}")
+}
+
+/// Only take the location from toml_edit. Even the short message can
+/// include keys or values from the file.
 fn codex_document(bytes: Option<&[u8]>) -> Result<toml_edit::DocumentMut, String> {
-    let text = std::str::from_utf8(bytes.unwrap_or_default())
-        .map_err(|_| "~/.codex/config.toml is not UTF-8".to_string())?;
+    let bytes = bytes.unwrap_or_default();
+    let text = std::str::from_utf8(bytes).map_err(|error| {
+        codex_error(
+            "invalid UTF-8",
+            std::str::from_utf8(&bytes[..error.valid_up_to()]).expect("valid UTF-8 prefix"),
+        )
+    })?;
     text.parse()
-        .map_err(|_| "~/.codex/config.toml is not valid TOML".to_string())
+        .map_err(|error: toml_edit::TomlError| match error.span() {
+            Some(span) => codex_error(
+                "TOML syntax error",
+                &text[..text.floor_char_boundary(span.start)],
+            ),
+            None => "~/.codex/config.toml: TOML syntax error".into(),
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A location lets the user fix the document without exposing even
+    /// the offending line, which may contain an old credential.
+    #[test]
+    fn malformed_settings_report_only_the_kind_and_location() {
+        let json = b"{\n\"private-token\":!}";
+        for message in [
+            clear_claude(Some(json)).unwrap_err(),
+            seed_claude_onboarding(Some(json), None).unwrap_err(),
+        ] {
+            assert!(
+                message.ends_with("JSON syntax error at line 2, column 17"),
+                "{message}"
+            );
+            assert!(!message.contains("private-token"));
+        }
+        assert_eq!(
+            clear_codex(Some(b"# comment\nkey = !private-token")).unwrap_err(),
+            "~/.codex/config.toml: TOML syntax error at line 2, column 7"
+        );
+        assert_eq!(
+            clear_codex(Some(b"# comment\n# \xc3\xa9\xffprivate-token")).unwrap_err(),
+            "~/.codex/config.toml: invalid UTF-8 at line 2, column 4"
+        );
+    }
 
     /// A stamped cleanup removes precisely the old recipe keys. Preserve
     /// unrelated configuration and avoid creating a file for absent settings.

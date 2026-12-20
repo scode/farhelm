@@ -1574,11 +1574,22 @@ pub struct SshSignInCompletion {
     pub outcome: SshSignInOutcome,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Omit the failure reason from Debug, including through the enclosing completion,
+/// because SSH can echo an answer there (R-9AFPY).
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "result", rename_all = "kebab-case")]
 pub enum SshSignInOutcome {
     Ready,
     Failed { reason: String },
+}
+
+impl std::fmt::Debug for SshSignInOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Ready => f.write_str("Ready"),
+            Self::Failed { .. } => f.debug_struct("Failed").finish_non_exhaustive(),
+        }
+    }
 }
 
 #[cfg(test)]

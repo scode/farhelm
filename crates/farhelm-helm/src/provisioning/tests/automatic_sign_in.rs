@@ -152,13 +152,18 @@ assert "auth-update.example" in sys.argv
 assert "BatchMode=no" in sys.argv and sys.argv[-1] == "true"
 with (root / "launches").open("a") as launches:
     launches.write(f"{os.getpid()}\n")
+if (root / "offline").exists():
+    print("fixture-network\x1b unreachable", file=sys.stderr)
+    sys.exit(255)
 prompt = b"Verification code:"
 with socket.socket(socket.AF_UNIX) as connection:
     connection.connect(os.environ["FARHELM_SSH_ASKPASS_SOCKET"])
     connection.sendall(struct.pack("!BH", 0, len(prompt)) + prompt)
     with connection.makefile("rb") as response:
         size = struct.unpack("!H", response.read(2))[0]
-        if response.read(size) != b"fixture-code":
+        answer = response.read(size)
+        if answer != b"fixture-code":
+            print("fixture-rejection\x1b " + answer.decode() + "x" * 200, file=sys.stderr)
             sys.exit(255)
 master.touch()
 "#,
@@ -312,6 +317,21 @@ master.touch()
         assert_eq!(reply.status(), StatusCode::ACCEPTED);
         let body = to_bytes(reply.into_body(), 4096).await.unwrap();
         serde_json::from_slice(&body).unwrap()
+    }
+
+    /// Tests that race manual planning with automatic activation hold the
+    /// same progress lock as the listener when they attach its interest.
+    async fn activate_automatic(
+        &self,
+        pending: Pending,
+    ) -> super::super::setup_sign_in::AutomaticSignIn {
+        let memory = self.service.memory.lock().await;
+        let incarnation = self.harness.manager.status(self.host).unwrap().incarnation;
+        self.service
+            .setup_sign_in
+            .as_ref()
+            .unwrap()
+            .start_automatic(pending, &self.service, incarnation, &memory)
     }
 
     /// Exercise the same POST used by manual planning, confirmation and mode edits.
@@ -671,6 +691,173 @@ async fn automatic_admission_declines_when_skew_gives_way_to_sign_in_needed() {
     assert!(fixture.backend.operations.lock().unwrap().is_empty());
 }
 
+/// A network refusal before askpass can be diagnosed from the automatic
+/// update log. Hiding later echoes must preserve this safe evidence.
+#[farhelm_testtrace::test]
+async fn automatic_setup_logs_escaped_stderr_before_any_question() {
+    let events = crate::test_capture::current();
+    let fixture = Fixture::new(true, false).await;
+    std::fs::write(fixture.root.path().join("offline"), "").unwrap();
+    let mut scans = fixture.harness.state._automatic_updates.completed_scans();
+    fixture.enabled(true).await;
+    // SSH may finish between scans. Wait for the scan that consumed
+    // the failure, independently of how many wakes were coalesced.
+    let warning = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            scans.changed().await.unwrap();
+            if let Some(event) = crate::test_capture::matching(
+                &events,
+                "automatic remote-host update stopped at SSH sign-in",
+            )
+            .pop()
+            {
+                return event;
+            }
+        }
+    })
+    .await
+    .expect("the listener must observe the setup refusal");
+    assert_eq!(fixture.launches(), 1);
+    let reason = warning.field("reason").unwrap();
+    assert!(reason.contains("SSH could not connect or log in"));
+    assert!(reason.contains("fixture-network"));
+    assert!(!reason.contains('\x1b'));
+}
+
+/// With nobody waiting on a planning reply, Hosts needs the error in
+/// its Update row. An earlier result may give way, but a result that
+/// arrived while the question was open must survive even after it ended.
+#[farhelm_testtrace::test]
+async fn automatic_sign_in_failure_only_replaces_the_progress_it_started_with() {
+    for newer in [false, true] {
+        let fixture = Fixture::new(true, false).await;
+        let retained = |id: &str| ProvisioningView {
+            run_id: Some(id.to_owned()),
+            operation: Some(ProvisioningOperation::Update),
+            message: None,
+            ..ProvisioningView::idle(fixture.host)
+        };
+        fixture
+            .service
+            .insert_run_for_test(retained("earlier"))
+            .await;
+        fixture.enabled(true).await;
+        let question = fixture.question().await;
+        assert_eq!(
+            fixture.service.view(fixture.host).await.unwrap(),
+            retained("earlier")
+        );
+        if newer {
+            fixture.service.insert_run_for_test(retained("later")).await;
+        }
+        fixture
+            .reply(
+                &question,
+                serde_json::json!({"action":"send","answer":"refused-code"}),
+            )
+            .await;
+        let SshSignInOutcome::Failed { reason } = fixture.completion(&question.attempt).await
+        else {
+            panic!("the fixture rejected the answer");
+        };
+        assert!(reason.contains("refused-code"));
+        assert!(reason.contains("Exit status: 255"));
+        let progress = fixture
+            .service
+            .runs()
+            .await
+            .runs
+            .into_iter()
+            .find(|view| view.host_id == fixture.host)
+            .unwrap();
+        if newer {
+            assert_eq!(progress, retained("later"));
+        } else {
+            assert_eq!(progress.run_id.as_ref(), Some(&question.attempt));
+            assert_eq!(progress.operation, Some(ProvisioningOperation::Update));
+            assert_eq!(progress.status, RunStatus::Failed);
+            assert_eq!(progress.message.as_ref(), Some(&reason));
+            assert!(!format!("{progress:#?}").contains("refused-code"));
+            assert!(progress.steps.is_empty());
+        }
+        assert!(
+            !fixture
+                .service
+                .memory
+                .lock()
+                .await
+                .busy
+                .contains(&fixture.host)
+        );
+        assert!(fixture.backend.operations.lock().unwrap().is_empty());
+    }
+}
+
+/// An automatic check and manual Update share one answer. Only the GUI
+/// may see the peer's echo, even though the listener logs this failure.
+#[farhelm_testtrace::test]
+async fn failed_setup_echo_reaches_the_completion_but_never_the_update_log() {
+    let events = crate::test_capture::current();
+    let fixture = Fixture::new(true, false).await;
+    fixture.enabled(true).await;
+    let question = fixture.question().await;
+    fixture.join_question("update", &question).await;
+    fixture
+        .reply(
+            &question,
+            serde_json::json!({"action":"send","answer":"refused-code"}),
+        )
+        .await;
+    let outcome = fixture.completion(&question.attempt).await;
+    let SshSignInOutcome::Failed { reason } = &outcome else {
+        panic!("the fixture refused the submitted code");
+    };
+    assert!(reason.contains("Exit status: 255"));
+    assert!(reason.starts_with("SSH sign-in stopped before the host was connected ("));
+    assert!(reason.ends_with("). Try again."));
+    assert!(reason.contains("fixture-rejection"));
+    assert!(reason.contains("refused-code"));
+    assert!(reason.contains("[truncated]"));
+    assert!(!reason.contains(&"x".repeat(129)));
+    assert!(!reason.contains('\x1b'));
+    assert!(!reason.contains(AUTH_DESTINATION));
+    assert!(
+        fixture
+            .service
+            .view(fixture.host)
+            .await
+            .unwrap()
+            .run_id
+            .is_none(),
+        "a manual caller is already showing this attempt's completion"
+    );
+    for debug in [format!("{outcome:?}"), format!("{outcome:#?}")] {
+        assert!(!debug.contains("refused-code"));
+        assert!(!debug.contains("fixture-rejection"));
+    }
+
+    // The completion can arrive before the listener consumes its watch.
+    fixture.scan_after_wake().await;
+    let warnings = crate::test_capture::matching(
+        &events,
+        "automatic remote-host update stopped at SSH sign-in",
+    );
+    assert_eq!(warnings.len(), 1);
+    assert!(
+        warnings[0]
+            .field("reason")
+            .unwrap()
+            .contains("SSH sign-in stopped")
+    );
+    assert!(events.snapshot().unwrap().events().iter().all(|event| {
+        event
+            .fields
+            .values()
+            .chain(event.span_fields.values())
+            .all(|value| !value.contains("refused-code") && !value.contains("fixture-rejection"))
+    }));
+}
+
 /// A cancelled question consumes the old skewed connection's attempt. An explicit Sessions sign-in
 /// can then reach an old supervisor again and open a fresh Update question.
 ///
@@ -693,10 +880,12 @@ async fn cancelling_an_automatic_setup_question_waits_for_a_new_incarnation() {
     fixture
         .reply(&question, serde_json::json!({"action":"cancel"}))
         .await;
-    assert!(matches!(
-        fixture.completion(&question.attempt).await,
-        SshSignInOutcome::Failed { .. }
-    ));
+    let SshSignInOutcome::Failed { reason } = fixture.completion(&question.attempt).await else {
+        panic!("cancellation must stop setup");
+    };
+    assert!(reason.contains("SSH sign-in stopped"));
+    assert!(reason.ends_with("). Try again."));
+    assert!(reason.contains("cancelled"));
     // Following completion, a fleet change wake must still be unable to admit another attempt on this connection.
     let expected = *scans.borrow_and_update() + 1;
     fixture.harness.manager.events().bump();
@@ -1041,9 +1230,8 @@ async fn racing_preparations_return_the_single_winning_setup_attempt() {
     let automatic = fixture.prepare().await;
     let manual = fixture.prepare().await;
     assert_ne!(automatic.attempt.id, manual.attempt.id);
-    let setup = fixture.service.setup_sign_in.as_ref().unwrap();
     let winning = automatic.attempt.id.clone();
-    let owner = setup.start_automatic(automatic, &fixture.service);
+    let owner = fixture.activate_automatic(automatic).await;
     assert_eq!(fixture.activate(manual).await.attempt, winning);
     drop(owner);
     let question = fixture.question().await;
@@ -1264,7 +1452,7 @@ async fn automatic_planning_respects_a_manual_answer_that_arrives_before_activat
         SshSignInOutcome::Ready
     );
 
-    let joined = setup.start_automatic(automatic, &fixture.service);
+    let joined = fixture.activate_automatic(automatic).await;
     assert!(matches!(
         joined.outcome(),
         Some(SetupSettlement::ReadyForManualAction)
