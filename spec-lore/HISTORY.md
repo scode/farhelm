@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-20 (R-YNHM8): confirmed with the maintainer during Step 1b review that states reachable only by penetrating
+  Farhelm's abstractions or acting behind Farhelm's back outside supported workflows are unsupported and ignored, with
+  no complexity, workarounds or review findings spent on them; running separate Farhelm instances against one Tensorlake
+  account remains supported normal operation.
 - 2026-12-20 (R-PKRT6, R-K8ZS0): The maintainer chose a count below the notices bell and above Hosts for all registered
   billed environments running or possibly billing, including standalone hosts. A press goes to Hosts. There is no
   separate popover or second set of controls. Source: `disposable-visibility-and-vocab`.

@@ -85,6 +85,9 @@ are the qualities Farhelm is built around.
   ask sign-in questions; longer usernames may fail on path-length limits but should name the limit.
 - R-EF0DR: A configuration Farhelm does not support is refused with a clear message rather than left to undefined
   behavior, except the cases listed in detail.
+- R-YNHM8: States reachable only by penetrating Farhelm's abstractions or manipulating Farhelm-managed state or
+  resources behind Farhelm's back are unsupported and ignored: add no complexity, workarounds or UI polish for them, and
+  reviewers must not flag them as defects (boundaries in detail).
 - R-RKENV: An install whose `farhelm` program path contains `$` is refused, and the supervisor refuses to start, naming
   the folder, when the program folder put on session PATH contains `:` (the desktop app shows the same refusal).
 - R-GKP1N: Filesystem aliasing beyond symlinks (bind mounts, hard links and similar) is unsupported: Farhelm compares
@@ -336,12 +339,35 @@ enforced_by: review
 
 ### R-EF0DR: Unsupported configurations are refused
 
-Exempt: other login shells (R-3EAYV); filesystem aliasing outside the home-folder exception (R-GKP1N); out-of-band
-manipulation of managed checkouts and the trash, including uncommon filesystems under them (R-NCW8M), and a checkout
-root reachable from more than one host (R-CNXHS); one host's aliases through different ProxyCommand routes (R-GX5EV);
-and hand-edited Farhelm service units (R-8PRTJ, with plists under R-E9WDY). Other rules accept further unsupported
-configurations that Farhelm does not detect, such as a working-copy root (R-DAM8Y) or install directories (R-ZATXP) that
-other local accounts can write to.
+Exempt: out-of-band manipulation behind Farhelm's back (R-YNHM8); other login shells (R-3EAYV); filesystem aliasing
+outside the home-folder exception (R-GKP1N); out-of-band manipulation of managed checkouts and the trash, including
+uncommon filesystems under them (R-NCW8M), and a checkout root reachable from more than one host (R-CNXHS); one host's
+aliases through different ProxyCommand routes (R-GX5EV); and hand-edited Farhelm service units (R-8PRTJ, with plists
+under R-E9WDY). Other rules accept further unsupported configurations that Farhelm does not detect, such as a
+working-copy root (R-DAM8Y) or install directories (R-ZATXP) that other local accounts can write to.
+
+enforced_by: review
+
+### R-YNHM8: Behind Farhelm's back is unsupported and ignored
+
+Farhelm is built for its supported workflows, not for arbitrary manual tampering with its internals or with resources it
+manages. States that can only arise by going around Farhelm — for example, manually pointing a second Farhelm at a
+Farhelm-managed Tensorlake sandbox's SSH gateway to take it over, copying or hand-editing `helm.db` or supervisor state
+files, or altering Farhelm-managed containers, checkouts, service units or marker files out of band — are unsupported
+and ignored. Farhelm need not detect them, refuse them cleanly, or polish copy and menus for them. Do not add state
+fields, branches, recovery machinery or follow-up work to accommodate such states, and do not report them as review or
+spec-compliance findings.
+
+Boundaries: this does not relax the remote-host security boundary (R-BN9KY) or excuse corruption or failures during
+ordinary supported operation. It does not override external events the spec explicitly treats as normal operation — such
+as Tensorlake suspending or terminating a sandbox outside Farhelm (R-EGQGR, R-BPR6W), an external container stop
+(R-G5AX6), an ordinary SSH host's ownership takeover or identity change (R-T95MM), or manual inspection and deletion of
+unowned sandboxes in Settings (R-HXMHF). Running multiple separate Farhelm installations against the same Tensorlake
+account is supported normal operation (each helm manages only its own tagged, registered sandboxes), not going behind
+Farhelm's back.
+
+Why: engineering for arbitrary out-of-band tampering piles up dead-end complexity and review churn for situations no
+supported use of Farhelm can produce.
 
 enforced_by: review
 
