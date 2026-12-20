@@ -6,14 +6,18 @@
 //! the helm's marker asks a client to offer the warned whole-environment
 //! Delete, which destroys the resource without any count. Replace's internal
 //! source removal remains a supervisor session operation that never seals.
-//! Stop and suspend chains the ordinary Stop and the host's Suspend under one
-//! reply bound ([`stop_and_suspend`]). Both environment Deletes and the Retry
-//! of a failed destruction answer within the same bound, their work carrying
-//! on past it ([`environment_session_delete_carries_on`],
+//! Stop and suspend chains one or more ordinary Stops and the host's Suspend
+//! under one reply bound ([`stop_and_suspend`], [`host_stop_and_suspend`]).
+//! Both environment Deletes and the Retry of a failed destruction answer
+//! within the same bound, their work carrying on past it
+//! ([`environment_session_delete_carries_on`],
 //! [`whole_environment_delete_carries_on`], [`retry_environment_delete`]).
 
 use super::*;
 use farhelm_proto::recipes::RecipeSize;
+use farhelm_proto::{
+    HostStopAndSuspendOutcome, HostStopAndSuspendRequest, HostStopSessionResult, HostSuspendOutcome,
+};
 
 /// The body of an environment create. Provider I/O and task lifetime remain in
 /// the existing provisioning service.
@@ -635,4 +639,124 @@ async fn stop_then_suspend(
             error,
             marker: Some(HelmMarker::StopAndSuspendSuspendFailed),
         })
+}
+
+/// One host's share of a marked Stop and suspend. The deadline covers the
+/// entire group. Only the helm's deadline gets the marker, even if a Stop
+/// itself timed out and the group went on to stop other sessions.
+pub(crate) async fn host_stop_and_suspend(
+    State(state): State<Arc<AppState>>,
+    AxPath(host): AxPath<store::HostId>,
+    axum::Json(request): axum::Json<HostStopAndSuspendRequest>,
+) -> axum::response::Response {
+    within_host_reply_bound_marked(
+        async move {
+            match stop_sessions_then_suspend(&state, host, request).await {
+                Ok(outcome) => axum::Json(outcome).into_response(),
+                Err(error) => http_error(error),
+            }
+        },
+        format!(
+            "Stop and suspend may still be running after {} seconds. Farhelm suspends this sandbox or container \
+             only if every selected session on it stops cleanly. Check the session list for the result.",
+            HOST_REPLY_BOUND.as_secs()
+        ),
+        HelmMarker::StopAndSuspendReplyBound,
+    )
+    .await
+}
+
+/// Refuse the whole group before the first Stop if any target is invalid.
+/// Once admitted, every session gets its own result, even after a sibling
+/// fails. Only a clean Stop of every target authorizes freezing the host.
+async fn stop_sessions_then_suspend(
+    state: &AppState,
+    host: store::HostId,
+    request: HostStopAndSuspendRequest,
+) -> anyhow::Result<HostStopAndSuspendOutcome> {
+    if request.sessions.is_empty() {
+        return Err(invalid_request(
+            "Select at least one session to stop.".into(),
+        ));
+    }
+    let row = crate::hosts::registry_row(state, host).await?;
+    if !row.is_session_owned() || row.environment_binding().is_none() {
+        return Err(invalid_request(
+            "Stop and suspend is only available for sandbox and container sessions.".into(),
+        ));
+    }
+
+    // SessionRef parsing requires the canonical spelling, so exact equality
+    // suffices. Check membership and connectivity without keeping a client
+    // alive across earlier Stops. Each dispatch routes again on current state.
+    let mut seen = std::collections::HashSet::new();
+    let mut keys = Vec::with_capacity(request.sessions.len());
+    for target in &request.sessions {
+        validate_stop_request(&target.request)?;
+        if !seen.insert(&target.id) {
+            return Err(invalid_request("A session was selected twice.".into()));
+        }
+        let key = resolve_session_ref(state, &target.id).await?;
+        if key.host != host {
+            return Err(invalid_request(
+                "All selected sessions must belong to this host.".into(),
+            ));
+        }
+        route_active_session(state, &key).await?;
+        keys.push(key);
+    }
+
+    let mut sessions = Vec::with_capacity(keys.len());
+    let mut skipped = None;
+    for (key, target) in keys.into_iter().zip(request.sessions) {
+        let result = do_stop_session(state, &key, target.request, None)
+            .await
+            .map_err(|error| format!("{error:#}"));
+
+        // The reply-bound helper only logs HTTP errors. Record each reason
+        // here since even failures travel in a 200 and may arrive too late
+        // for the caller. As with late HTTP errors, bound the logged text.
+        match &result {
+            Err(error) => {
+                skipped = Some(HostSuspendOutcome::SkippedStopFailed);
+                tracing::warn!(host, session = ?target.id, reason = ?log_excerpt(error),
+                    "Stop failed, skipping Suspend");
+            }
+            Ok(stop) => {
+                if let Some(notice) = &stop.notice {
+                    // Keep the stronger failure when a later Stop reports incomplete cleanup.
+                    skipped.get_or_insert(HostSuspendOutcome::SkippedCleanupIncomplete);
+                    tracing::warn!(host, session = ?target.id, reason = ?log_excerpt(notice),
+                        "Stop cleanup incomplete, skipping Suspend");
+                }
+            }
+        }
+        sessions.push(HostStopSessionResult {
+            id: target.id,
+            result: match result {
+                Ok(stop) => farhelm_proto::HostStopResult::Stopped {
+                    notice: stop.notice,
+                },
+                Err(error) => farhelm_proto::HostStopResult::Failed { error },
+            },
+        });
+    }
+
+    let suspend = if let Some(reason) = skipped {
+        reason
+    } else {
+        match crate::environment::lifecycle::change(state, host, false).await {
+            Ok(()) => HostSuspendOutcome::Suspended,
+            Err(error) => {
+                let error = format!("{error:#}");
+                tracing::warn!(
+                    host,
+                    reason = ?log_excerpt(&error),
+                    "Suspend failed after all selected sessions stopped"
+                );
+                HostSuspendOutcome::Failed { error }
+            }
+        }
+    };
+    Ok(HostStopAndSuspendOutcome { sessions, suspend })
 }

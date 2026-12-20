@@ -1025,6 +1025,13 @@ fn api_router(state: Arc<AppState>) -> Router {
             "/api/hosts/{id}/resume",
             axum::routing::post(tensorlake::lifecycle::resume),
         )
+        // Only decoding is cancellable. The handler puts admission, all Stops
+        // and the one conditional Suspend on a single helm-owned task under
+        // within_host_reply_bound_marked, so a disconnect loses only the reply.
+        .route(
+            "/api/hosts/{id}/stop-and-suspend",
+            axum::routing::post(sessions::host_stop_and_suspend),
+        )
         // ADD consumes its plan before its owned service operation; UPDATE's
         // bodyless planner first reads/refuses a host outside ownership. Keep
         // those admission boundaries and the service's distinct panic mapping.

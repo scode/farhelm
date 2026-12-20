@@ -1,4 +1,7 @@
-//! The bodies the desktop app sends to the helm's launch routes: create
+//! Session requests and replies shared by the desktop app and the helm.
+//! Grouped Stop and suspend uses the same types at both ends.
+//!
+//! The launcher sends bodies for create
 //! (`POST /api/sessions`), a create in a new disposable environment
 //! (`POST /api/environment-sessions`), Restart with
 //! (`POST /api/sessions/{id}/restart`) and Replace and Replace with
@@ -9,7 +12,7 @@
 //! repository history (`GET /api/github-repositories`) and checkout
 //! preview (`POST /api/github-checkout-preview`).
 //!
-//! The helm decodes each route into a request type of its own (`CreateReq`,
+//! The helm decodes each launch route into a request type of its own (`CreateReq`,
 //! `EnvironmentCreateRequest`, `RestartReq` and `ReplaceReq` in its sessions
 //! module), which also carries
 //! fields only helm-internal callers set. These are the client's half: the
@@ -33,6 +36,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(doc)]
 use crate::AcceptedGithubPreview;
+use crate::SessionStopRequest;
 use crate::launcher::TemplateNameKind;
 use crate::recipes::RecipeSize;
 use crate::{
@@ -324,4 +328,174 @@ pub struct UpdateSessionGroup {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collapsed: Option<bool>,
+}
+
+/// The selected sessions on one host for `POST /api/hosts/{id}/stop-and-suspend`.
+/// See R-H0WDZ for admission and R-9BG71 for the liveness checks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostStopAndSuspendRequest {
+    /// Request order pairs each target with its result.
+    pub sessions: Vec<HostStopSessionTarget>,
+}
+
+/// Each marked session keeps the guards from its own row at confirmation.
+/// The full session reference includes the host entry even though the path
+/// already identifies the host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostStopSessionTarget {
+    /// Canonical reference, including the host entry UUID.
+    pub id: String,
+    /// Only the guards shown for this session authorize its Stop.
+    #[serde(deserialize_with = "GroupedStop::deserialize")]
+    pub request: SessionStopRequest,
+}
+
+/// HTTP 200 reports the outcome of an admitted group. Every selected Stop
+/// gets a result in request order, even when an earlier Stop failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostStopAndSuspendOutcome {
+    /// One reply per submitted session, in the same order.
+    pub sessions: Vec<HostStopSessionResult>,
+    /// Whether the environment froze after processing those replies.
+    pub suspend: HostSuspendOutcome,
+}
+
+/// A cleanup notice in `Stopped` means the agent stopped. Keep it even when
+/// another session's Stop failed and determined the host outcome.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostStopSessionResult {
+    /// Echo the full reference so the client can check the set before offering recovery.
+    pub id: String,
+    pub result: HostStopResult,
+}
+
+/// Incomplete cleanup still counts as a successful Stop, but it withholds Suspend.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HostStopResult {
+    Stopped {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notice: Option<String>,
+    },
+    /// The supervisor refused the Stop or the helm couldn't establish its outcome.
+    Failed { error: String },
+}
+
+/// The host result summarizes only the submitted Stops. Individual notices stay
+/// on the session results even when a sibling failed (R-H0WDZ).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HostSuspendOutcome {
+    /// Every Stop finished cleanly and the provider suspended the environment.
+    #[serde(deserialize_with = "no_fields")]
+    Suspended,
+    /// At least one selected Stop failed or remains unresolved.
+    #[serde(deserialize_with = "no_fields")]
+    SkippedStopFailed,
+    /// Every selected Stop succeeded, but at least one reported incomplete cleanup.
+    #[serde(deserialize_with = "no_fields")]
+    SkippedCleanupIncomplete,
+    /// All Stops finished cleanly but Suspend itself failed.
+    Failed { error: String },
+}
+
+/// Serde ignores extra fields on internally tagged unit variants even with
+/// `deny_unknown_fields`. Require an empty object after removing the tag.
+fn no_fields<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<(), D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Empty {}
+    Empty::deserialize(decoder).map(|_| ())
+}
+
+// The single-session routes tolerate unknown fields. Use Serde's remote
+// derive to decode directly into the same types with stricter checks here.
+// In particular a misspelled guard must never silently take its default.
+#[derive(Deserialize)]
+#[serde(
+    remote = "SessionStopRequest",
+    default = "SessionStopRequest::default",
+    deny_unknown_fields
+)]
+struct GroupedStop {
+    refuse_if_tabs_open: bool,
+    refuse_if_agent_running: bool,
+    failed_run: Option<crate::FailedRun>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{from_value, json, to_value};
+
+    const FIRST: &str = "00000000-0000-4000-8000-000000000001:a";
+    const SECOND: &str = "00000000-0000-4000-8000-000000000001:b";
+
+    /// Stop authority is per row. A typo even inside the last row must refuse
+    /// the entire group instead of silently dropping a liveness check.
+    #[test]
+    fn grouped_stop_request_is_strict() {
+        let wire = json!({"sessions": [
+            {"id": FIRST, "request": {
+                "refuse_if_tabs_open": true, "refuse_if_agent_running": false,
+                "failed_run": "0123456789abcdef0123456789abcdef"
+            }},
+            {"id": SECOND, "request": {
+                "refuse_if_tabs_open": false, "refuse_if_agent_running": true
+            }}
+        ]});
+        let request = from_value::<HostStopAndSuspendRequest>(wire.clone()).unwrap();
+        assert_eq!(to_value(request).unwrap(), wire);
+
+        for path in ["", "/sessions/1", "/sessions/1/request"] {
+            let mut bad = wire.clone();
+            bad.pointer_mut(path).unwrap()["unexpected"] = json!(true);
+            from_value::<HostStopAndSuspendRequest>(bad).unwrap_err();
+        }
+        let mut missing = wire;
+        missing["sessions"][1] = json!({"id": SECOND});
+        from_value::<HostStopAndSuspendRequest>(missing).unwrap_err();
+
+        let defaults = json!({"sessions": [{"id": FIRST, "request": {}}]});
+        let decoded = from_value::<HostStopAndSuspendRequest>(defaults).unwrap();
+        assert_eq!(decoded.sessions[0].request, SessionStopRequest::default());
+    }
+
+    /// A host failure must leave each Stop attributable, including cleanup
+    /// notices on siblings. The GUI uses the state to decide whether it can
+    /// offer Suspend by itself.
+    #[test]
+    fn grouped_stop_outcomes_round_trip() {
+        let clean = json!({"id": FIRST, "result": {"state":"stopped"}});
+        let notice = json!({"id": FIRST, "result": {"state":"stopped","notice":"tab still open"}});
+        let error = json!({"id": SECOND, "result": {"state":"failed","error":"agent running"}});
+        for (sessions, suspend) in [
+            (json!([clean]), json!({"state": "suspended"})),
+            (
+                json!([notice, error]),
+                json!({"state": "skipped_stop_failed"}),
+            ),
+            (
+                json!([notice]),
+                json!({"state": "skipped_cleanup_incomplete"}),
+            ),
+            (
+                json!([clean]),
+                json!({"state": "failed", "error": "host busy"}),
+            ),
+        ] {
+            let wire = json!({"sessions": sessions, "suspend": suspend});
+            let reply = from_value::<HostStopAndSuspendOutcome>(wire.clone()).unwrap();
+            assert_eq!(to_value(reply).unwrap(), wire);
+            for path in ["", "/sessions/0", "/sessions/0/result", "/suspend"] {
+                let mut bad = wire.clone();
+                bad.pointer_mut(path).unwrap()["unexpected"] = json!(true);
+                from_value::<HostStopAndSuspendOutcome>(bad).unwrap_err();
+            }
+        }
+    }
 }

@@ -3,7 +3,7 @@ summary = "Disposable environments across providers: the EnvironmentProvider sea
 depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["environments-sandbox-sessions","environments-recipes","environments-containers","environments-credentials","agent-cli-environments","agent-cli-approvals","sessions-lifecycle","sessions-delete","destructive-consent","tensorlake-hosts","launcher-flow","security","hosts-connection","host-operation-waits","harness-cursor","harness-grok"]
-implements_rules = ["R-CC2S1","R-K8ZS0"]
+implements_rules = ["R-CC2S1","R-K8ZS0","R-RZCKS","R-15NM7"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/sessions/sandbox.rs"
@@ -163,8 +163,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 - R-43KJ4: The transient environment lifecycle host state carries its direction, request or observation time and
   start-from-stopped flag under wire phase `environment-changing`. A retained ownership refusal carries its own
   suspension observation instead (detail).
-- R-BN33Z: An environment host's Suspend and Resume and a session's Stop and suspend answer within the 20-second host
-  reply bound from their handler's start, Suspend and Resume replying 504 that the work carries on (in detail).
+- R-BN33Z: Suspend, Resume and both Stop and suspend routes answer within 20 seconds of handler start. Suspend and
+  Resume reply 504 at that bound and carry on.
 - R-865W8: Tensorlake refusals before anything changes are local and immediate; a container host first checks its
   container over SSH, inside the bound.
 - R-A4G88: Only the refusal that waiting can clear (another operation holds the host's provisioning lock) carries the
@@ -177,12 +177,16 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 - R-7K26T: Untagged Resumes, busy refusals and Resumes whose task panics record no outcome; the sender relies on its
   reply or its own deadline; a late failure of any environment host's Suspend or untagged Resume reaches only the helm's
   log.
-- R-F4FQM: Stop and suspend is one command under one bound; the helm's 504 at that bound carries the
-  `StopAndSuspendReplyBound` marker, while a 504 from the supervisor's Stop is an ordinary failure without it.
-- R-G5ZC9: Stop and suspend completes the ordinary Stop first, then suspends the whole environment; a failed or
-  incomplete Stop withholds the Suspend.
-- R-8SEYK: The helm marks incomplete cleanup, failed Suspend after a clean Stop and expiry of its own reply bound
-  separately. A failed Stop, including a supervisor timeout, carries none of those markers.
+- R-F4FQM: One reply bound covers all Stops and the Suspend in a command. Only the helm's 504 at that bound carries
+  `StopAndSuspendReplyBound`. A supervisor timeout is a Stop failure.
+- R-G5ZC9: Stop and suspend requests one Suspend for the whole environment only if every selected Stop finishes cleanly.
+- R-8SEYK: For single-session Stop and suspend the helm marks incomplete cleanup, failed Suspend after a clean Stop and
+  expiry of its own reply bound separately. A failed Stop, including a supervisor timeout, carries none of those
+  markers.
+- R-H0WDZ: Grouped Stop and suspend requires a connected, session-owned host with an environment binding. The helm
+  checks the entire nonempty group of distinct sessions on that host before acting, then attempts every Stop in order
+  even after a failure. A timely 200 reports each result and the host outcome. A failed Stop takes precedence over
+  incomplete cleanup. The helm logs every outcome other than Suspended.
 - R-WC0FH: `ProviderKind::session_owned_stop` decides whether Stop and suspend replaces plain UI Stop. For a routable
   session on a session-owned host, plain HTTP Stop refuses the replacement policy or a missing binding (409).
 - R-JXX48: From Stopped, ProviderKind::on_stopped permits one automatic start for Podman only while its container host
@@ -586,16 +590,17 @@ test:crates/farhelm-helm/src/agent_requests.rs::hosts_are_projected_with_the_hel
 
 ### R-BN33Z: Bounded lifecycle replies
 
-Beyond R-XZHA5 (a Suspend or Resume not finished within 20 seconds answers that it carries on): the routes are
-`POST /api/hosts/{id}/suspend` and `/resume`, and `POST /api/sessions/{id}/stop-and-suspend`. They answer in place of
-the accepted form. A Tensorlake Suspend may wait 60 seconds for its sandbox and a Resume 120, and a container's change
-waits on its container host's commands. The change keeps the host's provisioning lock until it ends, and the host's
-state in the hosts and session lists then shows how it ended.
+The bound applies to `POST /api/hosts/{id}/suspend` and `/resume` (R-XZHA5), `POST /api/sessions/{id}/stop-and-suspend`
+and `POST /api/hosts/{id}/stop-and-suspend` (R-F4FQM). They answer in place of the accepted form. A Tensorlake Suspend
+may wait 60 seconds for its sandbox and a Resume 120, and a container's change waits on its container host's commands.
+The lifecycle change keeps the host's provisioning lock until it ends, and the host's state in the hosts and session
+lists then shows how it ended.
 
 Why: their outcome already lands in the pushed host state.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_outcomes_before_and_after_the_reply_bound_in_each_direction,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_has_one_reply_bound_and_keeps_working,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers_at_the_reply_bound_and_suspends_after
 
 ### R-865W8: Refusals before a lifecycle change
@@ -654,27 +659,32 @@ review
 
 ### R-F4FQM: Stop and suspend's bound
 
-Beyond R-J29DE (a supervisor timeout during Stop and suspend appears as a Stop failure): one bound covers the Stop and
-the Suspend together, and the helm's marked 504 says that the operation may or may not still be running.
+Both routes use one helm-owned task and one 20-second reply bound, however many sessions the request names. Losing the
+caller or sending the marked 504 leaves that task running (R-S6GA7). The reply says the operation may still be running.
+A supervisor timeout during Stop (R-J29DE) is an unmarked 504 on the single-session route and an individual Stop error
+in a timely grouped reply (R-H0WDZ).
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_returns_supervisor_timeout_without_helm_marker,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_has_one_reply_bound_and_keeps_working,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers_at_the_reply_bound_and_suspends_after
 
 ### R-G5ZC9: Stop before Suspend
 
-Suspend and Resume reuse the host lifecycle tasks; the Suspend step applies the host Suspend rule to the whole resource.
-A reply at the marked deadline leaves the outcome unknown (R-F4FQM). R-8SEYK distinguishes the other outcomes.
+Both routes use ordinary guarded Stop for each selected session. Only success without a cleanup notice counts as clean.
+Once all Stops are clean the helm requests host Suspend once through the ordinary lifecycle path. A reply at the marked
+deadline leaves the outcome unknown (R-F4FQM). R-8SEYK and R-H0WDZ distinguish the other outcomes.
 
 enforced_by:
-test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_never_suspends_before_its_stop_finishes
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_never_suspends_before_its_stop_finishes,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_suspends_once_only_after_all_stops_are_clean
 
 ### R-8SEYK: Stop and suspend failure markers
 
-The helm chooses the marker from the stage reached, independently of HTTP status and error text. A Stop reply with a
-cleanup notice skips Suspend and answers 409 with `StopAndSuspendCleanupIncomplete`. Only a clean Stop followed by a
-failed Suspend gets `StopAndSuspendSuspendFailed`, preserving Suspend's status (even 504) and other markers such as
-`HostBusy`. Only the helm's 20-second bound gets `StopAndSuspendReplyBound` (R-F4FQM).
+On `POST /api/sessions/{id}/stop-and-suspend` the stage reached decides the marker, independently of HTTP status and
+error text. A cleanup notice skips Suspend and answers 409 with `StopAndSuspendCleanupIncomplete`. Only a clean Stop
+followed by a failed Suspend gets `StopAndSuspendSuspendFailed`, preserving Suspend's status (even 504) and other
+markers such as `HostBusy`. Only the helm's 20-second bound gets `StopAndSuspendReplyBound` (R-F4FQM).
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_never_suspends_before_its_stop_finishes,
@@ -682,6 +692,33 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_keeps_t
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_keeps_the_provider_failure_after_a_clean_stop,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_returns_supervisor_timeout_without_helm_marker,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers_at_the_reply_bound_and_suspends_after
+
+### R-H0WDZ: Grouped Stop and suspend
+
+`POST /api/hosts/{id}/stop-and-suspend` requires a connected, session-owned host with an environment binding. Before
+stopping anything, the helm requires a nonempty list of distinct full session IDs, resolves each against its own entry
+and membership (R-RZCKS, R-15NM7), requires that entry to be the host in the path and checks each Stop request
+(R-B2QVC). Ordinary routing refusals apply, including a 409 naming the host's non-connected state (R-85V5V). An
+admission refusal stops nothing and queues nothing.
+
+After admission the helm attempts each Stop in request order, one at a time, even after a refusal or lost reply. The
+supervisor checks the session's guards when it acts (R-9BG71). A timely reply is HTTP 200 with a
+`HostStopAndSuspendOutcome` (R-RTG00), including failures and cleanup notices for individual sessions. Any failed or
+unresolved Stop means `SkippedStopFailed`, even if another session has a cleanup notice. Otherwise any notice means
+`SkippedCleanupIncomplete`. Both withhold Suspend. Only an all-clean group reaches Suspend (R-G5ZC9), which yields
+`Suspended` or `Failed { error }`.
+
+The grouped reply reports a busy Suspend in that error. It has no automatic retry. A launch waking a host uses the
+separate Resume route and its busy header (R-A4G88).
+
+The task logs every outcome other than `Suspended`, including the reasons. Otherwise failures in a 200 body would be
+lost when the helm has already answered at the bound (R-7K26T, R-SQRNA).
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_checks_every_target_before_stopping_any,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_continues_after_failure_and_reports_each_result,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_suspends_once_only_after_all_stops_are_clean,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_has_one_reply_bound_and_keeps_working, review
 
 ### R-WC0FH: Plain Stop on a session-owned host
 
