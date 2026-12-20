@@ -123,8 +123,11 @@ From a plain git clone of your own (never an executor's or the monitor's checkou
   builds the review page's body fragment for the `interactive-artifact` skill from the readers' summaries (JSON arrays
   of `{slug, prs, summary, done, leftovers: [{text, decision_needed}]}`) and the reports in the clone. For a plan with a
   `## Effort` section include a `recommendation` string in its object. Say what this plan taught us and recommend how
-  far ahead to plan next (concrete TODO(s) or existing queued work) or why to stop. The page looks up the brief via
-  `python3 -B scripts/todo-picker.py efforts --review <slug>...` and gives the effort a separate picker.
+  far ahead to plan next (concrete TODO(s) or existing queued work) or why to stop. The page looks up each brief via
+  `python3 -B scripts/todo-picker.py efforts --review <slug>...`, groups effort-linked plans up front under an effort
+  heading (with the title and brief link before the plan(s), preserving oldest-first order within each effort and
+  ordering effort groups and standalone plans by their oldest plan), and places the effort decision section
+  (`effort:<plan-slug>` picker(s)) after the effort's plan(s).
 - `landing.py --checkout <clone> approve <slug>...` runs `queue approve` for each, from a fresh `origin/main` each time,
   and stops at the first failure. For linked plans first land the brief update per `plans/.agents/reviewing.md`. The
   command checks for the `## Review of <plan-slug>` heading. Check the contents against the current report yourself.

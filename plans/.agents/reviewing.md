@@ -48,28 +48,33 @@ who has never read the code could understand its first sentence. This applies to
 one-at-a-time walkthrough.
 
 The page holds every report in `REPORTS.md`, oldest first, cut down to what the maintainer can act on; they made this
-concise form the default on 2026-10-23. Each report gets, in this order: its PRs and summary line; one or two sentences
-on what was done, in plain product terms; then only the plausible leftover bugs and follow-ups that matter. Look for
-real gaps, known wrong behavior and risky untested paths with a concrete consequence. Filter a report's "Open questions"
-and Landing notes independently. Reserve "Decision needed:" for an unanticipated issue outside the effort and existing
-plans that requires a real product call the maintainer might plausibly answer differently from the default. Drop routine
-spec-wording alignments (such as tightening a summary line to match already-approved detail and code) and negligible
-accepted-gap housekeeping unless a genuinely noticeable user-facing guarantee is at stake. Keep each item concise — one
-or two clear sentences when that is enough, or as much concrete user-facing context as a decision needs so the
-maintainer can actually understand and act on it without opening the report — and a plan with nothing left says so. For
-every leftover shown on the page or in a one-at-a-time walkthrough, identify immediately who left it (the executor or
-the landing monitor) and include their brief explanation of why it was left over (for example, out of scope, ambiguous
-tradeoff, fenced off, or pre-existing). Keep that provenance and reason intact when summarizing; if an older report
-omitted the reason, say so rather than guessing. Leave out checks that ran, a database schema version bump on its own,
-changelog and release bookkeeping, documentation polish or stale user-facing docs pages (handled by dedicated docs
-refreshes, `website/AGENTS.md`, "Regular changes do not edit docs pages"), stale comments, test hygiene, screenshot
-refreshes, what the landing already fixed, flakes already recorded, caveats that are design choices the maintainer
-already made, and notes that something was not tried on a real Mac or in the real desktop app, unless the untried case
-is particular or risky. A leftover that a later commit verifiably resolved may say so beside it. Then the full report,
-collapsed; then a picker with an "approve" choice and a free-text field. Use the plan's slug as its stable picker id.
-The summary and the leftovers are the session's own clarified restatement of what the report and its Landing section
-raise (verified against the code or diffs whenever the report is unclear), never unrelated new review findings. The
-skill's Submit and wait mechanism collects the choices, comments and suggestions.
+concise form the default on 2026-10-23. Effort-linked plans are grouped up front under an effort section headed with the
+effort title and a link to `efforts/<slug>.md`, naming the landed plan(s) in that effort before their details and ending
+with the effort decision section (`effort:<plan-slug>` picker(s)). Standalone plans stay at top level. Multiple landed
+plans from the same effort sit together under that single effort section in oldest-first order, and top-level sections
+(effort groups and standalone plans) appear in the order of their oldest plan in `REPORTS.md`. Each report gets, in this
+order: its PRs and summary line; one or two sentences on what was done, in plain product terms; then only the plausible
+leftover bugs and follow-ups that matter. Look for real gaps, known wrong behavior and risky untested paths with a
+concrete consequence. Filter a report's "Open questions" and Landing notes independently. Reserve "Decision needed:" for
+an unanticipated issue outside the effort and existing plans that requires a real product call the maintainer might
+plausibly answer differently from the default. Drop routine spec-wording alignments (such as tightening a summary line
+to match already-approved detail and code) and negligible accepted-gap housekeeping unless a genuinely noticeable
+user-facing guarantee is at stake. Keep each item concise — one or two clear sentences when that is enough, or as much
+concrete user-facing context as a decision needs so the maintainer can actually understand and act on it without opening
+the report — and a plan with nothing left says so. For every leftover shown on the page or in a one-at-a-time
+walkthrough, identify immediately who left it (the executor or the landing monitor) and include their brief explanation
+of why it was left over (for example, out of scope, ambiguous tradeoff, fenced off, or pre-existing). Keep that
+provenance and reason intact when summarizing; if an older report omitted the reason, say so rather than guessing. Leave
+out checks that ran, a database schema version bump on its own, changelog and release bookkeeping, documentation polish
+or stale user-facing docs pages (handled by dedicated docs refreshes, `website/AGENTS.md`, "Regular changes do not edit
+docs pages"), stale comments, test hygiene, screenshot refreshes, what the landing already fixed, flakes already
+recorded, caveats that are design choices the maintainer already made, and notes that something was not tried on a real
+Mac or in the real desktop app, unless the untried case is particular or risky. A leftover that a later commit
+verifiably resolved may say so beside it. Then the full report, collapsed; then a picker with an "approve" choice and a
+free-text field. Use the plan's slug as its stable picker id. The summary and the leftovers are the session's own
+clarified restatement of what the report and its Landing section raise (verified against the code or diffs whenever the
+report is unclear), never unrelated new review findings. The skill's Submit and wait mechanism collects the choices,
+comments and suggestions.
 
 For each plan with a `## Effort` section, read `efforts/AGENTS.md` and the linked brief, and check
 `python3 -B scripts/todo-picker.py efforts` for anything already captured or queued for that effort. Review the report's
@@ -78,8 +83,10 @@ reassessment against the result on main. Include the evidence and your recommend
 ahead in the next sitting based on confidence in the remaining details (balancing staying current against the human cost
 of extra planning sittings, and keeping clearly separable work as separate TODOs/plans rather than squishing them
 together) — naming the concrete TODO(s) to capture, noting any already-captured or queued work to keep or revise, or
-explaining why to stop. When multiple landed plans from the same effort appear on the same review page, account for each
-other in their recommendations so the maintainer can make one coherent call on what to queue next.
+explaining why to stop. When multiple landed plans from the same effort appear on the same review page, they are grouped
+under that effort's header up front and share its closing effort-decision section (each plan keeping its own
+`effort:<plan-slug>` picker so approvals and follow-ups stay independent); account for each other in their
+recommendations so the maintainer can make one coherent call on what to queue next.
 
 Before flagging a decision, check the brief, earlier review decisions and work already tracked for the issue. Leave
 anticipated later work out of the leftovers. When it bears on the next step, discuss it once in the effort
@@ -121,10 +128,15 @@ asking to hold or review the PRs first. (A new plan PR still merges only once th
 The one-at-a-time walkthrough in this section is used when the maintainer asks for it. Blocked plans are still presented
 one at a time in conversation, because each needs an answer.
 
-When walking through a landed plan one at a time, start with plain-language context (`AGENTS.md`, "Talking to the
-user"): what the work was about, in product terms. Then walk the maintainer through the report rather than pasting it:
-what landed, the things they should know, the open questions and possible follow-ups, anything the Landing section adds
-(what it landed alongside, fixes made while landing), and a link to the full report on GitHub,
+When walking through a landed plan one at a time, check first whether it belongs to an effort (`## Effort`). If it does,
+announce the effort up front — its title, a link to `efforts/<slug>.md`, and which landed plan(s) awaiting review belong
+to it — before walking through the plan's details. When multiple landed plans awaiting review belong to the same effort,
+group them together under that effort in oldest-first order (ordering effort groups and standalone plans by their oldest
+plan in `REPORTS.md`), walk through each plan and its approval decision, and then present the effort decision /
+reassessment. Start each plan with plain-language context (`AGENTS.md`, "Talking to the user"): what the work was about,
+in product terms. Then walk the maintainer through the report rather than pasting it: what landed, the things they
+should know, the open questions and possible follow-ups, anything the Landing section adds (what it landed alongside,
+fixes made while landing), and a link to the full report on GitHub,
 `https://github.com/<OWNER/NAME>/blob/main/plans/reports/<slug>.report.md`. Then ask for a decision:
 
 - approve: `queue approve`, which removes the plan's `REPORTS.md` line, its plan file and its report. The work stays on

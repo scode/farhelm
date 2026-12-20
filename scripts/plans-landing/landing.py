@@ -846,71 +846,156 @@ def cmd_approve(ctx: Ctx, args) -> None:
     print("DONE")
 
 
-def effort_picker(repo: str, plan: dict, effort: str, title: str) -> str:
-    """Keep approval independent of deciding what to do next. A colon cannot occur in a plan slug,
-    so even a plan called 'effort' can't steal the answer to a reassessment question.
+def _group_review_plans(
+    plans: list[dict],
+    efforts: dict[str, tuple[str, str]],
+) -> list[tuple[tuple[str, str] | None, list[dict]]]:
+    """Group effort-linked plans under their effort while leaving standalone plans in place.
+
+    Returns `(None, [plan])` for each standalone plan and `((effort_slug, title), [plan, ...])` for each effort group.
+    Top-level items keep the order of their oldest plan in `plans` (which follows `REPORTS.md`, oldest first), and
+    plans within an effort group keep that same oldest-first order even when interleaved in the input.
+    """
+    groups: list[tuple[tuple[str, str] | None, list[dict]]] = []
+    effort_slots: dict[str, list[dict]] = {}
+    for plan in plans:
+        effort = efforts.get(plan["slug"])
+        if effort is None:
+            groups.append((None, [plan]))
+            continue
+        effort_slug, _title = effort
+        bucket = effort_slots.get(effort_slug)
+        if bucket is None:
+            bucket = []
+            effort_slots[effort_slug] = bucket
+            groups.append((effort, bucket))
+        bucket.append(plan)
+    return groups
+
+
+def _render_plan(repo: str, plan: dict, report_text: str, heading: str) -> list[str]:
+    """Render one landed plan's summary, leftovers, collapsed report and approve picker under `heading` (`h2` or `h3`)."""
+    e = html.escape
+    slug = plan["slug"]
+    links = ", ".join(f'<a href="https://github.com/{e(repo)}/pull/{int(n)}/changes">#{int(n)}</a>'
+                      for n in plan["prs"])
+    parts = [
+        f"<{heading}>{e(slug)}</{heading}>",
+        f'<p class="muted">{links} · {e(plan["summary"])}</p>',
+        f"<p>{e(plan['done'])}</p>",
+    ]
+    if plan["leftovers"]:
+        items = "".join(
+            f"<li>{'<strong>Decision needed:</strong> ' if lo.get('decision_needed') else ''}{e(lo['text'])}</li>"
+            for lo in plan["leftovers"])
+        parts.append(f"<p><strong>Left over:</strong></p><ul>{items}</ul>")
+    else:
+        parts.append("<p><strong>Left over:</strong> nothing.</p>")
+    url = f"https://github.com/{e(repo)}/blob/main/plans/reports/{e(slug)}.report.md"
+    parts.append(f'<details><summary>Full report (<a href="{url}">on GitHub</a>)</summary>'
+                 f"<pre>{e(report_text)}</pre></details>")
+    parts.append(f'<div data-pick="{e(slug)}" data-label="{e(slug)}" '
+                 'data-placeholder="Comment or instruction: follow-up, TODO entry, question">'
+                 '<span data-value="approve">Approve</span></div>')
+    return parts
+
+
+def _effort_picker_widget(plan: dict, effort: str, label: str) -> tuple[str, str]:
+    """Validate a linked plan's recommendation and return `(escaped_recommendation, picker_div)`.
+
+    A colon cannot occur in a plan slug, so keying the picker as `effort:<plan-slug>` keeps approval independent of
+    the effort decision even for a plan named `effort`.
     """
     recommendation = plan.get("recommendation")
     if not isinstance(recommendation, str) or not recommendation.strip():
         raise Refusal(f"{plan['slug']}: include a recommendation for effort {effort}")
     e = html.escape
-    url = f"https://github.com/{e(repo)}/blob/main/efforts/{e(effort)}.md"
-    return (
-        f'<h3>What next for <a href="{url}">{e(title)}</a>?</h3>'
-        f'<p>{e(recommendation)}</p>'
-        '<p>Approve above to close this plan. Leave blank to keep an earlier decision or decide later. '
-        'Continue captures any agreed next TODO(s) or keeps existing work moving.</p>'
-        f'<div data-pick="effort:{e(plan["slug"])}" data-label="{e(title)}" '
+    picker = (
+        f'<div data-pick="effort:{e(plan["slug"])}" data-label="{e(label)}" '
         'data-placeholder="Next steps, change of direction or question">'
         '<span data-value="continue">Continue</span>'
         '<span data-value="reconsider">Reconsider</span>'
         '<span data-value="pause">Pause</span>'
         '<span data-value="finish">Finish</span></div>'
     )
+    return e(recommendation), picker
+
+
+def effort_picker(repo: str, group_plans: list[dict], effort: str, title: str) -> str:
+    """Render the effort decision section that follows an effort group's landed plan(s).
+
+    Each plan in `group_plans` keeps its own `effort:<plan-slug>` picker so approvals, follow-ups and per-plan brief
+    headings stay independent while the reader sees the whole effort before deciding what is next.
+    """
+    e = html.escape
+    url = f"https://github.com/{e(repo)}/blob/main/efforts/{e(effort)}.md"
+    if len(group_plans) == 1:
+        recommendation, picker = _effort_picker_widget(group_plans[0], effort, title)
+        return (
+            f'<h3>What next for <a href="{url}">{e(title)}</a>?</h3>'
+            f"<p>{recommendation}</p>"
+            "<p>Approve above to close this plan. Leave blank to keep an earlier decision or decide later. "
+            "Continue captures any agreed next TODO(s) or keeps existing work moving.</p>"
+            f"{picker}"
+        )
+    parts = [
+        f'<h3>What next for <a href="{url}">{e(title)}</a>?</h3>',
+        "<p>Approve each plan above to close it. Each plan keeps its own effort picker below so approvals and "
+        "follow-ups stay independent; leave blank to keep an earlier decision or decide later. Continue captures any "
+        "agreed next TODO(s) or keeps existing work moving.</p>",
+    ]
+    for plan in group_plans:
+        slug = plan["slug"]
+        recommendation, picker = _effort_picker_widget(plan, effort, f"{title} ({slug})")
+        parts.append(f"<h4>{e(slug)}</h4>")
+        parts.append(f"<p>{recommendation}</p>")
+        parts.append(picker)
+    return "\n".join(parts)
 
 
 def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: str, total: str, note: str,
                 *, efforts: dict[str, tuple[str, str]]) -> str:
-    """The review page's body fragment (reviewing.md, "Reviewing the plans"): per plan its PRs and summary, what was
-    done, the leftovers ("Decision needed:" marked), the full report collapsed, and an approve picker keyed by slug.
+    """The review page's body fragment (reviewing.md, "Reviewing the plans"): standalone plans get an `h2` with their
+    PRs, summary, what was done, leftovers ("Decision needed:" marked), collapsed report and approve picker; effort-
+    linked plans are grouped up front under an effort `h2` (with the effort title and brief link before any plan),
+    then each plan as an `h3`, followed by the effort decision section (`effort:<plan-slug>` picker(s)).
 
     The reviewer supplies the summaries and recommendations. The checkout supplies the effort links keyed
     by plan, so omitting a field in a summary cannot silently drop a decision from the page.
     Every string from a report or a summary is HTML-escaped; only the page's own markup is not.
     """
     e = html.escape
+    grouped = _group_review_plans(plans, efforts)
+    has_efforts = any(effort is not None for effort, _ in grouped)
+    order_note = " (effort-linked plans are grouped under their effort)" if has_efforts else ""
     tldr = f"<p><strong>Landing monitor:</strong> {e(status)}</p>"
     if note:
         tldr += f"<p>{e(note)}</p>"
     parts = [
         "<h1>Landed plans to review</h1>",
-        f"<p>The {len(plans)} oldest of {e(total)} landed plans awaiting review, oldest first.</p>",
+        f"<p>The {len(plans)} oldest of {e(total)} landed plans awaiting review, oldest first{order_note}.</p>",
         f'<div class="tldr">{tldr}'
         "<p>Pick <strong>Approve</strong> to end a plan's tracking (its work stays on main). Write in a plan's box to "
         "ask for a follow-up round, a TODO entry, or an answer; a plan you leave untouched stays for later.</p></div>",
     ]
-    for p in plans:
-        slug = p["slug"]
-        links = ", ".join(f'<a href="https://github.com/{e(repo)}/pull/{int(n)}/changes">#{int(n)}</a>'
-                          for n in p["prs"])
-        parts.append(f"<h2>{e(slug)}</h2>")
-        parts.append(f"<p class=\"muted\">{links} · {e(p['summary'])}</p>")
-        parts.append(f"<p>{e(p['done'])}</p>")
-        if p["leftovers"]:
-            items = "".join(
-                f"<li>{'<strong>Decision needed:</strong> ' if lo.get('decision_needed') else ''}{e(lo['text'])}</li>"
-                for lo in p["leftovers"])
-            parts.append(f"<p><strong>Left over:</strong></p><ul>{items}</ul>")
+    for effort, group_plans in grouped:
+        if effort is None:
+            plan = group_plans[0]
+            parts.extend(_render_plan(repo, plan, reports[plan["slug"]], "h2"))
         else:
-            parts.append("<p><strong>Left over:</strong> nothing.</p>")
-        url = f"https://github.com/{e(repo)}/blob/main/plans/reports/{e(slug)}.report.md"
-        parts.append(f'<details><summary>Full report (<a href="{url}">on GitHub</a>)</summary>'
-                     f"<pre>{e(reports[slug])}</pre></details>")
-        parts.append(f'<div data-pick="{e(slug)}" data-label="{e(slug)}" '
-                     'data-placeholder="Comment or instruction: follow-up, TODO entry, question">'
-                     '<span data-value="approve">Approve</span></div>')
-        if slug in efforts:
-            parts.append(effort_picker(repo, p, *efforts[slug]))
+            effort_slug, title = effort
+            effort_url = f"https://github.com/{e(repo)}/blob/main/efforts/{e(effort_slug)}.md"
+            slug_list = ", ".join(f"<code>{e(p['slug'])}</code>" for p in group_plans)
+            if len(group_plans) == 1:
+                lead = f"1 landed plan in this effort: {slug_list}. Review the plan below, then decide what is next for the effort."
+            else:
+                lead = (f"{len(group_plans)} landed plans in this effort, oldest first: {slug_list}. "
+                        "Review each plan below, then decide what is next for the effort.")
+            parts.append(f'<h2><span class="badge blue">Effort</span> <a href="{effort_url}">{e(title)}</a></h2>')
+            parts.append(f'<p class="muted">{lead}</p>')
+            for plan in group_plans:
+                parts.extend(_render_plan(repo, plan, reports[plan["slug"]], "h3"))
+            parts.append(effort_picker(repo, group_plans, effort_slug, title))
         parts.append("<hr>")
     return "\n".join(parts) + "\n"
 
