@@ -88,8 +88,8 @@ linux/host-mac-update-app-refusal--dark.png 71fc4df39f1e162d4b66b8b591995e4370f8
 linux/host-mac-update-app-refusal--light.png b7f4768c0814e3a50a64ece990dee830bc3c1589
 linux/host-menu--dark.png 59838c1cc9d37c735315d181f7cd825a7694fe47
 linux/host-menu--light.png c1656a4c498e3f0723c1bf3f0caed3e8052a123e
-linux/host-menu-waiting-container--dark.png c4bb9929b9bd2992a0f9eeb80e1cc43a8a161642
-linux/host-menu-waiting-container--light.png 3de1ffdc43aa176f82230bc670c6cf4dfc5ca81f
+linux/host-menu-waiting-container--dark.png fa5f8848e9de17dd675390b388e2562f8ab24569
+linux/host-menu-waiting-container--light.png b3cf029fd7a1c878a918bae343789d3351003ba4
 linux/host-progress-card--dark.png a9dc6cdc36582991967740afc8dec5bc47a64cbf
 linux/host-progress-card--light.png b57ff7cb856fd5df80589309fc471424153a5517
 linux/host-progress-card-preview--dark.png 3e5796594f54d04e843b41ba4d723cf7d49ee524
@@ -496,10 +496,10 @@ linux/ssh-sign-in-needed--dark.png f263272e954d9f64c6b0f33628f53cabbca903e9
 linux/ssh-sign-in-needed--light.png 36dad419aa919802b082a35e59423d6b64a27059
 linux/ssh-sign-in-notice--dark.png 43dcf5bafa68f8d5c07f42654159245784965b3b
 linux/ssh-sign-in-notice--light.png 1e32ab3609df8aff3fc8706554e6827866a81338
-linux/stop-and-suspend-outcomes--dark.png 4aa9f2df43be02e451a52bd80414751b8c107d0e
-linux/stop-and-suspend-outcomes--light.png a608bd107c01795e94676b1b7665eba7e57089ac
-linux/stop-while-launching-confirmation--dark.png c3957f90e00e547d344cbe2c30c82d422fa6788d
-linux/stop-while-launching-confirmation--light.png 461029972c41cb65751d517584c6b0203c9ee88b
+linux/stop-and-suspend-outcomes--dark.png cfb322e48934a3d9e9cad8b357c13ff475591f51
+linux/stop-and-suspend-outcomes--light.png 2a9b37b190d3811c5af34074c9ab3346718328de
+linux/stop-while-launching-confirmation--dark.png 86d79ea70f05f6099c6d91d2bf931ccb4b3958d0
+linux/stop-while-launching-confirmation--light.png 50712f4e441646cc2c522710f406733c762ca592
 linux/switch--dark.png 7b2651bfe584447fd4daea73e59508a1dac0cd54
 linux/switch--light.png c9201c7be7cddf684884b2764fa0365e33df51d5
 linux/tab-only-stop-confirmation--dark.png 6ed16db032579c4c50675620cf9f0627ad6cc47f
