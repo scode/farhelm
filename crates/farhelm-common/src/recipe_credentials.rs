@@ -46,8 +46,8 @@ pub fn host_file(state_dir: &Path) -> PathBuf {
 
 impl RecipeCredentials {
     /// Read one snapshot of the installed credentials for a spawn. A missing
-    /// file leaves unmanaged hosts alone. Other failures carry fixed text
-    /// because a parser error can quote private data.
+    /// file leaves unmanaged hosts alone. Keep OS errors, but let only
+    /// fixed messages escape parsing since a parser can quote private data.
     pub async fn read(path: &Path) -> anyhow::Result<Self> {
         let opened = tokio::fs::OpenOptions::new()
             .read(true)
@@ -59,19 +59,24 @@ impl RecipeCredentials {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Self::default());
             }
-            Err(_) => anyhow::bail!("could not open the recipe credentials file"),
+            Err(error) => anyhow::bail!("could not open the recipe credentials file: {error}"),
         };
         anyhow::ensure!(
             file.metadata()
                 .await
-                .is_ok_and(|metadata| metadata.is_file()),
+                .map_err(|error| anyhow::anyhow!(
+                    "could not inspect the recipe credentials file: {error}"
+                ))?
+                .is_file(),
             "the recipe credentials file must be a regular file"
         );
         let mut bytes = Vec::new();
         file.take(MAX_FILE_BYTES as u64 + 1)
             .read_to_end(&mut bytes)
             .await
-            .map_err(|_| anyhow::anyhow!("could not read the recipe credentials file"))?;
+            .map_err(|error| {
+                anyhow::anyhow!("could not read the recipe credentials file: {error}")
+            })?;
         Self::parse(&bytes)
     }
 
@@ -136,6 +141,17 @@ impl RecipeCredentials {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file in place of the state directory makes open fail even for
+    /// root. Preserve the cause so a broken installation is diagnosable.
+    #[farhelm_testtrace::test]
+    async fn unreadable_recipe_credentials_report_the_os_error() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = host_file(file.path());
+        let cause = std::fs::File::open(&path).unwrap_err();
+        let error = RecipeCredentials::read(&path).await.err().unwrap();
+        assert!(error.to_string().contains(&cause.to_string()), "{error}");
+    }
 
     /// Upgrading the supervisor must accept files written by the Claude-only helm. Codex's new descriptor and its
     /// token presence are checked together before the spawn can use either one.

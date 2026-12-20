@@ -335,7 +335,7 @@ pub struct LaunchProfile {
 ///
 /// The bounds: the program gets the agent's own environment and directory
 /// but never the session's credentials (it is not the agent and authorizes
-/// nothing), leads its own process group, has its stderr discarded and its
+/// nothing), leads its own process group, has its stderr sampled and its
 /// stdout read up to [`HOME_PROBE_STDOUT_CAP`] until it answers, and has
 /// its group killed once it has answered and exited (or
 /// [`HOME_PROBE_EXIT_GRACE`] after the answer), or at [`HOME_PROBE_DEADLINE`]
@@ -1831,20 +1831,16 @@ const HOME_PROBE_EXIT_GRACE: Duration = Duration::from_secs(2);
 
 /// Why a home probe gave no usable home, worded to sit inside the refusal's
 /// "could not ask <agent> where its configuration folder is (…)"
-/// ([`home_probe_refusal`]). None of these carry the program's output, which
-/// the refusal never prints: it can be anything a wrapper chose to say.
+/// ([`home_probe_refusal`]). Only diagnostic stderr belongs here. Stdout
+/// carries protocol replies and must never reach the sentinel.
 #[derive(Debug, PartialEq, Eq)]
 enum HomeProbeFailure {
     /// The program could not be started (missing, not executable).
     NotStarted(String),
     /// Running or reading it failed after the start.
     Failed(String),
-    /// It was still running at the deadline.
-    TimedOut,
-    /// It printed more than [`HOME_PROBE_STDOUT_CAP`].
-    TooMuchOutput,
-    /// It exited without a response line naming a usable home.
-    NoAnswer,
+    /// The ending and any escaped diagnostic, already stripped of credentials.
+    Unanswered(String),
 }
 
 impl std::fmt::Display for HomeProbeFailure {
@@ -1852,13 +1848,7 @@ impl std::fmt::Display for HomeProbeFailure {
         match self {
             HomeProbeFailure::NotStarted(error) => write!(f, "it could not be started: {error}"),
             HomeProbeFailure::Failed(error) => write!(f, "running it failed: {error}"),
-            HomeProbeFailure::TimedOut => write!(
-                f,
-                "it did not answer within {} seconds",
-                HOME_PROBE_DEADLINE.as_secs()
-            ),
-            HomeProbeFailure::TooMuchOutput => f.write_str("it printed far more than an answer"),
-            HomeProbeFailure::NoAnswer => f.write_str("it exited without naming a usable folder"),
+            HomeProbeFailure::Unanswered(reason) => f.write_str(reason),
         }
     }
 }
@@ -1894,7 +1884,7 @@ fn home_probe_command(probe: &HomeProbe, spec: &LaunchSpec) -> std::process::Com
 /// a program that serves until the end of its input exits on its own. The
 /// program runs as its own process group, which is killed and reaped
 /// however the probe ends, so nothing it started outlives the probe. Its
-/// exit status is not consulted: the answer line is self-identifying
+/// exit status matters only without an answer. The answer line is self-identifying
 /// (matching `id`, absolute path), and a program that printed one and then
 /// exited unhappily still answered.
 ///
@@ -1904,7 +1894,7 @@ async fn ask_profile_home(
     command: std::process::Command,
     deadline: Duration,
 ) -> Result<PathBuf, HomeProbeFailure> {
-    use crate::bounded_command::{Asked, Ended, run_until_answered};
+    use crate::bounded_command::{Asked, ProbeEnd, run_until_answered};
     let mut command = tokio::process::Command::from(command);
     let mut request = probe.request.clone().into_bytes();
     request.push(b'\n');
@@ -1920,14 +1910,73 @@ async fn ask_profile_home(
     .await;
     match asked {
         Ok(Asked::Answered(home)) => Ok(home),
-        Ok(Asked::Unanswered(Ended::Exited(_))) => Err(HomeProbeFailure::NoAnswer),
-        Ok(Asked::Unanswered(Ended::TimedOut)) => Err(HomeProbeFailure::TimedOut),
-        Ok(Asked::Unanswered(Ended::OutputOverCap)) => Err(HomeProbeFailure::TooMuchOutput),
+        Ok(Asked::Unanswered(end, stderr)) => {
+            let mut reason = match end {
+                ProbeEnd::Exited(output) => format!(
+                    "it exited without naming a usable folder, {}",
+                    output.status
+                ),
+                ProbeEnd::TimedOut(status) => format!(
+                    "it did not answer within {} seconds, so Farhelm stopped the check — {status}",
+                    HOME_PROBE_DEADLINE.as_secs()
+                ),
+                ProbeEnd::OutputOverCap(status) => {
+                    format!("it printed too much output, so Farhelm stopped the check — {status}")
+                }
+            };
+            if !stderr.is_empty() {
+                reason.push_str(", error output: ");
+                reason.push_str(&probe_stderr(&stderr, &command));
+            }
+            Err(HomeProbeFailure::Unanswered(reason))
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             Err(HomeProbeFailure::NotStarted(error.to_string()))
         }
         Err(error) => Err(HomeProbeFailure::Failed(error.to_string())),
     }
+}
+
+/// Managed tokens a wrapper could echo from its environment. Include
+/// the old Claude variable for snapshots written before its removal.
+const PROBE_TOKEN_NAMES: [&str; 4] = [
+    "GH_TOKEN",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    crate::recipe_credentials::CODEX_ENDPOINT_TOKEN_ENV,
+];
+
+/// A probe inherits the agent's token variables. Suppress an excerpt
+/// containing one of those values before cutting it for display (R-1N0VC).
+/// The capture includes one token's worth of lookahead past that cut.
+fn probe_stderr(bytes: &[u8], command: &tokio::process::Command) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    for name in PROBE_TOKEN_NAMES {
+        let value = command
+            .as_std()
+            .get_envs()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.map(std::ffi::OsStr::to_owned))
+            .unwrap_or_else(|| std::env::var_os(name));
+        if let Some(token) = value.and_then(|value| value.into_string().ok())
+            && !token.is_empty()
+            && text.contains(&token)
+        {
+            return "[redacted]".into();
+        }
+    }
+    // Cap the actual sentinel text, including the ellipsis, and never
+    // cut a control character's escape in half.
+    let mut shown = String::new();
+    for unit in farhelm_proto::text::escaped_units(&text) {
+        if shown.len() + unit.len() + '…'.len_utf8() > crate::bounded_command::PROBE_STDERR_PREFIX
+        {
+            shown.push('…');
+            break;
+        }
+        shown.push_str(&unit);
+    }
+    shown
 }
 
 /// The home in the first line of `stdout` that answers `request`: a JSON
@@ -2348,18 +2397,23 @@ pub fn exec_tab_shell(directory: &Path, shell: &Path) -> anyhow::Error {
 /// No quoting works for all of them. Omit an unsafe fallback instead of naming a different
 /// executable after their parsing; a user-supplied BROWSER still wins independently.
 pub(crate) fn browser_forwarding_command(exe: &std::path::Path) -> Option<String> {
-    let path = exe.to_str()?;
-    if !exe.is_absolute()
-        || path.chars().any(|c| {
-            c.is_whitespace() || matches!(c, ':' | '%' | '\\' | '\'' | '"' | '*' | '?' | '[' | ']')
-        })
-    {
-        tracing::warn!(
-            "not forwarding BROWSER: the Farhelm executable path cannot be represented safely in common BROWSER readers"
-        );
-        return None;
-    }
-    Some(format!("{path} agent open-url -- %s"))
+    let path = exe.to_string_lossy();
+    let reason = if exe.to_str().is_none() {
+        "path is not UTF-8".to_owned()
+    } else if !exe.is_absolute() {
+        "path is relative".to_owned()
+    } else if let Some(ch) = path.chars().find(|&c| {
+        c.is_whitespace() || matches!(c, ':' | '%' | '\\' | '\'' | '"' | '*' | '?' | '[' | ']')
+    }) {
+        format!(
+            "unsupported character {}",
+            farhelm_proto::text::notation(ch)
+        )
+    } else {
+        return Some(format!("{path} agent open-url -- %s"));
+    };
+    tracing::warn!(path = %farhelm_proto::text::escaped(&path), %reason, "not forwarding BROWSER");
+    None
 }
 
 /// Tabs inherit the supervisor's environment, then run shell startup. An
@@ -4005,6 +4059,19 @@ mod tests {
         ] {
             assert_eq!(browser_forwarding_command(Path::new(path)), None, "{path}");
         }
+        // A log reader needs to identify the offending path even when
+        // the character that stopped forwarding is invisible.
+        assert_eq!(browser_forwarding_command(Path::new("/opt/a\nb")), None);
+        let events = farhelm_testtrace::current_capture()
+            .unwrap()
+            .matching("not forwarding BROWSER")
+            .unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|event| event.fields["path"] == "/opt/a<U+000A>b"
+                    && event.fields["reason"].contains("<U+000A>"))
+        );
     }
 
     /// Forwarding is a fallback evaluated after shell startup, never a harness setting.
@@ -9633,7 +9700,8 @@ esac
     /// recipe's arguments and with the agent's extra environment but without
     /// the session token or supervisor socket, and returns the home from the
     /// first line that answers the request's `id`, skipping log lines and
-    /// answers to other ids.
+    /// answers to other ids. Even stderr larger than a pipe and a failed
+    /// exit after the answer must leave that answer usable.
     ///
     /// Why: the request is the whole conversation (the stand-in copies
     /// everything that reaches its stdin until the probe closes it); the
@@ -9654,10 +9722,11 @@ esac
                  printf '%s\\n' \"$request\" > '{received}'\n\
                  printf '%s|%s|%s|%s\\n' \"$*\" \"${{FARHELM_SESSION_TOKEN-unset}}\" \
                  \"${{FARHELM_SUPERVISOR_SOCK-unset}}\" \"$PROBE_MARK\" > '{seen}'\n\
+                 /bin/dd if=/dev/zero bs=65536 count=8 >&2\n\
                  echo 'Codex is starting'\n\
                  printf '{{\"id\":7,\"result\":{{\"codexHome\":\"/not/this\"}}}}\\n'\n\
                  printf '{{\"id\":0,\"result\":{{\"codexHome\":\"/probed/home\"}}}}\\n'\n\
-                 /bin/cat >> '{received}'\n",
+                 /bin/cat >> '{received}'\nexit 7\n",
                 received = received.display(),
                 seen = seen.display()
             ),
@@ -9785,8 +9854,29 @@ esac
         );
     }
 
+    /// A credential can straddle the display limit. Detect the whole
+    /// echo before truncation so the refusal cannot disclose its prefix.
+    #[farhelm_testtrace::test]
+    fn probe_stderr_checks_for_echoes_before_truncation() {
+        let mut command = tokio::process::Command::new("fixture");
+        for name in PROBE_TOKEN_NAMES {
+            command.env_remove(name);
+        }
+        let cap = crate::bounded_command::PROBE_STDERR_PREFIX;
+        let noisy = probe_stderr(&vec![0; cap], &command);
+        assert!(noisy.len() <= cap && noisy.ends_with("<U+0000>…"));
+        let prefix = "x".repeat(cap - '…'.len_utf8() - 2);
+        let bytes = format!("{prefix}fixture-token");
+        assert_eq!(
+            probe_stderr(bytes.as_bytes(), &command),
+            format!("{prefix}fi…")
+        );
+        command.env("GH_TOKEN", "fixture-token");
+        assert_eq!(probe_stderr(bytes.as_bytes(), &command), "[redacted]");
+    }
+
     /// Spec: a probe that gives no usable home fails with a reason and
-    /// never with the program's output: garbage, a relative or empty home,
+    /// never with the program's stdout: garbage, a relative or empty home,
     /// an answer to another `id`, or an exit without answering is no
     /// answer; more than the stdout cap is too much output; a missing
     /// program is not started.
@@ -9795,7 +9885,7 @@ esac
     /// (a wrapper that swallows subcommands, an older or foreign program),
     /// and each must refuse the launch rather than write somewhere made up;
     /// the refusal is what the user sees on the session, so it must say why
-    /// without echoing whatever an unknown program printed.
+    /// without echoing the probe's protocol traffic.
     #[farhelm_testtrace::test]
     async fn a_home_probe_without_a_usable_answer_says_why() {
         let tmp = tempfile::tempdir().unwrap();
@@ -9808,26 +9898,27 @@ esac
             "IFS= read -r _\nhead -c {} /dev/zero\n",
             HOME_PROBE_STDOUT_CAP + 1
         );
+        let no_answer = "it exited without naming a usable folder, exit status: 0";
         for (name, body, expected) in [
             (
                 "garbage",
                 "IFS= read -r _\necho 'SECRET-OUTPUT not json'\n".to_string(),
-                HomeProbeFailure::NoAnswer,
+                no_answer,
             ),
-            (
-                "relative",
-                answer("relative/home"),
-                HomeProbeFailure::NoAnswer,
-            ),
-            ("empty", answer(""), HomeProbeFailure::NoAnswer),
+            ("relative", answer("relative/home"), no_answer),
+            ("empty", answer(""), no_answer),
             (
                 "other-id",
                 "IFS= read -r _\nprintf '{\"id\":1,\"result\":{\"codexHome\":\"/x\"}}\\n'\n"
                     .to_string(),
-                HomeProbeFailure::NoAnswer,
+                no_answer,
             ),
-            ("silent", "exit 0\n".to_string(), HomeProbeFailure::NoAnswer),
-            ("flood", flood, HomeProbeFailure::TooMuchOutput),
+            ("silent", "exit 0\n".to_string(), no_answer),
+            (
+                "flood",
+                flood,
+                "it printed too much output, so Farhelm stopped the check — ",
+            ),
         ] {
             let bin = tmp.path().join(name);
             stand_in(&bin, "codex", &body);
@@ -9836,7 +9927,10 @@ esac
             let failure = probe_home(&probe, &spec, Duration::from_secs(10))
                 .await
                 .expect_err(name);
-            assert_eq!(failure, expected, "{name}");
+            assert!(
+                failure.to_string().starts_with(expected),
+                "{name}: {failure}"
+            );
             assert!(!failure.to_string().contains("SECRET-OUTPUT"), "{name}");
         }
 
@@ -9848,6 +9942,33 @@ esac
         assert!(
             matches!(failure, HomeProbeFailure::NotStarted(_)),
             "{failure:?}"
+        );
+    }
+
+    /// A failed wrapper can leave a job holding stdout. The deadline then
+    /// explains why the probe stopped waiting, but the wrapper's own exit
+    /// status and stderr explain why it never answered (R-JNRYZ).
+    #[farhelm_testtrace::test]
+    async fn a_home_probe_timeout_keeps_the_wrapper_exit_status() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        stand_in(
+            &bin,
+            "codex",
+            "IFS= read -r _\necho hidden-stdout\nprintf 'failed\\nwrapper' >&2\n/bin/sleep 30 &\nexit 23\n",
+        );
+        let spec = probe_spec(tmp.path(), &bin, &PROBE_TOKEN_NAMES.map(|name| (name, "")));
+        let probe = codex_like_probe(&["codex", "app-server"]);
+        let failure = probe_home(&probe, &spec, Duration::from_millis(1500))
+            .await
+            .expect_err("no answer");
+        let refusal = home_probe_refusal(&probe, &failure);
+        assert!(
+            refusal.contains("did not answer within")
+                && refusal.contains("Farhelm stopped the check — exit status: 23")
+                && refusal.contains("error output: failed<U+000A>wrapper")
+                && !refusal.contains("hidden-stdout"),
+            "{refusal}"
         );
     }
 
@@ -9894,7 +10015,7 @@ esac
         let failure = probe_home(&probe, &spec, Duration::from_millis(1500))
             .await
             .expect_err("a hung probe");
-        assert_eq!(failure, HomeProbeFailure::TimedOut);
+        assert!(failure.to_string().contains("did not answer within"));
         assert!(started.elapsed() < Duration::from_secs(10));
         let pid: i32 = std::fs::read_to_string(&pidfile)
             .unwrap_or_else(|error| {
@@ -9925,8 +10046,8 @@ esac
     /// agent could not be asked, why, and ends with the probe's advice, no
     /// profile is written anywhere (the login shell's home included), no
     /// profile record is left for cleanup to follow, nothing is written to
-    /// the session's hook log, and the probe's output reaches neither the
-    /// terminal nor the sentinel.
+    /// the session's hook log, and the sentinel includes the probe's exit
+    /// status and escaped stderr but none of its stdout.
     ///
     /// Why: the probed home is where the agent will look, so the file and
     /// the record that lets Restart and Delete remove it must both point
@@ -9954,7 +10075,7 @@ esac
         );
         fixture.install_script(
             "garbling-codex",
-            "#!/bin/sh\nIFS= read -r _\necho SECRET-OUTPUT\n",
+            "#!/bin/sh\nIFS= read -r _\necho SECRET-OUTPUT\nprintf 'bad\\nwrapper' >&2\nexit 17\n",
         );
         fixture.install_script("fake-agent", "#!/bin/sh\nprintf 'AGENT-RAN\\n'\n");
         let project = PathBuf::from(&fixture.preparation.cwd);
@@ -10015,9 +10136,9 @@ esac
         );
         let sentinel = std::fs::read_to_string(artifacts.status()).unwrap_or_default();
         let refusal = format!(
-            "Farhelm could not ask Codex where its configuration folder is ({}), so it did not \
-             start this session without its settings. {PROBE_ADVICE}",
-            HomeProbeFailure::NoAnswer
+            "Farhelm could not ask Codex where its configuration folder is (it exited without \
+             naming a usable folder, exit status: 17, error output: bad<U+000A>wrapper), so it did not \
+             start this session without its settings. {PROBE_ADVICE}"
         );
         assert_eq!(sentinel, refusal, "the sentinel is the refusal, whole");
         assert!(
@@ -10091,7 +10212,10 @@ esac
             ..codex_like_probe(&["codex"])
         };
         assert_eq!(
-            home_probe_refusal(&plain, &HomeProbeFailure::TimedOut),
+            home_probe_refusal(
+                &plain,
+                &HomeProbeFailure::Unanswered("it did not answer within 30 seconds".into())
+            ),
             "Farhelm could not ask Codex where its configuration folder is (it did not answer \
              within 30 seconds), so it did not start this session without its settings."
         );
@@ -10100,7 +10224,7 @@ esac
             ..plain
         };
         assert!(
-            home_probe_refusal(&advised, &HomeProbeFailure::NoAnswer)
+            home_probe_refusal(&advised, &HomeProbeFailure::Unanswered("no answer".into()))
                 .ends_with("without its settings. Check the wrapper."),
         );
     }

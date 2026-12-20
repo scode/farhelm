@@ -2877,6 +2877,8 @@ enum Answer {
     Synced,
     /// A typed refusal, as the real handler gives for content it rejects.
     Refused,
+    /// A hostile or noisy supervisor can send any text as a refusal.
+    Diagnostic(&'static str, usize),
     /// No answer at all, as from a supervisor that is stuck. The request is
     /// still recorded, and the files are left as they were.
     Silent,
@@ -2988,6 +2990,12 @@ impl StandInSupervisor {
                             req_id,
                             kind: farhelm_proto::ErrorKind::InvalidRequest,
                             message: "fixture refusal".into(),
+                        },
+                        Answer::Diagnostic(text, copies) => ControlMsg::Error {
+                            create_unaccepted: false,
+                            req_id,
+                            kind: farhelm_proto::ErrorKind::Internal,
+                            message: text.repeat(copies),
                         },
                         Answer::Behind(tried) => ControlMsg::CredentialFileBehind { req_id, tried },
                         Answer::Replaced => ControlMsg::CredentialFileReplaced { req_id },
@@ -3611,6 +3619,95 @@ async fn settling_a_take_over_of_the_local_host_removes_both_files() {
     assert_eq!(f.delivery.warning(local.id), None);
 }
 
+/// Take-over removals never reach host warnings. Even a peer that sends
+/// extra detail must leave only the fixed local failure in the helm log.
+#[farhelm_testtrace::test]
+async fn local_take_over_omits_supervisor_diagnostics_from_logs() {
+    let f = SshFixture::new().await;
+    let local = local_row(&f.store).await;
+    assert!(local.kind.credential_source().is_none());
+    f.supervisor.answer(Answer::Refused);
+    f.delivery.took_over(&local);
+    f.delivery
+        .settle_take_over(&local, &f.supervisor.client, &f.events)
+        .await;
+
+    // A broken connection could produce the same fixed warnings without
+    // the stand-in ever seeing a removal.
+    assert_eq!(
+        by_slot(f.supervisor.take()),
+        vec![
+            (CredentialFileSlot::AgentCredentials, None),
+            (CredentialFileSlot::GithubToken, None),
+        ]
+    );
+    let events = crate::test_capture::current();
+    let warnings =
+        crate::test_capture::matching(&events, "could not remove a credential file another helm");
+    assert_eq!(warnings.len(), 2);
+    assert!(
+        events
+            .matching_events(|event| event
+                .fields
+                .values()
+                .any(|value| value.contains("fixture refusal")))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(f.delivery.warning(local.id), None);
+}
+
+/// Preserve actionable filesystem failures, but a peer must not use
+/// refusal text to return a credential or inject more lines into a warning.
+#[farhelm_testtrace::test]
+async fn supervisor_refusals_are_bounded_escaped_and_checked_for_echoes() {
+    let f = SshFixture::new().await;
+    let slot = CredentialFileSlot::GithubToken;
+    let sync = || {
+        f.delivery.sync_over_connection(
+            f.row.id,
+            &f.supervisor.client,
+            slot,
+            Some(SecretText("fixture-token".into())),
+            "failed",
+        )
+    };
+    f.supervisor
+        .answer(Answer::Diagnostic("permission denied\n\u{202e}", 200));
+    let Err(StepError::Failed(reason)) = sync().await else {
+        panic!("expected refusal")
+    };
+    assert!(
+        reason.contains("permission denied")
+            && reason.ends_with("(truncated)")
+            && !reason
+                .chars()
+                .any(farhelm_proto::text::is_presentation_unsafe)
+    );
+    f.supervisor
+        .answer(Answer::Diagnostic("peer echoed fixture-token", 1));
+    let Err(StepError::Failed(reason)) = sync().await else {
+        panic!("expected refusal")
+    };
+    assert_eq!(reason, "failed");
+    let Err(StepError::Failed(reason)) = f
+        .delivery
+        .sync_over_connection(
+            f.row.id,
+            &f.supervisor.client,
+            CredentialFileSlot::AgentCredentials,
+            Some(SecretText(
+                "{\"env\":{\"ANTHROPIC_AUTH_TOKEN\":\"fixture-token\"}}".into(),
+            )),
+            "failed",
+        )
+        .await
+    else {
+        panic!("expected refusal")
+    };
+    assert_eq!(reason, "failed");
+}
+
 /// Why it matters: the take-over step runs on the connect path before the
 /// host can show connected (R-VFXDK), so a step that cannot finish (the
 /// host's delivery lock held by a stuck pass, or a supervisor that never
@@ -3757,7 +3854,7 @@ async fn take_over_steps_that_cannot_finish_give_up_at_the_command_timeout() {
     f.supervisor.await_read(read_before + 1).await;
     f.supervisor.answer(Answer::Refused);
     f.supervisor.hold(false);
-    let reason = "could not install the GitHub token";
+    let reason = "could not install the GitHub token: \"fixture refusal\"";
     assert_eq!(push.await.unwrap(), Failed(reason.into()));
     assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(reason));
     assert!(matches!(
@@ -3848,7 +3945,7 @@ async fn a_delayed_save_cannot_use_a_reconnects_lease() {
         Some("fictional-github-first".into()),
     )];
     assert_eq!(f.supervisor.take(), token);
-    let refused = "could not install the GitHub token";
+    let refused = "could not install the GitHub token: \"fixture refusal\"";
     assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(refused));
 
     f.supervisor.answer(Answer::Synced);
@@ -3868,7 +3965,7 @@ async fn a_delayed_save_cannot_use_a_reconnects_lease() {
 /// Specified: `push(name)` reaches a connected SSH host whose choices use the
 /// name (and sends nothing for a name they do not use). A supervisor refusal
 /// is reported for the save under the host's destination (it has no alias)
-/// with fixed wording, and stays as the host's warning; the next successful
+/// with its diagnostic, and stays as the host's warning; the next successful
 /// push clears it and installs the newest value.
 #[farhelm_testtrace::test]
 async fn rotation_reaches_a_connected_ssh_host_and_failures_warn_until_fixed() {
@@ -3909,7 +4006,7 @@ async fn rotation_reaches_a_connected_ssh_host_and_failures_warn_until_fixed() {
         )
         .await
         .unwrap();
-    let failure = "could not install the managed launch credentials";
+    let failure = "could not install the managed launch credentials: \"fixture refusal\"";
     assert_eq!(
         f.delivery.push("work", reply_by(), &f.events).await,
         [DeliveryFailure {
@@ -4143,7 +4240,7 @@ async fn an_unrelated_replacement_does_not_hide_an_ssh_save_passs_failure() {
     .await;
     drop(held);
 
-    let refusal = "could not remove the managed GitHub token";
+    let refusal = "could not remove the managed GitHub token: \"fixture refusal\"";
     assert_eq!(save_pass.await.unwrap(), Failed(refusal.into()));
     assert_eq!(replacement.await.unwrap(), []);
     assert_eq!(
@@ -4187,7 +4284,7 @@ async fn slow_ended_and_forgotten_ssh_connections_settle_cleanly() {
     // A refused first attempt leaves a warning, so the late delivery below
     // has something to clear: its success is visible only that way.
     f.supervisor.answer(Answer::Refused);
-    let refused = "could not install the GitHub token";
+    let refused = "could not install the GitHub token: \"fixture refusal\"";
     assert_eq!(f.push_host().await, Failed(refused.into()));
     assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(refused));
     f.supervisor.take();
@@ -4254,7 +4351,7 @@ async fn slow_ended_and_forgotten_ssh_connections_settle_cleanly() {
     f.choose(None, false, false).await;
     assert_eq!(
         f.push_host().await,
-        Failed("could not remove the managed GitHub token".into())
+        Failed("could not remove the managed GitHub token: \"fixture refusal\"".into())
     );
     assert!(f.delivery.warning(f.row.id).is_some());
     f.delivery.forget(f.row.id);
@@ -4616,7 +4713,7 @@ async fn a_pass_with_no_route_leaves_an_earlier_warning_in_place() {
         .await;
     f.supervisor.answer(Answer::Refused);
     let lease = f.connect().await;
-    let failure = "could not install the managed launch credentials";
+    let failure = "could not install the managed launch credentials: \"fixture refusal\"";
     assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(failure));
     drop(lease);
     f.supervisor.take();

@@ -4,6 +4,14 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## The desktop binary
 
+- 2026-12-19 (R-H3HCV): the maintainer confirmed that a login PATH refusal should show the shell path, exit status, OS
+  spawn error when applicable and a bounded, escaped single-line excerpt of stderr (redaction-audit plan, decision 5).
+
+- 2026-12-19 (R-GNYSX): the landing monitor chose to drain and discard stderr after setting PATH on the maintainer's
+  behalf when answering the redaction-audit landing block. This was not a maintainer confirmation. A background job
+  could grow a private temporary file without limit even after unlink (R-CH45P). Closing the reader when the shell exits
+  can kill the job on its next write.
+
 - 2026-12-19 (R-0Q0JE, R-4XSVF, R-GX2M8, R-R41H3, R-359X4, R-H3HCV, R-PH6ZJ): the maintainer confirmed a 30-second limit
   on macOS and Linux and an actionable startup refusal on lookup failure. Earlier builds kept the inherited PATH on
   lookup failure or a five-second timeout. Tools outside it stayed unavailable for that run. The old app-wide notice

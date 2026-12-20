@@ -10,7 +10,7 @@
 //!
 //! What it never does is as important: it writes no path the request chooses (the request names a slot, never a
 //! path), it never touches a vendor's configuration (`~/.claude*`, `~/.codex`, `~/.gitconfig`), and no reply or
-//! log line it produces carries the content. Every refusal is a fixed string for that reason.
+//! log line it produces carries the content. Only filesystem errors add detail to a refusal (R-4FXJF).
 //!
 //! The connection's pre-dispatch spawns [`sync`] on its own task set, like a file stat, so the fsyncs never hold the
 //! connection's reader. Two checks keep an older request from overwriting a newer one (R-4FXJF): a request counts
@@ -19,6 +19,7 @@
 //! connections reach it; a session-authenticated peer is refused by the restricted dispatcher before anything here
 //! runs.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -29,10 +30,10 @@ use tracing::warn;
 use super::connection::send_reply;
 use super::core::Supervisor;
 
-/// A refusal whose message is a `'static` string, so no code path can format the content into it.
+/// Validation uses literals. Only the file operation can supply an OS diagnostic.
 struct Refusal {
     kind: ErrorKind,
-    message: &'static str,
+    message: Cow<'static, str>,
 }
 
 /// The supervisor-wide state that keeps an older credential file delivery from overwriting a newer one in its slot
@@ -143,7 +144,7 @@ enum Applied {
 /// not answer agent requests): the helm sends these files only on its declared host connection, so nothing else may.
 const UNDECLARED: Refusal = Refusal {
     kind: ErrorKind::Unauthorized,
-    message: "credential files are accepted only on a helm's host connection",
+    message: Cow::Borrowed("credential files are accepted only on a helm's host connection"),
 };
 
 /// Apply one [`ControlMsg::SyncCredentialFile`] request and answer it on `tx`.
@@ -152,7 +153,7 @@ const UNDECLARED: Refusal = Refusal {
 /// declared itself a helm. The reply is [`ControlMsg::CredentialFileSynced`] once the file is durably in place or
 /// gone, [`ControlMsg::CredentialFileBehind`] (file untouched) when `order` is not above the slot's last tried
 /// order, [`ControlMsg::CredentialFileReplaced`] (file untouched) when the fence is above `admission`, or an `Error`
-/// with a fixed message. Cancelling this task (its connection closing) cannot tear a write or reorder it against
+/// with a content-free message. Cancelling this task (its connection closing) cannot tear a write or reorder it against
 /// another connection's request: the checks and the file work run to completion on the blocking pool, which the
 /// server owns (R-S6GA7). Only this connection-owned wait for them is cancelled, losing the reply.
 pub(crate) async fn sync(
@@ -172,7 +173,7 @@ pub(crate) async fn sync(
             create_unaccepted: false,
             req_id,
             kind: refusal.kind,
-            message: refusal.message.to_string(),
+            message: refusal.message.into_owned(),
         },
     };
     send_reply(&tx, &reply).await;
@@ -194,7 +195,7 @@ fn validate(slot: CredentialFileSlot, content: &str) -> Result<(), Refusal> {
     if content.len() > slot.max_bytes() {
         return Err(Refusal {
             kind: ErrorKind::InvalidRequest,
-            message: "the credential file content is larger than its limit",
+            message: "the credential file content is larger than its limit".into(),
         });
     }
     match slot {
@@ -203,7 +204,7 @@ fn validate(slot: CredentialFileSlot, content: &str) -> Result<(), Refusal> {
                 .map(drop)
                 .map_err(|_| Refusal {
                     kind: ErrorKind::InvalidRequest,
-                    message: "the managed launch credentials content is invalid",
+                    message: "the managed launch credentials content is invalid".into(),
                 })
         }
         CredentialFileSlot::GithubToken => {
@@ -211,7 +212,7 @@ fn validate(slot: CredentialFileSlot, content: &str) -> Result<(), Refusal> {
                 .map(drop)
                 .map_err(|_| Refusal {
                     kind: ErrorKind::InvalidRequest,
-                    message: "the GitHub token content is invalid",
+                    message: "the GitHub token content is invalid".into(),
                 })
         }
     }
@@ -235,7 +236,7 @@ async fn apply(
     if order == 0 {
         return Err(Refusal {
             kind: ErrorKind::InvalidRequest,
-            message: "the credential file delivery carries no order",
+            message: "the credential file delivery carries no order".into(),
         });
     }
     if let Some(SecretText(text)) = &content {
@@ -286,21 +287,18 @@ async fn apply(
         };
         done.map(|()| Ok(Applied::Done))
     });
-    // The I/O error names the path and the failure, never the content, so it can go to the log; the reply gets
-    // only fixed text.
+    // The OS error carries no credential bytes. A panic payload has no
+    // such guarantee, so keep it out of both the reply and this log.
     let error = match worker.await {
         Ok(Ok(outcome)) => return outcome,
-        Ok(Err(error)) => error.to_string(),
-        Err(error) => error.to_string(),
+        Ok(Err(error)) => farhelm_proto::text::escaped(&error.to_string()),
+        Err(_) => "the file operation stopped unexpectedly".into(),
     };
     warn!(?slot, %error, "could not apply a managed credential file delivery");
+    let action = if removing { "remove" } else { "write" };
     Err(Refusal {
         kind: ErrorKind::Internal,
-        message: if removing {
-            "could not remove the managed credential file"
-        } else {
-            "could not write the managed credential file"
-        },
+        message: format!("could not {action} the managed credential file: {error}").into(),
     })
 }
 
@@ -780,35 +778,37 @@ mod tests {
         }
     }
 
-    /// A failed write must answer with a fixed refusal rather than the I/O error's text or the content, and must
-    /// still answer at all, so the helm records a delivery failure instead of waiting out its reply bound.
-    ///
-    /// Premise: a directory sits at the token file's path, so the atomic rename onto it fails. Specified: the
-    /// reply is `Internal` with the fixed write-failure message, which contains no part of the content, the
-    /// directory is left in place, and no staging file (which would hold the content) is left beside it.
+    /// A directory at the token path blocks both rename and unlink. The helm
+    /// needs the OS cause to explain the failure, without receiving any of
+    /// the token back. Even a failed write must remove its private staging file.
     #[farhelm_testtrace::test]
-    async fn a_failed_write_answers_a_fixed_refusal() {
+    async fn failed_file_operations_report_the_os_error_without_the_token() {
         let (state, sup) = fixture().await;
         let path = slot_path(state.path(), CredentialFileSlot::GithubToken);
         std::fs::create_dir(&path).unwrap();
         std::fs::write(path.join("occupant"), b"x").unwrap();
         assert!(path.is_dir());
-        let reply = request(
-            &sup,
-            5,
-            CredentialFileSlot::GithubToken,
-            Some("fictional-private-token"),
-        )
-        .await;
-        assert_eq!(
-            reply,
-            ControlMsg::Error {
-                create_unaccepted: false,
-                req_id: 5,
+        for (id, content, action) in [
+            (5, Some("fictional-private-token"), "write"),
+            (6, None, "remove"),
+        ] {
+            let reply = request(&sup, id, CredentialFileSlot::GithubToken, content).await;
+            let ControlMsg::Error {
+                req_id,
                 kind: ErrorKind::Internal,
-                message: "could not write the managed credential file".into(),
-            }
-        );
+                message,
+                create_unaccepted: false,
+            } = reply
+            else {
+                panic!("unexpected reply: {reply:?}");
+            };
+            assert_eq!(req_id, id);
+            assert!(
+                message.contains(action) && message.contains("os error"),
+                "{message}"
+            );
+            assert!(!message.contains("fictional-private-token"));
+        }
         assert!(path.is_dir(), "the occupant must be left alone");
         let leftovers = staged_leftovers(state.path());
         assert!(leftovers.is_empty(), "staging files left: {leftovers:?}");

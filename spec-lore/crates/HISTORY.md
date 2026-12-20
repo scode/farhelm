@@ -5,6 +5,9 @@ or removing a cited rule; nothing here is a current rule.
 
 ## Agent credentials
 
+- 2026-12-19 (R-EWAC4): the maintainer confirmed that the OS error on a failed GitHub token read is useful and may be
+  shown. Invalid bytes can be the token itself, so decoding failures still get fixed text.
+
 - 2026-12-08 (R-ZCNA5): the agent-credentials file stopped carrying a Claude subscription login as
   `CLAUDE_CODE_OAUTH_TOKEN` when Farhelm removed subscription logins (R-RCF9H); the file format and the supervisor are
   unchanged, only the keys the helm writes narrowed; source: maintainer decision 2026-12-08, planning of

@@ -24,7 +24,8 @@ supervisor, the saved window frame, and quit. The window side of the frame is th
   shell to learn the login PATH (a passwd lookup when `$SHELL` is unusable; how the shell runs in detail).
 - R-H3HCV: The app gives the interactive login shell 30 seconds. On timeout it sends SIGKILL to the shell's process
   group and reaps the shell in the background if needed. A lookup error, unusable PATH or timeout refuses startup before
-  bootstrap through R-8A7GJ. The refusal gives the reason, remedy and, on timeout, the limit, without shell output or
+  bootstrap through R-8A7GJ. The refusal gives the reason, shell path, exit status and full OS spawn error when
+  applicable, bounded single-line control-escaped stderr, remedy and, on timeout, the limit, without stdout or
   environment contents.
 - R-FG4ZV: The app applies only PATH from the login shell, while it is still single-threaded; that reaches by-name tool
   lookups in the app, the embedded helm and a supervisor it starts.
@@ -121,19 +122,26 @@ enforced_by: review
 
 ### R-GNYSX: Learning the login PATH
 
-This runs on macOS and Linux, with the same interactive login shell sessions run. With no usable `$SHELL`, the
-dynamically linked app uses its local passwd lookup, before the shell timer starts. The shell runs in its own session
-with standard input, output and error on `/dev/null` and writes its PATH to a private file by passing the value as one
-argument to `/bin/sh`.
+On macOS and Linux the dynamically linked app falls back to local passwd lookup before starting the timer. The shell
+runs in its own session with stdin and stdout on `/dev/null`. It passes PATH as one argument to `/bin/sh` to write a
+private file. The app drains stderr, keeping a bounded prefix through exit or timeout including queued bytes. It never
+waits for background jobs. On success it keeps the reader open while setting PATH single-threaded, then one thread
+discards output until the last writer closes. Writers may pause if the buffer fills during the handoff. Nothing spools
+to disk. On failure the app exits without a background reader.
 
-enforced_by: test:src/login_path.rs::noisy_startup_preserves_the_shells_path_bytes, review
+enforced_by: test:src/login_path.rs::noisy_startup_preserves_the_shells_path_bytes,
+test:src/login_path.rs::background_job_can_write_stderr_after_lookup,
+test:src/login_path.rs::login_failure_reports_only_bounded_stderr_before_descendants_exit, review
 
 ### R-H3HCV: The lookup is bounded
 
 The timeout covers the shell wait after the shell selection in R-GNYSX. If the kernel has yet to report the shell's exit
-after SIGKILL, reaping runs in the background. The refusal omits shell output and environment contents.
+after SIGKILL, reaping runs in the background. On failure the refusal may include the shell path, exit status, OS spawn
+io::Error and a bounded, control-escaped single-line excerpt of stderr (preserving R-8A7GJ's single-line stderr
+contract), while omitting stdout and environment contents.
 
 enforced_by: test:src/login_path.rs::timeout_ends_the_startup_process_group,
+test:src/login_path.rs::login_failure_reports_only_bounded_stderr_before_descendants_exit,
 test:src/login_path.rs::distinguishes_a_shell_that_cannot_start_from_one_without_a_path,
 test:src/login_path.rs::slow_startup_can_finish_within_the_shell_deadline,
 test:src/lib.rs::login_path_failures_refuse_before_bootstrap
