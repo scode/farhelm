@@ -157,6 +157,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 
 **Suspend, Resume and Stop and suspend**
 
+- R-43KJ4: The transient environment lifecycle host state carries its direction, request time and start-from-stopped
+  flag under wire phase `environment-changing`.
 - R-BN33Z: An environment host's Suspend and Resume and a session's Stop and suspend answer within the 20-second host
   reply bound from their handler's start, Suspend and Resume replying 504 that the work carries on (in detail).
 - R-865W8: Tensorlake refusals before anything changes are local and immediate; a container host first checks its
@@ -526,6 +528,15 @@ Beyond R-5TXJT (nothing continues an interrupted launch at helm startup): there 
 and no exactly-once launch guarantee.
 
 enforced_by: review
+
+### R-43KJ4: The changing state on the wire
+
+`HostState::EnvironmentChanging` and its UI projection carry `LifecycleDirection` (suspending or resuming), the request
+time in Unix milliseconds (`requested_at: i64`), and `starting: bool` (true only for starting a stopped container). The
+UI channel, diagnostics and `farhelm agent hosts` all use the phase `environment-changing`.
+
+enforced_by: test:crates/farhelm-helm/src/hosts.rs::environment_lifecycle_intent_projects_without_claiming_suspension,
+test:crates/farhelm-helm/src/agent_requests.rs::hosts_are_projected_with_the_helms_own_phase_vocabulary
 
 ### R-BN33Z: Bounded lifecycle replies
 

@@ -5575,10 +5575,10 @@ mod tests {
     /// lock free so only the lifecycle check can account for the refusal.
     #[farhelm_testtrace::test]
     async fn stopped_or_changing_environments_refuse_update_setup_and_confirmation() {
-        use farhelm_proto::tensorlake::LifecycleDirection;
+        use farhelm_proto::LifecycleDirection;
         use std::sync::atomic::Ordering::SeqCst;
 
-        let changing = |direction| HostState::TensorlakeChanging {
+        let changing = |direction| HostState::EnvironmentChanging {
             direction,
             requested_at: 1,
             starting: false,

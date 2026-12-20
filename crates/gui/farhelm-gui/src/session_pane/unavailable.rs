@@ -54,7 +54,7 @@
 //! the area the terminal takes, which at the window's minimum height is still several hundred pixels tall.
 
 use farhelm_helm_client::Collections;
-use farhelm_proto::tensorlake::LifecycleDirection;
+use farhelm_proto::LifecycleDirection;
 use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostView, SessionRow};
 use gpui::{
     AnyElement, App, Div, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
@@ -265,7 +265,7 @@ pub(crate) fn notice(
             HostStateView::Stopped { .. } => {
                 (phase::host_evidence(explanation, host, &twin, zone), None)
             }
-            HostStateView::TensorlakeChanging { direction, .. } => (
+            HostStateView::EnvironmentChanging { direction, .. } => (
                 named(explanation, false).text(match direction {
                     LifecycleDirection::Suspending => {
                         " is suspending. This session will continue when the host resumes."
@@ -339,7 +339,7 @@ fn environment_notice(mut notice: Notice, host: &HostView, zone: Zone) -> Notice
             suspended: true,
             ..notice
         },
-        HostStateView::TensorlakeChanging { starting: true, .. } => Notice {
+        HostStateView::EnvironmentChanging { starting: true, .. } => Notice {
             cause: "Starting host",
             explanation: HostSentence::new(EXPLANATION_ID).text(ui.starting_help()),
             ..notice

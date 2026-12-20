@@ -29,10 +29,10 @@
 //! ask the panel's own offer (`super::update::available`), which never includes the app's check.
 
 use farhelm_input_mapping::Platform;
+use farhelm_proto::LifecycleDirection;
 use farhelm_proto::ProviderKind;
 use farhelm_proto::http::LOCAL_SUPERVISOR_NOT_RUNNING;
 use farhelm_proto::provisioning::{ProvisioningOperation, ProvisioningView, RunStatus};
-use farhelm_proto::tensorlake::LifecycleDirection;
 use farhelm_proto::ui_channel::{HostStateView, HostView};
 
 #[cfg(test)]
@@ -278,7 +278,7 @@ pub(crate) fn runs_newer_version(state: &HostStateView) -> bool {
         | HostStateView::OwnedElsewhere { .. }
         | HostStateView::IdentityUnverified { .. }
         | HostStateView::Duplicate { .. }
-        | HostStateView::TensorlakeChanging { .. }
+        | HostStateView::EnvironmentChanging { .. }
         | HostStateView::Suspended { .. }
         | HostStateView::Stopped { .. }
         | HostStateView::Retired { .. }
@@ -359,7 +359,7 @@ pub(crate) fn adoptable(state: &HostStateView) -> Option<&str> {
         | HostStateView::OwnedElsewhere { .. }
         | HostStateView::IdentityUnverified { .. }
         | HostStateView::Duplicate { .. }
-        | HostStateView::TensorlakeChanging { .. }
+        | HostStateView::EnvironmentChanging { .. }
         | HostStateView::Suspended { .. }
         | HostStateView::Stopped { .. }
         | HostStateView::Retired { .. }
@@ -412,7 +412,7 @@ pub(super) fn lifecycle_of(host: &HostView) -> Option<Lifecycle> {
             waiting_for_place: true,
             ..
         } => None,
-        HostStateView::TensorlakeChanging { .. } => Some(Lifecycle::Resume),
+        HostStateView::EnvironmentChanging { .. } => Some(Lifecycle::Resume),
         state if resumable(state) => Some(Lifecycle::Resume),
         _ => Some(Lifecycle::Suspend),
     }
@@ -548,7 +548,7 @@ pub(crate) fn offers(
             host.state,
             HostStateView::Suspended { .. }
                 | HostStateView::Stopped { .. }
-                | HostStateView::TensorlakeChanging { .. }
+                | HostStateView::EnvironmentChanging { .. }
         );
     let too_new = runs_newer_version(&host.state);
     let running = run_active(progress);
@@ -557,7 +557,7 @@ pub(crate) fn offers(
     // fails, which the helm reports as a deletion with a failure.
     let deleting = matches!(host.state, HostStateView::Deleting { failure: None });
     // The provider's change is under way: Resume shows, unavailable, until it settles.
-    let changing = matches!(host.state, HostStateView::TensorlakeChanging { .. });
+    let changing = matches!(host.state, HostStateView::EnvironmentChanging { .. });
     // A machine being deleted, or whose deletion failed, is on its way out: its sessions are being deleted with it
     // (their actions are unavailable) and Retry finishes the deletion, so installing Farhelm on it again (Update, or a
     // rerun of its setup or Update) only spends time on a machine the user chose to delete. The old menu offered Update

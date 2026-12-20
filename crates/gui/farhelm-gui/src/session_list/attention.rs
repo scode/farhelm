@@ -336,7 +336,7 @@ fn phase_problem(
         | HostStateView::Connected { .. } => (None, None),
         // Routine lifecycle: a suspension the user or the provider chose, a change on its way, and a destruction that
         // `classify` has already made a working row.
-        HostStateView::TensorlakeChanging { .. }
+        HostStateView::EnvironmentChanging { .. }
         | HostStateView::Suspended {
             resume_failed: None,
             ..

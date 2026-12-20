@@ -19,10 +19,10 @@ use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::provisioning::ProvisioningOperation::Add;
 use farhelm_proto::provisioning::{ProvisioningView, RunStatus, StepStatus};
-use farhelm_proto::tensorlake::{LifecycleDirection, TunnelState, TunnelView};
 use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, HostStateView, HostView, Preferences, SshQuestion,
 };
+use farhelm_proto::{LifecycleDirection, TunnelState, TunnelView};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
@@ -517,7 +517,7 @@ fn environment_phases_have_their_rows_and_routine_ones_none() {
             "{state:?}"
         );
     }
-    let starting = HostStateView::TensorlakeChanging {
+    let starting = HostStateView::EnvironmentChanging {
         starting: true,
         direction: LifecycleDirection::Resuming,
         requested_at: 0,

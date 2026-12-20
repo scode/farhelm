@@ -310,7 +310,7 @@ impl Tensorlake {
     pub(crate) fn tunnel_view(
         &self,
         host: crate::store::HostId,
-    ) -> Option<farhelm_proto::tensorlake::TunnelView> {
+    ) -> Option<farhelm_proto::TunnelView> {
         self.0.tunnels.view(host)
     }
 

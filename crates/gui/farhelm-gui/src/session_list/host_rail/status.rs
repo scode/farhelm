@@ -109,7 +109,7 @@ pub(super) fn dimmed(host: &HostView) -> bool {
         host.state,
         HostStateView::Unreachable { .. }
             | HostStateView::Suspended { .. }
-            | HostStateView::TensorlakeChanging { .. }
+            | HostStateView::EnvironmentChanging { .. }
     )
 }
 

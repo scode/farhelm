@@ -3,8 +3,8 @@
 //! no longer has (the module docs list them). Pure: each case is a pushed host, its retained run and whether work on it
 //! is in flight.
 
+use farhelm_proto::LifecycleDirection;
 use farhelm_proto::provisioning::{ProvisioningOperation, RunStatus};
-use farhelm_proto::tensorlake::LifecycleDirection;
 use farhelm_proto::ui_channel::{HostStateView, HostView};
 
 use super::{
@@ -107,7 +107,7 @@ fn a_suspended_host_is_not_offered_update_or_rerun() {
             true,
         ),
         (
-            HostStateView::TensorlakeChanging {
+            HostStateView::EnvironmentChanging {
                 starting: false,
                 direction: LifecycleDirection::Resuming,
                 requested_at: 0,

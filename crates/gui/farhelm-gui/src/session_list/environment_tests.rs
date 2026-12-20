@@ -14,7 +14,7 @@
 
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
-use farhelm_proto::tensorlake::LifecycleDirection;
+use farhelm_proto::LifecycleDirection;
 use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, CollectionState, HelmMarker, HostStateView, HostView,
     KeyedEntry, RefreshView, SessionRow,
@@ -79,7 +79,7 @@ pub(crate) fn suspended_at(observed: i64) -> HostStateView {
 
 /// A host whose provider is changing it, in `direction`.
 pub(crate) fn changing(direction: LifecycleDirection) -> HostStateView {
-    HostStateView::TensorlakeChanging {
+    HostStateView::EnvironmentChanging {
         starting: false,
         direction,
         requested_at: 0,
@@ -1561,10 +1561,9 @@ fn a_resume_past_the_bound_stays_pending_and_a_refusal_shows(cx: &mut TestAppCon
     );
 }
 
-/// A container's Suspend and Resume take the same path at the helm as a sandbox's (`environment::lifecycle::perform`),
-/// which pushes the host's changing phase (the wire's `tensorlake-changing`, whatever the provider) while the change
-/// runs, so a 504 at the bound must leave a container session looking as busy as a sandbox session does: shown idle,
-/// the user would Delete or Suspend again under a pause still running. Specified: Suspend of idle a on a connected
+/// A container's Suspend must leave its sessions as busy as a sandbox's after a 504 at the reply bound. While the
+/// host is changing (R-43KJ4), showing the session as idle would invite Delete or another Suspend.
+/// Suspend of idle a on a connected
 /// container reads the host's activity (complete and idle, so it asks nothing) and sends `POST /api/hosts/2/suspend`;
 /// the helm's 504 leaves no line on the row; with the host pushed suspending the row says "Suspending…" and the menu's
 /// Delete ignores a click; once the host is pushed suspended the row shows its Suspended badge and no pending mark.

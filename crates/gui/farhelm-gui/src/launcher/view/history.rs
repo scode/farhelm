@@ -37,8 +37,8 @@
 //!   every view of the history, the folder default included, sees only the staged one.
 
 use farhelm_helm_client::ApiPath;
+use farhelm_proto::LifecycleDirection;
 use farhelm_proto::session_requests::{LaunchHistoryEntry, LaunchHistoryReply};
-use farhelm_proto::tensorlake::LifecycleDirection;
 use farhelm_proto::ui_channel::HostStateView;
 use gpui::{App, Context};
 
@@ -287,7 +287,7 @@ impl Launcher {
             && (self.draft.can_wake(host)
                 || matches!(
                     host.state,
-                    HostStateView::TensorlakeChanging {
+                    HostStateView::EnvironmentChanging {
                         direction: LifecycleDirection::Suspending,
                         ..
                     }

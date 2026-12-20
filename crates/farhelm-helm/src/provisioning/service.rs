@@ -521,7 +521,7 @@ fn attach_refusal(state: &HostState) -> Option<BackendFailure> {
         HostState::Stopped { .. } => {
             "the host's environment is stopped; use Resume to start it".into()
         }
-        HostState::TensorlakeChanging { .. } => "the host's environment is changing \
+        HostState::EnvironmentChanging { .. } => "the host's environment is changing \
              its running state; wait for that operation, then run setup again"
             .to_string(),
         _ => return None,
@@ -3617,7 +3617,7 @@ impl ProvisioningService {
             }
             // A released hold can retain this label until the actor next
             // publishes. Do not let that gap authorize a setup SSH probe.
-            Some(HostState::TensorlakeChanging { .. }) => Some(
+            Some(HostState::EnvironmentChanging { .. }) => Some(
                 "this host's environment is changing its running state; wait for that \
                  operation to finish, then try again",
             ),

@@ -10,7 +10,7 @@ use crate::{
     feed::FleetEvents,
     store::{HostId, HostRow},
 };
-use farhelm_proto::tensorlake::{TunnelState, TunnelView, recipes::Tunnel};
+use farhelm_proto::{TunnelState, TunnelView, recipes::Tunnel};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},

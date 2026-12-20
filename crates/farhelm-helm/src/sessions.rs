@@ -929,7 +929,7 @@ fn refusal_text(
             start_failed.as_deref(),
             *waiting_for_place,
         ),
-        manager::HostState::TensorlakeChanging { .. } => "the host's environment is \
+        manager::HostState::EnvironmentChanging { .. } => "the host's environment is \
             changing its running state; wait for that operation to finish"
             .to_string(),
         manager::HostState::Suspended { resume_failed, .. } => {

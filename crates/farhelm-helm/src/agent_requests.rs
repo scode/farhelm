@@ -6206,15 +6206,10 @@ mod tests {
     /// dropped or rewrote it would leave an agent with no way to name a
     /// host at all.
     ///
-    /// The phase words are FROZEN LITERALS here, deliberately, and this
-    /// test does not derive them from the manager. Deriving them would only
-    /// assert that `phase()` equals itself; what is worth pinning is that
-    /// the specific public words an agent reads (`connected`,
-    /// `unreachable-reprobing`) are the ones it gets, since those are what
-    /// a model quotes back to a user reading the same word in the hosts
-    /// panel. `hosts::phase_matches_the_serialized_tag` is what holds those
-    /// literals to the serializer's own vocabulary, so the two together
-    /// cover the whole chain without either one restating the other.
+    /// Pin the literal states scripts read from the agent CLI. Deriving the
+    /// expectations from `phase()` would let a rename break scripts unnoticed.
+    /// `hosts::phase_matches_the_serialized_tag` separately checks that the
+    /// helm agrees with the serializer.
     #[farhelm_testtrace::test]
     fn hosts_are_projected_with_the_helms_own_phase_vocabulary() {
         let connected = host_view(
@@ -6253,6 +6248,18 @@ mod tests {
         assert_eq!(theirs.state, "unreachable-reprobing");
         assert!(!theirs.current);
         assert!(theirs.tailscale);
+
+        let changing = host_view(
+            3,
+            "build",
+            "tensorlake",
+            HostStateView::EnvironmentChanging {
+                starting: false,
+                direction: farhelm_proto::LifecycleDirection::Suspending,
+                requested_at: 1_700_000_000_000,
+            },
+        );
+        assert_eq!(agent_host(&changing, 1).state, "environment-changing");
     }
 
     /// Another host can ask for the fleet listing. The same row must carry

@@ -60,7 +60,7 @@
 //!   stay on the session's key, with the action name before the helm's words on the row and header (`super::outcome`).
 //!   The row and header show **Suspending…** or **Resuming…** from the pushed phase until it settles ([`pending`]).
 //!   While the change runs, every session on the host refuses commands, Delete and Clone included ([`held`]). The
-//!   changing phase is `HostStateView::TensorlakeChanging` for every provider, despite its name. The phase can arrive
+//!   changing phase (R-43KJ4) can arrive
 //!   before the reply and hold other sessions even while the initiating session's request is still out.
 //!
 //! NOTE: A container host first checks its container over SSH, before the helm pushes the changing phase. When that
@@ -204,7 +204,7 @@ impl<'a> Environment<'a> {
         match self.host.state {
             HostStateView::Suspended { .. }
             | HostStateView::Stopped { .. }
-            | HostStateView::TensorlakeChanging { .. }
+            | HostStateView::EnvironmentChanging { .. }
             | HostStateView::Deleting { .. } => true,
             HostStateView::Connecting { .. }
             | HostStateView::Connected { .. }
@@ -248,7 +248,7 @@ impl<'a> Environment<'a> {
     pub(super) fn changing(self) -> bool {
         matches!(
             self.host.state,
-            HostStateView::TensorlakeChanging { .. }
+            HostStateView::EnvironmentChanging { .. }
                 | HostStateView::Stopped {
                     waiting_for_place: true,
                     ..
@@ -328,11 +328,9 @@ impl Pending {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Pending::Suspending => {
-                phase::changing_words(farhelm_proto::tensorlake::LifecycleDirection::Suspending)
+                phase::changing_words(farhelm_proto::LifecycleDirection::Suspending)
             }
-            Pending::Resuming => {
-                phase::changing_words(farhelm_proto::tensorlake::LifecycleDirection::Resuming)
-            }
+            Pending::Resuming => phase::changing_words(farhelm_proto::LifecycleDirection::Resuming),
             Pending::Stopping => super::stop::PROGRESS_LABEL,
         }
     }
@@ -349,9 +347,9 @@ pub(crate) fn pending(key: &str, environment: Environment, cx: &App) -> Option<P
         _ => {}
     }
     match &environment.host.state {
-        HostStateView::TensorlakeChanging { direction, .. } => Some(match direction {
-            farhelm_proto::tensorlake::LifecycleDirection::Suspending => Pending::Suspending,
-            farhelm_proto::tensorlake::LifecycleDirection::Resuming => Pending::Resuming,
+        HostStateView::EnvironmentChanging { direction, .. } => Some(match direction {
+            farhelm_proto::LifecycleDirection::Suspending => Pending::Suspending,
+            farhelm_proto::LifecycleDirection::Resuming => Pending::Resuming,
         }),
         _ => None,
     }
@@ -401,7 +399,7 @@ pub(super) fn held(key: &str, cx: &App) -> bool {
     of_key(key, cx).is_some_and(|environment| {
         matches!(
             environment.host.state,
-            HostStateView::TensorlakeChanging { .. } | HostStateView::Deleting { .. }
+            HostStateView::EnvironmentChanging { .. } | HostStateView::Deleting { .. }
         )
     })
 }

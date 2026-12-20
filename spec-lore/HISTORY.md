@@ -1987,6 +1987,10 @@ retired: R-A39DB
   the keyed retry of an approved managed-checkout create, which completes or returns its recorded result without asking
   again while its session exists; source: the maintainer's planning answers of 2026-12-13 for the `spec-text-accuracy`
   plan (triage outcome `trailing-spec-text-product-parts.md`).
+- 2026-12-20 (R-43KJ4, R-V6CP2, R-ZZXEG): The maintainer approved the move of the shared lifecycle phase to the
+  environment contract and the rename from `tensorlake-changing` to `environment-changing` on the UI channel, in
+  diagnostics and in `farhelm agent hosts`. Scripts matching the old state need updating even though discovery stays on
+  schema 8.
 
 ## Old terminals (tmux)
 

@@ -205,10 +205,7 @@ fn recipe_records_container(state: &recipes::RecipeState, id: &str, name: &str) 
 impl Podman {
     /// Observe the current connected lease without retaining its listener or
     /// client. The common host projection exposes this alongside credentials.
-    pub(crate) fn tunnel_view(
-        &self,
-        host: HostId,
-    ) -> Option<farhelm_proto::tensorlake::TunnelView> {
+    pub(crate) fn tunnel_view(&self, host: HostId) -> Option<farhelm_proto::TunnelView> {
         self.0.tunnels.view(host)
     }
 
@@ -967,12 +964,12 @@ impl Podman {
             .context("the container was deleted outside Farhelm")?;
         self.owned(&info, "session").await?;
         let verb = lifecycle_verb(&info.status, resume)?;
-        let changing = crate::manager::HostState::TensorlakeChanging {
+        let changing = crate::manager::HostState::EnvironmentChanging {
             starting: verb == "start",
             direction: if resume {
-                farhelm_proto::tensorlake::LifecycleDirection::Resuming
+                farhelm_proto::LifecycleDirection::Resuming
             } else {
-                farhelm_proto::tensorlake::LifecycleDirection::Suspending
+                farhelm_proto::LifecycleDirection::Suspending
             },
             requested_at: now_ms(),
         };

@@ -3727,7 +3727,7 @@ fn an_environment_sessions_actions_stay_whole_in_a_650_pixel_pane() {
     use crate::session_list::environment_tests::{
         Provider, changing, connected, environment_host, registry, suspended_at,
     };
-    use farhelm_proto::tensorlake::LifecycleDirection;
+    use farhelm_proto::LifecycleDirection;
     let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
         assets::UI_FONT,
     ));
