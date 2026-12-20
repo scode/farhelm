@@ -783,6 +783,33 @@ fn words_for(state: HostStateView) -> (String, String, Option<String>) {
     }))
 }
 
+/// A stopped machine need not have preserved its processes. The card names its provider's machine and says
+/// Resume starts it again, using the same evidence as Hosts.
+#[test]
+fn the_stopped_card_names_the_machine_to_start() {
+    for (kind, expected) in [
+        (
+            "podman",
+            "Container is stopped. Resume to start it again — your files are kept.",
+        ),
+        (
+            "tensorlake",
+            "Sandbox is stopped. Resume to start it again.",
+        ),
+    ] {
+        let host = crate::hosts::tests::host(
+            2,
+            kind,
+            HostStateView::Stopped {
+                waiting_for_place: false,
+                start_failed: None,
+            },
+        );
+        let card = notice("buildbox", HostLookup::Known(&host), None, |_| None);
+        assert_eq!(lines(&card).1, expected);
+    }
+}
+
 /// A failed sign-in can follow a submitted answer. Show SSH's own words while available and make no
 /// claim about the answer when only the durable wait for Retry survives.
 #[test]
@@ -940,7 +967,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         words_for(stopped),
         (
             "Session unavailable — host stopped".to_owned(),
-            "Container is stopped. Resume to start it again — your files are kept.".to_owned(),
+            "Environment is stopped. Resume to start it again.".to_owned(),
             None,
         )
     );

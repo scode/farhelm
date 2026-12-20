@@ -10200,6 +10200,62 @@ fn a_suspended_hosts_refusal_is_worded_by_its_provider() {
     }
 }
 
+/// A stopped host needs a start, even though the button says Resume. Name
+/// the right machine without losing the cause of a failed automatic start.
+#[test]
+fn a_stopped_hosts_refusal_names_the_machine_remedy_and_start_failure() {
+    use crate::manager::HostState;
+    use farhelm_proto::ProviderKind;
+
+    for (provider, machine) in [
+        (Some(ProviderKind::Tensorlake), "Tensorlake sandbox"),
+        (Some(ProviderKind::Podman), "container"),
+        (None, "environment"),
+    ] {
+        let refusal = |start_failed| {
+            super::refusal_text(
+                42,
+                provider,
+                &HostState::Stopped {
+                    start_failed,
+                    waiting_for_place: false,
+                },
+            )
+        };
+        let prefix = format!(
+            "host 42 is stopped, so this operation is refused and nothing was queued: the host's {machine} is stopped."
+        );
+        assert_eq!(refusal(None), format!("{prefix} Use Resume to start it"));
+        assert_eq!(
+            refusal(Some("start refused".into())),
+            format!("{prefix} Use Resume to try again. Automatic start failed (start refused)")
+        );
+    }
+}
+
+/// Resume is hidden while the container host is disconnected. Explain the
+/// wait even if the automatic start failed, without losing its diagnostic.
+#[test]
+fn a_stopped_containers_refusal_waits_for_its_host_even_after_a_failed_start() {
+    let refusal = |start_failed| {
+        super::refusal_text(
+            42,
+            Some(farhelm_proto::ProviderKind::Podman),
+            &crate::manager::HostState::Stopped {
+                start_failed,
+                waiting_for_place: true,
+            },
+        )
+    };
+    let waiting = "host 42 is stopped, so this operation is refused and nothing was queued: \
+                   the host's container is stopped. Wait for the container host to reconnect";
+    assert_eq!(refusal(None), waiting);
+    assert_eq!(
+        refusal(Some("start refused".into())),
+        format!("{waiting}. Automatic start failed (start refused)")
+    );
+}
+
 /// The refusal's provider comes from the status the router reads
 /// (`HostStatus::provider`), so a status that dropped it would word a paused
 /// container as a generic environment with nothing else failing.

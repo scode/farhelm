@@ -220,36 +220,6 @@ links the current step to its larger objective and goes before any assignment (`
   a gateway bug, send Tensorlake a report with the minimal reproduction. Everything known so far, measured and inferred
   kept apart, is in `lore/2026-11-07-tensorlake-gateway-forwarded-channels.md`.
 
-- **Step 1a: billing-safe Stop and foundational lifecycle policies for disposable environments.** First step of bringing
-  disposable environments and Tensorlake to v1; later Wave 1 steps (main-window running/billing visibility and Hosts
-  polish, auto-suspend, and grouped bulk lifecycle) and Waves 2–5 live in the effort brief. Plain Stop on a per-session
-  sandbox currently stops the agent immediately with no warning when no extra terminal tabs are open, leaving the
-  sandbox running and billing.
-  - Add explicit exhaustive `ProviderKind` policies (running cost, session-owned Stop behavior, and automatic start when
-    `Stopped` — publishing `waiting_for_place` from place availability alone so manual start never hides `Resume`). Fix
-    `hosts/offers.rs` to suppress `Update` and `Rerun` on `Stopped` hosts, and route helm `Stopped` text through
-    `environment/mod.rs` and GUI `Stopped` text through `environment_ui.rs`. Keep the current wire and agent phase
-    vocabulary (`tensorlake-changing`) unchanged in this step.
-  - Use the session-owned Stop policy on every surface (row, menu, open-session header) to replace plain `Stop` with
-    `Stop and suspend` even when no extra terminal tabs are open, with the same clicked-session Stop guards and fresh
-    host activity check (saying that other sessions freeze even when the quiet-host rule permits proceeding without a
-    question, per R-W3T7H, R-N0VYH, R-HXPNJ, and R-8WQ9G). Decide with the maintainer during planning whether the
-    clicked session's own `Running` status counts in that activity check (today it does, so stopping a working agent
-    always prompts even with session confirmations skipped; update R-N0VYH/R-0QQ0X or R-CR7XB/R-0CP42 accordingly). If
-    ownership or provider is unresolved (missing or pending host view), withhold plain `Stop` and explain why; recheck
-    at dispatch and refuse an ineligible plain UI `Stop` at the helm while keeping shared `do_stop_session`, Podman,
-    standalone sandboxes, and single-session agent `Stop` (R-CH25D / R-1K60C) unchanged. Exclude affected rows from
-    plain bulk `Stop` with an explicit explanation until grouped bulk lifecycle lands (narrowing R-RY01J's Stop half).
-  - Distinguish Stop-and-suspend non-success outcomes with typed helm markers rather than error text: offer `Suspend`
-    alone with fresh activity consent only after a confirmed clean Stop and failed suspension; treat incomplete cleanup
-    as suspension skipped (R-CCZG5 — decide during planning whether to offer one-click Suspend); show uncertainty on a
-    marked 20-second reply-bound timeout (R-KND66 / R-QNYE5) until settled without inferring clean Stop or retrying
-    either stage; and treat an unmarked supervisor timeout as Stop failure (R-J29DE). Updates R-5Y41Z, R-JNWNQ, R-WK9P2,
-    R-HE14H, R-RY01J, R-JXX48, R-3B3G0, and `environment/mod.rs` module docs (plus R-CCZG5, R-KND66, R-QNYE5, R-J29DE,
-    and R-N0VYH/R-0QQ0X or R-CR7XB/R-0CP42 as decided).
-
-  Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan: `plans/queue/disposable-billing-safe-stop.md`.
-
 ### v2
 
 - **Agent-requested Tensorlake hosts.** Let an agent request a host by naming an existing recipe, behind the user's

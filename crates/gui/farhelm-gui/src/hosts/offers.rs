@@ -510,18 +510,18 @@ impl Update {
 /// What `host`'s menu offers, given its retained run `progress` (`None` when the helm retains no run for it) and
 /// whether work on it is in flight in the operation store (`in_flight`, under `OpKey::host` for its id).
 ///
-/// The rules, as the old menu had them:
+/// Both Rerun and Update require a kind that offers provisioning. Withhold both when another helm owns the host,
+/// its machine is being deleted or deletion failed, or its environment is suspended, stopped or changing state.
+/// A retained failure doesn't override the helm's lifecycle check (R-C4QBW).
 ///
-/// - **Rerun** of the failed run's operation, unless work is in flight, the host is suspended, its machine is being
-///   deleted or failed to be, the kind offers no provisioning, or it would rerun an Update on a host running a newer
-///   Farhelm (the same downgrade Update is refused for). A failed uninstall is continued by its own item, never rerun.
+/// - **Rerun** of the failed run's operation, unless work is in flight or the Update would downgrade Farhelm.
+///   A failed uninstall is continued by its own item, never rerun.
 ///   The rerun of a failed Update is greyed where the panel cannot update the host (the helm's own machine), as the old
 ///   menu greyed it; the helm refuses that Update before any run exists, so only a run an older helm retained can get
 ///   here.
-/// - **Update** when nothing runs or is in flight, the kind offers provisioning, the host is not the helm's own machine
-///   waiting for the app to start its supervisor, it does not run a newer Farhelm, it is not suspended, and its machine
-///   is not being deleted or failed to be. On the helm's own machine it is [`Update::Greyed`] wherever it would
-///   otherwise be offered.
+/// - **Update** when nothing runs or is in flight, the host is not the helm's own machine waiting for the app to start
+///   its supervisor, and it does not run a newer Farhelm. On the helm's own machine it is [`Update::Greyed`] wherever
+///   it would otherwise be offered.
 /// - **Settings** always, chosen only while the host is idle.
 /// - **Uninstall** for a kind the panel uninstalls, chosen only while the host is idle; after a failed uninstall too,
 ///   since choosing it again is how that run is continued.
@@ -542,12 +542,15 @@ pub(crate) fn offers(
 ) -> Offers {
     let kind = HostKind::of(host);
     let owned_elsewhere = matches!(host.state, HostStateView::OwnedElsewhere { .. });
-    let provisions = kind.offers_provisioning_actions() && !owned_elsewhere;
+    let provisioning_allowed = kind.offers_provisioning_actions()
+        && !owned_elsewhere
+        && !matches!(
+            host.state,
+            HostStateView::Suspended { .. }
+                | HostStateView::Stopped { .. }
+                | HostStateView::TensorlakeChanging { .. }
+        );
     let too_new = runs_newer_version(&host.state);
-    let suspended = matches!(
-        host.state,
-        HostStateView::Suspended { .. } | HostStateView::TensorlakeChanging { .. }
-    );
     let running = run_active(progress);
     let busy = in_flight || running;
     // A deletion under way offers nothing that touches the machine: Retry, Delete sandbox and the like come back if it
@@ -562,7 +565,7 @@ pub(crate) fn offers(
     // one followed here.
     let leaving = matches!(host.state, HostStateView::Deleting { .. });
     let rerun = failed_operation(progress)
-        .filter(|_| provisions && !in_flight && !suspended && !leaving)
+        .filter(|_| provisioning_allowed && !in_flight && !leaving)
         .and_then(|operation| match operation {
             ProvisioningOperation::Add => Some((Rerun::Setup, true)),
             ProvisioningOperation::Update if !too_new => {
@@ -572,10 +575,9 @@ pub(crate) fn offers(
         });
     let update_offered = !running
         && !in_flight
-        && provisions
+        && provisioning_allowed
         && !needs_app_supervisor(host)
         && !too_new
-        && !suspended
         && !leaving;
     let update = update_offered.then(|| {
         if kind.updates_from_panel() {

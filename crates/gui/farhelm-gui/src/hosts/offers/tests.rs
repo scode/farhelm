@@ -128,6 +128,31 @@ fn a_suspended_host_is_not_offered_update_or_rerun() {
     }
 }
 
+/// A retained failure must not bring Update or Rerun back on a stopped host, even once the place
+/// reconnects and Resume becomes available (R-C4QBW).
+#[test]
+fn a_stopped_host_is_not_offered_update_or_rerun() {
+    for operation in [ProvisioningOperation::Add, ProvisioningOperation::Update] {
+        let failed = run(5, operation, RunStatus::Failed);
+        let running = offers(&host(5, "podman", connected()), Some(&failed), false);
+        assert_eq!(running.update, Some(Update::Available));
+        assert!(running.rerun.is_some());
+        for waiting_for_place in [true, false] {
+            let stopped = host(
+                5,
+                "podman",
+                HostStateView::Stopped {
+                    start_failed: None,
+                    waiting_for_place,
+                },
+            );
+            let offered = offers(&stopped, Some(&failed), false);
+            assert_eq!(offered.update, None);
+            assert_eq!(offered.rerun, None);
+        }
+    }
+}
+
 /// A stopped container can Resume once its container host is available. While it waits it has nothing to start or
 /// suspend, so Hosts offers neither action. A suspended sandbox with work in flight still has a disabled Resume.
 #[test]

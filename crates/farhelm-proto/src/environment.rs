@@ -141,6 +141,24 @@ impl ProviderKind {
             Self::Podman => WhenStatusUnanswered::RetryLater,
         }
     }
+
+    /// Whether the helm may try one automatic start per stopped episode (R-JXX48).
+    /// A status check must never start billing for a sandbox.
+    pub fn on_stopped(self) -> StoppedStartPolicy {
+        match self {
+            Self::Tensorlake => StoppedStartPolicy::ManualResume,
+            Self::Podman => StoppedStartPolicy::AutoStartOnce,
+        }
+    }
+}
+
+/// What the helm may do on observing Stopped. This policy doesn't apply to Suspended (R-JXX48).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoppedStartPolicy {
+    /// Leave the machine stopped until the user requests a resume.
+    ManualResume,
+    /// Wait for any required place connection before spending the attempt.
+    AutoStartOnce,
 }
 
 /// Captured fresh-machine intent, independent of the installation it creates.

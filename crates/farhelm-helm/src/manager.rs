@@ -619,8 +619,8 @@ pub enum HostState {
         starting: bool,
     },
     /// The provider reports a stopped resource, distinct from suspended live
-    /// processes. One actor-local automatic attempt waits for its place, then
-    /// a failure requires explicit Resume; unanswered reads never re-arm it.
+    /// processes. Where provider policy allows one automatic start, it waits
+    /// for its place. Unanswered reads never re-arm a failed attempt.
     Stopped {
         start_failed: Option<String>,
         waiting_for_place: bool,
@@ -4192,7 +4192,7 @@ struct HostActor {
     foreign_seal: std::sync::atomic::AtomicBool,
 }
 
-/// An actor episode owns one automatic attempt, never a timed retry loop.
+/// An actor episode owns at most one automatic attempt, never a timed retry loop.
 /// Dropping a JoinHandle detaches the lifecycle task so its hold still settles.
 /// Only Connected/Suspended prove the resource ran again and re-arm a start.
 #[derive(Default)]
@@ -5296,30 +5296,43 @@ impl HostActor {
                     if !matches!(self.status.borrow().state, HostState::Stopped { .. }) {
                         self.transport.release_shared_connections(&row).await;
                     }
-                    // Only the owned start may keep the manager alive across
-                    // an await. The idle actor must let its owner drop.
-                    let gate = row
-                        .environment_binding()
-                        .and_then(|binding| binding.handle.place_host())
-                        .is_none_or(|place| {
-                            self.manager.upgrade().is_some_and(|manager| {
-                                manager
-                                    .status(place)
-                                    .is_some_and(|status| status.state.is_connected())
+                    let binding = row.environment_binding();
+                    let auto_start = binding.as_ref().is_some_and(|binding| {
+                        use farhelm_proto::environment::StoppedStartPolicy;
+                        match binding.provider().on_stopped() {
+                            StoppedStartPolicy::AutoStartOnce => true,
+                            StoppedStartPolicy::ManualResume => false,
+                        }
+                    });
+                    // Only a missing place connection hides Resume. Recheck it
+                    // when the start settles, without keeping the manager alive
+                    // across the idle actor's await.
+                    let place_connected = || {
+                        binding
+                            .as_ref()
+                            .and_then(|binding| binding.handle.place_host())
+                            .is_none_or(|place| {
+                                self.manager.upgrade().is_some_and(|manager| {
+                                    manager
+                                        .status(place)
+                                        .is_some_and(|status| status.state.is_connected())
+                                })
                             })
-                        });
+                    };
+                    let connected = place_connected();
                     // Publish first. The owned operation may immediately take
                     // a hold, whose intent must not be overwritten afterwards.
                     self.set_state(
                         HostState::Stopped {
                             start_failed: stopped.failed.clone(),
-                            waiting_for_place: !gate,
+                            waiting_for_place: !connected,
                         },
                         incarnation,
                         stopped.diagnostic.clone(),
                     );
                     if !stopped.attempted
-                        && gate
+                        && auto_start
+                        && connected
                         && let Some(manager) = self.manager.upgrade()
                     {
                         stopped.attempted = true;
@@ -5347,10 +5360,10 @@ impl HostActor {
                                 stopped.failed = match result {
                                     Ok(Ok(())) => None,
                                     Ok(Err(error)) => Some(diagnostic_excerpt(&error.to_string(), 2000)),
-                                    Err(_) => Some("the automatic start task did not finish; use Resume to try again".into()),
+                                    Err(_) => Some("the attempt did not finish".into()),
                                 };
                                 self.set_state(
-                                    HostState::Stopped { start_failed: stopped.failed.clone(), waiting_for_place: !gate },
+                                    HostState::Stopped { start_failed: stopped.failed.clone(), waiting_for_place: !place_connected() },
                                     incarnation, stopped.diagnostic.clone(),
                                 );
                             }
@@ -17283,9 +17296,9 @@ mod tests {
         }
     }
 
-    // ---- Tensorlake hosts: the status check before every dial ----------
+    // ---- Environment hosts: the status check before every dial ----------
 
-    /// A scripted Tensorlake status source: answers whatever the test last
+    /// A scripted environment status source: answers whatever the test last
     /// set, and logs the virtual time of every check so a test can count
     /// them and see their spacing. Its stopped-state test also exercises the
     /// real manager hold from an owned resume task, with a counted refusal.
@@ -17567,14 +17580,41 @@ mod tests {
         );
     }
 
-    /// A stopped container cannot start until its ordinary place actor is
-    /// actually connected. Registry presence and repeated provider observations
-    /// cannot stand in for that connection. Once the place connects, the same
-    /// episode may make its first owned attempt and retain its failure.
-    /// The actor must release the manager once the start settles, so an idle
-    /// stopped actor cannot keep the manager and its other actors alive.
+    /// Even if a sandbox were to report Stopped, the absence of a place host
+    /// must never authorize starting it. A second observation gives a wrongly
+    /// spawned task a chance to run and must still leave manual Resume available.
     #[farhelm_testtrace::test(start_paused = true)]
-    async fn stopped_container_waits_for_its_place_connection_before_starting() {
+    async fn stopped_sandbox_needs_manual_resume_without_waiting_for_a_place() {
+        let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Stopped));
+        let (fixture, host) = sandbox_fixture(source.clone(), Script::default()).await;
+        let state = fixture
+            .manager
+            .wait_for_state(host, |state| matches!(state, HostState::Stopped { .. }))
+            .await
+            .unwrap();
+        assert!(matches!(
+            state,
+            HostState::Stopped {
+                waiting_for_place: false,
+                start_failed: None
+            }
+        ));
+        source.wait_for_checks(2).await;
+        assert_eq!(*source.starts.borrow(), 0);
+        assert!(matches!(
+            fixture.manager.state(host),
+            Some(HostState::Stopped {
+                waiting_for_place: false,
+                start_failed: None
+            })
+        ));
+    }
+
+    /// Start with the place disconnected so the test controls when the first
+    /// automatic start becomes possible. Both actors use real registry rows.
+    async fn stopped_container_fixture(
+        source: Arc<ScriptedEnvironments>,
+    ) -> (Fixture, HostId, HostId) {
         let directory = tempfile::tempdir().unwrap();
         let store = HelmStore::open(&directory.path().join("helm.db"))
             .await
@@ -17625,16 +17665,38 @@ mod tests {
                 },
             );
         }
-        let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Stopped));
         let manager = ConnectionManager::unstarted_with(
             store.clone(),
             transport.clone(),
             Cadence::default(),
-            Providers::new(source.clone(), source.clone()),
+            Providers::new(source.clone(), source),
             None,
             crate::ntfy::Alerts::new(store.clone()),
         );
         manager.sync_registry().await.unwrap();
+        (
+            Fixture {
+                _dir: directory,
+                store,
+                transport,
+                manager,
+            },
+            place,
+            host,
+        )
+    }
+
+    /// A stopped container cannot start until its ordinary place actor is
+    /// actually connected. Registry presence and repeated provider observations
+    /// cannot stand in for that connection. Once the place connects, the same
+    /// episode may make its first owned attempt and retain its failure.
+    /// The actor must release the manager once the start settles, so an idle
+    /// stopped actor cannot keep the manager and its other actors alive.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn stopped_container_waits_for_its_place_connection_before_starting() {
+        let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Stopped));
+        let (fixture, place, host) = stopped_container_fixture(source.clone()).await;
+        let manager = fixture.manager;
         manager
             .wait_for_state(place, |state| {
                 matches!(state, HostState::Unreachable { .. })
@@ -17667,7 +17729,7 @@ mod tests {
             "another Stopped observation cannot bypass the place gate"
         );
 
-        transport.set_script(place, Script::default());
+        fixture.transport.set_script(place, Script::default());
         manager.retry_now(place).await.unwrap();
         manager
             .wait_for_state(place, HostState::is_connected)
@@ -17710,14 +17772,15 @@ mod tests {
     #[farhelm_testtrace::test(start_paused = true)]
     async fn stopped_autostart_is_owned_once_and_retains_failure_across_unanswered_reads() {
         let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Stopped));
-        let (fixture, host) = sandbox_fixture(
-            source.clone(),
-            Script {
-                reachable: false,
-                ..Default::default()
-            },
-        )
-        .await;
+        let (fixture, place, host) = stopped_container_fixture(source.clone()).await;
+        fixture.transport.set_script(place, Script::default());
+        fixture.manager.retry_now(place).await.unwrap();
+        fixture
+            .manager
+            .wait_for_state(place, HostState::is_connected)
+            .await
+            .unwrap();
+        fixture.manager.retry_now(host).await.unwrap();
         fixture
             .manager
             .wait_for_state(host, |state| {
