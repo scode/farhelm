@@ -73,8 +73,11 @@ def uninstall(alias, mac=False):
     return (f'Close remote terminal tabs. Require all sessions on `{alias}` ended. Keep data. Run `~/trial/end`. '
             f'Choose Uninstall from that host menu. Require the plan to remove the {service} and private lib '
             f'directory on `{alias}` and explicitly keep Farhelm data. Stop on mismatch. Confirm once. '
-            'Require completion and kept-data notice, host and cached sessions gone, Local still usable. '
-            'Run `~/trial/gone`.')
+            'When the host and cached sessions disappear, look above the host rows at the top of the Hosts '
+            'panel for “Removed from … · data kept”. Hover truncated text to verify the host and kept path. '
+            'The Notifications bell does not carry this notice. Select Local and verify its list is usable. '
+            'If removal clearly completed but the notice is missing, report the gap and still run the '
+            'read-only check. Never repeat Uninstall. Run `~/trial/gone`.')
 
 
 def installer_steps(run, entry):

@@ -31,6 +31,13 @@ class Assignment(unittest.TestCase):
                       'Stop if the test requests OS permission or authentication',
                       'signed SHA256SUMS', 'https://get.farhelm.io/v1.2.3/install.sh'):
             self.assertIn(token, text)
+        # The bell can be empty after a successful Uninstall. Both platforms
+        # need the actual notice and the independent snapshot of the peer.
+        if 'remote-host-uninstall' in keys:
+            self.assertIn('top of the Hosts panel', text)
+            self.assertIn('data kept', text)
+            self.assertIn('Never repeat Uninstall', text)
+            self.assertEqual(text.count('~/trial/gone'), 1)
         return text
 
     def test_installer(self):
