@@ -1,9 +1,9 @@
 //! Opt-in checks that the installed CLIs still accept Farhelm's launch and resume commands.
 //!
-//! Each test owns a new workspace, supervisor state and terminal host. Most use the ordinary vendor login and
+//! Each test owns a new workspace, supervisor state and terminal or agent host. Most use the ordinary vendor login and
 //! settings. Browser opener and credential delivery cases start in private homes with no login. Agents with global
 //! hook files get Farhelm's real setup in a private copy of their configuration (`private_config`). Each category
-//! declares which agents it exercises and reuses this module's supervisor, terminal and verdict handling.
+//! declares which agents it exercises and reuses this module's supervisor and verdict handling.
 
 mod private_config;
 
@@ -35,6 +35,8 @@ const START_LIMIT: Duration = Duration::from_secs(90);
 const TURN_LIMIT: Duration = Duration::from_secs(180);
 /// A vendor's ID-discovery command has its own budget inside the live case.
 const LOOKUP_LIMIT: Duration = Duration::from_secs(30);
+/// Both Antigravity integrations use the same executable and upgrade recipe.
+const AGY: &str = "agy";
 /// How long an unchanged trust prompt stays on screen before the same answer is sent again. A key the dialog drops
 /// would otherwise strand the case until START_LIMIT.
 const TRUST_RETRY: Duration = Duration::from_secs(3);
@@ -71,6 +73,92 @@ impl From<anyhow::Error> for DriftError {
 }
 
 type DriftResult = Result<(), DriftError>;
+
+/// Hold a real command open across the second prompt. Publish both its shell PID and its outcome by rename
+/// so a poll never reads half a number or word. Only a normal release writes `released`. If the test goes
+/// away, the script gives up on its own and writes `timeout`.
+///
+/// A killed script writes no outcome. Touch `alive.flag` before publishing `started.flag` and on every poll
+/// so a case can detect a stalled heartbeat while it waits ([`HEARTBEAT_STALE`]).
+const HOLD_SCRIPT: &str = r#"#!/bin/sh
+touch alive.flag || exit 1
+echo "$$" > started.tmp && mv started.tmp started.flag || exit 1
+i=0
+while [ ! -e release.flag ]; do
+  touch alive.flag
+  i=$((i + 1))
+  if [ "$i" -gt @POLLS@ ]; then
+    echo timeout > done.tmp && mv done.tmp done.flag
+    echo 'hold.sh: gave up waiting for release'
+    exit 1
+  fi
+  sleep 0.2
+done
+echo released > done.tmp && mv done.tmp done.flag
+echo 'hold.sh: released'
+"#;
+
+/// How old `hold.sh`'s heartbeat may get before the test reads the script as gone. It touches `alive.flag` every 0.2 s,
+/// so 3 s is fifteen missed polls, enough slack for a loaded machine.
+const HEARTBEAT_STALE: Duration = Duration::from_secs(3);
+
+/// The flag files `hold.sh` and the test exchange in the session's workspace.
+struct HoldFlags {
+    alive: PathBuf,
+    started: PathBuf,
+    release: PathBuf,
+    done: PathBuf,
+}
+
+impl HoldFlags {
+    /// Run `sh hold.sh` in this same fresh directory. The terminal case needs only a short hold, whereas
+    /// a background command may have to wait through another real model turn.
+    fn install(work: &Path, limit: Duration) -> anyhow::Result<Self> {
+        // Each poll sleeps 0.2 seconds. The timeout is a backstop, so round up.
+        let polls = limit.as_millis().div_ceil(200);
+        let script = HOLD_SCRIPT.replace("@POLLS@", &polls.to_string());
+        std::fs::write(work.join("hold.sh"), script)?;
+        Ok(Self {
+            alive: work.join("alive.flag"),
+            started: work.join("started.flag"),
+            release: work.join("release.flag"),
+            done: work.join("done.flag"),
+        })
+    }
+
+    /// The script's outcome word, or `None` while it is still holding (or never ran).
+    fn outcome(&self) -> Option<String> {
+        std::fs::read_to_string(&self.done)
+            .ok()
+            .map(|text| text.trim().to_owned())
+    }
+
+    /// How long ago the script last touched its heartbeat, or `None` when it never did.
+    fn heartbeat_age(&self) -> Option<Duration> {
+        let touched = std::fs::metadata(&self.alive).ok()?.modified().ok()?;
+        Some(touched.elapsed().unwrap_or_default())
+    }
+
+    /// Every flag's state, for a failure message: whether the script started and is still beating, whether the test
+    /// released it, and how it ended.
+    fn state(&self) -> String {
+        format!(
+            "heartbeat age {:?}, started.flag {}, release.flag {}, done.flag {:?}",
+            self.heartbeat_age(),
+            if self.started.exists() {
+                "present"
+            } else {
+                "absent"
+            },
+            if self.release.exists() {
+                "present"
+            } else {
+                "absent"
+            },
+            self.outcome()
+        )
+    }
+}
 
 /// Keep the installed CLI version under test through both Start and Restart.
 #[derive(Clone, Copy)]
@@ -142,7 +230,7 @@ fn profile(kind: LaunchHarness) -> Option<Harness> {
             None,
         ),
         Antigravity => (
-            "agy",
+            AGY,
             Some("gemini-4-hydrogen"),
             Some(LaunchEffort::Low),
             // Not the bare name: 1.5.14's "Welcome to the Antigravity CLI ... Signing in..." splash, shown before
@@ -250,13 +338,7 @@ fn profile(kind: LaunchHarness) -> Option<Harness> {
     })
 }
 
-/// Whether the drift suite can check this built-in agent at all: it drives a vendor CLI in a terminal and reads the
-/// screen, so only agents that stream as a grid qualify.
-///
-/// A directly integrated agent (Antigravity (ACP)) speaks a protocol over pipes instead, and until the supervisor can
-/// run one this suite has no way to start it. The coverage tests filter their expected agents through this so that
-/// adding a direct agent does not demand a terminal case it could never pass. The match is on the stream kind, never on
-/// a named harness (`AGENTS.md`, "Code rules"), so the next direct agent is exempted the same way.
+/// Screen-based categories can only drive agents that stream a grid. Direct agents have their own protocol checks.
 fn drifts_in_a_terminal(harness: LaunchHarness) -> bool {
     match harness.agent_kind().stream_kind() {
         StreamKind::Grid => true,
@@ -1532,8 +1614,11 @@ async fn git_init(work: &Path) -> DriftResult {
 }
 
 /// Keep the installed CLI version under test through both Start and Restart.
-fn update_override_prefix(profile: &Harness, state: &Path) -> anyhow::Result<Option<Vec<String>>> {
-    match profile.update_override {
+fn update_override_prefix(
+    update_override: Option<UpdateOverride>,
+    state: &Path,
+) -> anyhow::Result<Option<Vec<String>>> {
+    match update_override {
         // Documented at https://code.claude.com/docs/en/env-vars; it leaves the user's own settings alone.
         Some(UpdateOverride::Claude) => {
             Ok(Some(vec!["env".into(), "DISABLE_AUTOUPDATER=1".into()]))
@@ -1611,15 +1696,35 @@ async fn with_drift_supervisor_hooks(
 /// fixture's private paths and teardown.
 async fn with_drift_supervisor_using(
     profile: &Harness,
+    selection: LaunchSelection,
+    extra_config: Option<ExtraPrivateConfig>,
+    seams: SupervisorSeams,
+    run: impl AsyncFnOnce(DriftEnv<'_>, farhelm_proto::SessionLaunch) -> DriftResult,
+) -> DriftResult {
+    with_drift_supervisor_core(
+        profile.binary,
+        profile.update_override,
+        selection,
+        extra_config,
+        seams,
+        run,
+    )
+    .await
+}
+
+/// Direct agents need the same private configuration and teardown as terminal agents. Taking just the
+/// executable and update policy here lets them use that setup without inventing a screen profile.
+async fn with_drift_supervisor_core(
+    binary: &str,
+    update_override: Option<UpdateOverride>,
     mut selection: LaunchSelection,
     extra_config: Option<ExtraPrivateConfig>,
     mut seams: SupervisorSeams,
     run: impl AsyncFnOnce(DriftEnv<'_>, farhelm_proto::SessionLaunch) -> DriftResult,
 ) -> DriftResult {
-    if which_binary(profile.binary).is_none() {
+    if which_binary(binary).is_none() {
         return Err(DriftError::CouldNotRun(format!(
-            "{} is not installed on PATH",
-            profile.binary
+            "{binary} is not installed on PATH"
         )));
     }
     let _slot = SLOTS.acquire().await.expect("semaphore is never closed");
@@ -1639,9 +1744,9 @@ async fn with_drift_supervisor_using(
     if let Some(private) = &private {
         private.apply(&mut seams);
     }
-    // State reaps the terminal host if startup fails, and drops before the workspace and configuration.
+    // State reaps the terminal or agent host if startup fails, and drops before the workspace and configuration.
     let state = farhelm_teststate::tempdir().map_err(anyhow::Error::from)?;
-    let mut prefix = update_override_prefix(profile, state.path())?.unwrap_or_default();
+    let mut prefix = update_override_prefix(update_override, state.path())?.unwrap_or_default();
     if let Some(home) = &seams.grok_home {
         // Set GROK_HOME in the launch wrapper after the login shell has loaded its startup files. Start and Restart
         // must read the same mirror where the test installed its hooks.
@@ -1783,6 +1888,7 @@ macro_rules! drift_cases {
     )+ };
 }
 
+mod acp_base;
 mod base;
 mod browser_opener;
 mod capture_timing_hooks;

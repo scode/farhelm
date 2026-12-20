@@ -1256,6 +1256,8 @@ fn runtime_config(
         deadlines: ClientDeadlines::default(),
         after_supervisor_start,
         checkpoint_interval: crate::direct_agent::runtime::CHECKPOINT_INTERVAL,
+        #[cfg(any(test, feature = "test-seams"))]
+        wire_tap: None,
         pinned_child: None,
     }
 }
@@ -1738,6 +1740,8 @@ impl Supervisor {
         pinned_child: Option<ProcessRoot>,
     ) -> DirectAgentHandle {
         let handle = DirectAgentHandle::start(RuntimeConfig {
+            #[cfg(any(test, feature = "test-seams"))]
+            wire_tap: self.seams.direct_wire_tap.clone(),
             pinned_child,
             ..runtime_config(id, generation, kind, socket, after_supervisor_start)
         });

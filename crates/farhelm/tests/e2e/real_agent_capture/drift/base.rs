@@ -951,8 +951,7 @@ drift_cases! {
 }
 
 /// The base category is the default, so every built-in agent this suite can drive in a terminal must have a case there.
-/// The shells and the directly integrated agents ([`drifts_in_a_terminal`]) are the exemptions, and neither may have a
-/// case: the suite has no way to start a direct agent.
+/// Shells have no agent to check. Direct agents use `acp_base` because they have no terminal screen to read.
 #[farhelm_testtrace::test]
 fn base_covers_all_builtin_agent_harnesses() {
     let mut kinds = HARNESSES.to_vec();
@@ -965,7 +964,7 @@ fn base_covers_all_builtin_agent_harnesses() {
     }
     assert!(LaunchHarness::is_ordering_of_built_ins(&kinds));
     // A stored identity can still have a screen reader long after the launcher stops offering it.
-    // Only the agents in the base matrix may have a vendor binary for the suite to start.
+    // Only the agents in the base matrix may have a terminal profile.
     for &harness in LaunchHarness::ALL {
         assert_eq!(
             profile(harness).is_some(),

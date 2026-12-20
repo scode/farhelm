@@ -37,6 +37,16 @@ impl RawPeer {
     /// disappears into the pipe and nothing about its ORDERING is
     /// visible.
     pub(crate) async fn connect_with_buffer(sup: &Arc<Supervisor>, bytes: usize) -> RawPeer {
+        Self::try_connect_with_buffer(sup, bytes)
+            .await
+            .expect("handshake")
+    }
+
+    /// Let a drift case report a failed hello alongside its other evidence.
+    pub(crate) async fn try_connect_with_buffer(
+        sup: &Arc<Supervisor>,
+        bytes: usize,
+    ) -> io::Result<Self> {
         let (client_side, server_side) = tokio::io::duplex(bytes);
         let sup = Arc::clone(sup);
         tokio::spawn(async move {
@@ -47,10 +57,8 @@ impl RawPeer {
             reader: FrameReader::new(read_half),
             writer: FrameWriter::new(write_half),
         };
-        handshake(&mut peer.reader, &mut peer.writer, "helm")
-            .await
-            .expect("handshake");
-        peer
+        handshake(&mut peer.reader, &mut peer.writer, "helm").await?;
+        Ok(peer)
     }
 
     pub(crate) async fn control(&mut self, msg: &ControlMsg) {

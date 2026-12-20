@@ -155,7 +155,7 @@ second clippy run on floating stable is needed.
   swap, using stand-ins with zero vendor turns)
 - `python3 -B scripts/test-run-harness-drift.py` (runner stand-ins verify category selection, refusal of unmatched named
   harnesses, removal of inherited `BROWSER` and session markers, Grok Build's 2.x prerequisite, upgrade recipes matching
-  the live cases, one upgrade per harness, HTTPS installer downloads, timeouts, cancellation and verdict retention
+  the live cases, one upgrade per binary, HTTPS installer downloads, timeouts, cancellation and verdict retention
   without vendor turns, and each updater's transient user scope stopping detached workers. The upgrade tests need a
   systemd user manager and print `SKIPPED` without one.)
 - `deno test -A scripts/serve-page.ts` (legacy standalone server; agent pages use the `interactive-artifact` skill)
@@ -296,18 +296,19 @@ rerunning the check.
 ### Real agent drift
 
 Run `python3 -B scripts/run-harness-drift.py --category all` on Linux as part of this explicitly requested flow, before
-the sweep. That selects every drift category, including `model_selection` and `browser_opener`. The latter checks Codex
-and Claude Code login URLs without signing in or spending a turn. The bare command runs only `base`. The runner first
-upgrades each CLI in the live cases to its vendor's latest release (`docs/harness-drift-tests.md`, "Upgrading the agents
-first"). Each tracked agent then spends two real vendor turns to verify that Restart preserves the conversation. Record
-PASSED, COULD NOT RUN and FAILED separately with the version each ran against and the recorder run IDs, and report any
-UPGRADE FAILED line. Grok cases require Grok Build 2.x. If the version probe can't confirm that, they report COULD NOT
-RUN without a recorder run ID. Leave the channel alone. Missing credentials leave coverage unknown for that agent; never
-sign in to get past them, and never write an agent's real hook files (the cases set hooks up in a private copy of its
-configuration). A FAILED case is handled like any other failure under the ground rules: fixed when the fix is
-straightforward, otherwise recorded in `TODO.md` with its evidence (it is drift in a vendor's CLI, not a flake), and
-either way it does not hold back the sweep or the release gate. Keep going through the rest of this flow and preserve
-the evidence for any failures.
+the sweep. That selects every drift category, including `model_selection`, `acp_base` and `browser_opener`. The latter
+checks Codex and Claude Code login URLs without signing in or spending a turn. The bare command runs only the terminal
+agents' `base` cases. Antigravity (ACP) checks the handshake, a real turn and Restart. Both Antigravity integrations
+share one `agy` update. The runner upgrades each CLI in the live cases to its vendor's latest release before running
+them (`docs/harness-drift-tests.md`, "Upgrading the agents first"). Each tracked agent then spends two real vendor turns
+to verify that Restart preserves the conversation. Record PASSED, COULD NOT RUN and FAILED separately with the version
+each ran against and the recorder run IDs, and report any UPGRADE FAILED line. Grok cases require Grok Build 2.x. If the
+version probe can't confirm that, they report COULD NOT RUN without a recorder run ID. Leave the channel alone. Missing
+credentials leave coverage unknown for that agent; never sign in to get past them, and never write an agent's real hook
+files (the cases set hooks up in a private copy of its configuration). A FAILED case is handled like any other failure
+under the ground rules: fixed when the fix is straightforward, otherwise recorded in `TODO.md` with its evidence (it is
+drift in a vendor's CLI, not a flake), and either way it does not hold back the sweep or the release gate. Keep going
+through the rest of this flow and preserve the evidence for any failures.
 
 ## 3. Deflake sweep
 

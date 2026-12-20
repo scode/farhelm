@@ -6385,6 +6385,7 @@ pub(crate) async fn host(script: &str, checkpoint: Vec<u8>) -> Host {
             deadlines: ClientDeadlines::default(),
             after_supervisor_start: false,
             checkpoint_interval: CHECKPOINT_INTERVAL,
+            wire_tap: None,
             pinned_child: None,
         },
     }
@@ -8041,6 +8042,7 @@ fn config_at(socket: std::path::PathBuf, pinned_child: Option<ProcessRoot>) -> R
         deadlines: ClientDeadlines::default(),
         after_supervisor_start: false,
         checkpoint_interval: CHECKPOINT_INTERVAL,
+        wire_tap: None,
         pinned_child,
     }
 }

@@ -146,6 +146,8 @@ DEFAULT_CASE_BUDGET = 1000
 
 # Categories whose cases outgrow the default for every harness they cover, with the worst harness's sum.
 CATEGORY_BUDGETS = {
+    # Allow a fresh handshake and a Restart handshake, each with a turn and a wait for its result.
+    "acp_base": 1200,
     # Claude: the startup and seed, its startup capture, then one `/clear` rotation: a settle, the command's two
     # COMMAND_LIMIT (60 s) phases, the wait for the new conversation, a seed, Restart and the recall, about 1320 s.
     # Grok Build and Antigravity need about 1230 s and 1140 s. The three-command harnesses have their own entries.
@@ -271,7 +273,10 @@ def recorded_case(binary: Path, test: str, name: str, env: dict[str, str], budge
 
 
 def prepare(names: list[str], env: dict[str, str], upgrade: bool) -> dict[str, harness_upgrades.Upgrade]:
-    """Upgrade (or only probe) each selected harness before any case runs, so every case tests the latest release.
+    """Prepare each binary once and report its result under every selected harness name.
+
+    Retain failures too. Retrying a shared updater for the second harness could change the binary after
+    the runner recorded its version for the first.
 
     A drift case with no recipe is reported as a failed upgrade rather than silently tested on whatever is installed:
     adding a harness to the suite means deciding how it gets upgraded too. SIGINT or SIGTERM during an upgrade ends the
@@ -279,10 +284,13 @@ def prepare(names: list[str], env: dict[str, str], upgrade: bool) -> dict[str, h
     an updater's scope that cannot be confirmed stopped ends it with 1 before any further installer, probe or case runs.
     """
     upgrades = {}
+    by_binary: dict[str, harness_upgrades.Upgrade] = {}
     for name in names:
         recipe = harness_upgrades.RECIPES.get(name)
         if recipe is None:
             result = harness_upgrades.Upgrade("failed", "unknown", "unknown", "no recipe in scripts/harness_upgrades.py")
+        elif recipe.binary in by_binary:
+            result = by_binary[recipe.binary]
         elif upgrade:
             try:
                 result = harness_upgrades.upgrade(recipe, env)
@@ -294,6 +302,8 @@ def prepare(names: list[str], env: dict[str, str], upgrade: bool) -> dict[str, h
                 raise SystemExit(1) from None
         else:
             result = harness_upgrades.probe(recipe, env)
+        if recipe is not None:
+            by_binary[recipe.binary] = result
         upgrades[name] = result
         print(harness_upgrades.describe(name, result), flush=True)
     return upgrades
@@ -305,14 +315,14 @@ def summarize(results: dict[CaseKey, Result], explicit: bool, upgrades: dict[str
     Each line names the version the case ran against, since a verdict is only meaningful for that version. A failed
     upgrade fails the run even when its case passed: the pass is real, but for a release users no longer get.
     """
-    print(f"{'Verdict':<14}  {'Category':<22}  {'Harness':<13}  {'Version':<34}  Detail")
+    print(f"{'Verdict':<14}  {'Category':<22}  {'Harness':<16}  {'Version':<34}  Detail")
     for verdict, title in LABELS.items():
         for (category, name), result in results.items():
             if result.verdict == verdict:
                 detail = result.detail.splitlines()[0]
                 evidence = f"  ({result.evidence})" if result.evidence is not None else ""
                 tested = upgrades[name].after if name in upgrades else "unknown"
-                print(f"{title:<14}  {category:<22}  {name:<13}  {tested:<34}  {detail}{evidence}")
+                print(f"{title:<14}  {category:<22}  {name:<16}  {tested:<34}  {detail}{evidence}")
     stale = [name for name, result in upgrades.items() if result.status == "failed"]
     if stale:
         print(f"UPGRADE FAILED for {', '.join(stale)}. See the installed versions above.")

@@ -49,8 +49,9 @@ class DriftRunnerTests(unittest.TestCase):
             "real_agent_capture::drift::tests::a_drift_unit_test: test\n"
             "real_agent_capture::drift::base::drift_codex: test\n"
             "real_agent_capture::drift::base::drift_antigravity: test\n"
+            "real_agent_capture::drift::acp_base::drift_antigravity_acp: test\n"
             "real_agent_capture::drift::model_selection::drift_codex: test\n\n"
-            "5 tests, 0 benchmarks\n"
+            "6 tests, 0 benchmarks\n"
         )
         outputs = [
             subprocess.CompletedProcess([], 0, json.dumps(artifact)),
@@ -60,7 +61,9 @@ class DriftRunnerTests(unittest.TestCase):
         with patch.object(subprocess, "run", side_effect=outputs) as run:
             binary = runner["build_binary"](env)
             cases = runner["discover"](binary, env)
-        self.assertEqual(list(cases), [("base", "antigravity"), ("base", "codex"), ("model_selection", "codex")])
+        self.assertEqual(list(cases), [
+            ("acp_base", "antigravity_acp"), ("base", "antigravity"), ("base", "codex"), ("model_selection", "codex")
+        ])
         self.assertEqual(cases["base", "codex"], "real_agent_capture::drift::base::drift_codex")
         self.assertEqual(cases["model_selection", "codex"], "real_agent_capture::drift::model_selection::drift_codex")
         self.assertIn("--no-run", run.call_args_list[0].args[0])
@@ -659,13 +662,13 @@ class UpgradePhaseTests(unittest.TestCase):
         source = (DRIFT_SOURCE / "mod.rs").read_text()
         for name, recipe in harness_upgrades.RECIPES.items():
             self.assertIn(f'"{recipe.binary}"', source, name)
-        categories = {
-            path.name: re.findall(r"^\s+drift_([a-z][a-z0-9_]*) =>", path.read_text(), re.MULTILINE)
+        # Direct agents have their own categories. Include one-line registrations too.
+        registered = {
+            name
             for path in DRIFT_SOURCE.glob("*.rs")
+            for name in re.findall(r"\bdrift_([a-z][a-z0-9_]*)\s*=>", path.read_text())
         }
-        self.assertEqual(sorted(categories["base.rs"]), sorted(harness_upgrades.RECIPES))
-        for category, registered in categories.items():
-            self.assertLessEqual(set(registered), harness_upgrades.RECIPES.keys(), category)
+        self.assertEqual(registered, set(harness_upgrades.RECIPES))
 
     def stand_in(self, directory, body):
         """Write an executable `fake` CLI whose `--version` prints the file `version` beside it.
@@ -771,13 +774,37 @@ class UpgradePhaseTests(unittest.TestCase):
             patch.object(harness_upgrades, "probe", probe),
             patch.dict(globals_of_runner, {
                 "build_binary": lambda env: calls.append(("build",)) or Path("/synthetic/e2e"),
-                "discover": lambda binary, env: {("base", "claude"): "case-claude", ("base", "newcomer"): "case-newcomer"},
+                "discover": lambda binary, env: {
+                    ("base", "claude"): "case-claude",
+                    ("base", "newcomer"): "case-newcomer",
+                    ("base", "antigravity"): "case-terminal",
+                    ("acp_base", "antigravity_acp"): "case-acp",
+                },
                 "recorded_case": lambda binary, test, name, env, budget: calls.append(("case", name)) or runner["Result"]("passed", "ok"),
             }),
             contextlib.redirect_stdout(io.StringIO()) as output,
         ):
             code = runner["main"](argv)
         return code, output.getvalue(), calls
+
+    def test_antigravity_prepares_one_binary_but_reports_both_integrations(self):
+        """A second update could invalidate the first version. Both cases must see the same result even on failure."""
+        self.assertEqual(harness_upgrades.RECIPES["antigravity_acp"], harness_upgrades.RECIPES["antigravity"])
+        both = ["--harness", "antigravity", "--harness", "antigravity_acp", "--category", "all"]
+        for options, action, failure in [
+            ([], "upgrade", None),
+            (["--no-upgrade"], "probe", None),
+            ([], "upgrade", harness_upgrades.Upgrade("failed", "1.0", "1.0", "offline")),
+        ]:
+            code, output, calls = self.run_main(both + options, failure)
+            self.assertEqual(code, int(failure is not None))
+            self.assertEqual(calls, [
+                ("build",), (action, "agy"), ("case", "acp_base/antigravity_acp"), ("case", "base/antigravity"),
+            ])
+            self.assertRegex(output, r"PASSED +acp_base +antigravity_acp +1\.0")
+            self.assertRegex(output, r"PASSED +base +antigravity +1\.0")
+            if failure:
+                self.assertIn("UPGRADE FAILED for antigravity_acp, antigravity.", output)
 
     def test_cases_run_after_their_upgrade_and_a_failed_upgrade_fails_the_run(self):
         """A pass on a CLI that could not be upgraded is not the evidence the suite exists to give."""
@@ -803,7 +830,8 @@ class UpgradePhaseTests(unittest.TestCase):
         code, _, calls = self.run_main(["--upgrade-only", "--harness", "codex"])
         self.assertEqual((code, calls), (0, [("upgrade", "codex")]))
         code, _, calls = self.run_main(["--upgrade-only"])
-        self.assertEqual(calls, [("upgrade", recipe.binary) for recipe in harness_upgrades.RECIPES.values()])
+        binaries = dict.fromkeys(recipe.binary for recipe in harness_upgrades.RECIPES.values())
+        self.assertEqual(calls, [("upgrade", binary) for binary in binaries])
 
 
 if __name__ == "__main__":

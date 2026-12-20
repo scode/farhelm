@@ -516,8 +516,28 @@ impl Lines {
     }
 }
 
+/// The two sides of a direct agent's protocol as seen by its runtime.
+#[cfg(any(test, feature = "test-seams"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectWireDirection {
+    /// The runtime is handing this message to the host. Delivery can still fail.
+    ToAgent,
+    /// A line of stdout about to reach the driver, even if it ignores it.
+    FromAgent,
+}
+
+/// Observe a line without its newline. The driver can synthesize the same
+/// viewer event a reply would produce, so a drift test needs the reply itself.
+/// Reconnecting can repeat observations as the runtime replays the journal.
+/// The callback runs under the core lock. Keep it short, never call back
+/// into the supervisor and keep raw agent traffic out of logs.
+#[cfg(any(test, feature = "test-seams"))]
+pub type DirectWireTap = Arc<dyn Fn(DirectWireDirection, &[u8]) + Send + Sync>;
+
 /// The runtime's whole state, as one agent run sees it.
 pub(crate) struct Core {
+    #[cfg(any(test, feature = "test-seams"))]
+    wire_tap: Option<DirectWireTap>,
     /// Derived from the tag the host supplied on adoption. The checkpoint
     /// can describe the run without ever having seen its host (the initial
     /// checkpoint is one such), so the identity stays out of it.
@@ -675,6 +695,8 @@ impl Core {
         carried: Vec<DirectAgentOutput>,
     ) -> Self {
         let mut core = Core {
+            #[cfg(any(test, feature = "test-seams"))]
+            wire_tap: None,
             run_id: None,
             plan,
             protocol,
@@ -739,6 +761,8 @@ impl Core {
             .collect();
         let next_input_seq = intents.len() as u64;
         let mut core = Core {
+            #[cfg(any(test, feature = "test-seams"))]
+            wire_tap: None,
             run_id: None,
             plan: restored.plan,
             protocol,
@@ -1032,6 +1056,10 @@ impl Core {
     fn on_stdout_line(&mut self, line: &[u8], now_ms: u64) {
         if line.iter().all(u8::is_ascii_whitespace) {
             return;
+        }
+        #[cfg(any(test, feature = "test-seams"))]
+        if let Some(tap) = &self.wire_tap {
+            tap(DirectWireDirection::FromAgent, line);
         }
         self.last_activity_ms = self.last_activity_ms.max(now_ms);
         let mut out = Effects::default();
@@ -2582,8 +2610,11 @@ struct SharedState {
 }
 
 /// Everything a runtime needs to find and drive its host.
-#[derive(Debug, Clone)]
+#[cfg_attr(not(any(test, feature = "test-seams")), derive(Debug))]
+#[derive(Clone)]
 pub(crate) struct RuntimeConfig {
+    #[cfg(any(test, feature = "test-seams"))]
+    pub(crate) wire_tap: Option<DirectWireTap>,
     /// The agent host's socket.
     pub(crate) socket: PathBuf,
     /// The tag the host must carry: its session, and the row's launch
@@ -3802,6 +3833,10 @@ async fn serve(
         }
     };
     core.run_id = run_id;
+    #[cfg(any(test, feature = "test-seams"))]
+    {
+        core.wire_tap = config.wire_tap.clone();
+    }
     let mut last_seq = seq;
     if first_after_supervisor_start {
         core.after_supervisor_restart();
@@ -4115,6 +4150,18 @@ async fn flush(
         )));
     }
     let mut feed = Feed::new(shared, *last_seq);
+    // A reply can arrive during the checkpoint wait. Observing the
+    // driver's intent before that wait would put the next message ahead
+    // of such a reply even though the host hadn't seen it yet.
+    #[cfg(any(test, feature = "test-seams"))]
+    with_core(shared, |core| {
+        if let Some(tap) = &core.wire_tap {
+            tap(
+                DirectWireDirection::ToAgent,
+                bytes.strip_suffix(b"\n").unwrap_or(&bytes),
+            );
+        }
+    });
     let sent = connection
         .send_input(&bytes, &mut |event| feed.take(event))
         .await;
