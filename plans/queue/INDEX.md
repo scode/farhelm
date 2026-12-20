@@ -6,4 +6,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `muse-model-catalog.md` — Update the Muse model catalog to the three current models and their verified per-model effort tiers
 - [in-flight 373517] `notifications-waiting-copy.md` — Fix the Settings → Notifications waiting-switch description and derive capability-driven Settings search synonyms
 - [in-flight 9f8563] `ssh-host-outbound-tunnels.md` — Add outbound tunnels for ordinary SSH hosts with Host settings UI, conditional watchdog, and opt-in export/import disclosure
-- [pending] `acp-drift-tests.md` — Add opt-in drift tests for directly integrated (ACP) agents starting with Antigravity (ACP)
+- [in-flight 597685] `acp-drift-tests.md` — Add opt-in drift tests for directly integrated (ACP) agents starting with Antigravity (ACP)
