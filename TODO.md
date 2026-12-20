@@ -255,7 +255,7 @@ links the current step to its larger objective and goes before any assignment (`
     R-HE14H, R-RY01J, R-JXX48, R-3B3G0, and `environment/mod.rs` module docs (plus R-CCZG5, R-KND66, R-QNYE5, R-J29DE,
     and R-N0VYH/R-0QQ0X or R-CR7XB/R-0CP42 as decided).
 
-  Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+  Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan: `plans/queue/disposable-billing-safe-stop.md`.
 
 ### v2
 
