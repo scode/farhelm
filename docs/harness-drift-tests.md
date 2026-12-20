@@ -21,13 +21,29 @@ python3 -B scripts/run-harness-drift.py --no-upgrade --category screen_status
 python3 -B scripts/run-harness-drift.py --no-upgrade --category subagent_rejection
 python3 -B scripts/run-harness-drift.py --no-upgrade --category prompt_delivery
 python3 -B scripts/run-harness-drift.py --no-upgrade --category browser_opener
+python3 -B scripts/run-harness-drift.py --no-upgrade --category acp_base --category acp_mid_turn_prompt
 python3 -B scripts/run-harness-drift.py --upgrade-only
 ```
 
 With no selection the runner upgrades and checks every harness in the `base` category. Use `--category <name>` to select
 a category, repeat it to select several, or pass `--category all` to run every discovered category. Combine it with
 `--harness <name>` to narrow the selection. Each named harness must have a case in at least one selected category. Each
-selected harness upgrades once, even when it runs in several categories.
+selected binary upgrades once, even when both Antigravity integrations use it.
+
+The default `base` checks agents that run in a terminal. For Antigravity (ACP), select `--harness antigravity_acp` with
+either ACP category or `--category all`. Both cases run the installed `agy acp` through Farhelm's supervisor and agent
+host in temporary workspaces. They use your existing login. A missing executable or a recognized login or usage refusal
+before the first successful turn gives COULD NOT RUN. After a successful turn, a refusal fails the case.
+
+- `acp_base` spends two turns. It checks protocol version 1, the new conversation's ID, modes and configuration options,
+  then asks the agent to remember a random label. Restart must resume or load that same conversation and the agent must
+  recall the label in a new reply.
+- `acp_mid_turn_prompt` runs two YOLO sessions with two prompts each. In each, the agent starts a background command
+  that waits for the test. The first prompt must stay open for 15 seconds with the command running. After the second
+  prompt, the agent itself must answer the first with `end_turn` while the command keeps running. Farhelm can show a
+  finished turn before that reply arrives, so the test watches both directions of the protocol. In the first session it
+  releases the command and checks that the agent reports the code the command printed. In the second it cancels the new
+  turn and checks that the same command process exits before the test deletes the session.
 
 Use `--harness grok` for Grok Build 2.x. This is the drift runner's name. Farhelm's launch choice is
 `--agent grok-build`. To check all eight Grok cases on the installed version, run
@@ -38,12 +54,12 @@ them. It lists all categories by default and accepts the same filters. These cas
 the release gate and the deflake sweep. The Rust entry points live in the category modules under
 `crates/farhelm/tests/e2e/real_agent_capture/drift/`.
 
-Each case starts the shipped launch command in its own supervisor, terminal host and empty working directory. A tracked
-base case asks the agent to remember a random code word and waits for its reply and an accepted conversation report. It
-then stops the session, records how many hook reports were accepted, and uses Restart with the saved resume arguments.
-The resumed agent must recall the code word in a second reply. Farhelm must also accept a new hook report that leaves
-the original resume arguments intact. The Codex, Antigravity and Grok checks require a committed report for the resumed
-generation and its conversation ID.
+Each terminal case starts the shipped launch command in its own supervisor, terminal host and empty working directory. A
+tracked base case asks the agent to remember a random code word and waits for its reply and an accepted conversation
+report. It then stops the session, records how many hook reports were accepted, and uses Restart with the saved resume
+arguments. The resumed agent must recall the code word in a second reply. Farhelm must also accept a new hook report
+that leaves the original resume arguments intact. The Codex, Antigravity and Grok checks require a committed report for
+the resumed generation and its conversation ID.
 
 OpenCode has no conversation tracking. Its base case launches with its YOLO flag, answers a workspace trust question if
 one appears, sends a short prompt and waits for its reply on screen. When an OpenCode case leaves Model blank, its
@@ -82,9 +98,10 @@ the private server, the case is reported as COULD NOT RUN. The server's scope en
 seconds, the runner's time limit for this case, counted from the case's start rather than the server's, so a run cut
 short by that limit leaves it running for seconds at most, and one cut short by Ctrl-C leaves it for no longer than the
 rest of that time. Each case has up to 1000 seconds, including startup, checks and cleanup, except where its steps need
-more: the Codex base case gets 1800, Antigravity's `permission_modes` case 1140, and the `conversation_rotation`,
-`subagent_rejection`, `named_conversation`, `prompt_delivery`, `screen_status` and `capture_timing_hooks` categories
-between 1080 and 3120 (`scripts/run-harness-drift.py` lists each case's limit and how it was counted).
+more: `acp_base` gets 1200 and `acp_mid_turn_prompt` 1800. The Codex base case gets 1800, Antigravity's
+`permission_modes` case 1140, and the `conversation_rotation`, `subagent_rejection`, `named_conversation`,
+`prompt_delivery`, `screen_status` and `capture_timing_hooks` categories between 1080 and 3120
+(`scripts/run-harness-drift.py` lists each case's limit and how it was counted).
 
 The `browser_opener` category checks what happens to a login link in a remote session. It runs `codex login` and
 `claude auth login` in private, empty homes. Neither case spends a model turn or completes the login. The test enables

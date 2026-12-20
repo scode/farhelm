@@ -33,6 +33,7 @@ fn every_direct_agent_has_a_base_case() {
 #[derive(Default)]
 pub(super) struct Wire {
     calls: Vec<Call>,
+    cancel: Option<String>,
     overflow: bool,
 }
 
@@ -44,6 +45,8 @@ struct Call {
 }
 
 struct Reply {
+    prompts_sent: usize,
+    after_cancel: bool,
     ok: bool,
     version: Option<u64>,
     session: Option<String>,
@@ -57,6 +60,16 @@ impl Wire {
         let Ok(msg) = serde_json::from_slice::<Value>(line) else {
             return;
         };
+        // session/cancel is a notification. It has no request ID to match against a reply.
+        if direction == DirectWireDirection::ToAgent && msg["method"] == "session/cancel" {
+            self.cancel = Some(
+                msg["params"]["sessionId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .into(),
+            );
+            return;
+        }
         let Some(id) = msg["id"].as_u64() else { return };
         match direction {
             DirectWireDirection::ToAgent => {
@@ -78,6 +91,7 @@ impl Wire {
                 if msg.get("method").is_some() {
                     return;
                 }
+                let prompts_sent = self.prompts().count();
                 let Some(call) = self
                     .calls
                     .iter_mut()
@@ -97,6 +111,8 @@ impl Wire {
                         .map(|s| s.chars().take(40).collect::<String>())
                 );
                 call.reply = Some(Reply {
+                    prompts_sent,
+                    after_cancel: self.cancel.is_some(),
                     ok: result.is_object() && msg.get("error").is_none(),
                     version: result["protocolVersion"].as_u64(),
                     session: result["sessionId"].as_str().map(str::to_owned),
@@ -174,6 +190,77 @@ impl Wire {
                         .as_ref()
                         .is_some_and(|r| r.ok && r.stop.as_deref() == Some("end_turn"))),
             "no successful ACP prompt for the expected conversation"
+        );
+        Ok(())
+    }
+
+    // Wire checks for acp_mid_turn_prompt. Keep request matching private to this module.
+
+    /// Stop waiting for a command that the agent finished its turn without starting.
+    pub(super) fn first_answered(&self) -> bool {
+        self.prompts().next().is_some_and(|p| p.reply.is_some())
+    }
+
+    /// While the command holds the first turn open, its reply must still be outstanding.
+    pub(super) fn holding(&self, session: &str) -> anyhow::Result<()> {
+        let mut prompts = self.prompts();
+        anyhow::ensure!(
+            prompts
+                .next()
+                .is_some_and(|p| p.session.as_deref() == Some(session) && p.reply.is_none())
+                && prompts.next().is_none()
+                && self.cancel.is_none()
+                && !self.overflow,
+            "expected one open prompt while the command was running"
+        );
+        Ok(())
+    }
+
+    /// The driver finishes the first turn locally. Only the peer's reply, received after we sent prompt two,
+    /// establishes that the agent advanced as well. Reject a second turn that has already ended.
+    pub(super) fn carried(&self, session: &str) -> anyhow::Result<bool> {
+        let mut prompts = self.prompts();
+        let first = prompts
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("no first prompt"))?;
+        let second = prompts.next();
+        anyhow::ensure!(
+            !self.overflow && self.cancel.is_none() && prompts.next().is_none(),
+            "unexpected cancel or extra ACP requests during handoff"
+        );
+        if let Some(next) = second {
+            anyhow::ensure!(
+                next.id != first.id
+                    && next.session.as_deref() == Some(session)
+                    && next.reply.is_none(),
+                "second prompt closed early or targeted a different session"
+            );
+        }
+        let Some(reply) = first.reply.as_ref() else {
+            return Ok(false);
+        };
+        anyhow::ensure!(
+            second.is_some()
+                && reply.prompts_sent == 2
+                && reply.ok
+                && reply.stop.as_deref() == Some("end_turn"),
+            "expected end_turn for prompt one after sending prompt two"
+        );
+        Ok(true)
+    }
+
+    /// A cancel is a notification. Check both the session it named and the outstanding prompt it interrupted.
+    pub(super) fn second_finished(&self, session: &str, cancelled: bool) -> anyhow::Result<()> {
+        let expected = if cancelled { "cancelled" } else { "end_turn" };
+        let reply = self.prompts().nth(1).and_then(|p| p.reply.as_ref());
+        anyhow::ensure!(
+            !self.overflow
+                && self.cancel.as_deref() == cancelled.then_some(session)
+                && reply.is_some_and(|r| r.ok
+                    && r.prompts_sent == 2
+                    && r.after_cancel == cancelled
+                    && r.stop.as_deref() == Some(expected)),
+            "expected prompt two to finish with {expected} on the wire"
         );
         Ok(())
     }
@@ -398,4 +485,40 @@ fn only_a_matching_reply_can_finish_a_prompt() {
     wire.record(FromAgent, br#"{"id":1,"result":{"stopReason":"end_turn"}}"#);
     assert!(wire.completed("different").is_err());
     wire.completed("s").unwrap();
+}
+
+/// Looking only at the final set of replies would also accept sequential prompts, or a cancel that arrived
+/// too late. Exercise both orderings without depending on vendor timing.
+#[farhelm_testtrace::test]
+fn wire_requires_overlap_and_cancel_before_reply() {
+    use DirectWireDirection::{FromAgent, ToAgent};
+    let first = br#"{"id":1,"method":"session/prompt","params":{"sessionId":"s"}}"#;
+    let second = br#"{"id":2,"method":"session/prompt","params":{"sessionId":"s"}}"#;
+    let ended = br#"{"id":1,"result":{"stopReason":"end_turn"}}"#;
+    let cancel = br#"{"method":"session/cancel","params":{"sessionId":"s"}}"#;
+    let stopped = br#"{"id":2,"result":{"stopReason":"cancelled"}}"#;
+
+    let mut sequential = Wire::default();
+    sequential.record(ToAgent, first);
+    sequential.record(FromAgent, ended);
+    sequential.record(ToAgent, second);
+    assert!(sequential.carried("s").is_err());
+
+    for early in [false, true] {
+        let mut wire = Wire::default();
+        wire.record(ToAgent, first);
+        wire.holding("s").unwrap();
+        wire.record(ToAgent, second);
+        assert!(!wire.carried("s").unwrap());
+        wire.record(FromAgent, ended);
+        assert!(wire.carried("s").unwrap());
+        if early {
+            wire.record(ToAgent, cancel);
+        }
+        wire.record(FromAgent, stopped);
+        if !early {
+            wire.record(ToAgent, cancel);
+        }
+        assert_eq!(wire.second_finished("s", true).is_ok(), early);
+    }
 }

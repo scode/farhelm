@@ -295,6 +295,9 @@ rerunning the check.
 
 ### Real agent drift
 
+The `acp_mid_turn_prompt` category uses two Antigravity (ACP) YOLO sessions with two prompts each. It checks that a
+background command survives the second prompt and that cancelling the new turn stops it.
+
 Run `python3 -B scripts/run-harness-drift.py --category all` on Linux as part of this explicitly requested flow, before
 the sweep. That selects every drift category, including `model_selection`, `acp_base` and `browser_opener`. The latter
 checks Codex and Claude Code login URLs without signing in or spending a turn. The bare command runs only the terminal
