@@ -10,7 +10,7 @@
 //! role, so the header is read as the menu's subject, not as one of its commands.
 //!
 //! Both row menus draw it: the host menu (`hosts::menu`) and the session row's (`session_list::menu`), which moved onto
-//! it from a private copy with no change on screen. [`MenuHeader::clamp_name`] is the old `clamp_title`, for the
+//! it from a private copy with no change on screen. [`MenuHeader::clamp_name`] and [`MenuHeader::clamp_sentence`] implement the old `clamp_title`, for the
 //! accessible name of a menu and of the button that opens it, in both menus.
 //!
 //! The Help menu's header is the app's own words ("Help" over "Farhelm guides and feedback", the old `BarMenuFlyout`'s),
@@ -50,9 +50,10 @@ pub struct MenuHeader {
     summary: Option<HostSentence>,
 }
 
-/// What a header's title is: a host value, drawn through the escaping element, or the app's own words.
+/// A single host value, a sentence mixing host values with app words, or just the app’s words.
 enum Title {
     Host(HostText),
+    Sentence(HostSentence),
     App(SharedString),
 }
 
@@ -62,6 +63,15 @@ impl MenuHeader {
     pub fn new(title: &HostText, summary: HostSentence) -> Self {
         MenuHeader {
             title: Title::Host(title.clone()),
+            summary: Some(summary),
+        }
+    }
+
+    /// A title with several host values must keep the app's words outside
+    /// their direction isolates. The menu already announces its own name.
+    pub(crate) fn sentence(title: HostSentence, summary: HostSentence) -> Self {
+        MenuHeader {
+            title: Title::Sentence(title),
             summary: Some(summary),
         }
     }
@@ -90,10 +100,14 @@ impl MenuHeader {
     /// actions for …"). Never cut inside an escape (`<U+202E>`), which would otherwise read as different characters: a cut
     /// that would split one drops the whole escape instead, as the old `clamp_title` backed off from it.
     pub fn clamp_name(name: &HostText) -> String {
-        let name = HostSentence::new("menu-header-name")
-            .host(name)
-            .accessible_name();
-        let Some((cut, _)) = name.char_indices().nth(NAME_CHARS) else {
+        Self::clamp_sentence("", HostSentence::new("menu-header-name").host(name))
+    }
+
+    /// Keep the same name budget for a compound title. The toggle's
+    /// introductory words don't count against it.
+    pub(crate) fn clamp_sentence(prefix: &'static str, name: HostSentence) -> String {
+        let name = name.prepend_text(prefix).accessible_name();
+        let Some((cut, _)) = name.char_indices().nth(prefix.chars().count() + NAME_CHARS) else {
             return name.to_string();
         };
         let mut kept = &name[..cut];
@@ -130,6 +144,7 @@ impl RenderOnce for MenuHeader {
             .child(
                 match self.title {
                     Title::Host(title) => host_text::element(&title),
+                    Title::Sentence(title) => title.label_element(),
                     Title::App(title) => div().child(title),
                 }
                 .text_size(metrics::TEXT_SM)

@@ -127,13 +127,7 @@ pub(crate) async fn stat_file(
             .snapshots()
             .into_iter()
             .find(|row| row.id == claim.host)
-            .map(|row| {
-                crate::aggregate::host_display_name(
-                    row.kind,
-                    row.destination.as_deref(),
-                    row.alias.as_deref(),
-                )
-            })
+            .map(|row| row.display_name())
             .unwrap_or_else(|| "host".into());
         let can_open = if state.file_opener.is_some() {
             let preferences = state.store.preferences().await?;

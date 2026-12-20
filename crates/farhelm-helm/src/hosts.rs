@@ -29,7 +29,6 @@
 //! off at the moment it is added — and what makes `--ensure-hosts`
 //! (`crate::ensure`) a floor rather than a probe.
 
-use crate::aggregate::host_display_name;
 use crate::environment::EnvironmentStatus;
 use crate::manager::{HostState, RefreshHealth, UnreachableCause};
 use crate::store::{HostId, HostKind, HostRow, HostStoreError};
@@ -316,18 +315,11 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                     // paths confer no authority to delete a resource.
                     let installed = row.remote_farhelm.is_some() && row.remote_state_dir.is_some();
                     let target = handle.launch_target();
-                    let place_name =
-                        target
-                            .place()
-                            .host()
-                            .and_then(|id| rows.get(&id))
-                            .map(|place| {
-                                host_display_name(
-                                    place.kind,
-                                    place.destination.as_deref(),
-                                    place.alias.as_deref(),
-                                )
-                            });
+                    let place_name = target
+                        .place()
+                        .host()
+                        .and_then(|id| rows.get(&id))
+                        .map(HostRow::display_name);
                     Some(farhelm_proto::EnvironmentHostView {
                         name: handle.name().to_owned(),
                         place_name,
@@ -354,11 +346,7 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                     .filter(|row| row.kind.can_host_environments())
                     .and_then(|row| state.podman_places.view(row).ok())
                     .map(|view| view.container_check()),
-                name: host_display_name(
-                    snapshot.kind,
-                    snapshot.destination.as_deref(),
-                    snapshot.alias.as_deref(),
-                ),
+                name: snapshot.display_name(),
                 destination: snapshot.destination.clone(),
                 alias: snapshot.alias.clone(),
                 identity: registry.and_then(|row| row.host_identity.clone()),
@@ -2415,6 +2403,65 @@ mod tests {
         let local = rest_harness::local_id(&harness.store).await;
         harness.await_refreshed(local).await;
         harness
+    }
+
+    /// A destination with a different user catches a name derived from SSH.
+    /// Both the hosts list and the session rows must agree with the store
+    /// about which name an alias would hide or expose.
+    #[farhelm_testtrace::test]
+    async fn an_environment_uses_its_resource_name_for_display_and_alias_collisions() {
+        let harness = lone_local_helm().await;
+        let store = &harness.store;
+        let local = rest_harness::local_id(store).await;
+        let host = store
+            .register_session_sandbox(crate::store::NewTensorlakeHost {
+                destination: "route@owned.sandbox.tensorlake.ai".into(),
+                entry: Default::default(),
+                sandbox: "owned".into(),
+                recipe: "test-recipe".into(),
+                resources: farhelm_proto::tensorlake::recipes::RecipeSize {
+                    cpus: 1,
+                    memory_gb: 1,
+                    disk_gb: 10,
+                },
+            })
+            .await
+            .unwrap();
+        harness.manager.sync_registry().await.unwrap();
+        let snapshot = harness
+            .manager
+            .snapshots()
+            .into_iter()
+            .find(|row| row.id == host)
+            .unwrap();
+        assert_eq!(
+            snapshot.destination.as_deref(),
+            Some("route@owned.sandbox.tensorlake.ai")
+        );
+        assert_eq!(snapshot.alias, None);
+        assert_eq!(snapshot.display_name(), "owned");
+        let (status, body, text) = call(&harness, "GET", "/api/hosts", None).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let owned = body["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == host)
+            .unwrap();
+        assert_eq!(owned["environment"]["name"], "owned");
+        assert_eq!(owned["name"], "owned");
+
+        let taken = |err: anyhow::Error| {
+            assert!(
+                matches!(err.downcast_ref::<crate::store::HostStoreError>(),
+                Some(crate::store::HostStoreError::AliasTaken(name)) if name == "owned"),
+                "{err:#}"
+            );
+        };
+        taken(store.update_alias(local, Some("owned")).await.unwrap_err());
+        assert!(store.update_alias(host, Some("Builder")).await.unwrap());
+        assert!(store.update_alias(local, Some("owned")).await.unwrap());
+        taken(store.update_alias(host, None).await.unwrap_err());
     }
 
     /// Ownership must remain available offline without hiding the resource

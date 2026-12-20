@@ -3,7 +3,8 @@
 //! and what its phase is called ([`phase`]).
 //!
 //! The rail, the Hosts panel, Add host, the launcher, and the host menu and settings read these from here, so that no
-//! area reaches into another's private module for them and every surface names and marks a host the same way.
+//! area reaches into another's private module. Hosts and attention share a recipe label for session-owned
+//! environments ([`row_name`]). Other surfaces keep the registry name.
 //!
 //! [`phase`] holds a phase's words, its tone (the color group of its dot and words), its hover, and the detail lines
 //! under a host's row. It is `pub(crate)` so that the launcher's host picker can show the phase words; the detail
@@ -21,7 +22,7 @@ use farhelm_proto::ui_channel::HostView;
 use gpui::{Pixels, Styled, Svg, svg};
 
 use crate::assets::Icon;
-use crate::host_text::HostText;
+use crate::host_text::{HostSentence, HostText};
 use crate::theme::{self, Palette, Token};
 
 /// The name the registry gives the local host when the user gave it no alias. Only this exact name is shown as
@@ -29,27 +30,58 @@ use crate::theme::{self, Palette, Token};
 /// the local one.
 pub(crate) const LOCAL_NAME: &str = "this machine";
 
-/// A registered host's full display name, the one rule the rail's avatar and chip, the Hosts panel's rows, Add host and
-/// the launcher share: the registry's name for it (its alias, else its destination), or "Local (this machine)" for the
-/// local host under the registry's own name. An alias stays the user's word, even on the local host. Host text; the
-/// app's own words for the local host travel the same way, and escaping them changes nothing.
+/// The registry name for launch, settings and diagnostics, with the familiar
+/// local spelling. Only the Hosts and attention rows abbreviate a generated
+/// resource name ([`row_name`]).
 pub(crate) fn display_name(host: &HostView) -> HostText {
     named(&host.name, host.is_local())
 }
 
-/// A registered host's short name, for a surface too small for its full name (the progress card's header and the
-/// attention list's rows): the alias, or the destination without its user and domain, or "Local" for the local host,
-/// by the protocol crate's one rule (`host_short_name`, which the old app's `Host::short_name` used too), and the
-/// registry's full name when that rule finds nothing. Host text, as [`display_name`] is.
-///
-/// A host the registry describes as a disposable environment (`environment` set) reads by its full name, the one the
-/// Hosts panel shows, unless it has an alias, and its destination is never consulted. A container's destination is the
-/// helm's registry coordinate, `podman:<container>`, not an SSH hostname, so R-0380F's rule ("the first label of its
-/// SSH hostname") has nothing to derive from it. A sandbox's destination is a real SSH destination
-/// (`<sandbox>@<sandbox>.sandbox.tensorlake.ai`), but the helm names it `<sandbox>`, the same as the label the rule
-/// would derive, so it reads the same either way. The old app derived the short name from the destination for both,
-/// and its attention list named a container `podman:<container>`; a real container run on 2026-11-16 found the GPUI
-/// list doing the same.
+/// Hosts and its actions menu share a label so a user following an attention
+/// row can recognize the same environment there (R-3YMM2).
+pub(crate) fn row_name(host: &HostView) -> HostSentence {
+    label(host, display_name)
+}
+
+/// Attention and its progress card share the short form of ordinary host names.
+pub(crate) fn attention_name(host: &HostView) -> HostSentence {
+    label(host, short_name)
+}
+
+/// A session-owned environment without an alias is the one case where
+/// both lists use a compound label. Keep it a sentence all the way to
+/// the screen, including when a control adds its own words (R-N9C6S).
+fn label(host: &HostView, ordinary: fn(&HostView) -> HostText) -> HostSentence {
+    let line = HostSentence::new(gpui::SharedString::from(format!("host-label-{}", host.id)));
+    let Some(environment) = host
+        .environment
+        .as_ref()
+        .filter(|_| host.is_session_owned && host.alias.is_none())
+    else {
+        return line.host(&ordinary(host));
+    };
+    let line = crate::environment_ui::target_sentence(
+        line,
+        &environment.target,
+        environment.place_name.as_deref(),
+    );
+    // Session launches end in a random four-character tag. It helps
+    // distinguish launches but needn't be unique. Details and Delete
+    // keep the full resource name.
+    let start = environment
+        .name
+        .char_indices()
+        .rev()
+        .nth(3)
+        .map_or(0, |(index, _)| index);
+    let suffix = &environment.name[start..];
+    line.text(" · ").host(&HostText::from_host(suffix))
+}
+
+/// The alias, or the SSH destination without its user and domain, or
+/// "Local" on the helm's own machine. An environment keeps its registry
+/// name. Its destination can be a private transport coordinate such as
+/// `podman:<container>`, which isn't a hostname (R-0380F).
 pub(crate) fn short_name(host: &HostView) -> HostText {
     let destination = host
         .destination

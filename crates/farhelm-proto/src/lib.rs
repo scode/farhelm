@@ -3219,11 +3219,9 @@ pub struct AgentHost {
     /// Canonical helm-assigned entry UUID. It is discovery context, while
     /// `name` remains the accepted destination selector.
     pub id: String,
-    /// The host's display name — the same string the UI shows and the
-    /// value [`AgentVerb::Create`] and [`AgentVerb::Clone`] name a target
-    /// by. The registry id is discovery context, not a destination selector.
+    /// The registry display name an agent can pass back as a host selector (R-93YW1).
     pub name: String,
-    /// `"local"` or `"ssh"`.
+    /// The registry host kind, including the environment provider where applicable.
     pub kind: String,
     /// The helm's own stable phase word for this host (`connected`,
     /// `unreachable-reprobing`, `version-skew`, …) — the same vocabulary

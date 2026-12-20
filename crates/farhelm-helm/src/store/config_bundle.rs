@@ -1994,6 +1994,7 @@ fn decode_hosts(
         HostKind::Local,
         None,
         local.alias.as_deref(),
+        None,
     ));
     let mut destinations = BTreeSet::new();
     let mut identities = BTreeSet::new();
@@ -2002,6 +2003,7 @@ fn decode_hosts(
             HostKind::Ssh,
             Some(&host.destination),
             host.alias.as_deref(),
+            None,
         )) {
             return Err(ConfigBundleError::Invalid(
                 "two hosts in the bundle show under the same name",
@@ -2588,6 +2590,7 @@ fn destination_blockers(conn: &Connection) -> anyhow::Result<Vec<ConfigImportBlo
                     kind,
                     destination.as_deref(),
                     alias.as_deref(),
+                    environment.as_deref(),
                 ),
             });
         }

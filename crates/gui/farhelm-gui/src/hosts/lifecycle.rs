@@ -46,7 +46,7 @@
 use farhelm_proto::ui_channel::{HostStateView, HostView};
 use gpui::{AnyElement, AnyWindowHandle, App, FocusHandle, IntoElement as _, SharedString, Window};
 
-use super::identity::display_name;
+use super::identity::{display_name, row_name};
 use super::offers::{self, Lifecycle};
 use super::{listed, refusal};
 use crate::components::{Button, HoverHelp, Role, Tier};
@@ -102,10 +102,7 @@ pub(super) fn button(
     };
     let help = launch_refusal.or_else(|| help(host, Lifecycle::Resume))?;
     let id = host.id;
-    let name = HostSentence::new("host-resume-name")
-        .text("Resume ")
-        .host(&display_name(host))
-        .accessible_name();
+    let name = row_name(host).prepend_text("Resume ").accessible_name();
     let button = Button::new(
         SharedString::from(format!("host-resume-{id}")),
         "Resume",
@@ -182,6 +179,8 @@ fn ask(host: i64, mark: &Mark, window: &mut Window, cx: &mut App) -> Asked {
         return Asked::Not;
     };
     let ui = ProviderUi(provider);
+    // Keep the registry name in the confirmation. The row label's four-character
+    // suffix can coincide across launches of the same recipe.
     let name = display_name(&view);
     let title = HostSentence::new("host-suspend-title")
         .text("Suspend ")

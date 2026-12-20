@@ -408,7 +408,7 @@ impl Card {
             .into_any_element()
     }
 
-    /// `.host-progress-header`: the host's mark and short name, then "<verb>: N of M steps done" and the elapsed time.
+    /// `.host-progress-header`: the mark and name from attention, then "<verb>: N of M steps done" and the elapsed time.
     /// The count and the time are labels of their own, which is how tests and the agent bridge read them. Its height
     /// goes to `height` as it is drawn.
     fn header(&self, height: &Rc<Cell<Pixels>>, palette: &Palette) -> AnyElement {
@@ -438,8 +438,8 @@ impl Card {
                         palette,
                     ))
                     .child(
-                        HostSentence::new(SharedString::from(format!("host-card-title-{id}")))
-                            .host(&identity::short_name(&self.host)),
+                        identity::attention_name(&self.host)
+                            .with_id(SharedString::from(format!("host-card-title-{id}"))),
                     ),
             )
             .child(

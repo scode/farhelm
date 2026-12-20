@@ -477,7 +477,7 @@ impl HelmStore {
                     || referenced_place_reason(&tx, owner)?.is_some()
                 {
                     let kind = HostKind::from_columns(&kind, None, None)?;
-                    let name = host_display_name(kind, dialed_as.destination.as_deref(), alias.as_deref());
+                    let name = host_display_name(kind, dialed_as.destination.as_deref(), alias.as_deref(), None);
                     // Once the check finds this entry on a different place,
                     // its old unused claim should no longer exclude that place.
                     if settle_twin && previous_moved {

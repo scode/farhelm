@@ -54,8 +54,8 @@
 //! reports no helm build (the desktop app runs the helm it embeds), so a dismissal lasts its UI session instead, and a
 //! helm restarted on another build starts a new UI session anyway. A row's open control fills the row up to its button
 //! and draws the list rows' hover fill, where the old one had no fill. The update actions wait visibly for a launch in
-//! flight (above), where the old ones queued the Update. An unaliased container's row reads its name, as Hosts does,
-//! where the old row read the helm's registry coordinate for it, `podman:<container>` ([`short_name`] says why).
+//! flight (above), where the old ones queued the Update. A session-owned environment uses the Hosts row label,
+//! so following Details leads to a row with the same name.
 //!
 //! Keyboard focus on a working row's open control shows the same card (R-S21X7), since the layer manager shows a
 //! control's help on keyboard focus as well as on hover, beside the sidebar where the help sits there.
@@ -103,8 +103,8 @@ use super::menu::LAUNCH_PENDING;
 use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, IconButton, ListRow, Tier};
 use crate::focus::{self, Mark};
-use crate::host_text::{self, HostText};
-use crate::hosts::identity::{host_mark, phase, short_name};
+use crate::host_text::{self, HostSentence, HostText};
+use crate::hosts::identity::{attention_name, host_mark, phase, row_name};
 use crate::hosts::offers::runs_newer_version;
 use crate::hosts::status::{self, HostStatus, Steps, Urgency, host_status};
 use crate::hosts::{progress_card, update};
@@ -447,7 +447,7 @@ impl Memory {
 /// Steps, counts and the bar's fill are left out: they repaint inside rows of fixed height (the old `layout_key`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct LayoutKey {
-    rows: Vec<(i64, Kind, HostText, String)>,
+    rows: Vec<(i64, Kind, HostSentence, String)>,
     always_update: bool,
     failed: bool,
 }
@@ -492,7 +492,7 @@ impl Shown {
                     (
                         row.host.id,
                         row.kind,
-                        short_name(&row.host),
+                        attention_name(&row.host),
                         row.words.clone(),
                     )
                 })
@@ -841,11 +841,14 @@ fn row_element(
 ) -> AnyElement {
     let id = row.host.id;
     let current = row.steps.as_ref().and_then(|steps| steps.current.as_ref());
-    // The identity and each host-supplied step keep their own direction within the app's status and help words.
-    let mut sentence = identity(
-        &row.host,
-        SharedString::from(format!("host-attention-help-{id}")),
-    )
+    // Keep the accessible name and hover help in step with Hosts. An
+    // environment's destination can be an internal registry coordinate.
+    let help_id = SharedString::from(format!("host-attention-help-{id}"));
+    let mut sentence = if row.host.is_session_owned && row.host.environment.is_some() {
+        row_name(&row.host).with_id(help_id)
+    } else {
+        identity(&row.host, help_id)
+    }
     .text(format!(": {}", row.words));
     if let Some(step) = current {
         sentence = sentence.text(" · ").host(step);
@@ -856,7 +859,10 @@ fn row_element(
     // while the edge shows it, so the name must carry it (R-R6TZG). An optional update row never carries the warning (a
     // warned host is a problem first).
     if row.warning && matches!(row.kind, Kind::Working | Kind::Update { required: true }) {
-        label = format!("{label}; {SETUP_WARNING}").into();
+        label = sentence
+            .clone()
+            .text(format!("; {SETUP_WARNING}"))
+            .accessible_name();
     }
     // A working row with a run's steps shows the progress card, made only while it shows; before the steps arrive it
     // shares the plain hover help.
@@ -1042,7 +1048,8 @@ fn identity_line(row: &Row, current: Option<&HostText>, palette: &Palette) -> An
                 .flex()
                 .flex_col()
                 .child(
-                    host_text::element(&short_name(&row.host))
+                    attention_name(&row.host)
+                        .label_element()
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate(),
                 )

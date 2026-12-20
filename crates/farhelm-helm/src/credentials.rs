@@ -308,6 +308,7 @@ fn users(conn: &rusqlite::Connection, name: &str) -> rusqlite::Result<Users> {
                 HostKind::Ssh,
                 destination.as_deref(),
                 alias.as_deref(),
+                None,
             ))
         })?
         .collect::<rusqlite::Result<Vec<String>>>()?;

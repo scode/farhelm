@@ -70,8 +70,8 @@
 //! A heading band with the host count ("Hosts 3", read out as "3 hosts"), the Details switch, Update all (unavailable
 //! while no host's Update is) and the add button, then one row per host in the registry's order, session-owned hosts
 //! included (R-JHRV0: they "take part in host management"). A row is the host's identity mark, its name (the
-//! alias, else the helm's display name, "Local (this machine)" for the local host under the registry's own name; the
-//! destination behind an alias shows in the details), a suspended or stopped sandbox's or container's inline Resume
+//! alias, a recipe and suffix for a session-owned environment, or the registry name with the local spelling,
+//! as [`identity::row_name`] describes), a suspended or stopped sandbox's or container's inline Resume
 //! ([`lifecycle`]), its phase dot and words ([`identity::phase`]) with the inline `↑ Update` after them for a host on
 //! an older build whose Update is available, and the ⋯ toggle that opens its actions menu. Under it, while the row is
 //! open, the details: the destination behind an alias, what the helm knows about the phase (for a connected host its
@@ -164,7 +164,7 @@ use crate::components::{
 };
 use crate::environment_ui::ProviderUi;
 use crate::focus::{self, Mark};
-use crate::host_text::{self, HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText};
 use crate::layers::{self, Anchor, LayerId};
 use crate::local_time::{self, Zone};
 use crate::operations::{Command, Failure, NotStarted, OpKey, Outcome, Work};
@@ -564,7 +564,7 @@ impl Render for HostsPanel {
                     )),
                 };
                 let operations = operations.as_ref().map(|operations| operations.read(cx));
-                // A duplicate names the entry that holds the same machine by the name its own row shows.
+                // A duplicate's details identify the other entry by its full registry name.
                 let twin = |id: i64| {
                     hosts
                         .iter()
@@ -814,13 +814,13 @@ impl HostsPanel {
     /// each one's anchor and focus handle recorded for [`HostsPanel::toggle_menu`]. Made before the rows, which borrow
     /// the store, since a toggle's anchor and focus handle are element state.
     fn toggles(&mut self, window: &mut Window, cx: &mut Context<Self>) -> HashMap<i64, AnyElement> {
-        let listed: Vec<(i64, HostText)> = session::current_store(cx)
+        let listed: Vec<(i64, HostSentence)> = session::current_store(cx)
             .map(|store| {
                 let collections = store.read(cx).collections();
                 collections
                     .ordered::<HostView>()
                     .into_iter()
-                    .map(|host| (host.id, display_name(host)))
+                    .map(|host| (host.id, identity::row_name(host)))
                     .collect()
             })
             .unwrap_or_default();
@@ -868,7 +868,7 @@ impl HostsPanel {
     ) -> AnyElement {
         let host = input.host;
         let id = host.id;
-        let name = display_name(host);
+        let name = identity::row_name(host);
         let open = disclosed(
             self.details,
             host,
@@ -887,10 +887,11 @@ impl HostsPanel {
             .children(
                 HostKind::of(host)
                     .locality()
-                    .map(|locality| identity_mark(host, locality, palette)),
+                    .map(|locality| identity_mark(host, &name, locality, palette)),
             )
             .child(
-                host_text::element(&name)
+                name.clone()
+                    .label_element()
                     .flex_1()
                     .min_w(px(NAME_FLOOR))
                     .truncate()
@@ -1044,10 +1045,10 @@ impl HostsPanel {
                     HostSentence::new(SharedString::from(format!("host-failure-{id}"))),
                     failure,
                 );
-                let help =
-                    HostSentence::new(SharedString::from(format!("host-copy-failure-help-{id}")))
-                        .text("Copy the last connection error for ")
-                        .host(&name);
+                let help = name
+                    .clone()
+                    .with_id(SharedString::from(format!("host-copy-failure-help-{id}")))
+                    .prepend_text("Copy the last connection error for ");
                 // Copy this frame's escaped words. A retry can push a replacement before the click arrives.
                 let copy = copy_button(
                     format!("host-copy-failure-{id}"),
@@ -1083,11 +1084,7 @@ impl HostsPanel {
         div()
             .id(SharedString::from(format!("host-row-{id}")))
             .role(Role::ListItem)
-            .aria_label(
-                HostSentence::new("host-row-name")
-                    .host(&name)
-                    .accessible_name(),
-            )
+            .aria_label(name.accessible_name())
             .flex()
             .flex_col()
             .flex_none()
@@ -1314,7 +1311,12 @@ pub(crate) fn host_change_in_flight(cx: &App) -> bool {
 /// saying what that means for the machine. The session rows in that environment use the same word, so the panel and
 /// those rows agree on what the machine is; their help describes a session in it instead. It never gives way to a long
 /// name.
-fn identity_mark(host: &HostView, locality: Locality, palette: &Palette) -> AnyElement {
+fn identity_mark(
+    host: &HostView,
+    name: &HostSentence,
+    locality: Locality,
+    palette: &Palette,
+) -> AnyElement {
     let (word, help) = match locality {
         Locality::Local => ("Local", "Local: this machine"),
         Locality::Remote => ("Remote", "Remote: on another machine, reached over SSH"),
@@ -1323,13 +1325,25 @@ fn identity_mark(host: &HostView, locality: Locality, palette: &Palette) -> AnyE
             (words.locality_label(), words.host_mark_help())
         }
     };
+    // A narrow row can lose the suffix that distinguishes two launches of one
+    // recipe. Keep the full label in the mark's existing hover help.
+    let help = if host.is_session_owned {
+        HoverHelp::sentence(
+            name.clone()
+                .with_id(SharedString::from(format!("host-mark-help-{}", host.id)))
+                .text(" — ")
+                .text(help),
+        )
+    } else {
+        HoverHelp::tooltip(help)
+    };
     div()
         .flex_none()
         .child(
             StatusMark::new(
                 SharedString::from(format!("host-mark-{}", host.id)),
                 word,
-                HoverHelp::tooltip(help).beside(),
+                help.beside(),
                 Role::Image,
                 word,
             )

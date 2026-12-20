@@ -387,7 +387,7 @@ pub(crate) fn clock(elapsed: Duration) -> String {
 /// with it ([`Run::draws_verb`]).
 pub(crate) fn status_mark(
     id: i64,
-    name: &HostText,
+    name: &HostSentence,
     status: &Status,
     pulse: f32,
     palette: &Palette,
@@ -493,10 +493,11 @@ pub(super) fn described(status: &Status) -> bool {
 /// keeps the one card showing rather than making it again, which would restart its pulse. The help is made anew in
 /// every render, as every control's is; the layer manager keeps a showing card's view and uses the latest builder
 /// only for the next showing.
-fn card_help(id: i64, name: &HostText) -> HoverHelp {
-    let text = HostSentence::new(SharedString::from(format!("host-progress-card-help-{id}")))
-        .text("Progress on ")
-        .host(name);
+fn card_help(id: i64, name: &HostSentence) -> HoverHelp {
+    let text = name
+        .clone()
+        .with_id(SharedString::from(format!("host-progress-card-help-{id}")))
+        .prepend_text("Progress on ");
     HoverHelp::card_with(card::WIDTH, move |_, cx| card::view(id, cx).into(), text).beside()
 }
 

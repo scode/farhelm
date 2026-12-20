@@ -3012,11 +3012,7 @@ async fn agent_prompt(
         target: farhelm_proto::approvals::ApprovalSession {
             id: SessionRef::new(&claim.entry_uuid, &target.session_id)?.to_string(),
             title: Some(shown.title),
-            host_name: Some(crate::aggregate::host_display_name(
-                snapshot.kind,
-                snapshot.destination.as_deref(),
-                snapshot.alias.as_deref(),
-            )),
+            host_name: Some(snapshot.display_name()),
             launch_kind: None,
         },
         launch: shown.launch,
@@ -5089,14 +5085,7 @@ fn agent_row_of_mutation(
             snapshot.id == claim.host && snapshot.incarnation == claim.incarnation
         });
     let (host_name, stale) = match current {
-        Some(snapshot) => (
-            Some(crate::aggregate::host_display_name(
-                snapshot.kind,
-                snapshot.destination.as_deref(),
-                snapshot.alias.as_deref(),
-            )),
-            false,
-        ),
+        Some(snapshot) => (Some(snapshot.display_name()), false),
         None => (None, true),
     };
     let row = crate::aggregate::SessionRow {
@@ -10171,7 +10160,7 @@ mod tests {
                 reply: AgentReply::Created { session },
             } => {
                 // The mutation-reply projection (agent_requests.rs's own
-                // `Some(crate::aggregate::host_display_name(...))` call) is
+                // `snapshot.display_name()` call) is
                 // an INDEPENDENT derivation from the merged-listing one
                 // `session_rows_carry_the_alias_in_host_name` (hosts.rs)
                 // pins — asserting only `Created { .. }` above would still
@@ -16459,7 +16448,8 @@ mod tests {
     /// rests on, so every verb family is checked, for both providers, and each
     /// refusal must happen before any card or any supervisor contact elsewhere.
     ///
-    /// Spec: host and session listings show only the environment, while
+    /// Spec: host and session listings show only the environment, under its
+    /// exact resource name so it can be passed back as `--host`, while
     /// agent discovery includes the helm's custom choices. Spawn, create with
     /// no host and create naming the environment create there. Delete of a sibling is
     /// session-only (the row survives); every other host, template, clone and
@@ -16528,6 +16518,7 @@ mod tests {
             };
             assert_eq!(hosts.len(), 1, "{provider:?}: {hosts:?}");
             assert_eq!(hosts[0].name, own_name);
+            assert_eq!(hosts[0].name, "farhelm-sess-test-owned");
             assert!(hosts[0].current);
             let AgentOutcome::Ok {
                 reply:

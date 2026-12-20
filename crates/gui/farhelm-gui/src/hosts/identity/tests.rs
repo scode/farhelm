@@ -6,7 +6,7 @@
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
 use farhelm_proto::ui_channel::HostView;
 
-use super::{named, short_name, tint};
+use super::{attention_name, display_name, named, row_name, short_name, tint};
 use crate::hosts::tests::{connected, host};
 use crate::session_list::environment_tests::{Provider, environment_host};
 use crate::{assets, theme};
@@ -56,36 +56,85 @@ fn only_the_local_hosts_own_name_reads_local() {
     assert_eq!(named("laptop", true).raw(), "laptop");
 }
 
-/// Host 2 as the helm lists the session-owned environment `provider` made, named `farhelm-sess-dev-1` and unaliased:
+/// Host 2 as the helm lists the session-owned environment `provider` made, named `farhelm-sess-dev-a12f` and unaliased:
 /// its destination is the one the helm stores (a registry coordinate for a container, an SSH destination for a
-/// sandbox), and its name, like its environment's, the machine's own, the one the Hosts panel shows.
+/// sandbox), and its name, like its environment's, the machine's own.
 pub(crate) fn listed_environment(provider: Provider) -> HostView {
     let mut host = environment_host(provider, connected());
     host.destination = Some(
         match provider {
-            Provider::Sandbox => "farhelm-sess-dev-1@farhelm-sess-dev-1.sandbox.tensorlake.ai",
-            Provider::Container => "podman:farhelm-sess-dev-1",
+            Provider::Sandbox => {
+                "farhelm-sess-dev-a12f@farhelm-sess-dev-a12f.sandbox.tensorlake.ai"
+            }
+            Provider::Container => "podman:farhelm-sess-dev-a12f",
         }
         .to_owned(),
     );
-    host.name = "farhelm-sess-dev-1".to_owned();
+    host.name = "farhelm-sess-dev-a12f".to_owned();
     if let Some(environment) = host.environment.as_mut() {
         environment.name = host.name.clone();
     }
     host
 }
 
-/// A container's short name once read `podman:<container>` in the attention list, the helm's registry coordinate,
-/// where Hosts named the same host `<container>` (R-0380F derives a short name only from an SSH hostname). Specified:
-/// an unaliased container and an unaliased sandbox, as the helm lists them, read `farhelm-sess-dev-1` (the sandbox
-/// read so before this rule too, since its derived label is its name: it is here as the specification, not a guard);
-/// an aliased container reads its alias; an ordinary host at `dev@build-box.invalid` still reads `build-box`.
+/// Repeated launches share a recipe. The suffix distinguishes them in
+/// both lists, while the full name stays available to diagnostics.
+#[test]
+fn environment_row_labels_preserve_aliases_and_exact_registry_names() {
+    for (provider, label) in [
+        (Provider::Container, "dev container on Build machine · a12f"),
+        (Provider::Sandbox, "dev sandbox · a12f"),
+    ] {
+        let mut host = listed_environment(provider);
+        assert_eq!(row_name(&host).accessible_name().as_ref(), label);
+        assert_eq!(attention_name(&host).accessible_name().as_ref(), label);
+        assert_eq!(display_name(&host).raw(), "farhelm-sess-dev-a12f");
+        host.is_session_owned = false;
+        assert_eq!(
+            row_name(&host).accessible_name().as_ref(),
+            host.name.as_str()
+        );
+        host.is_session_owned = true;
+        host.alias = Some("Builder".into());
+        host.name = "Builder".into();
+        assert_eq!(row_name(&host).accessible_name().as_ref(), "Builder");
+        assert_eq!(attention_name(&host).accessible_name().as_ref(), "Builder");
+    }
+}
+
+/// A right-to-left place name can pull a numeric suffix ahead of the
+/// separator. Isolate each field on screen and announce the same escaped
+/// words without the drawing's direction controls.
+#[test]
+fn environment_row_isolates_place_and_suffix() {
+    use crate::host_text::tests::{painted_words, paints_isolated};
+    let mut host = listed_environment(Provider::Container);
+    host.name = "farhelm-sess-dev-1234".into();
+    let env = host.environment.as_mut().unwrap();
+    env.name = host.name.clone();
+    let farhelm_proto::LaunchTarget::Environment { recipe, .. } = &mut env.target;
+    *recipe = "שלום\u{202e}".into();
+    env.place_name = Some("אבג\u{2069}".into());
+    let expected = "שלום<U+202E> container on אבג<U+2069> · 1234";
+    for line in [row_name(&host), attention_name(&host)] {
+        assert_eq!(line.accessible_name().as_ref(), expected);
+        let drawn = line.drawn_text();
+        assert_eq!(painted_words(&drawn), expected);
+        for value in ["שלום<U+202E>", "אבג<U+2069>", "1234"] {
+            assert!(paints_isolated(&drawn, value), "{drawn:?}");
+        }
+    }
+    assert_eq!(display_name(&host).raw(), "farhelm-sess-dev-1234");
+}
+
+/// Shortening an SSH hostname must never turn a container's registry
+/// coordinate into a name, even where the full row label won't fit.
 #[test]
 fn an_environment_hosts_short_name_is_its_name_not_its_coordinate() {
     for provider in [Provider::Container, Provider::Sandbox] {
         assert_eq!(
             short_name(&listed_environment(provider)).raw(),
-            "farhelm-sess-dev-1",
+            "farhelm-sess-dev-a12f",
             "{provider:?}"
         );
     }

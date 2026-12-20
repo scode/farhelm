@@ -593,11 +593,7 @@ fn busy_host(row: &HostRow) -> ConfigImportBlocker {
     ConfigImportBlocker::Busy {
         what: format!(
             "a setup, update, uninstall or removal of {}",
-            crate::aggregate::host_display_name(
-                row.kind,
-                row.destination.as_deref(),
-                row.alias.as_deref()
-            )
+            row.display_name()
         ),
     }
 }

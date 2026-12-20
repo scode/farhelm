@@ -22,6 +22,7 @@ use farhelm_proto::provisioning::{
 use farhelm_proto::ui_channel::{Availability, Collection, CollectionChanges, HostView};
 use gpui::{DriverNode, Role, TestAppContext, VisualTestContext, px, size};
 
+use super::{HostKind, settings_words};
 use crate::actions::THIS_PLATFORM;
 use crate::hosts::progress::tests::step;
 use crate::hosts::tests::{
@@ -31,6 +32,33 @@ use crate::hosts::tests::{
 use crate::operations::{Command, OpKey, Work};
 use crate::session;
 use crate::test_support::{self, any_open, bounds, center, click, focused_id, frame, keys};
+
+/// Both the menu and hover help must agree with the controls the
+/// dialog can offer, even when this build doesn't recognize a new kind.
+#[test]
+fn settings_advertises_connection_only_for_ssh_and_appearance_only_for_known_hosts() {
+    for kind in [
+        HostKind::Local,
+        HostKind::Ssh,
+        HostKind::Tensorlake,
+        HostKind::Podman,
+        HostKind::Unrecognized,
+    ] {
+        let (description, help) = settings_words(kind);
+        for words in [description, help] {
+            assert_eq!(
+                words.to_lowercase().contains("connection"),
+                kind.edits_destination(),
+                "{words}"
+            );
+            assert_eq!(
+                words.contains("appearance"),
+                kind.supports_appearance(),
+                "{words}"
+            );
+        }
+    }
+}
 
 /// The greyed Update's line on this build's platform, written out rather than read from
 /// [`crate::hosts::offers::Update::description`], so a menu that drew another platform's words fails on whichever
@@ -267,10 +295,37 @@ fn in_the_desktop_app_the_local_hosts_update_asks_the_updater_to_check(cx: &mut 
     assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-1"));
 }
 
+/// The title follows the alias. The summary still needs to identify the exact resource the menu acts on.
+/// A real container destination catches a menu that would expose the helm's internal transport coordinate.
+#[gpui::test]
+fn an_environment_menu_names_the_resource_below_the_alias(cx: &mut TestAppContext) {
+    use crate::hosts::identity::tests::listed_environment;
+    use crate::session_list::environment_tests::Provider;
+
+    let mut container = listed_environment(Provider::Container);
+    assert_eq!(
+        container.destination.as_deref(),
+        Some("podman:farhelm-sess-dev-a12f")
+    );
+    container.name = "Builder".into();
+    container.alias = Some(container.name.clone());
+    let (_helm, _, cx) =
+        open_panel_in_column(cx, vec![hosts(&[host(1, "local", connected()), container])]);
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    test_support::settle(cx);
+    click(cx, "host-menu-toggle-2");
+    let nodes = frame(cx);
+    assert_eq!(label(&nodes, "host-menu-items"), "Host actions for Builder");
+    assert_eq!(
+        label(&nodes, "host-menu-summary-2"),
+        "farhelm-sess-dev-a12f · Farhelm 0.16.0"
+    );
+}
+
 /// Why this matters: the header's second line says which Farhelm a host runs, and only a build the host reports is one.
 /// The helm also pushes where Farhelm is installed on the host, a path, which the old header showed in the build's
 /// place when the host reported none, so it read as a version. Specified: a host on its second connection attempt, with
-/// an install path recorded, has its header read "dev@build-box.invalid · Farhelm not connected".
+/// an install path recorded, has its header read "dev@build-box.invalid · Not connected".
 #[gpui::test]
 fn a_host_that_reports_no_build_reads_not_connected(cx: &mut TestAppContext) {
     let mut down = host(2, "ssh", connecting(2, Some("connection refused")));
