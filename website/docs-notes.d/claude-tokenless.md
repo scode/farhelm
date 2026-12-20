@@ -1,0 +1,1 @@
+For recipe and SSH host credentials, tokenless Claude endpoints must ignore `Authorization: Bearer farhelm-tokenless` (R-K9KZ9). Codex omits the header (R-0ZXXC). Check the Tensorlake sandbox and SSH host instructions for this distinction.

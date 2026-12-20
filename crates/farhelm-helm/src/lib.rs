@@ -233,6 +233,8 @@ mod middleware;
 /// Discovery-first supervisor setup, explicit update, and host-scoped run
 /// progress (PLAN_M7.md item 6).
 mod provisioning;
+#[cfg(feature = "test-seams")]
+pub use provisioning::CLAUDE_TOKENLESS_AUTH_TOKEN;
 pub use provisioning::{LocalSupervisorDiscovery, discover_local_supervisor};
 /// The release trust boundary shared with the desktop updater: the compiled-in
 /// key ring, release-checksum verification, and purpose-bound verification for

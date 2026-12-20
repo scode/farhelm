@@ -948,6 +948,87 @@ async fn schema_107_clears_only_the_launch_stamp_of_a_cleaned_up_subscription_ho
     );
 }
 
+/// The previous helm stamped the same endpoint after sending an empty token.
+/// Keep that stamp and the other agent's real selection across the upgrade so
+/// only the migration can explain a second delivery.
+async fn model_empty_claude_token(
+    store: &HelmStore,
+    delivery: &CredentialDelivery,
+    row: &HostRow,
+    url: &str,
+) {
+    let prior = delivery.read_record(row).await.unwrap();
+    assert_eq!(
+        prior.claude_environment,
+        Some(EndpointStamp::Endpoint {
+            base_url: url.into(),
+            credential: None,
+        })
+    );
+    assert!(matches!(
+        prior.codex_environment,
+        Some(EndpointStamp::Endpoint {
+            credential: Some(_),
+            ..
+        })
+    ));
+    store
+        .conn()
+        .call("model a tokenless endpoint before the upgrade", |conn| {
+            conn.execute_batch("PRAGMA user_version = 110;")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// The recipe hasn't changed, so the first reconnect has to replace the old
+/// empty token without losing Codex's bearer. A second helm restart must
+/// leave the newly delivered file alone.
+#[farhelm_testtrace::test]
+async fn schema_111_refreshes_tokenless_claude_on_recipe_hosts_once() {
+    let f = Fixture::new(true).await;
+    let url = "https://tokenless.example";
+    let mut recipe = crate::tensorlake::recipes::tests_support::save();
+    recipe.claude = Some(EndpointSave {
+        base_url: url.into(),
+        token_credential: None,
+    });
+    recipe.codex = Some(endpoint("https://codex.example/v1", "work"));
+    f.store
+        .update_tensorlake_recipe("recipe".into(), recipe)
+        .await
+        .unwrap()
+        .unwrap();
+    drop(f.connected().await);
+    let mut old = f.snapshot().await;
+    old.env.get_mut("ANTHROPIC_AUTH_TOKEN").unwrap().clear();
+    tokio::fs::write(f.claude_path(), serde_json::to_vec(&old).unwrap())
+        .await
+        .unwrap();
+    model_empty_claude_token(&f.store, &f.delivery, &f.row, url).await;
+
+    let f = f.reopen().await;
+    assert_eq!(
+        f.delivery
+            .read_record(&f.row)
+            .await
+            .unwrap()
+            .claude_environment,
+        None
+    );
+    assert_eq!(f.snapshot().await.env["ANTHROPIC_AUTH_TOKEN"], "");
+    drop(f.connected().await);
+    assert_eq!(
+        agent_document(Some(&f.claude().await)),
+        tokenless_claude_document(url)
+    );
+    let after = f.operations();
+    let f = f.reopen().await;
+    drop(f.connected().await);
+    assert_eq!(f.operations(), after);
+}
+
 /// A lost reply could leave a Claude login on the host while the helm still
 /// recorded Cleared. Schema 107 kept that stamp, so by schema 108 both launch
 /// stamps could match the recipe even with the token still in use. The upgrade
@@ -3268,6 +3349,59 @@ fn both_agents(claude_url: &str, token: &str) -> serde_json::Value {
         },
         "codex_endpoint": { "base_url": "https://codex.example/v1", "has_token": true },
     })
+}
+
+/// Both transports replace the whole file, including the unchanged Codex token.
+fn tokenless_claude_document(url: &str) -> serde_json::Value {
+    let mut expected = both_agents(url, FIRST);
+    expected["env"]["ANTHROPIC_AUTH_TOKEN"] = "farhelm-tokenless".into();
+    expected
+}
+
+/// Unlike the subscription cleanup, this upgrade must reach ordinary SSH
+/// hosts too. Only the shared launch file needs resending, once, over the
+/// supervisor connection. The separate GitHub token is already current.
+#[farhelm_testtrace::test]
+async fn schema_111_refreshes_tokenless_claude_on_ssh_hosts_once() {
+    let mut f = SshFixture::new().await;
+    let url = "https://tokenless.example";
+    let mut choices = SshFixture::choices(Some(url), true, true);
+    choices.claude.as_mut().unwrap().token_credential = None;
+    assert!(
+        f.store
+            .save_host_credentials(f.row.id, choices, f.row.host_identity.clone())
+            .await
+            .unwrap()
+    );
+    drop(f.connect().await);
+    assert_eq!(f.supervisor.take().len(), 2);
+    model_empty_claude_token(&f.store, &f.delivery, &f.row, url).await;
+
+    drop((f.store, f.delivery));
+    f.store = HelmStore::open(&f._root.path().join("helm.db"))
+        .await
+        .unwrap();
+    f.delivery = CredentialDelivery::new(f.store.clone(), f.backend.clone());
+    assert_eq!(
+        f.delivery
+            .read_record(&f.row)
+            .await
+            .unwrap()
+            .claude_environment,
+        None
+    );
+    drop(f.connect().await);
+    let requests = f.supervisor.take();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].0, CredentialFileSlot::AgentCredentials);
+    assert_eq!(
+        agent_document(requests[0].1.as_ref()),
+        tokenless_claude_document(url)
+    );
+    drop(f.connect().await);
+    assert_eq!(f.delivery.warning(f.row.id), None);
+    assert!(f.supervisor.take().is_empty());
+    assert!(f.operations().is_empty());
 }
 
 /// Decode a delivered launch credentials file.

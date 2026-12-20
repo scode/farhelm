@@ -3,6 +3,7 @@
 
 use super::*;
 use anyhow::{Context as _, ensure};
+use farhelm_helm::CLAUDE_TOKENLESS_AUTH_TOKEN;
 use farhelm_supervisor::{
     files::{RealFs, overwrite_private_file_sync, write_private_file_sync},
     recipe_credentials::{self, CODEX_ENDPOINT_TOKEN_ENV, CodexEndpoint, RecipeCredentials},
@@ -31,7 +32,7 @@ fn endpoint(harness: LaunchHarness) -> Option<Endpoint> {
 
 impl Endpoint {
     /// Build the fixture at the supervisor's input boundary (R-ZCNA5) so the second
-    /// launch exercises how the agent handles a missing token.
+    /// launch tests the tokenless selection with Claude's placeholder or no Codex bearer.
     fn snapshot(self, base_url: String, token: Option<&str>) -> RecipeCredentials {
         match self {
             Self::Messages => RecipeCredentials {
@@ -39,7 +40,7 @@ impl Endpoint {
                     ("ANTHROPIC_BASE_URL".into(), base_url),
                     (
                         "ANTHROPIC_AUTH_TOKEN".into(),
-                        token.unwrap_or_default().into(),
+                        token.unwrap_or(CLAUDE_TOKENLESS_AUTH_TOKEN).into(),
                     ),
                 ]
                 .into(),
@@ -210,8 +211,6 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
 
 /// Startup probes may omit the bearer but must never leak another one. Require an exact match
 /// on the first model POST, since a retry after a 401 could hide the mistake.
-/// Claude Code 2.1.353 asked for a login with an empty token on 2026-12-19.
-/// Keep failing in that case. Without a request there's no way to check the headers.
 async fn check_request(
     stub: &mut capture::Stub,
     api: Endpoint,
@@ -219,7 +218,11 @@ async fn check_request(
     terminal: &Terminal<'_>,
 ) -> anyhow::Result<()> {
     let path = api.path();
-    let expected = token.map(|token| format!("Bearer {token}"));
+    let expected = match api {
+        Endpoint::Messages => Some(token.unwrap_or(CLAUDE_TOKENLESS_AUTH_TOKEN)),
+        Endpoint::Responses => token,
+    }
+    .map(|value| format!("Bearer {value}"));
     let request = tokio::time::timeout(START_LIMIT, async {
         loop {
             let request = tokio::select! {
@@ -230,12 +233,6 @@ async fn check_request(
                     // refusal of the prompt establishes that Claude won't send the request.
                     let screen = terminal.host.screen_tail(SCREEN_BYTES).to_lowercase();
                     if screen.contains("not logged in · please run /login") {
-                        if let (Endpoint::Messages, None) = (api, token) {
-                            anyhow::bail!(
-                                "Claude asked for login before POST {path} with an empty token. \
-                                 This matches known Claude Code 2.1.353 behavior observed on 2026-12-19."
-                            );
-                        }
                         anyhow::bail!("agent requested login before POST {path} (token configured: {})", token.is_some());
                     }
                     continue;
@@ -267,6 +264,8 @@ async fn check_request(
         "POST {path} confirmed {}, no x-api-key",
         if token.is_some() {
             "Authorization: Bearer <synthetic token>"
+        } else if expected.is_some() {
+            "Authorization: Bearer farhelm-tokenless"
         } else {
             "no Authorization"
         }

@@ -176,9 +176,9 @@ is deliberate. You need no vendor login and spend no model turns. Each agent get
 directory and keeps them for both launches so the second request can catch a leftover token. The launch shell uses
 `/usr/bin/python3` and skips your startup files. Codex starts without an `auth.json`.
 
-The tokenless check has a known failure. On 2026-12-19 Claude Code 2.1.353 showed “Not logged in · Please run /login”
-with an empty token, even in a fresh home. It never sent the Messages request. The test reports FAILED because the
-endpoint should receive the request without an Authorization header. Signing in would defeat the purpose of the check.
+On the second launch Codex must omit the Authorization header. Claude Code needs a nonempty token to send the request,
+so the test expects `Authorization: Bearer farhelm-tokenless`. Neither request may carry the first token or an
+`x-api-key` header.
 
 The `conversation_rotation` category changes the conversation inside a running agent, with the agent's own commands, and
 checks that Farhelm follows: there is no new launch for Farhelm to notice, so only the agent's report tells it. Each
@@ -372,9 +372,9 @@ that has no drift profile.
 
 The `browser_opener` and `credential_delivery` cases need no login. Cases that spend model turns use your existing
 vendor credentials. You do not need to set up any agent's hooks first. The runner handles updates and each case handles
-hook setup as described above. An agent running this suite reports a missing login as COULD NOT RUN, except the known
-`credential_delivery` failure described above, where Claude's login prompt is the FAILED result. It reports an UPGRADE
-FAILED line with the agent and the updater's reason. The rules in `.agents/real-agent-tui.md` apply.
+hook setup as described above. A login refusal in `credential_delivery` is a failure since the case needs no login. An
+agent running this suite reports a missing required login as COULD NOT RUN. It reports an UPGRADE FAILED line with the
+agent and the updater's reason. The rules in `.agents/real-agent-tui.md` apply.
 
 ## Reading the result
 

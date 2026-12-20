@@ -1,6 +1,6 @@
 +++
 participants = ["crates/farhelm-common","crates/farhelm-helm/src/credentials","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/checkouts","crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm"]
-parts = ["environments-credentials"]
+parts = ["environments-credentials", "harness-claude"]
 +++
 
 # Agent credentials on a host
@@ -18,7 +18,8 @@ reads them at spawn. Which credentials a user can pick, and where, is the enviro
 - R-Q5FB2: The stdin uploader (environment hosts) or `SyncCredentialFile` (ordinary SSH hosts) atomically replaces one
   mode-0600 `agent-credentials` file in the supervisor's state directory, bounded to 1 MiB of JSON.
 - R-ZCNA5: The agent-credentials file maps Claude and Codex API endpoint selections to fixed environment names (list in
-  detail).
+  detail). A tokenless Claude endpoint gets the fixed placeholder `farhelm-tokenless` in `ANTHROPIC_AUTH_TOKEN` and must
+  ignore the resulting bearer header.
 - R-WPGZ2: The helm sends the extended agent-credentials file only after a compatible supervisor (protocol 87 or later)
   connects; until then setup may write the old Claude-only format and leaves a delivered combined file alone.
 - R-5XH5Y: An empty credential snapshot unlinks the owned agent-credentials file.
@@ -51,11 +52,15 @@ review
 
 ### R-ZCNA5: Environment names in the agent-credentials file
 
-- Claude API endpoint supplies `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` (empty for a tokenless endpoint).
+- Claude API endpoint supplies `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`. For a tokenless endpoint the token is
+  the fixed nonempty placeholder `farhelm-tokenless` so Claude Code sends turns without prompting for sign-in. The
+  endpoint receives `Authorization: Bearer farhelm-tokenless` and must ignore it (R-K9KZ9).
 - Codex API endpoint supplies `codex_endpoint` (the base URL and whether the bearer is present) and, if a bearer is
   selected, the bearer in the `env` map as `FARHELM_CODEX_ENDPOINT_TOKEN`.
 
-enforced_by: test:crates/farhelm-common/src/recipe_credentials.rs::codex_endpoint_and_token_are_one_snapshot, review
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/agent_endpoints.rs::claude_environment_carries_only_the_selected_mode,
+test:crates/farhelm-common/src/recipe_credentials.rs::codex_endpoint_and_token_are_one_snapshot, review
 
 ### R-WPGZ2: The extended format waits for a protocol-87 supervisor
 

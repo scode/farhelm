@@ -130,7 +130,7 @@ parts = ["templates","templates-quick-launch","agent-cli-launch","harness-cursor
 
 [[docs]]
 page = "website/src/content/docs/docs/using/manage-hosts.mdx"
-parts = ["hosts-connection","hosts-provisioning","hosts-ui","tensorlake-hosts","destructive-consent","environments-credentials"]
+parts = ["hosts-connection","hosts-provisioning","hosts-ui","tensorlake-hosts","destructive-consent","environments-credentials","harness-claude"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/send-feedback.md"
@@ -154,7 +154,7 @@ parts = ["environments-sandbox-sessions","durability-and-upgrades","sessions-lif
 
 [[docs]]
 page = "website/src/content/docs/docs/using/tensorlake-sandboxes.md"
-parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-sandbox-sessions","agent-cli-environments","durability-and-upgrades","harness-codex"]
+parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-sandbox-sessions","agent-cli-environments","durability-and-upgrades","harness-codex","harness-claude"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/update-and-uninstall.md"

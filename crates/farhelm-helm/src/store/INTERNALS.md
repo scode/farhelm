@@ -12,8 +12,9 @@ environment host row (R-SQ5AE) are stated here.
 - R-VQGS2: Owning helm-store opens try WAL before migrations and continue in the current mode with a warning if that
   fails; non-owning opens never convert.
 - R-R87KW: Schema migration and local-row setup are atomic or repeatable database-only work.
-- R-D550Q: Schemas 107 and 109 rewrite stored JSON keys by path; their paths never follow later renames, current code
-  must accept what they write, and replaying 107 over current rows changes nothing (109's replay is not a no-op).
+- R-D550Q: Schemas 107, 109 and 111 rewrite stored JSON under `json_valid` guards. Their paths never follow later
+  renames and current code must accept what they write. Only 107 is safe to replay unchanged. Schema 111 invalidates
+  tokenless Claude launch stamps on all hosts, including ordinary SSH hosts.
 - R-P98PP: The separate checkout-config CLI opener keeps FULL sync.
 - R-CEPQG: Shared read-write opens set the supervisor's 6 MiB journal size limit at WAL rewind.
 - R-68XSY: Owning opens refresh planner statistics as needed and log store sizes after schema setup.
@@ -57,16 +58,24 @@ enforced_by: review
 Schema 107's subscription-login cleanup (`REMOVE_SUBSCRIPTION_LOGINS`) directly rewrites JSON paths in
 `hosts.tensorlake_credential_delivery` (`claude_environment`, `codex_environment`, `claude`, `codex`, `codex_auth`;
 R-FZTH7) and `tensorlake_recipes.spec_json` (`claude_login_credential`, `codex_login_credential`), each under a
-`json_valid` guard, and its `credentials` delete matches the serde-encoded kind (`'"claude_login"'`). The step's paths
-name schema-106 keys and must not follow later renames: a rename needs its own later step. Current decoding must accept
-what the step writes (such as `"Absent"` at `$.claude`), and replaying it over current rows must stay a no-op. Schema
-109's recipe-host refresh sets `$.claude_environment` to null in the same column under the same kind of guard. Its path
-names the schema-108 key and current decoding must accept the null it writes, but replaying it is not a no-op: it clears
-any non-null stamp on a Tensorlake host, including one current delivery wrote.
+`json_valid` guard, and its `credentials` delete matches the serde-encoded kinds `'"claude_login"'` and
+`'"codex_login"'`. The step's paths name schema-106 keys and must not follow later renames: a rename needs its own later
+step. Current decoding must accept what the step writes (such as `"Absent"` at `$.claude`), and replaying it over
+current rows must stay a no-op. Schema 109's recipe-host refresh sets `$.claude_environment` to null in the same column
+under the same kind of guard. Its path names the schema-108 key and current decoding must accept the null it writes, but
+replaying it is not a no-op: it clears any non-null Claude launch stamp on a recipe host (Tensorlake sandbox or Podman
+container), including one current delivery wrote.
+
+Schema 111 sets `$.claude_environment` to null in every valid delivery record where
+`$.claude_environment.Endpoint.credential` is JSON null. The `json_valid` guard leaves malformed records alone. Recipe
+hosts and ordinary SSH hosts reconcile the shared file on reconnect (R-FZTH7), receiving the placeholder if the current
+selection still calls for it. Keep the schema-110 paths and accept the null on read. Replaying this step would also
+invalidate current tokenless Claude stamps.
 
 enforced_by:
 test:crates/farhelm-helm/src/credentials_tests.rs::schema_107_drops_subscription_logins_and_preserves_everything_else,
-test:crates/farhelm-helm/src/store.rs::schema_109_refreshes_a_container_once_and_leaves_its_ssh_place_alone, review
+test:crates/farhelm-helm/src/store.rs::schema_109_refreshes_a_container_once_and_leaves_its_ssh_place_alone,
+test:crates/farhelm-helm/src/store.rs::schema_111_invalidates_only_explicitly_tokenless_claude_stamps, review
 
 ### R-P98PP: The checkout-config CLI keeps FULL
 
