@@ -148,6 +148,8 @@ DEFAULT_CASE_BUDGET = 1000
 CATEGORY_BUDGETS = {
     # Allow a fresh handshake and a Restart handshake, each with a turn and a wait for its result.
     "acp_base": 1200,
+    # Two sessions. Allow each a startup, three turn waits (start, handoff, finish), input writes and cleanup.
+    "acp_mid_turn_prompt": 1800,
     # Claude: the startup and seed, its startup capture, then one `/clear` rotation: a settle, the command's two
     # COMMAND_LIMIT (60 s) phases, the wait for the new conversation, a seed, Restart and the recall, about 1320 s.
     # Grok Build and Antigravity need about 1230 s and 1140 s. The three-command harnesses have their own entries.

@@ -76,7 +76,8 @@ type DriftResult = Result<(), DriftError>;
 
 /// Hold a real command open across the second prompt. Publish both its shell PID and its outcome by rename
 /// so a poll never reads half a number or word. Only a normal release writes `released`. If the test goes
-/// away, the script gives up on its own and writes `timeout`.
+/// away, the script gives up on its own and writes `timeout`. Keep the release path open at the end.
+/// The ACP case appends the command that prints its reply code there.
 ///
 /// A killed script writes no outcome. Touch `alive.flag` before publishing `started.flag` and on every poll
 /// so a case can detect a stalled heartbeat while it waits ([`HEARTBEAT_STALE`]).
@@ -1889,6 +1890,7 @@ macro_rules! drift_cases {
 }
 
 mod acp_base;
+mod acp_mid_turn_prompt;
 mod base;
 mod browser_opener;
 mod capture_timing_hooks;

@@ -1317,6 +1317,9 @@ systemd or SSH substrate ran.
 - `python3 -B scripts/run-harness-drift.py --no-upgrade --category acp_base` — check the installed Antigravity (ACP)
   handshake and recall across Restart. Spends two real vendor turns using the existing login. The harness name is
   `antigravity_acp`.
+- `python3 -B scripts/run-harness-drift.py --no-upgrade --category acp_mid_turn_prompt` — two YOLO sessions with two
+  prompts each. Checks the first prompt's wire reply, a background command surviving into the next turn and cancellation
+  stopping it. The non-ignored guard checks coverage against the supervisor's mid-turn capability.
 - `python3 -B scripts/run-harness-drift.py --no-upgrade --category browser_opener` — check how the installed Codex and
   Claude Code pass their login URLs to the remote browser opener. The cases use private homes and stop before sign-in.
   No vendor turns.

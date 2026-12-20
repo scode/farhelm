@@ -199,14 +199,6 @@ links the current step to its larger objective and goes before any assignment (`
   specifically proving conversation capture and Restart survive `exec`-based wrappers on Grok and OMP and resident
   wrappers on Claude, Codex, Muse, and Antigravity.
 
-- **Drift tests for directly integrated (ACP) agents.** A drift-test-style system, runnable at any time, that checks
-  each supported ACP harness against the real agent: whether the per-harness protocol capabilities Farhelm relies on
-  still work. Different ACP harnesses support different things, and this keeps coming up. The first such capability is
-  Antigravity accepting a `session/prompt` while one is still open (R-7SXR6); a check would hold a turn open with a
-  background command, send a second prompt, and expect the first to end `end_turn` while the command keeps running.
-  Today the drift categories under `crates/farhelm/tests/e2e/real_agent_capture/drift/` skip `AntigravityAcp` and
-  nothing exercises ACP. Plan: `plans/queue/acp-drift-tests.md`.
-
 ## Linux support
 
 - **Tunnels from remote sessions on Linux.** The desktop app opens Cmd/Ctrl-click tunnels (and approval cards' Tunnel

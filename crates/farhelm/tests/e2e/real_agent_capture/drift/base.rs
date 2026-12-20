@@ -845,7 +845,7 @@ async fn wait_for_chain(
 /// One process in a recorded chain, from `/proc/<pid>/stat` fields 1, 3, 4, 6 and 22.
 /// Pid and start time are the pair a `ProcessRoot` pins.
 #[derive(Debug, PartialEq, Eq)]
-struct ChainEntry {
+pub(super) struct ChainEntry {
     pid: u32,
     state: char,
     ppid: u32,
@@ -856,7 +856,7 @@ struct ChainEntry {
 impl ChainEntry {
     /// A zombie has exited even if its new parent has yet to reap it. A recycled pid also means this process
     /// exited. A read or parse failure must not pass as successful cleanup.
-    fn is_live(&self) -> anyhow::Result<bool> {
+    pub(super) fn is_live(&self) -> anyhow::Result<bool> {
         let stat = match std::fs::read_to_string(format!("/proc/{}/stat", self.pid)) {
             Ok(stat) => stat,
             // Linux can return ESRCH if the process exits between opening and reading the file.
@@ -876,7 +876,7 @@ impl ChainEntry {
 
 /// Parse one raw `/proc/<pid>/stat` line. The process name sits in parentheses and may itself hold spaces or `)`,
 /// so the fields after it are found from the last `)`, and the pid is what comes before the first ` (`.
-fn parse_stat_line(line: &str) -> Option<ChainEntry> {
+pub(super) fn parse_stat_line(line: &str) -> Option<ChainEntry> {
     let (head, rest) = line.rsplit_once(')')?;
     let pid = head.split_once(" (")?.0.trim().parse().ok()?;
     // `rest` starts with the state, field 3: the parent is its 2nd token, the session its 4th, field 22 its 20th.
