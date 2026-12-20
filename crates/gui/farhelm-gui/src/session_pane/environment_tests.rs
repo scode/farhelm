@@ -1,5 +1,5 @@
-//! Tests of an environment session in the open session's view: the header's Suspend or Resume left of Stop, with
-//! Stop, Restart and Replace withheld while the environment is frozen and Clone and Delete kept, a pending Resume
+//! Tests of an environment session in the open session's view: the header's Suspend or Resume left of the provider's
+//! Stop control, with Stop, Restart and Replace withheld while frozen and Clone and Delete kept, a pending Resume
 //! refusing Delete, the header's Suspend asking under its button after the activity read, and every action and the
 //! Delete shortcut refused while the environment is being deleted, with the reason in the help and the phase in the
 //! details bar; and the suspended card's words, its Resume (or Resume host for an ordinary host) and a refused Resume
@@ -46,17 +46,32 @@ fn left(cx: &mut gpui::VisualTestContext, id: &str) -> f32 {
 
 // ---- The header ----------------------------------------------------------------------------------------------------
 
-/// R-WK9P2, R-HE14H: "A sandbox session's toolbar offers Suspend immediately left of Stop", and "While suspended,
-/// Resume is the filled primary control with a play glyph; Stop, Restart and Replace are disabled; Clone and Delete
-/// stay available"; a pending Resume refuses the session's competing actions (the old e2e "an owned session's
-/// pending Resume survives switching and excludes its competing actions"). Specified: for a connected sandbox session,
-/// Suspend is drawn just left of Stop with the provider's help, and Stop's help is "The sandbox keeps running and
-/// billing until you suspend or delete it."; once suspended the control reads Resume with the help "Resume this
-/// sandbox and continue its running processes", a click on the plain Stop, Restart or Replace opens and sends
-/// nothing while Delete still asks. Resume sends `POST /api/hosts/2/resume` with no
-/// question, on the session's key, the control is named "Resuming…" with its label still
-/// "Resume", and Delete and Clone open nothing while it is pending; after the helm's 504 at its bound, with the host
-/// pushed resuming, they still open nothing; once the host is connected, Suspend is back and Delete asks again.
+/// Only the clicked agent is working. The header's combined action should stop it without
+/// asking and keep the spinner on the action that owns the request.
+#[gpui::test]
+fn tabless_stop_and_suspend_ignores_only_its_own_work(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let running = session("a").status(json!({"state": "running"}));
+    let (mut fake, cx) = open(cx, &[(running.clone(), 0)], false, &host);
+    pending(&mut fake);
+    let stop = Action::Stop.id();
+    assert_eq!(label_of(cx, stop).as_deref(), Some("Stop and suspend"));
+    test_support::click(cx, stop);
+    let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+    fake.reply(read, 200, Some(listing(&[running], false)));
+    test_support::settle(cx);
+    let (_, body) = one(&mut fake, Method::Post, "/api/sessions/a/stop-and-suspend");
+    assert_eq!(
+        body,
+        json!({"refuse_if_tabs_open": true, "refuse_if_agent_running": false})
+    );
+    assert_eq!(label_of(cx, stop).as_deref(), Some("Stopping…"));
+    assert_eq!(label_of(cx, ENVIRONMENT_ID).as_deref(), Some("Suspend"));
+}
+
+/// A sandbox keeps Suspend immediately left of Stop and suspend. While suspended, Resume
+/// replaces Suspend and the supervisor actions stay disabled. Pending Resume also excludes
+/// competing actions until the host reconnects.
 #[gpui::test]
 fn the_header_suspends_and_resumes_beside_stop(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
@@ -76,7 +91,9 @@ fn the_header_suspends_and_resumes_beside_stop(cx: &mut TestAppContext) {
     );
     assert_eq!(
         hover_help(cx, "session-header-stop").as_deref(),
-        Some("The sandbox keeps running and billing until you suspend or delete it.")
+        Some(
+            "Stop this session's agent, then suspend the whole sandbox. Other sessions freeze until Resume."
+        )
     );
 
     push_host(

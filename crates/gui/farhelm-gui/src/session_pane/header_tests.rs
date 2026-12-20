@@ -117,6 +117,13 @@ fn preferences_entry(order: &[&str], skip: bool) -> KeyedEntry {
 /// A snapshot of `entries` in that order, the first one open, and Skip session confirmations as `skip` says. The
 /// session list's own `snapshot` takes fixtures; this one takes entries, so a test can set a row's restart offer.
 fn snapshot_of(entries: Vec<KeyedEntry>, skip: bool) -> Vec<CollectionState> {
+    let mut snapshot = without_hosts(entries, skip);
+    snapshot.push(crate::session_list::menu_tests::plain_hosts());
+    snapshot
+}
+
+/// Tests that supply their own host registry must not also seed the ordinary Stop fixture.
+fn without_hosts(entries: Vec<KeyedEntry>, skip: bool) -> Vec<CollectionState> {
     let order: Vec<String> = entries.iter().map(|entry| entry.key.clone()).collect();
     let order: Vec<&str> = order.iter().map(String::as_str).collect();
     vec![
@@ -2323,7 +2330,7 @@ fn clone_says_why_it_waits_while_a_launch_is_pending(cx: &mut TestAppContext) {
     let mut row = entry(&session("a").unmanaged().not_launched_as_checkout(), 0);
     row.value["launch"] = json!({"kind": "command", "command": "make watch", "yolo": false, "agent": null,
         "resume": null});
-    let mut snapshot = snapshot_of(vec![row], false);
+    let mut snapshot = without_hosts(vec![row], false);
     snapshot.push(hosts_state());
     let (mut fake, cx) = open_main(cx, snapshot);
     creates(&mut fake, cx);
@@ -2864,7 +2871,7 @@ fn remote_session_skipping(skip: bool) -> Vec<CollectionState> {
         .collect();
     let keys: Vec<String> = host_entries.iter().map(|entry| entry.key.clone()).collect();
     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-    let mut snapshot = snapshot_of(vec![remote], skip);
+    let mut snapshot = without_hosts(vec![remote], skip);
     snapshot.push(CollectionState {
         collection: Collection::Hosts,
         meta: meta(&keys),
@@ -2888,11 +2895,26 @@ fn environment_session_with_tabs(tabs: &[&str]) -> Vec<CollectionState> {
             .map(|id| json!({ "id": id }))
             .collect::<Vec<_>>()
     );
-    let mut snapshot = snapshot_of(vec![row], false);
+    let mut snapshot = without_hosts(vec![row], false);
     snapshot.push(registry(&environment_host(
         Provider::Container,
         connected(),
     )));
+    snapshot
+}
+
+/// Both phases keep the combined Stop label. Resume takes a different amount of space than Suspend.
+fn sandbox_session(suspended: bool) -> Vec<CollectionState> {
+    use crate::session_list::environment_tests::{
+        Provider, connected, environment_host, registry, suspended_at,
+    };
+    let mut snapshot = without_hosts(vec![entry(&idle("a"), 0)], false);
+    let state = if suspended {
+        suspended_at(0)
+    } else {
+        connected()
+    };
+    snapshot.push(registry(&environment_host(Provider::Sandbox, state)));
     snapshot
 }
 
@@ -2910,9 +2932,9 @@ fn long_host() -> String {
 /// has room for all of it: kept fixed, it draws the pill over the first action, and dropped, it lets the pill take
 /// width from the strip that the pill's own floor does not need, so it gives way only as far as the pill's floor needs
 /// (decided with the session view's owner on 2026-11-16). Specified: in a 650-pixel pane, for a remote session and for
-/// a container environment's session, once the terminal lists one tunnel to a very long host name, every action, both
+/// container and sandbox sessions, once the terminal lists one tunnel to a very long host name, every action, both
 /// carets, the text size group and the environment's control are drawn once each, whole, inside the pane, on one line,
-/// each but the readout tracking a focus handle so Tab reaches it; the pill is drawn whole, no narrower than its floor
+/// each enabled button tracking a focus handle so Tab reaches it. The pill is drawn whole, no narrower than its floor
 /// and ending left of the actions. At 650 pixels without a pill the actions and a scrollable strip also fit. With the
 /// pill, the tab strip is narrower than 112 pixels and ends left of the pill by the same gap as the pill and actions.
 /// That clearance can shrink from 6 to 2 pixels so the strip has room to reveal more than a sliver of a tab. The pill
@@ -2929,6 +2951,8 @@ fn a_pill_at_650_pixels_condenses_the_actions_beside_it() {
     for (name, snapshot, environment) in [
         ("remote", remote_session(), false),
         ("environment", environment_session(), true),
+        ("sandbox", sandbox_session(false), true),
+        ("suspended", sandbox_session(true), true),
     ] {
         let mut pane = RealPane::open(1400., snapshot);
         let before = pane.draw();
@@ -2961,7 +2985,16 @@ fn a_pill_at_650_pixels_condenses_the_actions_beside_it() {
         }
         for id in &controls {
             let node = only_node(&nodes, id);
-            assert!(node.focus.is_some(), "{id} tracks a focus handle ({name})");
+            // Button disables an action by omitting its focus tracking and click listener.
+            // The split carets still open the choices that can resume the environment.
+            let frozen = name == "suspended"
+                && [Action::Stop, Action::Restart, Action::Replace]
+                    .iter()
+                    .any(|action| action.id() == *id);
+            assert_eq!(node.focus.is_some(), !frozen, "{id} focus handle ({name})");
+            if frozen {
+                assert!(!node.flags.click, "{id} takes no clicks while suspended");
+            }
         }
         if environment {
             let control = only_node(&nodes, ENVIRONMENT_ID);
@@ -3002,6 +3035,15 @@ fn a_pill_at_650_pixels_condenses_the_actions_beside_it() {
             "the strip takes all the room the pill's floor leaves ({name}): strip {strip:?}, pill {pill:?}"
         );
         let stop = only_node(&nodes, Action::Stop.id()).bounds;
+        if matches!(name, "sandbox" | "suspended") {
+            let combined = only_node(&nodes, Action::Stop.id());
+            assert_eq!(combined.label.as_deref(), Some("Stop & suspend"));
+            assert_eq!(combined.flags.click, name == "sandbox");
+            assert_eq!(
+                only_node(&before, Action::Stop.id()).label.as_deref(),
+                Some("Stop and suspend")
+            );
+        }
         assert_eq!(
             stop.size.height,
             px(21.),
@@ -3695,7 +3737,7 @@ fn an_environment_sessions_actions_stay_whole_in_a_650_pixel_pane() {
     let (mut fake, handle, events) = FakeHelm::new();
     let _connection = cx.update(|cx| crate::session::start(handle, events, None, cx));
     cx.run_until_parked();
-    let mut snapshot = snapshot_of(vec![entry(&idle("a"), 0)], false);
+    let mut snapshot = without_hosts(vec![entry(&idle("a"), 0)], false);
     snapshot.push(registry(&environment_host(
         Provider::Container,
         connected(),

@@ -760,7 +760,7 @@ pub(super) fn stop_while_launching_setup(state: &SceneState, window: &mut Window
     use crate::session_list::environment_tests::{Provider, connected, environment_host, registry};
 
     window.set_driver_enabled(true);
-    let host = environment_host(Provider::Sandbox, connected());
+    let host = environment_host(Provider::Container, connected());
     let (mut helm, handle, events) = FakeHelm::new();
     let connection = session::start(handle, events, None, cx);
     helm.connect(vec![
@@ -980,7 +980,7 @@ fn show_stop_while_launching(
         &row,
         crate::session_list::stop::guard(&row),
         Some((
-            crate::environment_ui::ProviderUi(farhelm_proto::ProviderKind::Tensorlake),
+            crate::environment_ui::ProviderUi(farhelm_proto::ProviderKind::Podman),
             2,
         )),
     );

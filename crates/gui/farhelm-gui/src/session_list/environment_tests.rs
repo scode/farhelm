@@ -340,12 +340,8 @@ fn a_suspended_row_has_its_badge_and_a_stopped_container_never_does(cx: &mut Tes
 
 // ---- The menu ------------------------------------------------------------------------------------------------------
 
-/// The old menu put the environment's commands at the head of the Clone group, offered Stop and suspend only while the
-/// environment runs, and withheld the supervisor's lifecycle verbs while it was frozen. Specified: a connected sandbox
-/// session's menu includes the ordinary viewer actions before Suspend and Stop and suspend. Once suspended it reads
-/// the same with Resume in Suspend's place and no Stop and suspend, Replace and Stop ignore a click (the menu stays
-/// open), while Stop's description says the sandbox keeps billing, and Replace with… still acts, since its launcher
-/// resumes the host first.
+/// A sandbox has one Stop command. Keep it visible but disabled alongside Resume so choosing a
+/// frozen session never offers plain Stop or sends work to a suspended supervisor.
 #[gpui::test]
 fn the_menu_offers_the_environment_commands_by_phase(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
@@ -365,7 +361,6 @@ fn the_menu_offers_the_environment_commands_by_phase(cx: &mut TestAppContext) {
             "session-menu-clone",
             "session-menu-replace-with",
             "session-menu-replace",
-            "session-menu-stop",
             "session-menu-delete",
         ]
     );
@@ -386,21 +381,14 @@ fn the_menu_offers_the_environment_commands_by_phase(cx: &mut TestAppContext) {
             "session-menu-group",
             "session-menu-mute",
             "session-menu-resume",
+            "session-menu-stop-and-suspend",
             "session-menu-clone",
             "session-menu-replace-with",
             "session-menu-replace",
-            "session-menu-stop",
             "session-menu-delete",
         ]
     );
-    assert!(
-        texts(cx)
-            .iter()
-            .any(|text| text
-                == "The sandbox keeps running and billing until you suspend or delete it."),
-        "Stop's description is the provider's"
-    );
-    for item in ["session-menu-replace", "session-menu-stop"] {
+    for item in ["session-menu-replace", "session-menu-stop-and-suspend"] {
         test_support::click(cx, item);
         assert!(
             drawn(cx, "session-menu"),
@@ -417,15 +405,138 @@ fn the_menu_offers_the_environment_commands_by_phase(cx: &mut TestAppContext) {
     );
 }
 
+/// Lookup failure and a missing provider must never look like an ordinary host. In the other
+/// direction, merely running on a Tensorlake host doesn't imply session ownership.
+#[test]
+fn plain_stop_needs_a_resolved_host_and_ownership() {
+    use super::environment::{StopDisposition, stop_disposition};
+    use super::tests::collections;
+    let mut standalone = environment_host(Provider::Sandbox, connected());
+    standalone.is_session_owned = false;
+    let known = collections(vec![registry(&standalone)]);
+    assert!(matches!(
+        stop_disposition(2, &known),
+        StopDisposition::Plain
+    ));
+    assert!(matches!(
+        stop_disposition(3, &known),
+        StopDisposition::Unresolved(_)
+    ));
+    let mut failed = registry(&standalone);
+    failed.meta.availability = farhelm_proto::ui_channel::Availability::Unavailable {
+        error: "down".into(),
+    };
+    assert!(matches!(
+        stop_disposition(2, &collections(vec![failed])),
+        StopDisposition::Unresolved(_)
+    ));
+    let mut owned = environment_host(Provider::Sandbox, connected());
+    owned.environment = None;
+    assert!(matches!(
+        stop_disposition(2, &collections(vec![registry(&owned)])),
+        StopDisposition::Unresolved(_)
+    ));
+}
+
+/// A missing registry might be hiding a billed host. Both single-session controls must explain the
+/// hold even with confirmations skipped, when a mistaken click would otherwise send immediately.
+#[gpui::test]
+fn plain_stop_waits_for_the_host_registry(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0)], true));
+    pending(&mut fake);
+    for control in ["session-header-stop", "session-menu-stop"] {
+        if control == "session-menu-stop" {
+            test_support::click(cx, "session-menu-a");
+        }
+        assert_eq!(
+            hover_help(cx, control).as_deref(),
+            Some(crate::environment_ui::STOP_UNRESOLVED)
+        );
+        test_support::click(cx, control);
+        assert!(pending(&mut fake).is_empty(), "{control}");
+    }
+}
+
+/// The retained entry still identifies the machine to suspend, but cannot authorize plain Stop.
+/// Even a fresh idle listing needs consent when the host registry could not refresh.
+#[gpui::test]
+fn a_failed_host_lookup_blocks_stop_but_recovery_still_checks_activity(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(idle("a"), 0)], true, &host);
+    pending(&mut fake);
+    let id = send_stop_and_suspend(&mut fake, cx);
+    fake.reply_marked(
+        id,
+        409,
+        vec![HelmMarker::StopAndSuspendCleanupIncomplete],
+        Some(json!("Cleanup incomplete.")),
+    );
+    test_support::settle(cx);
+    assert!(drawn(cx, "session-header-recover-suspend-a"));
+    super::environment_delete_tests::push_failed_hosts_read(&mut fake, cx);
+    assert_eq!(
+        label_of(cx, "session-header-environment").as_deref(),
+        Some("Suspend")
+    );
+    for control in ["session-header-stop", "session-menu-stop"] {
+        if control == "session-menu-stop" {
+            test_support::click(cx, "session-menu-a");
+            let items = menu_items(cx);
+            assert!(items.iter().any(|item| item == "session-menu-suspend"));
+            assert!(
+                !items
+                    .iter()
+                    .any(|item| item == "session-menu-stop-and-suspend")
+            );
+        }
+        assert_eq!(label_of(cx, control).as_deref(), Some("Stop"));
+        assert_eq!(
+            hover_help(cx, control).as_deref(),
+            Some(crate::environment_ui::STOP_UNRESOLVED)
+        );
+        test_support::click(cx, control);
+        assert!(pending(&mut fake).is_empty(), "{control}");
+    }
+    test_support::keys(cx, "escape");
+    test_support::click(cx, "session-header-recover-suspend-a");
+    let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+    fake.reply(read, 200, Some(listing(&[idle("a")], false)));
+    test_support::settle(cx);
+    assert_eq!(label_of(cx, "prompt").as_deref(), Some("Suspend sandbox?"));
+    assert!(pending(&mut fake).is_empty());
+    test_support::click(cx, "prompt-confirm");
+    one(&mut fake, Method::Post, "/api/hosts/2/suspend");
+}
+
+/// A question can outlive the provider metadata that made plain Stop available. Answering the
+/// question after the binding disappears must leave an explanation instead of sending the request.
+#[gpui::test]
+fn plain_stop_rechecks_the_host_after_confirmation(cx: &mut TestAppContext) {
+    let mut host = environment_host(Provider::Container, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 1)], false, &host);
+    pending(&mut fake);
+    choose(cx, "session-menu-a", "session-menu-stop");
+    assert!(drawn(cx, "prompt-confirm"));
+    host.environment = None;
+    push_host(&mut fake, &host, cx);
+    test_support::click(cx, "prompt-confirm");
+    assert!(pending(&mut fake).is_empty());
+    assert!(
+        label_of(cx, "session-outcome-a")
+            .unwrap()
+            .contains(crate::environment_ui::STOP_UNRESOLVED)
+    );
+}
+
 /// The focus coordinator's reveal (its module docs, after R-4XB1H): the control focus lands on is scrolled into view.
 /// An environment session's two extra commands make its menu's commands taller than the menu's cap in the smallest
 /// window, and Up on the closed button opens the menu on its last command, Delete, which the layer manager focuses
 /// before the menu has a position to scroll to. Specified: in a window of the app's least size, where the menu opened
-/// on Rename leaves Delete below its bottom, a sandbox session's menu opened with Up from its focused button focuses
+/// on Rename leaves Delete below its bottom, a container session's menu opened with Up from its focused button focuses
 /// Delete, drawn wholly inside the menu, with Rename scrolled out above the menu's top.
 #[gpui::test]
 fn up_opens_an_environment_menu_scrolled_to_its_delete(cx: &mut TestAppContext) {
-    let host = environment_host(Provider::Sandbox, connected());
+    let host = environment_host(Provider::Container, connected());
     let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
     pending(&mut fake);
     cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
@@ -708,6 +819,32 @@ fn a_suspend_in_flight_leaves_new_available(cx: &mut TestAppContext) {
 
 // ---- Stop and suspend ----------------------------------------------------------------------------------------------
 
+/// A working program is safe to discount only for the session Stop will end, and only with a fresh
+/// status. Skipping tab confirmation cannot authorize freezing a host whose activity is uncertain.
+#[gpui::test]
+fn stop_and_suspend_still_asks_about_uncertain_activity(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], true, &host);
+    pending(&mut fake);
+    for answer in [
+        listing(&[session("a").stale()], false),
+        listing(&[session("a").status(json!({"state":"unknown"}))], false),
+        listing(&[session("a")], true),
+        listing(&[session("a"), idle("b").stale()], false),
+    ] {
+        choose(cx, "session-menu-a", "session-menu-stop-and-suspend");
+        let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+        fake.reply(read, 200, Some(answer));
+        test_support::settle(cx);
+        assert_eq!(
+            label_of(cx, "prompt").as_deref(),
+            Some("Stop and suspend sandbox?")
+        );
+        assert!(pending(&mut fake).is_empty());
+        test_support::click(cx, "prompt-cancel");
+    }
+}
+
 /// When the shell has exited, the row's Stop and suspend describes closing its tabs and freezing the environment.
 /// The confirmation keeps the ended-program guard even though it never asks to stop the shell.
 #[gpui::test]
@@ -720,10 +857,13 @@ fn stop_and_suspend_from_the_menu_describes_only_the_remaining_tabs(cx: &mut Tes
     let action = "session-menu-stop-and-suspend";
     assert!(
         texts(cx).iter().any(|text| text
-            == "Close this session's terminal tabs and suspend its sandbox or container")
+            == "Close this session's terminal tabs, then suspend the whole container. Other sessions freeze until Resume.")
     );
     let help = "Close this session's terminal tabs, then suspend the whole container";
-    assert_eq!(hover_help(cx, action).as_deref(), Some(help));
+    assert_eq!(
+        hover_help(cx, action).as_deref(),
+        Some(format!("{help}. Other sessions freeze until Resume.").as_str())
+    );
     test_support::click(cx, action);
     let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
     fake.reply(read, 200, Some(listing(&[ended], false)));
@@ -757,7 +897,7 @@ fn stop_and_suspend_from_the_menu_describes_only_the_remaining_tabs(cx: &mut Tes
 /// and suspend promises closing absent tabs"). Specified: for a running shell with no tabs, the row menu's description and hover
 /// help, the question, its answer help and its Cancel help name the shell and never a tab, and the confirmed request
 /// still guards against a tab opening meanwhile (`refuse_if_tabs_open: true`). With one open tab the same row's words
-/// still name the tabs, so the split follows the listed tabs rather than dropping tab wording everywhere.
+/// still name the tabs. A second working shell on the host makes the tabless case ask.
 #[gpui::test]
 fn stop_and_suspend_of_a_running_session_without_tabs_mentions_no_tabs(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
@@ -768,14 +908,21 @@ fn stop_and_suspend_of_a_running_session_without_tabs_mentions_no_tabs(cx: &mut 
     assert!(
         texts(cx)
             .iter()
-            .any(|text| text == "End this session's shell and suspend its sandbox or container"),
+            .any(|text| text == "Stop this session's shell, then suspend the whole sandbox. Other sessions freeze until Resume."),
         "the menu description names the shell and no tabs"
     );
     let help = "Stop this session's shell, then suspend the whole sandbox";
-    assert_eq!(hover_help(cx, action).as_deref(), Some(help));
+    assert_eq!(
+        hover_help(cx, action).as_deref(),
+        Some(format!("{help}. Other sessions freeze until Resume.").as_str())
+    );
     test_support::click(cx, action);
     let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
-    fake.reply(read, 200, Some(listing(&[bash_session("a")], false)));
+    fake.reply(
+        read,
+        200,
+        Some(listing(&[bash_session("a"), bash_session("b")], false)),
+    );
     test_support::settle(cx);
     assert_eq!(
         label_of(cx, "prompt").as_deref(),
@@ -819,11 +966,14 @@ fn stop_and_suspend_of_a_running_session_with_a_tab_names_its_tabs(cx: &mut Test
     let action = "session-menu-stop-and-suspend";
     assert!(
         texts(cx).iter().any(|text| text
-            == "End this session's shell and tabs, then suspend its sandbox or container")
+            == "Stop this session's shell and close its terminal tabs, then suspend the whole sandbox. Other sessions freeze until Resume.")
     );
     let help =
         "Stop this session's shell and close its terminal tabs, then suspend the whole sandbox";
-    assert_eq!(hover_help(cx, action).as_deref(), Some(help));
+    assert_eq!(
+        hover_help(cx, action).as_deref(),
+        Some(format!("{help}. Other sessions freeze until Resume.").as_str())
+    );
     test_support::click(cx, action);
     let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
     fake.reply(read, 200, Some(listing(&[bash_session("a")], false)));
@@ -849,7 +999,9 @@ fn stop_and_suspend_keeps_its_verb_and_guards_across_a_push(cx: &mut TestAppCont
     test_support::click(cx, "session-menu-a");
     assert_eq!(
         hover_help(cx, "session-menu-stop-and-suspend").as_deref(),
-        Some("Finish stopping this session, then suspend the whole container"),
+        Some(
+            "Finish stopping this session, then suspend the whole container. Other sessions freeze until Resume."
+        ),
         "the ended row lists no tabs"
     );
     test_support::show_next_frame(cx);
@@ -877,11 +1029,8 @@ fn stop_and_suspend_keeps_its_verb_and_guards_across_a_push(cx: &mut TestAppCont
     );
 }
 
-/// R-JNWNQ: "The sandbox row menu always offers Stop and suspend, so it stays reachable when ordinary confirmations are
-/// skipped", and R-HXPNJ keeps "the host-wide activity confirmation" for it; its request carries the Stop guards its
-/// click saw, even when the listing refreshes during the read (the old e2e "Stop and suspend sends the guards its click
-/// saw"). Specified: with confirmations skipped and a running shell listed with no tabs, Stop and suspend reads the
-/// host's activity and asks "Stop and suspend sandbox?" The question names the shell, mentions no terminal tabs
+/// R-JNWNQ and R-HXPNJ. With confirmations skipped and a running shell listed with no tabs, another working
+/// session in the host's fresh listing still requires a question. It names the shell, mentions no terminal tabs
 /// (R-T55JR: the row the click saw had none), and says the other processes freeze. A push meanwhile giving it a tab
 /// and an ended shell changes nothing. The answer sends exactly `POST
 /// /api/sessions/a/stop-and-suspend` with `{refuse_if_tabs_open: true, refuse_if_agent_running: false}` and no separate
@@ -902,7 +1051,11 @@ fn stop_and_suspend_asks_after_its_read_and_sends_the_clicked_guards(cx: &mut Te
         )],
         cx,
     );
-    fake.reply(read, 200, Some(listing(&[bash_session("a")], false)));
+    fake.reply(
+        read,
+        200,
+        Some(listing(&[bash_session("a"), bash_session("b")], false)),
+    );
     test_support::settle(cx);
     assert_eq!(
         label_of(cx, "prompt").as_deref(),
@@ -958,7 +1111,7 @@ fn stop_and_suspend_keeps_the_failed_run_across_the_activity_read(cx: &mut TestA
 pub(crate) const STOP_AND_SUSPEND_NOTICE: &str = "Stop and suspend did not finish within 20 seconds and may or may not still be running. \
      The environment suspends only if Stop finishes cleanly. Check the session list for the result.";
 
-/// Send through the Stop question's alternate answer path. The other tests exercise opening and answering the question.
+/// Start at the common send path to isolate reply handling. Separate tests drive the actual buttons and questions.
 fn send_stop_and_suspend(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
     cx.update(|_, cx| {
         super::environment::stop_and_suspend("a", 2, Default::default(), cx);
@@ -970,6 +1123,159 @@ fn send_stop_and_suspend(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> u64
 /// Pin the stored outcome separately from what's drawn. A hidden notice could otherwise reappear on Resume.
 fn stop_and_suspend_line(cx: &mut VisualTestContext) -> Option<crate::operations::Failure> {
     cx.update(|_, cx| super::outcome::current_line("a", cx))
+}
+
+/// The same status can mean a timed-out Suspend or the helm's reply bound. Only the former, and a
+/// Stop that left cleanup unfinished, offer recovery. Each button checks activity anew, including
+/// the clicked session, and sends Suspend alone even with session confirmations skipped.
+#[gpui::test]
+fn both_post_stop_markers_offer_only_checked_suspend(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], true, &host);
+    pending(&mut fake);
+    for (marker, status, control) in [
+        (
+            HelmMarker::StopAndSuspendSuspendFailed,
+            504,
+            "session-recover-suspend-a",
+        ),
+        (
+            HelmMarker::StopAndSuspendCleanupIncomplete,
+            409,
+            "session-header-recover-suspend-a",
+        ),
+    ] {
+        let id = send_stop_and_suspend(&mut fake, cx);
+        fake.reply_marked(
+            id,
+            status,
+            vec![marker],
+            Some(json!("The sandbox may still bill.")),
+        );
+        test_support::settle(cx);
+        assert_eq!(
+            stop_and_suspend_line(cx).unwrap().tone,
+            crate::operations::Tone::RecoverSuspend { host: 2 }
+        );
+        for surface in ["session", "session-header"] {
+            assert_eq!(
+                label_of(cx, &format!("{surface}-outcome-a")).as_deref(),
+                Some("The sandbox may still bill.")
+            );
+            assert_eq!(
+                label_of(cx, &format!("{surface}-recover-suspend-a")).as_deref(),
+                Some("Suspend")
+            );
+        }
+        test_support::click(cx, control);
+        let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+        fake.reply(read, 200, Some(listing(&[session("a")], false)));
+        test_support::settle(cx);
+        assert_eq!(label_of(cx, "prompt").as_deref(), Some("Suspend sandbox?"));
+        assert!(pending(&mut fake).is_empty());
+        test_support::click(cx, "prompt-confirm");
+        let (id, _) = one(&mut fake, Method::Post, "/api/hosts/2/suspend");
+        assert!(stop_and_suspend_line(cx).is_none());
+        fake.reply(id, 200, None);
+        test_support::settle(cx);
+    }
+}
+
+/// A host change started elsewhere can hold recovery even with no session request outstanding.
+/// The help names that phase so the user knows what they are waiting for.
+#[gpui::test]
+fn suspend_recovery_explains_a_host_transition(cx: &mut TestAppContext) {
+    let mut host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
+    pending(&mut fake);
+    let id = send_stop_and_suspend(&mut fake, cx);
+    fake.reply_marked(
+        id,
+        409,
+        vec![HelmMarker::StopAndSuspendCleanupIncomplete],
+        Some(json!("Cleanup incomplete.")),
+    );
+    test_support::settle(cx);
+    assert!(drawn(cx, "session-recover-suspend-a"));
+    host.state = changing(LifecycleDirection::Suspending);
+    push_host(&mut fake, &host, cx);
+    for button in [
+        "session-recover-suspend-a",
+        "session-header-recover-suspend-a",
+    ] {
+        assert_eq!(hover_help(cx, button).as_deref(), Some("Suspending…"));
+        test_support::click(cx, button);
+    }
+    assert!(pending(&mut fake).is_empty());
+}
+
+/// A launch on the same host must not be frozen by the new recovery control. Both entry points
+/// explain the wait and refuse even the activity read while the create is outstanding.
+#[gpui::test]
+fn a_pending_launch_holds_suspend_recovery(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], true, &host);
+    pending(&mut fake);
+    let id = send_stop_and_suspend(&mut fake, cx);
+    fake.reply_marked(
+        id,
+        409,
+        vec![HelmMarker::StopAndSuspendCleanupIncomplete],
+        Some(json!("Cleanup incomplete.")),
+    );
+    test_support::settle(cx);
+    assert!(drawn(cx, "session-recover-suspend-a"));
+    let create = crate::launcher::launch_tests::launch_to(&mut fake, cx, host.id);
+    assert_eq!(create.body.unwrap()["host"], host.id);
+    for button in [
+        "session-recover-suspend-a",
+        "session-header-recover-suspend-a",
+    ] {
+        assert_eq!(
+            hover_help(cx, button).as_deref(),
+            Some("A session is still starting on this host. Try again once it finishes.")
+        );
+        test_support::click(cx, button);
+    }
+    let commands = fake.commands();
+    assert!(
+        commands
+            .iter()
+            .all(|command| !is_environment(&command.path))
+    );
+    fake.reply(create.id, 409, Some(json!("The host refused the launch")));
+    for command in commands {
+        fake.reply(command.id, 200, None);
+    }
+}
+
+/// Recovery becomes obsolete even if the session is outside the current query. A later Resume
+/// must never revive the failure after the host settled.
+#[gpui::test]
+fn suspension_retires_filtered_sessions_recovery(cx: &mut TestAppContext) {
+    let mut host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
+    pending(&mut fake);
+    let id = send_stop_and_suspend(&mut fake, cx);
+    fake.reply_marked(
+        id,
+        409,
+        vec![HelmMarker::StopAndSuspendCleanupIncomplete],
+        Some(json!("Cleanup incomplete.")),
+    );
+    test_support::settle(cx);
+    assert!(drawn(cx, "session-recover-suspend-a"));
+    fake.push(super::tests::change(
+        super::tests::listing_meta(&[], 1, false),
+        &[],
+        &["a"],
+    ));
+    test_support::settle(cx);
+    assert!(!drawn(cx, "session-row-a"));
+    assert!(stop_and_suspend_line(cx).is_some());
+    host.state = suspended_at(0);
+    push_host(&mut fake, &host, cx);
+    assert!(stop_and_suspend_line(cx).is_none());
 }
 
 /// A deadline arriving while the host is still connected must explain the unknown outcome on each surface. The
@@ -998,6 +1304,8 @@ fn a_marked_stop_and_suspend_timeout_shows_until_the_host_suspends(cx: &mut Test
         stop_and_suspend_line(cx).unwrap().tone,
         crate::operations::Tone::Notice { host: 2 }
     );
+    assert!(!drawn(cx, "session-recover-suspend-a"));
+    assert!(!drawn(cx, "session-header-recover-suspend-a"));
     for id in ["session-outcome-a", "session-header-outcome-a"] {
         assert_eq!(label_of(cx, id).as_deref(), Some(STOP_AND_SUSPEND_NOTICE));
     }
@@ -1109,6 +1417,8 @@ fn an_unmarked_stop_and_suspend_timeout_is_a_stop_failure(cx: &mut TestAppContex
         crate::operations::Tone::Danger
     );
     let expected = format!("Stop: {STOP_AND_SUSPEND_NOTICE}");
+    assert!(!drawn(cx, "session-recover-suspend-a"));
+    assert!(!drawn(cx, "session-header-recover-suspend-a"));
     for id in ["session-outcome-a", "session-header-outcome-a"] {
         assert_eq!(label_of(cx, id).as_deref(), Some(expected.as_str()));
     }
@@ -1119,21 +1429,17 @@ fn an_unmarked_stop_and_suspend_timeout_is_a_stop_failure(cx: &mut TestAppContex
     );
 }
 
-/// The old Stop question of an environment session said what plain Stop leaves running and offered Stop and suspend as
-/// a third answer, so a user who meant to stop billing need not go back to the menu. Specified: Stop of a sandbox
-/// shell with one tab asks, its consequence reading "Stop the shell and close 1 terminal tab? The sandbox keeps
-/// running and billing until you suspend or delete it. Stop and suspend freezes the remaining processes; they continue
-/// on Resume. The stopped shell and closed tabs do not continue."; its Stop and suspend answer sends
-/// `POST /api/sessions/a/stop-and-suspend` with the question's guards and reads nothing first.
+/// A container keeps plain Stop. Its tab question offers the alternative that also suspends
+/// the machine, with the same guards as plain Stop.
 #[gpui::test]
 fn an_environment_sessions_stop_question_offers_stop_and_suspend(cx: &mut TestAppContext) {
-    let host = environment_host(Provider::Sandbox, connected());
+    let host = environment_host(Provider::Container, connected());
     let (mut fake, cx) = open(cx, &[(bash_session("a"), 1)], false, &host);
     pending(&mut fake);
     choose(cx, "session-menu-a", "session-menu-stop");
     assert!(texts(cx).iter().any(|text| text
-        == "Stop the shell and close 1 terminal tab? The sandbox keeps running and billing until you suspend or \
-            delete it. Stop and suspend pauses the remaining processes until you resume. The stopped shell and \
+        == "Stop the shell and close 1 terminal tab? The container keeps running until you suspend or delete it. \
+            Suspending freezes its processes; its memory stays in use on its host. Stop and suspend pauses the remaining processes until you resume. The stopped shell and \
             closed tabs do not continue."));
     assert_eq!(
         label_of(cx, "prompt-alternative-0").as_deref(),
@@ -1151,7 +1457,7 @@ fn an_environment_sessions_stop_question_offers_stop_and_suspend(cx: &mut TestAp
 /// withholding the extra answer that would freeze the launch's host.
 #[gpui::test]
 fn a_launch_holds_its_hosts_stop_and_suspend_answer(cx: &mut TestAppContext) {
-    let host = environment_host(Provider::Sandbox, connected());
+    let host = environment_host(Provider::Container, connected());
     let (mut fake, cx) = open(cx, &[(bash_session("a"), 1)], false, &host);
     pending(&mut fake);
     let create = crate::launcher::launch_tests::launch_to(&mut fake, cx, host.id);
@@ -1373,7 +1679,7 @@ fn a_row_being_deleted_shows_the_phase_in_place_of_its_cause(cx: &mut TestAppCon
 /// Clone included. The helm is destroying the environment, so a Delete would be a doomed request and a Clone would copy
 /// a session on its way out; the old menu disabled every command and said why in Clone's and Delete's descriptions.
 /// Specified: with idle a on a sandbox being deleted, the menu lists Rename, Mark unread, Pin to top, Mute, Suspend, Stop and
-/// suspend, Clone, Replace with…, Replace, Stop and Delete, and a click on each leaves the menu open and opens nothing
+/// suspend, Clone, Replace with…, Replace and Delete, and a click on each leaves the menu open and opens nothing
 /// (no question, no launcher); Clone's and Delete's descriptions both read "This session's sandbox is being deleted, so
 /// its actions are unavailable"; nothing at all is sent; once the host is connected, the menu's Delete asks again.
 #[gpui::test]
@@ -1393,7 +1699,6 @@ fn every_menu_command_is_refused_while_the_environment_is_being_deleted(cx: &mut
         "session-menu-clone",
         "session-menu-replace-with",
         "session-menu-replace",
-        "session-menu-stop",
         "session-menu-delete",
     ];
     assert_eq!(menu_items(cx), items, "the premise: the menu is open");

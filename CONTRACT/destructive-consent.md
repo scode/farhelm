@@ -43,7 +43,8 @@ bulk bar and marks in the session-list part.
 - R-KZ5JW: Skip session confirmations never skips an environment session's Delete, in either form, including bulk
   Delete.
 - R-HXPNJ: Skip session confirmations never skips YOLO, host, trash or configuration-import questions, the Restart with
-  / Replace with launcher, or the host-wide activity confirmation of environment Suspend and Stop and suspend.
+  / Replace with launcher, or the host-wide activity confirmation of environment Suspend and Stop and suspend. Only Stop
+  and suspend excludes the clicked session's own Running status.
 - R-0CP42: Settings' Sessions section holds the switch, off by default; its help names what it skips and what it
   excludes.
 - R-1PRZX: Turning the switch off restores confirmations only once the helm saves it; a refused save keeps them skipped,
@@ -206,7 +207,8 @@ the running-program check of the marked bar's Restart/Replace Replace (the sessi
 on the first click through the ordinary action path, with consent from the state shown by that render.
 
 Exceptions: an environment session's Delete (R-KZ5JW); a single session's Delete while it has an open terminal tab
-(R-PAD9D, the sessions-delete part); and the questions of R-HXPNJ.
+(R-PAD9D, the sessions-delete part); and the questions of R-HXPNJ. Where Stop and suspend replaces plain Stop on a
+billed session-owned environment, the switch skips only the clicked session's open-tabs question.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::skip_session_confirmations_runs_bulk_stop_and_delete_unasked,
@@ -234,6 +236,7 @@ review
 The switch does not skip YOLO, host, trash or configuration-import questions, or the Restart with or Replace with
 launcher. Host setup and removal keep their own separate choices (the Hosts switches). Environment Suspend and Stop and
 suspend keep the host-wide activity confirmation of the environments-sandbox-sessions and environments-containers parts.
+Stop and suspend still checks for activity even when the switch skips the open-tabs question (R-N0VYH).
 
 enforced_by: review
 

@@ -24,7 +24,7 @@ use crate::launcher::view_tests::fixture_hosts;
 use crate::session_list::host_rail::tests::panel_shown;
 use crate::session_list::lifecycle_tests::{consented, drawn_inside, refuse_for_yolo, replace};
 use crate::session_list::menu;
-use crate::session_list::menu_tests::{any_layer, drawn, label_of, push, snapshot};
+use crate::session_list::menu_tests::{any_layer, drawn, label_of, plain_snapshot, push, snapshot};
 use crate::session_list::outcome::PROGRESS_SHOWS_AFTER;
 use crate::session_list::tests::{
     Fixture, change, launcher_drawn, listing_meta, painted, selected, session,
@@ -138,6 +138,7 @@ fn takes_clicks(cx: &mut gpui::VisualTestContext, id: &str) -> bool {
 }
 
 /// The row menu's lifecycle commands, which an open lifecycle question refuses (`session_list::menu::refused`).
+/// Use `plain_snapshot` to establish that Stop would be allowed without the question.
 const ROW_ACTIONS: [&str; 6] = [
     "session-menu-rename",
     "session-menu-clone",
@@ -734,7 +735,7 @@ fn an_interrupted_session_whose_host_drops_away_mounts_no_terminal(cx: &mut Test
 fn the_cards_question_goes_when_its_host_drops_away(cx: &mut TestAppContext) {
     let mut main = open_main(
         cx,
-        snapshot(&[(interrupted("a"), 0), (session("b"), 0)], false),
+        plain_snapshot(&[(interrupted("a"), 0), (session("b"), 0)], false),
     );
     lifecycle(&mut main.helm);
     test_support::click(main.cx, "session-card-replace");
@@ -1193,7 +1194,10 @@ fn old_grok_recovery_explains_both_restart_refusals(cx: &mut TestAppContext) {
 /// correct the saved choice, and leave both the row's launcher entries and the header's split menu reachable.
 #[gpui::test]
 fn a_saved_cursor_launch_needs_an_edit_in_the_row_and_header(cx: &mut TestAppContext) {
-    let mut main = open_main(cx, snapshot(&[(interrupted("a").cursor_agent(), 0)], true));
+    let mut main = open_main(
+        cx,
+        plain_snapshot(&[(interrupted("a").cursor_agent(), 0)], true),
+    );
     assert!(drawn(main.cx, CARD));
     let help = hover(main.cx, "session-header-restart").expect("an unavailable action says why");
     assert!(
@@ -1225,7 +1229,7 @@ fn a_saved_cursor_launch_needs_an_edit_in_the_row_and_header(cx: &mut TestAppCon
 fn a_resumable_legacy_session_offers_restart_but_only_edited_replacement(cx: &mut TestAppContext) {
     let mut main = open_main(
         cx,
-        snapshot(&[(interrupted("a").legacy_claude(true), 0)], true),
+        plain_snapshot(&[(interrupted("a").legacy_claude(true), 0)], true),
     );
     assert!(drawn(main.cx, CARD));
     assert!(takes_clicks(main.cx, "session-card-restart"));
@@ -1390,7 +1394,7 @@ fn the_cards_open_question_leaves_the_headers_actions_unavailable(cx: &mut TestA
 /// all six again.
 #[gpui::test]
 fn the_cards_open_question_leaves_the_row_menus_actions_unavailable(cx: &mut TestAppContext) {
-    let mut main = open_main(cx, snapshot(&[(interrupted("a"), 0)], false));
+    let mut main = open_main(cx, plain_snapshot(&[(interrupted("a"), 0)], false));
     lifecycle(&mut main.helm);
     test_support::click(main.cx, "session-menu-a");
     for item in ROW_ACTIONS {
@@ -1479,7 +1483,7 @@ fn the_cards_question_goes_when_its_session_is_deleted_elsewhere(cx: &mut TestAp
 fn the_cards_question_goes_when_another_session_is_opened(cx: &mut TestAppContext) {
     let mut main = open_main(
         cx,
-        snapshot(&[(interrupted("a"), 0), (interrupted("b"), 0)], false),
+        plain_snapshot(&[(interrupted("a"), 0), (interrupted("b"), 0)], false),
     );
     lifecycle(&mut main.helm);
     test_support::click(main.cx, "session-card-replace");

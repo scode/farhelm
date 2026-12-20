@@ -239,6 +239,13 @@ where a later entry describes one of those decisions at more length, it repeats 
   on recipe and SSH hosts, accepting that these endpoints must ignore the bearer header. Claude Code 2.1.353 refused
   turns with an empty token. Source: planning of claude-tokenless-endpoint.
 
+- 2026-12-19 (R-0QQ0X, R-N0VYH, R-HXPNJ, R-CR7XB, R-CCZG5, R-WK9P2, R-HE14H) In the `disposable-billing-safe-stop`
+  planning questions the maintainer confirmed that Stop and suspend excludes only the clicked session's fresh Running
+  status from the activity check. Skipping session confirmations skips only the tab question there. Both incomplete
+  cleanup and a failed Suspend after Stop offer Suspend with a fresh activity check. The sandbox toolbar reads Stop and
+  suspend (Stop & suspend when narrow). While suspended, the toolbar and row menu keep that action visible but disabled
+  beside Resume.
+
 ## Durability and upgrades
 
 - 2026-10-10 (R-XJFA6, R-5CAC5): confirmed that the cleanup and resume rules cover single ordinary failures, accepting

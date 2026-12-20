@@ -21,7 +21,8 @@
 //!   names a tab the host could not close as "Stop: <that notice>", for as long as [`super::outcome`] says. A plain
 //!   success says nothing: the pushed list already shows the session stopped.
 //!
-//! - **An environment session's question says more.** It goes on to say what plain Stop leaves running in the
+//! - **Only a resolved host can authorize plain Stop.** Where the provider replaces it, every click goes through
+//!   [`super::environment::begin_shown`]. Where it permits plain Stop the question says what stays running in the
 //!   environment and offers **Stop and suspend** between Cancel and Confirm stop, sending that request with the
 //!   question's own preconditions ([`super::environment`]).
 //!
@@ -137,7 +138,7 @@ pub(crate) struct Frozen {
 
 /// The row's Stop question for `row`, filed under `key`, asked with `guard`: the consequence, then the title quoted on
 /// a line of its own, as the old row's question had them. Its answer is "Confirm stop" in the danger tier, and its
-/// Cancel says in its help what Cancel keeps, as the old row's did. For a session in its own environment
+/// Cancel says in its help what Cancel keeps, as the old row's did. For an environment session that permits plain Stop
 /// (`environment`, its provider's words and its host's id) the consequence goes on to say what plain Stop leaves
 /// running, and the question offers Stop and suspend between Cancel and Confirm stop, sending it at once with the
 /// question's preconditions (`super::environment::stop_and_suspend`). A launch on that host holds the alternate
@@ -237,13 +238,16 @@ impl SessionList {
     }
 }
 
-/// Start a Stop from the activated control's row. The ask-or-send choice, the request guards and the option to
+/// Start plain Stop only if both the shown and live host permit it. The ask-or-send choice, request guards and option to
 /// suspend the environment all come from that same snapshot. The returned builder is used only when Stop asks.
 pub(crate) fn begin<'a>(
     target: &'a menu::Actionable,
     cx: &mut App,
 ) -> Option<impl Fn() -> Question<Frozen> + 'a> {
     let (key, row) = (&target.key, &target.row);
+    if target.stop != environment::StopDisposition::Plain || !plain_allowed(key, cx) {
+        return None;
+    }
     let guard = guard(row);
     if !asks(row, target.skips_questions) {
         send(key, guard, cx);
@@ -261,9 +265,40 @@ pub(crate) fn confirm(frozen: Frozen, _: &mut Window, cx: &mut App) {
 /// Send `key`'s Stop with `guard` through the operation store, and keep what its reply says on the row. A session that
 /// already has a request in flight sends nothing.
 pub(crate) fn send(key: &str, guard: SessionStopRequest, cx: &mut App) {
+    if !plain_allowed(key, cx) {
+        return;
+    }
     if let Err(refused) = start(key, guard, |_| {}, cx) {
         tracing::debug!(?refused, "a Stop was not sent");
     }
+}
+
+/// A host refresh can fail or reveal an environment while a Stop question waits. Never reinterpret the
+/// user's answer as permission to freeze the host. Bulk Stop rechecks separately because its rows can be filtered.
+fn plain_allowed(key: &str, cx: &mut App) -> bool {
+    let Some(store) = session::current_store(cx) else {
+        return false;
+    };
+    let collections = store.read(cx).collections();
+    let Some(row) = collections.get::<SessionRow>(key) else {
+        return false;
+    };
+    let reason = match environment::stop_disposition(row.host, collections) {
+        environment::StopDisposition::Plain => return true,
+        environment::StopDisposition::StopAndSuspend(_) => "Use Stop and suspend for this session.",
+        environment::StopDisposition::Unresolved(reason) => reason,
+    };
+    if let Some(operations) = session::current_operations(cx) {
+        operations.update(cx, |operations, cx| {
+            operations.note(
+                &OpKey::session(key),
+                Work::Stop,
+                HostText::from_host(reason),
+                cx,
+            )
+        });
+    }
+    false
 }
 
 /// [`send`] for a caller that has to know what happened: the bulk Stop (`super::bulk`), which shows a refused start on

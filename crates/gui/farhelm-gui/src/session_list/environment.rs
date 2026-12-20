@@ -4,15 +4,17 @@
 //! CONTRACT/environments-sandbox-sessions.md and CONTRACT/environments-containers.md: such a session's host label is
 //! "<recipe> sandbox" or "<recipe> container on <host>", with the provider's mark in the session's metadata; suspended
 //! rows have a pause-marked **Suspended** badge; the row menu offers Suspend or Resume and Stop and suspend, and the
-//! header offers Suspend immediately left of Stop, Resume as the filled primary control while suspended. Ported from
-//! the old app's `sandbox_sessions.rs` (`owned_host`, `frozen`, `suspend_asks`, `Operation` and `Controls`) and the
-//! environment parts of `list/row.rs` and `session_view.rs` at the reference commit. The words are the provider's, from
-//! [`crate::environment_ui`]; nothing here names a provider (AGENTS.md, "Code rules"). Here's the TLDR of the rules:
+//! header offers Suspend immediately left of the provider's Stop control, Resume as the filled primary control while
+//! suspended. Ported from the old app's `sandbox_sessions.rs` (`owned_host`, `frozen`, `suspend_asks`, `Operation`
+//! and `Controls`) and the environment parts of `list/row.rs` and `session_view.rs` at the reference commit. Provider
+//! wording belongs in [`crate::environment_ui`] (AGENTS.md, "Code rules"). Here's the TLDR of the rules:
 //!
 //! - **What makes a session an environment session** is its host alone ([`Environment::of`]): a session-owned host the
 //!   helm describes an environment for, never its kind string, the session's title or a provider's binding. A retired
 //!   containerized session is never one (`super::retired`): it supports Delete only.
-//! - **Phases, not providers.** Which controls apply is read from the host's pushed phase: frozen (suspended, stopped,
+//! - **The Stop control** comes from the provider's session-owned Stop policy ([`stop_disposition`]). Only a
+//!   resolved host can authorize plain Stop. A billed session's combined control stays visible while suspended.
+//! - **The host's pushed phase** decides which actions are available. Frozen (suspended, stopped,
 //!   changing or being deleted) withholds Stop, Restart, Replace and Replace with ([`Environment::frozen`]); Resume
 //!   replaces Suspend while the environment is suspended or stopped and not waiting for its place
 //!   ([`Environment::resumable`]); and nothing is offered while it changes ([`Environment::changing`]) or is being
@@ -37,7 +39,8 @@
 //!   `GET /api/sessions?host=<id>`, never the pushed list, which the window's query filters and the listing cap cuts
 //!   (a Suspend authorized from it could freeze an agent the list never showed); it counts only when read whole, its
 //!   `truncated` flag clear; the host must read connected with a successful refresh after the read answers;
-//!   every listed status must be conclusive, so a stale, unknown or running one asks ([`needs_confirmation`]); and a
+//!   every listed status must be conclusive. Only Stop and suspend discounts its own session working, since it
+//!   stops that program first. A stale or unknown status still asks ([`needs_confirmation`]), and a
 //!   read that fails asks too. Stop and suspend also asks when an ordinary Stop of the row would
 //!   ([`super::stop::asks`]), so with confirmations skipped it still asks when the activity says so: R-HXPNJ keeps the
 //!   host-wide activity confirmation for it.
@@ -50,19 +53,16 @@
 //!   own per-host hold did, and share only the activity read ([`read_activity`]) and the commands
 //!   ([`suspend_command`], [`resume_command`]) with these: neither surface waits for the other's request, which the
 //!   pushed phase and the helm's lifecycle lock coordinate, as they did in the old app.
-//! - **The 20-second bound and the pushed phase.** A Suspend or Resume 504 is dropped rather than shown as a failure:
-//!   the helm answers it at its host reply bound while the change goes on, and the pushed phase shows how the change
-//!   goes. For Stop and suspend, only the helm's marked 504 means the outcome is unknown. Its notice can show during
-//!   Stop, before the host phase moves, and clears on Suspended, Deleting or another session action. A supervisor
-//!   timeout remains a failure ([`settle`]). The row and header show **Suspending…** or **Resuming…** from the pushed
-//!   phase until it settles ([`pending`]), and the commands of every session on that host, Delete and Clone included,
-//!   stay refused while that phase shows the provider's change running
-//!   ([`held`]), as the old claim lasted for the whole change. Any other refusal stays on the session's key and shows on
-//!   the row and the header as a lifecycle refusal does (`super::outcome`, with the action name before the helm's
-//!   words). The changing phase is `HostStateView::TensorlakeChanging` for every provider, despite its name: a
-//!   container's pause and unpause go through the helm's shared `environment::lifecycle::perform`, just as a sandbox's
-//!   do. The phase can arrive before the reply and hold other sessions even while the initiating session's request is
-//!   still out.
+//! - **The 20-second bound and the pushed phase.** A Suspend or Resume 504 leaves the pushed phase to show how the
+//!   change goes. For Stop and suspend, only a 504 with the helm's reply-bound marker means the outcome is unknown.
+//!   The notice can appear during Stop, before the host phase moves. A supervisor timeout remains a Stop failure
+//!   ([`settle`]). Failed suspension and incomplete cleanup after Stop offer Suspend with another activity check.
+//!   Both the notice and the recovery offer clear on Suspended, Deleting or another session action. Other refusals
+//!   stay on the session's key, with the action name before the helm's words on the row and header (`super::outcome`).
+//!   The row and header show **Suspending…** or **Resuming…** from the pushed phase until it settles ([`pending`]).
+//!   While the change runs, every session on the host refuses commands, Delete and Clone included ([`held`]). The
+//!   changing phase is `HostStateView::TensorlakeChanging` for every provider, despite its name. The phase can arrive
+//!   before the reply and hold other sessions even while the initiating session's request is still out.
 //!
 //! NOTE: A container host first checks its container over SSH, before the helm pushes the changing phase. When that
 //! check alone outlasts the 20-second bound, the 504 arrives before any changing phase, and the session looks idle (its
@@ -79,11 +79,10 @@
 use std::collections::HashSet;
 
 use farhelm_helm_client::{ApiPath, Collections, Method, PathError};
-use farhelm_proto::EnvironmentHostView;
 use farhelm_proto::ui_channel::{
     HelmMarker, HostStateView, HostView, RefreshView, SessionList, SessionRow,
 };
-use farhelm_proto::{SessionStatus, SessionStopRequest};
+use farhelm_proto::{EnvironmentHostView, SessionOwnedStop, SessionStatus, SessionStopRequest};
 use gpui::{AnyWindowHandle, App, BorrowAppContext as _, Global, Window};
 use serde_json::json;
 
@@ -110,6 +109,47 @@ pub(super) const SUSPENDED: &str = "Suspended";
 /// and suspend requires the helm's reply-bound marker as well, because a supervisor's own Stop timeout also answers
 /// 504 and is a failure.
 pub(crate) const CARRIES_ON: u16 = 504;
+
+/// The Stop offered for a host, borrowing its environment at lookup and keeping only the shown facts in handlers.
+/// A missing registry entry can't authorize plain Stop. Neither can an old entry retained after a failed refresh.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StopDisposition<T> {
+    Plain,
+    StopAndSuspend(T),
+    Unresolved(&'static str),
+}
+
+/// Classify by registry id so even a queued bulk Stop can recheck after the row leaves the filtered listing.
+pub(crate) fn stop_disposition(
+    host: i64,
+    collections: &Collections,
+) -> StopDisposition<Environment<'_>> {
+    let unresolved = StopDisposition::Unresolved(crate::environment_ui::STOP_UNRESOLVED);
+    let HostLookup::Known(host) = HostLookup::of(collections, host) else {
+        return unresolved;
+    };
+    if !host.is_session_owned {
+        return StopDisposition::Plain;
+    }
+    let Some(env) = Environment::of_host(host) else {
+        return unresolved;
+    };
+    match env.ui.0.session_owned_stop() {
+        SessionOwnedStop::AllowPlainStop => StopDisposition::Plain,
+        SessionOwnedStop::ReplaceWithStopAndSuspend => StopDisposition::StopAndSuspend(env),
+    }
+}
+
+impl StopDisposition<Environment<'_>> {
+    /// Bind the verb to the frame that named it. A later lookup can veto a click but can't change its meaning.
+    pub(super) fn shown(self) -> StopDisposition<Shown> {
+        match self {
+            Self::Plain => StopDisposition::Plain,
+            Self::Unresolved(reason) => StopDisposition::Unresolved(reason),
+            Self::StopAndSuspend(env) => StopDisposition::StopAndSuspend(env.shown()),
+        }
+    }
+}
 
 // ---- What a session's environment is --------------------------------------------------------------------------------
 
@@ -191,8 +231,7 @@ impl<'a> Environment<'a> {
         matches!(self.host.state, HostStateView::Suspended { .. })
     }
 
-    /// Whether the control reads Resume rather than Suspend: suspended, or stopped and not waiting for its place (the
-    /// old `Controls`' `suspended`). Its row offers no Stop and suspend then.
+    /// When the control reads Resume, the same row cannot start Stop and suspend.
     pub(crate) fn resumable(self) -> bool {
         crate::hosts::offers::resumable(&self.host.state)
     }
@@ -400,7 +439,7 @@ pub(crate) struct Asked {
 
 /// Keep row-menu and confirmation wording aligned with the row state that supplies Stop's guards: the same tab list
 /// that sets `refuse_if_tabs_open` decides whether the wording mentions tabs at all.
-pub(super) fn stop_target(row: &SessionRow) -> StopTarget {
+pub(crate) fn stop_target(row: &SessionRow) -> StopTarget {
     match (
         super::stop::shows_agent_ended(row),
         row.info.tabs.is_empty(),
@@ -449,7 +488,10 @@ pub(crate) fn begin_shown(
     };
     let key = &target.key;
     if !target.allows(cx, |_| true)
-        || (stop && shown.resumable)
+        || (stop && (shown.resumable || matches!(target.stop, StopDisposition::Unresolved(_))))
+        || !session::current_store(cx).is_some_and(|store| {
+            stop_disposition(shown.host, store.read(cx).collections()).shown() == target.stop
+        })
         || !of_key(key, cx).is_some_and(|now| now.shown() == shown && !unavailable(key, now, cx))
     {
         return;
@@ -477,7 +519,8 @@ pub(crate) fn begin_shown(
     let stop_asks = stop && super::stop::asks(&target.row, target.skips_questions);
     set_reading(key, true, cx);
     let reading = key.clone();
-    let sent = read_activity(host, cx, move |activity_says_ask, cx| {
+    let exclude = stop.then_some(key.as_str());
+    let sent = read_activity(host, exclude, cx, move |activity_says_ask, cx| {
         // Cleared here, outside the window, so a window closed meanwhile cannot leave the session's commands
         // refused.
         set_reading(&reading, false, cx);
@@ -507,9 +550,12 @@ pub(crate) fn begin_shown(
 /// refresh when the read answers. Returns whether the read was sent. When it was not (no
 /// UI session, an id that cannot be a query), `then` is never called, and the caller asks nothing. The Hosts panel's
 /// Suspend reads through this too (`crate::hosts::lifecycle`), so the session's and the host's Suspend ask alike.
-/// This helm-local read can answer while an ordered command waits on another host.
+/// Only Stop and suspend may supply `exclude_running_for`, the session whose program Stop ends before suspension.
+/// Ordinary Suspend, including recovery after Stop, must check every session. This helm-local read can answer
+/// while an ordered command waits on another host.
 pub(crate) fn read_activity(
     host: i64,
+    exclude_running_for: Option<&str>,
     cx: &mut App,
     then: impl FnOnce(bool, &mut App) + 'static,
 ) -> bool {
@@ -518,8 +564,9 @@ pub(crate) fn read_activity(
     else {
         return false;
     };
+    let exclude = exclude_running_for.map(str::to_owned);
     operations::read_unordered::<SessionList>(path, "GET /api/sessions", cx, move |listing, cx| {
-        let asks = activity_asks(listing.ok().as_ref(), host, cx);
+        let asks = activity_asks(listing.ok().as_ref(), host, exclude.as_deref(), cx);
         then(asks, cx);
     })
 }
@@ -527,7 +574,12 @@ pub(crate) fn read_activity(
 /// Whether the activity `listing` of host `host` leaves Suspend to ask first (the module docs' contract): unless the
 /// host reads connected with a successful refresh after the read, and the listing was read whole with every status
 /// conclusive. A failed refresh can leave a complete but old listing, so it must still ask.
-fn activity_asks(listing: Option<&SessionList>, host: i64, cx: &App) -> bool {
+fn activity_asks(
+    listing: Option<&SessionList>,
+    host: i64,
+    exclude_running_for: Option<&str>,
+    cx: &App,
+) -> bool {
     let refreshed = session::current_store(cx).is_some_and(|store| {
         matches!(
             HostLookup::of(store.read(cx).collections(), host),
@@ -540,10 +592,13 @@ fn activity_asks(listing: Option<&SessionList>, host: i64, cx: &App) -> bool {
     !refreshed
         || !listing.is_some_and(|listing| {
             !listing.truncated
-                && listing
-                    .sessions
-                    .iter()
-                    .all(|row| !needs_confirmation(&row.info.status, row.stale))
+                && listing.sessions.iter().all(|row| {
+                    !needs_confirmation(&row.info.status, row.stale)
+                        || (!row.stale
+                            && row.host == host
+                            && exclude_running_for == Some(row.info.id.as_str())
+                            && matches!(row.info.status, SessionStatus::Running))
+                })
         })
 }
 
@@ -706,20 +761,23 @@ fn send(asked: Asked, cx: &mut App) {
     }
 }
 
-/// The operation store already has the default failure. Preserve an unmarked Stop timeout, and replace a marked
-/// Stop and suspend deadline with a notice if the pushed host state has yet to settle it.
+/// The store already holds an ordinary failure. Only helm markers distinguish a completed Stop from one whose
+/// outcome is unknown. Check those first because the provider's own Suspend failure can also be a 504.
 fn settle(asked: &Asked, settled: &Settled, cx: &mut App) {
     let Outcome::Refused(refusal) = &settled.outcome else {
         return;
     };
-    if refusal.status != CARRIES_ON {
+    let stop_and_suspend = asked.verb == Verb::StopAndSuspend;
+    let recover = stop_and_suspend
+        && (refusal.has(HelmMarker::StopAndSuspendSuspendFailed)
+            || refusal.has(HelmMarker::StopAndSuspendCleanupIncomplete));
+    if !recover
+        && (refusal.status != CARRIES_ON
+            || (stop_and_suspend && !refusal.has(HelmMarker::StopAndSuspendReplyBound)))
+    {
         return;
     }
     let key = OpKey::session(&asked.key);
-    let stop_and_suspend = asked.verb == Verb::StopAndSuspend;
-    if stop_and_suspend && !refusal.has(HelmMarker::StopAndSuspendReplyBound) {
-        return;
-    }
     // A host already suspended or deleting has settled the outcome, so no notice. The session list's own pass
     // (`forget_settled_notices`) would clear one recorded here too; checking first keeps it from ever being recorded.
     let show_notice = stop_and_suspend
@@ -727,7 +785,9 @@ fn settle(asked: &Asked, settled: &Settled, cx: &mut App) {
             .is_some_and(|store| notice_settled(store.read(cx).collections(), asked.host));
     if let Some(operations) = session::current_operations(cx) {
         operations.update(cx, |operations, cx| {
-            if show_notice {
+            if show_notice && recover {
+                operations.recover_suspend(&key, asked.host, refusal.words.clone(), cx);
+            } else if show_notice {
                 operations.notice(&key, asked.host, refusal.words.clone(), cx);
             } else {
                 operations.forget(&key, cx);
@@ -736,7 +796,8 @@ fn settle(asked: &Asked, settled: &Settled, cx: &mut App) {
     }
 }
 
-/// A suspended or deleting host supersedes the deadline notice. A missing host entry is inconclusive.
+/// A suspended or deleting host supersedes both the deadline notice and the recovery offer. A missing entry is
+/// inconclusive.
 fn notice_settled(collections: &Collections, host: i64) -> bool {
     collections
         .get::<HostView>(&HostView::key(host))

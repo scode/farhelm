@@ -20,9 +20,9 @@
 //!   the width the pill needs to stay whole and the chosen actions leave less, the strip gets what is left, down to
 //!   nothing, and scrolls. The fit decides the floor as the row is laid out, and its module docs give the rule and why
 //!   ([`fit`]); without a pill there is none.
-//! - **The actions, in the old order.** Stop, Restart, Replace, Clone, Delete, each a toolbar button with the old icon,
-//!   label and hover help; Delete in the danger tier, the rest neutral. The terminal area adds the text size group at
-//!   the start of the actions.
+//! - **The actions, in the old order.** Stop, Restart, Replace, Clone, Delete. Delete is in the danger tier, the
+//!   rest neutral. Beside the longer Stop & suspend label the condensed split buttons keep their words and carets
+//!   and give up their leading icons. The terminal area adds the text size group at the start of the actions.
 //! - **Restart and Replace are split buttons** ([`Split`]): the main part performs the plain action, question included,
 //!   and the caret beside it opens a menu of that action and its "with…" variant, which opens the launcher
 //!   (`launcher::entry::open_restart_with`, `open_replace_with`). The menu ([`CaretMenu`]) is a popover below its
@@ -78,8 +78,9 @@
 //!   "Suspending…" or "Resuming…", at the same width, so the row still fits the 650-pixel floor. It is no [`Action`]
 //!   ([`Control`] says why). While the environment is frozen, Stop, Restart and Replace are unavailable, and Clone and
 //!   Delete stay (both wait while a Suspend or Resume runs). While it offers Resume, the Restart and Replace carets'
-//!   "with…" choices stay available, because the launcher resumes the host before it sends the request. Stop's help says
-//!   what plain Stop leaves running there, and its question offers Stop and suspend (`session_list::stop`). While it is
+//!   "with…" choices stay available, because the launcher resumes the host before it sends the request. The provider
+//!   decides whether the Stop slot reads Stop and suspend (Stop & suspend when narrow). Where plain Stop is available
+//!   its question also offers Stop and suspend (`session_list::stop`). While it is
 //!   being deleted every action is unavailable, Clone and Delete included, through `session_list::menu::refused` like
 //!   any other exclusion, and Stop's, Clone's and Delete's help say why, as the old header's tooltips did. Its Delete,
 //!   the shortcut's included, is the environment's own (`session_list::environment_delete`): always asked, whatever
@@ -133,6 +134,7 @@ use crate::layers::{self, Anchor, LayerId, Popover, Subject};
 use crate::operations::Work;
 use crate::prompt::{self, ActionFrame, Question, ShownAction};
 use crate::session;
+use crate::session_list::environment::StopDisposition;
 use crate::session_list::replace_yolo::{self, Surface};
 use crate::session_list::{
     self, delete, environment, environment_delete, menu, outcome, replace, restart, retired, stop,
@@ -497,6 +499,7 @@ struct ActionOffer {
     /// Why the launcher cannot open now, if it cannot ([`menu::launcher_wait`]), for Clone and the "with…" choices.
     launcher_wait: Option<&'static str>,
     stopping: bool,
+    stop: StopDisposition<environment::Shown>,
     /// An environment session's own control, `None` for any other session.
     environment: Option<EnvironmentShown>,
 }
@@ -641,7 +644,10 @@ impl SessionPane {
             asking: self.header.open_question(window, cx),
             launch_wait: menu::launch_wait(cx),
             launcher_wait: menu::launcher_wait(cx),
-            stopping: stop::in_flight(key, cx),
+            stopping: stop::in_flight(key, cx)
+                || environment
+                    .is_some_and(|env| env.pending == Some(environment::Pending::Stopping)),
+            stop: target.stop,
             environment,
         };
         let shown = Shown {
@@ -735,7 +741,8 @@ impl SessionPane {
         key: &str,
         step: u8,
         card: bool,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> Vec<AnyElement> {
         let mut lines = Vec::new();
         if card {
@@ -757,7 +764,8 @@ impl SessionPane {
         if let Some(line) = outcome::pane_line(key, cx)
             && !super::unavailable::shows_resume_refusal(key, cx)
         {
-            lines.push(line.into_any_element());
+            let recovery = outcome::recovery(key, "session-header", window, cx);
+            lines.push(outcome::with_recovery(line, recovery).into_any_element());
         }
         lines.extend(replace_yolo::header_question(key, cx));
         lines
@@ -802,7 +810,14 @@ impl SessionPane {
             return;
         }
         let allowed = match action {
-            Action::Stop => target.allows_active(true, cx),
+            Action::Stop => match target.stop {
+                StopDisposition::StopAndSuspend(_) => {
+                    self.environment_action(target, Control::Action(action), mark, window, cx);
+                    return;
+                }
+                StopDisposition::Plain => target.allows_active(true, cx),
+                StopDisposition::Unresolved(_) => false,
+            },
             Action::Restart | Action::Replace => target.allows_active(false, cx),
             Action::Clone => target.allows(cx, |row| !retired::is(row)),
             Action::Delete => target.allows_delete(cx),
@@ -862,12 +877,12 @@ impl SessionPane {
         }
     }
 
-    /// The user activated an environment session's own control at `mark`: Resume goes at once, and Suspend reads the
-    /// host's activity first and may ask, under this control (`session_list::environment::begin_shown`, which the row's menu
-    /// goes through too). Nothing happens while the control's question is open.
+    /// Keep the question anchored under the button the user pressed. Both Suspend and Stop and suspend read host
+    /// activity first, but only the latter captures Stop consent. Resume goes at once.
     fn environment_action(
         &mut self,
         target: &menu::Actionable,
+        control: Control,
         mark: &Mark,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -880,13 +895,13 @@ impl SessionPane {
         let (pane, mark) = (cx.weak_entity(), *mark);
         environment::begin_shown(
             target,
-            false,
+            control == Control::Action(Action::Stop),
             window.window_handle(),
             cx,
             move |asked, ui, window, cx| {
                 let key = asked.key.clone();
                 let asking = Asking {
-                    control: Control::Environment,
+                    control,
                     key: &key,
                     mark: &mark,
                 };
@@ -1123,8 +1138,7 @@ fn action_button(
         || hover_help(action, row, shown.skipped),
         HoverHelp::tooltip,
     );
-    // An environment session's Stop says what plain Stop leaves running there, and its freeze withholds Stop, Restart
-    // and Replace (the old header's). While it is being deleted, Stop, Clone and Delete say why nothing is available.
+    // Deletion holds every action and takes precedence over the usual explanation of Stop's scope.
     let help = match (action, offer.environment) {
         (
             Action::Stop | Action::Clone | Action::Delete,
@@ -1133,7 +1147,21 @@ fn action_button(
                 ..
             }),
         ) => HoverHelp::tooltip(reason),
-        (Action::Stop, Some(environment)) => HoverHelp::tooltip(environment.ui.stop_help()),
+        (Action::Stop, _) => match offer.stop {
+            StopDisposition::Unresolved(reason) => HoverHelp::tooltip(reason),
+            StopDisposition::StopAndSuspend(env) => HoverHelp::tooltip(
+                offer
+                    .environment
+                    .and_then(|e| e.launch_refusal)
+                    .map_or_else(
+                        || env.ui.stop_and_suspend_help(environment::stop_target(row)),
+                        str::to_owned,
+                    ),
+            ),
+            StopDisposition::Plain => offer
+                .environment
+                .map_or(help, |e| HoverHelp::tooltip(e.ui.stop_help())),
+        },
         // An environment session's Delete always asks, so its help never takes the skipped wording, as the old header's
         // did not; it names the lane a click asks in.
         (Action::Delete, Some(environment)) => HoverHelp::tooltip(format!(
@@ -1146,13 +1174,22 @@ fn action_button(
         .environment
         .is_some_and(|environment| environment.frozen);
     let stopping = action == Action::Stop && offer.stopping;
-    let label = if stopping {
-        stop::PROGRESS_LABEL
+    let combined = matches!(offer.stop, StopDisposition::StopAndSuspend(_));
+    let resting_label = if action == Action::Stop && combined {
+        if condensed {
+            "Stop & suspend"
+        } else {
+            "Stop and suspend"
+        }
     } else {
         action.label()
     };
+    let label = if stopping {
+        stop::PROGRESS_LABEL
+    } else {
+        resting_label
+    };
     let mut button = Button::new(action.id(), label, help.below(), Role::Button)
-        .icon(action.icon())
         .tier(action.tier())
         .toolbar()
         .condensed(condensed.then_some(Condensed::Words))
@@ -1165,13 +1202,25 @@ fn action_button(
                 });
             }
         });
+    // At 650 pixels the combined label and the tunnel pill compete for the last few pixels even
+    // with the strip collapsed. Give the strip room for a focused tab by dropping the two split
+    // buttons' leading icons. Keep both labels, both carets and the Suspend or Resume glyph.
+    let split = Split::of(action).is_some();
+    if !(combined && condensed && split) {
+        button = button.icon(action.icon());
+    }
+    // reserve_label sizes the button to the reserved text alone. Reserve the longer of the two
+    // labels or the visible one can overlap its neighbors before the spinner appears.
     if stopping {
         button = button.spinner(shown.step);
-    } else if action == Action::Stop && !frozen {
+        if combined {
+            button = button.reserve_label(resting_label);
+        }
+    } else if action == Action::Stop && !combined && !frozen {
         // A frozen environment cannot start a Stop. Its disabled button can give that room to the tabs.
         button = button.reserve_label(stop::PROGRESS_LABEL);
     }
-    if Split::of(action).is_some() {
+    if split {
         button = button.split(SplitPart::Main);
     }
     match action {
@@ -1181,7 +1230,17 @@ fn action_button(
             .busy(!restart::offered(row) || wait.is_some())
             .disabled(offer.busy || frozen),
         Action::Replace => button.busy(wait.is_some()).disabled(offer.busy || frozen),
-        Action::Stop => button.disabled(offer.busy || row.stale || frozen),
+        Action::Stop => button.disabled(
+            offer.busy
+                || frozen
+                || match offer.stop {
+                    StopDisposition::Plain => row.stale,
+                    StopDisposition::Unresolved(_) => true,
+                    StopDisposition::StopAndSuspend(_) => {
+                        offer.environment.is_none_or(|e| e.unavailable)
+                    }
+                },
+        ),
         // Clone opens the launcher, so it waits while the launcher cannot open, as Restart and Replace wait.
         Action::Clone => button.busy(wait.is_some()).disabled(offer.busy),
         Action::Delete => button.disabled(offer.busy),
@@ -1204,7 +1263,11 @@ fn environment_button(
     pane: &WeakEntity<SessionPane>,
     captured: &ShownAction<menu::Actionable>,
 ) -> Button {
-    let resume = match environment.pending {
+    // Stop and suspend has its own spinner on Stop. Keep this control's label and glyph stable meanwhile.
+    let pending = environment
+        .pending
+        .filter(|pending| *pending != environment::Pending::Stopping);
+    let resume = match pending {
         Some(pending) => pending == environment::Pending::Resuming,
         None => environment.resume,
     };
@@ -1213,13 +1276,11 @@ fn environment_button(
     } else {
         ("Suspend", Icon::Pause, Tier::Neutral)
     };
-    let help = environment
-        .launch_refusal
-        .unwrap_or_else(|| match environment.pending {
-            Some(pending) => pending.label(),
-            None if environment.resume => environment.ui.resume_help(environment.stopped),
-            None => environment.ui.suspend_help(),
-        });
+    let help = environment.launch_refusal.unwrap_or_else(|| match pending {
+        Some(pending) => pending.label(),
+        None if environment.resume => environment.ui.resume_help(environment.stopped),
+        None => environment.ui.suspend_help(),
+    });
     let pane = pane.clone();
     let captured = captured.clone();
     let button = Button::new(
@@ -1237,11 +1298,11 @@ fn environment_button(
         if let Some(target) = captured.shown() {
             let mark = Mark::take(cx);
             let _ = pane.update(cx, |pane, cx| {
-                pane.environment_action(target, &mark, window, cx)
+                pane.environment_action(target, Control::Environment, &mark, window, cx)
             });
         }
     });
-    match environment.pending {
+    match pending {
         Some(pending) => button.accessible_name(pending.label()).spinner(step),
         None => button.icon(icon),
     }

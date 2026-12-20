@@ -1036,7 +1036,7 @@ impl Render for SessionPane {
         let shows_card = row
             .as_ref()
             .is_some_and(|row| card::shows_row(&key, row, cx));
-        let lines = self.header_lines(&key, step, shows_card, cx);
+        let lines = self.header_lines(&key, step, shows_card, window, cx);
         let bar = self.details_bar(
             &key,
             &copies,

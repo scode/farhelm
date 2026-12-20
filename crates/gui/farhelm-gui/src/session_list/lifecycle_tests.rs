@@ -21,7 +21,9 @@ use gpui_component::Root;
 use serde_json::{Value, json};
 
 use super::delete_notice;
-use super::menu_tests::{any_layer, click_at, drawn, ended, entry, label_of, lit, push, snapshot};
+use super::menu_tests::{
+    any_layer, click_at, drawn, ended, entry, label_of, lit, plain_snapshot as snapshot, push,
+};
 use super::outcome::PROGRESS_SHOWS_AFTER;
 use super::tests::{
     Fixture, ancestors, change, choose_menu_item as choose, inside, launcher_drawn, listing_meta,
@@ -424,7 +426,10 @@ fn an_answer_sends_the_preconditions_its_question_was_drawn_from(cx: &mut TestAp
 fn a_pending_stop_shows_beside_the_title_and_refuses_only_its_own_sessions_actions(
     cx: &mut TestAppContext,
 ) {
-    let (mut fake, cx) = open_main(cx, snapshot(&[(session("b"), 0), (session("a"), 0)], false));
+    // Use the known local host so opening a session has no unrelated remote tunnel read. This
+    // keeps the check below strict about every request made while Stop is outstanding.
+    let local = |key| session(key).host(1).host_name("this machine");
+    let (mut fake, cx) = open_main(cx, snapshot(&[(local("b"), 0), (local("a"), 0)], false));
     assert_eq!(selected(cx).as_deref(), Some("b"), "the premise: b is open");
     pending(&mut fake);
     choose(cx, "session-menu-a", "session-menu-stop");
@@ -1133,7 +1138,7 @@ fn a_yolo_refused_replace_asks_the_launchers_question_in_its_row(cx: &mut TestAp
 /// The launcher's YOLO question for a Replace (`launcher::entry::ask_yolo_for_replace`) has the sidebar pass the
 /// source's host and its name as the rest of the app shows it (`hosts::identity::display_name`): the question names the
 /// machine an agent would act on unchecked, so a wrong or generic name would leave the user unable to tell which host
-/// they are agreeing for. The fixtures' snapshot lists no hosts, so the name is the one the helm sent with the row.
+/// they are agreeing for. The registry and the row both name this host buildbox.
 /// Specified: the question's line about asking names the row's host, `buildbox`, not "this host".
 #[gpui::test]
 fn the_question_names_the_sources_host(cx: &mut TestAppContext) {

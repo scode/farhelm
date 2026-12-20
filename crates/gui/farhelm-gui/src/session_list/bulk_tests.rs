@@ -380,7 +380,10 @@ fn a_reset_drops_the_queued_rows(cx: &mut TestAppContext) {
 /// hold's place, still "Stopping…"; b's answer leaves b idle, and its menu's Stop then sends at once.
 #[gpui::test]
 fn a_queued_row_is_pending_until_its_turn_and_free_after_it(cx: &mut TestAppContext) {
-    let (mut fake, _list, cx) = open_list(cx, fleet(&["a", "b"]));
+    // After the queue drains, only a known host can accept the row's own plain Stop.
+    let mut state = fleet(&["a", "b"]);
+    state.push(super::menu_tests::plain_hosts());
+    let (mut fake, _list, cx) = open_list(cx, state);
     requests(&mut fake);
     mark(cx, &["session-row-a", "session-row-b"]);
     test_support::click(cx, STOP_ID);

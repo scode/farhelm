@@ -59,6 +59,22 @@ pub(crate) fn entry(fixture: &Fixture, tabs: usize) -> KeyedEntry {
     entry
 }
 
+/// Tests that press plain Stop need the registry to establish that the session can stop without suspending.
+pub(crate) fn plain_hosts() -> CollectionState {
+    use super::environment_tests::{connected, registry};
+    let mut host = crate::hosts::tests::host(2, "ssh", connected());
+    host.name = "buildbox".into();
+    host.alias = Some("buildbox".into());
+    registry(&host)
+}
+
+/// Leave the underlying fixture usable for tests of unresolved and session-owned hosts.
+pub(crate) fn plain_snapshot(rows: &[(Fixture, usize)], skip: bool) -> Vec<CollectionState> {
+    let mut state = snapshot(rows, skip);
+    state.push(plain_hosts());
+    state
+}
+
 /// A snapshot of `rows` (each with its tab count) in that order, with the first one open, and Skip session
 /// confirmations as `skip` says.
 pub(crate) fn snapshot(rows: &[(Fixture, usize)], skip: bool) -> Vec<CollectionState> {
@@ -187,7 +203,10 @@ pub(crate) fn lit(cx: &mut VisualTestContext, menu: &'static str) -> Vec<String>
 /// then wraps to Rename, staying in the menu; Escape closes the menu and focus is back where it was before the click.
 #[gpui::test]
 fn the_menu_opens_beside_its_button_holds_focus_and_leaves_the_selection(cx: &mut TestAppContext) {
-    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
+    let (mut fake, cx) = open_main(
+        cx,
+        plain_snapshot(&[(session("a"), 0), (session("b"), 0)], false),
+    );
     assert_eq!(selected(cx).as_deref(), Some("a"), "the premise: a is open");
     deletes(&mut fake);
     cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
@@ -457,7 +476,10 @@ fn a_pushed_removal_of_the_row_closes_its_menu(cx: &mut TestAppContext) {
 /// below); choosing Delete closes the menu and asks in a dialog that quotes b's title.
 #[gpui::test]
 fn the_menu_and_its_commands_say_whose_they_are_and_what_each_does(cx: &mut TestAppContext) {
-    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
+    let (mut fake, cx) = open_main(
+        cx,
+        plain_snapshot(&[(session("a"), 0), (session("b"), 0)], false),
+    );
     deletes(&mut fake);
     assert_eq!(
         label_of(cx, "session-menu-b").as_deref(),
