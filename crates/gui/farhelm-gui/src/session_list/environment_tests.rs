@@ -1703,14 +1703,16 @@ fn every_menu_command_is_refused_while_the_environment_is_being_deleted(cx: &mut
         "session-menu-delete",
     ];
     assert_eq!(menu_items(cx), items, "the premise: the menu is open");
-    assert_eq!(
-        texts(cx)
-            .iter()
-            .filter(|text| *text == SANDBOX_DELETING)
-            .count(),
-        2,
-        "Clone's and Delete's descriptions give the reason"
-    );
+    // Check each item in place because other disabled actions can show the same explanation.
+    let nodes = frame(cx);
+    for item in ["session-menu-clone", "session-menu-delete"] {
+        assert!(
+            texts_within(&nodes, item)
+                .iter()
+                .any(|text| text.text.as_ref() == SANDBOX_DELETING),
+            "{item} explains why it is disabled"
+        );
+    }
     for item in items {
         test_support::click(cx, item);
         assert!(drawn(cx, "session-menu"), "{item} does nothing");
@@ -1815,4 +1817,227 @@ fn the_suspended_detail_and_the_names_are_the_providers() {
         "dev container on Build machine"
     );
     assert_eq!(target_label(&container, None), "dev container on host 7");
+}
+
+// ---- Single-session actions across surfaces --------------------------------------------------------------------------
+
+/// Check the handlers GPUI actually drew. A click that sends nothing could also be an enabled
+/// button whose dispatch guard caught the mistake. A missing button would pass that check too.
+fn assert_clicks(cx: &mut VisualTestContext, expected: bool, controls: &[&str]) {
+    let nodes = frame(cx);
+    for &id in controls {
+        let node = nodes
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("{id} was not drawn"));
+        assert_eq!(node.flags.click, expected, "{id}");
+    }
+}
+
+/// A connection can drop after the last draw. Even with confirmations skipped, neither
+/// control may send the Stop that was available when the user saw it.
+#[gpui::test]
+fn stop_rechecks_the_session_before_redraw(cx: &mut TestAppContext) {
+    let ordinary = crate::hosts::tests::host(2, "ssh", connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], true, &ordinary);
+    pending(&mut fake);
+    for control in ["session-header-stop", "session-menu-stop"] {
+        if control == "session-menu-stop" {
+            super::menu_tests::push(&mut fake, &["a"], &[(session("a"), 0)], cx);
+            test_support::click(cx, "session-menu-a");
+        }
+        assert_clicks(cx, true, &[control]);
+        test_support::show_next_frame(cx);
+        let at = test_support::center(cx, control);
+        let change = super::tests::change(
+            super::tests::listing_meta(&["a"], 1, false),
+            &[session("a").stale()],
+            &[],
+        );
+        let change = farhelm_helm_client::collections::decode_changes(change).unwrap();
+        cx.update(|window, cx| {
+            let store = crate::session::current_store(cx).unwrap();
+            store.update(cx, |store, cx| store.apply(&change, cx));
+            test_support::click_before_redraw(at, window, cx);
+        });
+        test_support::settle(cx);
+        assert!(pending(&mut fake).is_empty(), "{control}");
+        assert!(!drawn(cx, "prompt"));
+    }
+}
+
+/// A stale row used to leave Stop enabled in the menu. Exercise both stop policies while the
+/// registry still says connected, so only the session listing can tell the controls to wait.
+/// Even with confirmations skipped neither click may send a Stop or start an activity read.
+/// The provider can still suspend the sandbox, and Delete keeps its own path.
+#[gpui::test]
+fn offline_stop_parity(cx: &mut TestAppContext) {
+    let ordinary = crate::hosts::tests::host(2, "ssh", connected());
+    let (mut fake, cx) = open(cx, &[(session("a").stale(), 0)], true, &ordinary);
+    pending(&mut fake);
+    for (host, stop, label) in [
+        (ordinary, "session-menu-stop", "Stop"),
+        (
+            environment_host(Provider::Sandbox, connected()),
+            "session-menu-stop-and-suspend",
+            "Stop and suspend",
+        ),
+    ] {
+        push_host(&mut fake, &host, cx);
+        assert_eq!(label_of(cx, "session-header-stop").as_deref(), Some(label));
+        assert_clicks(
+            cx,
+            true,
+            &["session-header-delete", "session-header-replace"],
+        );
+        if host.is_session_owned {
+            assert_clicks(cx, true, &["session-header-environment"]);
+        }
+        for control in ["session-header-stop", stop] {
+            if control == stop {
+                test_support::click(cx, "session-menu-a");
+                assert_clicks(cx, true, &["session-menu-delete", "session-menu-replace"]);
+                if host.is_session_owned {
+                    assert_clicks(cx, true, &["session-menu-suspend"]);
+                }
+            }
+            assert_clicks(cx, false, &[control]);
+            assert_eq!(
+                hover_help(cx, control).as_deref(),
+                Some("Wait for this session to reconnect to its host"),
+                "{control}"
+            );
+            test_support::click(cx, control);
+            assert!(pending(&mut fake).is_empty(), "{control}");
+            assert!(!drawn(cx, "prompt"));
+        }
+        assert!(drawn(cx, "session-menu"));
+        test_support::keys(cx, "escape");
+    }
+}
+
+/// Suspension reaches the registry and the listing separately. Even before the stale row
+/// replaces the recovery card, plain Restart and Replace must wait everywhere. The launcher
+/// can wake the sandbox, so both edited choices stay available. Once the stale row arrives,
+/// Resume on the unavailable card must hold the same actions as Resume from the toolbar,
+/// including the Delete shortcut.
+#[gpui::test]
+fn session_action_parity(cx: &mut TestAppContext) {
+    use crate::actions::DELETE_SESSION_CHORD;
+
+    let interrupted = session("a").status(json!({"state": "interrupted"}));
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(interrupted.clone(), 0)], false, &host);
+    pending(&mut fake);
+    let plain = [
+        "session-header-restart",
+        "session-header-replace",
+        "session-card-restart",
+        "session-card-replace",
+    ];
+    assert_clicks(cx, true, &plain);
+    push_host(
+        &mut fake,
+        &environment_host(Provider::Sandbox, suspended_at(0)),
+        cx,
+    );
+    assert_clicks(cx, false, &plain);
+    for (caret, ordinary, edited) in [
+        (
+            "session-header-restart-options",
+            "session-header-restart-options-plain",
+            "session-header-restart-options-with",
+        ),
+        (
+            "session-header-replace-options",
+            "session-header-replace-options-plain",
+            "session-header-replace-options-with",
+        ),
+    ] {
+        test_support::click(cx, caret);
+        assert_clicks(cx, false, &[ordinary]);
+        assert_clicks(cx, true, &[edited]);
+        test_support::keys(cx, "escape");
+    }
+    test_support::click(cx, "session-menu-a");
+    assert_clicks(cx, false, &["session-menu-replace"]);
+    assert_clicks(
+        cx,
+        true,
+        &["session-menu-replace-with", "session-menu-clone"],
+    );
+    test_support::keys(cx, "escape");
+
+    super::menu_tests::push(&mut fake, &["a"], &[(interrupted.stale(), 0)], cx);
+    assert!(!drawn(cx, "session-interrupted-card"));
+    for (available, label) in [(true, "Resume"), (false, "Resuming…")] {
+        assert_eq!(
+            label_of(cx, "session-header-environment").as_deref(),
+            Some(label)
+        );
+        assert_clicks(
+            cx,
+            available,
+            &[
+                "session-unavailable-resume",
+                "session-header-environment",
+                "session-header-delete",
+                "session-header-clone",
+            ],
+        );
+        test_support::click(cx, "session-menu-a");
+        assert_clicks(
+            cx,
+            available,
+            &[
+                "session-menu-resume",
+                "session-menu-delete",
+                "session-menu-clone",
+            ],
+        );
+        test_support::keys(cx, "escape");
+        assert!(!any_layer(cx));
+        assert!(
+            focused_id(cx).is_some(),
+            "the shortcut has a focused target"
+        );
+        test_support::keys(cx, DELETE_SESSION_CHORD);
+        assert_eq!(drawn(cx, "prompt"), available);
+        if available {
+            test_support::click(cx, "prompt-cancel");
+            test_support::click(cx, "session-unavailable-resume");
+            one(&mut fake, Method::Post, "/api/hosts/2/resume");
+        }
+    }
+    assert!(
+        fake.commands()
+            .iter()
+            .all(|command| command.method != Method::Delete)
+    );
+}
+
+/// Resume host has no session-owned environment to check. Withdraw the standalone host
+/// after presentation and before the click reaches the card's old handler. The live lookup
+/// must refuse the click even though the displayed offer was valid.
+#[gpui::test]
+fn resume_host_rechecks_the_registry_before_redraw(cx: &mut TestAppContext) {
+    let host = crate::hosts::tests::host(2, "tensorlake", suspended_at(0));
+    let (mut fake, cx) = open(cx, &[(session("a").stale(), 0)], false, &host);
+    pending(&mut fake);
+    let resume = "session-unavailable-resume";
+    assert_eq!(label_of(cx, resume).as_deref(), Some("Resume host"));
+    assert_clicks(cx, true, &[resume]);
+    test_support::show_next_frame(cx);
+    let center = test_support::center(cx, resume);
+    cx.update(|window, cx| {
+        test_support::withdraw_presented_choice::<HostView>("2", cx);
+        test_support::click_before_redraw(center, window, cx);
+    });
+    test_support::settle(cx);
+    assert!(pending(&mut fake).is_empty());
+    assert!(!drawn(cx, resume));
+
+    push_host(&mut fake, &host, cx);
+    test_support::click(cx, resume);
+    one(&mut fake, Method::Post, "/api/hosts/2/resume");
 }

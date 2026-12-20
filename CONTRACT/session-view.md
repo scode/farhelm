@@ -29,6 +29,9 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-2ASCV: An Interrupted session keeps its explanation about the reboot or update.
 - R-5Z5D9: Lifecycle operations on an unreachable host are refused with a clear error and never queued (environment
   Suspend/Resume and Delete excepted).
+- R-S63QS: When a session's host is unreachable, the top bar and row menu disable single-session **Stop** and **Stop and
+  suspend** wherever offered. They explain that the host is offline unless a more specific environment state or an
+  unresolved host lookup explains why. Other lifecycle actions and plain bulk Stop keep R-5Z5D9's rules.
 - R-08DR0: A session on an unreachable host shows one calm card with cause, remedy and diagnostics; its title, directory
   and last-known status stay available.
 - R-WHJ9X: An already-open terminal keeps its last screen and tabs dimmed and inert under the unreachable card; a
@@ -183,6 +186,17 @@ Exception: environment Suspend/Resume and Delete use their provider paths, speci
 environments-sandbox-sessions and environments-containers parts.
 
 enforced_by: review
+
+### R-S63QS: Stop controls on an unreachable host
+
+Both controls need the supervisor to stop the session. If the environment is suspended, stopped, being deleted or
+changing state, explain that instead. If Farhelm cannot establish host ownership or provider, explain the missing
+information (R-M9ES0).
+
+Environment Suspend, Resume and Delete still use their provider paths. For other lifecycle actions and eligible plain
+bulk Stop targets (R-RY01J), the helm refuses the operation against an unreachable host (R-5Z5D9).
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::offline_stop_parity, review
 
 ### R-08DR0: The unreachable-host card
 

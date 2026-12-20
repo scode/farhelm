@@ -31,7 +31,7 @@ use farhelm_proto::ui_channel::SessionRow;
 use gpui::{AnyElement, App, IntoElement as _, SharedString};
 use serde_json::json;
 
-use super::delete;
+use super::menu;
 use super::row::Steps;
 use super::row_marks::HelpPlace;
 use super::selection::Listed;
@@ -140,7 +140,7 @@ pub(crate) fn send(key: &str, toggle: Toggle, cx: &mut App) {
 /// status and the action, beside the sidebar as every row hover is ([`HelpPlace::Row`]). Its ring is square on the
 /// dot's 8-pixel box, as the old outline was (`.status-dot.tooltip-target-ring`, on a box with no radius of its own): a
 /// ring of the dot's own round size would lie on the shape's edge and vanish into it, where a square's corners stand
-/// clear of every shape. While the session has a request in flight the click does nothing.
+/// clear of every shape. A hold on the session leaves the status visible but removes its click handler.
 pub(super) fn dot(
     session: Listed,
     live: Live,
@@ -162,6 +162,19 @@ pub(super) fn dot(
         }
         return mark.into_any_element();
     };
+    if menu::refused(session.key, cx) {
+        // Keep MarkToggle's press boundary so a click on the held dot can't select its row.
+        // Announce just the status and the hold until the action is available again.
+        let words = format!(
+            "{} — {}",
+            live.word(),
+            super::availability::Blocker::Busy.reason()
+        );
+        let help = HelpPlace::Row { selected }.place(HoverHelp::tooltip(words.clone()));
+        return MarkToggle::new(id, words, help, Role::Status)
+            .mark(mark)
+            .into_any_element();
+    }
     let name = HostSentence::new(id.clone())
         .text(format!("{}: ", toggle.label()))
         .host(&HostText::from_host(row.info.title.as_str()))
@@ -173,13 +186,27 @@ pub(super) fn dot(
         Role::Button,
     )
     .mark(mark);
-    if delete::busy(session.key, cx) {
-        return toggle_control.into_any_element();
-    }
     let key = session.key.to_owned();
     toggle_control
-        .on_click(move |_, _, cx| send(&key, toggle, cx))
+        .on_click(move |_, _, cx| send_if_offered(&key, toggle, cx))
         .into_any_element()
+}
+
+/// A hold, mute or retirement can arrive between draw and click. Recheck eligibility for both the menu and
+/// the dot, keeping the shown toggle so Mark read can't acknowledge output that arrived after the draw.
+pub(super) fn send_if_offered(key: &str, toggle: Toggle, cx: &mut App) {
+    if !menu::refused(key, cx)
+        && crate::session::current_store(cx).is_some_and(|store| {
+            store
+                .read(cx)
+                .collections()
+                .get::<SessionRow>(key)
+                .and_then(offered)
+                .is_some()
+        })
+    {
+        send(key, toggle, cx);
+    }
 }
 
 #[cfg(test)]

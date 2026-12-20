@@ -77,6 +77,9 @@
 //! inactive window and under reduced motion too (an age is information, not motion). The list is drawn uncached, which
 //! a view that draws an age must be, since the cache wrapper cannot see the time.
 //!
+//! The row menu, header and cards share the lifecycle and launch checks in [`availability`]. A control uses the same
+//! check when drawn and again on activation. A confirmation already on screen keeps its own refusal path.
+//!
 //! Each row has an actions menu ([`menu`]) whose commands so far are Rename ([`rename`]), Mark read or Mark unread
 //! ([`seen`], also on a click on the row's status dot), Pin to top or Unpin and Move up and Move down ([`pins`]; a
 //! movable pin's grip drags it to the same effect, [`pin_drag`]), Replace ([`replace`]), Stop ([`stop`]) and Delete
@@ -151,6 +154,7 @@
 
 pub(crate) mod age;
 mod attention;
+pub(crate) mod availability;
 pub(crate) mod bulk;
 pub(crate) mod delete;
 pub(crate) mod delete_notice;

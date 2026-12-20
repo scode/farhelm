@@ -137,8 +137,8 @@ part; each harness's own status reading is in its harness part.
   leaving an open seen running session refreshes its seen mark, regardless of window focus.
 - R-PB3GC: Opening and activity-advance marking apply to every session, stale or ended included, and the on-leave
   refresh only to a seen, unmuted running one; the helm refuses to mark retired containerized sessions seen.
-- R-X848T: A row's actions menu offers a Mark read / Mark unread toggle, also reachable by clicking the status dot, that
-  sets or clears the seen record directly (exceptions in detail).
+- R-X848T: A live row's actions menu offers a Mark read / Mark unread toggle, also reachable by clicking the status dot,
+  that sets or clears the seen record directly (exceptions in detail).
 - R-91S3P: A manual Mark unread on the open session sticks until the user leaves and returns or new output arrives.
 - R-M47XV: A failed automatic mark seen (on opening, activity advance, or leaving a running session) is logged, not
   surfaced.
@@ -673,8 +673,8 @@ test:crates/gui/farhelm-gui/src/session_list/retired_tests.rs::a_retired_row_dra
 
 ### R-X848T: Mark read and Mark unread by hand
 
-Beyond the lifecycle operations, a row's own actions menu offers the toggle, reachable there or by clicking the status
-dot itself, and it sets or clears the session's seen record directly.
+Beyond the lifecycle operations, a live row's own actions menu offers the toggle, reachable there or by clicking the
+status dot itself, and it sets or clears the session's seen record directly.
 
 Exceptions: a muted row's menu hides Mark read and Mark unread (R-7CB8V), and ended-state icons do not have the live
 dot's action (R-EFWC2).

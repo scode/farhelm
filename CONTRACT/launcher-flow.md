@@ -85,8 +85,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-S5F31: A submitted launch hides the launcher while pending; the user can work elsewhere, but that launcher stays
   busy and takes no second launch.
 - R-0762X: Launches and host-registry changes exclude each other; Suspend and Resume are not host-registry changes.
-- R-ETMN8: The window refuses Suspend and Resume on a host its pending launcher submission targets or is waking; plain
-  Replace and Restart do not block them.
+- R-ETMN8: The window disables and refuses Suspend, Resume and Stop and suspend on a host its pending launcher
+  submission targets or is waking. Plain Replace and Restart do not block them.
 - R-X9EF2: Launches on other hosts and host changes elsewhere proceed during a pending launch; same-host launches follow
   availability and the lifecycle lock.
 - R-04C7G: Required confirmations remain modal until the launch is submitted.

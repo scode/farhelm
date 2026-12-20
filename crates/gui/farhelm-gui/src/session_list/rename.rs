@@ -36,9 +36,9 @@
 //! - **The session going away.** The editor has no layer subject, so nothing but the user closes it. When a complete
 //!   listing no longer has the session ([`session::listing_proves_gone`]) it says so and disables Save, keeping the
 //!   draft for the user to copy; a filtered, truncated or failed listing proves nothing and leaves Save enabled.
-//! - **One request per session.** It does not open while the session has work in flight in the operation store (a
-//!   Delete, say), as the old app refused it (`on_rename_start`'s `busy_now`), nor while the YOLO question its Replace
-//!   met is open (`super::replace_yolo`); and a Save while other work started on the session is refused by the store.
+//! - **One request per session.** The shortcut and naming mode honor the same holds as the row menu
+//!   ([`menu::refused`]), including an inline confirmation and a change to the session's environment. The store
+//!   refuses a Save if other work started on the session while the editor was open.
 //! - **A session the list does not show.** The editor reads the session from the store by key, never from the list,
 //!   and the helm keeps the open session in the store while a filter or the listing cap leaves it out of the list
 //!   (`super::filters`, "The query names the open session"). So the shortcut renames the open session "even if its row
@@ -86,13 +86,13 @@ use crate::theme::{self, Palette, metrics};
 use crate::{local_state, session};
 
 use super::SessionList;
+use super::groups;
 use super::menu::{self, AgentName};
 use super::row_marks::{self, HelpPlace, HostMark};
 use super::status::{self, Badge, EndedGlyph};
-use super::{groups, outcome};
 
-/// Open the Rename editor for the session the helm files under `key`, on top of everything else in `window`. The one
-/// opener: the row menu's Rename item calls it, and so does the shortcut ([`open_for_selected`]).
+/// Open Rename from the row menu. The shortcut ([`open_for_selected`]) shares the opening checks but returns
+/// focus to the terminal.
 ///
 /// `mark` is the [`Mark`] taken in the handler of the user's action (the item's click); nothing opens when the user has
 /// moved on since (the layer manager's rule). Focus starts in the title field, and closing the editor returns it to
@@ -100,11 +100,8 @@ use super::{groups, outcome};
 /// particular opens it from there (the row menu closes itself first, which returns focus to where it was before the
 /// menu opened: its button only if that held focus).
 ///
-/// Returns the editor's layer, or `None` when nothing opened: the window is inert, the session has work in flight (a
-/// Delete, say: R-DEXZZ: an open lifecycle confirmation or a pending request refuses another lifecycle action), the
-/// store holds no row for the session so there is no title to start from, the session is a retired containerized one
-/// ([`super::retired`]: Delete only), or the user moved on. A refusal is silent, as
-/// it was in the old app: the session's row already shows the work in flight.
+/// Returns the editor's layer, or `None` if the window is inert, the user moved on, or the session's actions
+/// are held ([`menu::refused`]). An ordinary rename also needs a non-retired row to supply the title.
 pub fn open(key: &str, mark: &Mark, window: &mut Window, cx: &mut App) -> Option<LayerId> {
     open_returning(key, mark, Mode::Ordinary(ReturnTo::Opener), window, cx)
 }
@@ -151,7 +148,8 @@ pub(crate) fn command(session: &str, title: &str) -> Result<Command, PathError> 
     ))
 }
 
-/// [`open`] or [`open_naming`], as `mode` says.
+/// Check the holds by key even when a quick launch's reply beats the row into the store. Only naming mode has
+/// a title to start from in that case.
 fn open_returning(
     key: &str,
     mark: &Mark,
@@ -160,12 +158,8 @@ fn open_returning(
     cx: &mut App,
 ) -> Option<LayerId> {
     let store = session::current_store(cx)?;
-    if let Some(work) = outcome::in_flight(key, cx) {
-        tracing::debug!(?work, "rename not opened: the session has work in flight");
-        return None;
-    }
-    if super::replace_yolo::open(key, cx) {
-        tracing::debug!("rename not opened: the session's YOLO question is open");
+    if menu::refused(key, cx) {
+        tracing::debug!("rename not opened: the session's actions are unavailable");
         return None;
     }
     let row = store.read(cx).collections().get::<SessionRow>(key);

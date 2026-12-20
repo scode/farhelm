@@ -28,12 +28,12 @@
 //!   (`launcher::entry::open_restart_with`, `open_replace_with`). The menu ([`CaretMenu`]) is a popover below its
 //!   caret that names the caret, so Escape or Tab closing it (as R-TB8SP asks of these menus alone) returns focus to
 //!   where it was before the menu opened: the caret only if it held focus then (R-DK175). A choice that cannot run
-//!   stays in the menu, greyed but focusable, with its reason as its description and help, and a caret whose choices
-//!   all are unavailable still opens, muted, since its menu is where the reasons are. Clone opens the launcher too
-//!   (`launcher::entry::open_clone`). Clone and the "with…" choices are unavailable while the launcher cannot open
-//!   (`session_list::menu::launcher_wait`: a launch pending or a host change in flight), as the launcher's entry points
-//!   refuse then, with that reason as their help and description; Clone stays focusable then, as Restart and Replace
-//!   do while they wait. The launcher returns focus to what held it when it opened: Clone where the click focused it,
+//!   stays in the menu, greyed but focusable, with its reason as its description and help. When both choices are
+//!   unavailable the muted caret still opens for those reasons unless the session is busy or the environment won't
+//!   allow launch preparation. Clone opens the launcher too (`launcher::entry::open_clone`). Clone and the "with…"
+//!   choices wait for a pending launch or host change. A session that couldn't restart even after the wait keeps
+//!   its more specific Restart explanation. Clone, Restart and Replace stay focusable during a launcher wait.
+//!   The launcher returns focus to what held it when it opened: Clone where the click focused it,
 //!   or wherever closing the menu put focus back, since a chosen menu item closes the menu first (the caret only if it
 //!   held focus before the menu opened). A caret menu's anchor is named for its session, so the menu closes when
 //!   another session opens (a Delete from elsewhere, say).
@@ -44,7 +44,9 @@
 //!   three as New handoffs on 2026-11-16; the interrupted card's Replace with…, which took the same path in the old
 //!   app, is one too, applied by the sidebar-and-session-view area on 2026-11-17, `super::card`). A refused one leaves
 //!   the panel as it was.
-//! - **The row's code does the work.** Each action reads the open session's row as the session list reads it and calls
+//! - **The row's code does the work.** The toolbar and each open caret menu capture their own
+//!   [`OfferSnapshot`] from [`SessionAvailability`]. A press has to pass both the shown-frame check and the
+//!   live check for that command. Each action reads the open session's row as the session list reads it and calls
 //!   the same `begin` and `confirm` the row's menu calls (`session_list::stop`, `replace`, `delete`), which hold each
 //!   action's ask-or-send rule: the same questions, the same frozen preconditions, the same commands, the same pending
 //!   lines and refusal words. Restart, which the old row menu never had, is `session_list::restart`. What is the
@@ -76,13 +78,12 @@
 //!   or Resume as the filled primary control while its environment is suspended or stopped, asking under itself when
 //!   the host's activity says so, and while that is under way turning a spinner in its glyph's slot, named
 //!   "Suspending…" or "Resuming…", at the same width, so the row still fits the 650-pixel floor. It is no [`Action`]
-//!   ([`Control`] says why). While the environment is frozen, Stop, Restart and Replace are unavailable, and Clone and
+//!   ([`Control`] says why). While suspended or stopped, Stop, Restart and Replace are unavailable, and Clone and
 //!   Delete stay (both wait while a Suspend or Resume runs). While it offers Resume, the Restart and Replace carets'
 //!   "with…" choices stay available, because the launcher resumes the host before it sends the request. The provider
 //!   decides whether the Stop slot reads Stop and suspend (Stop & suspend when narrow). Where plain Stop is available
-//!   its question also offers Stop and suspend (`session_list::stop`). While it is
-//!   being deleted every action is unavailable, Clone and Delete included, through `session_list::menu::refused` like
-//!   any other exclusion, and Stop's, Clone's and Delete's help say why, as the old header's tooltips did. Its Delete,
+//!   its question also offers Stop and suspend (`session_list::stop`). Both forms of Stop need a reachable
+//!   host. While the environment is being deleted every action is unavailable and its help says why. Its Delete,
 //!   the shortcut's included, is the environment's own (`session_list::environment_delete`): always asked, whatever
 //!   Skip session confirmations says, with Delete's help naming the lane a click asks in; and when the helm answers
 //!   that it could not ask the environment's own Farhelm, the warned whole-environment question opens here again while
@@ -93,8 +94,8 @@
 //!   ([`crate::session_list::replace_yolo`]). It is drawn only while the source is the open session.
 //!
 //! The row is drawn by the pane on every frame, uncached, and reads everything it shows from the store, the operation
-//! store and the shared clocks while it draws; the only state it keeps is where each button and caret was drawn, and
-//! which question or caret menu it opened ([`Header`]). Whether its actions are condensed is not kept: each frame
+//! store and the shared clocks while it draws. [`Header`] keeps the action frame, where each button and caret was
+//! drawn and which question or caret menu it opened. Whether its actions are condensed is not kept: each frame
 //! measures it again.
 //!
 //! NOTE: Not ported from the old caret: `aria-haspopup`, which GPUI cannot report, and placing the menu at its caret's
@@ -134,6 +135,9 @@ use crate::layers::{self, Anchor, LayerId, Popover, Subject};
 use crate::operations::Work;
 use crate::prompt::{self, ActionFrame, Question, ShownAction};
 use crate::session;
+use crate::session_list::availability::{
+    Availability, Blocker, OfferSnapshot, SessionAction, SessionAvailability,
+};
 use crate::session_list::environment::StopDisposition;
 use crate::session_list::replace_yolo::{self, Surface};
 use crate::session_list::{
@@ -179,6 +183,20 @@ impl Action {
         Action::Clone,
         Action::Delete,
     ];
+
+    /// Stop is one slot in the toolbar. Its command depends on the provider the user saw.
+    fn session_action(self, stop: StopDisposition<environment::Shown>) -> SessionAction {
+        match self {
+            Action::Stop => match stop {
+                StopDisposition::StopAndSuspend(_) => SessionAction::StopAndSuspend,
+                StopDisposition::Plain | StopDisposition::Unresolved(_) => SessionAction::Stop,
+            },
+            Action::Restart => SessionAction::Restart,
+            Action::Replace => SessionAction::Replace,
+            Action::Clone => SessionAction::Clone,
+            Action::Delete => SessionAction::Delete,
+        }
+    }
 
     /// The button's id, by which tests and the bridge find it.
     pub(crate) fn id(self) -> &'static str {
@@ -236,7 +254,12 @@ fn restart_help(sentence: HostSentence, unavailable: bool) -> HoverHelp {
 /// names the platform's Delete shortcut, and drops "after you confirm" only when the question is skipped: a session
 /// with open terminal tabs asks even then ([`delete::asks_despite_skipping`]). Restart's says whether the conversation
 /// can be resumed and why not ([`restart::hover_help`]).
-fn hover_help(action: Action, row: &SessionRow, skipped: bool) -> HoverHelp {
+fn hover_help(
+    action: Action,
+    row: &SessionRow,
+    skipped: bool,
+    availability: Availability,
+) -> HoverHelp {
     let words = match action {
         Action::Stop => format!(
             "Stop the {} and close its terminal tabs",
@@ -245,7 +268,7 @@ fn hover_help(action: Action, row: &SessionRow, skipped: bool) -> HoverHelp {
         Action::Restart => {
             return restart_help(
                 restart::hover_help(row, "header-restart-help"),
-                !restart::offered(row),
+                !availability.is_available(),
             );
         }
         Action::Replace => replace::menu_help(row).to_owned(),
@@ -337,101 +360,32 @@ impl Split {
         }
         opened
     }
-}
 
-/// What a split button's menu offers for a session now: whether each choice can run, and the description that says what
-/// it does or why it cannot. The caret reads it for its look and help, and the open menu for its items, so the two
-/// agree.
-struct Choices {
-    plain_unavailable: bool,
-    with_unavailable: bool,
-    plain_description: Line,
-    with_description: Line,
-}
-
-impl Choices {
-    /// `split`'s choices for the session `key`, listed as `row`, with `launcher_wait` saying why the launcher cannot
-    /// open now, if it cannot ([`menu::launcher_wait`]). Restart's plain choice is unavailable when the session cannot
-    /// resume, and its variant when the launcher says why it is not offered
-    /// ([`entry::restart_with_unavailable`]) or cannot open. A legacy launch or retired agent blocks plain Replace
-    /// but the launcher can still open to edit the saved choice. Both plain choices also wait for a host change
-    /// ([`menu::launch_wait`]), as the main parts do. An unavailable choice's description is its reason; the others
-    /// keep the menu's own wording. A host error stays a host part for the description and its tooltip.
-    fn of(
-        split: Split,
-        key: &str,
-        row: &SessionRow,
-        launcher_wait: Option<&'static str>,
-        cx: &App,
-    ) -> Choices {
-        // A plain action needs the supervisor now. The launcher variants can prepare a resumable environment first.
-        let environment = environment::of_key(key, cx);
-        let wait = environment
-            .filter(|host| host.frozen())
-            .map(|_| "Wait for this host to connect")
-            .or_else(|| menu::launch_wait(cx));
-        let launcher_wait = environment
-            .filter(|host| !host.permits_launch_preparation())
-            .map(|_| "Wait for this host to connect")
-            .or(launcher_wait);
-        match split {
-            Split::Restart => {
-                let reason = entry::restart_with_unavailable(key, cx);
-                let offered = restart::offered(row);
-                let plain = match wait.filter(|_| offered) {
-                    Some(wait) => wait.into(),
-                    None => restart::menu_description(row).into(),
-                };
-                Choices {
-                    plain_unavailable: !offered || wait.is_some(),
-                    with_unavailable: reason.is_some() || launcher_wait.is_some(),
-                    plain_description: plain,
-                    with_description: reason.map_or_else(
-                        || {
-                            launcher_wait
-                                .unwrap_or("Resume this conversation with different settings")
-                                .into()
-                        },
-                        Line::from,
-                    ),
-                }
-            }
-            Split::Replace => {
-                let wait = wait.or_else(|| replace::unavailable(row));
-                Choices {
-                    plain_unavailable: wait.is_some(),
-                    with_unavailable: launcher_wait.is_some(),
-                    plain_description: wait
-                        .unwrap_or(if row.info.launch.is_shell() {
-                            "Start a fresh shell with the same settings"
-                        } else {
-                            "Swap this session for a fresh conversation with the same settings"
-                        })
-                        .into(),
-                    with_description: launcher_wait
-                        .unwrap_or("Edit the settings, then swap this session for a new one")
-                        .into(),
-                }
-            }
+    /// The launcher choice can still work when the main button can't, e.g. on a suspended host.
+    fn with_action(self) -> SessionAction {
+        match self {
+            Split::Restart => SessionAction::RestartWith,
+            Split::Replace => SessionAction::ReplaceWith,
         }
     }
 
-    /// Whether neither choice can run, so the caret is muted and its help says to open it for the reasons.
-    fn none_available(&self) -> bool {
-        self.plain_unavailable && self.with_unavailable
+    /// The caret and the menu header both summarize the plain and edited choices, in that order.
+    fn choices(self, availability: &SessionAvailability) -> (Availability, Availability) {
+        (
+            availability.get(self.action().session_action(availability.stop)),
+            availability.get(self.with_action()),
+        )
     }
 }
 
 // ---- What the header keeps -------------------------------------------------------------------------------------------
 
-/// What the header keeps between frames: where each button was last drawn, so its question can hang under it, the
-/// question it last opened, during which that button reads as pressed and is inert, and the same for the carets and
-/// their menus. Kept by the pane, and checked with the layer manager whenever it is read, so a question or menu closed
-/// some other way needs no bookkeeping here.
+/// The pane keeps the action frame and each button's anchor so a question can hang under the right button.
+/// Check the layer manager before treating a question or caret menu as open. It can close without telling the pane.
 #[derive(Default)]
 pub(super) struct Header {
     /// The header and card share the pane's snapshot. The Delete shortcut has no button handler to carry it.
-    action: ActionFrame<menu::Actionable, ActionOffer>,
+    action: ActionFrame<menu::Actionable, OfferSnapshot>,
     anchors: HashMap<Control, Anchor>,
     asked: Option<(Control, LayerId)>,
     /// Each caret as last drawn: the anchor its menu opens below, and its focus handle, which the menu names as where
@@ -485,45 +439,21 @@ struct Shown<'a> {
     skipped: bool,
     /// The spinner's step, from the pane's spinner.
     step: u8,
-    offer: ActionOffer,
-}
-
-/// Availability shown in the header and interrupted card. These can change independently of the session's row, such
-/// as when the launcher finishes work on a different host.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct ActionOffer {
-    busy: bool,
-    asking: Option<Control>,
-    /// [`menu::launch_wait`].
-    launch_wait: Option<&'static str>,
-    /// Why the launcher cannot open now, if it cannot ([`menu::launcher_wait`]), for Clone and the "with…" choices.
-    launcher_wait: Option<&'static str>,
+    availability: SessionAvailability,
     stopping: bool,
-    stop: StopDisposition<environment::Shown>,
     /// An environment session's own control, `None` for any other session.
     environment: Option<EnvironmentShown>,
 }
 
-/// What the header draws for an environment session's own control and what its environment withholds, read from the
-/// registry and the operation store now ([`environment::Environment`]), so nothing drawn borrows the store.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// The provider's labels and progress for this frame. The shared availability decides what can run.
+#[derive(Clone, Copy)]
 struct EnvironmentShown {
     ui: ProviderUi,
-    /// Suspended, stopped, changing or being deleted: Stop, Restart and Replace are unavailable.
-    frozen: bool,
-    /// The caret can offer an edited launch when the destination can wake.
-    permits_launch_preparation: bool,
     /// The control reads Resume, in the primary tier, rather than Suspend.
     resume: bool,
     /// Stopped, so Resume's help says it starts the environment again rather than continuing its processes.
     stopped: bool,
     pending: Option<environment::Pending>,
-    unavailable: bool,
-    /// The reason this window's launch holds the chosen environment's lifecycle controls.
-    launch_refusal: Option<&'static str>,
-    /// Why every action is unavailable while the environment is being deleted, `None` otherwise
-    /// (`environment::Environment::deleting`): Stop's, Clone's and Delete's help.
-    deleting: Option<&'static str>,
     /// What Delete's question will offer, in the lane a click would ask in now (`environment_delete::help`): how
     /// Delete's help begins while the environment is not being deleted.
     delete_help: &'static str,
@@ -535,14 +465,9 @@ impl EnvironmentShown {
         let shown = environment::Environment::of(row, collections)?;
         Some(EnvironmentShown {
             ui: shown.ui,
-            frozen: shown.frozen(),
-            permits_launch_preparation: shown.permits_launch_preparation(),
             resume: shown.resumable(),
             stopped: shown.stopped(),
             pending: environment::pending(key, shown, cx),
-            unavailable: environment::unavailable(key, shown, cx),
-            launch_refusal: crate::launcher::launch::host_lifecycle_refusal(shown.host.id, cx),
-            deleting: shown.deleting().map(|deleting| deleting.help),
             delete_help: environment_delete::help(shown, collections),
         })
     }
@@ -637,25 +562,33 @@ impl SessionPane {
             self.header.clear_action();
             return row.child(left.build(None)).into_any_element();
         };
-        let offer = ActionOffer {
-            // `refused` counts the interrupted card's open Replace question too (`card::asks`), as any open
-            // lifecycle question.
-            busy: menu::refused(key, cx),
-            asking: self.header.open_question(window, cx),
-            launch_wait: menu::launch_wait(cx),
-            launcher_wait: menu::launcher_wait(cx),
+        let launcher_wait = menu::launcher_wait(cx);
+        let availability = SessionAvailability::of(
+            key,
+            &row_now,
+            store.read(cx).collections(),
+            launcher_wait,
+            cx,
+        );
+        let open = self.header.open_question(window, cx);
+        // An anchored question changes the button's meaning even when the row stays the same.
+        // Only Suspend can ask under the environment button. Resume goes ahead immediately.
+        let offer = availability
+            .snapshot()
+            .with_question(open.map(|control| match control {
+                Control::Action(action) => action.session_action(target.stop),
+                Control::Environment => SessionAction::Suspend,
+            }));
+        let shown = Shown {
+            availability,
             stopping: stop::in_flight(key, cx)
                 || environment
                     .is_some_and(|env| env.pending == Some(environment::Pending::Stopping)),
-            stop: target.stop,
             environment,
-        };
-        let shown = Shown {
             row: &row_now,
             action: self.header.action.capture(target, offer, window),
             skipped,
             step,
-            offer,
         };
         // A retired session's row draws Delete alone (the module docs).
         let retired = retired::is(&row_now);
@@ -668,10 +601,9 @@ impl SessionPane {
         // provide an anchor for a layer that still targets the previous session.
         let mut anchors = HashMap::new();
         let mut carets = HashMap::new();
-        let mut slots = Vec::new();
         for &action in actions {
             // An environment session's Suspend or Resume, immediately left of Stop (R-WK9P2).
-            if action == Action::Stop && shown.offer.environment.is_some() {
+            if action == Action::Stop && shown.environment.is_some() {
                 let anchor = Anchor::for_element(
                     SharedString::from(format!("{ENVIRONMENT_ID}-anchor-{key}")),
                     window,
@@ -685,7 +617,7 @@ impl SessionPane {
                 cx,
             );
             anchors.insert(Control::Action(action), anchor);
-            let caret = Split::of(action).map(|split| {
+            if let Some(split) = Split::of(action) {
                 // The session's key is in the anchor's id, so a caret menu closes with its session: the next session's
                 // caret is another anchor, and an anchor that is no longer drawn closes its popover.
                 let anchor = Anchor::for_element(
@@ -699,19 +631,14 @@ impl SessionPane {
                     cx,
                 );
                 carets.insert(split, (anchor, focus));
-                (
-                    split,
-                    Choices::of(split, key, shown.row, shown.offer.launcher_wait, cx),
-                )
-            });
-            slots.push((action, caret));
+            }
         }
         let drawn = Drawn {
             shown: &shown,
-            slots: &slots,
+            slots: actions,
             anchors: &anchors,
             carets: &carets,
-            open: offer.asking,
+            open,
             menu_open: self.header.open_menu(window, cx),
             pane: cx.weak_entity(),
             retired,
@@ -809,20 +736,13 @@ impl SessionPane {
         {
             return;
         }
-        let allowed = match action {
-            Action::Stop => match target.stop {
-                StopDisposition::StopAndSuspend(_) => {
-                    self.environment_action(target, Control::Action(action), mark, window, cx);
-                    return;
-                }
-                StopDisposition::Plain => target.allows_active(true, cx),
-                StopDisposition::Unresolved(_) => false,
-            },
-            Action::Restart | Action::Replace => target.allows_active(false, cx),
-            Action::Clone => target.allows(cx, |row| !retired::is(row)),
-            Action::Delete => target.allows_delete(cx),
-        };
-        if !allowed {
+        let command = action.session_action(target.stop);
+        if command == SessionAction::StopAndSuspend {
+            // begin_shown rechecks this command along with the other environment actions.
+            self.environment_action(target, Control::Action(action), mark, window, cx);
+            return;
+        }
+        if !target.allows_action(command, cx) {
             return;
         }
         let (row, skipped) = (&target.row, target.skips_questions);
@@ -1007,12 +927,12 @@ struct Asking<'a> {
     mark: &'a Mark,
 }
 
-/// What both looks of the actions are drawn from in one frame: what the row shows, each action in order with its split's
-/// choices, each control's anchor and each caret's anchor and focus handle (made once, so the two looks share them),
+/// What both looks of the actions are drawn from in one frame: what the row shows, each action in order,
+/// each control's anchor and each caret's anchor and focus handle (made once, so the two looks share them),
 /// the question and caret menu open now, and whether the session is retired (Delete alone, no text size).
 struct Drawn<'a> {
     shown: &'a Shown<'a>,
-    slots: &'a [(Action, Option<(Split, Choices)>)],
+    slots: &'a [Action],
     anchors: &'a HashMap<Control, Anchor>,
     carets: &'a HashMap<Split, (Anchor, FocusHandle)>,
     open: Option<Control>,
@@ -1026,21 +946,14 @@ impl Drawn<'_> {
     /// group, then each control in its anchor, each split's two parts side by side.
     fn actions(&self, condensed: bool, cx: &App) -> AnyElement {
         let mut buttons: Vec<AnyElement> = Vec::new();
-        for (action, caret) in self.slots {
-            let action = *action;
+        for &action in self.slots {
             // An environment session's Suspend or Resume, immediately left of Stop (R-WK9P2).
             if action == Action::Stop
-                && let Some(environment) = self.shown.offer.environment
+                && let Some(environment) = self.shown.environment
             {
                 let asking = self.open == Some(Control::Environment);
-                let button = environment_button(
-                    environment,
-                    self.shown.step,
-                    asking,
-                    condensed,
-                    &self.pane,
-                    &self.shown.action,
-                );
+                let button =
+                    environment_button(environment, self.shown, asking, condensed, &self.pane);
                 buttons.push(
                     div()
                         .relative()
@@ -1059,27 +972,13 @@ impl Drawn<'_> {
                     .get(&Control::Action(action))
                     .map(Anchor::track),
             );
-            let Some(((split, choices), (anchor, focus))) = caret
-                .as_ref()
-                .and_then(|caret| Some((caret, self.carets.get(&caret.0)?)))
+            let Some((split, (anchor, focus))) =
+                Split::of(action).and_then(|split| Some((split, self.carets.get(&split)?)))
             else {
                 buttons.push(main.into_any_element());
                 continue;
             };
-            // A resumable destination keeps the caret available for the variant that opens the launcher.
-            let waiting_for_host = self
-                .shown
-                .offer
-                .environment
-                .is_some_and(|environment| !environment.permits_launch_preparation);
-            let caret = self.caret_button(
-                *split,
-                choices,
-                self.shown.offer.busy || waiting_for_host,
-                self.menu_open == Some(*split),
-                condensed,
-                focus,
-            );
+            let caret = self.caret_button(split, self.menu_open == Some(split), condensed, focus);
             // The gap separates the two click targets. Stretch gives the caret the main part's height so the pair
             // still reads as one control. The caret is its menu's anchor.
             buttons.push(
@@ -1125,56 +1024,31 @@ fn action_button(
     let pane = pane.clone();
     let captured = shown.action.clone();
     let row = shown.row;
-    let offer = shown.offer;
-    // A launch waiting for a host change says so. An unavailable Restart keeps its own explanation, which
-    // outlasts the host change. Clone only needs to be able to open the launcher.
-    let wait = match action {
-        Action::Clone => offer.launcher_wait,
-        Action::Replace => offer.launch_wait.or_else(|| replace::unavailable(row)),
-        Action::Restart => offer.launch_wait.filter(|_| restart::offered(row)),
-        Action::Stop | Action::Delete => None,
-    };
-    let help = wait.map_or_else(
-        || hover_help(action, row, shown.skipped),
-        HoverHelp::tooltip,
-    );
-    // Deletion holds every action and takes precedence over the usual explanation of Stop's scope.
-    let help = match (action, offer.environment) {
-        (
-            Action::Stop | Action::Clone | Action::Delete,
-            Some(EnvironmentShown {
-                deleting: Some(reason),
-                ..
-            }),
-        ) => HoverHelp::tooltip(reason),
-        (Action::Stop, _) => match offer.stop {
-            StopDisposition::Unresolved(reason) => HoverHelp::tooltip(reason),
-            StopDisposition::StopAndSuspend(env) => HoverHelp::tooltip(
-                offer
-                    .environment
-                    .and_then(|e| e.launch_refusal)
-                    .map_or_else(
-                        || env.ui.stop_and_suspend_help(environment::stop_target(row)),
-                        str::to_owned,
-                    ),
-            ),
-            StopDisposition::Plain => offer
-                .environment
-                .map_or(help, |e| HoverHelp::tooltip(e.ui.stop_help())),
-        },
-        // An environment session's Delete always asks, so its help never takes the skipped wording, as the old header's
-        // did not; it names the lane a click asks in.
-        (Action::Delete, Some(environment)) => HoverHelp::tooltip(format!(
+    let stop = shown.availability.stop;
+    let command = action.session_action(stop);
+    let availability = shown.availability.get(command);
+    // Restart's permanent explanation can include a host error. Keep its escaped parts intact.
+    let help = match (availability.blocker(), command, shown.environment) {
+        (Some(blocker), _, _) if blocker != Blocker::RestartUnavailable => {
+            HoverHelp::tooltip(blocker.reason())
+        }
+        (_, SessionAction::StopAndSuspend, Some(environment)) => HoverHelp::tooltip(
+            environment
+                .ui
+                .stop_and_suspend_help(environment::stop_target(row)),
+        ),
+        (_, SessionAction::Stop, Some(environment)) => {
+            HoverHelp::tooltip(environment.ui.stop_help())
+        }
+        // An environment Delete always asks. Its help names the lane the question will offer.
+        (_, SessionAction::Delete, Some(environment)) => HoverHelp::tooltip(format!(
             "{}, after you confirm ({DELETE_SESSION_SHORTCUT_NAME})",
             environment.delete_help
         )),
-        _ => help,
+        _ => hover_help(action, row, shown.skipped, availability),
     };
-    let frozen = offer
-        .environment
-        .is_some_and(|environment| environment.frozen);
-    let stopping = action == Action::Stop && offer.stopping;
-    let combined = matches!(offer.stop, StopDisposition::StopAndSuspend(_));
+    let stopping = action == Action::Stop && shown.stopping;
+    let combined = matches!(stop, StopDisposition::StopAndSuspend(_));
     let resting_label = if action == Action::Stop && combined {
         if condensed {
             "Stop & suspend"
@@ -1216,35 +1090,21 @@ fn action_button(
         if combined {
             button = button.reserve_label(resting_label);
         }
-    } else if action == Action::Stop && !combined && !frozen {
+    } else if action == Action::Stop && !combined && !shown.availability.frozen {
         // A frozen environment cannot start a Stop. Its disabled button can give that room to the tabs.
         button = button.reserve_label(stop::PROGRESS_LABEL);
     }
     if split {
         button = button.split(SplitPart::Main);
     }
-    match action {
-        // Busy rather than disabled while waiting, so the reason in the hover help stays reachable.
-        Action::Restart => button
-            .accessible_name(restart::offer_label(row))
-            .busy(!restart::offered(row) || wait.is_some())
-            .disabled(offer.busy || frozen),
-        Action::Replace => button.busy(wait.is_some()).disabled(offer.busy || frozen),
-        Action::Stop => button.disabled(
-            offer.busy
-                || frozen
-                || match offer.stop {
-                    StopDisposition::Plain => row.stale,
-                    StopDisposition::Unresolved(_) => true,
-                    StopDisposition::StopAndSuspend(_) => {
-                        offer.environment.is_none_or(|e| e.unavailable)
-                    }
-                },
-        ),
-        // Clone opens the launcher, so it waits while the launcher cannot open, as Restart and Replace wait.
-        Action::Clone => button.busy(wait.is_some()).disabled(offer.busy),
-        Action::Delete => button.disabled(offer.busy),
+    if action == Action::Restart {
+        button = button.accessible_name(restart::offer_label(row));
     }
+    // A busy button keeps its explanation reachable by keyboard.
+    let wait = availability.is_focusable_wait();
+    button
+        .busy(wait)
+        .disabled(!availability.is_available() && !wait)
 }
 
 /// An environment session's own control, immediately left of Stop, activating through `pane`: Suspend with the pause
@@ -1257,11 +1117,10 @@ fn action_button(
 /// of padding all round: the rule that also shrinks the text named the lifecycle buttons alone.
 fn environment_button(
     environment: EnvironmentShown,
-    step: u8,
+    shown: &Shown,
     asking: bool,
     condensed: bool,
     pane: &WeakEntity<SessionPane>,
-    captured: &ShownAction<menu::Actionable>,
 ) -> Button {
     // Stop and suspend has its own spinner on Stop. Keep this control's label and glyph stable meanwhile.
     let pending = environment
@@ -1276,13 +1135,20 @@ fn environment_button(
     } else {
         ("Suspend", Icon::Pause, Tier::Neutral)
     };
-    let help = environment.launch_refusal.unwrap_or_else(|| match pending {
-        Some(pending) => pending.label(),
-        None if environment.resume => environment.ui.resume_help(environment.stopped),
-        None => environment.ui.suspend_help(),
+    let availability = shown.availability.get(if environment.resume {
+        SessionAction::Resume
+    } else {
+        SessionAction::Suspend
     });
+    let help = match (availability.blocker(), pending) {
+        (Some(blocker @ Blocker::Deleting(_)), _) => blocker.reason(),
+        (_, Some(pending)) => pending.label(),
+        (Some(blocker), None) => blocker.reason(),
+        (None, None) if environment.resume => environment.ui.resume_help(environment.stopped),
+        (None, None) => environment.ui.suspend_help(),
+    };
     let pane = pane.clone();
-    let captured = captured.clone();
+    let captured = shown.action.clone();
     let button = Button::new(
         ENVIRONMENT_ID,
         label,
@@ -1293,7 +1159,7 @@ fn environment_button(
     .toolbar()
     .condensed(condensed.then_some(Condensed::Padding))
     .expanded(asking)
-    .disabled(environment.unavailable)
+    .disabled(!availability.is_available())
     .on_click(move |_, window, cx| {
         if let Some(target) = captured.shown() {
             let mark = Mark::take(cx);
@@ -1303,27 +1169,27 @@ fn environment_button(
         }
     });
     match pending {
-        Some(pending) => button.accessible_name(pending.label()).spinner(step),
+        Some(pending) => button.accessible_name(pending.label()).spinner(shown.step),
         None => button.icon(icon),
     }
 }
 
 impl Drawn<'_> {
-    /// `split`'s caret, offering `choices`, drawn open while its menu is (`open`), in the actions' ordinary look or
-    /// `condensed`, tracking `focus`, and opening its menu through `pane`. It is unavailable only while the session's
-    /// commands are refused (`busy`), as the old caret was: while neither choice can run it is muted but still opens
-    /// the menu, which is where the reasons are (R-CTR2H: "the menu stays available to inspect reasons"). Down and Up
-    /// open the closed menu on its first or last choice, as the old caret did.
+    /// Even when neither choice can run the user can open a muted caret for the reasons (R-CTR2H).
+    /// A disabled caret has to give its own explanation since its menu won't open.
     fn caret_button(
         &self,
         split: Split,
-        choices: &Choices,
-        busy: bool,
         open: bool,
         condensed: bool,
         focus: &FocusHandle,
     ) -> IconButton {
-        let help = if choices.none_available() {
+        let (plain, edited) = split.choices(&self.shown.availability);
+        let muted = !plain.is_available() && !edited.is_available();
+        let refusal = self.shown.availability.caret_reason();
+        let help = if let Some(reason) = refusal {
+            reason.to_owned()
+        } else if muted {
             "Neither option is available — open the menu to see why.".to_owned()
         } else {
             format!(
@@ -1343,11 +1209,9 @@ impl Drawn<'_> {
         .tier(Tier::Neutral)
         .toolbar()
         .condensed(condensed.then_some(Condensed::Words))
-        .split(SplitPart::Caret {
-            muted: choices.none_available(),
-        })
+        .split(SplitPart::Caret { muted })
         .expanded(open)
-        .disabled(busy)
+        .disabled(refusal.is_some())
         .focus(focus)
         .on_key_down(toggle_arrow_keys(move |start, window, cx| {
             if let Some(target) = key_target.shown() {
@@ -1397,7 +1261,7 @@ impl SessionPane {
         if self.header.open_menu(window, cx).is_some() {
             return;
         }
-        if self.open_key(cx).as_ref() != Some(&target.key) || !target.allows_launch_with(cx) {
+        if self.open_key(cx).as_ref() != Some(&target.key) || !target.allows_caret(cx) {
             return;
         }
         let Some((anchor, caret)) = self.header.carets.get(&split).cloned() else {
@@ -1458,7 +1322,9 @@ impl SessionPane {
         }
         if !with {
             self.act_from_header(split.action(), target, mark, window, cx);
-        } else if target.allows_launch_with(cx) && !split.open_with(&target.key, window, cx) {
+        } else if target.allows_action(split.with_action(), cx)
+            && !split.open_with(&target.key, window, cx)
+        {
             tracing::debug!(
                 ?split,
                 "the launcher refused to open from the header's menu"
@@ -1484,7 +1350,7 @@ pub(crate) struct CaretMenu {
     split: Split,
     /// The two choices' focus handles, plain first: the menu starts on either, and Home and End move there.
     items: [FocusHandle; 2],
-    action: ActionFrame<menu::Actionable, [bool; 2]>,
+    action: ActionFrame<menu::Actionable, OfferSnapshot>,
 }
 
 #[cfg(test)]
@@ -1526,18 +1392,44 @@ impl Render for CaretMenu {
         };
         let shell = row.info.launch.is_shell();
         let launcher_wait = menu::launcher_wait(cx);
-        let choices = Choices::of(self.split, &self.key, &row, launcher_wait, cx);
-        let busy = menu::refused(&self.key, cx);
+        let availability = SessionAvailability::of(
+            &self.key,
+            &row,
+            store.read(cx).collections(),
+            launcher_wait,
+            cx,
+        );
+        let (plain, edited) = self.split.choices(&availability);
+        let plain_description = match (plain.blocker(), self.split) {
+            (None | Some(Blocker::RestartUnavailable), Split::Restart) => {
+                Line::from(restart::menu_description(&row))
+            }
+            (Some(blocker), _) => blocker.reason().into(),
+            (None, Split::Replace) if shell => "Start a fresh shell with the same settings".into(),
+            (None, Split::Replace) => {
+                "Swap this session for a fresh conversation with the same settings".into()
+            }
+        };
+        // The launcher owns the explanation for a registration or command that can't resume.
+        // Only build the host sentence when the shared decision picked that reason.
+        let with_description = match edited.blocker() {
+            Some(blocker @ Blocker::RestartWithUnavailable) => {
+                entry::restart_with_unavailable(&self.key, cx)
+                    .map(Line::from)
+                    .unwrap_or_else(|| blocker.reason().into())
+            }
+            Some(blocker) => blocker.reason().into(),
+            None => match self.split {
+                Split::Restart => "Resume this conversation with different settings".into(),
+                Split::Replace => "Edit the settings, then swap this session for a new one".into(),
+            },
+        };
         let Some(target) = menu::Actionable::drawn(&self.key, row, cx) else {
             self.action.clear();
             return panel;
         };
-        let offer = [
-            busy || choices.plain_unavailable,
-            busy || choices.with_unavailable,
-        ];
-        let captured = self.action.capture(target, offer, window);
-        let summary = if choices.none_available() {
+        let captured = self.action.capture(target, availability.snapshot(), window);
+        let summary = if !plain.is_available() && !edited.is_available() {
             "Unavailable for this session"
         } else {
             match self.split {
@@ -1551,15 +1443,15 @@ impl Render for CaretMenu {
                 (
                     self.split.with_label(),
                     Icon::Adjust,
-                    choices.with_description.clone(),
-                    choices.with_unavailable,
+                    with_description.clone(),
+                    !edited.is_available(),
                 )
             } else {
                 (
                     self.split.label(),
                     self.split.action().icon(),
-                    choices.plain_description.clone(),
-                    choices.plain_unavailable,
+                    plain_description.clone(),
+                    !plain.is_available(),
                 )
             };
             let (pane, captured, split) = (self.pane.clone(), captured.clone(), self.split);
@@ -1576,7 +1468,7 @@ impl Render for CaretMenu {
                 Line::App(words) => item.description(words),
                 Line::Sentence(sentence) => item.description_sentence(sentence),
             };
-            item.disabled(busy || unavailable)
+            item.disabled(unavailable)
                 .focus(&self.items[usize::from(with)])
                 .on_click(move |_, window, cx| {
                     if let Some(target) = captured.shown() {

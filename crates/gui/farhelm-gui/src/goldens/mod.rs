@@ -883,7 +883,7 @@ static SCENES: &[Scene] = &[
         name: "session-environment-unavailable",
         size: (1548., 348.),
         draw: environment_unavailable_cards,
-        setup: no_setup,
+        setup: environment_unavailable_setup,
     },
     Scene {
         name: "ssh-sign-in-code",
@@ -2474,20 +2474,20 @@ fn settle(
             }
             // The draw takes the after-draw callback out of the slot. Check after its deferred effect has had
             // a chance to put the next step back, or a partly staged scene can appear ready.
-            let (ready, toolbar_unready) = cx.update_window(window, |_, window, cx| {
+            let (ready, pane_unready) = cx.update_window(window, |_, window, cx| {
                 let state = view.read(cx).state.clone();
                 let ready = state.after.get().is_none()
                     && !settings::advance_settings_scene(&state, window, cx)
                     && state.hover.get().is_none();
-                (ready, session_toolbar_unready(&state, window))
+                (ready, session_pane_unready(&state, window))
             })?;
-            if ready && toolbar_unready.is_none() {
+            if ready && pane_unready.is_none() {
                 break;
             }
             anyhow::ensure!(
                 remaining_staging > 0,
                 "after-draw interaction still pending after {MAX_STAGING_FRAMES} frames{}",
-                toolbar_unready
+                pane_unready
                     .or(cx.update_window(window, |_, window, cx| {
                         launcher::container_staging_status(&view.read(cx).state, window)
                     })?)

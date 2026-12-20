@@ -14,11 +14,10 @@
 //!   containerized session is never one (`super::retired`): it supports Delete only.
 //! - **The Stop control** comes from the provider's session-owned Stop policy ([`stop_disposition`]). Only a
 //!   resolved host can authorize plain Stop. A billed session's combined control stays visible while suspended.
-//! - **The host's pushed phase** decides which actions are available. Frozen (suspended, stopped,
-//!   changing or being deleted) withholds Stop, Restart, Replace and Replace with ([`Environment::frozen`]); Resume
-//!   replaces Suspend while the environment is suspended or stopped and not waiting for its place
-//!   ([`Environment::resumable`]); and nothing is offered while it changes ([`Environment::changing`]) or is being
-//!   deleted. Only Suspended draws the badge: a stopped container is never labelled Suspended.
+//! - **The host's pushed phase** supplies [`super::availability`] with the facts it needs. A frozen environment
+//!   blocks plain Stop, Restart and Replace. Resume replaces Suspend while the environment is suspended or stopped
+//!   and not waiting for its place ([`Environment::resumable`]). An edited launch can wake it in that phase.
+//!   Only Suspended draws the badge. A stopped container is never labelled Suspended.
 //! - **Being deleted refuses everything** ([`Environment::deleting`]). While the helm pushes the host as Deleting (its
 //!   Farhelm sealed it and the helm is destroying it, or a whole-environment Delete runs), or as Deleting failed until
 //!   a Retry in Hosts, every command of each of its sessions is refused, Delete and Clone included: nothing can reach a
@@ -86,6 +85,7 @@ use farhelm_proto::{EnvironmentHostView, SessionOwnedStop, SessionStatus, Sessio
 use gpui::{AnyWindowHandle, App, BorrowAppContext as _, Global, Window};
 use serde_json::json;
 
+use super::availability::SessionAction;
 use super::status::HostLookup;
 use super::{menu, outcome};
 use crate::components::{HoverHelp, Tier};
@@ -198,8 +198,8 @@ impl<'a> Environment<'a> {
         &self.described.name
     }
 
-    /// Whether the environment is suspended, stopped, changing or being deleted, so that the supervisor's lifecycle
-    /// verbs (Stop, Restart, Replace and Replace with) are withheld: the old `frozen`.
+    /// Suspension, a stopped container, a transition or deletion blocks plain Stop, Restart and Replace.
+    /// An edited launch can sometimes wake the environment first ([`Self::permits_launch_preparation`]).
     pub(crate) fn frozen(self) -> bool {
         match self.host.state {
             HostStateView::Suspended { .. }
@@ -406,15 +406,6 @@ pub(super) fn held(key: &str, cx: &App) -> bool {
     })
 }
 
-/// Whether `key`'s environment control is unavailable now: the session's commands are refused ([`menu::refused`]), or
-/// the environment is between states or has something pending, or a launch targets its host.
-pub(crate) fn unavailable(key: &str, environment: Environment, cx: &App) -> bool {
-    menu::refused(key, cx)
-        || environment.changing()
-        || pending(key, environment, cx).is_some()
-        || host_lifecycle_refusal(environment.host.id, cx).is_some()
-}
-
 // ---- Asking and sending ---------------------------------------------------------------------------------------------
 
 /// What the user asked for, frozen at the click (the module docs' third rule).
@@ -473,7 +464,8 @@ impl Environment<'_> {
     }
 }
 
-/// Suspend or Resume the environment as the activated control showed it. A changed phase can refuse the operation.
+/// Use the verb the control showed. `stop` selects Stop and suspend. Otherwise the shown phase decides
+/// between Suspend and Resume. [`menu::Actionable::allows_action`] refuses a changed phase before any read.
 /// Resume goes at once. Suspend and Stop and suspend still read live host activity, which can require an additional
 /// warning and leaves the original Stop guards intact.
 pub(crate) fn begin_shown(
@@ -487,22 +479,16 @@ pub(crate) fn begin_shown(
         return;
     };
     let key = &target.key;
-    if !target.allows(cx, |_| true)
-        || (stop && (shown.resumable || matches!(target.stop, StopDisposition::Unresolved(_))))
-        || !session::current_store(cx).is_some_and(|store| {
-            stop_disposition(shown.host, store.read(cx).collections()).shown() == target.stop
-        })
-        || !of_key(key, cx).is_some_and(|now| now.shown() == shown && !unavailable(key, now, cx))
-    {
+    let (verb, action) = if stop {
+        (Verb::StopAndSuspend, SessionAction::StopAndSuspend)
+    } else if shown.resumable {
+        (Verb::Resume, SessionAction::Resume)
+    } else {
+        (Verb::Suspend, SessionAction::Suspend)
+    };
+    if !target.allows_action(action, cx) {
         return;
     }
-    let verb = if stop {
-        Verb::StopAndSuspend
-    } else if shown.resumable {
-        Verb::Resume
-    } else {
-        Verb::Suspend
-    };
     let (ui, host) = (shown.ui, shown.host);
     let asked = Asked {
         key: key.clone(),

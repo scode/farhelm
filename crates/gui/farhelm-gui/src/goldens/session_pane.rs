@@ -170,15 +170,12 @@ pub(super) fn session_toolbar(state: &SceneState, window: &mut Window, cx: &mut 
         .into_any_element()
 }
 
-/// A stable frame before the tunnel replies could show the ordinary look twice. Require both pills, all the controls
-/// being compared, and distinct button heights so the golden always covers the real condensed layout.
-pub(super) fn session_toolbar_unready(state: &SceneState, window: &Window) -> Option<String> {
-    if !state
-        .keep
-        .borrow()
-        .iter()
-        .any(|kept| kept.is::<ToolbarScene>())
-    {
+/// A stable frame can precede the snapshot that enables Resume or the tunnel replies that
+/// condense the toolbar. Neither intermediate frame is a valid reference image.
+pub(super) fn session_pane_unready(state: &SceneState, window: &Window) -> Option<String> {
+    let kept = state.keep.borrow();
+    let card = kept.iter().any(|item| item.is::<SuspendedCard>());
+    if !card && !kept.iter().any(|item| item.is::<ToolbarScene>()) {
         return None;
     }
     let nodes = window.driver_nodes();
@@ -187,6 +184,12 @@ pub(super) fn session_toolbar_unready(state: &SceneState, window: &Window) -> Op
             && !node.bounds.is_empty()
             && node.visible_bounds == node.bounds
     };
+    if card {
+        return (!nodes.iter().any(|node| {
+            whole(node, crate::session_pane::unavailable::RESUME_ID) && !node.disabled
+        }))
+        .then(|| "expected a whole enabled Resume button on the suspended sandbox card".into());
+    }
     let resume_controls: Vec<_> = nodes
         .iter()
         .filter(|node| whole(node, crate::session_pane::header::ENVIRONMENT_ID))
@@ -578,6 +581,42 @@ pub(super) fn session_unavailable_cards(
     )
 }
 
+/// Resume needs the same session and registry entry in the live store as the card shows.
+fn suspended_sandbox() -> (
+    crate::session_list::tests::Fixture,
+    farhelm_proto::ui_channel::HostView,
+) {
+    use crate::session_list::environment_tests::{
+        Provider, bash_session, environment_host, suspended_at,
+    };
+    (
+        bash_session("b")
+            .title("Inspect the benchmark logs")
+            .activity(TEST_NOW - 120),
+        environment_host(Provider::Sandbox, suspended_at((TEST_NOW - 60) * 1000)),
+    )
+}
+
+/// Marks the scene that must wait for the card's Resume button before capture.
+struct SuspendedCard;
+
+/// Only the middle column offers an action. The other two illustrate independent failure
+/// notices and reuse the same fixture host id, so they can't share this registry.
+pub(super) fn environment_unavailable_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
+    let (row, host) = suspended_sandbox();
+    let (mut helm, handle, events) = FakeHelm::new();
+    let connection = session::start(handle, events, None, cx);
+    helm.connect(vec![
+        listing(&["b"], &[row.stale()]),
+        preferences(&["b"], Some("b")),
+        crate::session_list::environment_tests::registry(&host),
+    ]);
+    window.set_driver_enabled(true);
+    let mut keep = state.keep.borrow_mut();
+    keep.push(Box::new(SuspendedCard));
+    keep.push(Box::new((connection, helm)));
+}
+
 /// Retained sessions show what happened to their environment. A deleting container has no reconnect promise, a
 /// suspended Bash session offers Resume, and an unanswered container host shows its bounded transport error.
 pub(super) fn environment_unavailable_cards(
@@ -585,9 +624,7 @@ pub(super) fn environment_unavailable_cards(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    use crate::session_list::environment_tests::{
-        Provider, bash_session, deleting, environment_host, suspended_at,
-    };
+    use crate::session_list::environment_tests::{Provider, deleting, environment_host};
     use farhelm_proto::ui_channel::HostStateView;
     let cases = [
         (
@@ -596,12 +633,7 @@ pub(super) fn environment_unavailable_cards(
                 .activity(TEST_NOW - 300),
             environment_host(Provider::Container, deleting(None)),
         ),
-        (
-            bash_session("b")
-                .title("Inspect the benchmark logs")
-                .activity(TEST_NOW - 120),
-            environment_host(Provider::Sandbox, suspended_at((TEST_NOW - 60) * 1000)),
-        ),
+        suspended_sandbox(),
         (
             session("c").title("Review the migration notes").activity(TEST_NOW - 180),
             environment_host(Provider::Container, HostStateView::Unreachable {
