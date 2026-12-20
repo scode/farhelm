@@ -921,9 +921,14 @@ fn refusal_text(
             "this entry reaches the machine host {twin} already holds, so nothing is connected; \
              remove that entry or change this one's destination, then press Retry"
         ),
-        manager::HostState::Stopped { start_failed, .. } => start_failed
-            .clone()
-            .unwrap_or_else(|| "the host's container is stopped; use Resume to start it".into()),
+        manager::HostState::Stopped {
+            start_failed,
+            waiting_for_place,
+        } => crate::environment::stopped_refusal(
+            provider,
+            start_failed.as_deref(),
+            *waiting_for_place,
+        ),
         manager::HostState::TensorlakeChanging { .. } => "the host's environment is \
             changing its running state; wait for that operation to finish"
             .to_string(),

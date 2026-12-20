@@ -35,8 +35,10 @@
 //!   the same provider dispatch and the row-specific [`Destroyed`] proof.
 //! - [`crate::manager`] owns the pure status gate and connection lifetime.
 //!   It never translates vendor states or decides policy by provider identity.
-//!   A bare Stopped answer authorizes one actor-owned start episode, gated by
-//!   its binding's current place connection. Status itself never starts work.
+//!   [`farhelm_proto::ProviderKind::on_stopped`] decides whether the actor may
+//!   start a stopped machine once. The place connection gates that start and
+//!   manual Resume independently of the policy. [`stopped_refusal`] tells
+//!   callers why session operations have to wait for the machine to start.
 //!   The connected hook's leases span acquisition through serving and end
 //!   before a connection hold acknowledges parking.
 //! - [`crate::access`] owns the common execution route and command lowering
@@ -286,8 +288,8 @@ impl ProviderHandle {
         }
     }
 
-    /// Only providers with a host-backed place wait for another actor before
-    /// an automatic stopped-resource start. Account providers have no gate.
+    /// Only a host-backed place needs another actor connected to start a
+    /// stopped machine. Automatic start permission comes from provider policy.
     pub(crate) fn place_host(&self) -> Option<HostId> {
         match self {
             Self::Tensorlake(_) => None,
@@ -384,6 +386,31 @@ pub(crate) fn suspended_refusal(
     match resume_failed {
         None => format!("{what}; it runs again once it is resumed"),
         Some(details) => format!("{what} and its last resume failed: {details}"),
+    }
+}
+
+/// The place can disconnect during the automatic start. Choose the remedy
+/// from the current connection state and retain the diagnostic verbatim.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn stopped_refusal(
+    provider: Option<ProviderKind>,
+    start_failed: Option<&str>,
+    waiting_for_place: bool,
+) -> String {
+    let (what, wait) = match provider {
+        Some(ProviderKind::Tensorlake) => ("Tensorlake sandbox", "Wait for its host to reconnect"),
+        Some(ProviderKind::Podman) => ("container", "Wait for the container host to reconnect"),
+        None => ("environment", "Wait for its host to reconnect"),
+    };
+    let remedy = match (waiting_for_place, start_failed) {
+        (true, _) => wait,
+        (false, None) => "Use Resume to start it",
+        (false, Some(_)) => "Use Resume to try again",
+    };
+    let detail = format!("the host's {what} is stopped. {remedy}");
+    match start_failed {
+        None => detail,
+        Some(reason) => format!("{detail}. Automatic start failed ({reason})"),
     }
 }
 

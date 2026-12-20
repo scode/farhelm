@@ -279,8 +279,8 @@ rule here that starts "Beyond R-..." adds to that product rule.
   while another operation holds it; the automatic update still waits.
 - R-HDW0V: Confirming setup for an existing entry takes its provisioning lock without waiting before saving paths or
   reconciling its connection; a suspended host refuses before either.
-- R-C4QBW: Update and setting a host up again are refused for a host shown suspended, before probing and again before a
-  confirmed run's preflight; the panel offers neither then.
+- R-C4QBW: Update and setting a host up again are refused for an environment shown suspended, stopped or changing state,
+  before probing and again before a confirmed run's preflight. The panel offers neither then.
 - R-WP8W5: Setup and Update refuse a deleting environment before using their own connection, including when rechecking a
   plan made before the seal.
 - R-5PK8W: Provisioning bounds concurrent runs and planning probes across the fleet with background automatic updates
@@ -603,14 +603,17 @@ paths or reconciling its connection.
 enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::a_plan_made_while_running_does_not_run_once_suspended,
 review
 
-### R-C4QBW: A suspended host gets no Update or setup rerun
+### R-C4QBW: Environment states that prevent Update and setup reruns
 
-Provisioning does not go through the connection actor's gate, so it checks the same state itself. The refusal comes with
-a resume-first message.
+Provisioning does not go through the connection actor's gate, so it checks the same state itself. The refusal says to
+use Resume first for a suspended or stopped machine and to wait for the operation to finish for a changing one. Hosts
+withholds Update and reruns of failed setup and Update operations in all three states.
 
 enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::a_suspended_sandbox_is_never_probed_for_update_or_setup,
+test:/crates/farhelm-helm/src/provisioning.rs::stopped_or_changing_environments_refuse_update_setup_and_confirmation,
 test:/crates/farhelm-helm/src/provisioning.rs::a_plan_made_while_running_does_not_run_once_suspended,
-test:/crates/gui/farhelm-gui/src/hosts/offers/tests.rs::a_suspended_host_is_not_offered_update_or_rerun
+test:/crates/gui/farhelm-gui/src/hosts/offers/tests.rs::a_suspended_host_is_not_offered_update_or_rerun,
+test:/crates/gui/farhelm-gui/src/hosts/offers/tests.rs::a_stopped_host_is_not_offered_update_or_rerun
 
 ### R-WP8W5: A deleting environment refuses setup and Update
 

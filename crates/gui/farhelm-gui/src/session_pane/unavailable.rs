@@ -261,7 +261,7 @@ pub(crate) fn notice(
                 Some(evidence(host)),
             ),
             HostStateView::Stopped { .. } => {
-                (phase::evidence(explanation, &host.state, &twin, zone), None)
+                (phase::host_evidence(explanation, host, &twin, zone), None)
             }
             HostStateView::TensorlakeChanging { direction, .. } => (
                 named(explanation, false).text(match direction {

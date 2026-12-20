@@ -5569,68 +5569,95 @@ mod tests {
         );
     }
 
-    /// Lifecycle intent cannot authorize a setup probe just because it is
-    /// different from Suspended. Neither direction is a usable connection;
-    /// Update and setup must refuse before reaching the backend, even when
-    /// no lifecycle caller owns the provisioning lock anymore.
+    /// Neither a fresh probe nor an earlier plan may bypass the actor's
+    /// stopped or changing state. Hold that observation on a test sandbox
+    /// (even Stopped, which Tensorlake doesn't report) with the provisioning
+    /// lock free so only the lifecycle check can account for the refusal.
     #[farhelm_testtrace::test]
-    async fn a_changing_sandbox_is_never_probed_for_update_or_setup() {
+    async fn stopped_or_changing_environments_refuse_update_setup_and_confirmation() {
         use farhelm_proto::tensorlake::LifecycleDirection;
-        for direction in [LifecycleDirection::Suspending, LifecycleDirection::Resuming] {
+        use std::sync::atomic::Ordering::SeqCst;
+
+        let changing = |direction| HostState::TensorlakeChanging {
+            direction,
+            requested_at: 1,
+            starting: false,
+        };
+        for (state, remedy) in [
+            (
+                HostState::Stopped {
+                    start_failed: None,
+                    waiting_for_place: false,
+                },
+                "use Resume before setting it up or updating it",
+            ),
+            (
+                changing(LifecycleDirection::Suspending),
+                "wait for that operation",
+            ),
+            (
+                changing(LifecycleDirection::Resuming),
+                "wait for that operation",
+            ),
+        ] {
             let (harness, host) = sandbox_harness(SwitchedSandboxes::new(
-                crate::tensorlake::api::SandboxStatus::Suspended,
+                crate::tensorlake::api::SandboxStatus::Running,
             ))
             .await;
             harness
-                .await_state(host, |state| matches!(state, HostState::Suspended { .. }))
+                .await_state(host, |state| matches!(state, HostState::Connected { .. }))
                 .await;
-            harness
-                .manager
-                .hold_connection(
-                    host,
-                    HostState::TensorlakeChanging {
-                        direction,
-                        requested_at: 1,
-                        starting: false,
-                    },
-                )
-                .await;
-            assert!(matches!(
-                harness.manager.state(host),
-                Some(HostState::TensorlakeChanging { direction: held, .. }) if held == direction
-            ));
-            let lock = harness.manager.try_host_provision_lock(host).unwrap();
-            drop(lock);
             let root = tempfile::tempdir().unwrap();
             let backend = FakeBackend::absent(root.path().to_path_buf());
             let service = service(&harness, backend.clone(), root.path());
-            let update = service
-                .plan_update(host)
+            let setup = || ProbeRequest {
+                target: ProbeDestination::Ssh {
+                    tailscale: None,
+                    destination: crate::tensorlake::hosts::test_support::destination(
+                        "farhelm-host-k7q2-gpu-dev-m3x9",
+                    ),
+                },
+                remote_farhelm: None,
+                remote_state_dir: None,
+                new_entry: None,
+            };
+            let planned = service.probe(setup()).await.unwrap();
+            let ProbeResponse::Provisionable { probe_id, .. } = planned else {
+                panic!("an absent supervisor must be offered setup: {planned:?}")
+            };
+            assert_eq!(backend.probes.load(SeqCst), 1);
+            let before = stored_row(&harness.store, host).await;
+
+            assert!(harness.manager.hold_connection(host, state.clone()).await);
+            assert_eq!(harness.manager.state(host), Some(state.clone()));
+            drop(harness.manager.try_host_provision_lock(host).unwrap());
+            let confirmation = service
+                .start_add(ProvisionRequest { probe_id })
                 .await
-                .expect_err("a changing sandbox is not updated");
+                .unwrap_err();
             assert!(
-                format!("{update:#}").contains("wait for that operation"),
-                "{update:#}"
+                format!("{confirmation:#}").contains(remedy),
+                "{state:?}: {confirmation:#}"
             );
-            let setup = service
-                .probe(ProbeRequest {
-                    target: ProbeDestination::Ssh {
-                        tailscale: None,
-                        destination: crate::tensorlake::hosts::test_support::destination(
-                            "farhelm-host-k7q2-gpu-dev-m3x9",
-                        ),
-                    },
-                    remote_farhelm: None,
-                    remote_state_dir: None,
-                    new_entry: None,
-                })
-                .await
-                .expect_err("a changing sandbox is not set up again");
+            let after = stored_row(&harness.store, host).await;
+            assert_eq!(after.remote_farhelm, before.remote_farhelm);
+            assert_eq!(after.remote_state_dir, before.remote_state_dir);
+            let update = service.plan_update(host).await.unwrap_err();
             assert!(
-                format!("{setup:#}").contains("wait for that operation"),
-                "{setup:#}"
+                format!("{update:#}").contains(remedy),
+                "{state:?}: {update:#}"
             );
-            assert_eq!(backend.probes.load(std::sync::atomic::Ordering::SeqCst), 0);
+            let setup = service.probe(setup()).await.unwrap_err();
+            assert!(
+                format!("{setup:#}").contains(remedy),
+                "{state:?}: {setup:#}"
+            );
+            assert_eq!(
+                backend.probes.load(SeqCst),
+                1,
+                "only the original plan probed"
+            );
+            assert!(backend.operations.lock().unwrap().is_empty());
         }
     }
 

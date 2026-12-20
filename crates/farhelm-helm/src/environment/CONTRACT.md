@@ -179,8 +179,10 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   separately. A failed Stop, including a supervisor timeout, carries none of those markers.
 - R-WC0FH: `ProviderKind::session_owned_stop` decides whether Stop and suspend replaces plain UI Stop. For a routable
   session on a session-owned host, plain HTTP Stop refuses the replacement policy or a missing binding (409).
-- R-JXX48: A Stopped Podman container gets one automatic start while its container host is connected; a failure shows
-  its reason and Resume, with no timed retry; a Suspended environment never auto-resumes on any provider.
+- R-JXX48: From Stopped, ProviderKind::on_stopped permits one automatic start for Podman only while its container host
+  is connected and requires manual Resume for Tensorlake. Only place availability determines `waiting_for_place`. A
+  failed start shows its reason and offers Resume when the place is available, with no timed retry. Suspended
+  environments never auto-resume.
 
 **Environment Delete and the seal**
 
@@ -636,13 +638,17 @@ test:crates/farhelm-helm/src/sessions_tests.rs::plain_stop_requires_a_known_prov
 
 ### R-JXX48: One automatic start
 
-Beyond R-27AG8 (while the container starts, its card says Farhelm is starting it again; a failed start shows the reason
-and offers Resume): the start is attempted once after the Stopped observation, and after a failure the container waits
-for an explicit Resume rather than a timed retry.
+The actor follows the provider's exhaustive policy. Podman's `AutoStartOnce` allows one attempt while the container host
+is connected (R-3B3G0). A failure shows the reason and offers Resume (R-27AG8). Repeated observations do not retry the
+start. Tensorlake's `ManualResume` never starts a stopped machine automatically.
+
+`waiting_for_place` means the required place host is disconnected. A provider that needs no place host leaves it false
+even when it requires manual Resume, so the GUI can offer Resume.
 
 A Suspended environment never resumes automatically, whatever its provider.
 
-enforced_by: test:crates/farhelm-helm/src/manager.rs::stopped_container_waits_for_its_place_connection_before_starting
+enforced_by: test:crates/farhelm-helm/src/manager.rs::stopped_container_waits_for_its_place_connection_before_starting,
+test:crates/farhelm-helm/src/manager.rs::stopped_sandbox_needs_manual_resume_without_waiting_for_a_place
 
 ### R-25VX6: Who reaches environment session Delete
 

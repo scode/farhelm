@@ -936,6 +936,50 @@ fn a_change_names_whom_farhelm_asked() {
     }
 }
 
+/// Only a missing place should replace the Resume remedy with a wait. Preserve the last failure in both cases,
+/// including when the host has no provider to name.
+#[test]
+fn stopped_details_name_the_machine_and_explain_when_resume_is_available() {
+    for (kind, waiting_for_place, expected) in [
+        (
+            "podman",
+            true,
+            "Container is stopped. Waiting for its container host to reconnect.",
+        ),
+        (
+            "podman",
+            false,
+            "Container is stopped. Resume to start it again — your files are kept.",
+        ),
+        (
+            "tensorlake",
+            false,
+            "Sandbox is stopped. Resume to start it again.",
+        ),
+        (
+            "ssh",
+            true,
+            "Environment is stopped. Waiting for its host to reconnect.",
+        ),
+        (
+            "ssh",
+            false,
+            "Environment is stopped. Resume to start it again.",
+        ),
+    ] {
+        let lines = lines_for(&host(
+            5,
+            kind,
+            HostStateView::Stopped {
+                waiting_for_place,
+                start_failed: Some("quota".into()),
+            },
+        ));
+        let expected = format!("{expected} Start failed: quota");
+        assert!(lines.iter().any(|(_, line)| line == &expected), "{lines:?}");
+    }
+}
+
 /// Why this matters: the changing row's count is the only sign a slow provider is still being waited on (R-6HA0W,
 /// R-8AHAF), and it reads the helm's timestamp against the viewer's clock, which can run behind it: the old
 /// `lifecycle_age_secs` clamped that rather than show a negative age. A host that is not changing, or has no provider,

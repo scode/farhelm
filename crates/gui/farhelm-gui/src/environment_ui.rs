@@ -881,6 +881,22 @@ impl ProviderUi {
         }
     }
 
+    /// Hosts and the unavailable card must only suggest Resume while the place is available.
+    pub(crate) fn stopped_evidence(self, waiting_for_place: bool) -> &'static str {
+        match (self.0, waiting_for_place) {
+            (ProviderKind::Podman, true) => {
+                "Container is stopped. Waiting for its container host to reconnect."
+            }
+            (ProviderKind::Podman, false) => {
+                "Container is stopped. Resume to start it again — your files are kept."
+            }
+            // A Tensorlake binding has no place host to reconnect.
+            (ProviderKind::Tensorlake, true | false) => {
+                "Sandbox is stopped. Resume to start it again."
+            }
+        }
+    }
+
     /// What starting a stopped environment does, for the card while it starts and for Resume's help on a stopped one:
     /// it cannot promise that the old processes survived.
     ///

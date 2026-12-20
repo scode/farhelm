@@ -384,9 +384,10 @@ The states are:
 - **retired** (R-VHDXM).
 
 Environment hosts add **suspended** (the provider reports suspension or a failed resume, and nothing is dialed), a
-reason-bearing changing state during a lifecycle transition, and Podman's distinct stopped/start-failed state (the
-environments-sandbox-sessions and tensorlake-hosts parts). Environment hosts also have **deleting**, including a sealed
-host whose deletion failed (R-9WKD8).
+reason-bearing changing state during a lifecycle transition, and **stopped** with any start failure. In that state
+`ProviderKind::on_stopped` decides whether to attempt a start automatically. Only place availability determines
+`waiting_for_place` (R-JXX48). Environment hosts also have **deleting**, including a sealed host whose deletion failed
+(R-9WKD8).
 
 Why: folding the refusal states into "unreachable" would throw away the only information that makes the situation
 fixable.

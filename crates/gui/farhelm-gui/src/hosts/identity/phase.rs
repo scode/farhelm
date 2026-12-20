@@ -430,9 +430,9 @@ fn lifecycle_infinitive(direction: &LifecycleDirection, starting: bool) -> &'sta
 
 /// [`evidence`] for `host`: a machine's change ("Asked Tensorlake to resume at …") and its deletion ("Farhelm is
 /// deleting this sandbox, its files and its snapshots", or the failure and Retry, then the helm's reason) are worded
-/// for the host's provider. A stopped container's start has its own verb even though the lifecycle direction is
-/// Resuming. The unavailable session card uses the same line as Hosts. Every other phase, and a host with no
-/// provider, reads as [`evidence`] says.
+/// for the host's provider, as is the remedy while stopped. A stopped container's start has its own verb even though
+/// the lifecycle direction is Resuming. The unavailable session card uses the same line as Hosts. Every other phase,
+/// and a host with no provider, reads as [`evidence`] says.
 pub(crate) fn host_evidence(
     line: HostSentence,
     host: &HostView,
@@ -454,6 +454,16 @@ pub(crate) fn host_evidence(
             lifecycle_infinitive(direction, *starting),
             local_time::stamp(requested_at / 1000, zone)
         )),
+        (
+            HostStateView::Stopped {
+                start_failed,
+                waiting_for_place,
+            },
+            Some(provider),
+        ) => stopped_line(
+            line.text(ProviderUi(provider).stopped_evidence(*waiting_for_place)),
+            start_failed.as_deref(),
+        ),
         (HostStateView::Deleting { failure }, Some(provider)) => {
             let line = line.text(ProviderUi(provider).deleting_detail(failure.is_some()));
             match failure {
@@ -462,6 +472,14 @@ pub(crate) fn host_evidence(
             }
         }
         _ => evidence(line, &host.state, twin, zone),
+    }
+}
+
+/// A failed start can include host output. Keep that evidence separate from the app's remedy.
+fn stopped_line(line: HostSentence, start_failed: Option<&str>) -> HostSentence {
+    match start_failed {
+        Some(reason) => line.text(" Start failed: ").host(&pushed(reason)),
+        None => line,
     }
 }
 
@@ -636,14 +654,11 @@ pub(crate) fn evidence(
             waiting_for_place,
         } => {
             let line = line.text(if *waiting_for_place {
-                "Container is stopped. Waiting for its container host to reconnect."
+                "Environment is stopped. Waiting for its host to reconnect."
             } else {
-                "Container is stopped. Resume to start it again — your files are kept."
+                "Environment is stopped. Resume to start it again."
             });
-            match start_failed {
-                Some(reason) => line.text(" Start failed: ").host(&pushed(reason)),
-                None => line,
-            }
+            stopped_line(line, start_failed.as_deref())
         }
     }
 }
