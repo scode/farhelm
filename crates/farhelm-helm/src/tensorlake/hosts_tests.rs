@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex};
 const KEY: &str = "tl_test_key";
 
 /// Provider translation preserves every existing dial decision and diagnosis.
-/// In particular, Suspending must remain suspended while an unknown successful
-/// answer refuses. Neither may inherit the API-error dial-anyway fallback.
+/// Suspending and Suspended both forbid dialing. Only the latter confirms
+/// compute has stopped, which determines whether the host might still bill.
 #[farhelm_testtrace::test]
 fn tensorlake_status_translation_preserves_every_state() {
     let name = "farhelm-host-fixture";
@@ -29,14 +29,16 @@ fn tensorlake_status_translation_preserves_every_state() {
         environment_status(name, SandboxStatus::Running, None),
         EnvironmentStatus::Running
     );
-    for status in [SandboxStatus::Suspended, SandboxStatus::Suspending] {
-        assert_eq!(
-            environment_status(name, status, None),
-            EnvironmentStatus::Suspended {
-                resume_failed: None
-            }
-        );
-    }
+    assert_eq!(
+        environment_status(name, SandboxStatus::Suspending, None),
+        EnvironmentStatus::Suspending
+    );
+    assert_eq!(
+        environment_status(name, SandboxStatus::Suspended, None),
+        EnvironmentStatus::Suspended {
+            resume_failed: None
+        }
+    );
     for details in [None, Some("restore failed".to_string())] {
         assert_eq!(
             environment_status(name, SandboxStatus::ResumeFailed, details.clone()),
@@ -456,6 +458,50 @@ async fn row(store: &HelmStore, host: crate::store::HostId) -> HostRow {
         .into_iter()
         .find(|row| row.id == host)
         .expect("the host row exists")
+}
+
+/// Only standalone setup should suggest Resume. Setup adds the retry
+/// instruction itself, and a failed session launch may already have
+/// deleted the sandbox by the time the user sees the error.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn suspending_during_creation_only_suggests_resume_for_a_retained_host() {
+    // Both sandboxes have a recorded ID and answer the first status check.
+    // Neither needs preparation or a progress update.
+    struct NoProgress;
+    #[async_trait::async_trait]
+    impl crate::environment::PreparationProgress for NoProgress {
+        async fn needed(&self) {
+            unreachable!()
+        }
+        async fn step(&self, _: String) {
+            unreachable!()
+        }
+    }
+
+    let name = "farhelm-sess-k7q2-owned-abcd";
+    for (session_owned, expected) in [
+        (true, "The sandbox was suspending during launch"),
+        (
+            false,
+            "The sandbox is suspending. Wait for it to finish, then resume it",
+        ),
+    ] {
+        let api = FakeApi::default().with_sandbox("sbx-1", name, SandboxStatus::Suspending);
+        let (_dir, store, tensorlake) = service(&api).await;
+        let host = if session_owned {
+            register_owned_sandbox(&store).await
+        } else {
+            plant(&store, "dev", name, "rust", Some("sbx-1")).await
+        };
+        let stored = row(&store, host).await;
+        assert_eq!(stored.is_session_owned(), session_owned);
+        let binding = stored.environment_binding().unwrap();
+        let error = tensorlake
+            .create_recorded(&binding, None, None, None, &NoProgress, None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), expected);
+    }
 }
 
 /// Why: removing a Tensorlake host must stop everything it bills for, and
@@ -2476,7 +2522,8 @@ async fn lifecycle_suspend_holds_routing_and_excludes_removal() {
     assert!(held.client.is_none());
     let HostState::EnvironmentChanging {
         direction,
-        requested_at,
+        requested_at: Some(requested_at),
+        observed_at: None,
         starting: false,
     } = held.state
     else {
@@ -2560,7 +2607,8 @@ async fn lifecycle_resume_holds_its_direction_until_the_api_finishes() {
         held.state,
         HostState::EnvironmentChanging {
             direction: LifecycleDirection::Resuming,
-            requested_at: 1..,
+            requested_at: Some(1..),
+            observed_at: None,
             starting: false,
         }
     ));

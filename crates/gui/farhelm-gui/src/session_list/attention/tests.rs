@@ -159,7 +159,7 @@ fn troubled(
         .environment
         .as_mut()
         .expect("an environment host describes its environment");
-    environment.credential_warning = credentials.map(str::to_owned);
+    view.credential_warning = credentials.map(str::to_owned);
     environment.tunnels = tunnels.map(|state| TunnelView {
         tunnels: Vec::new(),
         state,
@@ -493,7 +493,7 @@ fn each_problem_has_its_words_and_healthy_hosts_have_none() {
 /// Why this matters: a sandbox or container host has no rail avatar to warn with, so this list is how a user finds a
 /// stuck environment (the old `classify` and `problem_words`), while a routine suspension must not read as a fault and a
 /// machine being destroyed is work under way rather than trouble. Specified: a stopped environment reads "Stopped", a
-/// failed deletion "Deleting failed" and a failed resume "Resume failed"; an environment suspended, suspending, resuming,
+/// failed deletion "Delete failed" and a failed resume "Resume failed"; an environment suspended, suspending, resuming,
 /// starting or being deleted without a failure has no problem words; in a registry of an optional update, an
 /// environment being deleted that is also warned and a stopped one, the rows are the stopped one's problem, then a
 /// working row "Deleting" with no steps, then the update.
@@ -520,7 +520,8 @@ fn environment_phases_have_their_rows_and_routine_ones_none() {
     let starting = HostStateView::EnvironmentChanging {
         starting: true,
         direction: LifecycleDirection::Resuming,
-        requested_at: 0,
+        requested_at: Some(0),
+        observed_at: None,
     };
     for routine in [
         suspended_at(1),
@@ -546,6 +547,19 @@ fn environment_phases_have_their_rows_and_routine_ones_none() {
             },
         ),
         (env(4, stopped()), idle()),
+        // An external suspension needs no action even before the provider confirms it.
+        (
+            env(
+                5,
+                HostStateView::EnvironmentChanging {
+                    starting: false,
+                    direction: LifecycleDirection::Suspending,
+                    requested_at: None,
+                    observed_at: Some(1),
+                },
+            ),
+            idle(),
+        ),
     ];
     let rows = classify(listed.iter().map(|(host, status)| (host, status)), false);
     let shape: Vec<(i64, Kind, &str)> = rows

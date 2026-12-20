@@ -2763,8 +2763,11 @@ async fn route_replacement_covers_the_hook_publication_gap_and_reports_failures(
         .iter()
         .find(|host| host["id"].as_i64() == Some(f.row.id))
         .unwrap();
+    assert!(host.get("tensorlake").is_none());
+    assert!(host["environment"].is_object());
+    assert!(host["environment"].get("credential_warning").is_none());
     assert_eq!(
-        host["tensorlake"]["credential_warning"],
+        host["credential_warning"],
         "could not install the managed launch credentials"
     );
     assert!(
@@ -5383,6 +5386,7 @@ async fn owned_elsewhere(
     let HostState::OwnedElsewhere {
         host_identity,
         owner,
+        ..
     } = state
     else {
         unreachable!("wait_for_state checks the phase");

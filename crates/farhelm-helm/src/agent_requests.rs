@@ -4716,9 +4716,8 @@ async fn clone_environment_for_agent(
     }
     let row = crate::hosts::registry_row(state, source_key.host).await?;
     let target = row
-        .kind
-        .environment_view(&row)
-        .map(|view| view.target)
+        .environment_binding()
+        .map(|binding| binding.handle.launch_target())
         .context("the source's environment has no recorded recipe")?;
     let (source_claim, source_client) = crate::sessions::route_session(state, source_key).await?;
     // A read-only phase of a mutating verb: nothing has been created yet,
@@ -5852,7 +5851,6 @@ mod tests {
             tailscale: false,
             entry_uuid: format!("{id:08x}-0000-4000-8000-000000000000"),
             kind: kind.to_string(),
-            tensorlake: None,
             environment: None,
             container_check: None,
             name: name.to_string(),
@@ -6249,17 +6247,25 @@ mod tests {
         assert!(!theirs.current);
         assert!(theirs.tailscale);
 
-        let changing = host_view(
-            3,
-            "build",
-            "tensorlake",
-            HostStateView::EnvironmentChanging {
-                starting: false,
-                direction: farhelm_proto::LifecycleDirection::Suspending,
-                requested_at: 1_700_000_000_000,
-            },
-        );
-        assert_eq!(agent_host(&changing, 1).state, "environment-changing");
+        // Agents see the same phase whether Farhelm requested suspension
+        // or discovered it in progress.
+        for (requested_at, observed_at) in [
+            (Some(1_700_000_000_000), None),
+            (None, Some(1_700_000_000_000)),
+        ] {
+            let changing = host_view(
+                3,
+                "build",
+                "tensorlake",
+                HostStateView::EnvironmentChanging {
+                    starting: false,
+                    direction: farhelm_proto::LifecycleDirection::Suspending,
+                    requested_at,
+                    observed_at,
+                },
+            );
+            assert_eq!(agent_host(&changing, 1).state, "environment-changing");
+        }
     }
 
     /// Another host can ask for the fleet listing. The same row must carry

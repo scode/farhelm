@@ -242,8 +242,8 @@ unknown. Omitting the field is an error.
 The selection is complete. An absent or `null` choice means None, never "keep". Unknown fields are refused so a field a
 newer client sets is not silently dropped. The helm validates the choices with `check_credential_selections`, as it does
 for a recipe. `Credential.used_by_hosts` holds host display names, which are untrusted text a client renders as such
-(R-BHA03), and defaults to empty. `HostView.credential_warning` covers ordinary SSH hosts and environment hosts alike;
-the environment and Tensorlake views keep their nested copies of the same warning for their existing readers.
+(R-BHA03), and defaults to empty. `HostView.credential_warning` is the single delivery warning for ordinary SSH hosts
+and environment hosts alike. Neither the environment view nor a provider-specific view duplicates it.
 
 `SavedHostCredentials` reports delivery separately from the committed selection. Only confirmed delivery of that
 selection counts as sent. Report a failed attempt with its reason and distinguish unconfirmed delivery, including a

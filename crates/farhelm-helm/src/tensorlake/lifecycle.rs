@@ -205,7 +205,8 @@ pub(super) async fn change_tensorlake(
         } else {
             LifecycleDirection::Suspending
         },
-        requested_at: now_ms(),
+        requested_at: Some(now_ms()),
+        observed_at: None,
     };
     crate::environment::lifecycle::perform(
         manager,

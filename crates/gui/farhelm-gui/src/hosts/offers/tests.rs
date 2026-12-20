@@ -110,7 +110,17 @@ fn a_suspended_host_is_not_offered_update_or_rerun() {
             HostStateView::EnvironmentChanging {
                 starting: false,
                 direction: LifecycleDirection::Resuming,
-                requested_at: 0,
+                requested_at: Some(0),
+                observed_at: None,
+            },
+            false,
+        ),
+        (
+            HostStateView::EnvironmentChanging {
+                starting: false,
+                direction: LifecycleDirection::Suspending,
+                requested_at: None,
+                observed_at: Some(1),
             },
             false,
         ),
@@ -442,6 +452,7 @@ fn in_the_desktop_app_the_local_hosts_update_checks_for_a_release() {
         1,
         "local",
         HostStateView::OwnedElsewhere {
+            suspending_observed_at: None,
             host_identity: "local-installation".into(),
             owner: farhelm_proto::HelmOwnerRefusal {
                 tag: "ab12".into(),

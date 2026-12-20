@@ -64,7 +64,8 @@ pub(crate) fn container_registry() -> CollectionState {
             place: Place::PodmanHost(1),
         },
         tunnels: None,
-        credential_warning: None,
+        running_state: farhelm_proto::EnvironmentRunningState::Running,
+        size: None,
     });
     entry.value = serde_json::to_value(&view).unwrap();
     registry

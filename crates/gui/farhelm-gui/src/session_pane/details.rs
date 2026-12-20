@@ -18,7 +18,7 @@
 //!   rather than an invented one. A session in its own environment names it as its row does ("dev sandbox"), with its
 //!   provider's mark for the host mark (`session_list::environment`), and while that environment is suspended the bar
 //!   says "Suspended" with the pause glyph where the age would be, as the old bar did. While it is being deleted, the
-//!   bar shows the host's phase words there instead ("Deleting…" or "Deleting failed"), helped by why the session's
+//!   bar shows the host's phase words there instead ("Deleting…" or "Delete failed"), helped by why the session's
 //!   actions are unavailable, as the row does, and no age, as the old bar's `if … else if` chain drew one of the three.
 //! - **What a status cannot claim, it leaves out.** An unclassified session has no badge but keeps its age (R-3RDST:
 //!   a session nothing has classified "shows no status and still shows its age"). A stale session (its host is

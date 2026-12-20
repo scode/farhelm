@@ -858,7 +858,8 @@ fn the_card_names_the_provider_asked_to_change_the_host() {
             kind,
             HostStateView::EnvironmentChanging {
                 direction,
-                requested_at: 1_700_000_000_000,
+                requested_at: Some(1_700_000_000_000),
+                observed_at: None,
                 starting: false,
             },
         );
@@ -953,7 +954,8 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
     let suspending = HostStateView::EnvironmentChanging {
         starting: false,
         direction: LifecycleDirection::Suspending,
-        requested_at: 0,
+        requested_at: Some(0),
+        observed_at: None,
     };
     assert_eq!(
         words_for(suspending).1,

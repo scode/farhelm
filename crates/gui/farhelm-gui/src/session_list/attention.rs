@@ -67,11 +67,11 @@
 //!   working row, "Deleting", with an empty bar, no button and always the plain hover help (it never has a run, so
 //!   never a progress card). As a reason it ranks after live work and above any problem, so a warned or
 //!   credential-less machine that is going away is still only "Deleting"; it is drawn in the working group.
-//! - A failed deletion ("Deleting failed") and a stopped environment ("Stopped") are problem rows in their phase's own
+//! - A failed deletion ("Delete failed") and a stopped environment ("Stopped") are problem rows in their phase's own
 //!   words ([`phase::words`]), and a suspended one whose resume failed reads "Resume failed". An environment that is
 //!   merely suspended, suspending, resuming or starting has no row: that is routine, and R-9Z36J lists it among the
 //!   hosts that need none.
-//! - On ordinary SSH hosts too, "Credentials not delivered" ([`phase::credential_warning`]) and "Tunnels failed"
+//! - On ordinary SSH hosts too, "Credentials not delivered" ([`HostView::credential_warning`]) and "Tunnels failed"
 //!   ([`phase::tunnel_warning`]) follow the phase's words before the setup warning. The Hosts row, the rail
 //!   and this list all ignore stale tunnel failures once the host disconnects.
 //!
@@ -278,7 +278,7 @@ const SETUP_WARNING: &str = "Setup or update needs attention";
 /// What is wrong with `host`, or `None` when nothing is: its phase's words for a phase that waits for someone (R-JPHQX:
 /// "Unreachable (worded **Unreachable, retrying**), Identity mismatch, Identity unverified, Duplicate, Retired"), a
 /// protocol skew where the host is the newer side ("Too new; update the helm") or has no Update on offer to fix it,
-/// an environment's trouble ("Stopped", "Deleting failed", "Resume failed"), then "Credentials not delivered" for any
+/// an environment's trouble ("Stopped", "Delete failed", "Resume failed"), then "Credentials not delivered" for any
 /// host whose Farhelm-managed credentials were not delivered (an ordinary SSH host's own or an environment's) and
 /// "Tunnels failed" for a connected host whose forwards failed, and last "Setup or update needs attention" for an
 /// unacknowledged warning, every part that applies joined by "; ". Connecting, a connected host (also one on a newer
@@ -288,7 +288,10 @@ fn problem(host: &HostView, status: &HostStatus) -> Option<(String, Option<CueRe
     let (phase, reason) = phase_problem(host, status);
     // Delivery and forwarding fail independently of the phase, so they are added to its words rather than replacing
     // them, as the old line kept a connection failure beside them.
-    let credentials = phase::credential_warning(host).map(|_| "Credentials not delivered");
+    let credentials = host
+        .credential_warning
+        .as_deref()
+        .map(|_| "Credentials not delivered");
     let tunnels = phase::tunnel_warning(host).map(|_| "Tunnels failed");
     let warning = status.warned.then_some(SETUP_WARNING);
     let words: Vec<&str> = phase

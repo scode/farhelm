@@ -1688,7 +1688,8 @@ fn each_avatar_draws_its_dot_and_names_its_phase(cx: &mut TestAppContext) {
     let changing = HostStateView::EnvironmentChanging {
         starting: false,
         direction: farhelm_proto::LifecycleDirection::Resuming,
-        requested_at: 1,
+        requested_at: Some(1),
+        observed_at: None,
     };
     for (state, dims) in [
         (unreachable(), true),
@@ -2049,9 +2050,14 @@ fn the_rings_and_the_hosts_arrows_inks_follow_the_old_sheet() {
 fn troubled_sandbox(id: i64, tunnels_failed: bool, credentials_failed: bool) -> HostView {
     use farhelm_proto::{TunnelState, TunnelView};
     let mut view = status_host(id, "tensorlake", connected());
-    view.tensorlake = Some(farhelm_proto::ui_channel::TensorlakeHostView {
-        sandbox: "farhelm-host-k7q2".into(),
-        recipe: "rust-dev".into(),
+    view.environment = Some(farhelm_proto::EnvironmentHostView {
+        name: "farhelm-host-k7q2".into(),
+        place_name: None,
+        target: farhelm_proto::LaunchTarget::Environment {
+            recipe: "rust-dev".into(),
+            place: farhelm_proto::Place::TensorlakeAccount,
+        },
+        running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: None,
         tunnels: Some(TunnelView {
             tunnels: Vec::new(),
@@ -2064,8 +2070,8 @@ fn troubled_sandbox(id: i64, tunnels_failed: bool, credentials_failed: bool) -> 
                 TunnelState::Up
             },
         }),
-        credential_warning: credentials_failed.then(|| "the vault refused".to_owned()),
     });
+    view.credential_warning = credentials_failed.then(|| "the vault refused".to_owned());
     view
 }
 

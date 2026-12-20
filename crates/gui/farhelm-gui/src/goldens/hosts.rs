@@ -429,6 +429,7 @@ pub(super) fn hosts_panel_owned_elsewhere_setup(state: &SceneState, _: &mut Wind
             2,
             "ssh",
             HostStateView::OwnedElsewhere {
+                suspending_observed_at: None,
                 host_identity: "install-2".into(),
                 owner: farhelm_proto::HelmOwnerRefusal {
                     tag: "cd34".into(),
@@ -464,21 +465,26 @@ pub(super) fn hosts_panel_credentials_not_delivered_setup(
         "gpu-sandbox",
         "farhelm-host-fixture-gpubox",
     );
-    sandbox.tensorlake = Some(farhelm_proto::ui_channel::TensorlakeHostView {
-        sandbox: "farhelm-host-fixture-gpubox".into(),
-        recipe: "rust-dev".into(),
+    sandbox.environment = Some(farhelm_proto::EnvironmentHostView {
+        name: "farhelm-host-fixture-gpubox".into(),
+        place_name: None,
+        target: farhelm_proto::LaunchTarget::Environment {
+            recipe: "rust-dev".into(),
+            place: farhelm_proto::Place::TensorlakeAccount,
+        },
+        running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: Some(farhelm_proto::recipes::RecipeSize {
             cpus: 2,
             memory_gb: 4,
             disk_gb: 20,
         }),
         tunnels: None,
-        credential_warning: Some(
-            "Claude recipe credential cleanup is pending (could not install the agent settings). \
-             GitHub CLI (gh) is missing; private clones need gh installed"
-                .into(),
-        ),
     });
+    sandbox.credential_warning = Some(
+        "Claude recipe credential cleanup is pending (could not install the agent settings). \
+             GitHub CLI (gh) is missing; private clones need gh installed"
+            .into(),
+    );
     let mut listed = reference_hosts();
     listed.push(sandbox);
     hosts_panel_scene(state, &listed, true, cx);

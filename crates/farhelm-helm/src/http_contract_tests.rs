@@ -133,7 +133,6 @@ fn host_list_body() -> serde_json::Value {
         tailscale: id == 2,
         entry_uuid: "11111111-1111-4111-8111-111111111111".to_string(),
         kind: kind.to_string(),
-        tensorlake: None,
         destination: (kind != "local").then(|| format!("user@host{id}")),
         alias: (kind != "local").then(|| format!("alias{id}")),
         name: format!("host{id}"),
@@ -256,17 +255,10 @@ fn host_list_body() -> serde_json::Value {
         // The ordinary host fixtures also pin omission of the environment field.
         HostView {
             is_session_owned: true,
-            tensorlake: Some(tensorlake_view(11)),
-            environment: Some(farhelm_proto::EnvironmentHostView {
-                name: "farhelm-host-k7q2-host11-m3x9".into(),
-                place_name: None,
-                target: farhelm_proto::LaunchTarget::Environment {
-                    recipe: "rust-dev".into(),
-                    place: farhelm_proto::Place::TensorlakeAccount,
-                },
-                tunnels: None,
-                credential_warning: None,
-            }),
+            environment: Some(environment_view(
+                11,
+                farhelm_proto::EnvironmentRunningState::Running,
+            )),
             ..host(
                 11,
                 "tensorlake",
@@ -282,7 +274,10 @@ fn host_list_body() -> serde_json::Value {
         // The suspended sandbox carries a late Resume failure's outcome, so
         // `wake_outcome`'s tag, `result` word and `reason` are pinned too.
         HostView {
-            tensorlake: Some(tensorlake_view(12)),
+            environment: Some(environment_view(
+                12,
+                farhelm_proto::EnvironmentRunningState::NotRunning,
+            )),
             wake_outcome: Some(farhelm_proto::ui_channel::WakeOutcome {
                 request: "contract-fixture".to_string(),
                 outcome: farhelm_proto::ui_channel::WakeResult::Failed {
@@ -331,9 +326,7 @@ fn host_list_body() -> serde_json::Value {
         }),
         github_token_credential: Some("work-github".to_string()),
     });
-    // Its delivery warning sits at the top level, where any host Farhelm
-    // delivers credentials to carries it. The environment and Tensorlake
-    // views' nested copies stay unset in this fixture.
+    // Delivery warnings have the same wire field on every host.
     hosts[1].credential_warning = Some("could not install the GitHub token".to_string());
     // Pin both the saved mapping and the connected lease. A disconnected
     // host still has the former, so clients need distinct wire fields.
@@ -352,14 +345,22 @@ fn host_list_body() -> serde_json::Value {
     serde_json::json!({ "hosts": hosts })
 }
 
-/// The sandbox view of contract host `id`.
-fn tensorlake_view(id: i64) -> crate::hosts::TensorlakeHostView {
-    crate::hosts::TensorlakeHostView {
+/// Pin the same recipe and size on a session-owned and a standalone host.
+/// A connection failure alone would not tell the client whether either runs.
+fn environment_view(
+    id: i64,
+    running_state: farhelm_proto::EnvironmentRunningState,
+) -> farhelm_proto::EnvironmentHostView {
+    farhelm_proto::EnvironmentHostView {
+        name: format!("farhelm-host-k7q2-host{id}-m3x9"),
+        place_name: None,
         tunnels: None,
-        credential_warning: None,
-        sandbox: format!("farhelm-host-k7q2-host{id}-m3x9"),
-        recipe: "rust-dev".to_string(),
-        size: Some(farhelm_proto::tensorlake::recipes::RecipeSize {
+        running_state,
+        target: farhelm_proto::LaunchTarget::Environment {
+            recipe: "rust-dev".into(),
+            place: farhelm_proto::Place::TensorlakeAccount,
+        },
+        size: Some(farhelm_proto::recipes::RecipeSize {
             cpus: 2,
             memory_gb: 4,
             disk_gb: 20,

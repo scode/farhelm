@@ -4963,7 +4963,7 @@ pub(crate) async fn do_replace_session(
             if let Some(binding) = row
                 .as_ref()
                 .filter(|row| row.is_session_owned())
-                .and_then(|row| row.kind.environment_view(row))
+                .and_then(|row| row.environment_binding())
             {
                 // The environment's supervisor refuses every new session once
                 // a Delete sealed it (R-SQ92G): the user's
@@ -4972,12 +4972,12 @@ pub(crate) async fn do_replace_session(
                 if crate::error_kind(&error) == ErrorKind::Sealed {
                     return Err(error.context(format!(
                         "Replace did not start: environment {} is being deleted, so it takes no new session",
-                        binding.name
+                        binding.handle.name()
                     )));
                 }
                 Err(error.context(format!(
                     "Replace did not finish. Environment {} and its files were retained",
-                    binding.name
+                    binding.handle.name()
                 )))
             } else {
                 Err(error)

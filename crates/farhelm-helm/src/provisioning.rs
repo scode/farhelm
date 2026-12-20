@@ -5580,7 +5580,8 @@ mod tests {
 
         let changing = |direction| HostState::EnvironmentChanging {
             direction,
-            requested_at: 1,
+            requested_at: Some(1),
+            observed_at: None,
             starting: false,
         };
         for (state, remedy) in [
@@ -5593,6 +5594,15 @@ mod tests {
             ),
             (
                 changing(LifecycleDirection::Suspending),
+                "wait for that operation",
+            ),
+            (
+                HostState::EnvironmentChanging {
+                    direction: LifecycleDirection::Suspending,
+                    requested_at: None,
+                    observed_at: Some(1),
+                    starting: false,
+                },
                 "wait for that operation",
             ),
             (

@@ -132,8 +132,9 @@ their own records.
 
 - R-YZ5FS: Before each connection attempt a Tensorlake host's actor asks the API for sandbox status, within the
   attempt's 20 s budget and bounded at 10 s.
-- R-7KD19: Sandbox status decides the attempt: Running dials, suspended states show `suspended` without dialing,
-  transient states retry, gone states advise delete (list in detail).
+- R-7KD19: Running dials. Suspending and confirmed suspension publish distinct states without dialing, release both
+  shared SSH masters on first entry and recheck on the re-probe cadence. Other transient states retry, and gone states
+  advise deletion. An existing ownership refusal takes precedence (Retry and teardown in detail).
 - R-Z8CBT: When the Tensorlake API cannot answer, the actor dials anyway and adds the reason to a failed dial's text.
 - R-W1SVV: The status check runs per attempt and never while connected: a connected host costs no API traffic, a
   suspended one one call per 45 s re-probe.
@@ -637,14 +638,23 @@ review
 
 ### R-7KD19: What each status does
 
-Beyond R-EGQGR (a suspended sandbox shows Suspended and is not dialed): Suspended, suspending and resume-failed publish
-the `suspended` state without dialing; the first time, the actor also runs `ssh -O exit` on both of the host's shared
-masters (5 seconds each, best effort). A starting, snapshotting or unknown status fails the attempt so the ladder
-retries; a terminated or missing sandbox fails it with the advice to delete the host.
+For R-EGQGR the actor publishes `suspended` on Suspended or resume-failed. On Suspending it publishes
+`EnvironmentChanging` with the observation time and `requested_at: None` (R-43KJ4). Both cases skip the dial and recheck
+on the re-probe cadence. On first entry the actor runs `ssh -O exit` on both of the host's shared masters (5 seconds
+each, best effort).
+
+A starting, snapshotting or unknown status fails the attempt so the ladder retries. A terminated or missing sandbox
+fails it with the advice to delete the host.
+
+An existing ownership refusal survives these non-dialing outcomes (R-QPEP8). The actor waits for user action (R-Y54PP).
+On an explicit Retry that finds Suspending, it keeps the first observation time on the refusal (R-43KJ4) and releases
+both shared masters again. A later check with a different result clears that observation. Confirmed suspension still
+leaves the refusal in place.
 
 Why: a shared master survives the suspension and a new session on it hangs.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_suspended_sandbox_is_never_dialed_and_resumes_by_itself,
+test:crates/farhelm-helm/src/manager.rs::a_suspending_sandbox_waits_for_confirmation_or_running,
 test:crates/farhelm-helm/src/manager.rs::a_deleted_sandbox_is_unreachable_with_the_remedy,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::tensorlake_status_translation_preserves_every_state
 

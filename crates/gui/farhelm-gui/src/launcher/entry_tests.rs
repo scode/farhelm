@@ -824,7 +824,8 @@ pub(super) fn environment_window<'a>(
         place_name: None,
         target: sandbox(recipe),
         tunnels: None,
-        credential_warning: None,
+        running_state: farhelm_proto::EnvironmentRunningState::Running,
+        size: None,
     };
     let host11 = hosts
         .entries

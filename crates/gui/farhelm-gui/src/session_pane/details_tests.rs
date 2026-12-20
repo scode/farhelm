@@ -962,7 +962,8 @@ fn the_checkout_mark_explains_an_environments_checkout(cx: &mut TestAppContext) 
             place: Place::TensorlakeAccount,
         },
         tunnels: None,
-        credential_warning: None,
+        running_state: farhelm_proto::EnvironmentRunningState::Running,
+        size: None,
     });
     entry.value = serde_json::to_value(&view).unwrap();
     let meta = registry.meta.clone();

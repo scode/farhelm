@@ -383,9 +383,10 @@ The states are:
   until a Retry, an edit of the entry or a helm restart asks again, while the entry stays visible naming the other one;
 - **retired** (R-VHDXM).
 
-Environment hosts add **suspended** (the provider reports suspension or a failed resume, and nothing is dialed), a
-reason-bearing changing state during a lifecycle transition, and **stopped** with any start failure. In that state
-`ProviderKind::on_stopped` decides whether to attempt a start automatically. Only place availability determines
+Environment hosts add **suspended** (the provider confirms suspension or reports a failed resume, and nothing is
+dialed), **changing** during Suspend, Resume, a container start or provider-observed Suspending (R-43KJ4 gives the
+direction, request or observation time and start-from-stopped flag), and **stopped** with any start failure. In that
+state `ProviderKind::on_stopped` decides whether to attempt a start automatically. Only place availability determines
 `waiting_for_place` (R-JXX48). Environment hosts also have **deleting**, including a sealed host whose deletion failed
 (R-9WKD8).
 

@@ -34,6 +34,19 @@ use crate::{assets, bootstrap, root, session};
 
 // ---- Fixtures ------------------------------------------------------------------------------------------------------
 
+/// Default for a fixture with a created machine and no separate provider observation.
+/// Tests with more evidence (e.g. Running despite a failed dial) set the field themselves.
+pub(crate) fn running_state(state: &HostStateView) -> farhelm_proto::EnvironmentRunningState {
+    use farhelm_proto::EnvironmentRunningState;
+    match state {
+        HostStateView::Connected { .. } => EnvironmentRunningState::Running,
+        HostStateView::Stopped { .. } | HostStateView::Suspended { .. } => {
+            EnvironmentRunningState::NotRunning
+        }
+        _ => EnvironmentRunningState::Uncertain,
+    }
+}
+
 /// A host as the helm pushes it: registry id `id`, the wire kind `kind`, in `state`. A local host is the registry's
 /// own "this machine" with the red laptop; any other is unaliased at `dev@build-box.invalid` (a fixture name that
 /// cannot resolve) with the default cloud.
@@ -46,7 +59,6 @@ pub(crate) fn host(id: i64, kind: &str, state: HostStateView) -> HostView {
         entry_uuid: String::new(),
         kind: kind.to_owned(),
         is_session_owned: false,
-        tensorlake: None,
         environment: None,
         container_check: None,
         name: destination

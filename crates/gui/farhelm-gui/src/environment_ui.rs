@@ -21,7 +21,7 @@
 use farhelm_proto::recipes::{RecipeBase, RecipeView};
 use farhelm_proto::tensorlake::{Settings, SshKeyStatus};
 use farhelm_proto::ui_channel::HostView;
-use farhelm_proto::{LaunchTarget, Place, ProviderKind};
+use farhelm_proto::{LaunchTarget, LifecycleDirection, Place, ProviderKind};
 
 use crate::assets::Icon;
 use crate::host_text::{HostSentence, HostText};
@@ -621,6 +621,36 @@ impl ProviderUi {
 
 #[warn(clippy::wildcard_enum_match_arm)]
 impl ProviderUi {
+    /// Explain why an open confirmation can no longer send its request.
+    /// The prompt takes static help, including when the host kind is unknown.
+    pub(crate) fn changing_help(
+        provider: Option<ProviderKind>,
+        direction: LifecycleDirection,
+        starting: bool,
+    ) -> &'static str {
+        use LifecycleDirection::{Resuming, Suspending};
+        match (provider, direction, starting) {
+            (Some(ProviderKind::Tensorlake), Suspending, _) => {
+                "This sandbox is already suspending. Check its status in Hosts."
+            }
+            (Some(ProviderKind::Tensorlake), Resuming, _) => {
+                "This sandbox is already resuming. Check its status in Hosts."
+            }
+            (Some(ProviderKind::Podman), Suspending, _) => {
+                "This container is already suspending. Check its status in Hosts."
+            }
+            (Some(ProviderKind::Podman), Resuming, true) => {
+                "This container is already starting. Check its status in Hosts."
+            }
+            (Some(ProviderKind::Podman), Resuming, false) => {
+                "This container is already resuming. Check its status in Hosts."
+            }
+            (None, Suspending, _) => "This host is already suspending. Check its status in Hosts.",
+            (None, Resuming, true) => "This host is already starting. Check its status in Hosts.",
+            (None, Resuming, false) => "This host is already resuming. Check its status in Hosts.",
+        }
+    }
+
     /// What the environment is called inside a sentence: the old `noun`.
     pub(crate) fn noun(self) -> &'static str {
         match self.0 {

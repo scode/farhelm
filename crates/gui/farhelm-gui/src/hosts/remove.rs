@@ -181,12 +181,7 @@ impl Removal {
         let machine = view
             .environment
             .as_ref()
-            .map(|environment| environment.name.as_str())
-            .or_else(|| {
-                view.tensorlake
-                    .as_ref()
-                    .map(|sandbox| sandbox.sandbox.as_str())
-            });
+            .map(|environment| environment.name.as_str());
         let destination = machine
             .or(view.destination.as_deref())
             .unwrap_or(&view.name);

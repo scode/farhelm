@@ -71,7 +71,6 @@ pub(crate) mod tests {
             entry_uuid: String::new(),
             kind: kind.to_string(),
             is_session_owned: false,
-            tensorlake: None,
             environment: None,
             container_check: None,
             destination: None,

@@ -89,6 +89,12 @@ impl crate::environment::PreparationProgress for SessionPreparation<'_> {
 
 #[async_trait::async_trait]
 impl crate::environment::PreparationProgress for CreationProgress<'_> {
+    /// A pending create may be the only evidence that compute can be billed
+    /// for the entire time the provider takes to answer. Publish it immediately.
+    fn binding_changed(&self) {
+        self.service.manager.events().bump();
+    }
+
     async fn needed(&self) {}
     async fn step(&self, text: String) {
         self.service

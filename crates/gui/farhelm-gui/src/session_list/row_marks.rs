@@ -537,7 +537,7 @@ pub(crate) fn suspended_mark(
 }
 
 /// A session's mark under `id` while its environment is being deleted ([`super::environment::Deleting`]): the host's
-/// phase words ("Deleting…", "Deleting failed") in `ink`, named by them, with the provider's reason why every action is
+/// phase words ("Deleting…", "Delete failed") in `ink`, named by them, with the provider's reason why every action is
 /// unavailable as the hover help, shown where `place` says. The old `.status-badge.environment-deleting`, words alone
 /// with no glyph. The row draws it in place of its stale cause on the ended line and the details bar in the age's
 /// place, as [`suspended_mark`] is drawn, so the two never draw it differently. A status mark: nothing to press.

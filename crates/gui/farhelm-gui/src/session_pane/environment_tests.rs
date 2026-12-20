@@ -457,7 +457,8 @@ fn the_cards_words_and_resume_follow_the_host() {
     let starting = HostStateView::EnvironmentChanging {
         starting: true,
         direction: LifecycleDirection::Resuming,
-        requested_at: 0,
+        requested_at: Some(0),
+        observed_at: None,
     };
     let (heading, explanation, _, resume) = words(environment_host(Provider::Container, starting));
     assert_eq!(heading, "Session unavailable — starting host");

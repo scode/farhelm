@@ -1038,10 +1038,6 @@ pub struct HostView {
     /// inclusion in Hosts or its ordinary diagnostics and update eligibility.
     #[serde(default)]
     pub is_session_owned: bool,
-    /// The sandbox behind a `"tensorlake"` host, for its details. Left out of
-    /// the JSON for every other host, so their shape is unchanged.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tensorlake: Option<TensorlakeHostView>,
     /// Public ownership/placement facts, without execution coordinates.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub environment: Option<crate::EnvironmentHostView>,
@@ -1140,8 +1136,7 @@ pub struct HostView {
     /// Why the latest credential delivery to this host failed, while it stays
     /// failed: a nonfatal warning for any host with Farhelm-managed
     /// credentials (an ordinary SSH host's own choices or an environment's
-    /// recipe). The environment and Tensorlake views keep their own nested
-    /// copies of the same warning for their existing readers.
+    /// recipe). Setup can fail to deliver credentials before a connection exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_warning: Option<String>,
     /// Saved mappings on an ordinary SSH host, including an empty list when
@@ -1340,23 +1335,6 @@ pub struct ContainerCheckView {
     pub reason: Option<String>,
 }
 
-/// A Tensorlake host's sandbox as `GET /api/hosts` reports it: its name in
-/// Tensorlake, the recipe it was made from, and the size it was created
-/// with (`None` when the stored size cannot be read).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct TensorlakeHostView {
-    pub sandbox: String,
-    pub recipe: String,
-    pub size: Option<crate::tensorlake::recipes::RecipeSize>,
-    /// The connected phase's forwards, absent without a lease. Their
-    /// failure never claims the supervisor itself is disconnected.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tunnels: Option<crate::TunnelView>,
-    /// Delivery is independent of connectivity and can fail during setup too.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub credential_warning: Option<String>,
-}
-
 /// How one host's `HostState` (the helm's connection state) crosses the REST boundary.
 ///
 /// Internally tagged by `phase`, whose values are exactly
@@ -1431,6 +1409,12 @@ pub enum HostStateView {
     OwnedElsewhere {
         host_identity: String,
         owner: crate::HelmOwnerRefusal,
+        /// When this helm first observed the current suspension in progress,
+        /// in Unix milliseconds. Retry can discover it while the ownership
+        /// refusal still applies. It says nothing about who asked or whether
+        /// the suspension has finished.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        suspending_observed_at: Option<i64>,
     },
     /// Frozen because the destination answered without an identity at all
     /// while this entry has one on record — so there is nothing to compare
@@ -1448,19 +1432,19 @@ pub enum HostStateView {
     /// this one's destination, then presses Retry.
     #[serde(rename = "duplicate")]
     Duplicate { twin: i64, identity: String },
-    /// Farhelm is handling an explicit lifecycle request under a hold. The
-    /// direction records intent, not a confirmed suspension. The unix-ms
-    /// request time is display metadata; reconnection after Resume uses the
-    /// ordinary Connecting phase.
+    /// A transition, including a suspension first observed at the provider.
+    /// Exactly one unix-ms timestamp is set (R-43KJ4). Only a request time means
+    /// Farhelm initiated the change. Neither timestamp confirms completion.
     #[serde(rename = "environment-changing")]
     EnvironmentChanging {
         starting: bool,
         direction: crate::LifecycleDirection,
-        requested_at: i64,
+        requested_at: Option<i64>,
+        observed_at: Option<i64>,
     },
     /// A disposable environment whose reported suspension prevents a supervisor
     /// dial. This includes paused Podman containers and Tensorlake sandboxes
-    /// that are suspended, suspending, or failed to resume.
+    /// that are suspended or failed to resume.
     /// `observed_at` records when the helm noticed the current suspension, in
     /// Unix milliseconds. `suspended_by_farhelm_at` is the confirmed completion
     /// time of Farhelm's own Suspend, when known, in the same units. Farhelm

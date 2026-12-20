@@ -1195,7 +1195,8 @@ fn a_repeated_container_start_failure_returns_the_draft_at_once(cx: &mut TestApp
         HostStateView::EnvironmentChanging {
             starting: true,
             direction: LifecycleDirection::Resuming,
-            requested_at: 1,
+            requested_at: Some(1),
+            observed_at: None,
         },
     );
     let failed_again = HostStateView::Stopped {

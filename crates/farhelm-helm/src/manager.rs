@@ -536,6 +536,10 @@ pub enum HostState {
     OwnedElsewhere {
         host_identity: String,
         owner: farhelm_proto::HelmOwnerRefusal,
+        /// When Retry first found the environment suspending (Unix ms).
+        /// Keep the observation beside the refusal for R-QPEP8 and R-Y79SG.
+        /// This helm waits for another user action before checking again.
+        suspending_observed_at: Option<i64>,
     },
     /// FROZEN: the destination answered without an identity at all, while
     /// this entry has one on record.
@@ -604,14 +608,16 @@ pub enum HostState {
         /// without a second lookup.
         identity: String,
     },
-    /// A lifecycle request holds the connection actor until the operation
-    /// releases it. The request time (Unix ms) measures elapsed work and
-    /// says nothing about when the provider confirmed suspension.
+    /// Exactly one timestamp (Unix ms) is present (R-43KJ4). A Farhelm request holds
+    /// the actor and sets `requested_at`. An actor that finds a suspension
+    /// underway sets `observed_at` on first sight and keeps checking.
+    /// Neither time says when compute stopped or who started an observed pause.
     /// `starting` distinguishes starting a stopped container from resuming
     /// paused processes.
     EnvironmentChanging {
         direction: farhelm_proto::LifecycleDirection,
-        requested_at: i64,
+        requested_at: Option<i64>,
+        observed_at: Option<i64>,
         starting: bool,
     },
     /// The provider reports a stopped resource, distinct from suspended live
@@ -746,6 +752,10 @@ impl HostState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostSnapshot {
     pub id: HostId,
+    /// The latest pre-dial check or confirmed lifecycle hold. An unanswered
+    /// check replaces any earlier answer with `None`, even during a dial
+    /// that still shows the previous connection phase.
+    pub(crate) environment_status: Option<EnvironmentStatus>,
     /// Stable entry identity from the same registry row as this snapshot's state.
     /// It survives connection replacement and never comes from the supervisor.
     pub entry_uuid: String,
@@ -1008,6 +1018,9 @@ impl Drop for ProvisionLockGuard {
 #[derive(Clone)]
 struct ActorStatus {
     state: HostState,
+    /// What the provider last said about compute. Unlike `running_seen_at`,
+    /// this evidence must expire on an unanswered read or lifecycle change.
+    environment_status: Option<EnvironmentStatus>,
     /// A tunnel save must also reach an accepted SSH connection still
     /// acquiring its leases. Keep it unroutable until Connected, and weak
     /// so cancellation of the hook can't keep its transport alive.
@@ -1966,6 +1979,17 @@ impl ConnectionManager {
             let mut hold = 0;
             handle.status.send_modify(|status| {
                 status.state = shown;
+                // A hold can change the resource without a pre-dial check.
+                // Keep only what the holder has already confirmed.
+                status.environment_status = match &status.state {
+                    HostState::Suspended { resume_failed, .. } => {
+                        Some(EnvironmentStatus::Suspended {
+                            resume_failed: resume_failed.clone(),
+                        })
+                    }
+                    HostState::Stopped { .. } => Some(EnvironmentStatus::Stopped),
+                    _ => None,
+                };
                 status.connection_failure = None;
                 withdrawn = status.withdraw_connection();
                 status.live_sessions = None;
@@ -2371,6 +2395,7 @@ impl ConnectionManager {
         let previous = previous.status.borrow();
         replacement.status.send_modify(|status| {
             status.running_seen_at = previous.running_seen_at;
+            status.environment_status = previous.environment_status.clone();
             if let Some(hold) = previous.hold {
                 status.hold = Some(hold);
                 status.state = previous.state.clone();
@@ -2384,6 +2409,7 @@ impl ConnectionManager {
     /// before releasing its start gate.
     fn spawn_actor(&self, row: HostRow, startup: bool) -> ActorHandle {
         let status = Arc::new(watch::Sender::new(ActorStatus {
+            environment_status: None,
             setting_up_tunnels: Default::default(),
             watchdog_retry: None,
             connection_failure: None,
@@ -2595,6 +2621,7 @@ impl ConnectionManager {
                 let sealed = self.sealed_state(handle.row.id);
                 HostSnapshot {
                     id: handle.row.id,
+                    environment_status: published.environment_status.clone(),
                     entry_uuid: handle.row.entry_uuid.clone(),
                     kind: handle.row.kind,
                     is_session_owned: handle.row.is_session_owned(),
@@ -3705,7 +3732,7 @@ impl ConnectionManager {
             .get(&host)
             .ok_or(ManagerError::NoSuchHost(host))?;
         handle.arm_takeover(approved_identity, approved_revision, |status| {
-            matches!(&status.state, HostState::OwnedElsewhere { host_identity, owner }
+            matches!(&status.state, HostState::OwnedElsewhere { host_identity, owner, .. }
                 if host_identity == approved_identity && owner.owner_revision == approved_revision)
         })
     }
@@ -4368,6 +4395,8 @@ enum EnvironmentGate {
     Dial {
         unanswered: Option<String>,
     },
+    /// Keep checking without dialing while the provider suspends the machine.
+    Suspending,
     /// Do not dial; the host is suspended.
     Suspended {
         resume_failed: Option<String>,
@@ -4387,6 +4416,7 @@ fn environment_gate(
     match observed {
         Ok(EnvironmentStatus::Running) => EnvironmentGate::Dial { unanswered: None },
         Ok(EnvironmentStatus::Stopped) => EnvironmentGate::Stopped,
+        Ok(EnvironmentStatus::Suspending) => EnvironmentGate::Suspending,
         Ok(EnvironmentStatus::Suspended { resume_failed }) => {
             EnvironmentGate::Suspended { resume_failed }
         }
@@ -4448,6 +4478,9 @@ enum AttemptOutcome {
         twin: HostId,
         identity: String,
     },
+    /// The provider has yet to confirm suspension. A later check can
+    /// still find the machine running without an intervening Resume.
+    Suspending,
     /// Tensorlake reports the host's sandbox suspended (or failed to
     /// resume); nothing was dialed. Settles at once, like a refusal: retrying
     /// within the ladder would only ask Tensorlake the same question again.
@@ -4951,15 +4984,13 @@ impl HostActor {
                 } => *suspended_by_farhelm_at,
                 _ => None,
             };
-            let known_owner_refusal = match &self.status.borrow().state {
-                state @ HostState::OwnedElsewhere { .. } => Some(state.clone()),
-                _ => None,
-            };
+            let known_owner_refusal =
+                matches!(self.status.borrow().state, HostState::OwnedElsewhere { .. });
             let (outcome, attempt) = self
                 .connect_phase(
                     &row,
                     ladder,
-                    active && known_owner_refusal.is_none(),
+                    active && !known_owner_refusal,
                     incarnation,
                     &mut nudge,
                     std::mem::take(&mut startup),
@@ -4978,18 +5009,31 @@ impl HostActor {
             if !matches!(outcome, AttemptOutcome::Interrupted { .. }) {
                 last_settled_interrupt = nudge.interrupt_seen;
             }
-            if let Some(refusal) = known_owner_refusal
+            if known_owner_refusal
                 && matches!(
                     &outcome,
                     AttemptOutcome::Failed { .. }
                         | AttemptOutcome::SignInNeeded(_)
                         | AttemptOutcome::Stopped
+                        | AttemptOutcome::Suspending
                         | AttemptOutcome::Suspended { .. }
                 )
             {
-                // A failed retry or a stopped supervisor provides no new
-                // ownership evidence. Keep provisioning blocked, including
-                // while the attempt is in flight above.
+                // The attempt did not settle ownership. Retain the refusal
+                // as it stands AFTER the check, since record_environment_status
+                // may have added or cleared a suspension while Retry ran.
+                let refusal = self.status.borrow().state.clone();
+
+                // An ownership refusal waits for an explicit nudge below,
+                // so there are no periodic re-probes here. Each Retry can
+                // open a new master earlier in its ladder, even if it ends
+                // with the same suspension and the same refusal on screen.
+                if matches!(
+                    outcome,
+                    AttemptOutcome::Suspending | AttemptOutcome::Suspended { .. }
+                ) {
+                    self.transport.release_shared_connections(&row).await;
+                }
                 let diagnostic = match &outcome {
                     AttemptOutcome::Failed { diagnostic, .. } => diagnostic.clone(),
                     AttemptOutcome::SignInNeeded(detail) => Some(detail.clone()),
@@ -5157,6 +5201,7 @@ impl HostActor {
                             HostState::OwnedElsewhere {
                                 host_identity,
                                 owner,
+                                suspending_observed_at: None,
                             },
                             attempt,
                             incarnation,
@@ -5253,6 +5298,29 @@ impl HostActor {
                         incarnation,
                         diagnostic,
                     );
+                    active = self.hold(&mut nudge, self.cadence.reprobe).await;
+                }
+                AttemptOutcome::Suspending => {
+                    let previous = match &self.status.borrow().state {
+                        HostState::EnvironmentChanging { observed_at, .. } => *observed_at,
+                        _ => None,
+                    };
+                    // Withhold competing actions before waiting on SSH.
+                    self.set_state(
+                        HostState::EnvironmentChanging {
+                            direction: farhelm_proto::LifecycleDirection::Suspending,
+                            requested_at: None,
+                            observed_at: Some(previous.unwrap_or_else(unix_millis)),
+                            starting: false,
+                        },
+                        incarnation,
+                        None,
+                    );
+                    // A master opened before the pause can hang even if
+                    // the next check already finds the machine running.
+                    if previous.is_none() {
+                        self.transport.release_shared_connections(&row).await;
+                    }
                     active = self.hold(&mut nudge, self.cadence.reprobe).await;
                 }
                 AttemptOutcome::Suspended { resume_failed } => {
@@ -5634,6 +5702,7 @@ impl HostActor {
         } = &mut outcome
         {
             if progress.checking_status {
+                self.record_environment_status(incarnation, None);
                 // The public deadline identifies the step even if we were
                 // still waiting for a status check to start. Only an observed
                 // command can say whether SSH ran.
@@ -5856,6 +5925,7 @@ impl HostActor {
             Err(reason) => Err(reason),
         };
         progress.checking_status = false;
+        self.record_environment_status(progress.incarnation, observed.as_ref().ok());
         let command = observed
             .as_ref()
             .err()
@@ -5913,6 +5983,7 @@ impl HostActor {
                     outcome
                 }
             },
+            EnvironmentGate::Suspending => AttemptOutcome::Suspending,
             EnvironmentGate::Suspended { resume_failed } => AttemptOutcome::Suspended {
                 resume_failed: resume_failed.map(|details| peer_text(&details)),
             },
@@ -5931,6 +6002,35 @@ impl HostActor {
                 )),
                 error,
             },
+        }
+    }
+
+    /// Record the answer before dialing. The dial can hang or fail with the
+    /// same diagnostic as last time even though the provider's answer changed.
+    /// A hold or withdrawal that overtook this check invalidates its answer.
+    fn record_environment_status(&self, incarnation: u64, answer: Option<&EnvironmentStatus>) {
+        if self.status.send_if_modified(|status| {
+            if status.hold.is_some()
+                || status.incarnation != incarnation
+                || status.environment_status.as_ref() == answer
+            {
+                return false;
+            }
+            // An ownership refusal stays visible throughout Retry. Publish
+            // the suspension alongside it before waiting on SSH teardown.
+            // The equality check above preserves the first observation time.
+            if let HostState::OwnedElsewhere {
+                suspending_observed_at,
+                ..
+            } = &mut status.state
+            {
+                *suspending_observed_at =
+                    matches!(answer, Some(EnvironmentStatus::Suspending)).then(unix_millis);
+            }
+            status.environment_status = answer.cloned();
+            true
+        }) {
+            self.events.bump();
         }
     }
 
@@ -12164,6 +12264,7 @@ mod tests {
         let HostState::OwnedElsewhere {
             host_identity,
             owner: refusal,
+            ..
         } = frozen
         else {
             unreachable!("wait_for_state checks the phase");
@@ -17427,7 +17528,8 @@ mod tests {
                     HostState::EnvironmentChanging {
                         starting: true,
                         direction: farhelm_proto::LifecycleDirection::Resuming,
-                        requested_at: unix_millis(),
+                        requested_at: Some(unix_millis()),
+                        observed_at: None,
                     },
                 )
                 .await;
@@ -17518,6 +17620,10 @@ mod tests {
             WhenStatusUnanswered::DialAnyway,
             WhenStatusUnanswered::RetryLater,
         ] {
+            assert_eq!(
+                environment_gate(Ok(EnvironmentStatus::Suspending), policy),
+                EnvironmentGate::Suspending
+            );
             assert_eq!(
                 environment_gate(Ok(EnvironmentStatus::Stopped), policy),
                 EnvironmentGate::Stopped
@@ -17854,6 +17960,151 @@ mod tests {
             .unwrap();
     }
 
+    /// A provider answer cannot resolve who owns the supervisor. Retry
+    /// must keep that refusal and its Take over identity, but still show
+    /// the suspension so Hosts can withhold competing actions. Only a
+    /// fresh check can clear it, even if that check also prevents dialing.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn retry_keeps_an_observed_suspension_beside_an_ownership_refusal() {
+        let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Running));
+        let (fixture, host) = sandbox_fixture(
+            Arc::clone(&source),
+            Script {
+                owner_refusal: Some(farhelm_proto::HelmOwnerRefusal {
+                    tag: "ab12".into(),
+                    owner_revision: "owner-1".into(),
+                    connected: true,
+                    last_connected_at: 42,
+                }),
+                ..Script::default()
+            },
+        )
+        .await;
+        let manager = &fixture.manager;
+        let mut published = status_receiver(manager, host);
+        let original = manager
+            .wait_for_state(host, |state| {
+                matches!(
+                    state,
+                    HostState::OwnedElsewhere {
+                        suspending_observed_at: None,
+                        ..
+                    }
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(fixture.transport.attempts(host).len(), 1);
+
+        // Wait for each Retry to settle. The provider answer alone does
+        // not prove the final refusal publication kept the new evidence.
+        let mut first_observed = None;
+        for answer in [
+            EnvironmentStatus::Suspending,
+            EnvironmentStatus::Suspending,
+            EnvironmentStatus::Missing("Delete this host".into()),
+        ] {
+            let prior = published.borrow().refusal_attempt;
+            source.answer(Ok(answer.clone()));
+            assert!(manager.retry_now(host).await.unwrap());
+            let mut state = tokio::time::timeout(
+                Duration::from_secs(600),
+                published.wait_for(|s| s.refusal_attempt > prior),
+            )
+            .await
+            .expect("Retry should settle the refusal")
+            .unwrap()
+            .state
+            .clone();
+            let HostState::OwnedElsewhere {
+                suspending_observed_at,
+                ..
+            } = &mut state
+            else {
+                panic!("lost ownership refusal: {state:?}");
+            };
+            if answer == EnvironmentStatus::Suspending {
+                let observed = suspending_observed_at
+                    .take()
+                    .expect("missing suspension time");
+                assert_eq!(*first_observed.get_or_insert(observed), observed);
+                let checks = source.checks().len();
+                assert!(
+                    tokio::time::timeout(REPROBE_INTERVAL * 2, source.wait_for_checks(checks + 1))
+                        .await
+                        .is_err(),
+                    "a refusal stays frozen"
+                );
+            }
+            assert_eq!(state, original);
+            assert_eq!(fixture.transport.attempts(host).len(), 1);
+        }
+        assert_eq!(fixture.transport.releases(host), 2);
+    }
+
+    /// An external suspension can fall back to Running. The actor must
+    /// close stale masters even when it never observes a completed pause,
+    /// and must not attribute the operation to Farhelm or dial mid-pause.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_suspending_sandbox_waits_for_confirmation_or_running() {
+        use crate::tensorlake::api::SandboxStatus;
+        let sandboxes = ScriptedEnvironments::new(sandbox_status(SandboxStatus::Suspending));
+        let (fixture, host) = sandbox_fixture(Arc::clone(&sandboxes), Script::default()).await;
+        let manager = &fixture.manager;
+        let first = manager
+            .wait_for_state(host, |state| {
+                matches!(state, HostState::EnvironmentChanging { .. })
+            })
+            .await
+            .unwrap();
+        assert!(matches!(
+            first,
+            HostState::EnvironmentChanging {
+                direction: farhelm_proto::LifecycleDirection::Suspending,
+                requested_at: None,
+                observed_at: Some(1..),
+                starting: false,
+            }
+        ));
+        sandboxes.wait_for_checks(3).await;
+        assert_eq!(manager.state(host), Some(first));
+        assert_eq!(fixture.transport.releases(host), 1);
+        assert!(fixture.transport.attempts(host).is_empty());
+
+        sandboxes.answer(sandbox_status(SandboxStatus::Running));
+        manager
+            .wait_for_state(host, HostState::is_connected)
+            .await
+            .unwrap();
+        assert_eq!(fixture.transport.attempts(host).len(), 1);
+
+        // The next suspension completes. Only then can the actor report
+        // Suspended, and the observer still has no evidence of who asked.
+        assert_eq!(fixture.transport.releases(host), 1);
+        sandboxes.answer(sandbox_status(SandboxStatus::Suspending));
+        assert!(manager.retry_now(host).await.unwrap());
+        manager
+            .wait_for_state(host, |state| {
+                matches!(state, HostState::EnvironmentChanging { .. })
+            })
+            .await
+            .unwrap();
+        assert_eq!(fixture.transport.releases(host), 2);
+        sandboxes.answer(sandbox_status(SandboxStatus::Suspended));
+        let confirmed = manager
+            .wait_for_state(host, |state| matches!(state, HostState::Suspended { .. }))
+            .await
+            .unwrap();
+        assert!(matches!(
+            confirmed,
+            HostState::Suspended {
+                suspended_by_farhelm_at: None,
+                ..
+            }
+        ));
+        assert_eq!(fixture.transport.attempts(host).len(), 1);
+    }
+
     /// Why: dialing a suspended sandbox is refused by the gateway at best
     /// and hangs on a stale shared connection at worst; the host must read
     /// Suspended instead, cost one API call per re-probe, and come back on
@@ -18164,6 +18415,45 @@ mod tests {
         );
     }
 
+    /// A failed dial says nothing about compute. Keep a Running answer
+    /// through that failure, but discard it as soon as the next check
+    /// goes unanswered, even though the host remains unreachable.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn an_unanswered_check_replaces_running_after_a_failed_dial() {
+        let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Running));
+        let (fixture, host) = sandbox_fixture(
+            Arc::clone(&source),
+            Script {
+                reachable: false,
+                ..Script::default()
+            },
+        )
+        .await;
+        let manager = &fixture.manager;
+        let observation = || {
+            manager
+                .snapshots()
+                .into_iter()
+                .find(|snapshot| snapshot.id == host)
+                .unwrap()
+                .environment_status
+        };
+        manager
+            .wait_for_state(host, |state| matches!(state, HostState::Unreachable { .. }))
+            .await
+            .unwrap();
+        assert_eq!(observation(), Some(EnvironmentStatus::Running));
+        source.answer(Err(StatusUnanswered("provider unavailable".into(), None)));
+        manager.wait_for_state(host, |state| {
+            matches!(state, HostState::Unreachable { last_error, .. } if last_error.contains("provider unavailable"))
+        }).await.unwrap();
+        assert_eq!(observation(), None);
+        assert!(
+            manager.running_seen_at(host).is_some(),
+            "earlier Running still retires old suspension stamps"
+        );
+    }
+
     /// A status lookup can spend the whole attempt waiting for a probe.
     /// The failure must name that boundary without inferring a supervisor
     /// dial or SSH invocation from the environment's normal route.
@@ -18214,6 +18504,10 @@ mod tests {
         assert!(last_error.contains("Delete this host"), "{last_error}");
         let published = status_receiver(&fixture.manager, host);
         let status = published.borrow();
+        assert!(matches!(
+            status.environment_status,
+            Some(EnvironmentStatus::Missing(_))
+        ));
         let detail = &status.connection_failure.as_ref().unwrap().detail;
         assert!(detail.contains("Checking host status"));
         assert!(detail.contains("Delete this host"));

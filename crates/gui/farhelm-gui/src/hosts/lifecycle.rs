@@ -198,7 +198,7 @@ fn ask(host: i64, mark: &Mark, window: &mut Window, cx: &mut App) -> Asked {
             HoverHelp::tooltip(ui.host_suspend_help()),
             Tier::Primary,
         )
-        .disabled_while(move |cx| host_lifecycle_refusal(host, cx)),
+        .disabled_while(move |cx| environment::lifecycle_refusal(host, cx)),
         host,
     )
     .line(line)
@@ -251,14 +251,14 @@ fn moved_on(host: i64, cx: &mut App) {
 }
 
 /// Send `verb` for `host` on its key, pressed with `mark` in `window` (the module docs): nothing when the window is
-/// inert, the registry no longer lists the host, a Suspend is no longer offered, or work is already in flight on its
-/// key.
+/// inert, the registry no longer lists the host, a Suspend is no longer offered, a change has started
+/// since the last draw, or work is already in flight on its key.
 fn send(host: i64, verb: Lifecycle, mark: Mark, window: AnyWindowHandle, cx: &mut App) {
     let current = match verb {
         Lifecycle::Suspend => offering_suspend(host, cx),
-        Lifecycle::Resume => {
-            listed(host, cx).filter(|_| host_lifecycle_refusal(host, cx).is_none())
-        }
+        Lifecycle::Resume => listed(host, cx).filter(|view| {
+            !offers::lifecycle_changing(&view.state) && host_lifecycle_refusal(host, cx).is_none()
+        }),
     };
     if current.is_none() {
         return;

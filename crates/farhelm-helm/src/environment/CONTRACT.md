@@ -91,8 +91,10 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 - R-JXS9S: The provider trait is the status source for every environment.
 - R-98BXK: A status lookup reports a successful status separately from an unanswered lookup, so a successful unknown
   state is never mistaken for an API failure.
-- R-K6QAM: Environment status distinguishes Running, Changing, Suspended, Stopped, Missing and an unknown provider state
-  (Tensorlake mapping in detail).
+- R-K6QAM: Environment status distinguishes Running, Changing, Suspending, Suspended, Stopped, Missing and an unknown
+  provider state (Tensorlake mapping in detail).
+- R-JKZVP: `EnvironmentHostView.running_state` reports Running, Uncertain or NotRunning from the binding, actor state
+  and latest provider observation. A blocked dial alone never proves an environment stopped.
 - R-BJG4Y: An unknown vendor state is not usable and is never dialed.
 - R-3RFY3: An unanswered status lookup dials anyway for Tensorlake, showing the API error only if that dial fails, and
   retries later for Podman.
@@ -157,8 +159,9 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 
 **Suspend, Resume and Stop and suspend**
 
-- R-43KJ4: The transient environment lifecycle host state carries its direction, request time and start-from-stopped
-  flag under wire phase `environment-changing`.
+- R-43KJ4: The transient environment lifecycle host state carries its direction, request or observation time and
+  start-from-stopped flag under wire phase `environment-changing`. A retained ownership refusal carries its own
+  suspension observation instead (detail).
 - R-BN33Z: An environment host's Suspend and Resume and a session's Stop and suspend answer within the 20-second host
   reply bound from their handler's start, Suspend and Resume replying 504 that the work carries on (in detail).
 - R-865W8: Tensorlake refusals before anything changes are local and immediate; a container host first checks its
@@ -317,13 +320,41 @@ enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_status_
 
 ### R-K6QAM: Status states
 
-Changing carries a reason; Suspended carries the time it was noticed and any resume-failure detail; the unknown state
-carries its reason. Tensorlake's Suspended, Suspending and resume-failed states all read as Suspended, and Missing
-includes a terminated sandbox.
+Changing and the unknown state each carry a reason. Suspending means the provider reports a suspension in progress.
+Suspended carries any resume failure. Tensorlake's Suspended and resume-failed both read as Suspended, while Suspending
+stays Suspending. Missing includes a terminated sandbox and carries the deletion remedy.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::tensorlake_status_translation_preserves_every_state,
 test:crates/farhelm-helm/src/manager.rs::the_environment_gate_decides_every_status
+
+### R-JKZVP: Whether an environment is running
+
+The host list projects `EnvironmentRunningState` locally. A connected host is `Running`. The provider handle decides
+exhaustively whether the binding records a resource ID or an outstanding create. A reservation alone, with neither
+record, no admitted install coordinates and no provider observation, is `NotRunning`.
+
+A provider answer still counts even if a legacy row lacks both records (R-SQ526). Both install coordinates together also
+count as evidence of a resource (R-W601X), so an unanswered check on such a row leaves it `Uncertain`. Neither kind of
+evidence authorizes deleting a same-name resource.
+
+For a disconnected host with evidence of a resource, use the actor's latest observation in this order.
+
+- Lifecycle transitions (including provider-reported Suspending) and deletion are `Uncertain` even if the last answer
+  before the operation was Running.
+- Confirmed Suspended (including a failed resume), Stopped and Missing are `NotRunning`. This includes a terminated
+  sandbox. Its host still needs Delete (R-BPR6W).
+- If the latest check answered Running, the environment is `Running` even if the dial or handshake failed.
+- Every unresolved case is `Uncertain`. This includes unfinished setup, a pending create without confirmation, unknown
+  status and an unanswered status check. An unanswered check supersedes an earlier Running answer even if the connection
+  failure looks the same.
+
+Changes in this evidence that change the projection wake the fleet feed (R-3FF5Q). The same view's optional `size` comes
+from the binding (Tensorlake's recorded resources, absent for Podman). Editing the recipe cannot change it (R-W34RE).
+
+enforced_by:
+test:crates/farhelm-helm/src/hosts.rs::running_state_distinguishes_connection_evidence_from_provider_status,
+test:crates/farhelm-helm/src/hosts.rs::session_owned_hosts_stay_listed_with_offline_manager_metadata, review
 
 ### R-BJG4Y: Unknown vendor states
 
@@ -531,11 +562,20 @@ enforced_by: review
 
 ### R-43KJ4: The changing state on the wire
 
-`HostState::EnvironmentChanging` and its UI projection carry `LifecycleDirection` (suspending or resuming), the request
-time in Unix milliseconds (`requested_at: i64`), and `starting: bool` (true only for starting a stopped container). The
+`HostState::EnvironmentChanging` and its UI projection carry `LifecycleDirection` (suspending or resuming),
+`starting: bool` (true only for starting a stopped container) and exactly one time in Unix milliseconds. Farhelm's own
+transitions set `requested_at: Option<i64>`. When the provider reports Suspending outside such a request, only
+`observed_at: Option<i64>` is set, so the UI can say when Farhelm noticed it without guessing who asked (R-VX6TW). The
 UI channel, diagnostics and `farhelm agent hosts` all use the phase `environment-changing`.
 
+When Retry finds a sandbox suspending under an existing ownership refusal, the phase stays `owned-elsewhere` (R-QPEP8).
+`HostState::OwnedElsewhere` and its UI projection carry the helm's first observation time in Unix milliseconds in
+`suspending_observed_at: Option<i64>`, omitted from the wire when absent. This is the helm's own evidence. The
+supervisor's refusal and the identity and revision checks for Take over stay unchanged.
+
 enforced_by: test:crates/farhelm-helm/src/hosts.rs::environment_lifecycle_intent_projects_without_claiming_suspension,
+test:crates/farhelm-helm/src/hosts.rs::observed_suspension_projects_with_no_request_time,
+test:crates/farhelm-helm/src/hosts.rs::observed_suspension_preserves_the_ownership_refusal,
 test:crates/farhelm-helm/src/agent_requests.rs::hosts_are_projected_with_the_helms_own_phase_vocabulary
 
 ### R-BN33Z: Bounded lifecycle replies
