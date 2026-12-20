@@ -17,6 +17,8 @@
 //! steady-state connection manager.
 
 mod agent_endpoints;
+#[cfg(feature = "test-seams")]
+pub use agent_endpoints::CLAUDE_TOKENLESS_AUTH_TOKEN;
 /// The release asset inventory (plan §1) — the archive and binary names a
 /// GitHub release publishes. Drives every Rust payload source directly
 /// (this module's own docstring is the authoritative account of who reads

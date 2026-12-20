@@ -35,16 +35,6 @@ links the current step to its larger objective and goes before any assignment (`
 
 ## Plan decisions to revisit
 
-- **Revisit delivering the credential drift tests with Claude's tokenless check failing.** On 2026-12-19 the landing
-  monitor answered a block on your behalf: on a clean host, Claude Code 2.1.353 asks for a login instead of sending a
-  prompt to a custom endpoint configured with no token, so a user whose local Claude-compatible server needs no
-  authentication cannot start a turn. The plan keeps its opt-in Claude tokenless drift check as written and delivers
-  with that one known failure, so a full drift run stays red until Farhelm handles tokenless Claude endpoints; the other
-  three credential checks must pass live. The alternatives were holding the plan until a product change for tokenless
-  Claude endpoints lands, or making the check pass with a dummy key or by accepting the login prompt, which would leave
-  the tokenless request untested. The product change itself is still needed. From plan `drift-credential-delivery`.
-  Plan: `plans/queue/claude-tokenless-endpoint.md`.
-
 - **Revisit discarding the output of background jobs left over from the startup PATH lookup.** On 2026-12-19 the landing
   monitor answered a block on your behalf. When the desktop app runs your login shell at startup to learn PATH, it now
   keeps a short excerpt of the shell's error output for its startup refusal. A background job that your startup files

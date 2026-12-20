@@ -491,10 +491,6 @@ consequences.
   — Maintainer tooling: `resolve_diff_since.merge_entry` (`scripts/spec-for:3135`) never upgrades a `mapping="base"`
   entry to `mapping="head"` at equal tier, leaving stale `--summaries`/`--index` text on follow-up manifest edits.
 
-- [`trailing-r-d550q-misstates-schema-107-and-109.md`](trailing-r-d550q-misstates-schema-107-and-109.md) — Spec text:
-  `R-D550Q` (`farhelm-helm/src/store/INTERNALS.md:55`) states schema 109 clears only Tensorlake hosts (it clears all
-  environment hosts including Podman) and omits `"codex_login"` from schema 107's credentials delete.
-
 - [`trailing-r-jc44e-omits-uninstall-and-ssh-202-handoffs.md`](trailing-r-jc44e-omits-uninstall-and-ssh-202-handoffs.md)
   — Spec text: `R-JC44E` (`farhelm-helm/CONTRACT.md:104`) tightened its `Only ...` list of 202 Accepted handoffs in a
   way that omits confirmed host uninstall and interactive SSH sign-in handoffs.

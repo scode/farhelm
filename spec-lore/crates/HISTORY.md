@@ -5,6 +5,10 @@ or removing a cited rule; nothing here is a current rule.
 
 ## Agent credentials
 
+- 2026-12-19 (R-ZCNA5): the maintainer confirmed replacing the empty `ANTHROPIC_AUTH_TOKEN` with `farhelm-tokenless`
+  when no token is selected for a Claude endpoint. The endpoint must ignore the resulting bearer header (R-K9KZ9).
+  Source: planning of claude-tokenless-endpoint.
+
 - 2026-12-19 (R-EWAC4): the maintainer confirmed that the OS error on a failed GitHub token read is useful and may be
   shown. Invalid bytes can be the token itself, so decoding failures still get fixed text.
 

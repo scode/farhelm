@@ -17,6 +17,9 @@ R-ANTM3, in the launch-agent-options part, lists every harness's Guarded flags.
 **Launch and credentials**
 
 - R-7GQP7: Claude Code authenticates directly with a consumer subscription, unmodified.
+- R-K9KZ9: For a tokenless Claude API endpoint, Farhelm sets `ANTHROPIC_AUTH_TOKEN` to the fixed placeholder
+  `farhelm-tokenless` so Claude Code sends turns without prompting for sign-in. The endpoint receives
+  `Authorization: Bearer farhelm-tokenless` and must ignore it (accepted caveat, unlike Codex under R-0ZXXC).
 - R-BEPWX: On each host made from a recipe, Farhelm adds Claude Code's missing first-run setting to the default
   ~/.claude.json once, in both credential modes (None and API endpoint); existing choices win; R-AHMF8 allows this edit.
 - R-DJAXT: For disposable session hosts, setup also seeds the missing home-directory workspace trust entry for Claude;
@@ -80,6 +83,21 @@ R-ANTM3, in the launch-agent-options part, lists every harness's Guarded flags.
 Farhelm does not modify or intermediate that authentication.
 
 enforced_by: review
+
+### R-K9KZ9: Tokenless Claude API endpoints
+
+When a recipe or ordinary SSH host selects a Claude API endpoint without a named token, Farhelm sets
+`ANTHROPIC_AUTH_TOKEN` to the fixed nonempty placeholder `farhelm-tokenless` (R-ZCNA5). Claude Code treats an empty or
+unset token as signed out and refuses turns with a login prompt. Setting `ANTHROPIC_API_KEY` would trigger a custom-key
+confirmation dialog in the terminal.
+
+Claude Code has no flag to omit `Authorization` for direct `ANTHROPIC_BASE_URL` endpoints. The endpoint must ignore
+`Authorization: Bearer farhelm-tokenless`. A gateway that rejects that header or requires custom headers belongs under
+None (R-WFWGH).
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/agent_endpoints.rs::claude_environment_carries_only_the_selected_mode,
+test:crates/farhelm/tests/e2e/real_agent_capture/drift/credential_delivery.rs::drift_claude, review
 
 ### R-BEPWX: Claude's first-run setting on recipe hosts
 

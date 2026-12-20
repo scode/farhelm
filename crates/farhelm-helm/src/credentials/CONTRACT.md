@@ -117,7 +117,8 @@ R-..." adds only what this module does past that product rule.
   completed credentials step.
 - R-FZTH7: Each host's nonsecret delivery record (`hosts.tensorlake_credential_delivery`) is read and written at runtime
   only by the delivery component, except that identity adoption removes its state-file stamps. A schema upgrade may
-  rewrite or remove stamps for retired credentials or invalidate stamps to force reconciliation (R-VRQS8).
+  rewrite or remove stamps for retired credentials or invalidate stamps to force reconciliation (R-VRQS8). Schema 111
+  invalidates tokenless Claude launch stamps on recipe and ordinary SSH hosts.
 
 **Connections and replacement pushes**
 
@@ -446,7 +447,7 @@ The record is the nullable `hosts.tensorlake_credential_delivery` JSON column; i
 Ordinary SSH hosts keep their record in the same column. Identity adoption removes the record's state-file stamps in the
 adoption's own transaction (R-KYHFQ), because they describe files written to the install being replaced.
 
-Two schema upgrades in `store.rs` depend on the record's JSON field names (R-VRQS8).
+These schema upgrades in `store.rs` depend on the record's JSON field names (R-VRQS8).
 
 - Schema 107 (`REMOVE_SUBSCRIPTION_LOGINS`) sets `Subscription` stamps at `$.claude_environment` and
   `$.codex_environment` to null (unknown). At `$.claude` and `$.codex` it changes `Subscription` to `Absent`, which
@@ -455,10 +456,17 @@ Two schema upgrades in `store.rs` depend on the record's JSON field names (R-VRQ
 - Schema 109 sets every known `$.claude_environment` stamp on a recipe host to null. Even a `Cleared` stamp can predate
   a delivery the helm never recorded. This forces a refresh of the shared launch file without changing either agent's
   settings stamps.
+- Schema 111 sets `$.claude_environment` to null wherever `$.claude_environment.Endpoint.credential` is JSON null. The
+  stamp cannot distinguish an empty token from the placeholder (R-ZCNA5). Recipe hosts and ordinary SSH hosts both need
+  the shared file refreshed on reconnect. The `json_valid` guard skips malformed records. Replaying the step would
+  invalidate current tokenless stamps too.
 
 enforced_by:
 test:/crates/farhelm-helm/src/credentials_tests.rs::schema_107_drops_subscription_logins_and_preserves_everything_else,
-test:/crates/farhelm-helm/src/store.rs::schema_109_refreshes_a_container_once_and_leaves_its_ssh_place_alone, review
+test:/crates/farhelm-helm/src/store.rs::schema_109_refreshes_a_container_once_and_leaves_its_ssh_place_alone,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_111_refreshes_tokenless_claude_on_recipe_hosts_once,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_111_refreshes_tokenless_claude_on_ssh_hosts_once,
+review
 
 ### R-XVWGW: The connection's lifetime lease
 

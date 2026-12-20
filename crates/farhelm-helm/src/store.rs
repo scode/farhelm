@@ -372,7 +372,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 110;
+pub(crate) const SCHEMA_VERSION: i64 = 111;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -3326,6 +3326,7 @@ pub struct HelmStore {
 /// - 109: invalidate the Claude launch stamp on recipe hosts so delivery also clears unrecorded subscriptions.
 /// - 110: `session_seen.seen_marked_at`, the helm's wall-clock time of the latest seen mark, NULL for rows marked
 ///   before the upgrade. See [`add_seen_marked_at`].
+/// - 111: refresh tokenless Claude endpoints on both recipe and ordinary SSH hosts.
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -3679,7 +3680,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 110;",
+              PRAGMA user_version = 111;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -5810,6 +5811,21 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         tx.execute_batch("PRAGMA user_version = 110;")
             .context("migrating helm.db to schema version 110")?;
         version = 110;
+    }
+    if version == 110 {
+        // The stamp describes the user's selection, so it can't distinguish
+        // an old empty token from the placeholder (R-ZCNA5). Invalidate just
+        // that slot once. CASE keeps malformed records for delivery to report.
+        tx.execute_batch(
+            "UPDATE hosts
+             SET tensorlake_credential_delivery = json_set(tensorlake_credential_delivery, '$.claude_environment', NULL)
+             WHERE CASE WHEN json_valid(tensorlake_credential_delivery)
+                   THEN json_type(tensorlake_credential_delivery, '$.claude_environment.Endpoint.credential') = 'null'
+                   ELSE 0 END;
+             PRAGMA user_version = 111;",
+        )
+        .context("migrating helm.db to schema version 111")?;
+        version = 111;
     }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
@@ -19207,6 +19223,68 @@ mod tests {
         drop(store);
         let store = HelmStore::open(&path).await.unwrap();
         assert_eq!(record(&store, container), settled);
+    }
+
+    /// A missing JSON path and a tokenless endpoint both extract as SQL
+    /// NULL. Only the explicit JSON null should trigger a refresh. Unrelated
+    /// records (even malformed ones) must survive the upgrade byte for byte.
+    #[farhelm_testtrace::test]
+    async fn schema_111_invalidates_only_explicitly_tokenless_claude_stamps() {
+        let (dir, store) = fresh_store().await;
+        let records = [
+            r#"{"claude_environment":{"Endpoint":{"base_url":"https://local.example","credential":null}},"github":"Absent","claude":"Cleared"}"#,
+            r#"{"claude_environment":{"Endpoint":{"credential":{"name":"work"}}}}"#,
+            r#"{"claude_environment":{"Endpoint":{}}}"#,
+            r#"{"claude_environment":"Cleared"}"#,
+            r#"{"codex_environment":{"Endpoint":{"credential":null}}}"#,
+            "{bad json",
+        ];
+        let mut hosts = Vec::new();
+        for (i, record) in records.iter().enumerate() {
+            let host = store
+                .add_ssh_host(&format!("build@node{i}.example"), None, None)
+                .await
+                .unwrap();
+            assert_eq!(
+                store
+                    .conn
+                    .lock()
+                    .execute(
+                        "UPDATE hosts SET tensorlake_credential_delivery = ?2 WHERE id = ?1",
+                        rusqlite::params![host, record],
+                    )
+                    .unwrap(),
+                1
+            );
+            hosts.push(host);
+        }
+        store
+            .conn
+            .lock()
+            .execute_batch("PRAGMA user_version = 110;")
+            .unwrap();
+        drop(store);
+        let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        assert_eq!(store.schema_version, SCHEMA_VERSION);
+        for (i, host) in hosts.into_iter().enumerate() {
+            let actual: String = store
+                .conn
+                .lock()
+                .query_row(
+                    "SELECT tensorlake_credential_delivery FROM hosts WHERE id = ?1",
+                    [host],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            if i == 0 {
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(&actual).unwrap(),
+                    serde_json::json!({"claude_environment":null,"github":"Absent","claude":"Cleared"})
+                );
+            } else {
+                assert_eq!(actual, records[i]);
+            }
+        }
     }
 
     /// Why: an upgrade must keep every session's seen state (a lost record

@@ -230,6 +230,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   just opened. Instead, that tab ignores pointer closes until the pointer leaves it once. Keyboard access stays
   immediate.
 
+- 2026-12-19 (R-K9KZ9): the maintainer confirmed that Claude Code should send a fixed placeholder to tokenless endpoints
+  on recipe and SSH hosts, accepting that these endpoints must ignore the bearer header. Claude Code 2.1.353 refused
+  turns with an empty token. Source: planning of claude-tokenless-endpoint.
+
 ## Durability and upgrades
 
 - 2026-10-10 (R-XJFA6, R-5CAC5): confirmed that the cleanup and resume rules cover single ordinary failures, accepting

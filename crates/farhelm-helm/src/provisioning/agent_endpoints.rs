@@ -10,17 +10,22 @@ use farhelm_common::recipe_credentials::{
 };
 use serde_json::{Map, Value};
 
+/// Claude Code asks for sign-in with an empty token, even against a local server. The
+/// placeholder is public and the server has to ignore it (R-ZCNA5, R-K9KZ9).
+pub const CLAUDE_TOKENLESS_AUTH_TOKEN: &str = "farhelm-tokenless";
+
 /// Compose Claude's part of a new snapshot: the API endpoint's keys, or nothing for None. The snapshot is complete,
 /// so a host whose earlier snapshot carried other Claude keys (such as a `CLAUDE_CODE_OAUTH_TOKEN` from the removed
-/// subscription mode) loses them with the next delivery. A tokenless Claude endpoint retains the empty token value
-/// the old settings writer assigned.
+/// subscription mode) loses them with the next delivery.
 pub(super) fn claude_environment(endpoint: Option<ResolvedEndpoint>) -> RecipeCredentials {
     let env = if let Some(endpoint) = endpoint {
         [
             ("ANTHROPIC_BASE_URL".into(), endpoint.base_url),
             (
                 "ANTHROPIC_AUTH_TOKEN".into(),
-                endpoint.token.unwrap_or_default(),
+                endpoint
+                    .token
+                    .unwrap_or_else(|| CLAUDE_TOKENLESS_AUTH_TOKEN.into()),
             ),
         ]
         .into()
@@ -306,7 +311,7 @@ mod tests {
     /// Each mode writes a complete snapshot, so a new launch cannot inherit
     /// variables from an earlier delivery mode through the managed file.
     /// Specified: API endpoint mode yields exactly the base URL and auth token
-    /// keys (an empty token when none is selected), and None yields no keys.
+    /// keys (the public placeholder when no token is selected), and None yields no keys.
     #[test]
     fn claude_environment_carries_only_the_selected_mode() {
         for token in [Some("fictional-new"), None] {
@@ -323,7 +328,7 @@ mod tests {
                     ("ANTHROPIC_BASE_URL".into(), "https://new.test".into()),
                     (
                         "ANTHROPIC_AUTH_TOKEN".into(),
-                        token.unwrap_or_default().into()
+                        token.unwrap_or("farhelm-tokenless").into()
                     ),
                 ]
                 .into()
