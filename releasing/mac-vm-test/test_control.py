@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import Mock
 import uuid
 
 from control import Control, Refused, atomic_json
@@ -180,6 +181,31 @@ class OwnershipTests(unittest.TestCase):
         journal = self.control.journal.read_text()
         self.assertIn('| result |', journal)
         self.assertIn('Live VM state is running', journal)
+
+    def test_start_leaves_disk_alone_until_guest_answers(self):
+        """Polling capacity during ASIF attachment can prevent the VM from starting.
+
+        Even a live Tart process has to wait through a failed guest probe before
+        the controller can safely ask Tart for the running state.
+        """
+        probes = []
+
+        def booting(argv, **kwargs):
+            """Distinguish a failed round trip from one that reached the guest."""
+            probes.append(argv[1])
+            if probes == ['exec']:
+                raise subprocess.CalledProcessError(1, argv)
+            return self.fake(argv, **kwargs)
+
+        def spawn(*args, **kwargs):
+            """Observe only the commands issued after the stopped-state check."""
+            self.assertEqual(self.state, 'stopped')
+            self.control.runner = booting
+            self.state = 'running'
+            return Mock(pid=12345, poll=lambda: None)
+
+        self.control.start('mac', spawner=spawn)
+        self.assertEqual(probes, ['exec', 'exec', 'get'])
 
     def test_remote_mac_starts_headless_and_needs_only_background_readiness(self):
         """A remote peer must boot without a GUI login and have its own SSH and user domain."""
