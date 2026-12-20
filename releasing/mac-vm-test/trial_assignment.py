@@ -9,20 +9,16 @@ from control import Refused
 from trial_guest import FRESH, INSTALLER, UPDATER
 
 
-def assignment(run, pair, task_id):
-    """Describe the exact owned window and the only commands to type there.
+def p0_steps(run, pair, before_upgrade=()):
+    """Keep the staged commands and branch labels identical in both operator flows.
 
-    The caller stages and verifies this pair before sending this message.
-    Keep the success signals here explicit. A returned shell prompt by itself
-    says nothing about whether it's safe to take the next action.
+    The installer can seed P1 between provisioning and the upgrade. A trial never
+    asks for this, even though it uses the same two hosts.
     """
     entry = run.selected(pair)
-    window = entry['guests']['mac']['name']
     candidate = run.data['plan']['candidate']
     old = entry['previous']
     initial = candidate if pair == FRESH else old
-    sources = ' and '.join(f'{ORIGIN}/{tag}/install.sh' for tag in
-                           ([candidate] if pair == FRESH else [old, candidate]))
     steps = [
         f'Run `~/trial/install`. It installs and launches {initial}. Require INSTALLED AND LAUNCHED '
         f'in Terminal and {initial.removeprefix("v")} in Farhelm. Dismiss an older Welcome card with '
@@ -41,6 +37,7 @@ def assignment(run, pair, task_id):
             f'Use the plus below Local → Add host → SSH. Enter exactly `{alias}`, Tailscale off, Alias '
             'blank. Press Return once in the verified destination field to submit. Verify the Linux '
             'destination and use plain Set up once if offered. Wait for that host to connect.',
+            *before_upgrade,
             'Keep Farhelm running. Run `~/trial/upgrade` and require INSTALLED WHILE RUNNING.',
         ])
         report += ', Linux setup and connection'
@@ -89,6 +86,18 @@ def assignment(run, pair, task_id):
         report += ', both host connections and update actions, each agent host, model, answer, prompt return, '
         report += 'and whether each question was typed in the visible terminal after a blank Initial prompt'
 
+    return steps, report
+
+
+def assignment(run, pair, task_id):
+    """The rehearsal needs one reply for the pair and no release evidence."""
+    entry = run.selected(pair)
+    window = entry['guests']['mac']['name']
+    candidate = run.data['plan']['candidate']
+    old = entry['previous']
+    sources = ' and '.join(f'{ORIGIN}/{tag}/install.sh' for tag in
+                           ([candidate] if pair == FRESH else [old, candidate]))
+    steps, report = p0_steps(run, pair)
     actions = '\n'.join(f'{i}. {step}' for i, step in enumerate(steps, 1))
     return f"""**{task_id}** · Tart window `{window}`
 Complete this sequence in order. Reply once at the end or first stop.
