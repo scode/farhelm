@@ -162,6 +162,11 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
 - R-T55K8: The managed Ubuntu digest and login user are implementation choices, not specified.
 - R-FV4SS: Proxy variables come from the place host's systemd user manager; builds get the check's observation in their
   private environment and the preparer imports it in memory.
+- R-Q0BDK: Raw user-manager environment output (`busctl` / `systemctl --user show-environment`) stays private; Podman
+  probe, place, and build failures surface bounded, control-escaped command stderr, exit status, and OS/timeout errors
+  with proxy URL userinfo/passwords (and any Farhelm-supplied secrets) masked, leaving `no_proxy` and unauthenticated
+  proxy hosts readable. Verified place errors omit machine IDs, UIDs and check/proof digests. See detail for short
+  passwords and transformed credentials.
 - R-QXJ36: Image helpers never write the boot `environment.d` file, and every capture removes it first, refusing the
   capture if removal fails.
 - R-G3FTE: A prepared image built on an older release's software image still carries that image's proxy file,
@@ -657,6 +662,20 @@ enforced_by: review
 
 enforced_by: test:podman/failure_tests.rs::cold_build_sends_exact_proxy_values_only_as_private_input,
 test:crates/farhelm-helm/src/environment/podman_probe.rs::probe_falls_back_to_exact_systemctl_environment
+
+### R-Q0BDK: What a failed Podman command can show
+
+In `script_with_proxy` (on both non-zero exit and transport/timeout failure), mask the userinfo and password (when at
+least four characters) of every authenticated proxy URL passed to the script, plus any Farhelm-supplied secret, rather
+than masking `no_proxy`/`NO_PROXY` entries or unauthenticated proxy hostnames. Accepted gap: exact-string masking cannot
+catch a tool that prints a transformed credential (for example, percent-decoded). Verified place commands keep
+`R-M94MJ`'s and `R-PZCF1`'s proof rules and never include raw machine-ID/UID values or check/proof digests in errors.
+
+enforced_by: test:podman_probe.rs::failed_probe_and_place_command_quote_only_status_and_stderr,
+test:podman_probe.rs::manager_read_errors_never_quote_either_environment_command,
+test:podman/tests.rs::a_failed_setup_script_shows_its_error_with_proxy_values_masked,
+test:podman/failure_tests.rs::cold_provider_command_failures_cleanup_each_reachable_phase,
+test:podman/failure_tests.rs::failed_initial_proxy_restart_leaves_installation_unadmitted, review
 
 ### R-QXJ36: No boot proxy file in captures
 

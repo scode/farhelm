@@ -21,6 +21,8 @@ fn original_endpoint() -> PodmanPlaceIdentity {
 /// returning the same error text as a destructive implementation.
 #[derive(Default)]
 struct Model {
+    /// Fail the selected prerequisite with output meant only for the GUI.
+    fail_probe_arg: Option<&'static str>,
     /// Change the host behind the same registry destination. The cached
     /// probe is deliberately free to retain its old observation.
     place_identity: Option<&'static str>,
@@ -81,6 +83,11 @@ impl PlaceCommands for Commands {
     async fn run(&self, _: &BaseRoute, argv: &[String]) -> anyhow::Result<String> {
         use crate::environment::podman_probe::PLACE_IDENTITY_READ;
 
+        if let Some(arg) = self.model.lock().unwrap().fail_probe_arg
+            && argv.last().is_some_and(|last| last == arg)
+        {
+            anyhow::bail!("private-marker");
+        }
         Ok(match argv[0].as_str() {
             "uname" if argv[1] == "-s" => "Linux".into(),
             "uname" => "x86_64".into(),
@@ -106,6 +113,7 @@ impl PlaceCommands for Commands {
         _: &BaseRoute,
         argv: &[String],
         bound: Duration,
+        _: Option<&str>,
     ) -> anyhow::Result<CommandResult> {
         {
             let mut model = self.model.lock().unwrap();
@@ -325,6 +333,55 @@ async fn fixture_on(store: HelmStore, place: HostId) -> (Podman, Arc<Commands>) 
         Arc::new(NoInstaller),
     );
     (provider, commands)
+}
+
+/// The reconnect log and an agent's launch refusal share the same
+/// observation as the GUI. Both an early uname failure and the last,
+/// optional identity read must keep the command detail local.
+#[farhelm_testtrace::test]
+async fn cached_probe_errors_keep_command_output_in_the_gui() {
+    use crate::environment::podman_probe::PLACE_IDENTITY_READ;
+    for arg in ["-s", PLACE_IDENTITY_READ] {
+        let (_directory, provider, commands, host) = fixture().await;
+        let row = commands.session_row(host).await;
+        provider.0.places.ready(&row).unwrap();
+        commands.model.lock().unwrap().fail_probe_arg = Some(arg);
+        provider.0.places.invalidate_check(host);
+        let expected = original_endpoint();
+        let error = provider
+            .place(PlaceTarget::claimed(host, &expected))
+            .await
+            .err()
+            .unwrap();
+        assert!(!format!("{error:#} {error:#?}").contains("private-marker"));
+        assert!(
+            error
+                .downcast_ref::<crate::diagnostic::CommandFailure>()
+                .unwrap()
+                .detail()
+                .contains("private-marker")
+        );
+        let reason = |places: Vec<EnvironmentPlace>| {
+            places
+                .into_iter()
+                .find(|p| p.place == Place::PodmanHost(host))
+                .unwrap()
+                .reason
+                .unwrap()
+        };
+        let desktop = reason(provider.places_for_gui().await.unwrap());
+        assert!(desktop.contains("private-marker"), "{desktop}");
+        assert_eq!(
+            provider.0.places.view(&row).unwrap().reason.unwrap(),
+            desktop
+        );
+        let admission = reason(provider.places().await.unwrap());
+        assert_eq!(admission, error.to_string());
+        assert_eq!(
+            provider.0.places.ready(&row).err().unwrap().to_string(),
+            admission
+        );
+    }
 }
 
 /// An unanswered helper send retains its pre-send name. Retrying cleanup
@@ -943,9 +1000,8 @@ async fn unresolved_commit_absence_retains_ownership_until_positive_identity() {
 /// A failed build step must still say why it stopped: R-XSY62 has the build
 /// name the base's missing requirement, and a failed package install is only
 /// diagnosable from its last lines. The script runs with the container
-/// host's proxies exported, so whatever a tool echoes of them (the whole URL,
-/// or just its credentials) must be masked before the text reaches the host's
-/// details, while the rest of the message stays readable.
+/// host's proxies exported. The host and bypass list explain the routing
+/// decision. Only the credentials should disappear from that explanation.
 #[test]
 fn a_failed_setup_script_shows_its_error_with_proxy_values_masked() {
     let proxies = BTreeMap::from([
@@ -953,21 +1009,63 @@ fn a_failed_setup_script_shows_its_error_with_proxy_values_masked() {
             "https_proxy".to_string(),
             "http://builder:hunter22@proxy.example:3128".to_string(),
         ),
-        ("no_proxy".to_string(), String::new()),
+        ("no_proxy".to_string(), "localhost,.example".into()),
+        ("NO_PROXY".to_string(), "bypass@internal".into()),
+        ("HTTP_PROXY".to_string(), "http://plain.example:9090".into()),
+        (
+            "ALL_PROXY".to_string(),
+            "http://other:abc@short.example".into(),
+        ),
     ]);
     let missing = super::super::script_failure_output("the base is missing curl\n", &proxies);
     assert_eq!(missing, "the base is missing curl");
 
     let echoed = super::super::script_failure_output(
         "E: Failed to fetch via http://builder:hunter22@proxy.example:3128\n\
-         proxy auth builder:hunter22 refused; password hunter22\n",
+         proxy auth builder:hunter22 refused; password hunter22\n\
+         http://plain.example:9090 localhost,.example bypass@internal\n\
+         other:abc@short.example abc\n",
         &proxies,
     );
-    for secret in ["hunter22", "builder:", "proxy.example:3128"] {
+    for secret in ["hunter22", "builder:", "other:abc"] {
         assert!(!echoed.contains(secret), "{secret:?} leaked: {echoed}");
     }
     assert!(echoed.contains("E: Failed to fetch via"), "{echoed}");
     assert!(echoed.contains("refused; password"), "{echoed}");
+    assert!(echoed.contains("@proxy.example:3128"));
+    assert!(echoed.contains("http://plain.example:9090 localhost,.example bypass@internal"));
+    assert!(echoed.ends_with("@short.example abc"));
+}
+
+/// A password containing a control must still match before escaping. The
+/// same control in a path must survive, even when build bookkeeping applies
+/// the display limit again to a setup error.
+#[test]
+fn setup_masks_before_escaping_and_bounds_the_rendered_tail() {
+    let proxies = BTreeMap::from([(
+        "https_proxy".into(),
+        "http://builder:hunt\u{202e}er@proxy.example".into(),
+    )]);
+    let tail = super::super::script_failure_output(
+        &format!(
+            "{}auth hunt\u{202e}er\r\nbad\u{202e}file",
+            "old\n".repeat(15)
+        ),
+        &proxies,
+    );
+    assert_eq!(
+        tail,
+        format!(
+            "{}auth [proxy setting hidden]\nbad\\u{{202e}}file",
+            "old\n".repeat(10)
+        )
+    );
+    assert_eq!(shown_failure(&tail), tail);
+
+    let long = format!("start{}\nend", "\x07".repeat(500));
+    let tail = super::super::script_failure_output(&long, &proxies);
+    assert_eq!(tail.chars().count(), 2000);
+    assert!(tail.ends_with("\\u{7}\nend"));
 }
 
 /// environment.d expansion and shell parsing have different escaping rules.
@@ -1041,6 +1139,7 @@ async fn private_script_input_preserves_proxy_bytes_and_cleans_its_file() {
             directory.path(),
             &argv,
             script.as_bytes(),
+            |stderr| super::super::mask_proxy_credentials(stderr, &values),
         )
         .await
         .unwrap();
@@ -1067,6 +1166,45 @@ async fn private_script_input_preserves_proxy_bytes_and_cleans_its_file() {
         );
         assert!(output.stderr.is_empty());
     }
+}
+
+/// An overflowing stderr pipe returns a capture error before the script
+/// caller sees an exit. A quote in the password makes escaping before
+/// masking observable even if the caller masks the final message again.
+#[farhelm_testtrace::test]
+async fn capture_masks_private_input_before_rendering_the_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let url = "https://builder:private\"marker@proxy.example";
+    let values = BTreeMap::from([("https_proxy".into(), url.to_owned())]);
+    // The 28-byte header leaves 36 bytes of the last 64-byte line.
+    // The capture cap splits the password after `private"m`, before
+    // exact matching runs. Earlier lines still have to be masked.
+    assert_eq!(format!("failed via {url} (retry)\n").len(), 64);
+    let script = r#"read -r proxy
+printf '%027d\n' 0 >&2
+i=0
+while [ "$i" -lt 2048 ]; do
+    printf 'failed via %s (retry)\n' "$proxy" >&2
+    i=$((i+1))
+done"#;
+    let error = crate::environment::podman_probe::private_input_for_test(
+        directory.path(),
+        &["sh".into(), "-c".into(), script.into()],
+        format!("{url}\n").as_bytes(),
+        |stderr| super::super::mask_proxy_credentials(stderr, &values),
+    )
+    .await
+    .expect_err("stderr must exceed the capture limit");
+    let reason = error.to_string();
+    assert!(reason.contains("exceeded"), "{reason}");
+    assert!(
+        reason.contains("failed via https://[proxy setting hidden]@proxy.example"),
+        "{reason}"
+    );
+    assert!(
+        !reason.contains("private") && !reason.contains("marker"),
+        "{reason}"
+    );
 }
 
 /// Pause and stop preserve different resources: Resume must continue a paused

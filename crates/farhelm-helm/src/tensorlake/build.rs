@@ -833,9 +833,9 @@ impl RecipeBuilds {
                 key,
                 events: ended,
             };
-            let result = work(progress.clone(), cancel)
-                .await
-                .map_err(|error| super::shell::shown(&error.to_string()));
+            let result = work(progress.clone(), cancel).await.map_err(|error| {
+                crate::environment::podman_probe::shown_failure(&error.to_string())
+            });
             // Owned work has settled. Retire admission before waking joiners
             // so a new attempt can never join this job's terminal result.
             drop(admission);

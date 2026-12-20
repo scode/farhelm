@@ -221,7 +221,8 @@ impl Commands {
             .iter()
             .any(|argv| argv.get(1).is_some_and(|arg| arg == "rm"))
     }
-    /// Refuse removal only after the selected phase actually failed.
+    /// Refuse helper removal and image lookup during cleanup. Earlier
+    /// commands must still succeed so the selected phase can fail first.
     pub(crate) fn fail_cleanup(&self) {
         self.state.lock().unwrap().cleanup_fails = true;
     }
@@ -389,6 +390,7 @@ impl PlaceCommands for Commands {
         _: &BaseRoute,
         argv: &[String],
         bound: Duration,
+        _: Option<&str>,
     ) -> anyhow::Result<CommandResult> {
         use crate::environment::podman_probe::{TEST_PLACE_IDENTITY, simulate_verified_place};
         simulate_verified_place(argv, TEST_PLACE_IDENTITY, |argv| {
@@ -403,6 +405,7 @@ impl PlaceCommands for Commands {
         argv: &[String],
         input: &[u8],
         bound: Duration,
+        _: &(dyn for<'a> Fn(&'a str) -> String + Sync),
     ) -> anyhow::Result<CommandResult> {
         use crate::environment::podman_probe::{TEST_PLACE_IDENTITY, simulate_verified_place};
         // Container setup scripts carry the place proof like every bound
@@ -477,7 +480,11 @@ impl Commands {
                         .send_modify(|phases| phases.push("held-image-absence".into()));
                     self.image_absence_release.notified().await;
                 }
-                if self.state.lock().unwrap().fail_image_absence {
+                let refusing = {
+                    let state = self.state.lock().unwrap();
+                    state.fail_image_absence || (state.cleanup_fails && state.failed.is_some())
+                };
+                if refusing {
                     return Ok(failure("image-absence-unanswered"));
                 }
                 Ok(output(if self.image(last).is_some() { 0 } else { 1 }, ""))
@@ -596,7 +603,12 @@ impl Commands {
                         AbsentRun::InvalidReply => Ok(output(0, "not-a-container-id")),
                         AbsentRun::AbsenceUnanswered => {
                             self.state.lock().unwrap().fail_absence = true;
-                            Ok(failure(&phase))
+                            // Distinct from the lookup's 125. The long
+                            // log must leave room for both diagnoses.
+                            let mut refused = failure(&phase);
+                            refused.code = Some(23);
+                            refused.stderr = format!("{}\ninjected {phase}", "\x07".repeat(500));
+                            Ok(refused)
                         }
                     };
                 }
@@ -693,7 +705,22 @@ impl Commands {
                     panic!("unrecognized provider script in {}: {script}", item.stage)
                 };
                 if self.hit(&phase) {
+                    // A transport can fail before the provider gets an exit
+                    // status. Give that path the same proxy echo as a tool.
+                    if phase == "prepare-proxy-write" {
+                        assert!(script.contains("private-proxy-marker"));
+                        anyhow::bail!(
+                            "import timed out using {PROXY_SECRET}\n{}\nlast retry\x07",
+                            "\x07".repeat(500)
+                        );
+                    }
                     let mut failed = failure(&phase);
+                    if phase == "packages" {
+                        // The rendered log fills the entire stderr budget.
+                        // The final line identifies this particular failure.
+                        failed.code = Some(23);
+                        failed.stderr = format!("{}\ninjected packages\x07", "\x07".repeat(500));
+                    }
                     if phase == "session-proxy-write"
                         && let Some(value) = self
                             .state
@@ -1098,9 +1125,76 @@ async fn launch_joins_rebuild_and_only_success_replaces_the_working_pair() {
     }
 }
 
+/// A removed place fails before the container can report any environment
+/// values. Keep the remedy for the missing host visible during proxy setup.
+#[farhelm_testtrace::test]
+async fn proxy_directory_preserves_the_place_failure() {
+    let f = Fixture::new().await;
+    let missing = i64::MAX;
+    assert!(
+        f.store
+            .list_hosts()
+            .await
+            .unwrap()
+            .iter()
+            .all(|row| row.id != missing)
+    );
+    let user = ContainerUser {
+        name: "ubuntu".into(),
+        uid: 1000,
+        home: "/home/ubuntu".into(),
+    };
+    let error = f
+        .provider
+        .proxy_directory(missing.into(), "unused", &user)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the container host is no longer registered"
+    );
+}
+
+/// A long package log can crowd the command status out of the saved Rebuild
+/// reason. Both Settings and a launch waiting for this job need the status
+/// and the last line that explains the refusal.
+#[farhelm_testtrace::test(flavor = "current_thread")]
+async fn rebuild_keeps_the_status_and_escaped_log_tail() {
+    let f = Fixture::new().await;
+    f.commands.fail("packages");
+    let place = Place::PodmanHost(f.place);
+    f.provider
+        .rebuild_recipe("dev", place, Arc::new(FleetEvents::new()))
+        .await
+        .unwrap();
+    // On this runtime the newly spawned job cannot finish before we join it.
+    let builds = &f.provider.0.builds;
+    assert!(builds.podman_job("dev", f.place).is_some());
+    let error = f
+        .prepare(&Progress::default())
+        .await
+        .err()
+        .expect("the launch joins the failed Rebuild");
+    assert_eq!(f.commands.failed().as_deref(), Some("packages"));
+    let (_, saved) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
+    let reason = builds
+        .place_view("dev", &saved, place, None)
+        .reason
+        .unwrap();
+    assert_eq!(saved.podman[&f.place].last_failure.as_ref(), Some(&reason));
+    assert_eq!(reason, error.to_string());
+    assert!(
+        reason.starts_with("container setup failed (exit status 23): "),
+        "{reason}"
+    );
+    assert!(reason.ends_with(r"injected packages\u{7}"), "{reason}");
+}
+
 /// Every named mutator can fail after a helper exists. Real failure cleanup
 /// must remove those helpers and retain all committed layers in durable state.
 /// Run failures deliberately leave a created helper, proving recovery by name.
+/// A manager read stays private. Even a long import timeout must keep the
+/// masked cause and final retry without retaining the whole escaped log.
 #[farhelm_testtrace::test]
 async fn cold_provider_command_failures_cleanup_each_reachable_phase() {
     for &phase in COMMAND_PHASES {
@@ -1116,6 +1210,22 @@ async fn cold_provider_command_failures_cleanup_each_reachable_phase() {
             Some(phase),
             "the requested boundary must be reached"
         );
+        // show-environment can echo credentials unrelated to the proxies.
+        let error = format!("{:#}", result.err().unwrap());
+        if phase == "prepare-proxy-write" {
+            assert!(
+                error.contains(
+                    "import timed out using https://[proxy setting hidden]@proxy.example"
+                ),
+                "{error}"
+            );
+            assert!(!error.contains("private-proxy-marker"));
+            assert!(error.ends_with(r"last retry\u{7}"), "{error}");
+            assert!(error.chars().count() <= 2257, "{error}");
+        } else if phase.ends_with("-proxy-read") {
+            assert!(error.contains("user manager environment"), "{error}");
+            assert!(!error.contains(&format!("injected {phase}")));
+        }
         assert!(
             f.commands.container_ids().is_empty(),
             "{phase}: helper cleanup left a resource"
@@ -1378,12 +1488,19 @@ async fn cold_provider_backend_and_common_installer_failures_cleanup_before_publ
 /// Failed cleanup is an explicit retained owner, never a fake success. A later
 /// real guarded cleanup retries that canonical helper and removes ownership
 /// only after both the helper and owned images are confirmed absent.
+/// The launch and the stored failure must explain the original package
+/// failure as well as both cleanup failures.
 #[farhelm_testtrace::test]
 async fn cleanup_failure_keeps_canonical_helper_and_explicit_recipe_retry_finishes() {
     let f = Fixture::new().await;
     f.commands.fail("packages");
     f.commands.fail_cleanup();
-    assert!(f.prepare(&Progress::default()).await.is_err());
+    let error = f
+        .prepare(&Progress::default())
+        .await
+        .err()
+        .expect("packages must fail");
+    assert_eq!(f.commands.failed().as_deref(), Some("packages"));
     let saved = f.recipe_state().await;
     let helper = saved
         .builder_container_id
@@ -1391,11 +1508,56 @@ async fn cleanup_failure_keeps_canonical_helper_and_explicit_recipe_retry_finish
         .expect("unconfirmed helper retained");
     assert_eq!(helper.len(), 64, "canonical observation survives failed rm");
     assert!(f.commands.container_ids().contains(&helper));
-    assert!(saved.last_failure.as_deref().unwrap().contains("cleanup"));
+    let reason = saved.last_failure.unwrap();
+    assert_eq!(reason, error.to_string());
+    assert!(reason.contains("exit status 23"), "{reason}");
+    assert!(reason.contains(r"injected packages\u{7}"), "{reason}");
+    assert!(
+        reason.contains("exit status 125): injected cleanup-refused"),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("exit status 125): injected image-absence-unanswered"),
+        "{reason}"
+    );
     f.commands.state.lock().unwrap().cleanup_fails = false;
     f.clean_recipe().await.unwrap();
     assert!(f.commands.container_ids().is_empty());
     assert!(!f.recipe_state().await.needs_cleanup());
+}
+
+/// A refused commit followed by an unanswered lookup leaves the image
+/// tag pending. Even another lookup failure during cleanup must leave
+/// the original refusal and its immediate check in the saved reason.
+#[farhelm_testtrace::test]
+async fn failed_capture_and_absence_check_keep_both_diagnostics() {
+    let f = Fixture::new().await;
+    f.commands.fail("bootstrap-commit");
+    f.commands.fail_cleanup();
+    let error = f
+        .prepare(&Progress::default())
+        .await
+        .err()
+        .expect("commit must fail");
+    assert_eq!(f.commands.failed().as_deref(), Some("bootstrap-commit"));
+    let saved = f.recipe_state().await;
+    assert!(
+        saved
+            .retired_images
+            .iter()
+            .any(|tag| tag.starts_with("localhost/farhelm-"))
+    );
+    let reason = saved.last_failure.unwrap();
+    assert_eq!(reason, error.to_string());
+    let (primary, _) = reason.split_once("image helper cleanup").unwrap();
+    assert!(
+        primary.contains("exit status 125): injected bootstrap-commit"),
+        "{reason}"
+    );
+    assert!(
+        primary.contains("exit status 125): injected image-absence-unanswered"),
+        "{reason}"
+    );
 }
 
 /// Commit can create an owned layer before its reply is lost or unusable.
@@ -1554,6 +1716,8 @@ line'
 /// Actual prepared artifacts establish the ordinary installer premise before
 /// testing create settlement. Delete is immediate only after an own completed
 /// refusal and confirmed absence; all ambiguous outcomes retain the safeguard.
+/// The launch reports the run and inspection failures together when the
+/// inspection leaves ownership unsettled.
 #[farhelm_testtrace::test]
 async fn absent_session_create_settles_only_a_completed_confirmed_refusal() {
     for outcome in [
@@ -1587,16 +1751,26 @@ async fn absent_session_create_settles_only_a_completed_confirmed_refusal() {
             .unwrap();
         assert!(row.podman.as_ref().unwrap().pending_create_at.is_none());
         f.commands.absent_run("session-run", outcome);
-        assert!(
-            f.provider
-                .create(
-                    &row.environment_binding().unwrap(),
-                    Some(artifact),
-                    &Progress::default()
-                )
-                .await
-                .is_err()
-        );
+        let error = f
+            .provider
+            .create(
+                &row.environment_binding().unwrap(),
+                Some(artifact),
+                &Progress::default(),
+            )
+            .await
+            .err()
+            .expect("an absent container cannot launch");
+        if matches!(outcome, AbsentRun::AbsenceUnanswered) {
+            let reason = format!("{error:#}");
+            assert!(reason.contains("exit status 23"), "{reason}");
+            assert!(reason.contains("injected session-run"), "{reason}");
+            assert!(
+                reason.contains("exit status 125): injected absence-unanswered"),
+                "{reason}"
+            );
+            assert!(!error.is::<CreateRefused>());
+        }
         assert_eq!(
             f.commands.failed().as_deref(),
             Some("session-run"),
@@ -1636,6 +1810,8 @@ async fn absent_session_create_settles_only_a_completed_confirmed_refusal() {
 /// A refused absent run must permit an immediate real rebuild, while a lost
 /// outcome still blocks it even though the scripted engine currently has no
 /// such helper. Time is never advanced to make the assertion pass.
+/// A second failed lookup at cleanup must leave the first lookup's
+/// diagnosis alongside the run's refusal.
 #[farhelm_testtrace::test]
 async fn absent_helper_create_allows_immediate_rebuild_only_after_definite_refusal() {
     for phase in ["bootstrap-run", "software-run", "prepare-run"] {
@@ -1659,6 +1835,16 @@ async fn absent_helper_create_allows_immediate_rebuild_only_after_definite_refus
                 "the configured outcome never creates a helper"
             );
             let saved = f.recipe_state().await;
+            if matches!(outcome, AbsentRun::AbsenceUnanswered) {
+                let reason = saved.last_failure.as_deref().unwrap();
+                let (primary, _) = reason.split_once("image helper cleanup").unwrap();
+                assert!(primary.contains("exit status 23"), "{reason}");
+                assert!(primary.contains(&format!("injected {phase}")), "{reason}");
+                assert!(
+                    primary.contains("exit status 125): injected absence-unanswered"),
+                    "{reason}"
+                );
+            }
             let settled = matches!(outcome, AbsentRun::Refused);
             let pending = if phase == "prepare-run" {
                 &saved.preparer_container_id
@@ -1871,7 +2057,8 @@ async fn provider_with_proxy(f: &Fixture, proxy: BTreeMap<String, String>) -> Po
 /// Initial proxy setup belongs to admission, not to run's reply or canonical
 /// identity. Lost replies and known-ID unadmitted retries must refresh the
 /// supervisor before admission. The first setup reads current values even
-/// with a warm cache, and a failed import keeps those values private.
+/// with a warm cache. A failed import shows the proxy host and status
+/// while keeping the credentials private.
 /// An admitted retry keeps its original snapshot.
 #[farhelm_testtrace::test]
 async fn creation_proxy_restart_follows_admission_across_fresh_and_recovered_creates() {
@@ -1978,7 +2165,10 @@ async fn creation_proxy_restart_follows_admission_across_fresh_and_recovered_cre
                 .err()
                 .expect("the simulated import failure must reach the caller")
                 .to_string();
-            assert!(error.contains("injected session-proxy-write: [proxy setting hidden]"));
+            assert!(error.contains("exit status 125"));
+            assert!(error.contains(
+                "injected session-proxy-write: https://[proxy setting hidden]@proxy.example/"
+            ));
             assert!(!error.contains("launch-proxy-marker"));
         }
         let events_before = f.backend_events().len();
@@ -2070,7 +2260,7 @@ async fn creation_proxy_restart_follows_admission_across_fresh_and_recovered_cre
 }
 
 /// A supervisor restart failure is still initial setup failure. The provider
-/// must return it while both admission coordinates remain absent, retaining
+/// must return the backend's diagnosis while both admission coordinates remain absent, retaining
 /// the selected installation for the ordinary owner to clean up or retry.
 #[farhelm_testtrace::test]
 async fn failed_initial_proxy_restart_leaves_installation_unadmitted() {
@@ -2104,7 +2294,12 @@ async fn failed_initial_proxy_restart_leaves_installation_unadmitted() {
             &Progress::default(),
         )
         .await;
-    assert!(result.is_err());
+    let error = result.err().expect("restart must fail").to_string();
+    assert!(
+        error.contains("injected restart-supervisor failure"),
+        "{error}"
+    );
+    assert!(error.contains("injected backend boundary"), "{error}");
     assert!(f.backend_reached(4, "write-proxy") && f.backend_reached(4, "restart-supervisor"));
     let row = f
         .store

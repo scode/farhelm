@@ -4,6 +4,7 @@
 //! precede run, replacements precede retirement, and no user base is removed.
 
 use super::*;
+use crate::environment::podman_probe::failure_part;
 use crate::environment::recipes::{PodmanRecipeState, UnconfirmedImageCapture};
 
 #[cfg(test)]
@@ -378,22 +379,30 @@ impl Podman {
                 .await
         }
         .await;
-        if result.is_err() && preparation_started {
+        if preparation_started && let Err(error) = &result {
             // Ordinary failures attempt cleanup, while ambiguous sends and
             // refused cleanup retain their durable names/IDs for later retry.
+            let mut cleanup_errors = Vec::new();
             if let Err(cleanup) = self.reconcile_helpers(name, place).await {
-                result = result.map_err(|error| {
-                    error.context(format!("image helper cleanup did not finish: {cleanup:#}"))
-                });
+                cleanup_errors.push(failure_part(&format!(
+                    "image helper cleanup did not finish: {cleanup:#}"
+                )));
             }
             if let Err(cleanup) = self.retire_images(name, place).await {
-                result = result.map_err(|error| {
-                    error.context(format!("image cleanup did not finish: {cleanup:#}"))
-                });
+                cleanup_errors.push(failure_part(&format!(
+                    "image cleanup did not finish: {cleanup:#}"
+                )));
+            }
+            if !cleanup_errors.is_empty() {
+                // Settings and launch waiters see only the outer message.
+                // Keep all three diagnoses there without exposing any private
+                // causes behind the original failure or losing its type.
+                cleanup_errors.insert(0, failure_part(&error.to_string()));
+                result = result.context(cleanup_errors.join("\n"));
             }
         }
         if let Err(error) = &result {
-            let reason = crate::tensorlake::shell::shown(&error.to_string());
+            let reason = shown_failure(&error.to_string());
             let saved = reason.clone();
             let recorded = self
                 .edit_existing(name, place, move |state| {
@@ -560,7 +569,7 @@ impl Podman {
                 self.clear_helper(name, target, "prepare", &id).await?;
             }
             if let Err(error) = self.retire_images(name, place).await {
-                let reason = crate::tensorlake::shell::shown(&format!(
+                let reason = shown_failure(&format!(
                     "superseded image cleanup did not finish: {error:#}"
                 ));
                 let recorded = self
@@ -814,7 +823,10 @@ impl Podman {
                 // create. A completed refusal plus absence settles this exact
                 // reserved owner, allowing the next build to proceed at once.
                 if error.downcast_ref::<CreateRefused>().is_some()
-                    && !self.exists(target, "container", &reserved).await?
+                    && !self
+                        .exists(target, "container", &reserved)
+                        .await
+                        .map_err(|lookup| failed_absence_check(&error.to_string(), lookup))?
                 {
                     self.clear_helper_record(name, place, role, &reserved)
                         .await?;
@@ -1077,7 +1089,7 @@ impl Podman {
                 }
                 failures.push(format!(
                     "container host {place}: {}",
-                    crate::tensorlake::shell::shown(&error.to_string())
+                    shown_failure(&error.to_string())
                 ));
             }
         }

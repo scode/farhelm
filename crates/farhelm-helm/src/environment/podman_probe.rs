@@ -70,9 +70,12 @@ pub(super) const CONTAINER_PLACE_UNVERIFIED: &str = "Farhelm could not verify th
 pub(crate) const TEST_PLACE_IDENTITY: &str = "fe001122aabbccddeeff001122aabbcc\n1000\n";
 /// Describe a container command that never reached the host's place check,
 /// showing the readable tail as an inline diagnostic in host and session views.
-fn container_host_unanswered(result: &crate::provisioning::CommandResult) -> String {
+fn container_host_unanswered(
+    result: &CommandResult,
+    render: impl FnOnce(&str) -> String,
+) -> String {
     let status = result.failure_status();
-    let detail = crate::tensorlake::shell::shown(&result.stderr).replace('\n', " ");
+    let detail = render(&result.stderr).replace('\n', " ");
     if detail.is_empty() {
         format!("Farhelm could not reach this container host ({status}).")
     } else {
@@ -116,7 +119,15 @@ pub(crate) struct ReadyPlace {
     pub(crate) proxy: BTreeMap<String, String>,
 }
 
-/// A client-safe projection, including hosts never checked in this process.
+/// An agent launch and the desktop both need current availability. Only
+/// the desktop may quote command output from the check.
+#[derive(Clone, Copy)]
+pub(super) enum ProbeAudience {
+    Admission,
+    Desktop,
+}
+
+/// A projection including hosts never checked in this process.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct ProbeView {
     pub(crate) checked_at: Option<u64>,
@@ -331,11 +342,7 @@ impl Check {
             Self::Start => "Starting the container",
         };
         let mut args = process.args.clone();
-        let visible = output.filter(|_| {
-            !argv
-                .first()
-                .is_some_and(|p| p == "systemctl" || p == "busctl")
-        });
+        let visible = output.filter(|_| !reads_manager_environment(argv));
         let mut stdout =
             String::from_utf8_lossy(visible.map_or(&[][..], |o| o.stdout.as_slice())).into_owned();
         let mut stderr = visible.map_or("", |o| o.stderr.as_str()).to_owned();
@@ -364,6 +371,15 @@ impl Check {
     }
 }
 
+/// Capture errors can carry a stderr prefix even when no exit status
+/// arrived. Apply the same privacy rule as for completed manager reads.
+fn reads_manager_environment(argv: &[String]) -> bool {
+    matches!(
+        argv.first().map(String::as_str),
+        Some("busctl" | "systemctl")
+    )
+}
+
 /// A small command seam lets tests script each prerequisite without changing
 /// PATH or any process environment, or touching a real user manager.
 #[async_trait::async_trait]
@@ -380,7 +396,7 @@ pub(crate) trait PlaceCommands: Send + Sync {
         argv: &[String],
         timeout: Duration,
         check: Check,
-        _proof: Option<&str>,
+        proof: Option<&str>,
     ) -> anyhow::Result<Observation<CommandResult>> {
         let value = match check {
             Check::Probe => CommandResult {
@@ -389,7 +405,7 @@ pub(crate) trait PlaceCommands: Send + Sync {
                 stdout: self.run(route, argv).await?.into_bytes(),
                 stderr: String::new(),
             },
-            _ => self.run_bounded(route, argv, timeout).await?,
+            _ => self.run_bounded(route, argv, timeout, proof).await?,
         };
         Ok(Observation {
             value,
@@ -400,11 +416,14 @@ pub(crate) trait PlaceCommands: Send + Sync {
     /// Lifecycle and image work needs the actual exit status and a bound
     /// appropriate to the operation. Probe-only fakes can retain their text
     /// seam; runtime fakes override this method to exercise nonzero exits.
+    /// The expected proof also identifies private text on a failed drain,
+    /// before the caller has a command result it can check.
     async fn run_bounded(
         &self,
         route: &BaseRoute,
         argv: &[String],
         timeout: Duration,
+        _proof: Option<&str>,
     ) -> anyhow::Result<crate::provisioning::CommandResult> {
         let stdout = tokio::time::timeout(timeout, self.run(route, argv)).await??;
         Ok(crate::provisioning::CommandResult {
@@ -426,18 +445,26 @@ pub(crate) trait PlaceCommands: Send + Sync {
         timeout: Duration,
     ) -> anyhow::Result<crate::provisioning::CommandResult> {
         let (wrapped, proof) = verified_argv(argv, identity);
-        accept_verified(self.run_bounded(route, &wrapped, timeout).await?, &proof)
+        accept_verified(
+            self.run_bounded(route, &wrapped, timeout, Some(&proof))
+                .await?,
+            &wrapped,
+            &proof,
+            shown,
+        )
     }
 
     /// Sensitive input shares ordinary argv lowering and bounded capture, but
     /// never becomes an argument at any shell or SSH layer. Fakes must opt in
-    /// rather than silently dropping credential-bearing input.
+    /// rather than silently dropping credential-bearing input. Apply the
+    /// supplied mask to any stderr retained on a capture failure.
     async fn run_with_input(
         &self,
         _route: &BaseRoute,
         _argv: &[String],
         _input: &[u8],
         _timeout: Duration,
+        _mask_error: &(dyn for<'a> Fn(&'a str) -> String + Sync),
     ) -> anyhow::Result<crate::provisioning::CommandResult> {
         anyhow::bail!("this place backend cannot send private command input")
     }
@@ -475,12 +502,33 @@ fn guard_refused(result: &CommandResult) -> bool {
     result.code == Some(125) && result.stdout.is_empty()
 }
 
+/// A shell wrapper can repeat its arguments even on a capture failure.
+/// Strip the challenge before the display cap can cut through a digest.
+fn scrub_challenge(stderr: &str, wrapped: &[String], proof: &str) -> String {
+    stderr
+        .replace(&wrapped[4], "<redacted>")
+        .replace(&wrapped[5], "<redacted>")
+        .replace(proof.trim_end(), "<redacted>")
+}
+
+/// Commands without private input can still carry a one-use challenge.
+/// Keep that data out of the failure even if capture ended early.
+fn challenge_mask<'a>(
+    argv: &'a [String],
+    proof: Option<&'a str>,
+) -> Option<impl FnOnce(&str) -> String + 'a> {
+    proof.map(|proof| move |stderr: &str| scrub_challenge(stderr, argv, proof))
+}
+
 /// Accept a wrapped command's output only after the place's proof, and strip
 /// the proof before Podman's parser sees the output.
 fn accept_verified(
     mut result: crate::provisioning::CommandResult,
+    wrapped: &[String],
     proof: &str,
+    render: impl FnOnce(&str) -> String,
 ) -> anyhow::Result<crate::provisioning::CommandResult> {
+    result.stderr = scrub_challenge(&result.stderr, wrapped, proof);
     if !result.stdout.starts_with(proof.as_bytes()) {
         // Without the proof line the output is not trusted: the command did
         // not run, or something other than the guard answered (an echo of the
@@ -495,7 +543,7 @@ fn accept_verified(
         if guard_refused(&result) {
             anyhow::bail!("{CONTAINER_PLACE_UNVERIFIED}");
         }
-        anyhow::bail!("{}", container_host_unanswered(&result));
+        anyhow::bail!("{}", container_host_unanswered(&result, render));
     }
     result.stdout.drain(..proof.len());
     Ok(result)
@@ -533,11 +581,15 @@ struct SystemPlaceCommands {
 impl PlaceCommands for SystemPlaceCommands {
     async fn run(&self, route: &BaseRoute, argv: &[String]) -> anyhow::Result<String> {
         let result = self
-            .run_bounded(route, argv, Duration::from_secs(20))
+            .run_bounded(route, argv, Duration::from_secs(20), None)
             .await?;
-        anyhow::ensure!(result.code == Some(0), "the place command was refused");
+        anyhow::ensure!(
+            result.code == Some(0),
+            "{}",
+            command_failure("the container host command failed", &result)
+        );
         String::from_utf8(result.stdout)
-            .map_err(|_| anyhow::anyhow!("the place command returned invalid text"))
+            .map_err(|_| anyhow::anyhow!("the container host command returned invalid text"))
     }
 
     async fn observe(
@@ -548,8 +600,15 @@ impl PlaceCommands for SystemPlaceCommands {
         check: Check,
         proof: Option<&str>,
     ) -> anyhow::Result<Observation<CommandResult>> {
-        self.execute(route, argv, None, timeout, Some((check, proof)))
-            .await
+        self.execute(
+            route,
+            argv,
+            None,
+            timeout,
+            Some((check, proof)),
+            challenge_mask(argv, proof),
+        )
+        .await
     }
 
     async fn run_bounded(
@@ -557,8 +616,19 @@ impl PlaceCommands for SystemPlaceCommands {
         route: &BaseRoute,
         argv: &[String],
         timeout: Duration,
+        proof: Option<&str>,
     ) -> anyhow::Result<crate::provisioning::CommandResult> {
-        Ok(self.execute(route, argv, None, timeout, None).await?.value)
+        Ok(self
+            .execute(
+                route,
+                argv,
+                None,
+                timeout,
+                None,
+                challenge_mask(argv, proof),
+            )
+            .await?
+            .value)
     }
 
     async fn run_with_input(
@@ -567,9 +637,10 @@ impl PlaceCommands for SystemPlaceCommands {
         argv: &[String],
         input: &[u8],
         timeout: Duration,
+        mask_error: &(dyn for<'a> Fn(&'a str) -> String + Sync),
     ) -> anyhow::Result<crate::provisioning::CommandResult> {
         Ok(self
-            .execute(route, argv, Some(input), timeout, None)
+            .execute(route, argv, Some(input), timeout, None, Some(mask_error))
             .await?
             .value)
     }
@@ -616,19 +687,28 @@ impl SystemPlaceCommands {
         input: Option<&[u8]>,
         timeout: Duration,
         check: Option<(Check, Option<&str>)>,
+        mask_error: Option<impl FnOnce(&str) -> String>,
     ) -> anyhow::Result<Observation<CommandResult>> {
         let process = self.process(route, argv).await?;
         let ssh = matches!(route, BaseRoute::Ssh { .. });
-        let failed = |started: bool, reason: &str, details: String| -> anyhow::Error {
-            match check {
-                Some((check, proof)) => check
-                    .evidence(&process, started && ssh, None, argv, proof)
-                    .with_cause(&details)
-                    .with_message(reason.to_owned())
-                    .into(),
-                None => anyhow::anyhow!("{reason}"),
-            }
-        };
+        let failed =
+            |public: String, reason: String, captured: Option<CommandResult>| -> anyhow::Error {
+                match check {
+                    Some((check, proof)) => {
+                        // Only the public context belongs in the cause. The
+                        // inline reason can include stderr, which Hosts gets
+                        // through its own filtering and line cap (R-SGMFC).
+                        let started = captured.is_some();
+                        check
+                            .evidence(&process, started && ssh, captured.as_ref(), argv, proof)
+                            .with_cause(&public)
+                            .with_inline(reason)
+                            .with_message(public)
+                            .into()
+                    }
+                    None => anyhow::Error::msg(reason),
+                }
+            };
         let mut command = process.command();
         command
             .stdin(if input.is_some() {
@@ -650,9 +730,12 @@ impl SystemPlaceCommands {
             }
         }
         crate::provisioning::isolate_process_group(&mut command);
-        let mut child = command
-            .spawn()
-            .map_err(|e| failed(false, "could not start the place command", e.to_string()))?;
+        let mut child = command.spawn().map_err(|e| {
+            // No child ran. The local spawn error explains the failure
+            // even to callers that cannot see the invocation in Hosts.
+            let reason = format!("could not start the container host command: {e}");
+            failed(reason.clone(), reason, None)
+        })?;
         if let Some((step, proof)) = check {
             Pending::record(|| Pending::Child(step.evidence(&process, ssh, None, argv, proof)));
         }
@@ -670,7 +753,7 @@ impl SystemPlaceCommands {
             Ok::<_, std::io::Error>(())
         };
         tokio::pin!(send);
-        let capture = crate::provisioning::capture_child(child, timeout, "container place command");
+        let capture = crate::provisioning::capture_child(child, timeout, "container host command");
         tokio::pin!(capture);
         let (result, sent) = tokio::select! {
             biased;
@@ -680,8 +763,24 @@ impl SystemPlaceCommands {
         // The next prerequisite may itself block before spawning.
         // Never attribute that wait to the command that just finished.
         Pending::record(|| Pending::Idle);
-        let result =
-            result.map_err(|e| failed(true, "the place command failed or timed out", e.context))?;
+        // A failed drain retains only stderr. Mask it before rendered()
+        // escapes or shortens the text, including on private script input.
+        let result = result.map_err(|e| {
+            // Connection attempts log the public reason. Only the local
+            // command detail may include the failed drain's stderr.
+            let failure = if reads_manager_environment(argv) {
+                e.map_stderr(|_| String::new())
+            } else if let Some(mask_error) = mask_error {
+                e.map_stderr(mask_error)
+            } else {
+                e
+            };
+            failed(
+                failure.context.clone(),
+                failure.rendered(),
+                Some(failure.into_capture_output()),
+            )
+        })?;
         let evidence =
             check.map(|(c, proof)| c.evidence(&process, ssh, Some(&result), argv, proof));
         if let BaseRoute::Ssh { destination, .. } = route
@@ -690,7 +789,11 @@ impl SystemPlaceCommands {
         {
             return Err(session_limit(destination, check.map(|(c, _)| c), evidence));
         }
-        sent.map_err(|_| anyhow::anyhow!("the place command did not receive its private input"))?;
+        // A child that refused the command before reading stdin can also
+        // break the pipe. Let the caller check its proof and mask its stderr.
+        if result.code == Some(0) {
+            sent.context("the container host command did not receive its input")?;
+        }
         Ok(Observation {
             value: result,
             evidence,
@@ -774,12 +877,18 @@ pub(super) async fn private_input_for_test(
     control_dir: &Path,
     argv: &[String],
     input: &[u8],
+    mask_error: impl Fn(&str) -> String + Sync,
 ) -> anyhow::Result<crate::provisioning::CommandResult> {
-    SystemPlaceCommands {
-        control_dir: control_dir.into(),
-    }
-    .run_with_input(&BaseRoute::Local, argv, input, Duration::from_secs(10))
-    .await
+    PodmanPlaces::new(control_dir)
+        .command_with_input(
+            &BaseRoute::Local,
+            argv,
+            None,
+            input,
+            Duration::from_secs(10),
+            mask_error,
+        )
+        .await
 }
 
 struct CachedProbe {
@@ -787,8 +896,8 @@ struct CachedProbe {
     checked_at: u64,
     observed: Instant,
     result: Result<ReadyPlace, String>,
-    /// Published and invalidated with the route-bound result. Public
-    /// readiness views read only the reason from the result itself.
+    /// Published and invalidated with the route-bound result. The GUI
+    /// can show its inline diagnosis. Admission uses the public reason.
     failure: Option<CommandFailure>,
     /// A place can run commands for existing containers while refusing new work.
     admission_refusal: Option<String>,
@@ -905,6 +1014,17 @@ impl PodmanPlaces {
     /// Read locally without waiting on a host. A changed endpoint has no current
     /// result, regardless of the timestamp of the previous endpoint's probe.
     pub(crate) fn view(&self, row: &HostRow) -> anyhow::Result<ProbeView> {
+        self.view_for(row, ProbeAudience::Desktop)
+    }
+
+    /// Select the diagnosis under the same lock as the decision. An
+    /// admission refusal can supersede an identity failure, so a displaced
+    /// claim must not keep showing an earlier command's diagnostic.
+    pub(super) fn view_for(
+        &self,
+        row: &HostRow,
+        audience: ProbeAudience,
+    ) -> anyhow::Result<ProbeView> {
         let route = base_route(row)?;
         let ordinary_state = self.ordinary_state(row);
         let ordinary_refusal = ordinary_state.as_ref().and_then(ordinary_identity_refusal);
@@ -918,14 +1038,24 @@ impl PodmanPlaces {
             .filter(|probe| current_actor && probe.route == route);
         let ready = probe.and_then(|probe| probe.result.as_ref().ok());
         let reason = ordinary_refusal.map(str::to_owned).or_else(|| {
-            probe.and_then(|probe| {
-                probe
-                    .result
-                    .as_ref()
-                    .err()
-                    .cloned()
-                    .or_else(|| probe.admission_refusal.clone())
-            })
+            let probe = probe?;
+            let (reason, failure) = match &probe.result {
+                Err(reason) => (reason, probe.failure.as_ref()),
+                Ok(ready) => {
+                    let reason = probe.admission_refusal.as_ref()?;
+                    let failure = ready
+                        .identity_failure
+                        .as_ref()
+                        .filter(|_| ready.identity.as_ref().err() == Some(reason));
+                    (reason, failure)
+                }
+            };
+            if matches!(audience, ProbeAudience::Desktop)
+                && let Some(inline) = failure.and_then(CommandFailure::inline)
+            {
+                return Some(inline.to_owned());
+            }
+            Some(reason.clone())
         });
         Ok(ProbeView {
             checked_at: probe.map(|probe| probe.checked_at),
@@ -1178,7 +1308,9 @@ impl PodmanPlaces {
         // Only the guard's silent refusal has a fixed remedy. The other
         // missing-proof error quotes stderr even if the shell exited 0.
         let refused = guard_refused(&result.value);
-        let value = result.validate_answer(refused, |result| accept_verified(result, &proof))?;
+        let value = result.validate_answer(refused, |result| {
+            accept_verified(result, &wrapped, &proof, shown)
+        })?;
         Ok(Observation { value, evidence })
     }
 
@@ -1196,7 +1328,7 @@ impl PodmanPlaces {
                     .run_verified(route, argv, identity, timeout)
                     .await
             }
-            None => self.commands.run_bounded(route, argv, timeout).await,
+            None => self.commands.run_bounded(route, argv, timeout, None).await,
         }
     }
 
@@ -1206,7 +1338,8 @@ impl PodmanPlaces {
     /// [`PodmanPlaces::command`]. The input still travels to whatever answers
     /// the route, since it is not withheld until the proof arrives; on a wrong
     /// host the guard exits before any command reads it (R-420ZY accepts
-    /// this rather than a two-phase exchange).
+    /// this rather than a two-phase exchange). A missing proof can itself
+    /// produce a diagnostic, so mask private values before taking its tail.
     pub(crate) async fn command_with_input(
         &self,
         route: &BaseRoute,
@@ -1214,20 +1347,24 @@ impl PodmanPlaces {
         identity: Option<&PodmanPlaceIdentity>,
         input: &[u8],
         timeout: Duration,
+        mask_error: impl Fn(&str) -> String + Sync,
     ) -> anyhow::Result<crate::provisioning::CommandResult> {
         let Some(identity) = identity else {
             return self
                 .commands
-                .run_with_input(route, argv, input, timeout)
+                .run_with_input(route, argv, input, timeout, &mask_error)
                 .await;
         };
         let (wrapped, proof) = verified_argv(argv, identity);
-        accept_verified(
-            self.commands
-                .run_with_input(route, &wrapped, input, timeout)
-                .await?,
-            &proof,
-        )
+        let output = self
+            .commands
+            .run_with_input(route, &wrapped, input, timeout, &|stderr| {
+                mask_error(&scrub_challenge(stderr, &wrapped, &proof))
+            })
+            .await?;
+        accept_verified(output, &wrapped, &proof, |stderr| {
+            shown(&mask_error(stderr))
+        })
     }
 
     /// Schedule only this host and return immediately. The current row is read
@@ -1514,8 +1651,85 @@ fn cached_failure(reason: String, evidence: Option<CommandFailure>) -> anyhow::E
     }
 }
 
-/// Refusals identify the failed prerequisite and discard raw command errors.
-/// Manager output can contain proxy credentials, so none reaches public reasons.
+/// Show the tail of a Podman diagnostic after the caller has masked private
+/// values. Tensorlake's tail formatter strips unsafe characters, which would
+/// make two paths differing by a bidi control look identical. Spell them out
+/// first so the escapes count against the display limit. Rust Unicode escapes
+/// survive both another pass here and the GUI's own host text escaping.
+pub(super) fn shown(text: &str) -> String {
+    crate::tensorlake::shell::shown(&escaped_lines(text))
+}
+
+/// A composed failure starts with the operation and status. Its stderr
+/// alone can already fill the tail budget, so reserve room for the start
+/// when wrapping the error or saving it for Settings and launch waiters.
+/// Callers must mask private values before either end can be shortened.
+pub(crate) fn shown_failure(text: &str) -> String {
+    shown_with_tail(text, 2000)
+}
+
+/// Keep the same space for the status even when several commands failed.
+/// Three such excerpts and their separating newlines must fit inside
+/// `shown_failure`, which runs again at publication.
+pub(super) fn failure_part(text: &str) -> String {
+    shown_with_tail(text, 480)
+}
+
+/// A failed build command and its failed absence check share one
+/// `failure_part` if cleanup fails too. Keep both public messages within
+/// that space (two 367-character excerpts and a newline). The lookup
+/// error remains the source because ownership is still unsettled.
+pub(super) fn failed_absence_check(command: &str, lookup: anyhow::Error) -> anyhow::Error {
+    let command = shown_with_tail(command, 110);
+    let check = shown_with_tail(&lookup.to_string(), 110);
+    lookup.context(format!("{command}\n{check}"))
+}
+
+/// Keep the whole diagnostic when its leading context and tail overlap.
+fn shown_with_tail(text: &str, tail: usize) -> String {
+    const CONTEXT: usize = 256;
+    let escaped = escaped_lines(text);
+    let text = escaped.trim();
+    if let Some((head_end, _)) = text.char_indices().nth(CONTEXT)
+        && let Some((tail_start, _)) = text.char_indices().rev().nth(tail - 1)
+        && head_end < tail_start
+    {
+        return format!("{}…{}", &text[..head_end], &text[tail_start..]);
+    }
+    text.to_owned()
+}
+
+/// Keep line breaks as layout. Every other unsafe character is data,
+/// including a carriage return outside a CRLF pair.
+fn escaped_lines(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for line in text.lines() {
+        for ch in line.chars() {
+            if farhelm_proto::text::is_presentation_unsafe(ch) {
+                escaped.extend(ch.escape_unicode());
+            } else {
+                escaped.push(ch);
+            }
+        }
+        escaped.push('\n');
+    }
+    escaped
+}
+
+/// Failure text for commands with ordinary stderr. Keep stdout private even
+/// on failure since it can carry identity fields or Podman configuration.
+pub(super) fn command_failure(reason: &str, output: &CommandResult) -> String {
+    let status = output.failure_status();
+    let detail = shown(&output.stderr);
+    if detail.is_empty() {
+        format!("{reason} ({status})")
+    } else {
+        format!("{reason} ({status}): {detail}")
+    }
+}
+
+/// Keep the failing prerequisite alongside its diagnosis. Environment
+/// reads use a separate path since either stream can contain credentials.
 async fn run(
     commands: &dyn PlaceCommands,
     route: &BaseRoute,
@@ -1530,14 +1744,34 @@ async fn run(
         .observe(route, &argv, Duration::from_secs(20), Check::Probe, None)
         .await
         .map_err(|error| {
-            let public = error
-                .downcast_ref::<crate::transport::SessionLimitRefusal>()
-                .map_or_else(|| reason.to_owned(), ToString::to_string);
-            check_failure(public, error.downcast_ref::<CommandFailure>().cloned())
+            let evidence = error.downcast_ref::<CommandFailure>().cloned();
+            if let Some(limit) = error.downcast_ref::<crate::transport::SessionLimitRefusal>() {
+                return check_failure(limit.to_string(), evidence);
+            }
+            // Only the local compact view may include the actual error.
+            // The same probe can gate an agent launch and a logged retry.
+            let command = evidence.unwrap_or_else(|| {
+                CommandFailure::reason("Checking the container host", false, &error.to_string())
+            });
+            let cause = command
+                .inline()
+                .map(str::to_owned)
+                .unwrap_or_else(|| error.to_string());
+            let inline = format!("{reason} — {}", shown_failure(&cause).replace('\n', " "));
+            anyhow::Error::new(command.with_inline(inline).with_message(reason.to_owned()))
         })?;
     let evidence = observation.evidence.clone();
+    if observation.value.code != Some(0) {
+        let inline = command_failure(reason, &observation.value).replace('\n', " ");
+        let command = evidence.unwrap_or_else(|| {
+            CommandFailure::reason("Checking the container host", false, &inline)
+        });
+        return Err(command
+            .with_inline(inline)
+            .with_message(reason.to_owned())
+            .into());
+    }
     let value = observation.validate_answer(true, |output| {
-        anyhow::ensure!(output.code == Some(0), "{reason}");
         String::from_utf8(output.stdout).map_err(|_| anyhow::anyhow!(reason))
     })?;
     Ok(Observation { value, evidence })
@@ -1579,7 +1813,7 @@ async fn probe_inner(
         commands,
         route,
         &["sh", "-c", "command -v podman"],
-        "Podman is not installed on this host",
+        "could not find Podman on this host",
     )
     .await?;
     let podman = path.validate(|path| {
@@ -1677,23 +1911,55 @@ pub(super) fn parse_place_identity(output: &str) -> Option<PodmanPlaceIdentity> 
     PodmanPlaceIdentity::from_parts(machine_id, uid.parse().ok()?)
 }
 
-/// A successful command's text, through the place proof when `identity` is
-/// known. A failed proof stays its own error, so a moved destination is not
-/// reported as an unreadable environment.
-async fn read_place_text(
+/// Neither stream from a manager read belongs in an error, even if a
+/// wrapper reports a transport failure with the environment in its message.
+/// Keep the local SSH hint and the guard's fixed remedy for a moved host.
+pub(super) fn manager_read_failure(error: anyhow::Error) -> anyhow::Error {
+    let reason = if let Some(limit) = error.downcast_ref::<crate::transport::SessionLimitRefusal>()
+    {
+        limit.to_string()
+    } else if error.to_string() == CONTAINER_PLACE_UNVERIFIED {
+        CONTAINER_PLACE_UNVERIFIED.to_owned()
+    } else {
+        MANAGER_UNREADABLE.to_owned()
+    };
+    check_failure(reason, error.downcast_ref::<CommandFailure>().cloned())
+}
+
+const MANAGER_UNREADABLE: &str = "could not read the systemd user manager environment";
+
+/// A pending probe still needs the command in Hosts if the outer deadline
+/// expires. Check::evidence excludes both streams for these commands.
+/// Creation reads instead need the proof from the admitted place.
+async fn read_manager(
     commands: &dyn PlaceCommands,
     route: &BaseRoute,
     argv: &[String],
-    identity: &PodmanPlaceIdentity,
-) -> anyhow::Result<String> {
-    let output = commands
-        .run_verified(route, argv, identity, Duration::from_secs(20))
-        .await?;
-    anyhow::ensure!(
-        output.code == Some(0),
-        "could not read the container host's user manager environment"
-    );
-    String::from_utf8(output.stdout).context("the user manager returned invalid text")
+    identity: Option<&PodmanPlaceIdentity>,
+) -> anyhow::Result<Observation<String>> {
+    let timeout = Duration::from_secs(20);
+    let observation = match identity {
+        Some(identity) => commands
+            .run_verified(route, argv, identity, timeout)
+            .await
+            .map(|value| Observation {
+                value,
+                evidence: None,
+            }),
+        None => {
+            commands
+                .observe(route, argv, timeout, Check::Probe, None)
+                .await
+        }
+    }
+    .map_err(manager_read_failure)?;
+    let evidence = observation.evidence.clone();
+    let value = observation.validate_answer(true, |output| {
+        anyhow::ensure!(output.code == Some(0), "{MANAGER_UNREADABLE}");
+        String::from_utf8(output.stdout)
+            .map_err(|_| anyhow::anyhow!("the user manager returned invalid text"))
+    })?;
+    Ok(Observation { value, evidence })
 }
 
 /// Keep exact proxy values, including empty ones, private to the caller.
@@ -1707,50 +1973,24 @@ async fn read_proxy(
 ) -> anyhow::Result<BTreeMap<String, String>> {
     let mut busctl = vec!["busctl".to_string(), "--user".into()];
     busctl.extend(MANAGER_ENVIRONMENT_BUSCTL_ARGS.map(str::to_string));
-    let structured = match identity {
-        Some(identity) => read_place_text(commands, route, &busctl, identity).await,
-        // An outer connection deadline can interrupt busctl before
-        // systemctl gets its turn. Record its launch, never its output.
-        None => run(
-            commands,
-            route,
-            &busctl,
-            "could not read the container host's user manager environment",
-        )
-        .await
-        .map(|answer| answer.value),
-    };
+    let structured = read_manager(commands, route, &busctl, identity).await;
     let environment = match structured
         .ok()
-        .and_then(|text| ManagerEnvironment::from_busctl_json(&text).ok())
+        .and_then(|answer| ManagerEnvironment::from_busctl_json(&answer.value).ok())
     {
         Some(environment) => environment,
         None => {
-            let text = match identity {
-                Some(identity) => Observation {
-                    value: read_place_text(
-                        commands,
-                        route,
-                        &[
-                            "systemctl".into(),
-                            "--user".into(),
-                            "show-environment".into(),
-                        ],
-                        identity,
-                    )
-                    .await?,
-                    evidence: None,
-                },
-                None => {
-                    run(
-                        commands,
-                        route,
-                        &["systemctl", "--user", "show-environment"],
-                        "could not read the container host's user manager environment",
-                    )
-                    .await?
-                }
-            };
+            let text = read_manager(
+                commands,
+                route,
+                &[
+                    "systemctl".into(),
+                    "--user".into(),
+                    "show-environment".into(),
+                ],
+                identity,
+            )
+            .await?;
             text.validate(|text| {
                 ManagerEnvironment::from_show_environment_exact(&text).map_err(|_| {
                     anyhow::anyhow!("the user manager returned an unreadable environment")
@@ -1809,11 +2049,10 @@ mod tests {
     use super::*;
     use std::collections::VecDeque;
 
-    /// Manager environment commands may contain secrets in their failures,
-    /// but a locally classified mux refusal must still identify the place.
-    /// The distinction is typed rather than inferred from untrusted text.
+    /// The command that failed can be unrelated to Podman. Preserve its
+    /// transport error and the more specific hint for SSH session limits.
     #[farhelm_testtrace::test]
-    async fn probe_redacts_peer_errors_but_keeps_typed_session_limit_reason() {
+    async fn probe_reports_transport_errors_and_typed_session_limits() {
         let route = BaseRoute::Ssh {
             destination: "place.example".into(),
             access: crate::ssh::SshAccessKind::UserConfig,
@@ -1824,10 +2063,7 @@ mod tests {
                     "uname".into(),
                     Err(crate::transport::SessionLimitRefusal::at("place.example").into()),
                 ),
-                (
-                    "uname".into(),
-                    Err(anyhow::anyhow!("secret proxy credentials")),
-                ),
+                ("uname".into(), Err(anyhow::anyhow!("connection timed out"))),
             ])),
             seen: Mutex::new(Vec::new()),
         };
@@ -1839,15 +2075,209 @@ mod tests {
             limit.contains("place.example") && limit.contains("SSH session limit"),
             "{limit}"
         );
-        let redacted = probe(&commands, &route)
+        let timeout = probe_inner(&commands, &route)
             .await
             .err()
             .expect("the command must fail");
         assert_eq!(
-            redacted,
+            timeout.to_string(),
             "could not identify the container host's operating system"
         );
+        assert_eq!(
+            timeout.downcast_ref::<CommandFailure>().unwrap().inline(),
+            Some("could not identify the container host's operating system — connection timed out")
+        );
         assert!(commands.replies.lock().unwrap().is_empty());
+    }
+
+    /// The ordinary probe and the direct place runner both report the
+    /// child's actual refusal. A numeric stdout field could be a UID.
+    /// Only the inline version folds lines. Both must reveal controls.
+    #[farhelm_testtrace::test]
+    async fn failed_probe_and_place_command_quote_only_status_and_stderr() {
+        let commands = SystemPlaceCommands {
+            control_dir: PathBuf::new(),
+        };
+        let argv = [
+            "sh".to_owned(),
+            "-c".into(),
+            "echo 123456; printf 'disk\\007\\nfu\u{202e}ll\\n' >&2; exit 23".into(),
+        ];
+        let refusal = run(&commands, &BaseRoute::Local, &argv, "probe failed")
+            .await
+            .err()
+            .unwrap();
+        let direct = commands.run(&BaseRoute::Local, &argv).await.unwrap_err();
+        assert_eq!(refusal.to_string(), "probe failed");
+        assert_eq!(
+            refusal.downcast_ref::<CommandFailure>().unwrap().inline(),
+            Some(r"probe failed (exit status 23): disk\u{7} fu\u{202e}ll")
+        );
+        assert_eq!(
+            direct.to_string(),
+            "the container host command failed (exit status 23): disk\\u{7}\nfu\\u{202e}ll"
+        );
+    }
+
+    /// A rejected argument fails before a child can run. An unanswered
+    /// existence check must keep that diagnosis beside the original exit
+    /// status without copying the private invocation into the build error.
+    #[farhelm_testtrace::test]
+    async fn failed_lookup_spawn_keeps_the_local_cause_without_argv() {
+        let commands = SystemPlaceCommands {
+            control_dir: PathBuf::new(),
+        };
+        // A NUL in argv reliably prevents spawn without changing PATH
+        // or process limits. Use the local runtime's own error wording.
+        let argv = ["private-argument\0".to_owned()];
+        let cause = commands
+            .process(&BaseRoute::Local, &argv)
+            .await
+            .unwrap()
+            .command()
+            .spawn()
+            .unwrap_err();
+        assert_eq!(cause.kind(), std::io::ErrorKind::InvalidInput);
+        let lookup = commands
+            .observe(
+                &BaseRoute::Local,
+                &argv,
+                Duration::from_secs(1),
+                Check::Exists,
+                None,
+            )
+            .await
+            .err()
+            .expect("the lookup must fail before starting sh");
+        let error = failed_absence_check("create failed (exit status 23)", lookup);
+        let reason = error.to_string();
+        assert!(reason.contains("exit status 23"), "{reason}");
+        assert!(reason.contains(&cause.to_string()), "{reason}");
+        assert!(!reason.contains("private-argument"), "{reason}");
+        assert!(
+            error
+                .downcast_ref::<CommandFailure>()
+                .unwrap()
+                .detail()
+                .contains("private-argument")
+        );
+    }
+
+    /// A failed stderr drain has no normal command result. Its retained
+    /// bytes still explain the failure, while a stdout overflow might
+    /// contain a machine ID and must never become diagnostic text.
+    #[farhelm_testtrace::test]
+    async fn failed_capture_only_reports_the_stderr_prefix() {
+        let commands = SystemPlaceCommands {
+            control_dir: PathBuf::new(),
+        };
+        for fd in [1, 2] {
+            // Start the second marker at byte 129 of one overflowing
+            // line. Split both in argv so only a stream excerpt can
+            // contain the words we're looking for.
+            let script = format!(
+                "printf '%s%0113d%s' overflow-''marker 0 beyond-''cap >&{fd}; \
+                 i=0; while [ \"$i\" -lt 1024 ]; do printf '%080d' 0 >&{fd}; i=$((i+1)); done"
+            );
+            let error = run(
+                &commands,
+                &BaseRoute::Local,
+                &["sh".to_owned(), "-c".into(), script],
+                "probe failed",
+            )
+            .await
+            .err()
+            .expect("the stream must exceed the cap");
+            assert_eq!(error.to_string(), "probe failed");
+            let command = error.downcast_ref::<CommandFailure>().unwrap();
+            let reason = command.inline().unwrap();
+            assert!(reason.contains("exceeded"), "{reason}");
+            assert_eq!(reason.contains("overflow-marker"), fd == 2, "{reason}");
+            assert_eq!(reason.contains("beyond-cap"), fd == 2, "{reason}");
+            assert!(!format!("{error:#?}").contains("overflow-marker"));
+            let detail = command.detail();
+            assert_eq!(detail.contains("overflow-marker"), fd == 2, "{detail}");
+            assert_eq!(detail.contains("[truncated]"), fd == 2, "{detail}");
+            assert!(!detail.contains("beyond-cap"), "{detail}");
+            assert!(!detail.contains("Exit status:"), "{detail}");
+            assert_eq!(detail.matches("exceeded").count(), 1, "{detail}");
+        }
+    }
+
+    /// The fallback and the creation-time reread both handle a whole
+    /// environment. A failed read can echo unrelated credentials too.
+    #[farhelm_testtrace::test]
+    async fn manager_read_errors_never_quote_either_environment_command() {
+        let identity = parse_place_identity(TEST_PLACE_IDENTITY).unwrap();
+        for expected in [None, Some(&identity)] {
+            let program = |name: &str| {
+                if expected.is_some() {
+                    "sh".to_owned()
+                } else {
+                    name.to_owned()
+                }
+            };
+            let commands = FakeCommands {
+                replies: Mutex::new(VecDeque::from([
+                    (program("busctl"), Err(anyhow::anyhow!("TOKEN=bus-secret"))),
+                    (
+                        program("systemctl"),
+                        Err(anyhow::anyhow!("TOKEN=fallback-secret")),
+                    ),
+                ])),
+                seen: Mutex::default(),
+            };
+            let error = read_proxy(&commands, &BaseRoute::Local, expected)
+                .await
+                .unwrap_err();
+            assert_eq!(format!("{error:#}"), MANAGER_UNREADABLE);
+            let seen = commands.seen.lock().unwrap();
+            assert_eq!(seen.len(), 2);
+            assert!(seen[0].iter().any(|arg| arg == "busctl"));
+            assert!(seen[1].ends_with(&[
+                "systemctl".into(),
+                "--user".into(),
+                "show-environment".into()
+            ]));
+        }
+    }
+
+    /// An unproven manager response normally goes through the missing-proof
+    /// diagnostic, which quotes stderr. Neither it nor a proven nonzero
+    /// exit may include any part of the environment.
+    #[farhelm_testtrace::test]
+    async fn failed_manager_command_stays_private_with_or_without_proof() {
+        struct Manager(bool);
+        #[async_trait::async_trait]
+        impl PlaceCommands for Manager {
+            async fn run(&self, _: &BaseRoute, _: &[String]) -> anyhow::Result<String> {
+                unreachable!("creation must use the verified route")
+            }
+            async fn run_bounded(
+                &self,
+                _: &BaseRoute,
+                argv: &[String],
+                _: Duration,
+                proof: Option<&str>,
+            ) -> anyhow::Result<CommandResult> {
+                assert_eq!(argv[2], VERIFY_PLACE_AND_EXEC);
+                let proof = proof.expect("wrapped manager read");
+                Ok(CommandResult {
+                    code: Some(1),
+                    signal: None,
+                    stdout: format!("{}TOKEN=private-output", if self.0 { proof } else { "" })
+                        .into_bytes(),
+                    stderr: "TOKEN=private-error".into(),
+                })
+            }
+        }
+        let identity = parse_place_identity(TEST_PLACE_IDENTITY).unwrap();
+        for proven in [true, false] {
+            let error = read_proxy(&Manager(proven), &BaseRoute::Local, Some(&identity))
+                .await
+                .unwrap_err();
+            assert_eq!(format!("{error:#}"), MANAGER_UNREADABLE);
+        }
     }
 
     /// Each answer belongs to one expected command. An unexpected command
@@ -2058,14 +2488,13 @@ mod tests {
         // public message would undo the proof filtering and the line cap.
         let observation = Observation {
             evidence: Some(failure),
-            value: output,
+            value: accept_verified(output, &argv, &proof, shown).unwrap(),
         };
         let error = observation
-            .validate::<()>(|result| {
-                anyhow::bail!("{}", crate::tensorlake::shell::shown(&result.stderr))
-            })
+            .validate::<()>(|result| anyhow::bail!("{}", shown(&result.stderr)))
             .unwrap_err();
         assert!(error.to_string().contains("beyond-cap"));
+        assert!(!error.to_string().contains(proof.trim()));
         let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
         assert!(detail.contains("unusual inspection failure"));
         assert!(detail.contains("unusual error"));
@@ -2981,6 +3410,7 @@ mod tests {
                 route: &BaseRoute,
                 argv: &[String],
                 timeout: Duration,
+                proof: Option<&str>,
             ) -> anyhow::Result<crate::provisioning::CommandResult> {
                 assert_eq!(argv[2], VERIFY_PLACE_AND_EXEC);
                 assert!(
@@ -2988,7 +3418,7 @@ mod tests {
                 );
                 let mut args = argv.to_vec();
                 args[2] = format!("{}\n{}", self.before_guard, args[2]);
-                self.system.run_bounded(route, &args, timeout).await
+                self.system.run_bounded(route, &args, timeout, proof).await
             }
         }
 
@@ -3042,7 +3472,7 @@ mod tests {
             "echo unexpected".into(),
         ];
         let output = commands
-            .run_bounded(&BaseRoute::Local, &missed, Duration::from_secs(5))
+            .run_bounded(&BaseRoute::Local, &missed, Duration::from_secs(5), None)
             .await
             .unwrap();
         assert!(
@@ -3070,7 +3500,7 @@ mod tests {
             .strip_prefix("Farhelm could not reach this container host (exit status 1): ")
             .expect("the transport exit must keep its status and diagnostic");
         assert_eq!(detail.chars().count(), 2000);
-        assert!(detail.ends_with(" no route to host"));
+        assert!(detail.ends_with(r" \u{7}no route to host"));
         assert!(!detail.contains('\u{0007}'));
 
         // SSH's own 255 for a host that cannot be reached is the common case.

@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-19 (R-Q0BDK): the maintainer confirmed that Podman failures should show the command's diagnosis and the proxy
+  host it tried. Keep raw manager output private and mask proxy credentials, accepting that exact-string masking misses
+  credentials a tool transforms.
 - 2026-11-18 (R-ZSD2A): the maintainer decided that the helm accepts a seal reported by a session-owned environment's
   supervisor as authority to destroy that environment, including after a restart, although a process inside the
   environment can cause its supervisor to report one; source: I0622.2.
