@@ -303,3 +303,28 @@ if the recipe editor layout is already clear).
   - **Step 1d: grouped bulk Suspend, Resume, and Stop and suspend.** (`## Plan follow-ups`, queue ahead of 1c, ordered
     `(after 1b)` if shared type renames overlap.)
   - **Step 1c: auto-suspend idle billed environments.** (`## Plan follow-ups`, ordered `(after 1b)` and `(after 1d)`.)
+
+## Review of disposable-visibility-and-vocab
+
+- **Landed PRs:** [#5813](https://github.com/scode/farhelm/pull/5813/changes),
+  [#5815](https://github.com/scode/farhelm/pull/5815/changes),
+  [#5816](https://github.com/scode/farhelm/pull/5816/changes),
+  [#5817](https://github.com/scode/farhelm/pull/5817/changes).
+- **What was learned:** Step 1b retired `HostView.tensorlake`, `TensorlakeHostView`, and duplicate
+  `EnvironmentHostView.credential_warning`, moved shared lifecycle/tunnel types out of `tensorlake`, renamed the
+  changing phase to `"environment-changing"`, added exhaustive `ProviderKind::running_cost()` and honest
+  `EnvironmentRunningState` (separating provider-reported `Suspending` from confirmed `Suspended`), added the
+  main-window running/billing gauge in the rail footer, and polished Hosts display labels and per-kind `Settings`
+  wording. Because the main-window gauge conservatively counts disconnected or zero-session hosts as potentially billing
+  so leftovers are not missed, it cannot authorize auto-suspension by itself — confirming that Step 1c must recheck live
+  activity at the helm and inhibit its idle timer while a grouped Stop and suspend is partway through. Review also
+  clarified that `OwnedElsewhere` on a Tensorlake sandbox requires going behind Farhelm's back outside supported usage,
+  so no further complexity or UI workarounds should be added for `OwnedElsewhere` + `Suspending`/ `Suspended` sandbox
+  states. A pre-existing failing launcher test (from `#5797`) was captured under `## Immediate`, and the pre-existing
+  failed-delete sidebar error reason gap (`R-4S0RT`) was brought into this effort (`#5818`).
+- **Decision (2026-12-20):** **Continue** (`Status: open`). Keep Step 1d (`disposable-bulk-lifecycle`, in flight)
+  moving, with two unplanned effort TODOs in `TODO.md` (`## Plan follow-ups`) ready for the next planning sitting, and
+  keep Wave 2 in the brief until Wave 1 lands:
+  - **Step 1c: auto-suspend idle billed environments.** (`## Plan follow-ups`, ordered after Step 1d.)
+  - **Show the actual provider error reason on failed environment deletes in sidebar attention.** (`## Plan follow-ups`,
+    surface the actual failure reason directly with no redaction or hiding.)

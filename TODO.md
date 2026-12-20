@@ -43,14 +43,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Stop stays disabled; register the session's host in the test setup and verify the test passes again. From plan
   `disposable-visibility-and-vocab`.
 
-- **Fix misleading wait copy on disabled session controls when another helm owns a suspending sandbox.** When another
-  Farhelm helm owns a sandbox and **Retry** observes it suspending
-  (`HostStateView::OwnedElsewhere { suspending_observed_at: Some(_), .. }`), disabled session controls in
-  `crates/gui/farhelm-gui/src/session_list/availability.rs` say `"Wait for the host to finish changing state"`, even
-  though automatic checks stop behind an ownership refusal and only clicking **Retry** in Hosts checks again. Update
-  that wording to align with the Suspend confirmation dialog's `"Check its status in Hosts"` copy and add a test for
-  that state. From plan `disposable-visibility-and-vocab`.
-
 ## Plan follow-ups
 
 - **Show the actual provider error reason on failed environment deletes in sidebar attention.** When deleting a
