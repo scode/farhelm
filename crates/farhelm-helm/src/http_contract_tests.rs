@@ -154,6 +154,8 @@ fn host_list_body() -> serde_json::Value {
         trash_epoch: 0,
         wake_outcome: None,
         credentials: None,
+        outbound_tunnels: None,
+        tunnels: None,
         credential_warning: None,
     };
     let mut hosts = vec![
@@ -333,6 +335,18 @@ fn host_list_body() -> serde_json::Value {
     // delivers credentials to carries it. The environment and Tensorlake
     // views' nested copies stay unset in this fixture.
     hosts[1].credential_warning = Some("could not install the GitHub token".to_string());
+    // Pin both the saved mapping and the connected lease. A disconnected
+    // host still has the former, so clients need distinct wire fields.
+    let mapping = farhelm_proto::recipes::Tunnel {
+        sandbox_port: 8080,
+        host: "localhost".to_string(),
+        port: 3000,
+    };
+    hosts[9].outbound_tunnels = Some(vec![mapping.clone()]);
+    hosts[9].tunnels = Some(farhelm_proto::tensorlake::TunnelView {
+        tunnels: vec![mapping],
+        state: farhelm_proto::tensorlake::TunnelState::Up,
+    });
     // The route builds its envelope with `json!` rather than a struct
     // (`hosts::list_hosts`); this is the same envelope.
     serde_json::json!({ "hosts": hosts })

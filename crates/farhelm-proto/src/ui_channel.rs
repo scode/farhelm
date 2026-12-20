@@ -1130,6 +1130,48 @@ pub struct HostView {
     /// copies of the same warning for their existing readers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_warning: Option<String>,
+    /// Saved mappings on an ordinary SSH host, including an empty list when
+    /// none are configured. Environment hosts use their recipe instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outbound_tunnels: Option<Vec<crate::recipes::Tunnel>>,
+    /// Status for the current SSH connection only. The saved list above
+    /// stays available offline. Recipe status stays in the environment view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tunnels: Option<crate::tensorlake::TunnelView>,
+}
+
+/// `PUT /api/hosts/{id}/tunnels` replaces an ordinary SSH host's entire list.
+/// A missing list can't clear the mappings. Send `[]` to clear them.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct SaveHostTunnels {
+    /// The installation the user edited. Explicit null matches only a host
+    /// whose identity is still unknown at commit, just as for credentials.
+    pub expected_identity: Option<String>,
+    /// The helm checks the decoded list with [`crate::recipes::check_tunnels`].
+    pub tunnels: Vec<crate::recipes::Tunnel>,
+}
+
+impl<'de> Deserialize<'de> for SaveHostTunnels {
+    /// Require both field names even for a host awaiting first contact.
+    /// Serde otherwise accepts positional arrays such as `[null, []]`.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Save {
+            #[serde(deserialize_with = "Deserialize::deserialize")]
+            expected_identity: Option<String>,
+            #[serde(deserialize_with = "crate::recipes::host_tunnels")]
+            tunnels: Vec<crate::recipes::Tunnel>,
+        }
+        let Save {
+            expected_identity,
+            tunnels,
+        } = crate::object_only(deserializer)?;
+        Ok(Self {
+            expected_identity,
+            tunnels,
+        })
+    }
 }
 
 /// An ordinary SSH host's credential choices as the helm reports them: the
@@ -1595,6 +1637,36 @@ impl std::fmt::Debug for SshSignInOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A partial or misunderstood save must never grant access or clear
+    /// mappings. Both an explicit unknown identity and an empty list are valid.
+    #[test]
+    fn host_tunnel_saves_require_identity_and_a_complete_strict_list() {
+        use serde_json::{from_value, json, to_value};
+        let tunnel = json!({"sandbox_port": 8080, "host": "localhost", "port": 80});
+        for body in [
+            json!({"expected_identity": null, "tunnels": []}),
+            json!({"expected_identity": "install", "tunnels": [tunnel]}),
+        ] {
+            let save: SaveHostTunnels = from_value(body.clone()).unwrap();
+            assert_eq!(to_value(save).unwrap(), body);
+        }
+        for body in [
+            json!({"tunnels": []}),
+            json!({"expected_identity": null}),
+            json!({"expected_identity": null, "tunnels": [], "extra": true}),
+            json!({"expected_identity": null, "tunnels": [
+                {"sandbox_port": 8080, "host": "localhost", "port": 80, "extra": true}
+            ]}),
+            json!([null, []]),
+            json!({"expected_identity": null, "tunnels": [[8080, "localhost", 80]]}),
+        ] {
+            assert!(
+                from_value::<SaveHostTunnels>(body.clone()).is_err(),
+                "{body}"
+            );
+        }
+    }
 
     /// A host may have no installation on record yet. That choice of target must survive a round trip, and a
     /// client that supplies no target at all must never be taken to have made it (R-KRECB).

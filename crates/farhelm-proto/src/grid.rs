@@ -399,7 +399,8 @@
 //! input size fixtures are one byte past the limit, and this module's tests
 //! pin the limit in their refusal text.
 
-use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use crate::object_only;
+use serde::de::{self, IgnoredAny, SeqAccess, Visitor};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -557,7 +558,9 @@ fn check_len(len: usize, max: usize) -> Result<(), GridError> {
 /// then the fields in order), so `["hello",80,24,0]` would otherwise decode as
 /// a `hello` the old browser client refused. Checked on the bytes, because
 /// the tagged enum's own decoder cannot be told to want an object; the
-/// structs inside a message use [`object_only`] instead.
+/// structs inside a message use [`object_only`] instead. Without that check
+/// serde would accept `[false,[]]` as a row or `[0,0,true,"block",true]` as a
+/// cursor, both of which the old browser client refused.
 fn check_object(bytes: &[u8]) -> Result<(), GridError> {
     match bytes
         .iter()
@@ -897,30 +900,6 @@ impl<'de> Deserialize<'de> for Row {
             runs,
         })
     }
-}
-
-/// Decode `T` from a JSON object and nothing else.
-///
-/// A derived struct decoder also takes an array of its fields in order, so
-/// without this `[false,[]]` would decode as a row and
-/// `[0,0,true,"block",true]` as a cursor, where the old browser client, which
-/// checked for objects, refused them. Every struct the format writes as an
-/// object decodes through here (the outermost message is checked on its
-/// bytes, by [`check_object`]).
-fn object_only<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
-) -> Result<T, D::Error> {
-    struct ObjectOnly<T>(std::marker::PhantomData<T>);
-    impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectOnly<T> {
-        type Value = T;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("a JSON object")
-        }
-        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
-            T::deserialize(de::value::MapAccessDeserializer::new(map))
-        }
-    }
-    deserializer.deserialize_map(ObjectOnly(std::marker::PhantomData))
 }
 
 impl Row {

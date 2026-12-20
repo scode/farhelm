@@ -12,8 +12,8 @@
 //! sees a refusal without a round trip, and the helm checks again because it
 //! is the authority. The checks are deliberately narrower than "whatever
 //! Tensorlake accepts" where a value later reaches a command line or a
-//! sandbox name: package words, image names and tunnel hosts end up in shell
-//! scripts and ssh arguments, and a recipe name ends up verbatim inside the
+//! sandbox name. Tunnel destinations, shared with ordinary SSH hosts, use
+//! [`check_tunnel_host`]. A recipe name ends up verbatim inside the
 //! snapshot builder's sandbox name (`farhelm-build-<helm tag>-<recipe>`).
 //!
 //! Endpoints refer to the write-only credential catalog by name. Neither
@@ -46,7 +46,7 @@ pub const PACKAGES_CAP: usize = 500;
 /// `=version`), in bytes.
 pub const PACKAGE_WORD_CAP: usize = 128;
 
-/// The most outbound tunnels one recipe may declare.
+/// The most mappings a recipe or SSH host can save. Keep this in step with R-W6A8Z.
 pub const TUNNELS_CAP: usize = 32;
 
 /// The longest endpoint base URL, in bytes (ntfy's server URL cap).
@@ -124,12 +124,11 @@ impl RecipeBase {
     }
 }
 
-/// One outbound tunnel: programs in the sandbox reach `127.0.0.1:<sandbox_port>`
-/// and Farhelm carries the connection to `<host>:<port>` as seen from the
-/// helm's machine.
+/// Programs on the remote host reach `127.0.0.1:<sandbox_port>` and Farhelm
+/// carries the connection to `<host>:<port>` as seen from the helm's machine.
 ///
-/// `host` is a DNS name, an IPv4 literal or a bracketed IPv6 literal, which is
-/// exactly the shape an ssh `-R` forward spec can carry without quoting.
+/// The stored field name `sandbox_port` predates support for ordinary SSH
+/// hosts. It always names the supervisor's loopback listener.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Tunnel {
     pub sandbox_port: u16,
@@ -186,13 +185,29 @@ pub struct RecipeSave {
     pub tunnels: Vec<Tunnel>,
 }
 
-/// Write-only decoding shapes for [`RecipeSave`]: the shared types' fields,
-/// with unknown fields refused at each level. They exist only to be converted
+/// Strict decoding shapes for [`RecipeSave`] and SSH host tunnels refuse
+/// unknown fields at each level. They exist only to be converted
 /// into the shared types, so a field added to one of those must be added here
 /// too (the conversion below stops compiling otherwise, since it names every
 /// field).
 mod strict {
     use serde::Deserialize;
+
+    /// A host configuration requires an object per mapping. Serde would
+    /// otherwise also accept a positional array with no endpoint labels.
+    #[derive(Deserialize)]
+    #[serde(transparent)]
+    struct HostTunnel(#[serde(deserialize_with = "crate::object_only")] Tunnel);
+
+    /// Save and import both refuse unknown fields, even inside the list.
+    pub(crate) fn host_tunnels<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<super::Tunnel>, D::Error> {
+        Ok(Vec::<HostTunnel>::deserialize(deserializer)?
+            .into_iter()
+            .map(|HostTunnel(tunnel)| tunnel.into())
+            .collect())
+    }
 
     /// [`super::RecipeSave`]'s strict decoding.
     #[derive(Deserialize)]
@@ -242,6 +257,16 @@ mod strict {
         port: u16,
     }
 
+    impl From<Tunnel> for super::Tunnel {
+        fn from(tunnel: Tunnel) -> Self {
+            Self {
+                sandbox_port: tunnel.sandbox_port,
+                host: tunnel.host,
+                port: tunnel.port,
+            }
+        }
+    }
+
     impl From<RecipeSave> for super::RecipeSave {
         fn from(save: RecipeSave) -> Self {
             let RecipeSize {
@@ -271,21 +296,7 @@ mod strict {
                 claude: save.claude,
                 codex: save.codex,
                 github_token_credential: save.github_token_credential,
-                tunnels: save
-                    .tunnels
-                    .into_iter()
-                    .map(
-                        |Tunnel {
-                             sandbox_port,
-                             host,
-                             port,
-                         }| super::Tunnel {
-                            sandbox_port,
-                            host,
-                            port,
-                        },
-                    )
-                    .collect(),
+                tunnels: save.tunnels.into_iter().map(Into::into).collect(),
             }
         }
     }
@@ -724,9 +735,7 @@ pub fn check_token(token: &str) -> Result<(), &'static str> {
 /// at most [`PACKAGES_CAP`]; an image name of 1 to 200 bytes of
 /// `[A-Za-z0-9._/:-]` not starting with `-`; a snapshot ID of 1 to 64
 /// lowercase letters and digits, each endpoint's base URL and credential
-/// name, and the tunnels (at most [`TUNNELS_CAP`], unique non-zero sandbox
-/// ports other than 22, which the sandbox's own sshd holds, non-zero target
-/// ports, valid hosts).
+/// name, and the outbound mappings per [`check_tunnels`].
 /// Container image references and login users retain their literal spelling.
 /// Both are required and must fit process arguments, which exclude NUL. The
 /// recipe write's existing request-body bound limits their combined size.
@@ -808,24 +817,68 @@ pub fn check_recipe(recipe: &RecipeSave) -> Result<(), String> {
         recipe.codex.as_ref(),
         recipe.github_token_credential.as_deref(),
     )?;
-    if recipe.tunnels.len() > TUNNELS_CAP {
-        return Err(format!("a recipe can have at most {TUNNELS_CAP} tunnels"));
+    check_tunnels(&recipe.tunnels)
+}
+
+pub(crate) use strict::host_tunnels;
+
+/// Read a complete SSH host tunnel list from storage or a configuration
+/// bundle. A malformed mapping invalidates the whole claim. Neither a parser
+/// diagnostic nor an untrusted destination may escape in an import refusal.
+pub fn decode_tunnels(json: &str) -> Result<Vec<Tunnel>, String> {
+    #[derive(Deserialize)]
+    #[serde(transparent)]
+    struct Stored(#[serde(deserialize_with = "host_tunnels")] Vec<Tunnel>);
+
+    let invalid = "Invalid SSH host outbound tunnels.";
+    let Stored(tunnels) = serde_json::from_str(json).map_err(|_| invalid)?;
+    check_tunnels(&tunnels).map_err(|_| invalid)?;
+    Ok(tunnels)
+}
+
+/// A bundle can contain arbitrary text. Reject malformed and invalid rows
+/// alike without including any stored value in the refusal.
+#[cfg(test)]
+#[test]
+fn stored_tunnels_fail_closed_without_echoing_input() {
+    let valid = r#"[{"sandbox_port":8080,"host":"localhost","port":22}]"#;
+    assert_eq!(
+        decode_tunnels(valid).unwrap(),
+        serde_json::from_str::<Vec<Tunnel>>(valid).unwrap()
+    );
+    for json in [
+        r#"[{"sandbox_port":8080,"host":"localhost","port":22,"secret":1}]"#,
+        r#"[{"sandbox_port":8080,"host":"localhost","host":"secret","port":22}]"#,
+        r#"[{"sandbox_port":8080,"host":"secret!","port":22}]"#,
+        r#"[[8080,"secret",22]]"#,
+    ] {
+        assert_eq!(
+            decode_tunnels(json).unwrap_err(),
+            "Invalid SSH host outbound tunnels."
+        );
     }
-    for (index, tunnel) in recipe.tunnels.iter().enumerate() {
+}
+
+/// Check the whole listener claim for a recipe or ordinary SSH host.
+/// Only the remote ports must be unique and exclude 22. Multiple listeners
+/// can target the same service, including SSH. Errors may quote user input.
+pub fn check_tunnels(tunnels: &[Tunnel]) -> Result<(), String> {
+    if tunnels.len() > TUNNELS_CAP {
+        return Err(format!("you can configure at most {TUNNELS_CAP} tunnels"));
+    }
+    for (index, tunnel) in tunnels.iter().enumerate() {
         if tunnel.sandbox_port == 0 || tunnel.port == 0 {
             return Err("tunnel ports must be from 1 to 65535".into());
         }
         if tunnel.sandbox_port == 22 {
-            return Err(
-                "sandbox port 22 is taken by the sandbox's SSH server; pick another port".into(),
-            );
+            return Err("choose a different listening port because 22 is reserved for SSH".into());
         }
-        if recipe.tunnels[..index]
+        if tunnels[..index]
             .iter()
             .any(|earlier| earlier.sandbox_port == tunnel.sandbox_port)
         {
             return Err(format!(
-                "sandbox port {} is used by two tunnels",
+                "listening port {} is used by two tunnels",
                 tunnel.sandbox_port
             ));
         }

@@ -108,6 +108,27 @@ macro_rules! enum_with_all {
 }
 pub(crate) use enum_with_all;
 
+/// Require named fields even though serde also accepts positional arrays
+/// for structs. Both the grid format and SSH tunnel saves require objects.
+/// Passing the map directly to the decoder preserves duplicate field errors.
+fn object_only<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<T, D::Error> {
+    use serde::de::{self, MapAccess, Visitor};
+
+    struct ObjectOnly<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectOnly<T> {
+        type Value = T;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a JSON object")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+            T::deserialize(de::value::MapAccessDeserializer::new(map))
+        }
+    }
+    deserializer.deserialize_map(ObjectOnly(std::marker::PhantomData))
+}
+
 /// The helm's announcement queue, as it serves it to the GUI.
 pub mod announcements;
 /// Acting `farhelm` commands waiting for the user's approval, as the helm

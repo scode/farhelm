@@ -282,6 +282,11 @@
       "trash_epoch": 0,
       "kind": "ssh",
       "name": "host10",
+      "outbound_tunnels": [{ "sandbox_port": 8080, "host": "localhost", "port": 3000 }],
+      "tunnels": {
+        "tunnels": [{ "sandbox_port": 8080, "host": "localhost", "port": 3000 }],
+        "state": { "phase": "up" }
+      },
       "remote_farhelm": "~/.local/bin/farhelm",
       "remote_state_dir": "~/.local/state/farhelm",
       "yolo_without_asking": false,

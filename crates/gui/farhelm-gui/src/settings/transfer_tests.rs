@@ -76,6 +76,8 @@ fn inspection(exported: &str, current: &str) -> ConfigBundleInspection {
         includes_credentials: false,
         counts: ConfigBundleCounts {
             ssh_hosts: 2,
+            ssh_host_tunnels: 0,
+            ssh_hosts_with_tunnels: 0,
             launch_templates: 3,
             recipes: 1,
             custom_agents: 0,
@@ -177,7 +179,7 @@ fn search(cx: &mut VisualTestContext, query: &str) {
 /// is listed as Export & import; Export configuration… asks the Save panel with a file name carrying this build's
 /// version, and with the checkbox untouched sends an export without credentials to the chosen path; once answered, the
 /// line under the buttons names that path. Checking the box draws the not-encrypted banner, and the next export sends
-/// `include_credentials: true` and its line reminds the user to delete the file.
+/// credentials but still excludes SSH host tunnels. Its line reminds the user to delete the file.
 #[gpui::test]
 fn export_asks_where_to_save_and_sends_the_credentials_choice(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_transfer(cx);
@@ -199,6 +201,7 @@ fn export_asks_where_to_save_and_sends_the_credentials_choice(cx: &mut TestAppCo
     let mut started = fake.take();
     let FakeTransfer::ExportConfig {
         include_credentials,
+        include_ssh_host_tunnels,
         destination: sent_to,
         answer,
     } = started.remove(0)
@@ -206,6 +209,7 @@ fn export_asks_where_to_save_and_sends_the_credentials_choice(cx: &mut TestAppCo
         panic!("expected an export");
     };
     assert!(!include_credentials, "credentials stay out unless opted in");
+    assert!(!include_ssh_host_tunnels);
     assert_eq!(sent_to, destination);
     answer.answer(Ok(()));
     settle(cx);
@@ -222,6 +226,7 @@ fn export_asks_where_to_save_and_sends_the_credentials_choice(cx: &mut TestAppCo
     settle(cx);
     let FakeTransfer::ExportConfig {
         include_credentials,
+        include_ssh_host_tunnels,
         answer,
         ..
     } = fake.take().remove(0)
@@ -229,6 +234,7 @@ fn export_asks_where_to_save_and_sends_the_credentials_choice(cx: &mut TestAppCo
         panic!("expected a second export");
     };
     assert!(include_credentials, "the opt-in reaches the request");
+    assert!(!include_ssh_host_tunnels);
     answer.answer(Ok(()));
     settle(cx);
     let line = label_of(cx, OUTCOME_ID).expect("the second export's line");

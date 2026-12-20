@@ -81,6 +81,7 @@
 //!
 use crate::aggregate::host_display_name;
 use anyhow::Context;
+use farhelm_proto::recipes::{Tunnel, check_tunnels, decode_tunnels};
 use farhelm_proto::{LaunchSelection, SessionInfo, SessionStatus};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
@@ -372,7 +373,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 111;
+pub(crate) const SCHEMA_VERSION: i64 = 112;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -415,6 +416,18 @@ const HOST_CREDENTIALS_COLUMN: (&str, &str) = (
     "credentials_json TEXT CHECK (credentials_json IS NULL OR (kind = 'ssh' \
      AND tensorlake_sandbox IS NULL AND environment_provider IS NULL \
      AND json_valid(credentials_json)))",
+);
+
+/// Schema 112 appends the outbound tunnel list without rebuilding `hosts`,
+/// which would cascade-delete dependent rows. NULL gives every existing host
+/// an empty list. The CHECK mirrors [`HostKind::has_own_tunnels`]. Both it
+/// and the credential CHECK must come off before a migration fixture drops
+/// either environment column.
+const HOST_TUNNELS_COLUMN: (&str, &str) = (
+    "tunnels_json",
+    "tunnels_json TEXT CHECK (tunnels_json IS NULL OR (kind = 'ssh' \
+     AND tensorlake_sandbox IS NULL AND environment_provider IS NULL \
+     AND json_valid(tunnels_json)))",
 );
 
 /// Schema 110: `session_seen.seen_marked_at`, the helm's own wall-clock time
@@ -1313,6 +1326,16 @@ impl HostKind {
         match self {
             HostKind::Local => host_kind_sql!(local),
             HostKind::Ssh | HostKind::Tensorlake | HostKind::Podman => host_kind_sql!(ssh),
+        }
+    }
+
+    /// Only ordinary SSH hosts take outbound tunnels from their registry row.
+    /// Containers on such a host still take theirs from their own recipe.
+    /// Keep this in step with the CHECK in [`HOST_TUNNELS_COLUMN`].
+    pub fn has_own_tunnels(self) -> bool {
+        match self {
+            Self::Ssh => true,
+            Self::Local | Self::Tensorlake | Self::Podman => false,
         }
     }
 
@@ -2461,6 +2484,17 @@ pub enum HostStoreError {
     /// submitted identity out of the error returned to the user.
     #[error("The host identity changed.")]
     CredentialIdentityChanged,
+    /// The registry row cannot grant access on behalf of a recipe or a local host.
+    #[error("Only SSH hosts have outbound tunnels of their own.")]
+    TunnelsManaged,
+    /// Even first contact can change an unknown identity while settings are
+    /// open. Refuse that stale grant without echoing the supplied identity.
+    #[error("The host identity changed.")]
+    TunnelIdentityChanged,
+    /// The route validates before locking. Other callers get the same
+    /// distinction between a malformed mapping and a storage failure.
+    #[error("{0}")]
+    InvalidTunnels(String),
     /// A host credential save named a credential that is not in the catalog
     /// with the kind its slot needs, or failed the shared selection checks.
     /// Carries fixed, user-facing text that never quotes the submitted values
@@ -3004,6 +3038,44 @@ pub enum FirstContactOutcome {
     StaleAttempt { current: DialedAs },
 }
 
+/// A corrupt tunnel list must prevent a claim but still allow an
+/// identity-checked save to replace it. Keep that failure separate from
+/// errors that would prevent us verifying the host itself.
+struct TunnelSettings {
+    identity: Option<String>,
+    tunnels: anyhow::Result<Vec<Tunnel>>,
+}
+
+/// Take identity and outbound access from the same ordinary SSH row.
+/// Environment rows share the SSH spelling on disk but use recipe tunnels.
+fn read_tunnel_settings(conn: &Connection, host: HostId) -> anyhow::Result<TunnelSettings> {
+    let mut statement = conn.prepare(
+        "SELECT kind, tensorlake_sandbox, environment_provider, host_identity, tunnels_json
+         FROM hosts WHERE id = ?1",
+    )?;
+    let mut rows = statement.query([host])?;
+    let row = rows.next()?.ok_or(HostStoreError::HostNotFound(host))?;
+    let kind = HostKind::from_columns(
+        row.get_ref(0)?.as_str()?,
+        row.get::<_, Option<String>>(1)?.as_deref(),
+        row.get::<_, Option<String>>(2)?.as_deref(),
+    )?;
+    if !kind.has_own_tunnels() {
+        return Err(HostStoreError::TunnelsManaged.into());
+    }
+    let tunnels = match row.get_ref(4)? {
+        rusqlite::types::ValueRef::Null => Ok(Vec::new()),
+        value => value
+            .as_str()
+            .context("reading the host's outbound tunnels")
+            .and_then(|json| decode_tunnels(json).map_err(anyhow::Error::msg)),
+    };
+    Ok(TunnelSettings {
+        identity: row.get(3)?,
+        tunnels,
+    })
+}
+
 /// The helm's registry-and-cache database.
 ///
 /// Wraps the connection exactly as `farhelm-supervisor::store::SessionStore`
@@ -3327,6 +3399,7 @@ pub struct HelmStore {
 /// - 110: `session_seen.seen_marked_at`, the helm's wall-clock time of the latest seen mark, NULL for rows marked
 ///   before the upgrade. See [`add_seen_marked_at`].
 /// - 111: refresh tokenless Claude endpoints on both recipe and ordinary SSH hosts.
+/// - 112: ordinary SSH hosts' outbound tunnels. See [`HOST_TUNNELS_COLUMN`].
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -3680,7 +3753,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 111;",
+              PRAGMA user_version = 112;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -3703,6 +3776,8 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
             .context("adding ordinary SSH host credential choices")?;
         // Appended to the historical table DDL, matching schema 110's migration.
         add_seen_marked_at(&tx).context("adding the seen mark's helm time")?;
+        add_missing_host_columns(&tx, &[HOST_TUNNELS_COLUMN])
+            .context("adding ordinary SSH host outbound tunnels")?;
         tx.execute_batch(repository_history::SCHEMA)
             .context("creating global repository history")?;
         tx.execute(
@@ -5826,6 +5901,13 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         )
         .context("migrating helm.db to schema version 111")?;
         version = 111;
+    }
+    if version == 111 {
+        add_missing_host_columns(&tx, &[HOST_TUNNELS_COLUMN])
+            .context("adding ordinary SSH host outbound tunnels")?;
+        tx.execute_batch("PRAGMA user_version = 112;")
+            .context("migrating helm.db to schema version 112")?;
+        version = 112;
     }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
@@ -9016,6 +9098,82 @@ impl HelmStore {
             .await
     }
 
+    /// Replace the local services this SSH installation may reach. Even an
+    /// unchanged list must match the identity the user saw, including None
+    /// before first contact. True means the list changed. The manager owns
+    /// the decision to reconnect (R-Y54PP, R-E8182, R-K0SBY).
+    ///
+    /// Any edit can revoke access, including a destination change that keeps
+    /// the remote port. Commit at FULL before acknowledging the edit.
+    pub async fn save_host_tunnels(
+        &self,
+        host: HostId,
+        tunnels: Vec<Tunnel>,
+        expected_identity: Option<String>,
+    ) -> anyhow::Result<bool> {
+        check_tunnels(&tunnels).map_err(HostStoreError::InvalidTunnels)?;
+        self.conn
+            .call_full_sync_if(true, "save host tunnels task panicked", move |conn| {
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let stored = read_tunnel_settings(&tx, host)?;
+                if stored.identity != expected_identity {
+                    return Err(HostStoreError::TunnelIdentityChanged.into());
+                }
+                // A save also repairs an unreadable list. Never mistake a
+                // failed decode for an already empty list when clearing it.
+                if stored.tunnels.is_ok_and(|old| old == tunnels) {
+                    return Ok(false);
+                }
+                let json = (!tunnels.is_empty())
+                    .then(|| serde_json::to_string(&tunnels))
+                    .transpose()?;
+                tx.execute(
+                    "UPDATE hosts SET tunnels_json = ?2 WHERE id = ?1",
+                    rusqlite::params![host, json],
+                )?;
+                tx.commit()
+                    .context("committing the host's outbound tunnels")?;
+                Ok(true)
+            })
+            .await
+    }
+
+    /// Snapshot one ordinary SSH host's tunnels for a connection. An unreadable
+    /// list is a failure for the whole claim, even if some rows are usable.
+    pub async fn tunnels_for_host(&self, host: HostId) -> anyhow::Result<Vec<Tunnel>> {
+        self.conn
+            .call("read host tunnels task panicked", move |conn| {
+                read_tunnel_settings(conn, host)?.tunnels
+            })
+            .await
+    }
+
+    /// One query for the Hosts view. Hosts with no tunnels or an unreadable
+    /// list show no mappings. Use [`Self::tunnels_for_host`] for a connection
+    /// so a bad list surfaces as a tunnel failure.
+    pub async fn host_tunnels(
+        &self,
+    ) -> anyhow::Result<std::collections::HashMap<HostId, Vec<Tunnel>>> {
+        self.conn
+            .call("list host tunnels task panicked", |conn| {
+                let mut statement = conn
+                    .prepare("SELECT id, tunnels_json FROM hosts WHERE tunnels_json IS NOT NULL")?;
+                let mut rows = statement.query([])?;
+                let mut result = std::collections::HashMap::new();
+                while let Some(row) = rows.next()? {
+                    if let Ok(json) = row.get_ref(1)?.as_str()
+                        && let Ok(tunnels) = decode_tunnels(json)
+                        && !tunnels.is_empty()
+                    {
+                        result.insert(row.get(0)?, tunnels);
+                    }
+                }
+                Ok(result)
+            })
+            .await
+    }
+
     /// Every ordinary SSH host's stored credential choices, by host, for the
     /// host listing. A host that selects nothing is absent from the map.
     ///
@@ -9750,6 +9908,10 @@ impl HelmStore {
     /// row marked before its first contact and then retargeted, are left
     /// alone for now (the maintainer's triage decision, 2026-10-01).
     ///
+    /// The new install inherits no access to local services. Clear outbound
+    /// tunnels in the identity write and commit at FULL so power loss cannot
+    /// restore the old install's access.
+    ///
     /// An ordinary SSH host's credential choices (`credentials_json`) reset to
     /// none in the same statement, for the same reason: they chose which
     /// tokens to hand one install, and the successor has not been judged
@@ -9792,7 +9954,8 @@ impl HelmStore {
         let new = new.to_string();
         let dialed = dialed.clone();
         self.conn
-            .call(
+            .call_full_sync_if(
+                true,
                 "adopt identity task panicked",
                 move |conn: &mut Connection| -> anyhow::Result<()> {
                     let tx = conn
@@ -9825,8 +9988,8 @@ impl HelmStore {
                     // the new identity failed. `yolo_without_asking` and
                     // Both command grants and both browser permissions reset too:
                     // the user's "without asking" choices judged the install being
-                    // replaced, not its successor. So do the host's credential
-                    // choices and the record of what was delivered to the old install.
+                    // replaced. Its outbound tunnels, credential choices and
+                    // record of delivery to that install reset with them.
                     //
                     // Only the record's state-file stamps go
                     // ([`FORGET_STATE_FILE_STAMPS_SQL`]): they are the ones that
@@ -9844,7 +10007,7 @@ impl HelmStore {
                         &format!(
                             "UPDATE hosts SET host_identity = ?2, cache_truncated = 0, yolo_without_asking = 0, \
                              commands_without_asking = 0, own_sessions_without_asking = 0, links_without_asking = 0, \
-                             local_links_without_asking = 0, credentials_json = NULL, \
+                             local_links_without_asking = 0, credentials_json = NULL, tunnels_json = NULL, \
                              tensorlake_credential_delivery = {FORGET_STATE_FILE_STAMPS_SQL} WHERE id = ?1"
                         ),
                         rusqlite::params![host, new],
@@ -18896,7 +19059,8 @@ mod tests {
 
     /// Drop the latest host columns, newest first, before rewinding older migrations that append host columns.
     /// Schema comparisons pin column ordering as well as the set of columns, so these must be added back by migration.
-    const REWIND_CONTAINER_PLACE_IDENTITY: &str = "ALTER TABLE hosts DROP COLUMN credentials_json;
+    const REWIND_CONTAINER_PLACE_IDENTITY: &str = "ALTER TABLE hosts DROP COLUMN tunnels_json;
+             ALTER TABLE hosts DROP COLUMN credentials_json;
              ALTER TABLE hosts DROP COLUMN sign_in_needed;
              ALTER TABLE hosts DROP COLUMN tailscale;
              ALTER TABLE hosts DROP COLUMN podman_place_uid;
@@ -18918,7 +19082,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN credentials_json;
+                "ALTER TABLE hosts DROP COLUMN tunnels_json;
+                 ALTER TABLE hosts DROP COLUMN credentials_json;
                  ALTER TABLE hosts DROP COLUMN sign_in_needed;
                  ALTER TABLE hosts DROP COLUMN tailscale; PRAGMA user_version = 98;",
             )
@@ -18975,7 +19140,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN credentials_json;
+                "ALTER TABLE hosts DROP COLUMN tunnels_json;
+                 ALTER TABLE hosts DROP COLUMN credentials_json;
                  ALTER TABLE hosts DROP COLUMN sign_in_needed; PRAGMA user_version = 105;",
             )
             .unwrap();
@@ -19072,7 +19238,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN credentials_json; PRAGMA user_version = 107;",
+                "ALTER TABLE hosts DROP COLUMN tunnels_json;
+                 ALTER TABLE hosts DROP COLUMN credentials_json; PRAGMA user_version = 107;",
             )
             .unwrap();
         assert!(
@@ -19355,6 +19522,186 @@ mod tests {
             "replaying the step keeps the record"
         );
         assert_eq!(schema_objects(&store.conn.lock()), fresh_schema);
+    }
+
+    /// A valid mapping for store tests. No connection is made to either port.
+    fn host_mapping() -> Tunnel {
+        Tunnel {
+            sandbox_port: 8080,
+            host: "localhost".into(),
+            port: 8081,
+        }
+    }
+
+    /// An upgrade must never give an existing host access to a local service.
+    /// Check the migrated schema against a fresh one, including the CHECK that
+    /// blocks other writers from putting these mappings on environment rows.
+    #[farhelm_testtrace::test]
+    async fn schema_112_adds_empty_ssh_host_tunnels() {
+        let (dir, store) = fresh_store().await;
+        let host = store
+            .add_ssh_host("node.example", None, None)
+            .await
+            .unwrap();
+        let sandbox = store
+            .register_tensorlake_host(sandbox_registration("tunnels"))
+            .await
+            .unwrap();
+        let before = store.list_hosts().await.unwrap();
+        let local = before
+            .iter()
+            .find(|row| row.kind.is_reserved_local())
+            .unwrap()
+            .id;
+        let fresh_schema = schema_objects(&store.conn.lock());
+        {
+            let conn = store.conn.lock();
+            conn.execute_batch(
+                "ALTER TABLE hosts DROP COLUMN tunnels_json; PRAGMA user_version = 111;",
+            )
+            .unwrap();
+            assert!(conn.prepare("SELECT tunnels_json FROM hosts").is_err());
+        }
+        drop(store);
+        let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        assert_eq!(store.schema_version, SCHEMA_VERSION);
+        assert_eq!(store.list_hosts().await.unwrap(), before);
+        assert_eq!(schema_objects(&store.conn.lock()), fresh_schema);
+        assert!(store.tunnels_for_host(host).await.unwrap().is_empty());
+        for refused in [local, sandbox] {
+            let error = store
+                .save_host_tunnels(refused, vec![host_mapping()], None)
+                .await
+                .unwrap_err();
+            assert!(matches!(
+                error.downcast_ref::<HostStoreError>(),
+                Some(HostStoreError::TunnelsManaged)
+            ));
+        }
+        for (id, json) in [(local, "[]"), (sandbox, "[]"), (host, "{bad")] {
+            let err = store
+                .conn
+                .lock()
+                .execute(
+                    "UPDATE hosts SET tunnels_json = ?2 WHERE id = ?1",
+                    rusqlite::params![id, json],
+                )
+                .unwrap_err();
+            assert_eq!(
+                err.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::ConstraintViolation)
+            );
+        }
+        assert!(
+            store
+                .save_host_tunnels(host, vec![host_mapping()], None)
+                .await
+                .unwrap()
+        );
+        assert_eq!(store.host_tunnels().await.unwrap()[&host], [host_mapping()]);
+    }
+
+    /// Adoption revokes access and even an unchanged save from a stale
+    /// dialog must fail. Otherwise a pre-adoption edit could restore it.
+    #[farhelm_testtrace::test]
+    async fn host_tunnels_are_bound_to_the_recorded_identity() {
+        let (_dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "node.example", "old").await;
+        for changed in [true, false] {
+            assert_eq!(
+                store
+                    .save_host_tunnels(host, vec![host_mapping()], Some("old".into()))
+                    .await
+                    .unwrap(),
+                changed
+            );
+        }
+        assert_eq!(
+            store.tunnels_for_host(host).await.unwrap(),
+            [host_mapping()]
+        );
+        store
+            .adopt_identity(host, &dialed_as(&store, host).await, "old", "new")
+            .await
+            .unwrap();
+        assert_eq!(
+            recorded_identity(&store, host).await.as_deref(),
+            Some("new")
+        );
+        assert!(store.tunnels_for_host(host).await.unwrap().is_empty());
+        for (expected, submitted) in [
+            (None, vec![host_mapping()]),
+            (Some("old".into()), vec![host_mapping()]),
+            (Some("old".into()), vec![]),
+        ] {
+            let error = store
+                .save_host_tunnels(host, submitted, expected)
+                .await
+                .unwrap_err();
+            assert!(matches!(
+                error.downcast_ref::<HostStoreError>(),
+                Some(HostStoreError::TunnelIdentityChanged)
+            ));
+        }
+        assert!(store.tunnels_for_host(host).await.unwrap().is_empty());
+    }
+
+    /// JSON validity alone cannot authorize a listener. A bad list must
+    /// fail the entire claim, keep unrelated hosts readable and allow repair.
+    #[farhelm_testtrace::test]
+    async fn unreadable_host_tunnels_fail_closed_but_do_not_break_the_listing() {
+        let (_dir, store) = fresh_store().await;
+        let host = store
+            .add_ssh_host("node.example", None, None)
+            .await
+            .unwrap();
+        let other = store
+            .add_ssh_host("other.example", None, None)
+            .await
+            .unwrap();
+        assert!(
+            store
+                .save_host_tunnels(other, vec![host_mapping()], None)
+                .await
+                .unwrap()
+        );
+        let invalid = vec![
+            host_mapping(),
+            Tunnel {
+                sandbox_port: 22,
+                ..host_mapping()
+            },
+        ];
+        assert!(
+            store
+                .save_host_tunnels(host, invalid.clone(), None)
+                .await
+                .is_err()
+        );
+        for json in ["{}".to_owned(), serde_json::to_string(&invalid).unwrap()] {
+            assert_eq!(
+                store
+                    .conn
+                    .lock()
+                    .execute(
+                        "UPDATE hosts SET tunnels_json = ?2 WHERE id = ?1",
+                        rusqlite::params![host, json]
+                    )
+                    .unwrap(),
+                1
+            );
+            assert!(store.tunnels_for_host(host).await.is_err());
+            let listed = store.host_tunnels().await.unwrap();
+            assert!(!listed.contains_key(&host));
+            assert_eq!(listed[&other], [host_mapping()]);
+            assert!(
+                store
+                    .save_host_tunnels(host, Vec::new(), None)
+                    .await
+                    .unwrap()
+            );
+            assert!(store.tunnels_for_host(host).await.unwrap().is_empty());
+        }
     }
 
     /// A late save must leave adoption's reset intact. Even a save from
@@ -22046,8 +22393,9 @@ mod tests {
 
     /// A power loss could bring back a withdrawn grant or send a rotated
     /// token to a host that no longer uses it. Check FULL inside each
-    /// credential save, permission change, tunnel consent change and host
-    /// removal, and NORMAL for unrelated preferences. SQLite cannot change
+    /// credential save, outbound tunnel edit, adoption, permission change,
+    /// tunnel consent change and host removal, and NORMAL for unrelated
+    /// preferences. SQLite cannot change
     /// synchronous within a transaction, so the trigger sees the setting
     /// the commit will use even though the store restores it before returning.
     #[farhelm_testtrace::test]
@@ -22064,7 +22412,7 @@ mod tests {
                 .unwrap();
             assert_eq!(mode, "wal-1", "premise: ordinary writes use WAL/NORMAL");
             conn.execute_batch(
-                "CREATE TEMP TRIGGER observe_host_trust BEFORE UPDATE OF credentials_json, yolo_without_asking,
+                "CREATE TEMP TRIGGER observe_host_trust BEFORE UPDATE OF credentials_json, tunnels_json, yolo_without_asking,
                    commands_without_asking, own_sessions_without_asking, links_without_asking, local_links_without_asking ON main.hosts
                  WHEN (SELECT synchronous FROM pragma_synchronous) != 2
                  BEGIN SELECT RAISE(ABORT, 'host trust write needs FULL'); END;
@@ -22093,6 +22441,25 @@ mod tests {
                 selected
             );
         }
+        for mappings in [vec![host_mapping()], vec![], vec![host_mapping()]] {
+            assert!(
+                store
+                    .save_host_tunnels(host, mappings.clone(), Some("identity".into()))
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(store.tunnels_for_host(host).await.unwrap(), mappings);
+        }
+        store
+            .adopt_identity(
+                host,
+                &dialed_as(&store, host).await,
+                "identity",
+                "replacement",
+            )
+            .await
+            .unwrap();
+        assert!(store.tunnels_for_host(host).await.unwrap().is_empty());
         for allowed in [true, false] {
             assert!(store.set_yolo_without_asking(host, allowed).await.unwrap());
             assert!(

@@ -825,7 +825,7 @@ fn mode(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
-/// An inspection answer, as the helm writes it.
+/// Give the tunnel and host counts distinct nonzero values so the inspection round trip catches a lost count.
 fn inspection() -> ConfigBundleInspection {
     ConfigBundleInspection {
         bundle_sha256: "ab12".into(),
@@ -835,6 +835,8 @@ fn inspection() -> ConfigBundleInspection {
         includes_credentials: true,
         counts: farhelm_proto::gui_api::config_bundle::ConfigBundleCounts {
             ssh_hosts: 2,
+            ssh_host_tunnels: 3,
+            ssh_hosts_with_tunnels: 1,
             launch_templates: 3,
             recipes: 1,
             custom_agents: 0,
@@ -850,7 +852,7 @@ fn inspection() -> ConfigBundleInspection {
 
 /// Why: an export may hold credentials in the clear (R-GTD84), so the file must never be readable by anyone else, even
 /// when it replaces a file that was, and must appear whole or not at all (R-BX66A).
-/// Specifies: the export posts `{"include_credentials":…}` to `/api/config/export` with the device credential, and
+/// The export posts both independent choices to `/api/config/export` with the device credential and
 /// writes the answer's exact bytes to the destination with mode 0600, replacing an existing world-readable file and
 /// leaving no temporary file in the directory.
 #[tokio::test]
@@ -865,7 +867,7 @@ async fn an_export_is_written_whole_and_private() {
         let stub = Stub::start(Script::Bytes(200, bundle.clone())).await;
 
         spawn(endpoint(stub.addr))
-            .export_config(true, destination.clone())
+            .export_config(true, false, destination.clone())
             .await
             .unwrap();
 
@@ -881,7 +883,10 @@ async fn an_export_is_written_whole_and_private() {
             request.header("authorization"),
             Some("Bearer device-secret")
         );
-        assert_eq!(request.body, br#"{"include_credentials":true}"#);
+        assert_eq!(
+            request.body,
+            br#"{"include_credentials":true,"include_ssh_host_tunnels":false}"#
+        );
         assert!(
             std::fs::read(&destination).unwrap() == bundle,
             "the file arrived changed"
@@ -894,8 +899,8 @@ async fn an_export_is_written_whole_and_private() {
 
 /// Why: a partial bundle written to the user's chosen path would look like a configuration file and fail only at
 /// import, or worse, replace a good export (R-BX66A).
-/// Specifies: a refused export, an answer cut short after its headers and a connection dropped before any answer each
-/// fail, leave the destination's earlier contents as they were, and leave no temporary file behind.
+/// Opting into tunnels alone must leave credentials out of the request. A refusal, short answer or dropped
+/// connection must leave the destination's earlier contents intact and no temporary file behind.
 #[tokio::test]
 async fn a_failed_export_leaves_the_destination_alone() {
     bounded(async {
@@ -909,7 +914,7 @@ async fn a_failed_export_leaves_the_destination_alone() {
         ] {
             let stub = Stub::start(script).await;
             let error = spawn(endpoint(stub.addr))
-                .export_config(false, destination.clone())
+                .export_config(false, true, destination.clone())
                 .await
                 .unwrap_err();
             assert!(
@@ -919,7 +924,10 @@ async fn a_failed_export_leaves_the_destination_alone() {
                 ),
                 "{error:?}"
             );
-            stub.request().await;
+            assert_eq!(
+                stub.request().await.body,
+                br#"{"include_credentials":false,"include_ssh_host_tunnels":true}"#
+            );
             assert_eq!(std::fs::read(&destination).unwrap(), b"older export");
             assert_eq!(entries(dir.path()), ["farhelm.tar.gz"]);
         }
@@ -948,7 +956,7 @@ async fn paths_that_are_not_utf8_are_refused_before_any_request() {
         let transfers = spawn(endpoint(addr));
         let errors = [
             transfers
-                .export_config(false, path.clone())
+                .export_config(false, false, path.clone())
                 .await
                 .unwrap_err(),
             transfers

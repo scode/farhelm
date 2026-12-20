@@ -4,7 +4,7 @@
 //! A configuration bundle is a `.tar.gz` holding exactly `manifest.json` and a
 //! scrubbed copy of `helm.db`; the helm's store writes and reads it
 //! (`farhelm-helm`'s `store::config_bundle`). Only the manifest's shape and the
-//! replies live here, because they are what the helm and the desktop app must
+//! API bodies live here, because they are what the helm and the desktop app must
 //! agree on. Nothing in this module ever carries a credential: the bundle's
 //! secrets stay inside its database file, and a reply only counts what a bundle
 //! holds (R-8AK1X: no per-host post-clone commands reach the GUI either).
@@ -66,13 +66,18 @@ pub struct ConfigBundleManifest {
     pub local_host_templates: Vec<String>,
 }
 
-/// The export request's body: the one choice the user makes before saving.
+/// Each choice grants separate permission to include sensitive configuration.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportConfigRequest {
     /// Keep saved credentials in the bundle, unencrypted. Off unless the user
     /// opts in behind the not-encrypted warning.
     pub include_credentials: bool,
+    /// Carry ordinary SSH hosts' outbound tunnels in the bundle. Once
+    /// connected, those hosts can reach the configured services on the
+    /// importing machine. Older requests leave the tunnels out.
+    #[serde(default)]
+    pub include_ssh_host_tunnels: bool,
 }
 
 /// How many of each kind of configuration a bundle holds, for the import
@@ -83,6 +88,13 @@ pub struct ConfigBundleCounts {
     /// Ordinary remote SSH hosts (the importing machine's own host is not
     /// counted: it is always kept).
     pub ssh_hosts: u32,
+    /// Outbound mappings on ordinary SSH hosts, counted from the bundled
+    /// database. Recipe tunnels don't count toward either number.
+    #[serde(default)]
+    pub ssh_host_tunnels: u32,
+    /// How many of those hosts have at least one mapping.
+    #[serde(default)]
+    pub ssh_hosts_with_tunnels: u32,
     pub launch_templates: u32,
     pub recipes: u32,
     pub custom_agents: u32,
@@ -150,4 +162,26 @@ pub struct ConfigImportResult {
     /// Remote SSH hosts this machine had before the import that it no longer
     /// has.
     pub removed_ssh_hosts: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Opting into credentials alone must never grant remote access to local
+    /// services. Older inspection replies describe no SSH host mappings.
+    #[test]
+    fn omitted_tunnel_fields_grant_no_access() {
+        let request: ExportConfigRequest =
+            serde_json::from_str(r#"{"include_credentials":true}"#).unwrap();
+        assert!(request.include_credentials);
+        assert!(!request.include_ssh_host_tunnels);
+        let counts: ConfigBundleCounts = serde_json::from_value(serde_json::json!({
+            "ssh_hosts": 1, "launch_templates": 0, "recipes": 1, "custom_agents": 0, "credentials": 1
+        })).unwrap();
+        assert_eq!(
+            (counts.ssh_host_tunnels, counts.ssh_hosts_with_tunnels),
+            (0, 0)
+        );
+    }
 }

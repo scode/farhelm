@@ -320,7 +320,7 @@ impl Transfer {
                 return;
             }
             let result = transfers
-                .export_config(include_credentials, destination.clone())
+                .export_config(include_credentials, false, destination.clone())
                 .await;
             cx.update(|cx| {
                 this.update(cx, |page, cx| {
@@ -760,6 +760,7 @@ fn counts(counts: &ConfigBundleCounts) -> String {
         recipes,
         custom_agents,
         credentials,
+        ..
     } = *counts;
     format!(
         "{ssh_hosts} remote SSH {}, {launch_templates} launch {}, {recipes} {}, {custom_agents} custom {} and \
@@ -1306,6 +1307,8 @@ pub(crate) fn ask_import_for_golden(window: &mut Window, cx: &mut App) {
         includes_credentials: true,
         counts: ConfigBundleCounts {
             ssh_hosts: 3,
+            ssh_host_tunnels: 0,
+            ssh_hosts_with_tunnels: 0,
             launch_templates: 4,
             recipes: 2,
             custom_agents: 1,

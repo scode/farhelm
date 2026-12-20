@@ -135,14 +135,15 @@ enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_store_r
 `store::config_bundle` lists every table as portable, installation-bound or SQLite bookkeeping, and every column of a
 portable table as carried (the import writes the bundle's value), reset (the export writes a fixed value and the import
 keeps or mints its own), or handled specially (a secret, an identity, a host reference, an order the import renumbers,
-or a host permission grant, which travels only on SSH rows). Export refuses a database holding a table the list does not
-name, and a test compares the list with a fresh database's `sqlite_master` and `pragma_table_info`. The import's
-statements are written by hand, so a second test checks that every carried column is named in the statements the import
-runs for its table. The stored Rust shapes an export or import rewrites (`Preferences`, the ntfy and Tensorlake
-settings, `StoredHostCredentials`, `StoredEndpoint`, `Recipe`, `RecipeState`) are destructured without `..`, and host
-kinds and container places are decided only through `HostKind::config_bundle_role`, `HostKind::removal_deletes_machine`
-and `Place::remap_host_id` (R-48XTJ), so a new field, kind or place fails to compile until someone decides whether it
-travels. Template fields and custom agent definitions travel as whole JSON values and are not destructured.
+an ordinary SSH host's separately opted-in outbound tunnels, or a host permission grant, which travels only on SSH
+rows). Export refuses a database holding a table the list does not name, and a test compares the list with a fresh
+database's `sqlite_master` and `pragma_table_info`. The import's statements are written by hand, so a second test checks
+that every carried column is named in the statements the import runs for its table. The stored Rust shapes an export or
+import rewrites (`Preferences`, the ntfy and Tensorlake settings, `StoredHostCredentials`, `StoredEndpoint`, `Recipe`,
+`RecipeState`) are destructured without `..`, and host kinds and container places are decided only through
+`HostKind::config_bundle_role`, `HostKind::removal_deletes_machine` and `Place::remap_host_id` (R-48XTJ), so a new
+field, kind or place fails to compile until someone decides whether it travels. Template fields and custom agent
+definitions travel as whole JSON values and are not destructured.
 
 Why: a column added for one feature must not start leaving the machine, or stop arriving, without anyone deciding so.
 

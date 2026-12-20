@@ -90,7 +90,8 @@ container and sandbox specifics are in the environments parts.
   pre-upgrade copy of the state directory, losing later changes.
 - R-TJR3D: Downgrading across the profile removal and launch-kinds change is not supported; older releases cannot read
   the new launch records (accepted).
-- R-CC2S1: Configuration export produces a self-contained bundle of helm configuration without installation identity or
+- R-CC2S1: Configuration export includes ordinary SSH host outbound tunnels only on separate opt-in (validation and
+  replacement in detail). It produces a self-contained bundle of helm configuration without installation identity or
   app-local files; only importing into the same Farhelm version is guaranteed, version mismatches warn bluntly that
   undefined behavior may result and allow trying anyway through forward schema migration on a temporary copy, newer
   schemas are refused untouched, and a confirmed import completely replaces active helm configuration except this
@@ -432,6 +433,11 @@ their API endpoint base URLs but name no token). It leaves out what identifies t
 namespace, its own host's identity), this installation's sessions, its launch, folder and environment history, notices
 and announcements, its per-install preferences, and everything the desktop app keeps on its own machine (its window
 state, its device credential, its local settings files).
+
+Ordinary SSH host outbound tunnels travel only if the user opts in separately in **Settings → Export & import**, which
+explains what those hosts can reach once connected (R-GTD84). A confirmed import takes the file's validated mappings
+with the SSH hosts. Importing a file that carries none, including an older file without the setting, clears any ordinary
+SSH host outbound tunnels on this helm.
 
 Only an import into the same Farhelm version that exported the file is guaranteed to work. A file from another version
 is refused unless the user accepts a blunt warning that importing it may result in undefined behavior; an accepted older

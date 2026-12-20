@@ -12,7 +12,12 @@ mixed = ["crates/farhelm-helm/src/store"]
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "the configuration bundle rules (R-YDKKK, R-XQSR9, R-YQD2C) took the file past 15.0 KB by under 0.5 KB after condensing; moving them to a submodule is left for spec maintenance"
+reason = "the configuration bundle rules (R-YDKKK, R-XQSR9, R-YQD2C) and the SSH host settings they govern take the file past 15.0 KB"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "summary"
+reason = "the SSH host tunnel rule (R-GRY51) adds distinct failure and adoption guarantees alongside the credential and bundle rules"
 
 [[owns]]
 path = "crates/farhelm-helm/src/store.rs"
@@ -46,10 +51,10 @@ what it holds, and how durable a write is once it returns.
   sign-in tables, the shared preference row and more (list in detail).
 - R-ZVRRD: Ordinary read-write connections use `synchronous=NORMAL` only after reading back an actual WAL mode, else
   keep FULL (exceptions: R-7D4YH, R-P98PP); losing the last commits on an OS crash or power loss is accepted.
-- R-7D4YH: Trust-revoking writes, including every save of an ordinary SSH host's credential choices and every
-  configuration bundle import, and the environment seal run at FULL (EXTRA under a rollback journal) before
-  acknowledgement and then restore the prior sync. Unrelated preference patches stay NORMAL in WAL mode (list in
-  detail).
+- R-7D4YH: Trust-revoking writes, including identity adoption, every save of an ordinary SSH host's credential choices
+  or outbound tunnels and every configuration bundle import, and the environment seal run at FULL (EXTRA under a
+  rollback journal) before acknowledgement and then restore the prior sync. Unrelated preference patches stay NORMAL in
+  WAL mode (list in detail).
 - R-0MBZD: On macOS, FULL and EXTRA writes are durable only to the drive's cache because SQLite does not request
   `F_FULLFSYNC` (accepted gap).
 - R-GTAAP: First-contact identity recording may stay at NORMAL sync, since a lost copy is relearned from the
@@ -63,16 +68,21 @@ what it holds, and how durable a write is once it returns.
 - R-KYHFQ: `hosts.credentials_json` stores ordinary SSH host credential choices by name (valid JSON, appended without
   rebuilding `hosts`; unreadable values list empty and keep last delivered files); identity adoption clears choices and
   state-file stamps in the same transaction (detail).
+- R-GRY51: Append `hosts.tunnels_json` without rebuilding `hosts`. Require NULL (no tunnels) except for valid JSON on
+  ordinary SSH hosts. Unreadable lists appear empty in Hosts. On connection they report an error and open no ports.
+  Saves check the identity at commit and adoption clears the list atomically (detail).
 
 **Configuration bundles**
 
 - R-YDKKK: An export is a `.tar.gz` of `manifest.json` and a scrubbed, compacted `helm.db` copy without installation
-  identity, runtime state or environment hosts; secrets only on opt-in (detail).
+  identity, runtime state or environment hosts. Secrets and ordinary SSH host outbound tunnels each need their own
+  opt-in (detail).
 - R-XQSR9: Loading a bundle unpacks it under caps, migrates and decodes it only in a private temporary copy, refuses
   schema 0 or newer, and refuses with fixed text that names no bundle value but the manifest's validated version
   (detail).
-- R-YQD2C: An import replaces portable configuration in one transaction, keeping this installation's identity, own host
-  and its grants, and per-install state; environment hosts, recipe artifacts or live work block it (detail).
+- R-YQD2C: An import replaces portable configuration, including validated ordinary SSH host outbound tunnels, in one
+  transaction, keeping this installation's identity, own host and its grants, and per-install state; environment hosts,
+  recipe artifacts or live work block it (detail).
 
 ## Rules
 
@@ -83,8 +93,8 @@ cache (which survives helm restarts), the `web_token` and `device_sessions` sign
 client preference row every client shares (list order, last-selected session, compact rows, host setup and removal
 confirmation choices, and more fields: `farhelm_proto::ui_channel::Preferences` lists them). It also holds composer,
 launch, folder and environment history, launch templates, checkout configuration, credentials, ordinary SSH hosts'
-credential choices, ntfy alerts, the viewer-state tables (seen stamps, notification marks, pins, mutes, blocked marks,
-groups), and the Tensorlake account and recipes.
+credential choices and outbound tunnels, ntfy alerts, the viewer-state tables (seen stamps, notification marks, pins,
+mutes, blocked marks, groups), and the Tensorlake account and recipes.
 
 enforced_by: review
 
@@ -98,12 +108,13 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::open_selects_durability_by_o
 
 ### R-7D4YH: Trust revocations are written at FULL
 
-The writes are host removal, every save of an ordinary SSH host's credential choices (including clearing them), all five
-host permission setters (host commands, managing sessions on the agent's own host, YOLO and both browser-link
-permissions), preference patches that set or clear tunnel consent, saving an agent's hook-setup consent
-(`set_agent_hook_setup`), the transaction that replaces the configuration from a bundle (`apply_config_bundle`, which
-can revoke every SSH host's grants, every credential and tunnel consent at once, R-YQD2C), and, though it revokes no
-trust, recording an environment seal (`remember_environment_seal`).
+The writes are host removal, identity adoption, every save of an ordinary SSH host's credential choices or outbound
+tunnels (`save_host_tunnels`, including clearing them), all five host permission setters (host commands, managing
+sessions on the agent's own host, YOLO and both browser-link permissions), preference patches that set or clear tunnel
+consent, saving an agent's hook-setup consent (`set_agent_hook_setup`), the transaction that replaces the configuration
+from a bundle (`apply_config_bundle`, which can revoke every SSH host's grants and outbound tunnels, every credential
+and tunnel consent at once, R-YQD2C), and, though it revokes no trust, recording an environment seal
+(`remember_environment_seal`).
 
 Why: so a power loss cannot restore acknowledged trust revocations, and so a saved seal survives a power loss and a
 restarted helm can still finish the destruction (R-J8BDP), subject to the macOS limit in R-0MBZD.
@@ -165,6 +176,20 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::schema_108_adds_host_credent
 test:crates/farhelm-helm/src/store.rs::adoption_clears_host_credential_choices_and_delivery_records,
 test:crates/farhelm-helm/src/store.rs::adoption_drops_a_malformed_delivery_record_instead_of_failing
 
+### R-GRY51: Outbound tunnels belong to one SSH installation
+
+NULL means no mappings, including on upgrade. The column CHECK admits a non-NULL value only for valid JSON on an SSH row
+with neither an environment name nor a provider. Listing hosts treats an unreadable list as empty so the rest of the
+registry stays usable. A connection must instead report the error and claim no ports, even if only one mapping is bad.
+
+The entry can survive a change of installation. A save must still match the identity the user saw (R-1Z8ZE), and
+adoption clears the column to NULL in the same immediate transaction that resets permissions and credential choices
+(R-NQMYN).
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::schema_112_adds_empty_ssh_host_tunnels,
+test:crates/farhelm-helm/src/store.rs::host_tunnels_are_bound_to_the_recorded_identity,
+test:crates/farhelm-helm/src/store.rs::unreadable_host_tunnels_fail_closed_but_do_not_break_the_listing, review
+
 ### R-YDKKK: What a configuration bundle holds
 
 The manifest names the format (`farhelm-config-bundle`, layout version 1), the exporting build's version, the schema
@@ -179,6 +204,9 @@ workspace-trust memory and tunnel consent). SSH hosts keep their identities, so 
 offers Take over. A template bound to an environment host is bound to the unmatchable `host-not-exported`. App-level
 files and the Tensorlake SSH key are never part of a bundle. An export over the import caps is refused.
 
+Unless the user opts into exporting ordinary SSH host outbound tunnels, the scrub sets `hosts.tunnels_json` to NULL.
+This leaves the mappings in recipes alone.
+
 Without credentials, the named credential catalog is deleted, recipes and SSH hosts keep their API endpoint base URLs
 but name no token, the ntfy token and topic are removed with alerts off (keeping the blocked-agent choice, R-8FHWR), and
 the Tensorlake API key is removed. With credentials, secrets stay and each credential's incarnation is replaced by a
@@ -189,6 +217,7 @@ Why: a moved configuration must not make two installations look alike, and the f
 
 enforced_by:
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_export_holds_exactly_a_manifest_and_a_scrubbed_database,
+test:crates/farhelm-helm/src/store/config_bundle.rs::ssh_host_tunnels_travel_only_on_their_own_opt_in,
 test:crates/farhelm-helm/src/store/config_bundle.rs::a_bundle_without_credentials_carries_no_secret_or_identity_bytes,
 test:crates/farhelm-helm/src/store/config_bundle.rs::a_bundle_with_credentials_carries_secrets_but_no_identity,
 test:crates/farhelm-helm/src/store/config_bundle.rs::exporting_without_credentials_keeps_the_legacy_blocked_instruction,
@@ -237,13 +266,17 @@ registry row ever has, so it stays inapplicable (R-RHA5A). Credentials get new i
 without credentials clears the destination's. Recipe state starts empty, the checkout revision moves past the
 destination's, tunnel consent is reset, and the waiting-alert cache is updated in the same database call.
 
-It refuses while the destination has an environment host or a recipe whose state needs cleanup, when the caller reports
-live work, and as busy unless the SSH hosts it would delete are exactly those the caller locked; unused Podman probe
-claims do not block. Another Farhelm version's bundle needs the user's explicit acceptance. The result names what the
-running helm must reconcile (module docs).
+Imported ordinary SSH hosts take the bundle's validated tunnel lists (R-GTD84). A bundle without any clears the
+destination's ordinary SSH host tunnels. The counts for inspection and import come from those same lists (R-1Z8ZE).
+
+Import refuses while the destination has an environment host or a recipe whose state needs cleanup, when the caller
+reports live work, and as busy unless the SSH hosts it would delete are exactly those the caller locked; unused Podman
+probe claims do not block. Another Farhelm version's bundle needs the user's explicit acceptance. The result names what
+the running helm must reconcile (module docs).
 
 enforced_by:
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_this_machine_and_replaces_its_remote_hosts,
+test:crates/farhelm-helm/src/store/config_bundle.rs::ssh_host_tunnels_travel_only_on_their_own_opt_in,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_unset_remote_update_choice_keeps_the_destinations_saved_one,
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_per_install_preferences_and_resets_tunnel_consent,
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_moves_host_references_onto_the_destination,
