@@ -44,8 +44,8 @@ def private_json(path):
     return json.loads(path.read_text())
 
 
-def require_setup(profile, feedback=False):
-    """Fence actual tests on recorded credential consent and clean native fixtures.
+def require_setup(profile, feedback=False, *, native=True):
+    """Check shared fixture consent even when the operator supplies the GUI.
 
 These records are operator attestations, not cryptographic certificates. Their
 base identities must match the profile, and runtime preflight still exercises
@@ -66,18 +66,20 @@ Historical profiles remain usable for status and cleanup.
         raise Unavailable('fixture setup lacks explicit consent for the fixed live P2 feedback send')
     receipt = private_json(config['fixture_receipt'])
     expected = {role: profile.values[role + '_base'] for role in ('mac', 'linux')}
-    obligations = {'native-screenshot-click-type', 'native-after-reopen', 'clone-permission-carryover',
-                   'auth-not-in-bases', 'farhelm-clean', 'linux-codex-ready'}
-    # The receipt attests the local runtime that carries native permissions.
-    # The model and effort belong to the run, whose preflight exercises them.
-    runtime_keys = {'codex', 'python', 'desktop_app'}
+    obligations = {'auth-not-in-bases', 'farhelm-clean', 'linux-codex-ready'}
+    runtime_keys = {'codex', 'python'}
+    # An external operator never invokes the guest's desktop automation
+    # runtime. Model and effort are run settings in either mode.
+    if native:
+        obligations.update(('native-screenshot-click-type', 'native-after-reopen', 'clone-permission-carryover'))
+        runtime_keys.add('desktop_app')
     attested_settings = receipt.get('settings')
     if (receipt.get('format') != 1 or receipt.get('bases') != expected
             or not isinstance(receipt.get('checks'), dict)
             or any(receipt['checks'].get(key) is not True for key in obligations)
             or not isinstance(attested_settings, dict)
             or any(attested_settings.get(key) != config['settings'][key] for key in runtime_keys)):
-        raise Refused('guest-native fixture receipt is incomplete or names different bases/runtime')
+        raise Refused('fixture receipt is incomplete or names different bases/runtime')
     return config
 
 
