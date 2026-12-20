@@ -216,9 +216,11 @@ Then, for each `[complete]` plan in queue order:
    hygiene", and use `####` or deeper headings if any. Say what else landed in the same round or since the stack was
    based and whether any of it interacted with this plan, whether step 2's spec-compliance review ran or was skipped on
    a clean bookkeeping-only rebase, which fixes the landing made and why (distinguishing fixes closed locally, verified
-   via delta review, or re-reviewed in full), the checks run, reused and skipped (as redacted commands and recorder run
-   ids, per `.agents/test-evidence.md`), and anything in the executor's report that the landing made untrue.
-   `landing.py assemble-notes` fills the round's shared checks into a plan's notes and rewraps them.
+   via delta review, or re-reviewed in full), any leftover or follow-up the landing leaves behind with a brief
+   explanation of why it is a leftover (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"), the checks
+   run, reused and skipped (as redacted commands and recorder run ids, per `.agents/test-evidence.md`), and anything in
+   the executor's report that the landing made untrue. `landing.py assemble-notes` fills the round's shared checks into
+   a plan's notes and rewraps them.
 7. Write `recording` to the monitor log, push the records, then
    `queue landed <slug> --claim <id> --merged <every PR number that landed> --notes <file>`, which refuses while any of
    the plan's PRs is still open and checks that each named PR merged. Clear the claim from the monitor log, and return

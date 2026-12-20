@@ -85,7 +85,8 @@ Verify the fix with whatever narrow check it calls for (`AGENTS.md`, "Tests and 
 close under Tier 0; a small code or test fix runs its narrow test and uses Tier 0 or Tier 1b as applicable). For the
 landing monitor, a fix folded into the stack counts as a landing fix and is noted briefly in the landing notes; if step
 2 would otherwise have skipped its spec review on a clean bookkeeping-only rebase, apply the normal review-repeat rule
-to the fix.
+to the fix. Whenever you do leave an item as a leftover in the report or landing notes instead of fixing it, include a
+brief explanation of why it is a leftover (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer").
 
 ## Layout
 
@@ -431,7 +432,7 @@ The prompt tells the sub-agent to read these in full before reading the text it 
 - `.agents/test-evidence.md` (how checks are reported in public text)
 
 Fence: read-only; the question is whether the maintainer could decide, or approve or ask for a follow-up, from the text
-alone, and whether it breaks public-repo hygiene.
+alone, whether every leftover says why it was left over, and whether it breaks public-repo hygiene.
 
 ### Cross-plan review (sub-agent of the landing monitor, `plans/.agents/landing.md`, "A landing round")
 

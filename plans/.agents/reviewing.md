@@ -56,17 +56,20 @@ plans that requires a real product call the maintainer might plausibly answer di
 spec-wording alignments (such as tightening a summary line to match already-approved detail and code) and negligible
 accepted-gap housekeeping unless a genuinely noticeable user-facing guarantee is at stake. Keep each item concise — one
 or two clear sentences when that is enough, or as much concrete user-facing context as a decision needs so the
-maintainer can actually understand and act on it without opening the report — and a plan with nothing left says so.
-Leave out checks that ran, a database schema version bump on its own, changelog and release bookkeeping, documentation
-polish or stale user-facing docs pages (handled by dedicated docs refreshes, `website/AGENTS.md`, "Regular changes do
-not edit docs pages"), stale comments, test hygiene, screenshot refreshes, what the landing already fixed, flakes
-already recorded, caveats that are design choices the maintainer already made, and notes that something was not tried on
-a real Mac or in the real desktop app, unless the untried case is particular or risky. A leftover that a later commit
-verifiably resolved may say so beside it. Then the full report, collapsed; then a picker with an "approve" choice and a
-free-text field. Use the plan's slug as its stable picker id. The summary and the leftovers are the session's own
-clarified restatement of what the report and its Landing section raise (verified against the code or diffs whenever the
-report is unclear), never unrelated new review findings. The skill's Submit and wait mechanism collects the choices,
-comments and suggestions.
+maintainer can actually understand and act on it without opening the report — and a plan with nothing left says so. For
+every leftover shown on the page or in a one-at-a-time walkthrough, identify immediately who left it (the executor or
+the landing monitor) and include their brief explanation of why it was left over (for example, out of scope, ambiguous
+tradeoff, fenced off, or pre-existing). Keep that provenance and reason intact when summarizing; if an older report
+omitted the reason, say so rather than guessing. Leave out checks that ran, a database schema version bump on its own,
+changelog and release bookkeeping, documentation polish or stale user-facing docs pages (handled by dedicated docs
+refreshes, `website/AGENTS.md`, "Regular changes do not edit docs pages"), stale comments, test hygiene, screenshot
+refreshes, what the landing already fixed, flakes already recorded, caveats that are design choices the maintainer
+already made, and notes that something was not tried on a real Mac or in the real desktop app, unless the untried case
+is particular or risky. A leftover that a later commit verifiably resolved may say so beside it. Then the full report,
+collapsed; then a picker with an "approve" choice and a free-text field. Use the plan's slug as its stable picker id.
+The summary and the leftovers are the session's own clarified restatement of what the report and its Landing section
+raise (verified against the code or diffs whenever the report is unclear), never unrelated new review findings. The
+skill's Submit and wait mechanism collects the choices, comments and suggestions.
 
 For each plan with a `## Effort` section, read `efforts/AGENTS.md` and the linked brief. Review the report's
 reassessment against the result on main. Include the evidence and your recommendation in the page summary's
