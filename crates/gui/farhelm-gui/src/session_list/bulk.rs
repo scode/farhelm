@@ -1,5 +1,7 @@
 //! Bulk Stop, Delete and Restart/Replace of the marked sessions shown ([`super::marking`]), the question Stop and
 //! Delete ask, and the line any bulk action leaves on a row it skipped.
+//! [`super::bulk_environment`] shares the one question slot and the batch's mark accounting. Its unit of work
+//! is a host, so it has no queue of individual requests to pace.
 //!
 //! CONTRACT/session-list.md (the batch rules), CONTRACT/destructive-consent.md (the bulk question) and R-CR7XB (Skip
 //! session confirmations). Ported from the old app's `list/lifecycle.rs` (`admit_batch`, `run_paced`, `DeleteSnapshot`,
@@ -140,6 +142,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
+use super::bulk_environment::AskedEnv;
 use super::environment::{Environment, StopDisposition, stop_disposition};
 use super::environment_delete::{self, Lane};
 use super::row_marks::{self, Locality};
@@ -188,7 +191,7 @@ pub(super) const AFTER_CARRIES_ON: &str = "Not started — an earlier delete is 
                                            finish, then try again.";
 
 /// Leave `key`'s row `reason` after the name of `work` ([`not_started`] has the rules), recorded as `work`.
-fn leave_line(key: &str, work: Work, label: &str, reason: &str, cx: &mut App) {
+pub(super) fn leave_line(key: &str, work: Work, label: &str, reason: &str, cx: &mut App) {
     let Some(operations) = session::current_operations(cx) else {
         return;
     };
@@ -199,7 +202,14 @@ fn leave_line(key: &str, work: Work, label: &str, reason: &str, cx: &mut App) {
     };
     let words = HostText::from_host(format!("{lead}{reason}"));
     operations.update(cx, |operations, cx| {
-        operations.note(&OpKey::session(key), work, words, cx)
+        let key = OpKey::session(key);
+        let verb = match work {
+            Work::Suspend => "Suspend",
+            Work::Resume => "Resume",
+            Work::StopAndSuspend => "Stop and suspend",
+            _ => return operations.note(&key, work, words, cx),
+        };
+        operations.skipped(&key, work, words, format!("{verb}: {reason}"), cx)
     });
 }
 
@@ -256,7 +266,7 @@ pub(super) struct Target {
 /// What a target's status says in the question: a live word, an ended status's words, or "Unknown" for one nobody
 /// classified (the question names an uncertainty a row leaves undrawn).
 #[derive(Clone, Debug, PartialEq)]
-enum Status {
+pub(super) enum Status {
     Live(Live),
     Ended(EndedWords),
     Unknown,
@@ -268,6 +278,26 @@ enum Status {
 enum Guard {
     Stop(SessionStopRequest),
     Delete(DeleteGuard),
+}
+
+impl Status {
+    /// Both kinds of bulk question show the status that went with the row's consent.
+    pub(super) fn of(row: &SessionRow) -> Self {
+        match (status::live(row), status::ended_words(row, false)) {
+            (Some(live), _) => Self::Live(live),
+            (None, Some(ended)) => Self::Ended(ended),
+            (None, None) => Self::Unknown,
+        }
+    }
+
+    /// Ended words can contain host text and need a distinct id for each row.
+    pub(super) fn line(&self, id: SharedString) -> Line {
+        match self {
+            Self::Live(live) => live.word().into(),
+            Self::Ended(ended) => ended.line(id),
+            Self::Unknown => "Unknown".into(),
+        }
+    }
 }
 
 impl Target {
@@ -298,11 +328,7 @@ impl Target {
         environment: Option<environment_delete::Asked>,
     ) -> Target {
         let local = row_marks::locality(row, collections) == Some(Locality::Local);
-        let status = match (status::live(row), status::ended_words(row, false)) {
-            (Some(live), _) => Status::Live(live),
-            (None, Some(ended)) => Status::Ended(ended),
-            (None, None) => Status::Unknown,
-        };
+        let status = Status::of(row);
         let (consequence, guard, asks) = match (action, &environment) {
             // An environment session's Stop also says what plain Stop leaves running there, as the old bulk row added
             // the provider's Stop help (not the row question's Stop and suspend note: the batch offers no such answer).
@@ -401,7 +427,7 @@ impl Target {
 ///
 /// A held Restart or Replace reads as that work in flight, so any wait clock an earlier request of the key left behind
 /// goes with the hold ([`outcome::forget_clock`]): the row's wait line counts from its own request, once it is sent.
-fn hold(key: &str, work: Work, cx: &mut App) -> Result<(), NotStarted> {
+pub(super) fn hold(key: &str, work: Work, cx: &mut App) -> Result<(), NotStarted> {
     let Some(operations) = session::current_operations(cx) else {
         return Err(NotStarted::Retired);
     };
@@ -412,9 +438,8 @@ fn hold(key: &str, work: Work, cx: &mut App) -> Result<(), NotStarted> {
     Ok(())
 }
 
-/// End `key`'s hold at its turn, right before its request starts in the hold's place. (Only a reset ends a hold
-/// otherwise, with the store.)
-fn release(key: &str, cx: &mut App) {
+/// End a hold when its request takes over or when a sibling's refusal rules out the whole host.
+pub(super) fn release(key: &str, cx: &mut App) {
     if let Some(operations) = session::current_operations(cx) {
         operations.update(cx, |operations, cx| {
             operations.release(&OpKey::session(key), cx)
@@ -655,7 +680,13 @@ pub(super) struct Bulk {
     batches: HashMap<u64, Batch>,
     /// The next batch's id: completions find their batch by it, and one that finished is never found again.
     next: u64,
-    question: Option<Asked>,
+    pub(super) question: Option<BulkQuestion>,
+}
+
+/// Both kinds of confirmation own the same marks. A second question must wait for the first to close.
+pub(super) enum BulkQuestion {
+    Lifecycle(Asked),
+    Environment(AskedEnv),
 }
 
 /// One accepted batch.
@@ -807,7 +838,7 @@ impl Queued {
 type Targets = Rc<[Target]>;
 
 /// The open bulk question, as the list checks it with the layer manager and rewords it.
-struct Asked {
+pub(super) struct Asked {
     /// The prompt's handle: its layer for the layer manager, and the reword in place.
     open: prompt::Open<Targets>,
     action: Lifecycle,
@@ -914,10 +945,11 @@ impl Exclusion {
         };
         if let Some(operations) = session::current_operations(cx) {
             operations.update(cx, |operations, cx| {
-                operations.skipped_stop(
+                operations.skipped(
                     &OpKey::session(&target.key),
+                    Work::Stop,
                     HostText::from_host(reason),
-                    beside_outcome,
+                    beside_outcome.to_owned(),
                     cx,
                 )
             });
@@ -1081,23 +1113,27 @@ impl SessionList {
             window,
             cx,
         );
-        self.current.current(cx).bulk.question = open.map(|open| Asked {
-            open,
-            action,
-            targets,
-            window: window.window_handle(),
+        self.current.current(cx).bulk.question = open.map(|open| {
+            BulkQuestion::Lifecycle(Asked {
+                open,
+                action,
+                targets,
+                window: window.window_handle(),
+            })
         });
     }
 
     /// The bulk question is open: checked with the layer manager, so a question closed some other way (Cancel, Escape)
     /// is forgotten here.
-    fn bulk_question_open(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn bulk_question_open(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let bulk = &mut self.current.current(cx).bulk;
-        if bulk
-            .question
-            .as_ref()
-            .is_some_and(|asked| !layers::is_open(asked.open.layer(), window, cx))
-        {
+        if bulk.question.as_ref().is_some_and(|question| {
+            let layer = match question {
+                BulkQuestion::Lifecycle(asked) => asked.open.layer(),
+                BulkQuestion::Environment(asked) => asked.open.layer(),
+            };
+            !layers::is_open(layer, window, cx)
+        }) {
             bulk.question = None;
         }
         bulk.question.is_some()
@@ -1156,6 +1192,34 @@ impl SessionList {
             }
             queues.entry(host).or_default().push_back(target);
         }
+        let id = self.accept_batch(keys, queues, cx);
+        for host in hosts {
+            self.advance(id, host, window, cx);
+        }
+    }
+
+    /// Each environment request represents a whole host. Its empty queue tracks just the outstanding reply.
+    pub(super) fn accept_environments(
+        &mut self,
+        keys: Vec<String>,
+        hosts: impl Iterator<Item = i64>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        self.accept_batch(
+            keys,
+            hosts.map(|host| (host, VecDeque::new())).collect(),
+            cx,
+        )
+    }
+
+    /// Freeze the marking revision once for the batch, even if all its hosts refused locally.
+    fn accept_batch(
+        &mut self,
+        keys: Vec<String>,
+        queues: HashMap<i64, VecDeque<Queued>>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let empty = queues.is_empty();
         let current = self.current.current(cx);
         let id = current.bulk.next;
         current.bulk.next += 1;
@@ -1167,11 +1231,19 @@ impl SessionList {
                 queues,
             },
         );
-        if hosts.is_empty() {
+        if empty {
             self.finish_batch(id, cx);
         }
-        for host in hosts {
-            self.advance(id, host, window, cx);
+        id
+    }
+
+    /// Only the last host's reply can clear the batch's marks.
+    pub(super) fn host_finished(&mut self, id: u64, host: i64, cx: &mut Context<Self>) {
+        if let Some(batch) = self.current.current(cx).bulk.batches.get_mut(&id) {
+            batch.queues.remove(&host);
+            if batch.queues.is_empty() {
+                self.finish_batch(id, cx);
+            }
         }
     }
 
@@ -1187,10 +1259,7 @@ impl SessionList {
                 return;
             };
             let Some(target) = queue.pop_front() else {
-                batch.queues.remove(&host);
-                if batch.queues.is_empty() {
-                    self.finish_batch(id, cx);
-                }
+                self.host_finished(id, host, cx);
                 return;
             };
             // The release and the start below (or the not-started line) happen in this one update, which no frame
@@ -1373,14 +1442,25 @@ impl SessionList {
         let Some(store) = session::current_store(cx) else {
             return;
         };
-        let Some(asked) = &self.current.current(cx).bulk.question else {
+        let Some(question) = &self.current.current(cx).bulk.question else {
             return;
         };
-        let (targets, _) = reconciled(asked, store.read(cx).collections());
-        if *asked.targets == *targets {
-            return;
-        }
-        let (list, window) = (cx.weak_entity(), asked.window);
+        let collections = store.read(cx).collections();
+        let window = match question {
+            BulkQuestion::Lifecycle(asked) => {
+                if *asked.targets == *reconciled(asked, collections).0 {
+                    return;
+                }
+                asked.window
+            }
+            BulkQuestion::Environment(asked) => {
+                if !asked.changed(collections, cx) {
+                    return;
+                }
+                asked.window
+            }
+        };
+        let list = cx.weak_entity();
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
                 list.update(cx, |list, cx| list.reword_bulk_question(window, cx))
@@ -1403,15 +1483,21 @@ impl SessionList {
         let Some(store) = session::current_store(cx) else {
             return;
         };
-        let Some(asked) = self.current.current(cx).bulk.question.take() else {
-            return;
+        let asked = match self.current.current(cx).bulk.question.take() {
+            None => return,
+            Some(BulkQuestion::Lifecycle(asked)) => asked,
+            Some(BulkQuestion::Environment(asked)) => {
+                let kept = asked.reword(window, cx);
+                self.current.current(cx).bulk.question = kept.map(BulkQuestion::Environment);
+                return;
+            }
         };
         let (targets, excluded) = reconciled(&asked, store.read(cx).collections());
         for (target, reason) in excluded {
             reason.explain(&target, cx);
         }
         if *asked.targets == *targets {
-            self.current.current(cx).bulk.question = Some(asked);
+            self.current.current(cx).bulk.question = Some(BulkQuestion::Lifecycle(asked));
             return;
         }
         if targets.is_empty() {
@@ -1427,7 +1513,7 @@ impl SessionList {
         } else {
             layers::is_open(asked.open.layer(), window, cx).then_some(asked)
         };
-        self.current.current(cx).bulk.question = kept;
+        self.current.current(cx).bulk.question = kept.map(BulkQuestion::Lifecycle);
     }
 }
 
@@ -1435,7 +1521,7 @@ impl SessionList {
 
 /// The bulk question's width: the old `.bulk-delete-dialog`'s 620 pixels, so a long host name or consequence wraps
 /// less.
-const QUESTION_WIDTH: f32 = 620.;
+pub(super) const QUESTION_WIDTH: f32 = 620.;
 
 /// The bulk question's words besides its rows: the old `DialogCopy`.
 struct Words {
@@ -1542,11 +1628,7 @@ impl Render for Rows {
             .children(rows.into_iter().enumerate().map(|(index, target)| {
                 let key = &target.key;
                 let id = |part: &str| SharedString::from(format!("bulk-target-{part}-{key}"));
-                let status: Line = match &target.status {
-                    Status::Live(live) => live.word().into(),
-                    Status::Ended(ended) => ended.line(id("status")),
-                    Status::Unknown => "Unknown".into(),
-                };
+                let status = target.status.line(id("status"));
                 let host: Line = match &target.host_name {
                     Some(name) => HostSentence::new(id("host")).host(name).into(),
                     None => "Unknown host".into(),

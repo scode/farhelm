@@ -145,8 +145,8 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   actions in detail).
 - R-M9ES0: Withhold plain Stop on unresolved hosts, with an explanation. Single-session and bulk Stop recheck the host
   at dispatch.
-- R-VFSWX: Stop and suspend uses typed helm markers to distinguish post-Stop recovery, the neutral deadline notice and
-  an ordinary Stop failure, even when all three could report a timeout.
+- R-VFSWX: Stop and suspend uses typed helm markers and grouped results to distinguish Stop failures, withheld
+  suspension, post-Stop recovery and the neutral deadline notice.
 - R-5939G: Beyond R-9BG71, Stop and Stop-and-suspend guard no-tabs and ended-agent independently, non-ended direct
   Errors pin the snapshot's failed run across Stop/Delete/Replace (even with confirmations skipped), and a run or
   ended-state change requires a fresh action or bulk answer (detail).
@@ -424,7 +424,7 @@ Keep the surface differences the product specifies (R-KJ5VF).
 The unavailable card's **Resume host** targets a standalone host (R-HBM0E). Use the standalone helper in
 `session_list::availability` for both drawing and dispatch. Rename and the status dot check retirement and
 `menu::refused` directly. Quick-launch naming can precede its row (R-4THBT), and drawing a status dot needs no lifecycle
-snapshot (R-WA74T). Bulk eligibility stays in `bulk.rs` (R-RY01J, R-X4PSX).
+snapshot (R-WA74T). Bulk eligibility stays in `bulk.rs` and `bulk_environment.rs` (R-RY01J, R-X4PSX).
 
 enforced_by: test:availability.rs::session_action_matrix, test:environment_tests.rs::session_action_parity, review
 
@@ -444,17 +444,26 @@ test:bulk_tests.rs::queued_stop_checks_the_registry_at_dispatch, review
 
 ### R-VFSWX: A failed Suspend can itself be a timeout
 
-Check `StopAndSuspendSuspendFailed` and `StopAndSuspendCleanupIncomplete` before interpreting a 504. Both suppress the
-Stop prefix and offer Suspend with a fresh activity check in the row and open-session header banner. The row menu
-already offers Suspend. Clear recovery on Suspended, Deleting or the next session action (R-CCZG5).
+For one session check `StopAndSuspendSuspendFailed` and `StopAndSuspendCleanupIncomplete` before interpreting a 504.
+Both suppress the Stop prefix and offer Suspend with a fresh activity check in the row and open-session header banner.
+The row menu already offers Suspend. Clear recovery on Suspended, Deleting or the next session action (R-CCZG5).
 
-Only a 504 with `StopAndSuspendReplyBound` means the outcome is uncertain (R-QNYE5). An unmarked timeout stays a Stop
-failure (R-J29DE). Neither gets a recovery button.
+For a grouped request, HTTP 200 carries a `HostSuspendOutcome` and a Stop result per session. `Suspended` clears the
+operation. `Failed` after clean Stops and `SkippedCleanupIncomplete` offer the same recovery, preserving each row's
+cleanup notice. With `SkippedStopFailed`, only failed Stops get the `Stop:` prefix. On each sibling show why suspension
+was withheld as a neutral notice, including that session's own cleanup notice if any. No row on that host gets a
+recovery button in this case.
+
+On either route only a 504 with `StopAndSuspendReplyBound` means the outcome is uncertain (R-QNYE5). An unmarked timeout
+stays a Stop failure (R-J29DE). Neither gets a recovery button.
 
 enforced_by: test:environment_tests.rs::both_post_stop_markers_offer_only_checked_suspend,
 test:environment_tests.rs::suspension_retires_filtered_sessions_recovery,
 test:environment_tests.rs::a_marked_stop_and_suspend_timeout_shows_until_the_host_suspends,
-test:environment_tests.rs::an_unmarked_stop_and_suspend_timeout_is_a_stop_failure
+test:environment_tests.rs::an_unmarked_stop_and_suspend_timeout_is_a_stop_failure,
+test:bulk_environment_tests.rs::grouped_stop_holds_siblings_and_settles_each_result,
+test:bulk_environment_tests.rs::only_post_stop_failures_offer_recovery,
+test:bulk_environment_tests.rs::only_a_marked_deadline_is_neutral
 
 ### R-5939G: Stop derives its guards from the displayed snapshot
 
@@ -479,6 +488,7 @@ test:delete.rs::an_ended_direct_agents_error_row_takes_the_ended_agent_consents,
 test:bulk_tests.rs::an_ended_failed_agent_requires_a_fresh_bulk_answer,
 test:bulk_start_tests.rs::a_marked_replace_takes_a_failed_direct_agent_once_it_has_ended,
 test:lifecycle_tests.rs::a_skipped_stop_and_a_replace_yolo_retry_keep_the_displayed_failed_runs,
+test:bulk_environment_tests.rs::a_quiet_stop_keeps_press_time_guards,
 test:bulk_tests.rs::marked_stop_sends_the_drawn_no_tabs_guard,
 test:lifecycle_tests.rs::skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards, review
 

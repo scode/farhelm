@@ -15,11 +15,11 @@
 //!   ([`crate::operations::Operations::failure`]): a refusal, or a partial result a success carried (a Stop that could
 //!   not close a tab), which the operation's completion records there with [`crate::operations::Operations::note`]. The
 //!   store keeps either until the key's next start or a reset, whoever starts that work, so an editor or a later header
-//!   needs no call here. A Stop and suspend deadline uses the same slot in neutral ink and clears once the host is
-//!   suspended or deleting, and carries no operation name in front of its words. A failed Suspend or incomplete
-//!   cleanup after Stop has the same lifetime and no prefix, but keeps the failure ink. Its Suspend button belongs
-//!   on the row and header banner. The menu already has Suspend. Refusals and partial results are
-//!   drawn in the danger ink. A Stop,
+//!   needs no call here. A Stop and suspend deadline and a successful Stop whose sibling failed use the same slot
+//!   in neutral ink, without a prefix. Both clear once the host is suspended or deleting. A failed Suspend or
+//!   incomplete cleanup when every Stop succeeded has the same lifetime and no prefix, but keeps the failure ink.
+//!   Its Suspend button belongs on the row and header banner. The menu already has Suspend. Refusals and
+//!   partial results are drawn in the danger ink. A Stop,
 //!   Replace, Restart, seen-toggle, pin or move line carries its operation's name in front of the words, as that slot
 //!   did, and a Rename or Delete refusal shows the words alone, as before. The open session's header shows the same
 //!   line below its top row ([`pane_line`]), as the old header's error lines did.
@@ -148,7 +148,7 @@ pub(super) fn row_line(
     ))
 }
 
-/// The post-Stop marker determines whether to show recovery. Only Suspend's availability matters for
+/// A post-Stop marker or a grouped outcome determines whether to show recovery. Only Suspend's availability matters for
 /// the frame, even on a host that cannot be stopped. `begin_shown` rechecks Suspend at the press, so
 /// a new launch can refuse it and a newly suspended environment cannot turn it into Resume.
 pub(crate) fn recovery(
@@ -265,7 +265,7 @@ fn outcome_ink(tone: Tone, selected: bool, palette: &theme::Palette) -> theme::T
         palette.on_fill
     } else {
         match tone {
-            Tone::Danger | Tone::RecoverSuspend { .. } => palette.danger,
+            Tone::Danger | Tone::UnprefixedDanger | Tone::RecoverSuspend { .. } => palette.danger,
             Tone::Notice { .. } => palette.fg_1,
         }
     }
@@ -283,7 +283,8 @@ fn line_text(id: SharedString, line: &Failure, ink: theme::Token) -> Div {
         .child(sentence(id, line))
 }
 
-/// Keep the host's words isolated from both the operation prefix and any explanation of a later skip.
+/// Isolate each host message separately. A session's cleanup notice can accompany the explanation of why
+/// its environment stayed up, and a later bulk Stop can add a skip to that same line.
 fn sentence(id: SharedString, line: &Failure) -> HostSentence {
     let mut sentence = HostSentence::new(id);
     if line.tone == Tone::Danger
@@ -292,8 +293,11 @@ fn sentence(id: SharedString, line: &Failure) -> HostSentence {
         sentence = sentence.text(prefix);
     }
     sentence = sentence.host(&line.message);
-    if let Some(reason) = line.bulk_stop_skip {
-        sentence = sentence.text(" · ").text(reason);
+    if let Some(detail) = &line.detail {
+        sentence = sentence.text(" ").host(detail);
+    }
+    if let Some(reason) = &line.bulk_skip {
+        sentence = sentence.text(" · ").text(reason.clone());
     }
     sentence
 }

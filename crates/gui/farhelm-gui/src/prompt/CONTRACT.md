@@ -74,12 +74,12 @@ never on what is current when the answer arrives.
 
 **Rewording in place**
 
-- R-BW9DK: A centered question can be reworded in place while open (the bulk Stop and Delete question).
+- R-BW9DK: The centered bulk Stop, Delete, Suspend and Stop and suspend questions can be reworded in place.
 - R-DAVT7: A reword replaces the words and the frozen value together; layer, answers and focus stay.
 - R-MND9D: A reword does nothing once the question closed or while an attempt is in flight.
 - R-45WFZ: A non-Cancel answer after a reword does nothing until a frame showing the new words is on screen.
-- R-0Q647: Dismissing the bulk Stop and Delete question returns focus where it was before it opened (R-DK175), whether
-  asked from the marked bar or from the marked menu (confirming still moves focus to the marked count per R-WDCMN).
+- R-0Q647: Dismissing a bulk question returns focus where it was before it opened (R-DK175), whether asked from the
+  marked bar or from the marked menu (confirming still moves focus to the marked count per R-WDCMN).
 - R-16YDR: The bulk question gives its text a keyboard scroll stop when its rows can run past the dialog.
 
 **Fallible answers**
@@ -325,8 +325,8 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_closes_when_its_subj
 
 ### R-BW9DK: Rewording in place
 
-A centered question can be reworded in place while it is open, for the product's bulk Stop and Delete question, which
-rewords itself when an accepted target changes.
+The session list rewords an open bulk question in place when a target or its consequences change (R-G7ACS). This
+includes a change affecting a whole environment, such as a host becoming unavailable for Suspend.
 
 Why: closing it and asking the replacement moved focus back to the starting answer on every listing change and could
 take focus out of an approval card beside the dialog.
@@ -362,9 +362,9 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_answer_after_a_reword_acts_o
 
 ### R-0Q647: Where the bulk question returns focus
 
-Dismissing the bulk Stop and Delete question returns focus to where it was before the question opened (R-DK175), whether
-the marked bar's Stop/Delete button or the marked menu (which closes and returns focus to pre-menu focus before opening
-the question) asked it; confirming still moves focus to the marked count (R-WDCMN).
+Dismissing a bulk question, including when the last eligible host drops out, returns focus to where it was before the
+question opened (R-DK175). This applies to the marked bar and the marked menu. The menu closes and restores pre-menu
+focus before the question opens. Confirming still moves focus to the marked count (R-WDCMN).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks,

@@ -1,0 +1,964 @@
+//! Exercise the marked selection through the real session list, prompt and operation store. Invoke the
+//! action directly to isolate the engine from the button and menu wiring. Holding fake helm replies lets
+//! us change a mark, a guard or a host phase while a read is outstanding, and finish hosts in either order.
+
+use farhelm_helm_client::{
+    Lane, Method,
+    fake::{FakeCommand, FakeHelm},
+};
+use farhelm_proto::{
+    HostStopAndSuspendOutcome, HostStopResult, HostStopSessionResult, HostSuspendOutcome,
+    ui_channel::{HelmMarker, HostView},
+};
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use serde_json::json;
+
+use super::{
+    SessionList,
+    bulk_environment::DrawnEnvAction,
+    environment::Verb,
+    environment_tests::{
+        Provider, connected, environment_host, idle, listing, push_host, suspended_at,
+    },
+    marking::COUNT_ID,
+    marking_tests::{click_with, ctrl, open_list, stored},
+    menu_tests::{drawn, ended, label_of, push, snapshot},
+    outcome,
+    tests::{Fixture, session},
+};
+use crate::{
+    hosts::tests::{host, hosts},
+    operations::{OpKey, Tone, Work},
+    test_support::{self, click, focused_id, keys, settle, show_next_frame},
+};
+
+/// Give each provider its own host so a request to the wrong host shows up even when both have the same phase.
+fn fleet() -> [HostView; 3] {
+    let mut container = environment_host(Provider::Container, connected());
+    container.id = 3;
+    [
+        host(1, "local", connected()),
+        environment_host(Provider::Sandbox, connected()),
+        container,
+    ]
+}
+
+/// Use actual row gestures for the initial selection. Return only once the bar has drawn all its marks.
+fn open<'a>(
+    cx: &'a mut TestAppContext,
+    rows: &[(Fixture, usize)],
+    registry: &[HostView],
+    skip: bool,
+    selectors: &[&'static str],
+) -> (FakeHelm, Entity<SessionList>, &'a mut VisualTestContext) {
+    let mut state = snapshot(rows, skip);
+    state.push(hosts(registry));
+    let (mut fake, list, cx) = open_list(cx, state);
+    for &selector in selectors {
+        click_with(cx, selector, ctrl());
+    }
+    show_next_frame(cx);
+    cx.update(|_, cx| assert_eq!(list.read(cx).marking.shown().len(), selectors.len()));
+    assert!(commands(&mut fake).is_empty());
+    (fake, list, cx)
+}
+
+/// Capture the same marks and guards as the bar, including the identity of the store that drew them.
+fn capture(list: &Entity<SessionList>, verb: Verb, cx: &mut VisualTestContext) -> DrawnEnvAction {
+    cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        DrawnEnvAction::capture(
+            verb,
+            &list.read(cx).marking.shown(),
+            store.entity_id(),
+            store.read(cx).collections(),
+            cx,
+        )
+    })
+}
+
+/// Stop at the outstanding request, before the fake answers even a read from the helm's cache.
+fn begin(list: &Entity<SessionList>, verb: Verb, cx: &mut VisualTestContext) {
+    let action = capture(list, verb, cx);
+    assert!(action.offered());
+    assert_eq!(action.unavailable(), None);
+    cx.update(|window, cx| list.update(cx, |list, cx| list.bulk_environment(&action, window, cx)));
+    settle(cx);
+}
+
+/// Keep every lifecycle command, including accidental single-session Stops. Acknowledge incidental
+/// commands like preference writes so the fake's ordered lane doesn't obscure what the unordered lane did.
+fn commands(fake: &mut FakeHelm) -> Vec<FakeCommand> {
+    let mut sent = Vec::new();
+    for command in fake.commands() {
+        if command.path.starts_with("/api/sessions?host=")
+            || ["/suspend", "/resume", "/stop", "/stop-and-suspend"]
+                .iter()
+                .any(|suffix| command.path.ends_with(suffix))
+        {
+            assert_eq!(command.lane, Lane::Unordered);
+            sent.push(command);
+        } else {
+            fake.reply(command.id, 200, None);
+        }
+    }
+    sent.sort_by(|a, b| a.path.cmp(&b.path));
+    sent
+}
+
+/// Expect the entire wave before releasing any reply. Serializing across hosts would leave requests missing.
+fn wave<const N: usize>(fake: &mut FakeHelm, method: Method, paths: [&str; N]) -> [FakeCommand; N] {
+    let sent = commands(fake);
+    assert_eq!(
+        sent.iter()
+            .map(|c| (c.method, c.path.as_str()))
+            .collect::<Vec<_>>(),
+        paths.map(|path| (method, path))
+    );
+    sent.try_into().unwrap_or_else(|_| unreachable!())
+}
+
+/// A complete host listing, independent of the pushed (possibly filtered) session list.
+fn answer(fake: &mut FakeHelm, read: FakeCommand, rows: &[Fixture], cx: &mut VisualTestContext) {
+    fake.reply(read.id, 200, Some(listing(rows, false)));
+    settle(cx);
+}
+
+/// The session key must exclude competing work even when a sibling owns the request.
+fn work(key: &str, cx: &mut VisualTestContext) -> Option<Work> {
+    cx.update(|_, cx| outcome::in_flight(key, cx))
+}
+
+/// Construct the structured 200 reply independently of submission order. A cleanup notice means
+/// Stop itself succeeded, which is why a result has both an error case and an optional notice.
+fn reply(
+    fake: &mut FakeHelm,
+    post: FakeCommand,
+    results: &[(&str, Result<Option<&str>, &str>)],
+    suspend: HostSuspendOutcome,
+    cx: &mut VisualTestContext,
+) {
+    let sessions = results
+        .iter()
+        .map(|&(id, result)| HostStopSessionResult {
+            id: id.into(),
+            result: match result {
+                Ok(notice) => HostStopResult::Stopped {
+                    notice: notice.map(str::to_owned),
+                },
+                Err(error) => HostStopResult::Failed {
+                    error: error.to_owned(),
+                },
+            },
+        })
+        .collect();
+    fake.reply(
+        post.id,
+        200,
+        Some(json!(HostStopAndSuspendOutcome { sessions, suspend })),
+    );
+    settle(cx);
+}
+
+const READ: &str = "/api/sessions?host=2";
+const STOP: &str = "/api/hosts/2/stop-and-suspend";
+const SUSPEND: &str = "/api/hosts/2/suspend";
+const PAIR: [&str; 2] = ["session-row-a", "session-row-b"];
+
+// Submission, sibling holds and per-row outcomes.
+
+/// Every selected Running session on the host is about to stop. An idle bystander shouldn't prompt
+/// either. Both hosts can start before either finishes, but only the last reply owns mark cleanup.
+/// A refused Stop withholds recovery even on a sibling whose own cleanup was incomplete.
+#[gpui::test]
+fn grouped_stop_holds_siblings_and_settles_each_result(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[
+            (session("a"), 0),
+            (session("b"), 1),
+            (session("c"), 0),
+            (session("d").host(3), 0),
+        ],
+        &fleet(),
+        true,
+        &[
+            "session-row-a",
+            "session-row-b",
+            "session-row-c",
+            "session-row-d",
+        ],
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [sandbox, container] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
+    answer(&mut fake, container, &[session("d").host(3)], cx);
+    assert!(commands(&mut fake).is_empty());
+    answer(
+        &mut fake,
+        sandbox,
+        &[
+            session("a"),
+            session("b").tabs(1),
+            session("c"),
+            idle("other"),
+        ],
+        cx,
+    );
+    let [sandbox, container] = wave(
+        &mut fake,
+        Method::Post,
+        [STOP, "/api/hosts/3/stop-and-suspend"],
+    );
+    assert_eq!(
+        sandbox.body,
+        Some(json!({"sessions":[
+            {"id":"a","request":{"refuse_if_tabs_open":true,"refuse_if_agent_running":false}},
+            {"id":"b","request":{"refuse_if_tabs_open":false,"refuse_if_agent_running":false}},
+            {"id":"c","request":{"refuse_if_tabs_open":true,"refuse_if_agent_running":false}}
+        ]}))
+    );
+    for key in ["a", "b", "c", "d"] {
+        assert_eq!(work(key, cx), Some(Work::StopAndSuspend));
+    }
+    reply(
+        &mut fake,
+        container,
+        &[("d", Ok(None))],
+        HostSuspendOutcome::Suspended,
+        cx,
+    );
+    assert_eq!(work("d", cx), None);
+    assert!(stored(&list, "d", cx));
+    assert_eq!(work("b", cx), Some(Work::StopAndSuspend));
+    reply(
+        &mut fake,
+        sandbox,
+        &[
+            ("a", Err("refused")),
+            ("b", Ok(Some("tab still open"))),
+            ("c", Ok(None)),
+        ],
+        HostSuspendOutcome::SkippedStopFailed,
+        cx,
+    );
+    for key in ["a", "b", "c", "d"] {
+        assert_eq!(work(key, cx), None);
+        assert!(!stored(&list, key, cx));
+        assert!(label_of(cx, &format!("session-recover-suspend-{key}")).is_none());
+    }
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some("Stop: refused")
+    );
+    assert!(label_of(cx, "session-outcome-d").is_none());
+    for key in ["b", "c"] {
+        let line = label_of(cx, &format!("session-outcome-{key}")).unwrap();
+        assert!(
+            !line.starts_with("Stop:") && line.to_lowercase().contains("suspend"),
+            "{line}"
+        );
+        assert_eq!(line.contains("tab still open"), key == "b");
+        assert_eq!(
+            cx.update(|_, cx| outcome::current_line(key, cx).unwrap().tone),
+            Tone::Notice { host: 2 }
+        );
+    }
+}
+
+/// The host can report suspension before the grouped Stop reply arrives.
+/// Show the failed tab even when the push got here first, without offering a second Suspend.
+#[gpui::test]
+fn an_early_suspend_push_keeps_late_cleanup_details(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 1), (session("b"), 0)],
+        &fleet()[..2],
+        true,
+        &PAIR,
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    answer(&mut fake, read, &[session("a").tabs(1), session("b")], cx);
+    let [post] = wave(&mut fake, Method::Post, [STOP]);
+    push_host(
+        &mut fake,
+        &environment_host(Provider::Sandbox, suspended_at(1)),
+        cx,
+    );
+    reply(
+        &mut fake,
+        post,
+        &[("a", Ok(Some("tab still open"))), ("b", Ok(None))],
+        HostSuspendOutcome::SkippedCleanupIncomplete,
+        cx,
+    );
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some("tab still open")
+    );
+    assert!(label_of(cx, "session-outcome-b").is_none());
+    assert!(label_of(cx, "session-recover-suspend-a").is_none());
+}
+
+/// With no Stop refusal, either incomplete cleanup or a failed Suspend leaves Suspend alone to retry.
+/// The retry has to check activity again, including the session the earlier action stopped.
+#[gpui::test]
+fn only_post_stop_failures_offer_recovery(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 0), (session("b").host(3), 0)],
+        &fleet(),
+        false,
+        &PAIR,
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [a, b] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
+    answer(&mut fake, a, &[session("a")], cx);
+    answer(&mut fake, b, &[session("b").host(3)], cx);
+    let [a, b] = wave(
+        &mut fake,
+        Method::Post,
+        [STOP, "/api/hosts/3/stop-and-suspend"],
+    );
+    reply(
+        &mut fake,
+        a,
+        &[("a", Ok(Some("tab still open")))],
+        HostSuspendOutcome::SkippedCleanupIncomplete,
+        cx,
+    );
+    reply(
+        &mut fake,
+        b,
+        &[("b", Ok(None))],
+        HostSuspendOutcome::Failed {
+            error: "pause refused".into(),
+        },
+        cx,
+    );
+    for (key, host, message) in [("a", 2, "tab still open"), ("b", 3, "pause refused")] {
+        assert_eq!(
+            cx.update(|_, cx| outcome::current_line(key, cx).unwrap().tone),
+            Tone::RecoverSuspend { host }
+        );
+        let line = label_of(cx, &format!("session-outcome-{key}")).unwrap();
+        assert!(
+            !line.starts_with("Stop:") && line.contains(message),
+            "{line}"
+        );
+        assert!(label_of(cx, &format!("session-recover-suspend-{key}")).is_some());
+    }
+    click(cx, "session-recover-suspend-a");
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    answer(&mut fake, read, &[session("a")], cx);
+    assert!(drawn(cx, "prompt-confirm"));
+    click(cx, "prompt-confirm");
+    wave(&mut fake, Method::Post, [SUSPEND]);
+}
+
+/// The same status and message can also come from a Stop that actually failed. Only the helm
+/// deadline marker leaves a neutral notice. Neither timeout authorizes a Suspend retry.
+#[gpui::test]
+fn only_a_marked_deadline_is_neutral(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[
+            (session("a"), 0),
+            (session("b"), 0),
+            (session("c").host(3), 0),
+        ],
+        &fleet(),
+        false,
+        &["session-row-a", "session-row-b", "session-row-c"],
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [read, other] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
+    answer(&mut fake, read, &[session("a"), session("b")], cx);
+    answer(&mut fake, other, &[session("c").host(3)], cx);
+    let [marked, plain] = wave(
+        &mut fake,
+        Method::Post,
+        [STOP, "/api/hosts/3/stop-and-suspend"],
+    );
+    fake.reply_marked(
+        marked.id,
+        504,
+        vec![HelmMarker::StopAndSuspendReplyBound],
+        Some(json!("timeout")),
+    );
+    fake.reply(plain.id, 504, Some(json!("timeout")));
+    settle(cx);
+    for key in ["a", "b", "c"] {
+        let tone = cx.update(|_, cx| outcome::current_line(key, cx).unwrap().tone);
+        assert_eq!(
+            tone,
+            if key == "c" {
+                Tone::Danger
+            } else {
+                Tone::Notice { host: 2 }
+            }
+        );
+        assert!(label_of(cx, &format!("session-recover-suspend-{key}")).is_none());
+    }
+    assert_eq!(
+        label_of(cx, "session-outcome-c").as_deref(),
+        Some("Stop: timeout")
+    );
+}
+
+/// A suspended host can have several stale rows. Resume sends one untagged request per host
+/// immediately, keeps the unrelated mark and reports a refusal on every affected row.
+#[gpui::test]
+fn mixed_resume_skips_without_asking(cx: &mut TestAppContext) {
+    let mut registry = fleet();
+    registry[1] = environment_host(Provider::Sandbox, suspended_at(1));
+    registry[2] = environment_host(Provider::Container, suspended_at(1));
+    registry[2].id = 3;
+    let (mut fake, list, cx) = open(
+        cx,
+        &[
+            (session("a").stale(), 0),
+            (session("b").stale(), 0),
+            (session("c").host(1).title("local shell"), 0),
+            (session("d").host(3).stale(), 0),
+        ],
+        &registry,
+        false,
+        &[
+            "session-row-a",
+            "session-row-b",
+            "session-row-c",
+            "session-row-d",
+        ],
+    );
+    begin(&list, Verb::Resume, cx);
+    let [sandbox, container] = wave(
+        &mut fake,
+        Method::Post,
+        ["/api/hosts/2/resume", "/api/hosts/3/resume"],
+    );
+    assert!(sandbox.body.is_none() && container.body.is_none());
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert!(
+        label_of(cx, "session-outcome-c")
+            .unwrap()
+            .to_lowercase()
+            .contains("skip")
+    );
+    for key in ["a", "b", "d"] {
+        assert_eq!(work(key, cx), Some(Work::Resume));
+    }
+    fake.reply(sandbox.id, 409, Some(json!("refused")));
+    fake.reply(container.id, 504, Some(json!("still resuming")));
+    settle(cx);
+    for key in ["a", "b", "c", "d"] {
+        assert_eq!(stored(&list, key, cx), key == "c");
+        assert_eq!(work(key, cx), None);
+    }
+    for key in ["a", "b"] {
+        assert_eq!(
+            label_of(cx, &format!("session-outcome-{key}")).as_deref(),
+            Some("Resume: refused")
+        );
+    }
+    assert!(label_of(cx, "session-outcome-d").is_none());
+}
+
+/// Resume starts on the suspended host alone. The skipped host still needs its recovery
+/// button and the reason for the previous failure alongside the explanation of the skip.
+#[gpui::test]
+fn skipped_resume_keeps_the_suspend_remedy(cx: &mut TestAppContext) {
+    let mut registry = fleet();
+    registry[2].state = suspended_at(1);
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 0), (session("b").host(3).stale(), 0)],
+        &registry,
+        false,
+        &PAIR,
+    );
+    cx.update(|_, cx| {
+        crate::session::current_operations(cx)
+            .unwrap()
+            .update(cx, |ops, cx| {
+                ops.recover_suspend(
+                    &OpKey::session("a"),
+                    2,
+                    crate::host_text::HostText::from_host("pause refused"),
+                    cx,
+                );
+            });
+    });
+    begin(&list, Verb::Resume, cx);
+    let [post] = wave(&mut fake, Method::Post, ["/api/hosts/3/resume"]);
+    fake.reply(post.id, 200, None);
+    settle(cx);
+    let line = label_of(cx, "session-outcome-a").unwrap();
+    assert!(
+        line.contains("pause refused") && line.contains("Resume: skipped"),
+        "{line}"
+    );
+    assert!(label_of(cx, "session-recover-suspend-a").is_some());
+    assert!(stored(&list, "a", cx));
+}
+
+// The combined question and changes during an activity read.
+
+/// Mixed selection alone requires disclosure, even with session confirmations skipped and all
+/// bystanders idle. The listing for a quiet host must survive until the other read finishes.
+#[gpui::test]
+fn one_question_includes_quiet_hosts_and_skips(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[
+            (session("a"), 0),
+            (session("b").host(3), 0),
+            (session("c").host(1).title("local shell"), 0),
+        ],
+        &fleet(),
+        true,
+        &["session-row-a", "session-row-b", "session-row-c"],
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [a, b] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
+    answer(
+        &mut fake,
+        a,
+        &[session("a"), idle("x").title("sleeping shell")],
+        cx,
+    );
+    assert!(!drawn(cx, "prompt-confirm"));
+    answer(
+        &mut fake,
+        b,
+        &[session("b").host(3), idle("y").host(3).title("idle editor")],
+        cx,
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    for (id, words) in [
+        ("bulk-env-other-x", "sleeping shell"),
+        (
+            "bulk-env-others-2",
+            "Other sessions that freeze until Resume",
+        ),
+        ("bulk-env-selected-3", "Sessions to stop"),
+        ("bulk-env-caveat-3", "memory"),
+        ("bulk-env-skipped", "Skipped sessions stay marked"),
+        ("bulk-env-other-y", "idle editor"),
+        ("bulk-env-skip-c", "local shell"),
+    ] {
+        let text = label_of(cx, id).unwrap_or_else(|| panic!("missing {id}"));
+        assert!(text.contains(words), "{text}");
+    }
+    assert!(commands(&mut fake).is_empty());
+    click(cx, "prompt-confirm");
+    assert_eq!(focused_id(cx).as_deref(), Some(COUNT_ID));
+    let [a, b] = wave(
+        &mut fake,
+        Method::Post,
+        [STOP, "/api/hosts/3/stop-and-suspend"],
+    );
+    reply(
+        &mut fake,
+        a,
+        &[("a", Ok(None))],
+        HostSuspendOutcome::Suspended,
+        cx,
+    );
+    reply(
+        &mut fake,
+        b,
+        &[("b", Ok(None))],
+        HostSuspendOutcome::Suspended,
+        cx,
+    );
+    assert!(stored(&list, "c", cx));
+    assert!(
+        label_of(cx, "session-outcome-c")
+            .unwrap()
+            .starts_with("Stop and suspend: skipped")
+    );
+    assert!(!stored(&list, "a", cx) && !stored(&list, "b", cx));
+}
+
+/// A host changing phase after the prompt opens drops out permanently. Bringing it back
+/// cannot expand consent or keep an otherwise empty question alive.
+#[gpui::test]
+fn a_question_narrows_and_closes_without_regaining_hosts(cx: &mut TestAppContext) {
+    let mut registry = fleet();
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 0), (session("b").host(3), 0)],
+        &registry,
+        true,
+        &PAIR,
+    );
+    let previous = focused_id(cx);
+    begin(&list, Verb::Suspend, cx);
+    let [a, b] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
+    answer(&mut fake, a, &[session("a")], cx);
+    answer(&mut fake, b, &[session("b").host(3)], cx);
+    assert!(drawn(cx, "prompt-confirm"));
+    for (index, state) in [(1, suspended_at(0)), (1, connected()), (2, suspended_at(0))] {
+        registry[index].state = state;
+        let entries = hosts(&registry);
+        fake.push(farhelm_proto::ui_channel::CollectionChanges {
+            collection: entries.collection,
+            meta: entries.meta,
+            upsert: entries.entries,
+            remove: Vec::new(),
+        });
+        settle(cx);
+        assert_eq!(drawn(cx, "prompt-confirm"), index == 1);
+        if index == 1 {
+            assert!(label_of(cx, "bulk-env-skip-a").is_some());
+        }
+    }
+    assert_eq!(focused_id(cx), previous);
+    assert!(commands(&mut fake).is_empty());
+    assert!(stored(&list, "a", cx) && stored(&list, "b", cx));
+}
+
+/// The second row becomes busy after the press. Leaving the first row held, or silently
+/// suspending the host underneath the second, would both prevent independent work.
+#[gpui::test]
+fn a_busy_sibling_withholds_only_its_host(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(idle("a"), 0), (idle("b"), 0), (idle("c").host(3), 0)],
+        &fleet(),
+        false,
+        &["session-row-a", "session-row-b", "session-row-c"],
+    );
+    begin(&list, Verb::Suspend, cx);
+    let [a, b] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
+    cx.update(|_, cx| {
+        crate::session::current_operations(cx)
+            .unwrap()
+            .update(cx, |ops, cx| {
+                ops.hold(&OpKey::session("b"), Work::Rename, cx).unwrap()
+            })
+    });
+    assert_eq!(work("b", cx), Some(Work::Rename));
+    answer(&mut fake, a, &[idle("a"), idle("b")], cx);
+    answer(&mut fake, b, &[idle("c").host(3)], cx);
+    let [other] = wave(&mut fake, Method::Post, ["/api/hosts/3/suspend"]);
+    assert_eq!(work("a", cx), None);
+    assert_eq!(work("b", cx), Some(Work::Rename));
+    assert_eq!(work("c", cx), Some(Work::Suspend));
+    for key in ["a", "b"] {
+        assert!(
+            label_of(cx, &format!("session-outcome-{key}"))
+                .unwrap()
+                .contains("not started")
+        );
+    }
+    fake.reply(other.id, 200, None);
+    settle(cx);
+    assert_eq!(work("c", cx), None);
+    assert!(label_of(cx, "session-outcome-c").is_none());
+    for key in ["a", "b", "c"] {
+        assert!(!stored(&list, key, cx));
+    }
+}
+
+/// A launch that acquires its destination during the read invalidates even a quiet Suspend.
+/// The launch itself moves focus, so check the actual host refusal as well as the absence of a prompt.
+#[gpui::test]
+fn a_launch_during_the_read_excludes_its_host(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(idle("a"), 0)],
+        &fleet()[..2],
+        false,
+        &["session-row-a"],
+    );
+    begin(&list, Verb::Suspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    let create = crate::launcher::launch_tests::launch_to(&mut fake, cx, 2);
+    assert_eq!(create.body.unwrap()["host"], 2);
+    assert!(cx.update(|_, cx| super::environment::lifecycle_refusal(2, cx).is_some()));
+    answer(&mut fake, read, &[idle("a")], cx);
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert!(!capture(&list, Verb::Suspend, cx).offered());
+    assert!(
+        fake.commands()
+            .iter()
+            .all(|command| !command.path.ends_with("/suspend"))
+    );
+    assert!(stored(&list, "a", cx));
+}
+
+/// Activity that needs permission cannot interrupt the user's next action. A newer press while
+/// the request waits leaves focus alone, preserves the marks and releases the read for another attempt.
+#[gpui::test]
+fn a_late_question_respects_moved_focus(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 0)],
+        &fleet()[..2],
+        true,
+        &["session-row-a"],
+    );
+    begin(&list, Verb::Suspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    assert!(capture(&list, Verb::Suspend, cx).unavailable().is_some());
+    let mark = cx.update(|_, cx| crate::focus::Mark::take(cx));
+    keys(cx, "tab");
+    assert!(cx.update(|_, cx| crate::focus::has_moved_on(&mark, cx)));
+    let focus = focused_id(cx);
+    answer(&mut fake, read, &[session("a")], cx);
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert_eq!(focused_id(cx), focus);
+    assert!(commands(&mut fake).is_empty());
+    assert!(
+        label_of(cx, "session-outcome-a")
+            .unwrap()
+            .contains("not started")
+    );
+    assert!(stored(&list, "a", cx));
+    begin(&list, Verb::Suspend, cx);
+    wave(&mut fake, Method::Get, [READ]);
+}
+
+// Consent across changes to the listing and the marks.
+
+/// Two runs can fail with identical visible words. A click before the new frame is shown
+/// must never send the new guard. A fresh answer carries that run and the tab consent together.
+#[gpui::test]
+fn a_reword_replaces_the_failed_run(cx: &mut TestAppContext) {
+    let first = "ab".repeat(16);
+    let second = "cd".repeat(16);
+    let row = |run: &str| session("a").failed_direct(run);
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(row(&first), 1)],
+        &fleet()[..2],
+        false,
+        &["session-row-a"],
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    answer(&mut fake, read, &[row(&first).tabs(1)], cx);
+    show_next_frame(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    let at = test_support::center(cx, "prompt-confirm");
+    push(&mut fake, &["a"], &[(row(&second), 1)], cx);
+    cx.update(|window, cx| test_support::click_before_redraw(at, window, cx));
+    settle(cx);
+    assert!(commands(&mut fake).is_empty());
+    assert!(drawn(cx, "prompt-confirm"));
+    click(cx, "prompt-confirm");
+    let [post] = wave(&mut fake, Method::Post, [STOP]);
+    assert_eq!(
+        post.body.unwrap()["sessions"][0]["request"],
+        json!({"failed_run":second,"refuse_if_agent_running":false,"refuse_if_tabs_open":false})
+    );
+}
+
+/// A stale registry can identify the environment yet cannot establish the Stop policy or
+/// prove a quiet machine. Even a complete idle read must leave the decision with the user.
+#[gpui::test]
+fn a_failed_registry_still_allows_checked_suspend(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(idle("a"), 0)],
+        &fleet()[..2],
+        true,
+        &["session-row-a"],
+    );
+    assert!(capture(&list, Verb::StopAndSuspend, cx).offered());
+    super::environment_delete_tests::push_failed_hosts_read(&mut fake, cx);
+    assert!(!capture(&list, Verb::StopAndSuspend, cx).offered());
+    begin(&list, Verb::Suspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    answer(&mut fake, read, &[idle("a")], cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    keys(cx, "escape");
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert!(stored(&list, "a", cx));
+    assert!(commands(&mut fake).is_empty());
+    push_host(&mut fake, &fleet()[1], cx);
+    assert!(capture(&list, Verb::StopAndSuspend, cx).offered());
+}
+
+/// If the user never sees another question, nothing after the press can expand Stop consent.
+/// In particular a new failed run, restarted agent or newly opened tab needs the old guard.
+#[gpui::test]
+fn a_quiet_stop_keeps_press_time_guards(cx: &mut TestAppContext) {
+    let first = "ab".repeat(16);
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a").failed_direct(&first), 0), (ended("b"), 0)],
+        &fleet()[..2],
+        true,
+        &PAIR,
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    let next = session("a").failed_direct(&"cd".repeat(16));
+    push(
+        &mut fake,
+        &["a", "b"],
+        &[(next.clone(), 1), (idle("b"), 0)],
+        cx,
+    );
+    answer(&mut fake, read, &[next.tabs(1), idle("b")], cx);
+    let [post] = wave(&mut fake, Method::Post, [STOP]);
+    assert_eq!(
+        post.body.unwrap()["sessions"],
+        json!([
+            {"id":"a","request":{"refuse_if_tabs_open":true,"refuse_if_agent_running":false,"failed_run":first}},
+            {"id":"b","request":{"refuse_if_tabs_open":true,"refuse_if_agent_running":true}}
+        ])
+    );
+}
+
+/// The fresh Running exemption belongs only to a program Stop has permission to end.
+/// Stale and unknown readings on the selected session and a running bystander still ask.
+#[gpui::test]
+fn only_unconditionally_stopped_fresh_running_rows_are_exempt(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 0), (ended("b"), 0)],
+        &fleet()[..2],
+        true,
+        &PAIR,
+    );
+    for (rows, warning) in [
+        vec![session("a"), session("b")],
+        vec![session("a").stale(), ended("b")],
+        vec![session("a").status(json!({"state":"unknown"})), ended("b")],
+        vec![session("a"), ended("b"), session("other")],
+    ]
+    .into_iter()
+    .zip([
+        "may interrupt",
+        "couldn't verify",
+        "couldn't verify",
+        "may interrupt",
+    ]) {
+        begin(&list, Verb::StopAndSuspend, cx);
+        let [read] = wave(&mut fake, Method::Get, [READ]);
+        answer(&mut fake, read, &rows, cx);
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        assert!(
+            label_of(cx, "bulk-env-warning-2")
+                .unwrap()
+                .contains(warning)
+        );
+        click(cx, "prompt-cancel");
+        assert!(stored(&list, "a", cx) && stored(&list, "b", cx));
+        assert!(commands(&mut fake).is_empty());
+    }
+}
+
+/// Starting a second action is a marking choice in its own right. No mark gesture or
+/// prompt intervenes between its press and the first batch's reply.
+#[gpui::test]
+fn an_activity_read_protects_marks_from_an_older_completion(cx: &mut TestAppContext) {
+    let mut registry = fleet();
+    registry[1] = environment_host(Provider::Sandbox, suspended_at(0));
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a").stale(), 0), (idle("b").host(3), 0)],
+        &registry,
+        false,
+        &PAIR,
+    );
+    begin(&list, Verb::Resume, cx);
+    let [resume] = wave(&mut fake, Method::Post, ["/api/hosts/2/resume"]);
+    begin(&list, Verb::Suspend, cx);
+    let [read] = wave(&mut fake, Method::Get, ["/api/sessions?host=3"]);
+    fake.reply(resume.id, 200, None);
+    settle(cx);
+    assert_eq!(work("a", cx), None);
+    assert!(stored(&list, "a", cx));
+    answer(&mut fake, read, &[idle("b").host(3)], cx);
+    assert!(drawn(cx, "prompt-confirm"));
+    keys(cx, "escape");
+    assert!(stored(&list, "a", cx) && stored(&list, "b", cx));
+}
+
+/// A filtered omission leaves the question intact. Confirm must not turn a promised Stop
+/// into a freeze by sending just the visible sibling to the same host.
+#[gpui::test]
+fn filtering_a_stop_target_withholds_its_host(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 1), (session("b"), 0)],
+        &fleet()[..2],
+        false,
+        &PAIR,
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    answer(&mut fake, read, &[session("a").tabs(1), session("b")], cx);
+    assert!(drawn(cx, "prompt-confirm"));
+    fake.push(super::tests::change(
+        super::host_rail::tests::filtered(&["a"], 2, 1),
+        &[],
+        &["b"],
+    ));
+    settle(cx);
+    assert!(!drawn(cx, "session-row-b"));
+    assert!(stored(&list, "b", cx));
+    click(cx, "prompt-confirm");
+    assert!(commands(&mut fake).is_empty());
+    assert!(stored(&list, "a", cx));
+    assert!(
+        label_of(cx, "session-outcome-a")
+            .unwrap()
+            .contains("selection changed")
+    );
+}
+
+/// Changes during a read can revoke individual Stops. A former target now freezes
+/// with the rest of the host, while a newly marked row never joins the request.
+#[gpui::test]
+fn a_removed_stop_target_becomes_a_bystander(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 0), (session("b"), 0), (idle("c"), 0)],
+        &fleet()[..2],
+        true,
+        &PAIR,
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    // Change the marks without a focus gesture. A physical click would independently suppress
+    // the question under the moved-on rule and hide which activity the question counted.
+    cx.update(|_, cx| {
+        list.update(cx, |list, cx| {
+            for key in ["b", "c"] {
+                list.row_clicked(key, super::marking::Gesture::Toggle, cx);
+            }
+        })
+    });
+    show_next_frame(cx);
+    assert!(!stored(&list, "b", cx) && stored(&list, "c", cx));
+    answer(
+        &mut fake,
+        read,
+        &[session("a"), session("b"), idle("c")],
+        cx,
+    );
+    assert!(drawn(cx, "prompt-confirm"));
+    assert!(label_of(cx, "bulk-env-other-b").is_some());
+    click(cx, "prompt-confirm");
+    let [post] = wave(&mut fake, Method::Post, [STOP]);
+    assert_eq!(
+        post.body.as_ref().unwrap()["sessions"],
+        json!([
+            {"id":"a","request":{"refuse_if_tabs_open":true,"refuse_if_agent_running":false}}
+        ])
+    );
+    reply(
+        &mut fake,
+        post,
+        &[("a", Ok(None))],
+        HostSuspendOutcome::Suspended,
+        cx,
+    );
+    assert!(!stored(&list, "a", cx) && stored(&list, "c", cx));
+}

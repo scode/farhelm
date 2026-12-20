@@ -462,7 +462,6 @@ fn a_partial_result_shows_where_a_refusal_does_until_the_next_start(cx: &mut Tes
     let (mut fake, _connection) = connected(&["a"], cx);
     let first = operations(cx);
     let key = OpKey::session("a");
-    // Stop and Replace, the notes' first users, have no work kind yet; any kind shows the same way.
     let note = |operations: &Entity<Operations>, words: &str, cx: &mut TestAppContext| {
         let message = HostText::from_host(words);
         cx.update(|cx| {
@@ -478,8 +477,9 @@ fn a_partial_result_shows_where_a_refusal_does_until_the_next_start(cx: &mut Tes
         Some(Failure {
             work: Work::Save,
             message: HostText::from_host("the host kept one tab"),
+            detail: None,
             tone: Tone::Danger,
-            bulk_stop_skip: None,
+            bulk_skip: None,
         }),
         "the later note is what the row shows"
     );

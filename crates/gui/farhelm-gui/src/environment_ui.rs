@@ -38,6 +38,56 @@ pub(crate) struct ProviderUi(pub(crate) ProviderKind);
 /// Disabled bulk Stop must explain why even an ordinary host is ineligible while the registry is unavailable.
 pub(crate) const BULK_STOP_UNRESOLVED: &str = "Farhelm can't tell which marked sessions run in billed sandboxes. Check Hosts before stopping them.";
 
+/// A sibling's Stop failed. This line belongs to a session that stopped successfully,
+/// so don't offer to retry Suspend while another selected session may still be running.
+pub(crate) const STOP_FAILED: &str =
+    "Farhelm didn't suspend this sandbox or container because another session failed to stop.";
+/// All selected sessions stopped, but at least one reported unfinished cleanup.
+pub(crate) const CLEANUP_INCOMPLETE: &str =
+    "Farhelm didn't suspend this sandbox or container because cleanup was incomplete.";
+/// The provider refused suspension after every selected session stopped cleanly.
+pub(crate) const SUSPEND_FAILED: &str =
+    "This session stopped, but Farhelm couldn't suspend its sandbox or container.";
+
+/// A changed Stop set can invalidate consent even when the host itself is unchanged.
+pub(crate) const SELECTION_CHANGED: &str =
+    "The selection changed. Check the sessions and try again.";
+pub(crate) const CHECKING: &str = "Wait for the current activity check to finish.";
+pub(crate) const UNCERTAIN_ACTIVITY: &str = "Farhelm couldn't verify all activity here. Suspending may interrupt work or freeze sessions missing from this list.";
+pub(crate) const ACTIVE_WORK: &str = "Suspending may interrupt work in progress.";
+
+/// The host groups below the title identify which sessions stop, which freeze and which are skipped.
+/// Use the same verb in the title and on the confirming button even when only one host remains.
+pub(crate) fn bulk_question(stop: bool) -> (&'static str, &'static str, &'static str) {
+    if stop {
+        (
+            "Stop and suspend?",
+            "Stop and suspend",
+            "Stop the listed sessions and suspend each sandbox or container where every Stop finishes cleanly",
+        )
+    } else {
+        (
+            "Suspend sandboxes or containers?",
+            "Suspend",
+            "Freeze all processes in the listed sandboxes or containers until you resume them",
+        )
+    }
+}
+
+impl ProviderUi {
+    /// The cost of keeping processes frozen belongs beside each host in a mixed selection.
+    pub(crate) fn bulk_suspend_caveat(self) -> &'static str {
+        match self.0 {
+            ProviderKind::Tensorlake => {
+                "Only snapshot storage bills while the sandbox is suspended."
+            }
+            ProviderKind::Podman => {
+                "Suspending frees CPU. The container still uses memory on the container host."
+            }
+        }
+    }
+}
+
 /// What Stop and suspend closes before freezing the environment, as shown by the session row. Every wording built from
 /// it names only what the row shows: a terminal tab is mentioned only when the row lists one, as plain Stop's question
 /// does (R-T55JR), while the request's own guard refuses if a tab opens after the click.
