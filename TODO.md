@@ -35,15 +35,6 @@ links the current step to its larger objective and goes before any assignment (`
 
 ## Plan decisions to revisit
 
-- **Revisit discarding the output of background jobs left over from the startup PATH lookup.** On 2026-12-19 the landing
-  monitor answered a block on your behalf. When the desktop app runs your login shell at startup to learn PATH, it now
-  keeps a short excerpt of the shell's error output for its startup refusal. A background job that your startup files
-  start during that lookup inherits the same error output. The plan is to keep reading that output after the lookup and
-  throw it away until every such job has closed it, so those jobs behave as before: their writes succeed and the output
-  is discarded. The executor had instead closed the pipe when the shell exited, so such a job is killed on its next
-  write to error output. The plan had described a private temporary file, which a job like that could grow on disk
-  without limit after the file is deleted. Those two were the alternatives. From plan `redaction-audit`.
-
 ## Immediate
 
 ## Plan follow-ups
@@ -193,7 +184,7 @@ links the current step to its larger objective and goes before any assignment (`
 - **Drift tests: wrapper prefixes and declared command launches.** Verify shell (`bash -c`) and `env` wrapper prefixes
   and declared command launches (`{farhelm_args}`, `{cwd}`, `{codex:trusted-cwd}`) end to end across agents,
   specifically proving conversation capture and Restart survive `exec`-based wrappers on Grok and OMP and resident
-  wrappers on Claude, Codex, Muse, and Antigravity.
+  wrappers on Claude, Codex, Muse, and Antigravity. Plan: `plans/queue/drift-wrapper-and-command-launches.md`.
 
 ## Linux support
 
