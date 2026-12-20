@@ -1706,14 +1706,13 @@ const BUILD_STAMP_HEADER: &str = farhelm_proto::http::BUILD_STAMP_HEADER;
 /// happened to attach the thing:
 ///
 /// - [`store::HostStoreError`] (PLAN_M6.md item 5's host-management and
-///   routing refusals): an unknown host id is `NotFound`, an unusable
-///   destination is `InvalidRequest` (the caller sent something `ssh`
-///   cannot use), and everything else the registry refuses — a duplicate
+///   routing refusals): an unknown host id is `NotFound`. Invalid input,
+///   including a malformed tunnel list, is `InvalidRequest` because the
+///   caller can correct it without changing the fleet. A duplicate
 ///   destination, the immovable local row, a lost identity
 ///   compare-and-swap, an identity another row claimed, a row reconfigured
-///   mid-decision, a session two hosts both claim — is `Conflict`, because
-///   each is the same shape of failure: the request was well formed and
-///   conflicts with the fleet as it stands.
+///   mid-decision or a session two hosts both claim leads to `Conflict`.
+///   The request was well formed but conflicts with the fleet as it stands.
 /// - [`manager::ManagerError`] carries the same split for the decisions the
 ///   manager owns rather than the store.
 /// - Otherwise, whatever [`SupervisorError`] is nearest the surface is
@@ -1752,6 +1751,7 @@ fn error_kind(e: &anyhow::Error) -> ErrorKind {
             | store::HostStoreError::InvalidRemoteFarhelm(_)
             | store::HostStoreError::InvalidRemoteStateDir(_)
             | store::HostStoreError::InvalidAlias(_)
+            | store::HostStoreError::InvalidTunnels(_)
             | store::HostStoreError::InvalidCredentials(_) => ErrorKind::InvalidRequest,
             store::HostStoreError::DuplicateDestination(_)
             | store::HostStoreError::AliasTaken(_)
@@ -1762,6 +1762,8 @@ fn error_kind(e: &anyhow::Error) -> ErrorKind {
             | store::HostStoreError::SshModeManaged
             | store::HostStoreError::CredentialsManaged
             | store::HostStoreError::CredentialIdentityChanged
+            | store::HostStoreError::TunnelsManaged
+            | store::HostStoreError::TunnelIdentityChanged
             | store::HostStoreError::TensorlakeSetupRequired(_)
             | store::HostStoreError::SandboxNotDeleted(_)
             | store::HostStoreError::IdentityMismatch { .. }

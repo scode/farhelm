@@ -83,7 +83,8 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-JWFRY: An entry reaching a machine another entry holds connects nothing, names that entry and asks the user to fix
   one; Farhelm never connects two entries to one machine or resolves this on its own.
 - R-NQMYN: Adopting a new identity for a host resets all five host permissions to asking and, on an ordinary SSH host,
-  its credential choices to None, clearing its credential delivery state and warnings.
+  its credential choices to None. It also clears that SSH host's credential delivery state and warnings and removes its
+  outbound tunnels.
 - R-MXNY1: A host entry is one logical host: approvals, settings changes and confirmed operations follow the entry when
   its destination or identity changes, with no installation check (exceptions in detail).
 - R-N4JZD: An agent's host edit or removal is refused if the destination changed while its approval card waited.
@@ -437,12 +438,14 @@ R-MXNY1.
 
 Why: each permission is a judgment about the install the user knew, and a new identity, whether a reinstall or a
 different machine, is one they have not judged. The credential choices said which tokens to hand that install, and the
-new one has not been judged worthy of them.
+new one has not been judged worthy of them. The same goes for the services the user let that install reach through
+outbound tunnels.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::adoption_resets_the_host_to_asking_before_yolo_launches,
 test:crates/farhelm-helm/src/store.rs::adoption_resets_the_host_to_asking_before_farhelm_commands,
 test:crates/farhelm-helm/src/store.rs::browser_permissions_are_identity_bound_and_reset_on_adoption,
 test:crates/farhelm-helm/src/store.rs::adoption_clears_host_credential_choices_and_delivery_records,
+test:crates/farhelm-helm/src/store.rs::host_tunnels_are_bound_to_the_recorded_identity,
 test:crates/farhelm-helm/src/hosts.rs::adopting_a_new_identity_resets_the_hosts_credential_choices, review
 
 ### R-MXNY1: One logical host
@@ -455,7 +458,8 @@ uninstall) may be carried out against the entry's new machine, and Farhelm adds 
 prevent that.
 
 Exceptions: agent host edits and removals (R-N4JZD), a Tailscale host's Uninstall (R-HG9BC), and an ordinary SSH host's
-credential choices, which adopting a new identity resets (R-NQMYN).
+credential choices and outbound tunnels. Saving either checks the identity the user saw, and adopting a new identity
+resets both (R-NQMYN).
 
 enforced_by: review
 

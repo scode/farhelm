@@ -62,6 +62,7 @@ pub enum FakeTransfer {
     /// A configuration export into `destination` ([`Transfers::export_config`]).
     ExportConfig {
         include_credentials: bool,
+        include_ssh_host_tunnels: bool,
         destination: PathBuf,
         answer: FakeAnswer<()>,
     },
@@ -153,11 +154,12 @@ impl FakeTransfers {
                     answer: FakeAnswer(reply),
                 },
                 Request::ExportConfig {
-                    include_credentials,
+                    request,
                     destination,
                     reply,
                 } => FakeTransfer::ExportConfig {
-                    include_credentials,
+                    include_credentials: request.include_credentials,
+                    include_ssh_host_tunnels: request.include_ssh_host_tunnels,
                     destination,
                     answer: FakeAnswer(reply),
                 },
@@ -317,25 +319,27 @@ mod tests {
         ));
     }
     /// GUI tests of the Export & import section drive this fake, so each configuration transfer must reach the test
-    /// with exactly what the GUI asked for (the credentials choice, the paths, the confirmed digest and the version
+    /// with exactly what the GUI asked for (both export choices, the paths, the confirmed digest and the version
     /// consent) and hold its future until answered, like every other transfer here.
     #[test]
     fn configuration_transfers_carry_what_the_gui_asked_for() {
         let (mut fake, transfers) = FakeTransfers::new();
-        let mut export = transfers.export_config(true, PathBuf::from("/out/farhelm.tar.gz"));
+        let mut export = transfers.export_config(false, true, PathBuf::from("/out/farhelm.tar.gz"));
         let inspect = transfers.inspect_config_import(PathBuf::from("/in/farhelm.tar.gz"));
         let mut import = transfers.import_config(PathBuf::from("/in/farhelm.tar.gz"), "ab12", true);
 
         let mut taken = fake.take().into_iter();
         let Some(FakeTransfer::ExportConfig {
             include_credentials,
+            include_ssh_host_tunnels,
             destination,
             answer: export_answer,
         }) = taken.next()
         else {
             panic!("the export came first");
         };
-        assert!(include_credentials);
+        assert!(!include_credentials);
+        assert!(include_ssh_host_tunnels);
         assert_eq!(destination, PathBuf::from("/out/farhelm.tar.gz"));
         let Some(FakeTransfer::InspectConfigImport { file, answer: _ }) = taken.next() else {
             panic!("the inspection came second");

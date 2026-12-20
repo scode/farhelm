@@ -242,16 +242,24 @@ impl Transfers {
         })
     }
 
-    /// Export this helm's configuration into the file `destination`, with saved credentials only when
-    /// `include_credentials` is set (they are then in the file unencrypted; the GUI warns before asking).
+    /// Export this helm's configuration to `destination`. The two opt-ins are independent. Credentials travel
+    /// unencrypted. SSH host outbound tunnels let those hosts reach services on the importing machine.
     ///
     /// The file appears whole or not at all: the bundle is read into memory (at most [`MAX_BUNDLE_BYTES`]), written
     /// to a new mode-0600 file beside `destination`, synced, and renamed over it. An answer that ends early, a refused
     /// export, or a failed write leaves `destination` as it was and no temporary file behind. A path that is not
     /// valid UTF-8 is refused before anything is sent (R-039HR).
-    pub fn export_config(&self, include_credentials: bool, destination: PathBuf) -> Transfer<()> {
+    pub fn export_config(
+        &self,
+        include_credentials: bool,
+        include_ssh_host_tunnels: bool,
+        destination: PathBuf,
+    ) -> Transfer<()> {
         self.send(|reply| Request::ExportConfig {
-            include_credentials,
+            request: ExportConfigRequest {
+                include_credentials,
+                include_ssh_host_tunnels,
+            },
             destination,
             reply,
         })
@@ -370,7 +378,7 @@ pub(crate) enum Request {
         reply: Reply<String>,
     },
     ExportConfig {
-        include_credentials: bool,
+        request: ExportConfigRequest,
         destination: PathBuf,
         reply: Reply<()>,
     },
@@ -492,12 +500,12 @@ async fn run(
             .await;
         }
         Request::ExportConfig {
-            include_credentials,
+            request,
             destination,
             reply,
         } => {
             finish(reply, async {
-                export_config(&client?, &endpoint, include_credentials, &destination).await
+                export_config(&client?, &endpoint, request, &destination).await
             })
             .await;
         }
@@ -759,13 +767,10 @@ fn utf8_path(path: &Path) -> Result<&Path, TransferError> {
 async fn export_config(
     client: &reqwest::Client,
     endpoint: &HelmEndpoint,
-    include_credentials: bool,
+    request: ExportConfigRequest,
     destination: &Path,
 ) -> Result<(), TransferError> {
     let destination = utf8_path(destination)?.to_path_buf();
-    let request = ExportConfigRequest {
-        include_credentials,
-    };
     let response = post_json_request(client, endpoint, &["config", "export"], &request).await?;
     let bundle = read_capped(check_status(response).await?, MAX_BUNDLE_BYTES, || {
         TransferError::BadReply(format!(

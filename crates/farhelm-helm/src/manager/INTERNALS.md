@@ -15,7 +15,7 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
   local row, unique SSH destinations and one row per identity.
 - R-46YC8: Reading a row whose entry UUID is missing or not canonical fails rather than inventing a replacement.
 - R-JPS6M: A row's `host_identity` is NULL until first contact succeeds for that row, the local row included, except an
-  ordinary SSH row a configuration import creates, which arrives with the identity the exporting helm recorded.
+  imported SSH row. It keeps its exported identity unless that belongs to this machine, in which case it gets NULL.
 - R-W3F3H: First contact records an identity only over NULL (a match is a no-op); a different stored identity is
   refused, unchanged, as a mismatch value.
 - R-PHTF0: At most one registry row holds an identity, enforced by a partial unique index resolved inside the write's

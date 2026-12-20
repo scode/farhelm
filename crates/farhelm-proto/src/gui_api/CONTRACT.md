@@ -5,6 +5,11 @@ wire_depends = ["website"]
 implements = ["helm-connection","hosts-connection","hosts-provisioning","tensorlake-hosts","agent-cli-approvals","agent-cli-core","notifications-alerts","notifications-notices","environments-credentials","environments-recipes","hosts-ui","file-links","attachments","destructive-consent","settings-and-preferences","feedback-announcements-help","session-identity","agent-cli-environments","agent-cli-launch","agent-integration","desktop-chrome-and-ui","launch-agent-options","launcher-flow","session-creation","session-list","sessions-lifecycle","session-status-row","session-view","terminal-core","environments-containers","environments-sandbox-sessions","checkouts","open-url-and-tunnels"]
 implements_rules = ["R-GTD84","R-CC2S1"]
 
+[[allowance]]
+file = "CONTRACT.md"
+kind = "summary"
+reason = "R-1Z8ZE keeps the host tunnel save precondition and bundle defaults visible alongside credentials and the shared bundle shape"
+
 [[owns]]
 path = "crates/farhelm-proto/src/announcements.rs"
 tag = "move"
@@ -128,6 +133,9 @@ calls. The UI channel's wire types are in `crates/farhelm-proto/src/ui_channel.r
 - R-KRECB: Only ordinary SSH hosts carry named credential choices; Save replaces all if the required opened identity
   matches at commit, reporting delivery separately (only confirmation counts as sent, failures never undo saves);
   `used_by_hosts` is untrusted and any host may carry a delivery warning (detail).
+- R-1Z8ZE: Only ordinary SSH hosts carry their own outbound tunnel list and separate live status. Save requires the
+  identity seen at open and the whole list, rejecting unknown fields. Export defaults off independently of credentials.
+  Inspection and import count tunnels and affected hosts from the database (wire defaults in detail).
 - R-X423Y: `farhelm_proto::gui_api::config_bundle` is the single shared home for the non-secret configuration-bundle
   JSON bodies; the manifest is decoded strictly, and a layout change bumps `FORMAT_VERSION`, which a reader refuses
   unless it equals its own (detail).
@@ -253,6 +261,24 @@ test:crates/farhelm-helm/src/hosts.rs::host_credential_saves_refuse_names_the_ca
 test:crates/farhelm-helm/src/hosts.rs::only_ordinary_ssh_hosts_take_credential_choices,
 test:crates/farhelm-helm/src/hosts.rs::environment_hosts_list_no_credential_choices,
 test:crates/farhelm-helm/src/credentials_tests.rs::routes_never_return_secrets_and_refuse_identity_changes, review
+
+### R-1Z8ZE: Ordinary SSH host outbound tunnels
+
+`HostView.outbound_tunnels` carries the saved list, including an empty list. The optional top-level `HostView.tunnels`
+reports live status for the connection, so a successful save alone says nothing about which ports are listening.
+Environment hosts keep their recipe tunnels and nested status.
+
+`SaveHostTunnels` requires the complete list (`[]` clears it) and `expected_identity`, the `HostView.identity` the user
+opened. Explicit `null` matches only a still unknown identity at commit (R-MXNY1). Unknown fields in the request or a
+mapping are errors. The same checks apply as for recipe tunnels (R-MV2BV).
+
+`ExportConfigRequest.include_ssh_host_tunnels` defaults to false independently of credentials. In `ConfigBundleCounts`,
+`ssh_host_tunnels` counts the mappings and `ssh_hosts_with_tunnels` counts ordinary SSH hosts with at least one mapping.
+Both default to zero on decode. Inspection and import derive them from the validated bundle database, so neither the
+manifest nor its layout version changes (R-X423Y).
+
+enforced_by: test:crates/farhelm-proto/src/ui_channel.rs::host_tunnel_saves_require_identity_and_a_complete_strict_list,
+test:crates/farhelm-proto/src/gui_api/config_bundle.rs::omitted_tunnel_fields_grant_no_access, review
 
 ### R-X423Y: Configuration bundle shapes
 

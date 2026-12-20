@@ -5875,6 +5875,8 @@ mod tests {
             trash_epoch: 0,
             wake_outcome: None,
             credentials: None,
+            outbound_tunnels: None,
+            tunnels: None,
             credential_warning: None,
         }
     }

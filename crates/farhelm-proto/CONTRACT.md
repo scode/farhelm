@@ -1,6 +1,6 @@
 +++
 summary = "The helm-supervisor wire protocol (hello and skew, framing, multiplexing and flow control, request/reply and upcall vocabulary, TCP relay and file-read channels, session identity types, the rule that every wire type exists once, here) and the disposable-environment vocabulary (ProviderKind static policy, recipe shapes and validation grammar)."
-depends = ["crates/farhelm-proto/src/launch"]
+depends = ["crates/farhelm-proto/src/launch","crates/farhelm-proto/src/gui_api"]
 implements_rules = ["R-E7RV8","R-GY219","R-8XZ82"]
 exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]
 implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core","direct-agents","session-view","sessions-restart","sessions-lifecycle","session-list","session-status-row","sessions-delete","destructive-consent","harness-grok","agent-integration","notifications-notices","hosts-provisioning"]
@@ -213,8 +213,8 @@ supervisor use the protocol; they live here because both ends must agree on them
 
 **Recipes**
 
-- R-MV2BV: Recipe wire types and validation live in the shared proto crate and the UI runs the same checks before
-  sending.
+- R-MV2BV: Recipe wire types and validation live in the shared proto crate. Ordinary SSH hosts share the recipe checks
+  for outbound tunnels (limits in detail). The UI runs the same checks before sending either kind of save.
 - R-FDPRD: `RecipeBase` is tagged by `kind`: `tensorlake_ubuntu`, `image` (with `image`), `snapshot` (with
   `snapshot_id`), plus a container-image reference with login user.
 - R-NKEZ1: Save and view payloads carry `base` separately from `packages`; the snapshot view records the base and
@@ -227,7 +227,8 @@ supervisor use the protocol; they live here because both ends must agree on them
 - R-8STPK: A recipe name is embedded verbatim, unsanitized, in its builder's sandbox name, so the name grammar only
   admits valid Tensorlake name parts.
 - R-EB2EB: Recipe package words must start with a lowercase letter or digit.
-- R-EAETN: Recipe tunnel hosts are DNS names, IPv4 literals or bracketed IPv6 literals.
+- R-EAETN: Outbound tunnel destinations for recipes and ordinary SSH hosts take DNS names, IPv4 literals or bracketed
+  IPv6 literals.
 - R-595EX: Endpoint base URLs, in recipes and in ordinary SSH hosts' credential choices, are http(s) without
   credentials, query or fragment.
 - R-H8X3D: Recipe write bodies are capped at 64 KiB.
@@ -727,10 +728,13 @@ test:crates/farhelm-helm/src/client.rs::credential_file_sync_succeeds_only_on_it
 
 ### R-MV2BV: One recipe vocabulary
 
-The types live in `farhelm_proto::recipes` (re-exported at `farhelm_proto::tensorlake::recipes` for compatibility).
+The types live in `farhelm_proto::recipes` (re-exported at `farhelm_proto::tensorlake::recipes` for compatibility). Its
+`check_tunnels` accepts at most 32 mappings. Both ports must be nonzero, and the remote listening ports must be distinct
+and exclude port 22. The destination host follows R-EAETN.
 
 enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::wire_shapes_are_tagged_and_saves_are_strict,
-review
+test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::tunnels_are_checked,
+test:crates/farhelm-proto/src/recipes.rs::stored_tunnels_fail_closed_without_echoing_input, review
 
 ### R-FDPRD: The recipe base's wire tag
 

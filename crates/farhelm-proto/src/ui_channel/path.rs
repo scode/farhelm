@@ -289,6 +289,7 @@ mod tests {
                 .unwrap(),
             ApiPath::api(&["sessions", "\u{e9}t\u{e9}"]).unwrap(),
             ApiPath::api(&["hosts"]).unwrap().with_query(&[]).unwrap(),
+            ApiPath::api(&["hosts", "2", "tunnels"]).unwrap(),
             ApiPath::session_query(),
         ];
         for path in built {

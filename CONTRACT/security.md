@@ -123,10 +123,11 @@ own local configuration (shell setup, custom command flags, agent settings files
 
 **Configuration export and import**
 
-- R-GTD84: Configuration export and import are loopback desktop-UI operations only (never exposed to supervisors or the
-  agent CLI); export excludes installation identity and secrets by default, warns and writes mode 0600 when credentials
-  are opted in unencrypted, and import validates and migrates untrusted bundles in a bounded, defensive private temp
-  directory before touching live state.
+- R-GTD84: Configuration export and import run only through the desktop UI over loopback, never through supervisors or
+  the agent CLI. Export excludes installation identity and requires separate opt-ins for unencrypted credentials
+  (warning and mode 0600) and ordinary SSH host outbound tunnels (explaining local service access). Import validates and
+  migrates untrusted bundles, including checking host tunnels, in a bounded, defensive private temporary directory
+  before touching live state.
 
 ## Rules
 
@@ -448,13 +449,20 @@ them unencrypted, the desktop app says so before exporting, and the file is writ
 database is a copy made with `VACUUM INTO`, scrubbed under `secure_delete` and compacted with `VACUUM` again, so nothing
 the scrub removed survives in a free page.
 
+Export excludes ordinary SSH host outbound tunnels by default. The separate opt-in in **Settings → Export & import**
+explains that once connected, those SSH hosts can reach the configured services on the new machine.
+
 A bundle being inspected or imported is untrusted input from another machine. The request body is capped at 64 MiB, the
 manifest at 256 KiB and the unpacked database at 128 MiB. The archive must hold exactly two regular files, the manifest
 and the database, with no links and no path other than their bare names. The database is opened in a private `0700`
 temporary directory, which is removed when the load ends however it ends, with SQLite's defensive mode on and schema
 trust off, and is migrated there if it is older. Refusals are fixed sentences that carry no stored value and no decoder
-or SQLite diagnostic (R-TD045). Nothing in live state changes until the whole bundle has been checked.
+or SQLite diagnostic (R-TD045). Inspection and import strictly decode each ordinary SSH host's outbound tunnel list and
+check it with `check_tunnels` (R-MV2BV). Both operations refuse the entire bundle for an invalid list or any non-NULL
+value on another kind of host, even an empty list. Nothing in live state changes until the whole bundle has been
+checked.
 
 enforced_by:
 test:crates/farhelm-helm/src/config_routes_tests.rs::the_configuration_routes_need_the_desktop_apps_session,
+test:crates/farhelm-helm/src/store/config_bundle.rs::invalid_ssh_host_tunnels_refuse_the_bundle_without_echoing_values,
 test:crates/farhelm-helm/src/store/config_bundle.rs::refusals_never_echo_bundle_values, review

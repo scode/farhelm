@@ -120,7 +120,7 @@ const _: () = assert!(MAX_BUNDLE_BYTES == BUNDLE_BODY_LIMIT);
 // ---- Export -----------------------------------------------------------------
 
 /// `POST /api/config/export`: this helm's configuration as a bundle file,
-/// with saved credentials only when the request opts in.
+/// with separate opt-ins for saved credentials and SSH host outbound tunnels.
 ///
 /// Malformed bodies and storage failures get fixed replies. Only the local
 /// log gets the underlying SQLite or OS cause (R-TD045).
@@ -135,17 +135,14 @@ pub(crate) async fn export(
         )
             .into_response();
     };
-    match state
-        .store
-        .export_config_bundle(request.include_credentials)
-        .await
-    {
+    match state.store.export_config_bundle(request).await {
         Ok(bundle) => {
             // The digest is what the import's confirmation later binds to;
             // logging it lets an operator match an export to an import.
             tracing::info!(
                 sha256 = %bundle.sha256,
                 include_credentials = request.include_credentials,
+                include_ssh_host_tunnels = request.include_ssh_host_tunnels,
                 "configuration exported"
             );
             (

@@ -76,12 +76,12 @@ use farhelm_proto::LaunchTarget;
 use farhelm_proto::credentials::CredentialKind;
 use farhelm_proto::gui_api::config_bundle::{
     ConfigBundleCounts, ConfigBundleInspection, ConfigBundleManifest, ConfigImportBlocker,
-    ConfigImportResult, FORMAT, FORMAT_VERSION, MAX_VERSION_LEN,
+    ConfigImportResult, ExportConfigRequest, FORMAT, FORMAT_VERSION, MAX_VERSION_LEN,
 };
 use farhelm_proto::launcher::{
     LaunchTemplate, TEMPLATE_NAME_CAP, TemplateFields, check_template_shape,
 };
-use farhelm_proto::recipes::{EndpointSave, RecipeSave};
+use farhelm_proto::recipes::{EndpointSave, RecipeSave, Tunnel, decode_tunnels};
 use farhelm_proto::ui_channel::{Preferences, SaveHostCredentials};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 
@@ -177,9 +177,9 @@ enum Column {
     /// default or a value it mints itself (a fresh timestamp, revision 1).
     Reset(&'static str),
     /// Portable, but needs dedicated handling because it holds a secret, an
-    /// identity, a reference to another row's ID, or a host permission grant
-    /// (which travels only on SSH rows). The code that handles each is named
-    /// next to the entry.
+    /// identity, an opt-in tunnel list, a reference to another row's ID, or
+    /// a host permission grant (which travels only on SSH rows). The code
+    /// that handles each is named next to the entry.
     Special,
 }
 
@@ -379,6 +379,9 @@ const HOST_COLUMNS: &[(&str, Column)] = &[
     // Named token references are cleared without credentials
     // ([`scrub_secrets`]).
     ("credentials_json", Special),
+    // An independent opt-in in [`scrub`]. An SSH host can use a tunnel
+    // without having any saved credentials on this helm.
+    ("tunnels_json", Special),
 ];
 
 /// The shared preference row's columns. The `Reset` ones are per-install or
@@ -587,11 +590,17 @@ impl LoadedConfigBundle {
         &self.manifest
     }
 
-    /// What the bundle holds, in counts.
+    /// Inspection and apply both count the validated rows. The manifest
+    /// doesn't say whether any SSH host can reach services on this machine.
     pub(crate) fn counts(&self) -> ConfigBundleCounts {
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let hosts = &self.contents.ssh_hosts;
         ConfigBundleCounts {
-            ssh_hosts: count(self.contents.ssh_hosts.len()),
+            ssh_hosts: count(hosts.len()),
+            ssh_host_tunnels: count(hosts.iter().map(|host| host.tunnels.len()).sum()),
+            ssh_hosts_with_tunnels: count(
+                hosts.iter().filter(|host| !host.tunnels.is_empty()).count(),
+            ),
             launch_templates: count(self.contents.templates.len()),
             recipes: count(self.contents.recipes.len()),
             custom_agents: count(self.contents.custom_agents.len()),
@@ -627,8 +636,8 @@ pub(crate) const REMOTE_HOSTS_CHANGED: &str = "a change to this Farhelm's remote
 // ---- Store entry points ----------------------------------------------------
 
 impl HelmStore {
-    /// Export this helm's configuration as a bundle, with saved credentials
-    /// only when `include_credentials` (the user's explicit opt-in).
+    /// Export this helm's configuration as a bundle. Saved credentials and
+    /// ordinary SSH hosts' outbound tunnels each require their own opt-in.
     ///
     /// The live connection is held only for `VACUUM INTO`, which copies a
     /// consistent snapshot including committed WAL content (R-RW091, R-KH4NV:
@@ -636,9 +645,9 @@ impl HelmStore {
     /// compaction and packing run on the copy afterwards.
     pub(crate) async fn export_config_bundle(
         &self,
-        include_credentials: bool,
+        request: ExportConfigRequest,
     ) -> anyhow::Result<ExportedConfigBundle> {
-        self.export_config_bundle_as(include_credentials, farhelm_proto::BUILD_VERSION)
+        self.export_config_bundle_as(request, farhelm_proto::BUILD_VERSION)
             .await
     }
 
@@ -646,7 +655,7 @@ impl HelmStore {
     /// from a different version.
     async fn export_config_bundle_as(
         &self,
-        include_credentials: bool,
+        request: ExportConfigRequest,
         build: &'static str,
     ) -> anyhow::Result<ExportedConfigBundle> {
         let parent = state_dir(self)?;
@@ -664,7 +673,7 @@ impl HelmStore {
                 Ok(dir)
             })
             .await?;
-        tokio::task::spawn_blocking(move || build_bundle(&dir, include_credentials, build))
+        tokio::task::spawn_blocking(move || build_bundle(&dir, request, build))
             .await
             .context("config export task panicked")?
     }
@@ -870,7 +879,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// Scrub, compact and pack the `VACUUM INTO` copy in `dir`.
 fn build_bundle(
     dir: &tempfile::TempDir,
-    include_credentials: bool,
+    request: ExportConfigRequest,
     build: &str,
 ) -> anyhow::Result<ExportedConfigBundle> {
     let copy = dir.path().join(DATABASE_MEMBER);
@@ -899,7 +908,7 @@ fn build_bundle(
             version == SCHEMA_VERSION,
             "the exported database copy is at schema {version}, not {SCHEMA_VERSION}"
         );
-        let templates = scrub(&mut conn, include_credentials)?;
+        let templates = scrub(&mut conn, request)?;
         conn.execute_batch("VACUUM")
             .context("compacting the exported database copy")?;
         templates
@@ -918,7 +927,7 @@ fn build_bundle(
         format_version: FORMAT_VERSION,
         farhelm_version: build.to_string(),
         schema_version: SCHEMA_VERSION,
-        includes_credentials: include_credentials,
+        includes_credentials: request.include_credentials,
         local_host_templates,
     };
     let bytes = pack(&manifest, &database)?;
@@ -975,7 +984,7 @@ fn pack(manifest: &ConfigBundleManifest, database: &[u8]) -> anyhow::Result<Vec<
 
 /// The one scrub transaction over the export copy. Returns the names of the
 /// templates that ran on this machine's own host, for the manifest.
-fn scrub(conn: &mut Connection, include_credentials: bool) -> anyhow::Result<Vec<String>> {
+fn scrub(conn: &mut Connection, request: ExportConfigRequest) -> anyhow::Result<Vec<String>> {
     let tx = conn.transaction()?;
     let present = table_names(&tx)?;
     if let Some(unknown) = present.iter().find(|table| classify(table).is_none()) {
@@ -984,6 +993,9 @@ fn scrub(conn: &mut Connection, include_credentials: bool) -> anyhow::Result<Vec
         );
     }
     let hosts = scrub_hosts(&tx)?;
+    if !request.include_ssh_host_tunnels {
+        tx.execute("UPDATE hosts SET tunnels_json = NULL", [])?;
+    }
     let local_host_templates = scrub_templates(&tx, &hosts)?;
     let mut states = tx.prepare("SELECT name, state_json FROM tensorlake_recipes")?;
     let rows = states
@@ -1001,7 +1013,7 @@ fn scrub(conn: &mut Connection, include_credentials: bool) -> anyhow::Result<Vec
             params![name, exported_recipe_state(state)],
         )?;
     }
-    if include_credentials {
+    if request.include_credentials {
         scrub_credential_identities(&tx)?;
     } else {
         scrub_secrets(&tx)?;
@@ -1384,6 +1396,7 @@ struct BundleSshHost {
     permissions: HostPermissions,
     tailscale: bool,
     credentials: Option<StoredHostCredentials>,
+    tunnels: Vec<Tunnel>,
 }
 
 /// The shared checkout settings row.
@@ -1805,6 +1818,8 @@ fn carries_credentials(contents: &BundleContents) -> bool {
 
 /// The registry: exactly one row for the exporting machine (R-FMHRZ), and
 /// ordinary SSH hosts with valid, distinct destinations, names and identities.
+/// Only an ordinary SSH host may carry outbound tunnels. Its list must pass
+/// the same checks as a save before it can contribute to the confirmation.
 /// An environment host is refused, never imported: its sandbox or container
 /// belongs to the exporting helm (R-CFBYM).
 fn decode_hosts(
@@ -1816,7 +1831,7 @@ fn decode_hosts(
             "SELECT id, kind, tensorlake_sandbox, environment_provider, destination, remote_farhelm, \
              remote_state_dir, host_identity, alias, icon, color, yolo_without_asking, commands_without_asking, \
              links_without_asking, local_links_without_asking, own_sessions_without_asking, tailscale, \
-             credentials_json FROM hosts ORDER BY id",
+             credentials_json, tunnels_json FROM hosts ORDER BY id",
         ),
         UNREADABLE,
     )?;
@@ -1846,6 +1861,7 @@ fn decode_hosts(
                 },
                 row.get::<_, bool>(16)?,
                 row.get::<_, Option<String>>(17)?,
+                row.get::<_, Option<String>>(18)?,
             ))
         };
         let (
@@ -1863,12 +1879,19 @@ fn decode_hosts(
             permissions,
             tailscale,
             credentials,
+            tunnels,
         ) = refuse(read(), UNREADABLE)?;
         let kind = refuse(
             HostKind::from_columns(&kind, environment.as_deref(), provider.as_deref()),
             UNREADABLE,
         )?;
-        let this_machine = match kind.config_bundle_role() {
+        let role = kind.config_bundle_role();
+        if !matches!(role, BundleHostRole::RemoteHost) && tunnels.is_some() {
+            return Err(ConfigBundleError::Invalid(
+                "only SSH hosts can have outbound tunnels in a configuration file",
+            ));
+        }
+        let this_machine = match role {
             BundleHostRole::Excluded => {
                 return Err(ConfigBundleError::Invalid(
                     "the bundle holds a sandbox or container host, which a configuration file never carries",
@@ -1939,6 +1962,13 @@ fn decode_hosts(
             })
             .transpose()?
             .filter(|choices| !choices.is_empty());
+        // A damaged list must refuse the whole import. Treating it as empty
+        // would tell the user the file will clear their tunnels.
+        let tunnels = refuse(
+            tunnels.as_deref().map(decode_tunnels).transpose(),
+            "an SSH host's outbound tunnels in the bundle are not valid",
+        )?
+        .unwrap_or_default();
         ssh_hosts.push(BundleSshHost {
             source_id: id,
             destination,
@@ -1951,6 +1981,7 @@ fn decode_hosts(
             permissions,
             tailscale,
             credentials,
+            tunnels,
         });
     }
     let local = local.ok_or(ConfigBundleError::Invalid(
@@ -2619,10 +2650,10 @@ const LOCAL_HOST_UPDATE: &str = "UPDATE hosts SET alias = ?2, icon = ?3, color =
 const SSH_HOST_INSERT: &str = concat!(
     "INSERT INTO hosts (kind, destination, remote_farhelm, remote_state_dir, host_identity, alias, \
      icon, color, yolo_without_asking, commands_without_asking, links_without_asking, \
-     local_links_without_asking, own_sessions_without_asking, tailscale, credentials_json, entry_uuid) \
+     local_links_without_asking, own_sessions_without_asking, tailscale, credentials_json, tunnels_json, entry_uuid) \
      VALUES ('",
     host_kind_sql!(ssh),
-    "', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"
+    "', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
 );
 /// The shared checkout settings, moving the revision past the destination's.
 const CHECKOUT_UPDATE: &str = "UPDATE checkout_config SET root = ?1, post_clone = ?2, claude_trust = ?3, \
@@ -2717,16 +2748,23 @@ fn apply_contents(
             permissions,
             tailscale,
             credentials,
+            tunnels,
         } = host;
         // A remote row claiming this machine's own install identity would
         // break the identity claim index; cleared, the host reports
         // Duplicate on first contact instead (R-JWFRY, R-K156Q).
+        // The confirmed import still installs the mappings it counted
+        // (R-YQD2C). As on a host configured before first contact, they
+        // apply to the first installation accepted for this entry.
         let host_identity = host_identity
             .as_ref()
             .filter(|identity| Some(*identity) != local_identity.as_ref());
         let credentials = credentials
             .as_ref()
             .map(serde_json::to_string)
+            .transpose()?;
+        let tunnels = (!tunnels.is_empty())
+            .then(|| serde_json::to_string(tunnels))
             .transpose()?;
         tx.execute(
             SSH_HOST_INSERT,
@@ -2745,6 +2783,7 @@ fn apply_contents(
                 permissions.own_sessions,
                 tailscale,
                 credentials,
+                tunnels,
                 uuid::Uuid::new_v4().to_string(),
             ],
         )?;
@@ -3375,7 +3414,10 @@ mod tests {
         let (source_dir, source) = store().await;
         let source_ids = populate_source(&source);
         let bundle = source
-            .export_config_bundle(include_credentials)
+            .export_config_bundle(ExportConfigRequest {
+                include_credentials,
+                ..Default::default()
+            })
             .await
             .expect("export");
         let destination = destination(destination_identity).await;
@@ -3519,7 +3561,10 @@ mod tests {
     async fn an_export_holds_exactly_a_manifest_and_a_scrubbed_database() {
         let (dir, store) = store().await;
         populate_source(&store);
-        let bundle = store.export_config_bundle(false).await.expect("export");
+        let bundle = store
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
         assert_eq!(bundle.sha256, sha256_hex(&bundle.bytes));
 
         let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bundle.bytes.as_slice()));
@@ -3597,6 +3642,141 @@ mod tests {
         );
     }
 
+    /// Moving a credential doesn't authorize access to local services.
+    /// Only the separate tunnel opt-in carries the mappings, and the counts
+    /// shown before replacement must describe exactly what arrives.
+    #[farhelm_testtrace::test]
+    async fn ssh_host_tunnels_travel_only_on_their_own_opt_in() {
+        let (_dir, source) = store().await;
+        let ids = populate_source(&source);
+        let mappings = concat!(
+            r#"[{"sandbox_port":8080,"host":"private.example","port":80},"#,
+            r#"{"sandbox_port":8081,"host":"localhost","port":443}]"#,
+        );
+        exec(
+            &source,
+            &format!(
+                "UPDATE hosts SET tunnels_json = '{mappings}' WHERE id = {};
+                 INSERT INTO hosts (kind, destination, entry_uuid, tunnels_json)
+                 VALUES ('ssh', 'empty.example', '{}', '[]');",
+                ids.ssh,
+                uuid::Uuid::new_v4()
+            ),
+        );
+        let query = "SELECT tunnels_json FROM hosts WHERE destination = 'dev@build.example'";
+        assert_eq!(one::<String>(&source, query), mappings);
+        let (_dest_dir, dest) = store().await;
+        // Import each scrubbed file after a file carrying tunnels so a
+        // failure to clear the previous mappings is observable.
+        for (credentials, tunnels) in [(false, true), (false, false), (true, true), (true, false)] {
+            let bundle = source
+                .export_config_bundle(ExportConfigRequest {
+                    include_credentials: credentials,
+                    include_ssh_host_tunnels: tunnels,
+                })
+                .await
+                .expect("export");
+            assert_eq!(
+                contains(&tarball(&bundle.bytes), b"private.example"),
+                tunnels
+            );
+            let (_scratch, conn, _) = open_bundle(&bundle.bytes);
+            let exported: Option<String> = conn
+                .query_row(query, [], |row| row.get(0))
+                .expect("exported mappings");
+            assert_eq!(exported.as_deref(), tunnels.then_some(mappings));
+            drop(conn);
+            let inspection = dest
+                .inspect_config_bundle(bundle.bytes.clone())
+                .await
+                .expect("inspect");
+            assert_eq!(inspection.includes_credentials, credentials);
+            assert_eq!(inspection.counts.ssh_hosts, 2);
+            assert_eq!(
+                inspection.counts.ssh_host_tunnels,
+                if tunnels { 2 } else { 0 }
+            );
+            assert_eq!(inspection.counts.ssh_hosts_with_tunnels, u32::from(tunnels));
+            let applied = import(&dest, &bundle.bytes).await;
+            assert_eq!(applied.result.imported, inspection.counts);
+            assert_eq!(
+                one::<Option<String>>(&dest, query).as_deref(),
+                tunnels.then_some(mappings)
+            );
+        }
+        assert_eq!(one::<String>(&source, query), mappings);
+    }
+
+    /// The bundle can bypass the host editor and even its own SQLite
+    /// constraints. Reject malformed or unauthorized lists without quoting
+    /// a single byte of the submitted destinations or decoder diagnostics.
+    #[farhelm_testtrace::test]
+    async fn invalid_ssh_host_tunnels_refuse_the_bundle_without_echoing_values() {
+        let (_dir, source) = store().await;
+        populate_source(&source);
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
+        let mapping =
+            |port| serde_json::json!({"sandbox_port":port, "host":"private.example", "port":80});
+        let too_many = (8000..8033).map(mapping).collect::<Vec<_>>();
+        for bad in [
+            serde_json::json!([mapping(22)]),
+            serde_json::json!(too_many),
+            serde_json::json!([mapping(8000), mapping(8000)]),
+            serde_json::json!([{"sandbox_port":8000,"host":"private.example","port":80,"SECRET":1}]),
+        ] {
+            let bytes = rewrite(&bundle.bytes, |conn, _| {
+                assert_eq!(
+                    conn.execute(
+                        "UPDATE hosts SET tunnels_json = ?1 WHERE kind = 'ssh'",
+                        [bad.to_string()]
+                    )
+                    .expect("plant"),
+                    1
+                );
+            });
+            assert_eq!(
+                refusal(load(&source, &bytes).await).to_string(),
+                "an SSH host's outbound tunnels in the bundle are not valid"
+            );
+        }
+
+        // quick_check normally catches these before decode_hosts. Exercise
+        // the decoder directly too, so dropping either check is detectable.
+        for (kind, value, reason) in [
+            (
+                "ssh",
+                "SECRET",
+                "an SSH host's outbound tunnels in the bundle are not valid",
+            ),
+            (
+                "local",
+                "[]",
+                "only SSH hosts can have outbound tunnels in a configuration file",
+            ),
+        ] {
+            let bytes = rewrite(&bundle.bytes, |conn, _| {
+                conn.pragma_update(None, "ignore_check_constraints", true)
+                    .expect("allow invalid rows");
+                assert_eq!(
+                    conn.execute(
+                        "UPDATE hosts SET tunnels_json = ?1 WHERE kind = ?2",
+                        [value, kind]
+                    )
+                    .expect("plant"),
+                    1
+                );
+                assert_eq!(refusal(decode_hosts(conn)).to_string(), reason);
+            });
+            assert_eq!(
+                refusal(load(&source, &bytes).await).to_string(),
+                "this configuration file's database is damaged"
+            );
+        }
+    }
+
     /// Why: the acceptance bar for an export without credentials is that no
     /// secret or installation identity survives anywhere in the file, not only
     /// in the rows a reader would query: deleted rows linger in free pages and
@@ -3620,7 +3800,10 @@ mod tests {
             "premise: three hosts, two credentials, one namespace"
         );
 
-        let bundle = store.export_config_bundle(false).await.expect("export");
+        let bundle = store
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
         let bytes = tarball(&bundle.bytes);
         assert!(
             contains(&bytes, b"dev@build.example") && contains(&bytes, b"proxy.example"),
@@ -3651,7 +3834,13 @@ mod tests {
         let (_dir, store) = store().await;
         populate_source(&store);
         let identities = installation_identities(&store);
-        let bundle = store.export_config_bundle(true).await.expect("export");
+        let bundle = store
+            .export_config_bundle(ExportConfigRequest {
+                include_credentials: true,
+                ..Default::default()
+            })
+            .await
+            .expect("export");
         let bytes = tarball(&bundle.bytes);
         for identity in identities {
             assert!(
@@ -3716,7 +3905,10 @@ mod tests {
                 (None, asks),
                 "premise: a legacy configuration"
             );
-            let bundle = store.export_config_bundle(false).await.expect("export");
+            let bundle = store
+                .export_config_bundle(ExportConfigRequest::default())
+                .await
+                .expect("export");
             let (_bundle_dir, conn, _) = open_bundle(&bundle.bytes);
             let json: String = conn
                 .query_row("SELECT config FROM ntfy_alerts", [], |row| row.get(0))
@@ -3761,7 +3953,10 @@ mod tests {
     #[farhelm_testtrace::test]
     async fn an_unset_remote_update_choice_keeps_the_destinations_saved_one() {
         let (_source_dir, source) = store().await;
-        let bundle = source.export_config_bundle(false).await.expect("export");
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
         let destination = destination(None).await;
         exec(
             &destination.store,
@@ -4055,7 +4250,10 @@ mod tests {
     async fn an_import_without_credentials_clears_them_on_the_destination() {
         let (_source_dir, source) = store().await;
         populate_source(&source);
-        let bundle = source.export_config_bundle(false).await.expect("export");
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
         let destination = destination(Some("dest-identity")).await;
         let store = &destination.store;
         exec(
@@ -4219,7 +4417,10 @@ mod tests {
     #[farhelm_testtrace::test]
     async fn import_prunes_groups_emptied_by_replaced_hosts() {
         let (_source_dir, source) = store().await;
-        let bundle = source.export_config_bundle(false).await.expect("export");
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
         let destination = destination(Some("dest-identity")).await;
         let store = &destination.store;
         exec(
@@ -4260,7 +4461,10 @@ mod tests {
     #[farhelm_testtrace::test]
     async fn environment_hosts_and_recipe_artifacts_block_an_import_but_probe_claims_do_not() {
         let (_source_dir, source) = store().await;
-        let bundle = source.export_config_bundle(false).await.expect("export");
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
         let destination = destination(Some("dest-identity")).await;
         let store = &destination.store;
         exec(
@@ -4346,7 +4550,10 @@ mod tests {
     #[farhelm_testtrace::test]
     async fn an_import_refuses_when_the_remote_hosts_changed_since_they_were_locked() {
         let (_source_dir, source) = store().await;
-        let bundle = source.export_config_bundle(false).await.expect("export");
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
         let destination = destination(Some("dest-identity")).await;
         let store = &destination.store;
         let busy = vec![ConfigImportBlocker::Busy {
@@ -4384,7 +4591,10 @@ mod tests {
     #[farhelm_testtrace::test]
     async fn an_import_refuses_a_bundle_other_than_the_confirmed_one() {
         let (_dir, store) = store().await;
-        let bundle = store.export_config_bundle(false).await.expect("export");
+        let bundle = store
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
         let inspection = store
             .inspect_config_bundle(bundle.bytes.clone())
             .await
@@ -4412,7 +4622,7 @@ mod tests {
         let (_source_dir, source) = store().await;
         populate_source(&source);
         let bundle = source
-            .export_config_bundle_as(false, "0.0.1-older")
+            .export_config_bundle_as(ExportConfigRequest::default(), "0.0.1-older")
             .await
             .expect("export");
         let destination = destination(Some("dest-identity")).await;
@@ -4453,15 +4663,19 @@ mod tests {
     /// ladder as an older `helm.db`, on the temporary copy only.
     /// Specifies: a bundle rewound to schema 107 (before SSH hosts had their
     /// own credential choices) loads, imports its hosts and preferences, and
-    /// the imported host has no credential choices.
+    /// the imported host has no credential choices or outbound tunnels.
     #[farhelm_testtrace::test]
     async fn an_older_bundle_is_migrated_on_a_temporary_copy() {
         let (_source_dir, source) = store().await;
         populate_source(&source);
-        let bundle = source.export_config_bundle(false).await.expect("export");
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
         let older = rewrite(&bundle.bytes, |conn, manifest| {
             conn.execute_batch(
-                "ALTER TABLE hosts DROP COLUMN credentials_json; PRAGMA user_version = 107;",
+                "ALTER TABLE hosts DROP COLUMN tunnels_json;
+                 ALTER TABLE hosts DROP COLUMN credentials_json; PRAGMA user_version = 107;",
             )
             .expect("rewind");
             manifest.schema_version = 107;
@@ -4478,16 +4692,16 @@ mod tests {
         let store = &destination.store;
         // Read before the query below: it holds the connection's lock.
         let imported = imported_ssh_host(store);
-        let host: (String, Option<String>) = store
+        let host: (String, Option<String>, Option<String>) = store
             .conn()
             .lock()
             .query_row(
-                "SELECT destination, credentials_json FROM hosts WHERE id = ?1",
+                "SELECT destination, credentials_json, tunnels_json FROM hosts WHERE id = ?1",
                 [imported],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .expect("host");
-        assert_eq!(host, ("dev@build.example".to_string(), None));
+        assert_eq!(host, ("dev@build.example".to_string(), None, None));
         let sort: Option<String> = one(store, "SELECT list_sort FROM preferences");
         assert_eq!(sort.as_deref(), Some("title"));
     }
@@ -4500,7 +4714,10 @@ mod tests {
     #[farhelm_testtrace::test]
     async fn newer_and_zero_schemas_are_refused_before_confirmation() {
         let (_source_dir, source) = store().await;
-        let bundle = source.export_config_bundle(false).await.expect("export");
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
         let destination = destination(Some("dest-identity")).await;
         let store = &destination.store;
         for version in [SCHEMA_VERSION + 1, 0] {
@@ -4580,7 +4797,10 @@ mod tests {
             "this configuration file's database holds objects Farhelm never exports";
         let (_dir, store) = store().await;
         populate_source(&store);
-        let bundle = store.export_config_bundle(false).await.expect("export");
+        let bundle = store
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
         let (manifest, database) = unpack(&bundle.bytes).expect("unpack");
         let regular = tar::EntryType::Regular;
         fn member<'a>(kind: tar::EntryType, name: &'a [u8], data: &'a [u8]) -> Member<'a> {
@@ -4756,7 +4976,10 @@ mod tests {
     async fn bundles_with_inconsistent_hosts_or_references_are_refused() {
         let (_dir, store) = store().await;
         populate_source(&store);
-        let bundle = store.export_config_bundle(false).await.expect("export");
+        let bundle = store
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
         let cases = [
             (
                 "environment host",
@@ -4811,11 +5034,20 @@ mod tests {
             "this configuration file says it holds no credentials but its database holds some";
         let (_dir, store) = store().await;
         populate_source(&store);
-        let with = store.export_config_bundle(true).await.expect("export");
+        let with = store
+            .export_config_bundle(ExportConfigRequest {
+                include_credentials: true,
+                ..Default::default()
+            })
+            .await
+            .expect("export");
         let relabelled = rewrite(&with.bytes, |_, manifest| {
             manifest.includes_credentials = false;
         });
-        let without = store.export_config_bundle(false).await.expect("export");
+        let without = store
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
         let planted = rewrite(&without.bytes, |conn, _| {
             conn.execute_batch(
                 "UPDATE ntfy_alerts SET config = json_set(config, '$.settings.topic', 'plantedtopic');",
@@ -4840,7 +5072,13 @@ mod tests {
     async fn refusals_never_echo_bundle_values() {
         let (_source_dir, source) = store().await;
         populate_source(&source);
-        let bundle = source.export_config_bundle(true).await.expect("export");
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest {
+                include_credentials: true,
+                ..Default::default()
+            })
+            .await
+            .expect("export");
         let edits: [(&str, &str); 4] = [
             (
                 "credential",
@@ -4889,7 +5127,10 @@ mod tests {
     async fn a_state_folder_that_is_not_utf8_is_refused_by_name() {
         use std::os::unix::ffi::OsStrExt as _;
         let (_source_dir, source) = store().await;
-        let bundle = source.export_config_bundle(false).await.expect("export");
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
         let root = tempfile::tempdir().expect("scratch directory");
         let folder = root
             .path()
@@ -4903,7 +5144,10 @@ mod tests {
             .await
             .expect("SQLite opens a database in a non-UTF-8 folder");
 
-        let export = match store.export_config_bundle(false).await {
+        let export = match store
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+        {
             Ok(_) => panic!("an export in a non-UTF-8 folder must be refused"),
             Err(error) => error,
         };
@@ -4935,7 +5179,10 @@ mod tests {
     async fn template_name_kinds_are_checked_as_writers_check_them() {
         let (_source_dir, source) = store().await;
         populate_source(&source);
-        let bundle = source.export_config_bundle(false).await.expect("export");
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
 
         let kind_without_name = rewrite(&bundle.bytes, |conn, _| {
             conn.execute_batch(
@@ -4977,7 +5224,10 @@ mod tests {
     #[farhelm_testtrace::test]
     async fn an_import_commits_at_full_sync() {
         let (_source_dir, source) = store().await;
-        let bundle = source.export_config_bundle(false).await.expect("export");
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
         let destination = destination(Some("dest-identity")).await;
         let store = &destination.store;
         assert!(

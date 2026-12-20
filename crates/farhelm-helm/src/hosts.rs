@@ -262,6 +262,7 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
         .map(|row| (row.id, row))
         .collect();
     let credentials = state.store.host_credentials().await?;
+    let outbound_tunnels = state.store.host_tunnels().await?;
     Ok(state
         .manager
         .snapshots()
@@ -346,6 +347,15 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                 incarnation: snapshot.incarnation,
                 trash_epoch: state.trash_requests.epoch(snapshot.id),
                 wake_outcome: state.manager.wake_outcome(snapshot.id),
+                // An empty list is editable. Absence leaves the decision with
+                // the recipe, or with no one for the local host.
+                outbound_tunnels: snapshot.kind.has_own_tunnels().then(|| {
+                    outbound_tunnels
+                        .get(&snapshot.id)
+                        .cloned()
+                        .unwrap_or_default()
+                }),
+                tunnels: None,
                 // Every host with choices of its own shows them, an
                 // unconfigured one as all `None`, so a client can tell "this
                 // host selects nothing" from "this host has no such setting".

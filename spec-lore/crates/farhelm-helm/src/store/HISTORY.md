@@ -17,6 +17,9 @@ rule.
 - 2026-12-08 (R-KYHFQ, R-WK3VG): helm schema 108 appended the nullable `hosts.credentials_json` column for ordinary SSH
   hosts' own credential choices, every existing host upgrading with nothing selected; source: maintainer decision
   2026-12-08, planning of ssh-host-credentials
+- 2026-12-19 (R-GRY51, R-7D4YH, R-YDKKK, R-YQD2C): the maintainer confirmed per-installation outbound tunnels on
+  ordinary SSH hosts in the `ssh-host-outbound-tunnels` plan. Existing hosts gained no tunnels on upgrade. A save,
+  adoption or import can revoke access to local services, so each commits at FULL. Export requires its own opt-in.
 
 ## Leftover tables
 
