@@ -88,3 +88,99 @@ summaries, comments and quoted UI text. No new rules entered scope.
 Gemini 4 Neon High found five wording issues across the stack. I applied all five fixes. For example, the gauge now says
 how many hosts may still be running, and failed launches no longer suggest resuming a sandbox that Farhelm may already
 have removed.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since the stack's base, main gained one product change besides queue bookkeeping:
+the change that makes session actions agree across the row menus, the session header and the recovery cards
+([#5814](https://github.com/scode/farhelm/pull/5814/changes)). It edits the same session list and session pane code as
+this plan. The rebase applied without conflicts and left this plan's own changes exactly as delivered, so the landing
+reviewed the two changes together on purpose.
+
+The question the report left for the landing has an answer: while a sandbox is suspending, whether Farhelm asked for it
+or the provider reports it, every session command on that host is unavailable in the combined code. Stop, Restart,
+Replace and Suspend explain that the host is suspending (except when another helm owns the sandbox; see "Left over"),
+and the Suspend confirmation dialogs refuse to send if a transition starts while they are open. Clone and Delete are
+held too for as long as the suspension is under way, which is this plan's intended hold during a transition. Before this
+plan, Clone and Delete stayed available during a suspension the provider reported, because it read as already suspended.
+
+#### The landing's spec review
+
+It ran in full on the rebased stack, because main gained a product change since the stack's base. The rules split into
+four parts, each with its own reviewer, and those reviewers also checked what main gained against this plan. A separate
+reviewer looked at the two changes for interactions that cause no text conflict. Nothing needed the maintainer, and no
+rule was found violated. The review asked for three text fixes, which the landing made and verified itself (next
+section) without another review.
+
+#### Fixes the landing made
+
+- **Attention list rule wording.** The plan's new wording called a sandbox's recipe label its "short name", which
+  another hosts rule reserves for the alias, `Local` or the SSH hostname. The summary now says an unaliased session
+  environment shows its Hosts label instead (in #5816).
+- **The sidebar count's rule summary.** The plan's rewrite of the sandbox rule dropped the promise that the count has no
+  controls of its own, which its detail and the maintainer's decision keep. The summary says so again (in #5817).
+- **Rule citations in two comments.** Two new code comments restated when a changing host carries a request time or an
+  observed time without citing the rule that sets it (R-43KJ4). They now cite it (in #5815).
+- **Old wording in comments.** Eight comments and test docstrings still said "Deleting failed", while the app and the
+  rules this plan edited say "Delete failed". They now match (in #5815).
+
+All four changed only rule text or comments. The spec checker reported no errors and no new warnings on the touched
+files, and the rules covering the fixed text were the same ones already reviewed, so they closed without another review.
+
+#### Left over
+
+- **A launcher test fails on main, and not because of this plan.** The test checks that the window keeps working while a
+  launch is still in progress, including that Stop from another session's menu is sent
+  (`launcher::pending_tests::the_window_keeps_working_while_a_create_is_out`). It has failed since the billing-safe Stop
+  change ([#5797](https://github.com/scode/farhelm/pull/5797/changes)), which made Stop require the session's host to be
+  in the host registry. This test's sessions run on a host its setup never registers, so Stop stays disabled. In real
+  use a session's host is registered, so the problem is in the test's setup. The landing monitor found it here: the
+  failure reproduces on main alone and on this stack before its rebase. It was missed when that change landed, because
+  that landing reused its executor's test runs, which did not include this test. The landing monitor left it because it
+  is a fix to another plan's test, outside what this plan changed. It is not filed anywhere else; ask for a follow-up to
+  fix it. The likely fix is to register the session's host in that test's setup.
+- **Misleading wait text when another helm owns a suspending sandbox.** This state is new with this plan. In it the
+  disabled session controls say "Wait for the host to finish changing state", but waiting changes nothing: only Retry in
+  Hosts checks again. The Suspend confirmation dialogs already say "Check its status in Hosts", and two reviewers
+  suggested reusing that text. The landing monitor left it because the text lives in the session action code that #5814
+  added, outside this plan's changes, and changing it alters visible text on several controls and wants a test of its
+  own.
+
+#### Checks
+
+Checks run now, on the stack rebased onto the latest main. These passed on the final revision, after the landing's
+fixes:
+
+- `python3 -B scripts/spec-for check` (0 errors)
+- `cargo fmt --all -- --check`
+- `dprint check` on the 22 added or changed Markdown files
+- `python3 releasing/check-changelog.py format`
+- `python3 -B scripts/todo-picker.py check`
+- `python3 scripts/check-agents-md.py` (no errors; its one warning is about an archived triage record this plan does not
+  touch)
+- `python -B scripts/check-test-sleeps.py` (no unexplained delays)
+- `git diff --check` on the stack's changes
+
+On the rebased stack before the landing's fixes, which changed only comments and rule text:
+
+- On an arm64 Linux test machine,
+  `cargo clippy -p farhelm-gui -p farhelm-helm -p farhelm-proto -p farhelm-desktop --all-targets -- -D warnings` passed
+  (not run through the recorder). This is the first build of the combined code.
+- On the same machine, the whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`, ran 4,536
+  tests: 4,535 passed and 1 failed (`99e887ca-6f8a-4c14-9a72-fe5379d54262`). The failure is the launcher test under
+  "Left over". Running its module alone, it failed the same way on the combined code
+  (`68aa46a5-2bc1-4a68-80e8-e2e0fd350dfc`), on main alone (`077781f6-87c2-4255-a6f7-51ef96b6830b`) and on this stack
+  before its rebase (`36cf7fe8-dba3-4a59-9435-c1622ce1daba`).
+- On the landing machine, the full Linux GUI screenshot comparison, `python3 scripts/check-gui-goldens.py`, passed
+  (`7af9eb92-ade4-4525-8a98-2cf88853fc24`). Both this plan and #5814 updated screenshots without the other's changes, so
+  this was the first comparison of the combined rendering.
+
+After the merge, the landing confirmed that main matches the tested tree outside the plan queue's own files.
+
+Reused: the executor's helm, protocol and command-line runs listed in the report above. They still apply, because main
+gained no code in those crates and the rebase left them unchanged.
+
+Skipped: wider suites, since main's new change and this plan meet only in the desktop app, which the full library suite
+covered; and on-demand CI, which landing does not require.
