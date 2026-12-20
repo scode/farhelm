@@ -10,3 +10,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`muse-model-catalog`](reports/muse-model-catalog.report.md) landed 2026-12-20 in #5776: Update the Muse model catalog to the three current models and their verified per-model effort tiers
 - [`claude-tokenless-endpoint`](reports/claude-tokenless-endpoint.report.md) landed 2026-12-20 in #5777: Fix Claude Code tokenless custom endpoints with a fixed placeholder token and pass the Claude tokenless credential drift check
 - [`notifications-waiting-copy`](reports/notifications-waiting-copy.report.md) landed 2026-12-20 in #5779: Fix the Settings → Notifications waiting-switch description and derive capability-driven Settings search synonyms
+- [`acp-drift-tests`](reports/acp-drift-tests.report.md) landed 2026-12-20 in #5780, #5781: Add opt-in drift tests for directly integrated (ACP) agents starting with Antigravity (ACP)

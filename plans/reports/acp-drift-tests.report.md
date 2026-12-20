@@ -56,3 +56,63 @@ Opus 5.5 high reviewed each PR. The startup viewer now reconnects when history r
 diagnostics include protocol metadata, and the mid-turn case observes a sustained hold and rechecks the command before
 cancelling. No in-app wording changed, so no wording review was needed. Both independent spec reviewers found the stack
 clean at `78eb8205`.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since the stack's base, main gained three code changes, landed in the three rounds
+just before this one: the Muse model catalog update (#5776, plan `muse-model-catalog`), the placeholder token for Claude
+Code API endpoints without a token (#5777, plan `claude-tokenless-endpoint`), and the Settings waiting-alert wording and
+search (#5779, plan `notifications-waiting-copy`). The first two also edited the live agent (drift) tests and their
+guide. The Muse change removed a Muse-only helper there that this plan never used. The Claude change edited the
+credential delivery check, which uses the shared test setup this plan reorganized, in the same way it did before.
+Running every category of the live agent tests still runs all the categories from main plus the two new ACP ones. The
+guide reads consistently with both sides' edits. The Settings change reads which built-in agents can be detected
+waiting, which this plan does not change. The landing monitor and an independent reviewer each compared this plan's
+changes with those three and found no interaction. The rebase applied without conflicts, and the stack's diff after it
+is the one the executor delivered, apart from surrounding context lines.
+
+#### The landing's spec review
+
+It ran, because main had gained three code changes since the stack's base. A fresh spec review of the rebased stack,
+split in two by topic, which also checked what main gained, was clean. It confirmed that the two supervisor hooks the
+tests use (the protocol observer and the query for which agents accept a prompt mid-turn) are compiled only into test
+builds, so the app you install is unchanged, and that no rule changed. Its optional notes: the Antigravity spec could
+name the live mid-turn test as one of the tests that check its rule that a running command carries over into the next
+turn, and the ACP test setup names the `agy` program directly, which a second directly integrated agent would have to
+generalize.
+
+#### Fixes the landing made
+
+None. Nothing in the executor's report became untrue.
+
+#### Checks
+
+Checks run now, on the stack rebased onto the latest main, which is the tree that landed:
+`python3 -B scripts/spec-for check` (0 errors), `cargo fmt -- --check` for the supervisor and the farhelm crate,
+`python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+`python3 scripts/check-agents-md.py`, `python -B scripts/check-test-sleeps.py` (no unexplained delays),
+`python3 -B scripts/test-run-harness-drift.py` (35 passed) and `git diff --check` on the stack's changes all passed.
+`dprint check` on the changed Markdown passed for TODO.md and the live agent test guide. It failed on the two check
+inventories, `.agents/validation.md` and `.agents/run-all-tests.md`, as the executor's report says: the unformatted
+paragraphs are the same ones main already had before this plan, and the plan's own edits there are formatted. After the
+merges, the landing confirmed that main matches the tested tree apart from the queue's own files.
+
+These ran on an arm64 Linux test machine against the same tree. Both passed:
+
+- `cargo clippy --all-targets -p farhelm-supervisor -p farhelm -- -D warnings`.
+- The recorder run of
+  `cargo nextest run -p farhelm-supervisor -p farhelm -E 'test(/^direct_agent[s]?::|^service::core::tests::direct_agents::|^real_agent_capture::drift::/)'`
+  (run 8fac069f-b0ea-4895-a08d-fc62a234f34c, 493 passed), the executor's selection: the supervisor's direct-agent tests,
+  the end-to-end tests with the stand-in ACP agent, and the live agent tests' offline checks. One test reported that it
+  skipped its zsh login-shell path because that machine has no zsh, as in the executor's run.
+
+Reused: the executor's live runs against the installed `agy` 1.6.1 (ff0308a9-3573-4b82-a6af-53235ea9b254 and
+0da539c1-d20e-420f-a60d-f6edeaa7a831). The rebase changed nothing in the stack, and what main gained does not touch
+direct agents or the ACP test cases, so they still apply. The landing spent no vendor turns.
+
+Skipped: the rest of the end-to-end suite, the rest of the supervisor's tests, and GUI snapshot tests. The supervisor
+changes are two test-only hooks: a protocol observer that stays off unless a test installs one, and a query only the new
+tests call. Release builds leave both out. The rest is test tooling (the shared live-test setup and a test connection
+helper, whose behavior for existing callers is unchanged) and its documentation, and clippy compiled every test target.
