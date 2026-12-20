@@ -205,14 +205,15 @@ pub enum Work {
     /// (`OpKey::host`). The two surfaces hold separate requests, as in the old app, and the helm's provisioning lock
     /// answers an overlap as busy. Not supersedable. It changes no registry entry: R-0762X says Suspend and Resume are
     /// not changes to the host registry, so host changes and launches elsewhere go on beside it.
+    /// A bulk Suspend runs on the first marked session's key and holds the other targets on that host.
     Suspend,
     /// The Resume of an environment session's host, or of an ordinary host a session's card offers to resume
     /// (`POST /api/hosts/{id}/resume`). A session's runs on the session's own key and the Hosts panel's on the host's
-    /// key, like [`Work::Suspend`]. Not supersedable.
+    /// key. Bulk Resume holds the same keys as bulk Suspend. Not supersedable.
     Resume,
-    /// An environment session's Stop and suspend (`POST /api/sessions/{id}/stop-and-suspend`): its ordinary Stop, then
-    /// its host's Suspend, as one helm operation, on the session's own key. Not supersedable. The Stop half ends an
-    /// agent, but it creates no session and changes no registry entry.
+    /// Stop and suspend runs the selected Stops and at most one Suspend as one helm operation. The single-session
+    /// route uses that session's key. The grouped host route runs on the first session's key and holds the others
+    /// until the reply. Neither creates a session or changes a registry entry. Not supersedable.
     StopAndSuspend,
     /// The user's Delete of a session in a disposable environment (`DELETE /api/sessions/{id}` with
     /// `delete_environment_session` or `delete_sandbox`, `session_list::environment_delete`), on the session's own
@@ -891,18 +892,24 @@ pub struct Settled {
 pub struct Failure {
     pub work: Work,
     pub message: HostText,
+    /// A grouped Stop can leave both a host-wide explanation and this session's own cleanup notice. Keep the
+    /// notice (or provider error) separate so the view can isolate its text from the explanation.
+    pub(crate) detail: Option<HostText>,
     pub tone: Tone,
-    /// Bulk Stop can skip a session while its Stop and suspend outcome still matters. This explanation
+    /// Bulk actions can skip a session while its Stop and suspend outcome still matters. This explanation
     /// belongs to that line and goes away with it, including when the host suspends or starts deleting.
-    pub(crate) bulk_stop_skip: Option<&'static str>,
+    pub(crate) bulk_skip: Option<String>,
 }
 
-/// A refusal or incomplete result needs attention. Both the deadline notice and post-Stop recovery belong to
+/// A refusal or incomplete result needs attention. Stop and suspend notices and recovery offers belong to
 /// their host even if the session leaves the query. `forget_settled_notices` clears them when the host becomes
 /// Suspended or Deleting. Starting the next operation on the session also clears them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Danger,
+    /// A late cleanup warning or a skip naming the combined action. Neither is a
+    /// failed Stop, so the usual Stop prefix would misidentify what happened.
+    UnprefixedDanger,
     /// Stop succeeded but cleanup or suspension failed. The remedy acts on the host alone.
     RecoverSuspend {
         host: i64,
@@ -1133,8 +1140,9 @@ impl Operations {
                 Failure {
                     work,
                     message: refusal.words.clone(),
+                    detail: None,
                     tone: Tone::Danger,
-                    bulk_stop_skip: None,
+                    bulk_skip: None,
                 },
             );
         }
@@ -1159,16 +1167,17 @@ impl Operations {
         message: HostText,
         cx: &mut Context<Operations>,
     ) {
-        self.record_line(key, work, message, Tone::Danger, cx);
+        self.record_line(key, work, message, None, Tone::Danger, cx);
     }
 
     /// An excluded session has started no new work. Retain its deadline notice or Suspend remedy and
-    /// replace just the explanation of the skip. Other rows get the usual stand-alone Stop line.
-    pub(crate) fn skipped_stop(
+    /// replace just the explanation of the skip. Other rows get the usual stand-alone refusal.
+    pub(crate) fn skipped(
         &mut self,
         key: &OpKey,
+        work: Work,
         message: HostText,
-        beside_outcome: &'static str,
+        beside_outcome: String,
         cx: &mut Context<Operations>,
     ) {
         if self.retired {
@@ -1177,10 +1186,19 @@ impl Operations {
         if let Some(line) = self.failures.get_mut(key)
             && matches!(line.tone, Tone::Notice { .. } | Tone::RecoverSuspend { .. })
         {
-            line.bulk_stop_skip = Some(beside_outcome);
+            line.bulk_skip = Some(beside_outcome);
             cx.notify();
+        } else if work == Work::StopAndSuspend {
+            self.record_line(
+                key,
+                work,
+                HostText::from_host(beside_outcome),
+                None,
+                Tone::UnprefixedDanger,
+                cx,
+            );
         } else {
-            self.note(key, Work::Stop, message, cx);
+            self.note(key, work, message, cx);
         }
     }
 
@@ -1197,6 +1215,7 @@ impl Operations {
             key,
             Work::StopAndSuspend,
             message,
+            None,
             Tone::Notice { host },
             cx,
         );
@@ -1214,9 +1233,23 @@ impl Operations {
             key,
             Work::StopAndSuspend,
             message,
+            None,
             Tone::RecoverSuspend { host },
             cx,
         );
+    }
+
+    /// A successful Stop can carry a session-specific cleanup notice alongside the host outcome.
+    /// Keep them together so the second message can't replace the first in the row's one slot.
+    pub(crate) fn grouped_stop_line(
+        &mut self,
+        key: &OpKey,
+        message: HostText,
+        detail: Option<HostText>,
+        tone: Tone,
+        cx: &mut Context<Operations>,
+    ) {
+        self.record_line(key, Work::StopAndSuspend, message, detail, tone, cx);
     }
 
     /// All completions replace the same slot and are discarded with the UI session.
@@ -1225,6 +1258,7 @@ impl Operations {
         key: &OpKey,
         work: Work,
         message: HostText,
+        detail: Option<HostText>,
         tone: Tone,
         cx: &mut Context<Operations>,
     ) {
@@ -1236,20 +1270,21 @@ impl Operations {
             Failure {
                 work,
                 message,
+                detail,
                 tone,
-                bulk_stop_skip: None,
+                bulk_skip: None,
             },
         );
         cx.notify();
     }
 
-    /// Deadline notices and post-Stop recovery offers, paired with the host whose pushed state can clear them.
+    /// Deadline and withheld Suspend notices and recovery offers, paired with the host whose pushed state clears them.
     pub(crate) fn host_notices(&self) -> impl Iterator<Item = (&OpKey, i64)> {
         self.failures
             .iter()
             .filter_map(|(key, line)| match line.tone {
                 Tone::Notice { host } | Tone::RecoverSuspend { host } => Some((key, host)),
-                Tone::Danger => None,
+                Tone::Danger | Tone::UnprefixedDanger => None,
             })
     }
 
@@ -1281,8 +1316,8 @@ impl Operations {
     ///
     /// Refused, holding nothing, whenever a start would be (the store's one admission rule, `admit`): while the key
     /// already has work in flight or held, or the store is retired. The holder ends the hold with
-    /// [`Operations::release`] right before it starts the request it held the key for; otherwise only a reset ends it,
-    /// with everything else, so a hold never outlives its UI session.
+    /// [`Operations::release`] right before starting that key's request. A grouped command sent on a sibling's key
+    /// holds this one through the reply instead. A reset drops every hold along with the store.
     pub fn hold(
         &mut self,
         key: &OpKey,

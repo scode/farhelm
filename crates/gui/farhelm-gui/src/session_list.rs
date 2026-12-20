@@ -156,6 +156,8 @@ pub(crate) mod age;
 mod attention;
 pub(crate) mod availability;
 pub(crate) mod bulk;
+#[allow(dead_code)]
+mod bulk_environment;
 pub(crate) mod delete;
 pub(crate) mod delete_notice;
 pub(crate) mod environment;
@@ -195,6 +197,9 @@ mod blocked_tests;
 
 #[cfg(test)]
 mod bulk_tests;
+
+#[cfg(test)]
+mod bulk_environment_tests;
 
 #[cfg(test)]
 mod bulk_start_tests;
@@ -460,7 +465,7 @@ struct Current {
     marks: marking::Marks,
     /// The marked menu the bar's ⋯ opened, checked with the layer manager when read, as the order menu's is.
     marked_menu: Option<crate::layers::LayerId>,
-    /// The bulk Stop and Delete batches and the open bulk question ([`bulk::Bulk`]). Per UI session, so a reset drops
+    /// The lifecycle batches and the open bulk question ([`bulk::Bulk`]). Per UI session, so a reset drops
     /// the queues with the operation store's waiting.
     bulk: bulk::Bulk,
     /// The Hosts attention list's dismissal and the layout it last drew ([`attention::Memory`]). Per UI session, so a

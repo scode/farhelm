@@ -1,0 +1,823 @@
+//! One press can stop several sessions and freeze others the marked bar never saw.
+//! Keep those two sets distinct. Only the presented marks can become Stop targets.
+//! The unfiltered activity read tells us what else would freeze, even on a quiet host.
+//!
+//! The bar, the menu and the prompt carry the same frozen guards. The live store can veto
+//! a target at any point. Only a new question shown on screen can authorize a changed guard.
+
+mod dispatch;
+
+use farhelm_helm_client::Collections;
+use farhelm_proto::{
+    HostStopSessionTarget, SessionStopRequest,
+    ui_channel::{Availability, Collection, HostView, SessionRow},
+};
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, Context, EntityId, FontWeight, IntoElement,
+    ParentElement, Render, SharedString, Styled, Window, div, prelude::FluentBuilder as _, px,
+};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
+
+use super::{
+    SessionList,
+    availability::Blocker,
+    bulk::{self, BulkQuestion, Status},
+    environment::{self, Environment, HostActivity, StopDisposition, Verb},
+    menu, retired, stop,
+};
+use crate::{
+    components::{HoverHelp, Tier},
+    environment_ui::{self, CHECKING, ProviderUi},
+    focus::{self, Mark},
+    host_text::{HostSentence, HostText},
+    layers,
+    operations::Work,
+    prompt::{self, Answer, Question},
+    session,
+    theme::{self, metrics},
+};
+
+/// Busy rows still belong to the offer. Refusing one of them at admission refuses its whole host.
+/// An activity check already underway is different. A second press must not start a second read.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct DrawnEnvAction {
+    pub(super) verb: Verb,
+    store: EntityId,
+    rows: Vec<Row>,
+    skip_tabs: bool,
+}
+
+/// Keep excluded rows here too. Otherwise the question couldn't tell the user which marks will stay.
+#[derive(Clone, Debug, PartialEq)]
+struct Row {
+    key: String,
+    host: i64,
+    host_name: HostText,
+    title: HostText,
+    status: Status,
+    guard: SessionStopRequest,
+    consequence: String,
+    eligibility: Result<Host, &'static str>,
+}
+
+/// A phase change can invalidate an answer even when the host keeps its name.
+#[derive(Clone, Debug, PartialEq)]
+struct Host {
+    ui: ProviderUi,
+    name: HostText,
+    target: farhelm_proto::LaunchTarget,
+    place_name: Option<String>,
+    phase: std::mem::Discriminant<farhelm_proto::ui_channel::HostStateView>,
+    reading: bool,
+}
+
+/// Bulk Stop and suspend relies on the host registry for ownership, even for an offline row.
+/// Suspend and Resume can still use a retained registry entry. The activity check then asks.
+fn eligible(
+    verb: Verb,
+    host: i64,
+    collections: &Collections,
+    cx: &App,
+) -> Result<Host, &'static str> {
+    let view = collections
+        .get::<HostView>(&HostView::key(host))
+        .ok_or("Check Hosts. Farhelm can't verify this host.")?;
+    let env = Environment::of_host(view).ok_or(if view.is_session_owned {
+        "Check Hosts. Farhelm can't verify this sandbox or container."
+    } else {
+        "This session doesn't run in its own sandbox or container."
+    })?;
+    if let Some(deleting) = env.deleting() {
+        return Err(deleting.help);
+    }
+    if let Some(reason) = environment::lifecycle_refusal(host, cx) {
+        return Err(reason);
+    }
+    if env.changing() || env.resumable() != (verb == Verb::Resume) {
+        return Err(Blocker::WrongVerb.reason());
+    }
+    if verb == Verb::StopAndSuspend
+        && let StopDisposition::Unresolved(why) = environment::stop_disposition(host, collections)
+    {
+        return Err(why);
+    }
+    Ok(Host {
+        ui: env.ui,
+        name: HostText::from_host(view.name.as_str()),
+        target: env.described.target.clone(),
+        place_name: env.described.place_name.clone(),
+        phase: std::mem::discriminant(&view.state),
+        reading: false,
+    })
+}
+
+impl Row {
+    /// Consent and its description come from one row. In particular an ended agent can still have live tabs.
+    fn capture(
+        verb: Verb,
+        key: &str,
+        row: &SessionRow,
+        collections: &Collections,
+        cx: &App,
+    ) -> Self {
+        let eligibility = if retired::is(row) {
+            Err(Blocker::Retired.reason())
+        } else {
+            eligible(verb, row.host, collections, cx).map(|mut host| {
+                host.reading = environment::reading(key, cx);
+                host
+            })
+        };
+        Self {
+            key: key.to_owned(),
+            host: row.host,
+            host_name: HostText::from_host(row.host_name.as_str()),
+            title: HostText::from_host(row.info.title.as_str()),
+            status: Status::of(row),
+            guard: stop::guard(row),
+            consequence: stop::consequence(row),
+            eligibility,
+        }
+    }
+}
+
+impl DrawnEnvAction {
+    /// The displayed order determines both the order of the groups and the Stop order within a group.
+    pub(super) fn capture(
+        verb: Verb,
+        shown: &[String],
+        store: EntityId,
+        collections: &Collections,
+        cx: &App,
+    ) -> Self {
+        let rows = shown
+            .iter()
+            .filter_map(|key| {
+                Some(Row::capture(
+                    verb,
+                    key,
+                    collections.get::<SessionRow>(key)?,
+                    collections,
+                    cx,
+                ))
+            })
+            .collect();
+        Self {
+            verb,
+            store,
+            rows,
+            skip_tabs: menu::skips_questions(collections),
+        }
+    }
+
+    /// A fully excluded selection offers no button. A pending read keeps the button in place.
+    pub(super) fn offered(&self) -> bool {
+        self.rows.iter().any(|row| row.eligibility.is_ok())
+    }
+
+    /// Keep independent hosts usable while an earlier activity check owns some of the marks.
+    pub(super) fn unavailable(&self) -> Option<&'static str> {
+        if !self.offered() {
+            return Some(Blocker::WrongVerb.reason());
+        }
+        self.groups()
+            .iter()
+            .all(|group| {
+                group
+                    .rows
+                    .iter()
+                    .any(|row| row.eligibility.as_ref().is_ok_and(|host| host.reading))
+            })
+            .then_some(CHECKING)
+    }
+
+    /// Only eligible rows enter a group. The rest stay in the snapshot for disclosure and per-row notes.
+    fn groups(&self) -> Vec<Group<'_>> {
+        let mut indices = HashMap::new();
+        let mut groups: Vec<Group<'_>> = Vec::new();
+        for row in &self.rows {
+            let Ok(host) = &row.eligibility else { continue };
+            let i = *indices.entry(row.host).or_insert_with(|| {
+                groups.push(Group {
+                    id: row.host,
+                    host,
+                    rows: vec![],
+                });
+                groups.len() - 1
+            });
+            groups[i].rows.push(row);
+        }
+        groups
+    }
+
+    /// Revalidate without changing the consent being sent. Rendering a new question is the only time
+    /// the current row can replace the drawn one. A partial listing cannot prove a missing row gone.
+    fn checked(&self, collections: &Collections, stage: Stage, cx: &App) -> Self {
+        let mut next = self.clone();
+        next.rows.retain_mut(|row| {
+            let live = collections.get::<SessionRow>(&row.key);
+            if live.is_none() && session::listing_proves_gone(collections, &row.key) {
+                return false;
+            }
+            let exclusion = row.eligibility.as_ref().err().copied();
+            let original = row.host;
+            if let Some(live) = live
+                && matches!(stage, Stage::Question)
+                && live.host == original
+            {
+                *row = Row::capture(self.verb, &row.key, live, collections, cx);
+            }
+            row.eligibility = if live.is_some_and(|live| live.host != original) {
+                Err("This session changed hosts. Select it again.")
+            } else if live.is_some_and(retired::is) {
+                Err(Blocker::Retired.reason())
+            } else {
+                eligible(self.verb, original, collections, cx).and_then(|host| match exclusion {
+                    Some(why) => Err(why),
+                    None => Ok(host),
+                })
+            };
+            true
+        });
+        next
+    }
+
+    /// A Stop target that disappears after the question would freeze instead, even though its
+    /// running agent may have been exempt from the warning. Require a new press for that host.
+    fn require_complete_stops(&mut self, drawn: &Self) {
+        if self.verb != Verb::StopAndSuspend {
+            return;
+        }
+        let remaining: HashSet<_> = self
+            .rows
+            .iter()
+            .filter(|r| r.eligibility.is_ok())
+            .map(|r| &r.key)
+            .collect();
+        let changed: HashSet<_> = drawn
+            .rows
+            .iter()
+            .filter(|r| r.eligibility.is_ok() && !remaining.contains(&r.key))
+            .map(|r| r.host)
+            .collect();
+        for row in &mut self.rows {
+            if row.eligibility.is_ok() && changed.contains(&row.host) {
+                row.eligibility = Err(environment_ui::SELECTION_CHANGED);
+            }
+        }
+    }
+
+    /// A host cannot join two activity checks through the same row. Leave all of its marks out together.
+    fn exclude_reading(&mut self, cx: &App) {
+        let busy: HashSet<_> = self
+            .rows
+            .iter()
+            .filter(|row| row.eligibility.is_ok() && environment::reading(&row.key, cx))
+            .map(|row| row.host)
+            .collect();
+        for row in &mut self.rows {
+            if busy.contains(&row.host) && row.eligibility.is_ok() {
+                row.eligibility = Err(CHECKING);
+            }
+        }
+    }
+
+    /// Explain exclusions even when no modal was needed or the last eligible host just dropped out.
+    fn explain(&self, otherwise: Option<&str>, cx: &mut App) {
+        for row in &self.rows {
+            let reason = match row.eligibility {
+                Err(why) => format!("skipped — {why}"),
+                Ok(_) => match otherwise {
+                    Some(why) => why.to_owned(),
+                    None => continue,
+                },
+            };
+            bulk::leave_line(&row.key, work(self.verb), "", &reason, cx);
+        }
+    }
+}
+
+/// A live veto is always allowed. Replacing the request requires showing its new consequences first.
+enum Stage {
+    Frozen,
+    Question,
+}
+
+/// One host in display order. Only the eligible marks on it take holds and clear on completion.
+struct Group<'a> {
+    id: i64,
+    host: &'a Host,
+    rows: Vec<&'a Row>,
+}
+
+impl Group<'_> {
+    /// A guarded Stop that must refuse a live agent cannot exempt that agent's Running status.
+    fn exclusions(&self, verb: Verb) -> HashSet<String> {
+        self.rows
+            .iter()
+            .filter(|row| verb == Verb::StopAndSuspend && !row.guard.refuse_if_agent_running)
+            .map(|row| row.key.clone())
+            .collect()
+    }
+
+    /// Acquire all sibling holds in one GPUI update. No request can escape a partial reservation.
+    fn reserve(&self, work: Work, cx: &mut App) -> bool {
+        // A hold clears the session's previous outcome. Check every sibling before taking
+        // the first hold so a busy sibling can't erase an unrelated recovery offer.
+        if self.rows.iter().any(|row| menu::refused(&row.key, cx)) {
+            for row in &self.rows {
+                bulk::not_started(&row.key, work, "", cx);
+            }
+            return false;
+        }
+        for (i, row) in self.rows.iter().enumerate() {
+            if bulk::hold(&row.key, work, cx).is_err() {
+                for held in &self.rows[..i] {
+                    bulk::release(&held.key, cx);
+                }
+                for sibling in &self.rows {
+                    bulk::not_started(&sibling.key, work, "", cx);
+                }
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Holds, progress, refusals and settlement all describe the same operation.
+fn work(verb: Verb) -> Work {
+    match verb {
+        Verb::Suspend => Work::Suspend,
+        Verb::Resume => Work::Resume,
+        Verb::StopAndSuspend => Work::StopAndSuspend,
+    }
+}
+
+type Activity = HashMap<i64, HostActivity>;
+
+/// The last reply resumes the press. Clear reading flags before updating a window that
+/// may already have closed (R-6HJWY, R-KEJ14).
+struct Checking {
+    action: DrawnEnvAction,
+    mark: Mark,
+    remaining: usize,
+    activity: Activity,
+}
+
+impl SessionList {
+    /// Check the marks and both views of the filter. A push can arrive before the next frame,
+    /// and the helm can carry an open session outside the order it serves for the current query.
+    fn still_shown(&mut self, action: &mut DrawnEnvAction, collections: &Collections, cx: &App) {
+        let shown = self.marking.shown();
+        let current = self.current.current(cx);
+        let Some(meta) = collections
+            .meta(Collection::Sessions)
+            .filter(|meta| !current.hosts_shown && meta.availability == Availability::Available)
+        else {
+            action.rows.clear();
+            return;
+        };
+        let visible: HashSet<_> = meta.order.iter().collect();
+        let marked: HashSet<_> = shown.iter().collect();
+        action.rows.retain(|row| {
+            visible.contains(&row.key)
+                && marked.contains(&row.key)
+                && current.marks.contains(&row.key)
+        });
+    }
+
+    /// Resume is unconditional once admitted. Freezing an environment needs an unfiltered
+    /// listing from each eligible host before the window can decide whether to ask.
+    pub(super) fn bulk_environment(
+        &mut self,
+        drawn: &DrawnEnvAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mark = Mark::take(cx);
+        let Some(store) = session::current_store(cx) else {
+            return;
+        };
+        if store.entity_id() != drawn.store
+            || self.bulk_question_open(window, cx)
+            || drawn.unavailable().is_some()
+        {
+            return;
+        }
+        let collections = store.read(cx).collections();
+        let mut action = drawn.checked(collections, Stage::Frozen, cx);
+        self.still_shown(&mut action, collections, cx);
+        action.exclude_reading(cx);
+        if !action.offered() {
+            action.explain(None, cx);
+            return;
+        }
+        if action.verb == Verb::Resume {
+            focus::focus_control(self.marking.count_focus(), &mark, window, cx);
+            self.send_environments(action, cx);
+            return;
+        }
+        self.current.current(cx).marks.touch();
+        let hosts: Vec<_> = action.groups().iter().map(|g| g.id).collect();
+        for row in &action.rows {
+            if row.eligibility.is_ok() {
+                environment::set_reading(&row.key, true, cx);
+            }
+        }
+        cx.notify();
+        let reads = Rc::new(RefCell::new(Checking {
+            action,
+            mark,
+            remaining: hosts.len(),
+            activity: HashMap::new(),
+        }));
+        for id in hosts {
+            let pending = reads.clone();
+            let list = cx.weak_entity();
+            let handle = window.window_handle();
+            let finish = move |activity: HostActivity, cx: &mut App| {
+                if session::current_store(cx)
+                    .is_none_or(|store| store.entity_id() != pending.borrow().action.store)
+                {
+                    return;
+                }
+                let mut state = pending.borrow_mut();
+                state.activity.insert(id, activity);
+                state.remaining -= 1;
+                if state.remaining != 0 {
+                    return;
+                }
+                let Checking {
+                    action,
+                    mark,
+                    activity,
+                    ..
+                } = &*state;
+                for row in &action.rows {
+                    if row.eligibility.is_ok() {
+                        environment::set_reading(&row.key, false, cx);
+                    }
+                }
+                let _ = handle.update(cx, |_, window, cx| {
+                    window.refresh();
+                    list.update(cx, |list, cx| {
+                        list.after_activity(action, *mark, activity, window, cx)
+                    })
+                });
+            };
+            if !environment::read_host_activity(id, cx, finish.clone()) {
+                // A local refusal can be synchronous, while the list is still borrowed by the press.
+                cx.defer(move |cx| finish(HostActivity::unavailable(), cx));
+            }
+        }
+    }
+
+    /// Keep the drawn guards for a silent send. A question that does open gets the latest
+    /// consequences, on the same terms as any subsequent reword.
+    fn after_activity(
+        &mut self,
+        drawn: &DrawnEnvAction,
+        mark: Mark,
+        activity: &Activity,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(store) =
+            session::current_store(cx).filter(|store| store.entity_id() == drawn.store)
+        else {
+            return;
+        };
+        let collections = store.read(cx).collections();
+        let mut action = drawn.checked(collections, Stage::Frozen, cx);
+        self.still_shown(&mut action, collections, cx);
+        if !action.offered() {
+            action.explain(None, cx);
+            return;
+        }
+        let asks = action.rows.iter().any(|row| {
+            row.eligibility.is_err()
+                || (action.verb == Verb::StopAndSuspend
+                    && !action.skip_tabs
+                    && !row.guard.refuse_if_tabs_open)
+        }) || action
+            .groups()
+            .iter()
+            .any(|group| activity[&group.id].asks(&group.exclusions(action.verb), cx));
+        if !asks {
+            focus::focus_control(self.marking.count_focus(), &mark, window, cx);
+            self.send_environments(action, cx);
+            return;
+        }
+        if focus::has_moved_on(&mark, cx) || self.bulk_question_open(window, cx) {
+            action.explain(Some("not started. To confirm this action, try again."), cx);
+            return;
+        }
+        let action = action.checked(store.read(cx).collections(), Stage::Question, cx);
+        let value = Rc::new(Disclosure::new(action, activity, cx));
+        let list = cx.weak_entity();
+        if let Some(open) = prompt::ask_rewordable(
+            question(value.clone()),
+            None,
+            &mark,
+            move |value, window, cx| {
+                let _ = list.update(cx, |list, cx| {
+                    list.current.current(cx).bulk.question = None;
+                    focus::focus_control(list.marking.count_focus(), &Mark::take(cx), window, cx);
+                    list.send_environments(value.action.clone(), cx);
+                });
+            },
+            window,
+            cx,
+        ) {
+            let current = self.current.current(cx);
+            current.marks.touch();
+            current.bulk.question = Some(BulkQuestion::Environment(AskedEnv {
+                open,
+                value,
+                activity: activity.clone(),
+                window: window.window_handle(),
+            }));
+        }
+    }
+
+    /// Confirm may beat a deferred reword. Drop any newly ineligible host, never consult a
+    /// newer row for consent, and finish a refused host locally without holding up the others.
+    fn send_environments(&mut self, drawn: DrawnEnvAction, cx: &mut Context<Self>) {
+        let Some(store) =
+            session::current_store(cx).filter(|store| store.entity_id() == drawn.store)
+        else {
+            return;
+        };
+        let collections = store.read(cx).collections();
+        let mut action = drawn.checked(collections, Stage::Frozen, cx);
+        self.still_shown(&mut action, collections, cx);
+        action.require_complete_stops(&drawn);
+        action.explain(None, cx);
+        let keys = action
+            .rows
+            .iter()
+            .filter(|row| row.eligibility.is_ok())
+            .map(|row| row.key.clone())
+            .collect();
+        let mut hosts = Vec::new();
+        for group in action.groups() {
+            if group.reserve(work(action.verb), cx) {
+                hosts.push(group);
+            }
+        }
+        let id = self.accept_environments(keys, hosts.iter().map(|group| group.id), cx);
+        for group in hosts {
+            let targets = group
+                .rows
+                .iter()
+                .map(|row| HostStopSessionTarget {
+                    id: row.key.clone(),
+                    request: row.guard,
+                })
+                .collect();
+            let list = cx.weak_entity();
+            let host = group.id;
+            let store_id = action.store;
+            dispatch::send(
+                action.verb,
+                host,
+                targets,
+                move |cx| {
+                    if session::current_store(cx).is_some_and(|store| store.entity_id() == store_id)
+                    {
+                        let _ = list.update(cx, |list, cx| list.host_finished(id, host, cx));
+                    }
+                },
+                cx,
+            );
+        }
+    }
+}
+
+// ---- Confirmation ------------------------------------------------------------------------------------
+
+/// The drawing and the answer share this value. Comparing it includes the Stop guards
+/// even when two failed runs produce identical wording.
+#[derive(PartialEq)]
+pub(super) struct Disclosure {
+    action: DrawnEnvAction,
+    effects: HashMap<i64, Effect>,
+}
+
+/// Each host has its own warning and list of sessions that will freeze alongside the marked ones.
+#[derive(PartialEq)]
+struct Effect {
+    warning: Option<&'static str>,
+    others: Vec<(String, HostText)>,
+}
+
+impl Disclosure {
+    /// Narrowing a Stop can turn a selected session into another session that freezes.
+    /// Recompute the Running exception and the list from the same unfiltered snapshot.
+    fn new(action: DrawnEnvAction, activity: &Activity, cx: &App) -> Self {
+        let effects = action
+            .groups()
+            .into_iter()
+            .map(|group| {
+                let read = &activity[&group.id];
+                let warning = if read.uncertain(cx) {
+                    Some(environment_ui::UNCERTAIN_ACTIVITY)
+                } else if read.asks(&group.exclusions(action.verb), cx) {
+                    Some(environment_ui::ACTIVE_WORK)
+                } else {
+                    None
+                };
+                let selected: HashSet<_> = group.rows.iter().map(|row| &row.key).collect();
+                let others = read
+                    .sessions
+                    .iter()
+                    .filter(|row| row.host == group.id && !selected.contains(&row.info.id))
+                    .map(|row| {
+                        (
+                            row.info.id.clone(),
+                            HostText::from_host(row.info.title.as_str()),
+                        )
+                    })
+                    .collect();
+                (group.id, Effect { warning, others })
+            })
+            .collect();
+        Self { action, effects }
+    }
+}
+
+/// Keep the fetched activity until dismissal. Store changes can narrow the targets or
+/// change the warning without initiating a new round of network requests.
+pub(super) struct AskedEnv {
+    pub(super) open: prompt::Open<Rc<Disclosure>>,
+    pub(super) window: AnyWindowHandle,
+    value: Rc<Disclosure>,
+    activity: Activity,
+}
+
+impl AskedEnv {
+    fn current(&self, collections: &Collections, cx: &App) -> Disclosure {
+        Disclosure::new(
+            self.value.action.checked(collections, Stage::Question, cx),
+            &self.activity,
+            cx,
+        )
+    }
+
+    /// Only schedule window work from the observer when the prompt needs a new answer.
+    pub(super) fn changed(&self, collections: &Collections, cx: &App) -> bool {
+        self.current(collections, cx) != *self.value
+    }
+
+    /// Never turn a reword into automatic dispatch, even when the last warning goes away.
+    pub(super) fn reword(self, window: &mut Window, cx: &mut App) -> Option<Self> {
+        let store = session::current_store(cx)?;
+        let value = Rc::new(self.current(store.read(cx).collections(), cx));
+        if !value.action.offered() {
+            layers::close(self.open.layer(), window, cx);
+            value.action.explain(None, cx);
+            return None;
+        }
+        if value == self.value {
+            return Some(self);
+        }
+        if self.open.reword(question(value.clone()), window, cx) {
+            Some(Self { value, ..self })
+        } else {
+            layers::is_open(self.open.layer(), window, cx).then_some(self)
+        }
+    }
+}
+
+/// One prompt keeps every host in the same reword (R-FSJA7, R-16YDR, R-45WFZ).
+fn question(value: Rc<Disclosure>) -> Question<Rc<Disclosure>> {
+    let (title, label, help) =
+        environment_ui::bulk_question(value.action.verb == Verb::StopAndSuspend);
+    Question::new(
+        title,
+        Answer::new(label, HoverHelp::tooltip(help), Tier::Danger),
+        value,
+    )
+    .keeps_focus_on_empty_click()
+    .width(px(bulk::QUESTION_WIDTH))
+    .scroll_stop("Sessions affected")
+    .body(|value: &Rc<Disclosure>, _, cx| cx.new(|_| Rows(value.clone())))
+}
+
+/// One scrollable body covers all hosts, including the quiet ones, and the reasons for exclusions.
+struct Rows(Rc<Disclosure>);
+
+impl Render for Rows {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme::palette(cx);
+        let action = &self.0.action;
+        let stopping = action.verb == Verb::StopAndSuspend;
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .text_size(metrics::TEXT_MD);
+        for group in action.groups() {
+            let effect = &self.0.effects[&group.id];
+            // Give each line its own accessible name. Long lists scroll as a whole, so none
+            // of the headings or warnings may shrink to fit the viewport.
+            let line = |part: &str| {
+                HostSentence::new(SharedString::from(format!("bulk-env-{part}-{}", group.id)))
+            };
+            let block = || div().flex_none().w_full();
+            let heading = environment_ui::target_sentence(
+                line("host").host(&group.host.name).text(" — "),
+                &group.host.target,
+                group.host.place_name.as_deref(),
+            );
+            body = body
+                .child(
+                    block()
+                        .mt(px(8.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(heading),
+                )
+                .child(block().child(line("caveat").text(group.host.ui.bulk_suspend_caveat())));
+            if let Some(warning) = effect.warning {
+                body = body.child(block().child(line("warning").text(warning)));
+            }
+            body = body.child(block().child(line("selected").text(if stopping {
+                "Sessions to stop"
+            } else {
+                "Marked sessions that freeze until Resume"
+            })));
+            for row in group.rows {
+                let id = |part: &str| SharedString::from(format!("bulk-env-{part}-{}", row.key));
+                body = body.child(
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .pl(px(12.))
+                        .child(HostSentence::new(id("title")).host(&row.title))
+                        .child(div().text_color(theme::color(palette.fg_2)).child(
+                            match &row.status {
+                                Status::Live(live) => {
+                                    HostSentence::new(id("status")).text(live.word())
+                                }
+                                Status::Ended(ended) => ended.sentence(id("status")),
+                                Status::Unknown => HostSentence::new(id("status")).text("Unknown"),
+                            },
+                        ))
+                        .when(stopping, |item| {
+                            item.child(
+                                HostSentence::new(id("consequence")).text(row.consequence.clone()),
+                            )
+                        }),
+                );
+            }
+            if !effect.others.is_empty() {
+                body = body.child(
+                    block().child(line("others").text("Other sessions that freeze until Resume")),
+                );
+                for (key, title) in &effect.others {
+                    body = body.child(
+                        div().flex_none().w_full().pl(px(12.)).child(
+                            HostSentence::new(SharedString::from(format!("bulk-env-other-{key}")))
+                                .host(title),
+                        ),
+                    );
+                }
+            }
+        }
+        if action.rows.iter().any(|row| row.eligibility.is_err()) {
+            body = body.child(
+                div()
+                    .mt(px(8.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .flex_none()
+                    .w_full()
+                    .child(
+                        HostSentence::new("bulk-env-skipped").text("Skipped sessions stay marked"),
+                    ),
+            );
+            for row in &action.rows {
+                if let Err(why) = row.eligibility {
+                    body = body.child(
+                        div().flex_none().w_full().child(
+                            HostSentence::new(SharedString::from(format!(
+                                "bulk-env-skip-{}",
+                                row.key
+                            )))
+                            .host(&row.title)
+                            .text(" — ")
+                            .host(&row.host_name)
+                            .text(" — ")
+                            .text(why),
+                        ),
+                    );
+                }
+            }
+        }
+        body
+    }
+}

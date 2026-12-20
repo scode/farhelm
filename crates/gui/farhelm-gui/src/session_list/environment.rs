@@ -33,13 +33,13 @@
 //!   as the clicked row showed them. The activity read and the question can outlast the click, and an answer given
 //!   after the phase changed (another viewer resumed it, say) still sends the captured verb, never a toggle of the new
 //!   phase. A transition still in progress vetoes even the captured verb.
-//! - **Resume never asks. Suspend asks unless the activity is known** ([`activity_asks`]), the ordinary host Suspend
+//! - **Resume never asks. Suspend asks unless the activity is known** ([`HostActivity::asks`]), the ordinary host Suspend
 //!   activity check (R-0QQ0X). Its contract, which a caller must not loosen: the listing is a fresh
 //!   `GET /api/sessions?host=<id>`, never the pushed list, which the window's query filters and the listing cap cuts
 //!   (a Suspend authorized from it could freeze an agent the list never showed); it counts only when read whole, its
 //!   `truncated` flag clear; the host must read connected with a successful refresh after the read answers;
-//!   every listed status must be conclusive. Only Stop and suspend discounts its own session working, since it
-//!   stops that program first. A stale or unknown status still asks ([`needs_confirmation`]), and a
+//!   every listed status must be conclusive. Only Stop and suspend discounts work it will stop first.
+//!   A stale or unknown status still asks ([`needs_confirmation`]), and a
 //!   read that fails asks too. Stop and suspend also asks when an ordinary Stop of the row would
 //!   ([`super::stop::asks`]), so with confirmations skipped it still asks when the activity says so: R-HXPNJ keeps the
 //!   host-wide activity confirmation for it.
@@ -76,6 +76,7 @@
 //! that Retry (`crate::hosts`'s remedies). Nothing here offers Retry, as the old row did not.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use farhelm_helm_client::{ApiPath, Collections, Method, PathError};
 use farhelm_proto::ui_channel::{
@@ -159,7 +160,7 @@ impl StopDisposition<Environment<'_>> {
 #[derive(Clone, Copy)]
 pub(crate) struct Environment<'a> {
     pub(crate) host: &'a HostView,
-    described: &'a EnvironmentHostView,
+    pub(super) described: &'a EnvironmentHostView,
     pub(crate) ui: ProviderUi,
 }
 
@@ -297,10 +298,8 @@ pub(crate) fn of_key<'a>(key: &str, cx: &'a App) -> Option<Environment<'a>> {
     Environment::of(collections.get::<SessionRow>(key)?, collections)
 }
 
-/// Whether one listed session's status leaves a Suspend to ask first: a stale status or an unknown or running one says
-/// nothing about whether its agent is working now. The old `suspend_status_needs_confirmation`, which Hosts' own Suspend
-/// shares (R-N0VYH: session Suspend "reuses the ordinary host Suspend activity check"); a caller also requires a
-/// connected host and a complete listing, since an empty listing of an offline host has no rows to check.
+/// Ordinary Suspend asks about both known work and inconclusive readings. Use the raw supervisor
+/// status here even if the user marked the agent blocked and its row shows Waiting (R-12H9H).
 pub(super) fn needs_confirmation(status: &SessionStatus, stale: bool) -> bool {
     stale
         || match status {
@@ -543,28 +542,83 @@ pub(crate) fn read_activity(
     cx: &mut App,
     then: impl FnOnce(bool, &mut App) + 'static,
 ) -> bool {
+    let exclude = exclude_running_for.into_iter().map(str::to_owned).collect();
+    read_host_activity(host, cx, move |activity, cx| {
+        then(activity.asks(&exclude, cx), cx);
+    })
+}
+
+/// A single host's answer, shared across revisions of a bulk question. Even idle sessions need
+/// naming when another host triggers the question. Keep the Stop targets too. If one drops out,
+/// its program will freeze along with the others and its Running status counts again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct HostActivity {
+    pub(super) sessions: Rc<[SessionRow]>,
+    /// Only a complete answer from a refreshed host can establish inactivity. A refresh
+    /// after the answer can't retroactively vouch for the listing the helm sent earlier.
+    verified_host: Option<i64>,
+}
+
+impl HostActivity {
+    /// A read that failed or couldn't start requires consent even though there are no rows to show.
+    pub(super) fn unavailable() -> Self {
+        Self {
+            sessions: Rc::default(),
+            verified_host: None,
+        }
+    }
+
+    /// Distinguish inconclusive evidence from known work in the bulk warning. Only a fresh
+    /// Running status is conclusive among the statuses that require confirmation.
+    pub(super) fn uncertain(&self, cx: &App) -> bool {
+        !self.verified_host.is_some_and(|host| refreshed(host, cx))
+            || self.sessions.iter().any(|row| {
+                needs_confirmation(&row.info.status, row.stale)
+                    && (row.stale || !matches!(row.info.status, SessionStatus::Running))
+            })
+    }
+
+    /// Only Stop and suspend can exempt fresh Running statuses. In a group, pass just the
+    /// remaining Stop targets whose guards permit stopping a running agent.
+    pub(super) fn asks(&self, exclude_running_for: &HashSet<String>, cx: &App) -> bool {
+        self.uncertain(cx)
+            || self.sessions.iter().any(|row| {
+                matches!(row.info.status, SessionStatus::Running)
+                    && (Some(row.host) != self.verified_host
+                        || !exclude_running_for.contains(&row.info.id))
+            })
+    }
+}
+
+/// Fetch one unfiltered host listing independently of ordered commands. A false return
+/// means the read never started and the caller won't get a callback. A UI reset drops
+/// pending callbacks along with that UI session's [`Reading`] state.
+pub(super) fn read_host_activity(
+    host: i64,
+    cx: &mut App,
+    then: impl FnOnce(HostActivity, &mut App) + 'static,
+) -> bool {
     let Ok(path) = ApiPath::api(&["sessions"])
         .and_then(|path| path.with_query(&[("host", host.to_string().as_str())]))
     else {
         return false;
     };
-    let exclude = exclude_running_for.map(str::to_owned);
     operations::read_unordered::<SessionList>(path, "GET /api/sessions", cx, move |listing, cx| {
-        let asks = activity_asks(listing.ok().as_ref(), host, exclude.as_deref(), cx);
-        then(asks, cx);
+        let activity = match listing {
+            Ok(listing) => HostActivity {
+                sessions: listing.sessions.into(),
+                verified_host: (!listing.truncated && refreshed(host, cx)).then_some(host),
+            },
+            Err(_) => HostActivity::unavailable(),
+        };
+        then(activity, cx);
     })
 }
 
-/// Whether the activity `listing` of host `host` leaves Suspend to ask first (the module docs' contract): unless the
-/// host reads connected with a successful refresh after the read, and the listing was read whole with every status
-/// conclusive. A failed refresh can leave a complete but old listing, so it must still ask.
-fn activity_asks(
-    listing: Option<&SessionList>,
-    host: i64,
-    exclude_running_for: Option<&str>,
-    cx: &App,
-) -> bool {
-    let refreshed = session::current_store(cx).is_some_and(|store| {
+/// A failed registry or session refresh can leave a complete but old listing. Check again
+/// at decision time since a host can disconnect while other activity reads are pending.
+fn refreshed(host: i64, cx: &App) -> bool {
+    session::current_store(cx).is_some_and(|store| {
         matches!(
             HostLookup::of(store.read(cx).collections(), host),
             HostLookup::Known(host) if matches!(
@@ -572,18 +626,7 @@ fn activity_asks(
                 HostStateView::Connected { refresh: RefreshView::Ok { .. }, .. }
             )
         )
-    });
-    !refreshed
-        || !listing.is_some_and(|listing| {
-            !listing.truncated
-                && listing.sessions.iter().all(|row| {
-                    !needs_confirmation(&row.info.status, row.stale)
-                        || (!row.stale
-                            && row.host == host
-                            && exclude_running_for == Some(row.info.id.as_str())
-                            && matches!(row.info.status, SessionStatus::Running))
-                })
-        })
+    })
 }
 
 /// A transition can start during the activity read or while the question is open.
@@ -797,7 +840,7 @@ fn settle(asked: &Asked, settled: &Settled, cx: &mut App) {
 
 /// A suspended or deleting host supersedes both the deadline notice and the recovery offer. A missing entry is
 /// inconclusive.
-fn notice_settled(collections: &Collections, host: i64) -> bool {
+pub(super) fn notice_settled(collections: &Collections, host: i64) -> bool {
     collections
         .get::<HostView>(&HostView::key(host))
         .is_some_and(|host| {
@@ -843,14 +886,15 @@ struct Reading(PerSession<HashSet<String>>);
 impl Global for Reading {}
 
 /// Whether `key`'s activity read is out (see [`Reading`]).
-fn reading(key: &str, cx: &App) -> bool {
+pub(super) fn reading(key: &str, cx: &App) -> bool {
     cx.try_global::<Reading>()
         .and_then(|reading| reading.0.read(cx))
         .is_some_and(|keys| keys.contains(key))
 }
 
-/// Record that `key`'s activity read went out (`on`) or answered.
-fn set_reading(key: &str, on: bool, cx: &mut App) {
+/// Hold a session through its activity check. Callers must check [`reading`] before taking
+/// a hold and release only their own keys, even if the selection changes during the read.
+pub(super) fn set_reading(key: &str, on: bool, cx: &mut App) {
     cx.update_default_global::<Reading, _>(|reading, cx| {
         let keys = reading.0.current(cx);
         if on {
