@@ -9,7 +9,7 @@
 use farhelm_proto::text::escaped;
 use std::ffi::OsString;
 use std::io::{self, Read as _};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::os::unix::ffi::OsStringExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -207,13 +207,27 @@ fn wait_for_shell(
             terminate_startup(child);
             break Err(Failure::Timeout);
         }
-        if let Ok(n) = reader.read(&mut chunk)
-            && n > 0
-        {
-            stderr.extend_from_slice(&chunk[..n.min(STDERR_CAP - stderr.len())]);
-            continue;
+        let interval = remaining.min(Duration::from_millis(20));
+        match reader.read(&mut chunk) {
+            // EOF stays readable. Only the shell's exit matters now.
+            Ok(0) => std::thread::sleep(interval),
+            Ok(n) => stderr.extend_from_slice(&chunk[..n.min(STDERR_CAP - stderr.len())]),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                // Sleeping a full interval each time we catch up with the
+                // writer can spend the entire startup budget on stderr
+                // with a small Mac socket buffer. Wake on the next byte,
+                // but still check for shell exit if a descendant stays quiet.
+                let mut fd = libc::pollfd {
+                    fd: reader.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // SAFETY: fd is one live entry and reader owns its socket
+                // throughout the call. Even on interruption we recheck the deadline.
+                unsafe { libc::poll(&mut fd, 1, interval.as_millis() as i32) };
+            }
+            Err(_) => std::thread::sleep(interval),
         }
-        std::thread::sleep(remaining.min(Duration::from_millis(20)));
     };
     // A short-lived shell may have exited before our first read. Keep
     // any queued prefix, never wait for a descendant to close its copy.
