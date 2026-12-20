@@ -28,6 +28,14 @@ Keep "open questions and possible follow-ups" and landing notes for real decisio
 the maintainer needs to know — not small, unambiguous details that belong in the PRs (`plans/AGENTS.md`, "Trivial fixes
 go in the work, not the report").
 
+Whenever you do leave an item as a leftover, open question, or follow-up in a report or landing notes, state briefly in
+your own words why it is a leftover (for example: out of scope for this plan, needs a product decision, ambiguous
+tradeoff, fenced off from code PRs, or a pre-existing issue outside what this plan changed). This is not meant to
+discourage recording leftovers — always surface genuine gaps and caveats — only to make sure the maintainer can see
+straight away who made the call and why it was not resolved in the PRs. In the report body the executor is the author;
+in `### Landing` the landing monitor is the author; if a landing note carries forward or updates an executor leftover,
+say which agent left it.
+
 A PR number may follow as a pointer, never in place of that context. Spec rule IDs (`R-XXXXX`) follow the same rule:
 they are opaque search handles, never meaningful prose to a human reader. Never open a sentence or bullet with a rule ID
 or phrase a question as if the maintainer knows what an ID stands for; state the product behavior, constraint or
