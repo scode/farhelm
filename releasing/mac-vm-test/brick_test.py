@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Coordinate an agent-driven release test through private, resumable run state.
 
-An independent Codex tester inside the Mac guest performs genuine GUI checks.
+An external operator or an independent tester inside the Mac guest performs GUI checks.
 The host owns setup, lifecycle, credentials and evidence collection. This driver supplies
 the machine bindings, release plan, owned guest pair and evidence gates; it
 never invents GUI results or promotes a release. A separate fixture smoke path
@@ -545,7 +545,7 @@ consume space too, so growth is conservative, and no continuous quota is claimed
             raise Refused('observed run disk growth exceeds the configured budget')
         return free
 
-    def create(self, release_plan=None, inputs=None, smoke=False, scope='full'):
+    def create(self, release_plan=None, inputs=None, smoke=False, scope='full', *, runner=None):
         """Bind scope and evidence obligations before any clone can be claimed.
 
 Limited scope retains the bonus plan for honest coverage reporting, while
@@ -561,11 +561,22 @@ that never declared the independent P0 installation paths.
                      'gui_backend': ('fixture-command' if smoke else
                                      'guest-native' if 'guest_tester' in self.profile.values else 'historical-host'),
                      'scope': scope}
+        if runner is not None:
+            if smoke or runner not in ('guest-native', 'skydive') or not (release_plan or {}).get('p0_sequence'):
+                raise Refused('choose a release runner only for a tiered release plan')
+            require_setup(self.profile, feedback='P2' in SCOPE_TIERS[scope], native=runner == 'guest-native')
+            self.data['gui_backend'] = runner
+            # Older coordinators do not recognize an outstanding operator
+            # assignment and could discard its guests under the operator.
+            if runner == 'skydive':
+                self.data['format'] = 2
         self.data['initial_free_bytes'] = self.budget()
         specifications = [{'id': 'smoke', 'previous': None, 'update_path': None}] if smoke else release_plan['passes']
         for spec in specifications:
             self.data['passes'][spec['id']] = dict(spec, phase='pending',
                                                    required=checks(spec['id'], smoke), results={})
+            if runner == 'skydive':
+                self.selected(spec['id']).update(tasks=[], evidence={})
         event = self.note('intent', f'Create private workflow directory `{self.directory}`; GUI results are never inferred.')
         try:
             self.directory.mkdir(mode=0o700, parents=False)
@@ -596,7 +607,7 @@ it finishes it. Its own saved `report.json` stays as it was written.
         with (self.directory / '.workflow.lock').open('a') as stream:
             fcntl.flock(stream, fcntl.LOCK_EX)
             self.data = json.loads(self.path.read_text())
-            if self.data.get('format') != 1 or self.data['profile'] != self.profile.values:
+            if self.data.get('format') != (2 if self.skydive else 1) or self.data['profile'] != self.profile.values:
                 raise Refused('workflow/profile mismatch; inspect the original bindings')
             uuid.UUID(self.data['run_id'])
             plan = self.data['plan']
@@ -630,8 +641,10 @@ recorded with partial state; neither cleanup authority nor a retry is invented.
 P0 scheduling and scope are checked before budget probes or clone mutations.
 """
         entry = self.selected(pass_id)
-        if headless and self.data.get('gui_backend') == 'guest-native':
-            raise Refused('guest-native product fixtures require the normal Mac desktop start')
+        if headless and self.data.get('gui_backend') in ('guest-native', 'skydive'):
+            raise Refused('product fixtures require the normal Mac desktop start')
+        if self.skydive:
+            self.require_operator_setup(feedback=self.in_scope('P2'))
         if self.data['plan'] and self.data['plan'].get('p0_sequence'):
             self.require_priority(pass_id)
         if entry['phase'] != 'pending':
@@ -682,6 +695,13 @@ P0 scheduling and scope are checked before budget probes or clone mutations.
                     c.mutate(['exec', '-i', peer, '/usr/bin/python3', '-c', stage],
                              'Stage the portable continuity workload only inside the owned Linux guest.',
                              input=(HERE / 'continuity.py').read_bytes())
+                if self.skydive:
+                    # The operator sees only the public window name and pinned alias.
+                    # Only pairs launching real agents need a copy of the login.
+                    if pass_id == 'p0-installer-upgrade' or entry['priority'] == 'bonus':
+                        destinations = ('mac', 'linux') if pass_id == 'p0-installer-upgrade' else ('mac',)
+                        copy_credentials(c, self.require_operator_setup(), roles=destinations)
+                    entry.update(guests=c.data['vms'], ssh=c.data['ssh'])
             entry['phase'] = 'ready'
             self.save()
             self.note('decision', f'Pass `{pass_id}` has command readiness and verified guest SSH; GUI checks remain required.')
@@ -696,8 +716,53 @@ P0 scheduling and scope are checked before budget probes or clone mutations.
             # and writes. Transfer them before the foreground caller unwinds.
             processes.extend(c.processes)
 
+    @property
+    def skydive(self):
+        """Only the saved formal runner can opt into operator evidence."""
+        return self.data.get('kind') == 'release' and self.data.get('gui_backend') == 'skydive'
+
+    def require_operator_setup(self, feedback=False):
+        """Recheck the private authorization at each dispatch boundary, including after a scope change."""
+        if not self.skydive:
+            raise Refused('this run does not use Skydive')
+        return require_setup(self.profile, feedback=feedback, native=False)
+
+    def operator_checks(self, pass_id):
+        """Batch the remaining work up to the first action that needs a host verdict.
+
+        P2 cannot share the first assignment. Until the operator replies we
+        have no attestation of the installer pair's UI and cannot authorize
+        Send. Never recreate an earlier assignment from missing results.
+        """
+        entry = self.selected(pass_id)
+        if not self.skydive or entry['phase'] != 'ready' or entry.get('pending_task'):
+            raise Refused('expected a ready Skydive pair without an outstanding assignment')
+        self.require_priority(pass_id)
+        self.settle()
+        remaining = [key for key in entry['required']
+                     if key not in entry['results'] and self.in_scope(tier(entry, key))]
+        if not remaining:
+            raise Refused('no checks left in scope')
+        first = remaining[0]
+        feedback = tier(entry, first) == 'P2'
+        batch = [key for key in remaining if (tier(entry, key) == 'P2') == feedback]
+        if any(set(task['checks']).intersection(batch) for task in entry['tasks']):
+            raise Refused('cannot repeat a previously assigned action')
+        reason = self.chain_block(pass_id, first, 'pass')
+        if reason:
+            raise Refused(reason)
+        self.require_operator_setup(feedback=feedback)
+        return batch
+
+    def operator_record(self, pass_id, check_id, status, detail, evidence, before=None, after=None):
+        """Only the saved reply can supply visual testimony for the pending assignment."""
+        task = self.selected(pass_id).get('pending_task') or {}
+        if not self.skydive or not task.get('reply') or check_id not in task['checks'] or not evidence:
+            raise Refused('expected evidence from a pending Skydive reply')
+        self.record(pass_id, check_id, status, evidence, detail, before, after, operator=task['id'])
+
     def record(self, pass_id, check_id, status, references, detail, before=None, after=None, native=None,
-               in_flight=False):
+               in_flight=False, *, operator=None):
         """Accept explicit observations only when required evidence is present.
 
 Image presence does not interpret its contents: the agent's detail is the GUI
@@ -716,6 +781,8 @@ fences future actions; it cannot recall a live send or erase its independently
 retained outcome.
 """
         entry = self.selected(pass_id)
+        if self.skydive != bool(operator) or (operator and operator != (entry.get('pending_task') or {}).get('id')):
+            raise Refused('Skydive observations require the assignment import path')
         if entry['phase'] != 'ready' or check_id not in entry['required']:
             raise Refused('record results only for a prepared pass and declared check')
         if check_id in entry['results']:
@@ -744,11 +811,17 @@ retained outcome.
         if self.data['plan'] and self.data['plan'].get('p0_sequence'):
             self.require_no_failure()
             dispatched = owning and self.data.get('gui_backend') == 'guest-native' and bool(native)
+            if operator:
+                row = entry['pending_task']['reply']['checks'].get(check_id, {})
+                dispatched = row.get('dispatched_before_scope_stop') is True
             if not self.in_scope(priority) and not dispatched:
                 raise Refused(f'{self.scope_label()}: {priority} is outside this run scope')
             # Hand-made observations must prove their ordering here; the
             # owning import's checkpoint proved it before dispatch.
-            if not owning:
+            # The entire P2 batch was gated before dispatch. Evidence lost
+            # since then invalidates that earlier verdict, never the actual
+            # outcome of an irreversible send.
+            if not owning and not (operator and priority == 'P2'):
                 reason = self.chain_block(pass_id, check_id, status)
                 if reason:
                     raise Refused(reason)
@@ -763,7 +836,7 @@ retained outcome.
         contents = [validated[ref] for ref in references]
         if status == 'pass':
             image_digests = set()
-            if not any(contents) or (spec['gui'] and not any(is_image(v) for v in contents)):
+            if not any(contents) or (spec['gui'] and not operator and not any(is_image(v) for v in contents)):
                 raise Refused('a passing check requires evidence, including an actual image for GUI checks')
             if self.data.get('gui_backend') == 'guest-native':
                 task = tester_request(json.loads(validated[native['task']]))
@@ -794,7 +867,7 @@ retained outcome.
                                                and hashlib.sha256(v).hexdigest() not in image_digests
                                                for v in contents):
                 raise Refused('this check also requires retained command/identity evidence')
-            if check_id == 'fixture-clean' and self.data.get('gui_backend') == 'guest-native':
+            if check_id == 'fixture-clean' and self.data.get('gui_backend') in ('guest-native', 'skydive'):
                 receipts = [json.loads(validated[ref]) for ref in references
                             if ref.rsplit('/', 1)[-1] == 'fixture-clean.json']
                 if len(receipts) != 1:
@@ -812,7 +885,7 @@ retained outcome.
                     raise Refused('continuity requires independent before/after receipts')
                 samples = continuity_chain(self.directory, entry, check_id, before, after, contents=validated)
                 if check_id == 'reopen':
-                    self.check_reopen_transition(pass_id, references, native, samples, validated)
+                    self.check_reopen_transition(pass_id, references, native, samples, validated, operator)
             if check_id == 'artifact-verification':
                 target = self.data['plan']['candidate']
                 values = []
@@ -830,6 +903,8 @@ retained outcome.
                 if not valid:
                     raise Refused('old-ring verification receipt does not match this pass and candidate')
         value = {'status': status, 'evidence': references, 'detail': detail}
+        if operator:
+            value['assignment'] = operator
         if dispatched and not self.in_scope(priority):
             value['dispatched_before_scope_stop'] = True
         if native:
@@ -1396,6 +1471,8 @@ discovery observation takes precedence over the selected path.
     def add_check(self, pass_id, check_id, gui=False):
         """Keep release-specific obligations out of the tiered fixtures."""
         entry = self.selected(pass_id)
+        if self.skydive and (entry.get('pending_task') or entry['tasks']):
+            raise Refused('declare addendum checks before issuing the assignment')
         if entry.get('priority') == 'P0':
             raise Refused('add broader functionality checks to bonus passes, not P0')
         if entry.get('priority') == 'P1':
@@ -1436,6 +1513,8 @@ coverage through a scope edit.
             raise Refused('this historical run has no explicit P0 fixtures; start a new P0 plan')
         if 'P2' in SCOPE_TIERS[scope] and self.data.get('gui_backend') == 'guest-native':
             require_setup(self.profile, feedback=True)
+        if self.skydive and 'P2' in SCOPE_TIERS[scope]:
+            self.require_operator_setup(feedback=True)
         self.data['scope'] = scope
         self.save()
         self.note('decision', f'{self.scope_label().capitalize()} requested; later tiers and bonus fixtures are outside scope.')
@@ -1603,6 +1682,10 @@ their pass instead.
             pending = [key for key in priority_entry(entry, 'P1')['required'] if key not in entry['results']]
             if 'P1' in self.scope_tiers() and pending:
                 return f'finish the P1 sequence before P2: {pending[0]} has no result yet'
+            if self.skydive:
+                for key, row in priority_entry(entry, 'P1')['results'].items():
+                    if row['status'] != 'skipped' and (not row.get('sha256') or not self.result_evidence_retained(row)):
+                        return f'restore P1 evidence for {key} before P2'
             return None
         if priority not in ('P0', 'P1'):
             return None
@@ -1627,6 +1710,8 @@ this transition neither retries a send nor recreates a cleaned fixture.
             raise Refused('this historical run has no explicit P0 plan')
         if self.data.get('gui_backend') == 'guest-native':
             require_setup(self.profile, feedback=True)
+        if self.skydive:
+            self.require_operator_setup(feedback=True)
         self.data['scope'] = 'full'
         self.save()
         self.note('decision', 'Full coverage requested again; retained observations and send boundaries unchanged.')
@@ -1726,7 +1811,7 @@ including the larger bound for the guest-native event stream.
             return bool(preflight.get('sha256')) and self.result_evidence_retained(preflight)
         return True
 
-    def check_reopen_transition(self, pass_id, references, native, samples, contents):
+    def check_reopen_transition(self, pass_id, references, native, samples, contents, operator=None):
         """Bind the reopen witness to the attempt and counter receipts the host is accepting.
 
 Import passes the exact bytes it hashes. A retained verdict repeats the check
@@ -1738,7 +1823,7 @@ Historical host-GUI records have a run and pass but no guest attempt ID.
             return json.loads(contents[ref] if ref in contents else artifact(self.directory, ref))
 
         try:
-            attempt = read(native['task'])['attempt'] if self.data.get('gui_backend') == 'guest-native' else None
+            attempt = read(native['task'])['attempt'] if self.data.get('gui_backend') == 'guest-native' else operator
             identity = {'attempt': attempt, 'run_id': self.data['run_id'], 'pass_id': pass_id, 'check_id': 'reopen'}
             require_reopen_transition(read(reopen_transition_ref(references)), identity, *samples)
         except (KeyError, TypeError, ValueError) as error:
@@ -1773,7 +1858,7 @@ history counts only for the checks being judged and for the pass-wide preflight.
                     samples = continuity_chain(self.directory, entry, check_id)
                     if check_id == 'reopen':
                         self.check_reopen_transition(entry['id'], result['evidence'], result.get('native', {}),
-                                                     samples, {})
+                                                     samples, {}, result.get('assignment'))
             except (OSError, ValueError, RuntimeError, KeyError, TypeError, tarfile.TarError):
                 return 'could not run'
         return 'pass'
@@ -1832,6 +1917,9 @@ projections.
                   'operator_policy': self.profile.values['operator_policy'], 'plan': self.data['plan'], 'passes': {}}
         for pass_id, entry in self.data['passes'].items():
             value = dict(entry, verdict=self.verdict(entry))
+            if entry['phase'] == 'deleted':
+                value.pop('guests', None)
+                value.pop('ssh', None)
             if entry['phase'] in ('ready', 'stopped', 'failed'):
                 c = self.control(self.directory / pass_id)
                 if c.manifest_path.is_file():
@@ -1845,7 +1933,13 @@ projections.
         verdicts = [v['verdict'] for v in output['passes'].values()]
         outcome = 'fail' if 'fail' in verdicts else 'pass' if all(v == 'pass' for v in verdicts) else 'could not run'
         output['verdict'] = outcome if self.data['kind'] == 'release' else 'fixture smoke: ' + outcome
-        if self.data.get('gui_backend') == 'guest-native':
+        if self.skydive:
+            output['visual_evidence'] = ('Skydive operator observations without independent pixel review. '
+                                         'Successful feedback delivery relies on the observed dialog closing.')
+            output['assignments'] = sum('assignment' in task for entry in self.data['passes'].values()
+                                        for task in [*entry['tasks'], entry.get('pending_task') or {}])
+        output['gui_backend'] = self.data.get('gui_backend')
+        if self.data.get('gui_backend') in ('guest-native', 'skydive'):
             failures = {key: entry['automation_failure'] for key, entry in self.data['passes'].items()
                         if entry.get('automation_failure', {}).get('kind') == 'harness-failure'}
             retries = {key: entry['provider_retries'] for key, entry in self.data['passes'].items()
@@ -1900,7 +1994,7 @@ projections.
                         block['checks'][label] = self.verdict(part) if part['required'] else 'not planned'
                 elif priority != 'P0':
                     block['checks'] = {}
-                if self.data.get('gui_backend') == 'guest-native':
+                if self.data.get('gui_backend') in ('guest-native', 'skydive'):
                     block['unverified_product_failures'] = [
                         value for value in output['unverified_product_failures']
                         if value['check_id'] in self.selected(value['pass_id'])['required']
@@ -1947,6 +2041,8 @@ the end of investigation. It releases the disks without certifying evidence
 or changing the recorded results.
 """
         entry = self.selected(pass_id)
+        if entry.get('pending_task'):
+            raise Refused('cannot clean up with an outstanding operator assignment')
         if entry.get('tester', {}).get('phase') in ('running', 'reconciliation-required'):
             raise Refused('cannot clean up while the independent guest tester is active')
         self.settle()

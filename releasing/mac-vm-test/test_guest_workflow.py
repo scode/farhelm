@@ -346,6 +346,21 @@ class SetupTests(unittest.TestCase):
         with self.assertRaises(Refused):
             require_setup(self.profile)
 
+    def test_external_operator_only_replaces_native_gui_capabilities(self):
+        """Skydive can operate without the native helper. It still needs the same clean bases and consent."""
+        receipt = dict(self.receipt, settings={k: self.config['settings'][k] for k in ('python', 'codex')},
+                       checks={k: True for k in ('auth-not-in-bases', 'farhelm-clean', 'linux-codex-ready')})
+        self.write('fixture.json', receipt)
+        self.assertEqual(require_setup(self.profile, native=False), self.config)
+        with self.assertRaises(Refused):
+            require_setup(self.profile)
+        with self.assertRaisesRegex(Refused, 'live P2 feedback'):
+            require_setup(self.profile, native=False, feedback=True)
+        for key in receipt['checks']:
+            self.write('fixture.json', dict(receipt, checks=dict(receipt['checks'], **{key: False})))
+            with self.subTest(key=key), self.assertRaises(Refused):
+                require_setup(self.profile, native=False)
+
     def test_configured_model_and_effort_can_change_without_replacing_the_native_receipt(self):
         """Model changes get live preflight on the same attested native runtime."""
         self.config['settings'] = dict(self.config['settings'], model='another-model', effort='medium')
