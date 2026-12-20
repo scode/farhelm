@@ -69,6 +69,12 @@ class WindowGeometryTests(unittest.TestCase):
     def test_complete_trace_and_each_distinct_failure_boundary(self):
         """Moves, size preservation, both restores and stationary controls are independent acceptance obligations."""
         require_window_trace(trace())
+        rows = trace()
+        other = copy.deepcopy(rows[0])
+        other['observation']['image'] = None
+        other['observation']['frame']['pid'] += 1
+        with self.assertRaisesRegex(RuntimeError, 'identity'):
+            require_window_trace([other, *rows])
         failures = [('x', 1, 112), ('width', 2, 801), ('width', 3, 100),
                     ('x', 4, 150), ('height', 5, 100), ('y', 6, 80), ('x', 8, 140), ('pid', 9, 999)]
         for key, index, value in failures:

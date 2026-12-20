@@ -12,11 +12,11 @@ import sys
 import time
 import uuid
 
-from brick_test import artifact
+from brick_test import artifact, pass_roles
 from control import Refused, atomic_json
 from fixture_probe import require_clean_pair
 from trial_assignment import assignment
-from trial_guest import FRESH, INSTALLER, UPDATER
+from trial_guest import FRESH, FRESH_PAIRS, INSTALLER, UPDATER
 import trial_guest
 import trial_lifecycle as lifecycle
 
@@ -111,8 +111,8 @@ def transfer(run, pair, action):
     if (body.get('action') != action or body.get('run_id') != run.data['run_id']
             or body.get('pass_id') != pair or body.get('task_id') != task['id']):
         raise Refused('guest evidence does not match this assignment')
-    if action == 'stage':
-        task['stage'] = ref
+    if action in ('stage', 'export'):
+        task[action] = ref
     entry.setdefault('evidence', {})[ref] = hashlib.sha256(raw).hexdigest()
     run.save()
     return body
@@ -153,9 +153,9 @@ def verify_stage(run, pair, facts):
     """The assignment promises verified installers. Check that promise before handing it out."""
     plan = run.data['plan']
     old = run.selected(pair)['previous']
-    require_clean_pair(facts['clean'])
+    require_clean_pair(facts['clean'], pass_roles(pair)[1])
     versions = {'candidate': plan['candidate']}
-    if pair != FRESH:
+    if pair not in FRESH_PAIRS:
         versions['previous'] = old
     for name, version in versions.items():
         receipt = facts[name]
@@ -178,8 +178,8 @@ def validate_gate(run, pair, action, facts):
         verify_stage(run, pair, facts)
         return
     before = action in ('installed', 'launch', 'old-remote', 'select-update', 'upgrade', 'override')
-    installed = old if before and pair != FRESH else candidate
-    if pair != FRESH and (before or action == 'pending') and facts['automatic_updates'] is not False:
+    installed = old if before and pair not in FRESH_PAIRS else candidate
+    if pair not in FRESH_PAIRS and (before or action == 'pending') and facts['automatic_updates'] is not False:
         raise Refused('automatic updates not disabled')
     live = facts['launch']['running'] if action in ('launch', 'override') else facts['versions']
     supervisor = old if action == 'pending' else installed
@@ -188,14 +188,18 @@ def validate_gate(run, pair, action, facts):
         raise Refused('desktop identity mismatch')
     if action == 'override' and facts['override_active'] is not True:
         raise Refused('override startup unproved')
-    if action == 'pending' and pair == UPDATER and facts['updater_installed'] is not True:
+    discovery = pair == UPDATER or (pair.startswith('upgrade-') and entry['update_path'] != 'manual')
+    if action == 'pending' and discovery and facts['updater_installed'] is not True:
         raise Refused('no updater installation evidence')
     if action in ('old-remote', 'upgrade', 'remote', 'remote-agent'):
         remote = facts['remote']
         if (not remote['pid'] or not remote['active'] or not remote['running']
                 or remote['version'] != installed.removeprefix('v')):
             raise Refused('remote service mismatch')
-    if action in ('local', 'remote') and facts['sessions'] != []:
+    # A formal installer run can already have old sessions. Its new
+    # agent check compares against the actual baseline on each host.
+    seeded = 'old-sessions' in entry.get('pending_task', {}).get('checks', ())
+    if action in ('local', 'remote') and not seeded and facts['sessions'] != []:
         raise Refused('initial sessions present')
     if action.endswith('-agent'):
         session, = facts['sessions']
