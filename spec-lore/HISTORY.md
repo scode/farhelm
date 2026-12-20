@@ -9,6 +9,8 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-20 (R-3YMM2): confirmed with the maintainer that Hosts and attention show an unaliased session-owned
+  environment by recipe, provider and short resource suffix. A session rename leaves this label alone.
 - 2026-09-07 (R-4DGJ9, R-F64VS, R-SMCM7, R-Y07XH): the old product spec's maintainer-confirmed decisions section, its
   introduction included, was confirmed with the maintainer as a whole. Many decisions in it carry later dates of their
   own; the entries below date each subsection's decisions by the date the text gives them and keep 2026-09-07 only for

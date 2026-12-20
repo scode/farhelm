@@ -2526,16 +2526,7 @@ impl ProvisioningService {
                             .await?
                             .into_iter()
                             .find(|row| row.id == *twin)
-                            .map(|row| {
-                                (
-                                    crate::aggregate::host_display_name(
-                                        row.kind,
-                                        row.destination.as_deref(),
-                                        row.alias.as_deref(),
-                                    ),
-                                    row.kind,
-                                )
-                            })
+                            .map(|row| (row.display_name(), row.kind))
                     } else {
                         None
                     };

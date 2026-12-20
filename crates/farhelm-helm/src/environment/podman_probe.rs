@@ -8,7 +8,6 @@
 //! start and end bump the fleet feed the hosts collection is re-read on.
 
 use crate::access::{BaseRoute, RemoteCommand, base_route};
-use crate::aggregate::host_display_name;
 use crate::diagnostic::CommandFailure;
 use crate::manager::{ConnectionManager, HostState};
 use crate::provisioning::CommandResult;
@@ -1480,11 +1479,7 @@ impl PodmanPlaces {
             if let Some(displaced) = displaced {
                 let mut cache = service.cache.lock().unwrap();
                 if let Some(previous) = cache.probes.get_mut(&displaced) {
-                    let name = host_display_name(
-                        row.kind,
-                        row.destination.as_deref(),
-                        row.alias.as_deref(),
-                    );
+                    let name = row.display_name();
                     previous.admission_refusal = Some(twin_refusal(&name));
                 }
             }

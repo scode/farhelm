@@ -476,6 +476,19 @@ impl HostSentence {
         self
     }
 
+    /// Draw a name that the enclosing row already announces. A bare name
+    /// keeps its own paragraph direction as in [`element`]. A name that
+    /// includes app words keeps a separate isolate around each host part.
+    pub(crate) fn label_element(self) -> Div {
+        if let [Part::Host(value)] = self.parts.as_slice()
+            && self.underlined_query.is_none()
+            && self.links.is_none()
+        {
+            return element(value);
+        }
+        div().child(self.named_by_parent())
+    }
+
     /// Give the label the same escaped words as its accessible name and value. AccessKit's macOS adapter reads
     /// the value, and its Linux adapter derives the spoken name of a Label from that value. This applies to
     /// static text too, such as the tunnel warning. In a live region, the region sets the announcement priority.

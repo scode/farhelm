@@ -92,6 +92,15 @@ pub(crate) struct WakeWords {
 
 #[warn(clippy::wildcard_enum_match_arm)]
 impl ProviderUi {
+    /// Add the machine the environment runs on to Hosts details. An
+    /// account-backed environment has no separate place host to identify.
+    pub(crate) fn place_detail(self, line: HostSentence, place: &HostText) -> HostSentence {
+        match self.0 {
+            ProviderKind::Tensorlake => line,
+            ProviderKind::Podman => line.text(" · Container host: ").host(place),
+        }
+    }
+
     /// What an agent's environment-launch card says will happen on Allow. That card is the creation confirmation
     /// (R-VC2HW), so it carries the consequence the launcher's own footer does, billing
     /// included, in this app's words rather than the helm's.
@@ -158,8 +167,8 @@ impl ProviderUi {
     /// container Farhelm made for a session runs on one of the user's container hosts, this machine included.
     pub(crate) fn host_mark_help(self) -> &'static str {
         match self.0 {
-            ProviderKind::Tensorlake => "Sandbox: a Tensorlake sandbox, reached over SSH",
-            ProviderKind::Podman => "Container: a container on one of your container hosts",
+            ProviderKind::Tensorlake => "Tensorlake sandbox, reached over SSH",
+            ProviderKind::Podman => "Container on one of your container hosts",
         }
     }
 
@@ -1084,6 +1093,28 @@ pub(crate) fn target_label(target: &LaunchTarget, place_name: Option<&str>) -> S
             let name = place_name.map_or_else(|| format!("host {host}"), str::to_owned);
             format!("{named} on {name}")
         }
+    }
+}
+
+/// The wording of [`target_label`] in a sentence. The recipe and the
+/// machine name are independent host values. Keeping them separate stops
+/// a right-to-left name from reordering the provider's words or the
+/// resource suffix that follows them in Hosts.
+pub(crate) fn target_sentence(
+    mut line: HostSentence,
+    target: &LaunchTarget,
+    place_name: Option<&str>,
+) -> HostSentence {
+    if !target.recipe().is_empty() {
+        line = line.host(&HostText::from_host(target.recipe())).text(" ");
+    }
+    line = line.text(ProviderUi(target.provider()).noun());
+    match target.place() {
+        Place::TensorlakeAccount => line,
+        Place::PodmanHost(id) => match place_name {
+            Some(place) => line.text(" on ").host(&HostText::from_host(place)),
+            None => line.text(format!(" on host {id}")),
+        },
     }
 }
 

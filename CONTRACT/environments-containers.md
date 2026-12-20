@@ -330,7 +330,8 @@ test:crates/farhelm-helm/src/environment/podman/tests.rs::recipe_artifacts_keep_
 ### R-45WQF: Where a container's host appears
 
 Host views keep the session-owned row in Hosts, update tracking and the ordinary attention area. Only the permanent rail
-icons and the ordinary launch, template and agent host choices leave it out.
+icons and the ordinary launch, template and agent host choices leave it out. Hosts and attention name the row as in
+R-3YMM2.
 
 enforced_by: review
 

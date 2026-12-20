@@ -69,6 +69,9 @@ itself in the session-list part.
 - R-NBDPZ: Every expanded host row shows phase words (Connected included); actions open from the row or avatar menu;
   details show per-row facts (list in detail). Hosts offers Copy for the connection failure as displayed, including when
   opened from the attention list.
+- R-3YMM2: Hosts and sidebar attention show a session-owned environment's alias when set. Otherwise they show the
+  recipe, kind of environment, container host if applicable and a short resource suffix. The editor uses the stored
+  alias. Suspend keeps the full registry name. Surfaces identifying the resource keep its exact name (detail).
 - R-X1ZRS: The Update all inside Hosts still considers every remote host whose individual Update is available at the
   click (what it sends: R-67TBP), not only the attention list's rows.
 - R-45V35: Host setup, removal, uninstall and refusal dialogs pin header and answers; a window too short for them
@@ -112,8 +115,8 @@ itself in the session-list part.
   filter, and stays visible while sessions scroll.
 - R-6SPBZ: The compact attention list is absent when nothing needs attention and while Hosts is open.
 - R-236HN: With no undismissed host needing attention, the attention list disappears.
-- R-6KH77: The attention list above sessions has one row per host: rail mark, short name, state, and the action that
-  state offers.
+- R-6KH77: The attention list above sessions has one row per host with its rail mark, short name (or, for an unaliased
+  session-owned environment, its Hosts label, R-3YMM2), state and the action that state offers.
 - R-9ZQ3Y: SSH sign-in rows (Waiting for sign-in / Answer; Sign-in needed / Sign in) count as problems and take
   precedence over the host's other status.
 - R-2CZJV: For other hosts, live setup, update or uninstall progress shows ahead of a required update or a problem, and
@@ -391,6 +394,19 @@ enforced_by: test:crates/gui/farhelm-gui/src/hosts/tests.rs::every_row_shows_its
 test:crates/gui/farhelm-gui/src/hosts/tests.rs::details_open_and_close_every_row,
 test:crates/gui/farhelm-gui/src/session_list/host_rail/avatar_menu_tests.rs::a_secondary_click_on_an_avatar_opens_its_hosts_menu_beside_it
 
+### R-3YMM2: Session-owned environment names
+
+Without an alias, the row shows the recipe, kind of environment and (for a container) the machine it runs on, followed
+by a short suffix from the resource name. Examples are `dev sandbox · a12f` and `dev container on Build machine · a12f`.
+An explicit alias wins (R-SD8RV). The Alias field edits only the stored alias (R-G409B). The Suspend confirmation keeps
+the full registry name. Details, diagnostics, Delete confirmation (R-8ZHNE) and `farhelm agent hosts` (R-J62NK, R-W3J69)
+keep exact resource names wherever they identify the resource.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/identity/tests.rs::environment_row_labels_preserve_aliases_and_exact_registry_names,
+test:crates/farhelm-helm/src/hosts.rs::an_environment_uses_its_resource_name_for_display_and_alias_collisions,
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::an_environment_row_names_its_host_as_hosts_does, review
+
 ### R-X1ZRS: Update all in Hosts
 
 The broader **Update all** inside Hosts considers every remote host whose individual Update action is available at the
@@ -573,6 +589,8 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::dismissal_hides
 
 ### R-6KH77: One row per host
 
+A session-owned environment uses the same label as its row in Hosts (R-3YMM2).
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::the_list_draws_one_row_per_host_with_its_words_and_action
 
@@ -636,9 +654,9 @@ Problem rows offer **Details**. The problem conditions are: Unreachable (worded 
 mismatch, Identity unverified, Duplicate, Retired, Unrecognized, a protocol skew without an available Update or with the
 host's higher protocol, **Credentials not delivered** on any host Farhelm delivers credentials to (an ordinary SSH host
 or an environment host), **Tunnels failed** on a connected ordinary SSH or environment host, an environment host's own
-trouble (**Resume failed**, **Stopped**, **Deleting failed**), and an unacknowledged setup or Update warning, which
-reads **Setup or update needs attention**. A protocol skew whose required Update is on offer is an Update row (R-X9NQB),
-not a problem, even if **Credentials not delivered** or an unacknowledged setup or Update warning is also present; those
+trouble (**Resume failed**, **Stopped**, **Delete failed**), and an unacknowledged setup or Update warning, which reads
+**Setup or update needs attention**. A protocol skew whose required Update is on offer is an Update row (R-X9NQB), not a
+problem, even if **Credentials not delivered** or an unacknowledged setup or Update warning is also present; those
 warnings stay visible in Hosts details (and an unacknowledged setup or Update warning still keeps the row's amber edge
 and accessible status). An environment being destroyed is a working **Deleting** row, with no button (R-EQYJ5).
 

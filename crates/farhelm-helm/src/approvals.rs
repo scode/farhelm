@@ -495,11 +495,7 @@ pub(crate) async fn ask_with_answer(
     if !gui_connected(state) {
         return Err(refusal(ErrorKind::Unavailable, NO_GUI_REFUSAL.to_string()));
     }
-    let host_name = crate::aggregate::host_display_name(
-        row.kind,
-        row.destination.as_deref(),
-        row.alias.as_deref(),
-    );
+    let host_name = row.display_name();
     let title = asking_session_title(state, origin, asking_session).await;
     let wait = state.approvals.wait;
     let expires_at_ms = unix_now_ms().saturating_add(wait.as_millis() as i64);
@@ -690,11 +686,7 @@ pub(crate) async fn describe_session_with_info(
     if let Ok(rows) = state.store.list_hosts().await
         && let Some(row) = rows.iter().find(|row| row.id == key.host)
     {
-        described.host_name = Some(crate::aggregate::host_display_name(
-            row.kind,
-            row.destination.as_deref(),
-            row.alias.as_deref(),
-        ));
+        described.host_name = Some(row.display_name());
     }
     described
 }

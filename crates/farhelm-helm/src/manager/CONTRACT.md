@@ -57,15 +57,16 @@ module promises on top of that product rule.
   retargets or removes it, but its alias is editable.
 - R-NCM7A: Each registry entry has a helm-minted UUID, kept across a converging registration, edit, retarget and
   adoption; removing and adding the entry again mints a new one.
-- R-PBV73: A host alias is nullable display data that, when set, replaces the derived SSH destination or the local
-  `this machine` label as the host's name.
+- R-PBV73: A host alias is nullable display data. When set, it replaces the SSH destination, the environment resource
+  name or the local `this machine` label as the host's name.
 - R-YDGWJ: Alias input is trimmed and an empty result clears it; a nonempty alias rejects control characters and is at
   most 64 Unicode characters.
 - R-3WFN8: The helm owns alias collision checks and is the authority for accepting an alias write; the desktop only
   mirrors the syntax checks.
 - R-S6C8B: Setting an alias is checked against every other host's current display name, alias or derived.
-- R-4V6T5: Writes that touch a destination (register, retarget, clearing an alias) are checked only against other hosts'
-  current aliases.
+- R-4V6T5: Clearing an alias checks the restored name against every other host's display name. Registering or
+  retargeting an SSH host that displays its destination checks it against other hosts' aliases and the local host's
+  display name.
 - R-FP9RZ: The alias rides the connection manager's host snapshot, so session rows, single-session reads and agent relay
   views derive one coherent host name.
 - R-NV97H: A null icon or color means the host kind's default (local: laptop, red; every other kind: cloud, default);
@@ -189,22 +190,24 @@ test:crates/farhelm-helm/src/store.rs::update_alias_allows_a_host_to_alias_itsel
 
 ### R-4V6T5: Destination writes and aliases
 
-Clearing an alias restores the derived name, so it touches a destination too. Destination-versus-destination collisions
-are the `hosts_ssh_destination` partial unique index's job; checking against every display name would re-detect what the
-index refuses, under the wrong error. The destination-side check cannot be skipped entirely.
+An alias can hide a name another host starts using. Clearing it checks the name that would become visible in the same
+transaction as the write, just as setting one does (R-S6C8B).
 
-Why: skipping it would let a registration, retarget or clear reintroduce the exact ambiguous name an alias write had
-just been refused for.
+For SSH registration and retargeting, the `hosts_ssh_destination` unique index catches duplicate destinations. The local
+host has no destination, so its display name needs a separate check.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::add_ssh_host_rejects_a_destination_matching_another_hosts_alias,
+test:crates/farhelm-helm/src/store.rs::add_ssh_host_rejects_the_local_display_name,
+test:crates/farhelm-helm/src/store.rs::update_ssh_destination_rejects_the_local_display_name,
+test:crates/farhelm-helm/src/store.rs::update_alias_clearing_the_local_row_compares_other_effective_names,
 test:crates/farhelm-helm/src/store.rs::update_ssh_destination_rejects_a_collision_with_another_hosts_alias,
 test:crates/farhelm-helm/src/store.rs::update_alias_clearing_rejects_a_collision_with_another_hosts_alias,
 test:crates/farhelm-helm/src/store.rs::update_ssh_destination_allows_aliased_host_to_match_another_alias
 
 ### R-FP9RZ: One coherent host name
 
-The snapshot carries the alias together with the destination and connection state, so no consumer joins the registry on
-its own.
+The snapshot carries the alias, destination, environment resource name and connection state, so no consumer joins the
+registry on its own.
 
 enforced_by: test:crates/farhelm-helm/src/hosts.rs::session_rows_carry_the_alias_in_host_name,
 test:crates/farhelm-helm/src/manager.rs::a_reconcile_applying_an_alias_edit_announces_it

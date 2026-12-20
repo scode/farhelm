@@ -88,8 +88,8 @@ linux/host-mac-update-app-refusal--dark.png 71fc4df39f1e162d4b66b8b591995e4370f8
 linux/host-mac-update-app-refusal--light.png b7f4768c0814e3a50a64ece990dee830bc3c1589
 linux/host-menu--dark.png 59838c1cc9d37c735315d181f7cd825a7694fe47
 linux/host-menu--light.png c1656a4c498e3f0723c1bf3f0caed3e8052a123e
-linux/host-menu-waiting-container--dark.png fa5f8848e9de17dd675390b388e2562f8ab24569
-linux/host-menu-waiting-container--light.png b3cf029fd7a1c878a918bae343789d3351003ba4
+linux/host-menu-waiting-container--dark.png 81b2e1a2d8e51daf28f0facdce59a136779bc4a3
+linux/host-menu-waiting-container--light.png 188b166dee2b15f0bec12aa4a4055318a51c1548
 linux/host-progress-card--dark.png a9dc6cdc36582991967740afc8dec5bc47a64cbf
 linux/host-progress-card--light.png b57ff7cb856fd5df80589309fc471424153a5517
 linux/host-progress-card-preview--dark.png 3e5796594f54d04e843b41ba4d723cf7d49ee524

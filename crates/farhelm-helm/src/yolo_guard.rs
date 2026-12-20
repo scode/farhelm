@@ -67,11 +67,7 @@ pub(crate) async fn check(
     match row {
         Some(row) if row.yolo_without_asking => Ok(()),
         Some(row) => Err(anyhow::Error::new(YoloNeedsConfirmation {
-            host_name: crate::aggregate::host_display_name(
-                row.kind,
-                row.destination.as_deref(),
-                row.alias.as_deref(),
-            ),
+            host_name: row.display_name(),
         })),
         // A host the registry no longer has is refused here, with the same
         // not-found error routing gives an unknown host
@@ -147,11 +143,7 @@ pub(crate) async fn check_agent_wrapper(
         Some(row) if row.yolo_without_asking => Ok(AgentVerdict::Vouched),
         Some(_) if wrapper_needs_approval => Ok(AgentVerdict::ApprovalRequired),
         Some(row) => {
-            let host_name = crate::aggregate::host_display_name(
-                row.kind,
-                row.destination.as_deref(),
-                row.alias.as_deref(),
-            );
+            let host_name = row.display_name();
             Err(anyhow::Error::new(crate::SupervisorError::helm(
                 farhelm_proto::ErrorKind::Unauthorized,
                 format!(

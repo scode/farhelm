@@ -975,11 +975,7 @@ async fn deliver(
         tracing::debug!("ntfy alert's host is gone; dropping alert");
         return;
     };
-    let name = crate::aggregate::host_display_name(
-        host.kind,
-        host.destination.as_deref(),
-        host.alias.as_deref(),
-    );
+    let name = host.display_name();
     let mut body = alert.kind.body(&alert.title, &clean_text(&name));
     if dropped > 0 {
         body.push_str(&format!(" (and {dropped} more)"));

@@ -768,6 +768,9 @@ pub struct HostSnapshot {
     /// The registry alias paired with this connection state, so every
     /// snapshot-based display derives the same host name.
     pub alias: Option<String>,
+    /// The exact resource name for an environment, retained even while
+    /// the user has given it an alias.
+    pub environment_name: Option<String>,
     pub state: HostState,
     /// The last completed failure survives retry progress. Only the local
     /// GUI may see this detail. Session refusals and logs use the state
@@ -2580,8 +2583,7 @@ impl ConnectionManager {
         }
     }
 
-    /// The name every surface shows for `host` now: its alias, else a name
-    /// derived from its destination ([`crate::aggregate::host_display_name`]).
+    /// The current registry name for `host`, including any alias.
     ///
     /// Read from the row this manager holds, which [`Self::sync_registry`]
     /// keeps current, an alias edit included, without reconnecting the
@@ -2592,13 +2594,7 @@ impl ConnectionManager {
     pub(crate) fn host_display_name(&self, host: HostId, entry_uuid: &str) -> Option<String> {
         let map = self.actors.lock().expect("actor map mutex poisoned");
         let row = &map.actors.get(&host)?.row;
-        (row.entry_uuid == entry_uuid).then(|| {
-            crate::aggregate::host_display_name(
-                row.kind,
-                row.destination.as_deref(),
-                row.alias.as_deref(),
-            )
-        })
+        (row.entry_uuid == entry_uuid).then(|| row.display_name())
     }
 
     /// Every host's registry facts plus its live connection state, ordered
@@ -2627,6 +2623,7 @@ impl ConnectionManager {
                     is_session_owned: handle.row.is_session_owned(),
                     destination: handle.row.destination.clone(),
                     alias: handle.row.alias.clone(),
+                    environment_name: handle.row.environment_name(),
                     // A sealed host shows its deletion, whatever its
                     // connection last published (see `sealed`).
                     connection_failure: if sealed.is_some() {

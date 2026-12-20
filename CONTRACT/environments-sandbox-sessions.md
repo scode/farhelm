@@ -231,7 +231,7 @@ enforced_by: review
 
 ### R-9V9W1: The host label
 
-The label is the recipe's name followed by "sandbox".
+The label is the recipe's name followed by "sandbox". For the host row in Hosts and attention, see R-3YMM2.
 
 enforced_by: review
 

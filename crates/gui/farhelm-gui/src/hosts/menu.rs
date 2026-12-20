@@ -42,7 +42,7 @@ use gpui::{
     WeakEntity, Window, div, px,
 };
 
-use super::identity::{display_name, phase};
+use super::identity::{phase, row_name};
 use super::offers::{self, HostKind, Lifecycle, Offers, Rerun, Update};
 use crate::actions::THIS_PLATFORM;
 use crate::assets::Icon;
@@ -58,6 +58,26 @@ use crate::session;
 
 #[cfg(test)]
 mod tests;
+
+/// Describe what the user can edit. Name refers to the Alias field in
+/// Connection. Only SSH can be retargeted. An unfamiliar host kind
+/// has no appearance controls.
+fn settings_words(kind: HostKind) -> (&'static str, &'static str) {
+    match kind {
+        HostKind::Ssh => (
+            "Connection, appearance, and permissions",
+            "Edit this host's connection, appearance, checkouts, and permissions",
+        ),
+        HostKind::Local | HostKind::Tensorlake | HostKind::Podman => (
+            "Name, appearance, checkouts, and permissions",
+            "Edit this host's name, appearance, checkouts, and permissions",
+        ),
+        HostKind::Unrecognized => (
+            "Name, checkouts, and permissions",
+            "Edit this host's name, checkouts, and permissions",
+        ),
+    }
+}
 
 /// `.host-row-menu-panel`'s width, the session row menu's.
 const PANEL_WIDTH: f32 = 246.;
@@ -91,7 +111,7 @@ pub(super) fn toggle_parts(id: i64, window: &mut Window, cx: &mut App) -> (Ancho
 /// A click calls `on_toggle`; Down or Up on the closed toggle calls `on_arrow` with the command the menu starts on.
 pub(super) fn toggle(
     id: i64,
-    name: &HostText,
+    name: &HostSentence,
     open: bool,
     (anchor, focus): &(Anchor, FocusHandle),
     on_toggle: impl Fn(&mut Window, &mut App) + 'static,
@@ -246,9 +266,9 @@ fn rerun(view: &HostView, offered: &Offers) -> Option<(Rerun, bool)> {
 }
 
 /// The toggle's and the menu's accessible name for a host named `name`: "Host actions for" and the name escaped as the
-/// screen shows it, cut short ([`MenuHeader::clamp_name`]). Every row has a toggle, so the name must say whose.
-fn actions_label(name: &HostText) -> String {
-    format!("Host actions for {}", MenuHeader::clamp_name(name))
+/// screen shows it, cut short ([`MenuHeader::clamp_sentence`]). Every row has a toggle, so the name must say whose.
+fn actions_label(name: &HostSentence) -> String {
+    MenuHeader::clamp_sentence("Host actions for ", name.clone())
 }
 
 /// The open menu of one host: drawn from the store while it is open, so its header and its commands follow the host,
@@ -306,7 +326,7 @@ impl Render for HostMenu {
             self.remove_frame.clear();
             return panel;
         };
-        let name = display_name(&view);
+        let name = row_name(&view);
         // Retry, first in the old order, in every phase but an environment's deletion.
         let retry = offered.retry.map(|enabled| {
             let (menu, host) = (cx.weak_entity(), self.host);
@@ -489,16 +509,15 @@ impl Render for HostMenu {
             })
         });
         let (menu, host, opener) = (cx.weak_entity(), self.host, self.opener.clone());
+        let (description, help) = settings_words(HostKind::of(&view));
         let settings = MenuItem::new(
             "host-menu-settings",
             Icon::Settings,
             "Settings",
-            HoverHelp::tooltip(
-                "Edit this host's connection, appearance, checkouts, and permissions",
-            ),
+            HoverHelp::tooltip(help),
             Role::MenuItem,
         )
-        .description("Connection, appearance, and permissions")
+        .description(description)
         .disabled(!offered.settings_enabled)
         .focus(&self.settings_focus)
         .on_click(move |_, window, cx| {
@@ -623,19 +642,25 @@ fn close(menu: &WeakEntity<HostMenu>, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// The menu's header ([`MenuHeader`]): the host's name, then where it is and which Farhelm it runs on one line
-/// ("dev@build-box · Farhelm 0.16.0"). The destination and the build are host values in the monospace face; the helm's
-/// own machine reads "Local host", and a host that reports no build reads "not connected" in the app's own face.
+/// The title matches the row. Under it, identify an environment by its exact resource name, even when the row
+/// shows a recipe or alias. Its destination can be a private transport coordinate. An ordinary SSH host shows
+/// its destination and the helm's own machine reads "Local host".
 ///
 /// NOTE: The old header fell back to the host's `remote_farhelm` when no build was reported, but that field is where
 /// Farhelm is installed on the host (a path), not a version, so the line read as "Farhelm ~/.local/bin/farhelm". Only a
 /// build the host reports now ([`phase::reported_build`]) is shown as one.
-fn header(view: &HostView, name: &HostText) -> MenuHeader {
+fn header(view: &HostView, name: &HostSentence) -> MenuHeader {
     let mut summary =
         HostSentence::new(SharedString::from(format!("host-menu-summary-{}", view.id)));
-    summary = match &view.destination {
-        Some(destination) => summary.mono(&HostText::from_host(destination.as_str())),
-        None => summary.text("Local host"),
+    summary = if let Some(environment) = &view.environment {
+        summary.mono(&HostText::from_host(environment.name.as_str()))
+    } else if HostKind::of(view).provider().is_some() {
+        // The manager can still list an environment after its binding has left the registry.
+        summary.mono(&HostText::from_host(view.name.as_str()))
+    } else if let Some(destination) = &view.destination {
+        summary.mono(&HostText::from_host(destination.as_str()))
+    } else {
+        summary.text("Local host")
     };
     summary = match phase::reported_build(&view.state) {
         Some(build) => summary
@@ -643,5 +668,5 @@ fn header(view: &HostView, name: &HostText) -> MenuHeader {
             .mono(&HostText::from_host(build)),
         None => summary.text(" · Not connected"),
     };
-    MenuHeader::new(name, summary)
+    MenuHeader::sentence(name.clone().with_id("host-menu-title"), summary)
 }

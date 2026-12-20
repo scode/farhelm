@@ -3342,11 +3342,7 @@ pub(crate) async fn get_session(
     else {
         return http_error(no_such_session());
     };
-    let host_name = aggregate::host_display_name(
-        snapshot.kind,
-        snapshot.destination.as_deref(),
-        snapshot.alias.as_deref(),
-    );
+    let host_name = snapshot.display_name();
     let host_identity = identities
         .into_iter()
         .find(|row| row.id == host)

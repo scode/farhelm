@@ -103,53 +103,38 @@ use crate::manager::{ConnectionManager, HostSnapshot};
 use crate::store::{self, HelmStore, HostId, HostKind};
 use farhelm_proto::{LIST_SESSIONS_CAP, SessionInfo, SessionStatus};
 
-/// How a host is NAMED on a session row.
-///
-/// The alias, when present, IS the display name outright — a stored label
-/// that wins over the derivation below without qualification, including for
-/// the local row, and this is also the name `farhelm agent` resolution
-/// matches against (agent_requests.rs's `resolve_host`), which is why an
-/// aliased host's raw destination stops resolving.
-///
-/// Absent an alias, M6 invented no separate host-naming surface (PLAN_M6.md's
-/// Out list), so this falls back to a rendering of what the registry already
-/// holds: an ssh row is its destination, and the reserved local row — which
-/// has no destination by construction — is described rather than named.
-/// Kept in one function so every surface that shows a host (session rows,
-/// the hosts list, the agent relay) says the same thing about it.
+impl HostSnapshot {
+    /// Session rows and agent replies name the host as it was when we took
+    /// the snapshot, even if an alias edit has since reached the registry.
+    pub(crate) fn display_name(&self) -> String {
+        host_display_name(
+            self.kind,
+            self.destination.as_deref(),
+            self.alias.as_deref(),
+            self.environment_name.as_deref(),
+        )
+    }
+}
+
+/// The registry name used for display, alias collision checks and agent resolution (R-M0J81).
+/// An environment's destination can be a transport coordinate, so the name comes from its binding.
 pub(crate) fn host_display_name(
     kind: HostKind,
     destination: Option<&str>,
     alias: Option<&str>,
+    environment_name: Option<&str>,
 ) -> String {
     if let Some(alias) = alias {
-        return alias.to_string();
+        return alias.to_owned();
     }
     match kind {
-        // Not the machine's hostname: the helm's own machine is wherever
-        // the user is sitting, and R-FMHRZ's promise is that it is always
-        // present as itself rather than as a registered address. A
-        // hostname here would also be a second, quietly different identity
-        // for the one host the registry deliberately keeps address-less.
-        HostKind::Local => "this machine".to_string(),
-        HostKind::Ssh => destination.unwrap_or_default().to_string(),
-        HostKind::Podman => destination
-            .unwrap_or_default()
-            .strip_prefix("podman:")
-            .unwrap_or_default()
-            .to_string(),
-        // The sandbox's name: the part before `@` of a destination that
-        // repeats it as `<name>@<name>.sandbox.tensorlake.ai`. A Tensorlake
-        // host is always added with the user's name as its alias, so this
-        // only shows once that alias is cleared.
-        HostKind::Tensorlake => {
-            let destination = destination.unwrap_or_default();
-            destination
-                .split_once('@')
-                .map_or(destination, |(sandbox, _)| sandbox)
-                .to_string()
-        }
+        // The local row is reserved for the machine running the helm (R-FMHRZ).
+        // Using its hostname here would give it a second, changeable identity.
+        HostKind::Local => "this machine",
+        HostKind::Ssh => destination.unwrap_or_default(),
+        HostKind::Podman | HostKind::Tensorlake => environment_name.unwrap_or_default(),
     }
+    .to_owned()
 }
 
 pub(crate) use farhelm_proto::ui_channel::SessionRow;
@@ -224,11 +209,7 @@ fn row_of(
         host: host.id,
         entry_uuid: host.entry_uuid.clone(),
         host_identity: identity.map(str::to_string),
-        host_name: host_display_name(
-            host.kind,
-            host.destination.as_deref(),
-            host.alias.as_deref(),
-        ),
+        host_name: host.display_name(),
         seen_activity_at: viewer.seen.map(|seen| seen.activity_at),
         seen_marked_at: viewer.seen.and_then(|seen| seen.marked_at),
         pinned: viewer.placement.pin_position.is_some(),

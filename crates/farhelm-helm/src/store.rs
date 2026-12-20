@@ -1607,6 +1607,23 @@ pub struct HostRow {
 }
 
 impl HostRow {
+    /// Capture the provider's exact resource name for snapshot readers.
+    /// Ordinary hosts have no resource binding.
+    pub(crate) fn environment_name(&self) -> Option<String> {
+        self.environment_binding()
+            .map(|binding| binding.handle.name().to_owned())
+    }
+
+    /// Use the same name in registry-backed views as in the manager's snapshots.
+    pub(crate) fn display_name(&self) -> String {
+        host_display_name(
+            self.kind,
+            self.destination.as_deref(),
+            self.alias.as_deref(),
+            self.environment_name().as_deref(),
+        )
+    }
+
     /// Registry SSH hosts use the stored mode. Managed hosts retain their provider's own access policy.
     pub(crate) fn ssh_access(&self) -> Option<crate::ssh::SshAccessKind> {
         match self.kind {
@@ -2764,6 +2781,7 @@ fn new_entry_conflict(
             HostKind::from_columns(&kind, sandbox.as_deref(), provider.as_deref())?,
             existing.as_deref(),
             alias.as_deref(),
+            sandbox.as_deref(),
         );
         // Only rows reached over ssh carry a destination.
         if existing.as_deref() == Some(destination) {
@@ -2820,7 +2838,7 @@ fn alias_collision(
     // An explicit local alias was part of the query above. Only the default
     // local display name needs a second check, because it has no destination
     // for the SSH-only unique index to protect.
-    let local_name = host_display_name(HostKind::Local, None, None);
+    let local_name = host_display_name(HostKind::Local, None, None, None);
     if candidate != local_name {
         return Ok(None);
     }
@@ -9579,6 +9597,7 @@ impl HelmStore {
                             kind,
                             destination.as_deref(),
                             None,
+                            sandbox.as_deref(),
                         )),
                     };
                     let mut other = tx
@@ -9611,7 +9630,7 @@ impl HelmStore {
                         .into_iter()
                         .map(|(kind, destination, alias, sandbox, provider)| {
                             HostKind::from_columns(&kind, sandbox.as_deref(), provider.as_deref()).map(|kind| {
-                                host_display_name(kind, destination.as_deref(), alias.as_deref())
+                                host_display_name(kind, destination.as_deref(), alias.as_deref(), sandbox.as_deref())
                             })
                         })
                         .collect::<anyhow::Result<Vec<_>>>()?;

@@ -403,11 +403,7 @@ impl ProvisioningService {
         let place_name = match place.host() {
             Some(id) => {
                 let row = self.host_row(id).await?;
-                Some(crate::aggregate::host_display_name(
-                    row.kind,
-                    row.destination.as_deref(),
-                    row.alias.as_deref(),
-                ))
+                Some(row.display_name())
             }
             None => None,
         };

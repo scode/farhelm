@@ -334,11 +334,9 @@ pub(crate) fn connection_line(
     }
 }
 
-/// The details line of the machine behind a sandbox or an environment (the old `host-environment-detail` and
-/// `host-tensorlake-detail`): "Sandbox: <name> · Recipe: <recipe>", with " · Container host: <host>" for a container
-/// placed on one, and the size the sandbox was created with (" · 2 CPUs · 4 GB memory"). The word that leads it is the
-/// provider's ([`ProviderUi::locality_label`]). `None` for a host with no machine of its own, or of a kind this build
-/// does not know.
+/// Keep the exact resource name in Details even if the row above shows
+/// an alias or a recipe and suffix. The place and allocated size refer to
+/// this machine, independent of subsequent recipe edits.
 fn machine_line(line: HostSentence, host: &HostView) -> Option<HostSentence> {
     let provider = HostKind::of(host).provider()?;
     let environment = host.environment.as_ref()?;
@@ -348,7 +346,7 @@ fn machine_line(line: HostSentence, host: &HostView) -> Option<HostSentence> {
         .text(" · Recipe: ")
         .host(&pushed(environment.target.recipe()));
     if let Some(place) = environment.place_name.as_deref() {
-        line = line.text(" · Container host: ").host(&pushed(place));
+        line = ProviderUi(provider).place_detail(line, &pushed(place));
     }
     if let Some(size) = environment.size {
         line = line.text(format!(

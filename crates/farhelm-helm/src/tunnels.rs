@@ -515,11 +515,7 @@ pub(crate) async fn list_tunnels(
         let available = host.kind.is_remote();
         Ok(TunnelList {
             available,
-            host_name: crate::aggregate::host_display_name(
-                host.kind,
-                host.destination.as_deref(),
-                host.alias.as_deref(),
-            ),
+            host_name: host.display_name(),
             consent: state.store.preferences().await?.tunnel_consent == Some(true),
             tunnels: if available {
                 state.tunnels.list(&session)

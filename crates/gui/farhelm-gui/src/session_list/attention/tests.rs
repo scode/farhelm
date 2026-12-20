@@ -132,8 +132,9 @@ fn remote(id: i64, alias: &str, state: HostStateView) -> HostView {
     )
 }
 
-/// Host `id`, the session-owned environment `provider` made, aliased `alias` like [`remote`], in `state`: its identity
-/// reads the same way a remote's does, so the rows' names are checked in one format.
+/// A session-owned environment with the same synthetic destination as [`remote`].
+/// Attention must use the alias alone, even if the destination looks like SSH.
+/// The helm can put a private transport coordinate there (R-3YMM2).
 fn environment(id: i64, alias: &str, provider: Provider, state: HostStateView) -> HostView {
     let mut view = aliased(
         environment_host(provider, state),
@@ -1541,14 +1542,12 @@ fn many_rows_scroll_inside_a_bounded_list(cx: &mut TestAppContext) {
 
 // ---- Sandbox and container hosts in the window ----------------------------------------------------------------------
 
-/// Why this matters: the rows must be drawn with what the old list offered for an environment (Details on its trouble,
-/// a bare bar while it is destroyed) and go once the environment recovers or is gone, or the list keeps pointing at
-/// trouble that is over. Specified: over the local host, a sandbox being deleted and a stopped container, the list says
-/// "2 hosts need attention" and draws the container, then the sandbox; the container's row is named "<identity>:
-/// Stopped; open Hosts for details" and offers Details alone; the sandbox's is named "<identity>: Deleting; open Hosts
-/// for details", has that as its plain hover help with no progress card, a bar and no button. Details on the container
-/// shows Hosts with its menu toggle focused and sends nothing. Back on Sessions, the sandbox leaving the registry takes
-/// its row, and the container reading connected again takes the list away.
+/// The list must stop pointing at trouble once the machine recovers or goes away.
+/// A stopped container comes before a sandbox being deleted. Both rows use
+/// their aliases alone, including in hover help. Only the container offers
+/// Details, which focuses its menu toggle in Hosts without sending a command.
+/// Deletion has a bar, no progress card and no action. The sandbox leaving
+/// the registry removes its row. The container reconnecting clears the list.
 #[gpui::test]
 fn environment_rows_offer_details_and_go_when_the_environment_recovers(cx: &mut TestAppContext) {
     let mut listed = vec![
@@ -1563,24 +1562,19 @@ fn environment_rows_offer_details_and_go_when_the_environment_recovers(cx: &mut 
         label(&nodes, "host-attention-heading"),
         "2 hosts need attention"
     );
-    let name = |alias: &str, state: &str| {
-        format!("{alias} (ops@{alias}.example.invalid): {state}; open Hosts for details")
-    };
+    let deleting_label = "sandbox: Deleting; open Hosts for details";
     assert_eq!(
         label(&nodes, "host-attention-open-3"),
-        name("container", "Stopped")
+        "container: Stopped; open Hosts for details"
     );
-    assert_eq!(
-        label(&nodes, "host-attention-open-2"),
-        name("sandbox", "Deleting")
-    );
+    assert_eq!(label(&nodes, "host-attention-open-2"), deleting_label);
     let present = |id: &str| node(&nodes, id).is_some();
     assert!(present("host-attention-details-3") && !present("host-attention-update-3"));
     assert!(present("host-attention-progress-2"));
     assert!(!present("host-attention-details-2") && !present("host-attention-update-2"));
     assert_eq!(
         hover_help(cx, "host-attention-open-2"),
-        Some(name("sandbox", "Deleting"))
+        Some(deleting_label.to_owned())
     );
     assert!(
         node(&frame(cx), "host-card-2").is_none(),
@@ -1604,11 +1598,9 @@ fn environment_rows_offer_details_and_go_when_the_environment_recovers(cx: &mut 
     assert!(!drawn(cx, "host-attention-list"));
 }
 
-/// Why this matters: failed forwards are a problem only while the host reads connected (the old `tunnels::failed`), so a
-/// container that drops its connection must not keep a "Tunnels failed" row on stale health, nor lose it for good once
-/// it is back. Specified: a connected container whose forwards failed has the row "<identity>: Tunnels failed; open
-/// Hosts for details" with Details; pushed as connecting with the same forwards, it has no row and the list is gone;
-/// connected again, the row is back.
+/// A container can keep stale tunnel health while reconnecting. Show the
+/// failure under its alias with a Details action only while connected,
+/// even if the helm reports the same failure throughout the reconnect.
 #[gpui::test]
 fn failed_tunnels_show_only_while_the_host_reads_connected(cx: &mut TestAppContext) {
     let mut listed = vec![
@@ -1619,7 +1611,7 @@ fn failed_tunnels_show_only_while_the_host_reads_connected(cx: &mut TestAppConte
     assert_eq!(row_ids(cx), [2]);
     assert_eq!(
         label(&frame(cx), "host-attention-open-2"),
-        "env (ops@env.example.invalid): Tunnels failed; open Hosts for details"
+        "env: Tunnels failed; open Hosts for details"
     );
     assert!(drawn(cx, "host-attention-details-2"));
 
@@ -1631,10 +1623,10 @@ fn failed_tunnels_show_only_while_the_host_reads_connected(cx: &mut TestAppConte
     assert_eq!(row_ids(cx), [2]);
 }
 
-/// Why this matters: a real container run found the attention row naming a container by the helm's registry coordinate,
-/// `podman:<container>`, where Hosts names it `<container>`, so the row the user is sent to Hosts from did not match the
-/// row they find there. Specified: a stopped, unaliased container listed as the helm lists one draws
-/// `farhelm-sess-dev-1` as its row's name and no text starting `podman:`.
+/// A container used to show its transport coordinate in attention. The
+/// user following Details must find the same recipe, place and suffix
+/// in Hosts that identified the problem row, including on the Resume
+/// button and in the hover help when the row is too narrow.
 #[gpui::test]
 fn an_environment_row_names_its_host_as_hosts_does(cx: &mut TestAppContext) {
     let mut container = listed_environment(Provider::Container);
@@ -1649,14 +1641,33 @@ fn an_environment_row_names_its_host_as_hosts_does(cx: &mut TestAppContext) {
     assert_eq!(row_ids(cx), [2], "the premise: the container has a row");
     let texts: Vec<String> = texts_within(&frame(cx), "host-attention-row-2")
         .into_iter()
-        .map(|text| text.text.to_string())
+        .map(|text| crate::host_text::tests::painted_words(&text.text))
         .collect();
     assert!(
-        texts.iter().any(|text| text == "farhelm-sess-dev-1"),
+        texts.iter().any(|text| text.starts_with("dev container")),
         "{texts:?}"
     );
     assert!(
         !texts.iter().any(|text| text.starts_with("podman:")),
         "{texts:?}"
+    );
+    // The narrow sidebar may elide the suffix. Hover and assistive technology
+    // get the whole label even then.
+    assert!(
+        label(&frame(cx), "host-attention-open-2")
+            .contains("dev container on Build machine · a12f")
+    );
+    test_support::click(cx, "host-attention-details-2");
+    test_support::settle(cx);
+    assert!(
+        label(&frame(cx), "host-menu-toggle-2").contains("dev container on Build machine · a12f")
+    );
+    assert_eq!(
+        label(&frame(cx), "host-resume-2"),
+        "Resume dev container on Build machine · a12f"
+    );
+    assert_eq!(
+        hover_help(cx, "host-mark-2").as_deref(),
+        Some("dev container on Build machine · a12f — Container on one of your container hosts")
     );
 }
