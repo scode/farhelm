@@ -37,7 +37,57 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Unify duplicated session-action availability logic across UI surfaces (row menu vs. header Stop drift).** When an
+  ordinary host is offline (session state is stale), the open-session header disables **Stop** (`header.rs` checks
+  `row.stale`), while the session row menu still shows **Stop** as clickable (`menu.rs` omits `row.stale`, so clicking
+  it silently refuses at dispatch). Do not just paper over this one `row.stale` check: during planning, examine why
+  availability and dispatch gating drifted across surfaces and look for the systematic fix — auditing where the same
+  session action (Stop, Restart, Replace, Clone, Delete, environment Suspend/Resume, and bulk equivalents) duplicates
+  rules across the row menu, open-session header, interrupted card, and bulk controls, and establishing a mandatory
+  shared-logic pattern so multiple UI elements controlling the same action cannot drift apart. From plan
+  `disposable-billing-safe-stop`.
+
 ## Plan follow-ups
+
+- **Step 1b: main-window running/billing visibility, Hosts panel polish, and shared lifecycle vocabulary.** Part of
+  finishing Wave 1 of disposable environments and Tensorlake v1 in one planning sitting (queue first, ahead of 1d and
+  1c). Add the explicit exhaustive `ProviderKind::running_cost` policy (deferred from Step 1a) and main-window
+  visibility of running or possibly-billing environments (including failed/zero-session launches, outstanding creates,
+  unconfirmed transitions such as `Suspending`, unknown provider observations, and disconnected hosts — distinct from
+  connectivity and without claiming billing ended from a blocked dial alone). Polish Hosts panel entries (friendlier
+  display labels from `ProviderHandle::name()` + recipe/session while retaining exact resource names for diagnosis and
+  deletion, cleaner `Settings` menu wording where appropriate, optional allocated size sourced from the binding on
+  `EnvironmentHostView`, fixing hardcoded `"Container host:"` in `hosts/identity/phase.rs`), retire
+  `HostView.tensorlake` and its duplicate `credential_warning`/`tunnels` fields (retaining ordinary SSH tunnel fields
+  and exact deletion targets), and clean up shared lifecycle/tunnel vocabulary (move `LifecycleDirection`, `TunnelView`,
+  and `TunnelState` out of `farhelm_proto::tensorlake`, rename Rust `TensorlakeChanging` variants to a provider-neutral
+  name that also covers Podman's `starting: true`, re-home R-43KJ4 in `environment/CONTRACT.md`, and preserve
+  `"tensorlake-changing"` in serialization, diagnostics, and `farhelm agent hosts` unless an explicit compatibility
+  change is decided). Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+
+- **Step 1d: grouped bulk Suspend, Resume, and Stop and suspend.** Part of finishing Wave 1 in one planning sitting
+  (queue ahead of 1c; order `(after 1b)` if 1b's shared type renames would cause rebase churn). Support bulk lifecycle
+  actions in the session list (updating R-KCWCF's bulk half while keeping its template half until Wave 3) and offer
+  grouped **Stop and suspend** for billed rows while keeping them out of plain bulk **Stop**. Group marked sessions by
+  environment host, explain mixed selections before dispatch (which sessions stop, which other sessions freeze, and
+  which rows are skipped), ask host-wide activity consent once per host (covering unmarked sessions), Suspend/Resume
+  once per host, and for grouped Stop and suspend have the helm complete every selected Stop on a host cleanly before
+  suspending once (withholding Suspend on any host with a refused, incomplete, or unresolved Stop while keeping other
+  hosts independent). Reconcile R-X4PSX, R-G7ACS, R-RY01J, and R-YRP81, and route shared bulk and collective wording
+  through `environment_ui.rs`. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+
+- **Step 1c: auto-suspend idle billed environments.** Part of finishing Wave 1 in one planning sitting (order
+  `(after 1b)` and `(after 1d)` so it builds directly on 1b's running-cost policy and cleaned-up `HostView` and covers
+  both single and grouped Stop-and-suspend paths cleanly while keeping its safety review isolated). Automatically
+  suspend idle billed environments so forgotten sandboxes do not bill indefinitely while the helm connection counts as
+  activity. Reverses R-AM9XZ, reconciles R-655AB for covered hosts, and interacts with R-4TF9J and R-0AT2H: settle
+  during planning which host-wide activity signals block auto-suspend (running agent, foreground shell processes, extra
+  tabs, pending user or agent-initiated work, in-flight grouped Stop and suspend, zero-session launch leftovers),
+  default duration, whether standalone sandboxes are covered, provider-neutral preference storage (not
+  `tensorlake::Settings`), and helm-owned timer + recheck + cancel semantics. Persist suspension timestamp and cause
+  (user, Stop and suspend, idle, unknown) in provider-neutral `hosts` columns (replacing `tensorlake_suspended_at`),
+  preserving unknown cause for migrated legacy rows and externally observed suspensions and never overwriting a known
+  cause on an idempotent request (R-VX6TW). Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
   watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening

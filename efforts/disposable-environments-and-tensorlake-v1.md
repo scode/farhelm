@@ -274,3 +274,28 @@ if the recipe editor layout is already clear).
   Prepare/agent behavior. Capture Wave 3 in one sitting as separate focused plans and decide whether Wave 4's
   Settings/wizard work is ready to plan in the same sitting or right after, followed by Wave 5 once the recipe-editor
   layout is settled.
+
+## Review of disposable-billing-safe-stop
+
+- **Landed PRs:** [#5796](https://github.com/scode/farhelm/pull/5796/changes),
+  [#5797](https://github.com/scode/farhelm/pull/5797/changes),
+  [#5798](https://github.com/scode/farhelm/pull/5798/changes),
+  [#5799](https://github.com/scode/farhelm/pull/5799/changes) (plus desktop golden reference refresh
+  [#5804](https://github.com/scode/farhelm/pull/5804/changes)).
+- **What was learned:** Step 1a closed every silent plain-Stop path on session-owned Tensorlake sandboxes across row
+  menu, open-session header, bulk Stop, unresolved hosts, and the helm HTTP stop route, while keeping standalone
+  sandboxes, Podman containers, ordinary hosts, and the agent CLI unchanged. Every Stop and `Stopped`-host decision now
+  routes through exhaustive `ProviderKind` policies (`session_owned_stop`, `on_stopped`) with zero new `place_host()`,
+  host-kind, or `state.tensorlake` proxies in shared code (`ProviderKind::running_cost` was deferred to Step 1b as
+  agreed). Settled product behavior for later Wave 1 steps: Stop and suspend discounts only the clicked agent's own
+  `Running` status in the host activity check, and incomplete cleanup skips suspension while offering one-click
+  activity-checked `Suspend` recovery (matching failed Suspend). Review also surfaced a pre-existing menu-vs-header Stop
+  availability discrepancy on stale ordinary hosts (captured separately in `TODO.md` under `## Immediate`).
+- **Decision (2026-12-20):** **Continue** (`Status: open`). Capture all three remaining Wave 1 items together in
+  `TODO.md` (`## Plan follow-ups`) to be planned in one sitting as three separate focused plans, leaving Wave 2 in the
+  brief until Wave 1 lands:
+  - **Step 1b: main-window running/billing visibility, Hosts panel polish, and shared lifecycle vocabulary.**
+    (`## Plan follow-ups`, queue first.)
+  - **Step 1d: grouped bulk Suspend, Resume, and Stop and suspend.** (`## Plan follow-ups`, queue ahead of 1c, ordered
+    `(after 1b)` if shared type renames overlap.)
+  - **Step 1c: auto-suspend idle billed environments.** (`## Plan follow-ups`, ordered `(after 1b)` and `(after 1d)`.)
