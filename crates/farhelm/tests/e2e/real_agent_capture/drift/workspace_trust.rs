@@ -1,5 +1,6 @@
 //! Exercise workspace trust with the shipped launch choices in fresh directories.
 //! The test never answers a trust question. A trusted launch must reach the composer on its own.
+//! The declared-command case uses the same startup evidence for Codex's explicit command-line override.
 
 use super::*;
 use anyhow::{Context as _, ensure};
@@ -63,7 +64,7 @@ async fn check_launch(harness: LaunchHarness, profile: &Harness, trusted: bool) 
                     false,
                 )
                 .await?;
-            check_startup_through_composer(&mut terminal, harness).await?;
+            check_startup_through_composer(&mut terminal, harness, false).await?;
             match evidence {
                 TrustEvidence::CodexProfile => {
                     check_codex_trust_profile(&terminal, env.work, true)?;
@@ -128,7 +129,8 @@ fn trust_evidence(harness: LaunchHarness) -> TrustEvidence {
 }
 
 /// These cues are from the interactive editor, after trust has been decided. Startup banners can appear first.
-fn composer_cues(harness: LaunchHarness) -> &'static [&'static str] {
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(super) fn composer_cues(harness: LaunchHarness) -> &'static [&'static str] {
     use LaunchHarness::*;
     match harness {
         Claude => &["\n❯", "shift+tab to cycle"],
@@ -143,7 +145,8 @@ fn composer_cues(harness: LaunchHarness) -> &'static [&'static str] {
 }
 
 /// Recognize current approval screens without changing what the base category is willing to answer.
-fn extra_trust_prompt(harness: LaunchHarness) -> Option<fn(&str) -> bool> {
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(super) fn extra_trust_prompt(harness: LaunchHarness) -> Option<fn(&str) -> bool> {
     use LaunchHarness::*;
     match harness {
         Codex => Some(codex_open_restricted),
@@ -155,9 +158,11 @@ fn extra_trust_prompt(harness: LaunchHarness) -> Option<fn(&str) -> bool> {
 
 /// A redraw can replace a question before the host is sampled. Check retained replay and live updates until
 /// the attachment itself has seen the composer, so the test cannot race pending output preceding it.
-async fn check_startup_through_composer(
+/// Pass `turned` after a successful turn since a login refusal on Restart then fails the case.
+pub(super) async fn check_startup_through_composer(
     terminal: &mut Terminal<'_>,
     harness: LaunchHarness,
+    turned: bool,
 ) -> DriftResult {
     let replay = String::from_utf8_lossy(&terminal.replay_tail).to_lowercase();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
@@ -165,7 +170,7 @@ async fn check_startup_through_composer(
     loop {
         let screen = terminal.host.screen_tail(SCREEN_BYTES).to_lowercase();
         let live = terminal.output.tail(SCREEN_BYTES).to_lowercase();
-        terminal.check(&screen, false).await?;
+        terminal.check(&screen, turned).await?;
         if [&screen, &replay, &live]
             .into_iter()
             .any(|text| trust_prompt(text) || extra_prompt.is_some_and(|is_prompt| is_prompt(text)))
