@@ -330,6 +330,11 @@ consequences.
   `connection.input.drained`), leaving `Delivery::Inherited` intents permanently unsettled if pending input drains or
   stdin closes while the child stays running during child pinning.
 
+- [`trailing-drop-core-discards-config-overrides.md`](trailing-drop-core-discards-config-overrides.md) —
+  `drop_core_and_viewers` (`direct_agent/runtime.rs:3476-3489`) clears `state.core` without preserving settled
+  `DirectConfigOverrides`, so an agent-host death before the next ticker commit drops uncommitted `/model` and `/effort`
+  choices before ticker or plain Restart can save them (borderline `high`/`other`, elevated from reviewer's `other`).
+
 ## Other: correctness, diagnostics, cleanup, or convenience
 
 - [`trailing-r-pryfd-summary-omits-warning-fields.md`](trailing-r-pryfd-summary-omits-warning-fields.md) — Spec text:
@@ -1001,3 +1006,48 @@ consequences.
   tooling: `parse_bucket` (`scripts/todo-picker.py:157,179-185`) checks `line.startswith("  ")` before
   `line.strip() == ""` and checks `text[plan.end():]` without `.strip()`, rejecting a valid `Plan:` assignment followed
   by a whitespace-only indented line.
+
+- [`trailing-clear-bare-model-skips-effort.md`](trailing-clear-bare-model-skips-effort.md) — `next_startup_step`
+  (`direct_agent/acp.rs:2159`) gates `*unknown = true` on `Phase::Configuring` only, so `/clear` skips re-applying a
+  carried effort after a bare `{}` model-switch reply.
+
+- [`trailing-acp-drift-outer-timeout-preempts-inner.md`](trailing-acp-drift-outer-timeout-preempts-inner.md) —
+  Maintainer drift test: outer `START_LIMIT` timeout in `drift/acp_base.rs:346-371` preempts inner `START_LIMIT` viewer
+  waits, discarding startup diagnostics and `COULD NOT RUN` refusal classification.
+
+- [`trailing-setup-ssh-signin-drops-stdout-and-master-check.md`](trailing-setup-ssh-signin-drops-stdout-and-master-check.md)
+  — Setup SSH sign-in (`ssh_sign_in.rs:253-257,304-310`) leaves `sessions`-only guards on stdout piping and post-exit-0
+  `check_master` `explain_missing`, discarding stdout and `ssh -O check` diagnostics for
+  `SharedConnection::Provisioning`.
+
+- [`trailing-podman-manager-probe-drops-inline-context.md`](trailing-podman-manager-probe-drops-inline-context.md) —
+  `manager_read_failure` (`environment/podman_probe.rs:1917-1955`) leaves `CommandFailure.inline` untouched on timeout
+  or spawn failure, dropping `"could not read the systemd user manager environment"` from the GUI inline reason.
+
+- [`trailing-cleanup-temporary-failure-drops-safe-refusal.md`](trailing-cleanup-temporary-failure-drops-safe-refusal.md)
+  — `cleanup_temporary_failure` (`provisioning/backend.rs:1756-1769`) constructs `BackendFailure::new` with
+  `safe_refusal: None`, dropping `SessionLimitRefusal` when temp cleanup also fails on a full SSH master.
+
+- [`trailing-closed-direct-agent-named-unsent-up-hint.md`](trailing-closed-direct-agent-named-unsent-up-hint.md) —
+  `DirectAgentView::prompt_warnings` (`direct_agent/view.rs:5791-5805`) still renders `(Up)` recall hints in
+  `Unsent::Named` notes after the editor closes.
+
+- [`trailing-hosts-panel-failure-target-stays-armed.md`](trailing-hosts-panel-failure-target-stays-armed.md) —
+  `HostsPanel::follow_runs` (`hosts.rs:316-330`) keeps `failure_target` armed after a host settles into non-Connected
+  states on the same incarnation, auto-expanding an unrelated later failure with Details off.
+
+- [`trailing-close-guard-missing-observer.md`](trailing-close-guard-missing-observer.md) — `CloseGuard`'s `Entity<bool>`
+  (`terminal/set.rs:307-313,1594`) has no observer, so `CloseGuard::release`'s `cx.notify()` schedules no tab-strip
+  redraw.
+
+- [`trailing-overbudget-osc8-edit-keeps-link-equal.md`](trailing-overbudget-osc8-edit-keeps-link-equal.md) — Over-budget
+  OSC 8 link text edits between press and release keep `TerminalLink` equal (`link_disclosure.rs:314-346`,
+  `attached.rs:2629`; retained after `DR2` `DISAGREE`; possible cover `R-7ED6A`/`R-WESKB`/`R-ZS6G6`/`R-BTRYC`).
+
+- [`trailing-tailscale-status-failure-drops-timeout-cause.md`](trailing-tailscale-status-failure-drops-timeout-cause.md)
+  — `tailscale::status_failure` (`ssh/tailscale.rs:479-509`) skips `with_cause(&reason)` when a wrapper exits with
+  non-empty output while a descendant holds a pipe open until `STATUS_TIMEOUT`.
+
+- [`trailing-tensorlake-unanswered-reason-dropped-prespawn.md`](trailing-tensorlake-unanswered-reason-dropped-prespawn.md)
+  — `HostActor::attempt` (`manager.rs:5768-5782`) appends an unanswered Tensorlake status reason only to `error`,
+  omitting it from `ConnectionFailure::detail` when fallback dial fails pre-spawn with `CommandFailure`.
