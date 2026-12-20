@@ -45,7 +45,7 @@ question is huge (and notifies the maintainer about one it leaves for them), eve
 conversation, and records each judgment call as an entry in TODO.md's "Plan decisions to revisit" bucket for the
 maintainer to revisit (`plans/.agents/landing.md`, "Answering blocks"). Everything else is the agent's to decide: take
 the option that best fits the plan, its Decisions and the specs, log it as a DECISION, and carry on. Things the
-maintainer should know, optional extras, and possible follow-ups are not questions either. They go into the report's
+maintainer should know, optional extras, and genuine follow-ups are not questions either. They go into the report's
 "things you should know" and "open questions and possible follow-ups" sections (or the monitor's landing notes), written
 as statements the maintainer can act on during review. An optional idea is never a reason to stop, ask, or block.
 
@@ -53,6 +53,35 @@ The one question these flows ask in conversation is whether to carry on without 
 is missing (`plans/AGENTS.md`, "Notifications"), at the start of a flow, before any claim, while the maintainer who
 started it is still there. Stopping and telling the maintainer something (a dirty working copy at the start, a drain's
 closing summary) is a report, not a question, and reads as statements.
+
+## Trivial fixes go in the work, not the report
+
+When an executor or the landing monitor notices a small, obvious, unambiguous detail while working on or landing a plan
+— something clearly right with no design tradeoff, cheap to change, and easy to verify — fix it in the plan's PRs right
+then instead of leaving it as a leftover or "possible follow-up" in the report or landing notes.
+
+Examples that belong in the PRs: adding a new test category or script to `.agents/validation.md` and
+`.agents/run-all-tests.md`, wiring a missing `enforced_by` test reference or rule citation in a spec or guide the plan
+touches, correcting a stale inline comment next to changed code, fixing a one-line glitch in a new test helper or probe
+(such as a missing socket-reuse flag), or folding in an obvious, unambiguous cleanup a reviewer flagged as optional or
+`record only`. Writing a paragraph for the maintainer to triage later on something that takes two minutes to fix is
+worse than fixing it.
+
+This is not license to widen scope or cross fences. Keep these out of the fix:
+
+- anything fenced off from code PRs: `plans/`, user-facing docs under `website/src/content/docs/` (except
+  `custom-agent-contract.md`), `scripts/docs-shots/`, frozen material (`AGENTS.md`, "Frozen material"), and publishing
+  shared golden reference images;
+- any product-behavior change, any rule change that needs the maintainer (`.agents/spec-compliance-review.md`, "Rules
+  that need the maintainer"), or anything with a genuine design choice, tradeoff, or user-visible risk;
+- non-trivial refactors, new features, or unrelated drive-by cleanups outside what the plan touches.
+
+Verify the fix with whatever narrow check it calls for (`AGENTS.md`, "Tests and validation") and follow
+`.agents/spec-compliance-review.md`, "Repeating a review" (purely local wording, comment, citation, and inventory fixes
+close under Tier 0; a small code or test fix runs its narrow test and uses Tier 0 or Tier 1b as applicable). For the
+landing monitor, a fix folded into the stack counts as a landing fix and is noted briefly in the landing notes; if step
+2 would otherwise have skipped its spec review on a clean bookkeeping-only rebase, apply the normal review-repeat rule
+to the fix.
 
 ## Layout
 

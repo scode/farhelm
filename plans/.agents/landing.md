@@ -143,11 +143,13 @@ that another change altered, a new caller of changed code, a changed invariant, 
 spec file that another change now contradicts. `.agents/careful-rebase.md` lists the kinds; apply them across the whole
 set, not one stack at a time. Have a fresh-context sub-agent do the same review independently, giving it the
 `scripts/spec-for --diff` commands its reading list names (`plans/AGENTS.md`, "Flows and reading lists"), and reconcile
-any disagreement. Fix what is obvious as part of the landing; a conflict that needs a design decision blocks the plan it
-concerns (the paragraph after the numbered list in this section), and the round goes on with the others.
-`landing.py bases`, `stack` and `diffs` (in `scripts/plans-landing/`) prepare the review's inputs: each plan's base and
-what main gained since, the round's plans stacked in queue order with their conflicts listed, and the diffs (written to
-the round's scratch directory, `--scratch`).
+any disagreement. Fix what is obvious as part of the landing — including small, unambiguous details belonging to the
+plan (such as a missing validation-inventory entry or a trivial one-line fix) rather than parking them in the landing
+notes (`plans/AGENTS.md`, "Trivial fixes go in the work, not the report"); a conflict that needs a design decision
+blocks the plan it concerns (the paragraph after the numbered list in this section), and the round goes on with the
+others. `landing.py bases`, `stack` and `diffs` (in `scripts/plans-landing/`) prepare the review's inputs: each plan's
+base and what main gained since, the round's plans stacked in queue order with their conflicts listed, and the diffs
+(written to the round's scratch directory, `--scratch`).
 
 Then, for each `[complete]` plan in queue order:
 
@@ -176,11 +178,13 @@ Then, for each `[complete]` plan in queue order:
    other plans, as git commit ids, with the plan's goal file and its `## Spec compliance` section. An incomplete outcome
    is never landed on: supply or fix what it names and rerun the missing coverage, or block the plan (the paragraph
    after this list) when that cannot be done as part of the landing. Fix a "fix in this work" finding as part of the
-   landing when the fix is obvious, and decide the follow-up tier under `.agents/spec-compliance-review.md`, "Repeating
-   a review" (Tier 1a deferral never applies at landing: close locally determined fixes under Tier 0, run a Tier 1b
-   fresh blind delta review via `scripts/spec-for --diff <rebased-base>..<new-tip> --since <prev-tip>` for localized
-   fixes, or run a Tier 2 full rerun on root/category 1/2 changes, broad redesigns or broken coverage). One that needs a
-   design decision, and any finding tagged as needing the maintainer, blocks the plan (the paragraph after this list);
+   landing when the fix is obvious — and fold in any small, unambiguous detail a reviewer noted as optional or
+   `record only` when it meets `plans/AGENTS.md`, "Trivial fixes go in the work, not the report" — and decide the
+   follow-up tier under `.agents/spec-compliance-review.md`, "Repeating a review" (Tier 1a deferral never applies at
+   landing: close locally determined fixes under Tier 0, run a Tier 1b fresh blind delta review via
+   `scripts/spec-for --diff <rebased-base>..<new-tip> --since <prev-tip>` for localized fixes, or run a Tier 2 full
+   rerun on root/category 1/2 changes, broad redesigns or broken coverage). One that needs a design decision, and any
+   finding tagged as needing the maintainer, blocks the plan (the paragraph after this list);
    `plans/.agents/landing.md`, "Answering blocks", then handles that block like any other.
 3. Confirm no PR in the stack touches `plans/`, and that a code/spec plan does not edit user-facing docs pages under
    `website/src/content/docs/` (except `custom-agent-contract.md`) or `scripts/docs-shots/` (`website/AGENTS.md`,
