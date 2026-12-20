@@ -113,9 +113,6 @@ Goose, Pi and OMP also start without provider or model flags and check that the 
 explicit OpenRouter models need `OPENROUTER_API_KEY`. The no-flag check still runs without it, but the case is then
 reported as COULD NOT RUN.
 
-Muse cases use `muse-ember-1.1`. In `model_selection` and `reasoning_effort` it replaces the retired Spark contributor
-model still in the launcher catalog. These cases check Ember as a custom model, with the launcher's effort choices.
-
 A Codex retirement prompt can appear before the composer opens. The affected model is reported as unavailable when the
 prompt asks the user to choose between keeping it and switching to its replacement.
 

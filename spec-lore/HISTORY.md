@@ -1890,6 +1890,10 @@ retired: R-0TFT7
   details bar still describe the launch and the status line shows live settings. Replace, Replace with, Clone,
   `--inherit-agent` and launcher defaults never inherit the switches. Source: the maintainer's planning answers for
   `acp-restart-model-effort`.
+- 2026-12-19 (R-J6HT3, R-50J8Y): the maintainer confirmed retiring `muse-spark-1.3-contributor` and suggesting
+  `muse-wonder-1.0`, `muse-ember-1.1` and `muse-spark-1.3` without adding the older `muse-ember-1.0` or
+  `muse-spark-1.2`. All three offer minimal through xhigh, with max available on Ember, custom IDs and launches without
+  a model. The decision is recorded in the `muse-model-catalog` plan.
 
 ## Agent CLI
 
@@ -2120,6 +2124,10 @@ retired: R-9CVRV
   resumable at once instead of waiting for a first assistant message; source: P0447.7
 - undated (R-A4311): the fixed-width 256-byte title slot that the OMP pre-resume check skips was observed in OMP 18.2.4,
   which rewrites it in place; source: I0452.5.
+- 2026-12-19 (R-J6HT3, R-50J8Y): the `muse-model-catalog` planning probes found that Muse Code 1.5.1's `/effort` menu
+  offered minimal, low, medium, high and xhigh on Wonder 1.0, Ember 1.1 and Spark 1.3, plus max on Ember alone. With
+  `--provider meta`, `none` exited with status 2 and the gate for `ultra` was closed. Muse started without warnings or
+  errors with `--reasoning-effort max` on Wonder and Spark and with `--model` omitted.
 
 ## Rationale, long form
 

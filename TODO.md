@@ -56,12 +56,6 @@ links the current step to its larger objective and goes before any assignment (`
 
 ## Immediate
 
-- **Update the Muse model catalog to currently available models.** Remove the retired `muse-spark-1.3-contributor` model
-  from the launcher catalog (`crates/farhelm-helm/src/launches.rs`) and list only the modern Muse models that are
-  currently available, verifying each model's supported effort levels instead of assuming Spark's list. The
-  `-contributor` model ID is gone — contributor mode is now a model-agnostic mode (`--contributor-mode`) in the client,
-  API, and harness instead. From plan `muse-waiting-status-detection`. Plan: `plans/queue/muse-model-catalog.md`.
-
 - **Fix the Settings → Notifications waiting-switch description and search indexing.** Under Settings → Notifications
   (`crates/gui/farhelm-gui/src/settings/ntfy.rs`), the Waiting alert switch note ends with "Other agents never show as
   waiting.", which is inaccurate because any agent session that marks itself blocked via `farhelm agent notify` shows as

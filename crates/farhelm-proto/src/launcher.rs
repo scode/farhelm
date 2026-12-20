@@ -66,6 +66,7 @@ impl LaunchCatalogModel {
 pub const CATALOG_FAMILIES: &[&str] = &[
     "astra",
     "carbon",
+    "ember",
     "fable",
     "glm",
     "glm-flash",
@@ -75,6 +76,7 @@ pub const CATALOG_FAMILIES: &[&str] = &[
     "neon",
     "sol",
     "spark",
+    "wonder",
 ];
 
 /// Recognize reserved family words even before the catalog has arrived. Ownership still comes from its rows.

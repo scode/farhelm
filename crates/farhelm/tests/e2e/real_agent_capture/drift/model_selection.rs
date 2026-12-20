@@ -1,5 +1,5 @@
-//! Check the model a CLI actually selects when Farhelm launches it. [`drift_catalog`] supplies the inputs, while the
-//! agent's own active-model display supplies the evidence.
+//! Check the model a CLI actually selects when Farhelm launches it. The helm's release catalog supplies the
+//! inputs and the agent's own active-model display supplies the evidence.
 
 use super::*;
 
@@ -20,9 +20,9 @@ fn uses_openrouter(harness: LaunchHarness) -> bool {
     }
 }
 
-/// The named launches exercise each family's latest model, including any substitution in [`drift_catalog`].
+/// The named launches exercise each family's latest model in the launcher.
 fn current_models(harness: LaunchHarness) -> Vec<String> {
-    drift_catalog()
+    farhelm_helm::launcher_catalog()
         .into_iter()
         .filter(|model| model.harness == harness && model.latest)
         .map(|model| model.id)
@@ -315,17 +315,22 @@ fn model_selection_covers_every_built_in_harness_that_offers_models() {
     }
 }
 
-/// The ordinary profile and catalog-driven cases choose their models independently. Changing the profile alone
-/// would leave model selection and effort checks trying to launch the retired contributor model.
+/// Startup and resume must recognize the empty Muse composer even when the footer names a different
+/// model than the profile's. Waiting for Ember would time out before we could check the selected model.
+/// Muse 1.5.1 also shows this row while thinking and in the model picker, so it cannot establish idle.
 #[farhelm_testtrace::test]
-fn muse_catalog_cases_exercise_the_live_profile_model() {
+fn muse_startup_recognizes_the_composer_without_the_profile_model() {
     let muse = profile(LaunchHarness::Muse).unwrap();
-    assert_eq!(muse.model, Some(MUSE_DRIFT_MODEL));
-    assert!(
-        current_models(LaunchHarness::Muse)
-            .iter()
-            .any(|id| id == MUSE_DRIFT_MODEL)
-    );
+    let ready = |screen: &str| muse.composer.iter().any(|cue| screen.contains(cue));
+    assert!(!ready(
+        "do you trust this workspace?\n⟩ 1  trust and continue\n  2  quit\n"
+    ));
+    assert!(!ready("  muse code 1.5.1\n❯ earlier prompt\n"));
+    // The idle-new capture's input row and footer, with Wonder in place of Ember.
+    assert_ne!(muse.model, Some("muse-wonder-1.0"));
+    assert!(ready(
+        "────\n❯\n────\n  muse-wonder-1.0 · xhigh · workspace · launch overrides"
+    ));
 }
 
 /// A provider mismatch or a model appearing only in a warning does not establish selection.
