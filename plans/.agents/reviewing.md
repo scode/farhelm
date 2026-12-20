@@ -68,10 +68,15 @@ clarified restatement of what the report and its Landing section raise (verified
 report is unclear), never unrelated new review findings. The skill's Submit and wait mechanism collects the choices,
 comments and suggestions.
 
-For each plan with a `## Effort` section, read `efforts/AGENTS.md` and the linked brief. Review the report's
+For each plan with a `## Effort` section, read `efforts/AGENTS.md` and the linked brief, and check
+`python3 -B scripts/todo-picker.py efforts` for anything already captured or queued for that effort. Review the report's
 reassessment against the result on main. Include the evidence and your recommendation in the page summary's
-`recommendation` field. Show the same separate decision in a one-at-a-time walkthrough. Say what the proposed next TODO
-would cover, even if the report lists several possibilities, or why you would stop.
+`recommendation` field, and show the same separate decision in a one-at-a-time walkthrough. Recommend how much to plan
+ahead in the next sitting based on confidence in the remaining details (balancing staying current against the human cost
+of extra planning sittings, and keeping clearly separable work as separate TODOs/plans rather than squishing them
+together) — naming the concrete TODO(s) to capture, noting any already-captured or queued work to keep or revise, or
+explaining why to stop. When multiple landed plans from the same effort appear on the same review page, account for each
+other in their recommendations so the maintainer can make one coherent call on what to queue next.
 
 Before flagging a decision, check the brief, earlier review decisions and work already tracked for the issue. Leave
 anticipated later work out of the leftovers. When it bears on the next step, discuss it once in the effort
@@ -129,8 +134,8 @@ what landed, the things they should know, the open questions and possible follow
   but not built yet, add `--hold`.
 - something that deserves its own plan, a TODO.md entry, or a small direct edit: handled per the request (planning, or a
   `jjstack` PR landed by default as above once clean; TODO entries placed per `plans/AGENTS.md`, "Follow-up TODO
-  entries", unless the maintainer names another bucket), after which this plan can be approved. For a successor in the
-  same effort, reverse that order per "Reviewing an effort".
+  entries", unless the maintainer names another bucket), after which this plan can be approved. For an effort-linked
+  plan, record the brief update per "Reviewing an effort" before approving.
 - leave it for later, which changes nothing.
 
 For each blocked plan, start with the same context, then present the Blocked question, and ask for a decision:
@@ -173,29 +178,34 @@ On a partial submission, answer questions and prepare changes but leave both pic
 then, including unchanged earlier picks and withdrawals. The maintainer may have reached only one picker when sending a
 partial answer.
 
-- **Continue** means capture one next TODO on approval. Use the proposed step unless the maintainer changes it. If the
-  proposal was to stop or the next step is unclear, settle its scope first.
-- **Reconsider** means revisit the approach with the maintainer. Record the new direction or outstanding question. Leave
-  the effort open with no new TODO unless the maintainer also settles and requests one.
-- **Pause** and **Finish** set the brief's status to `paused` or `finished`. Retain the findings either way.
-- **Approval alone** with no settled effort decision leaves the effort open for reassessment, without a new TODO.
+- **Continue** means capture any agreed next TODO(s) (or keep already-captured/queued work moving), sized to how far
+  ahead we are confident planning. Use the proposed scope unless the maintainer changes it. If the proposal was to stop
+  or the scope is unclear, settle it first.
+- **Reconsider** means revisit the approach with the maintainer. Record the new direction or outstanding questions.
+  Leave the effort open with no new TODOs unless the maintainer also settles and requests them (and settle any
+  already-linked TODOs or queued plans that no longer fit).
+- **Pause** and **Finish** set the brief's status to `paused` or `finished` once any remaining linked TODOs are settled
+  and any other queued plans are ended through review or abandonment. Retain the findings either way.
+- **Approval alone** with no settled effort decision leaves the effort open (for reassessment if nothing else is in
+  flight, or with its remaining queued/captured work untouched), without adding new TODOs.
 
-A correction to this increment uses `queue follow-up`. Keep the same plan and link, with no successor. If a prior review
-already recorded a pause or finish in preparation for approval, restore `Status: open` before sending the plan back.
-Preserve findings from this round before another report replaces them.
+A correction to this increment uses `queue follow-up`. Keep the same plan and link, with no new successor TODOs unless
+the maintainer asked for them. If a prior review already recorded a pause or finish in preparation for approval, restore
+`Status: open` before sending the plan back. Preserve findings from this round before another report replaces them.
 
 For approval, use the review's normal follow-up PR rules above:
 
 1. Before `queue approve` deletes the report and plan, land a brief update under `## Review of <plan-slug>` (the literal
-   plan slug without backticks). The batch approval helper checks for this heading. Record PR links, what was learned,
-   the decision and any agreed next TODO wording and bucket. Set the agreed status here. A plan awaiting review still
-   takes precedence over a recorded pause or finish until approval.
+   plan slug without backticks). The batch approval helper checks for this heading (and when multiple plans from one
+   effort await review, each needs its own heading before approval). Record PR links, what was learned, the decision and
+   any agreed next TODO wording and bucket(s). Set the agreed status here if pausing or finishing and no other linked
+   TODOs or queued plans remain. A plan awaiting review still takes precedence over a recorded pause or finish until
+   approval. Any agreed new linked TODO(s) may land in this same PR or right after approval (in Plan follow-ups unless
+   the maintainer chose another bucket; check for existing work first, run `python3 -B scripts/todo-picker.py check`,
+   and do not plan them without a planning request).
 2. Refresh main and confirm the same report still awaits review. Approve it, handling a lost race or ambiguous result
-   per `plans/.agents/queue.md`. If it went back for a follow-up, reconcile the brief and defer any successor.
-3. Only after approval, land any agreed successor as a normal linked TODO in Plan follow-ups unless the maintainer chose
-   another bucket. Check for existing work first. Run `python3 -B scripts/todo-picker.py check`. Do not plan it without
-   a planning request.
+   per `plans/.agents/queue.md`. If it went back for a follow-up, reconcile the brief and any newly captured TODOs.
 
 On interruption check main, queue history and the brief before repeating any action. An agreed continuation still
-missing its TODO shows up for reassessment. Finish the agreed capture once, even if approval already removed the report.
-Never infer permission to continue from an executor's recommendation.
+missing its TODO(s) shows up for reassessment when nothing else is in flight. Finish the agreed capture once, even if
+approval already removed the report. Never infer permission to continue from an executor's recommendation.

@@ -489,6 +489,48 @@ class ReviewPage(unittest.TestCase):
             self.assertEqual(landing.review_efforts(ctx, ["one"]), {"one": ("bigger", "A <goal>")})
             landing.require_review_record(ctx, "one")
 
+    def test_multiple_landed_plans_for_one_effort_all_appear_in_review(self):
+        """An effort can land multiple plans before review; each must get its own effort picker and
+        require its own Review heading in the brief before approval deletes its report.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            queue = root / "plans/queue"
+            queue.mkdir(parents=True)
+            (queue / "INDEX.md").touch()
+            (root / "efforts").mkdir()
+            (root / "efforts/bigger.md").write_text("# Bigger\n\nStatus: open\n", encoding="utf-8")
+            (root / "plans/reports").mkdir()
+            plans = []
+            lines = []
+            for n, slug in enumerate(("part-a", "part-b"), 1):
+                (queue / f"{slug}.md").write_text("## Effort\n\n`efforts/bigger.md`\n", encoding="utf-8")
+                (root / f"plans/reports/{slug}.report.md").write_text("done", encoding="utf-8")
+                lines.append(f"- [`{slug}`](reports/{slug}.report.md) landed 2026-10-01 in #{n}: done")
+                plans.append(dict(slug=slug, prs=[n], summary="summary", done="done", leftovers=[],
+                                  recommendation=f"After {slug}."))
+            (root / "plans/REPORTS.md").write_text("\n".join(lines), encoding="utf-8")
+            summaries = root / "summaries.json"
+            summaries.write_text(json.dumps(plans), encoding="utf-8")
+            args = argparse.Namespace(parts=[summaries], out=root / "page.html", monitor_status="ok", total="2", note="")
+            ctx = landing.Ctx(root, "o/n")
+            self.assertEqual(
+                landing.review_efforts(ctx, ["part-a", "part-b"]),
+                {"part-a": ("bigger", "Bigger"), "part-b": ("bigger", "Bigger")},
+            )
+            with contextlib.redirect_stdout(io.StringIO()):
+                landing.cmd_review_page(ctx, args)
+            page = args.out.read_text(encoding="utf-8")
+            self.assertEqual(
+                re.findall(r'data-pick="([^"]+)"', page),
+                ["part-a", "effort:part-a", "part-b", "effort:part-b"],
+            )
+            (root / "efforts/bigger.md").write_text(
+                "# Bigger\n\nStatus: open\n\n## Review of part-a\n\nRecorded.\n", encoding="utf-8")
+            landing.require_review_record(ctx, "part-a")
+            with self.assertRaisesRegex(landing.Refusal, "Review of part-b"):
+                landing.require_review_record(ctx, "part-b")
+
 
 class Repo(unittest.TestCase):
     def test_github_remotes(self):

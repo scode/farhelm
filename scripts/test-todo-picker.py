@@ -178,11 +178,90 @@ class EffortsTest(unittest.TestCase):
         self.assertIn("missing effort connect", err.getvalue())
         self.assertEqual([entry["key"] for entry in json.loads(out.getvalue())["entries"]], ["Ordinary."])
 
-    def test_only_one_current_step_and_only_while_open(self):
-        """The picker must not offer parallel increments or revive parked work by accident."""
+    def test_multiple_todos_and_plans_allowed_while_open(self):
+        """An effort sizes its horizon by confidence rather than a single-step cap, while still enforcing
+        openness and matching links between TODOs and plans.
+
+        Verifies that multiple unplanned TODOs across buckets, multiple queued plans, a merged plan covering
+        several linked TODOs, and a mix of in-review, queued and unplanned items all pass check_board and
+        report every item accurately, while paused/finished efforts and missing briefs are still refused.
+        """
         self.assertEqual(picker.skeleton(self.step, "Immediate")[0]["entries"][0]["effort"], "connect")
-        with self.assertRaisesRegex(picker.PickerError, "multiple TODOs"):
-            picker.check_board(self.root, self.step + "\n## Later\n- **Second.** Effort: `efforts/connect.md`.")
+        multi_todo = self.step + "\n## Later\n- **Second.** Effort: `efforts/connect.md`."
+        effort = picker.check_board(self.root, multi_todo)["connect"]
+        self.assertEqual(effort.state, "todo")
+        self.assertEqual(
+            effort.unplanned_todos,
+            [{"bucket": "Immediate", "key": "First."}, {"bucket": "Later", "key": "Second."}],
+        )
+
+        # Two queued plans (one covering two linked TODOs), two valid unplanned siblings in one bucket, a third
+        # unplanned sibling in another bucket, one report in review, and one dangling sibling.
+        self.index.write_text(
+            "- [pending] `first.md` — connect part 1\n- [held] `second.md` — connect part 2\n",
+            encoding="utf-8",
+        )
+        (self.queue / "first.md").write_text("## Effort\n\n`efforts/connect.md`\n", encoding="utf-8")
+        (self.queue / "second.md").write_text("## Effort\n\n`efforts/connect.md`\n", encoding="utf-8")
+        (self.queue / "landed.md").write_text("## Effort\n\n`efforts/connect.md`\n", encoding="utf-8")
+        self.reports.write_text("- [`landed`](reports/landed.report.md) landed 2026-10-01 in #1: done\n", encoding="utf-8")
+        mixed_todo = (
+            self.assigned
+            + "\n- **First-b.** Effort: `efforts/connect.md`. Plan: `plans/queue/first.md`."
+            + "\n## Later\n- **Third.** Effort: `efforts/connect.md`."
+            + "\n- **Fourth.** Effort: `efforts/connect.md`."
+        )
+        mixed = picker.check_board(self.root, mixed_todo)["connect"]
+        self.assertEqual(mixed.state, "review")
+        self.assertEqual(mixed.review_plans, ["landed"])
+        self.assertEqual(
+            mixed.plans,
+            [{"slug": "first", "queue_state": "pending"}, {"slug": "second", "queue_state": "held"}],
+        )
+        self.assertEqual(
+            mixed.unplanned_todos,
+            [{"bucket": "Later", "key": "Third."}, {"bucket": "Later", "key": "Fourth."}],
+        )
+        self.assertEqual(mixed.stale_todos, [])
+
+        # Adding a dangling sibling escalates `state` to `check source` while keeping all four lists intact,
+        # refuses strict `check`, and still leaves the valid same-bucket siblings selectable in `skeleton`.
+        mixed_with_stale = (
+            mixed_todo + "\n- **Stale.** Effort: `efforts/connect.md`. Plan: `plans/queue/abandoned.md`."
+        )
+        with self.assertRaisesRegex(picker.PickerError, "no queued plan abandoned"):
+            picker.check_board(self.root, mixed_with_stale, strict=True)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            stale_mixed = picker.check_board(self.root, mixed_with_stale, strict=False)["connect"]
+        self.assertIn("no queued plan abandoned", err.getvalue())
+        self.assertEqual(stale_mixed.state, "check source")
+        self.assertEqual(stale_mixed.review_plans, ["landed"])
+        self.assertEqual(
+            stale_mixed.plans,
+            [{"slug": "first", "queue_state": "pending"}, {"slug": "second", "queue_state": "held"}],
+        )
+        self.assertEqual(
+            stale_mixed.unplanned_todos,
+            [{"bucket": "Later", "key": "Third."}, {"bucket": "Later", "key": "Fourth."}],
+        )
+        self.assertEqual(
+            stale_mixed.stale_todos,
+            [{"bucket": "Later", "key": "Stale.", "plan": "abandoned"}],
+        )
+        todo_path = self.root / "TODO.md"
+        todo_path.write_text(mixed_with_stale, encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(picker.main(["--todo", str(todo_path), "skeleton", "--bucket", "Later"]), 0)
+        self.assertEqual(
+            [row["key"] for row in json.loads(out.getvalue())["entries"]],
+            ["Third.", "Fourth."],
+        )
+
+        # Reset queue/reports and verify paused/finished/missing rules still hold.
+        self.index.write_text("", encoding="utf-8")
+        self.reports.write_text("", encoding="utf-8")
+        for name in ("first.md", "second.md", "landed.md"):
+            (self.queue / name).unlink()
         for status in ("paused", "finished"):
             self.brief.write_text(f"# Connect\n\nStatus: {status}\n", encoding="utf-8")
             self.assertEqual(picker.check_board(self.root, "")["connect"].state, status)
@@ -207,10 +286,13 @@ class EffortsTest(unittest.TestCase):
         example = "~~~md\n## Effort\n\n`efforts/example.md`\n~~~\n"
         self.index.write_text(self.queued, encoding="utf-8")
         self.plan.write_text(example, encoding="utf-8")
-        self.assertIsNone(picker.check_board(self.root, self.step)["connect"].plan)
+        self.assertEqual(picker.check_board(self.root, self.step)["connect"].plans, [])
         linked = example + "## Effort\n\n`efforts/connect.md`\n"
         self.plan.write_text(linked, encoding="utf-8")
-        self.assertEqual(picker.check_board(self.root, self.assigned)["connect"].plan, "first")
+        self.assertEqual(
+            picker.check_board(self.root, self.assigned)["connect"].plans,
+            [{"slug": "first", "queue_state": "pending"}],
+        )
         with self.assertRaisesRegex(picker.PickerError, "missing effort link"):
             picker.check_board(self.root, "## Immediate\n- **First.** Plan: `plans/queue/first.md`.")
         self.plan.write_text(linked + "`efforts/extra.md`\n", encoding="utf-8")
@@ -218,33 +300,45 @@ class EffortsTest(unittest.TestCase):
             picker.check_board(self.root, self.assigned)
 
     def test_follow_up_and_approval_without_a_todo(self):
-        """A follow-up reuses the plan. Only approval frees the effort for another increment."""
-        def state(todo=""):
-            return picker.check_board(self.root, todo)["connect"].state
+        """A plan carries its effort link through review and follow-up even after its TODO is removed,
+        while allowing new linked TODOs or sibling plans to exist alongside a plan awaiting review.
+        """
+        def check(todo=""):
+            return picker.check_board(self.root, todo)["connect"]
 
-        self.assertEqual(state(self.step), "todo")
+        self.assertEqual(check(self.step).state, "todo")
         self.index.write_text(self.queued, encoding="utf-8")
         self.plan.touch()
-        with self.assertRaisesRegex(picker.PickerError, "matching plan"):
-            state(self.assigned)
+        # A TODO claiming effort `connect` and queued plan `first` must fail when `first` lacks `## Effort`.
+        with self.assertRaisesRegex(picker.PickerError, "does not link to effort connect"):
+            check(self.assigned)
+        # Also refuse when the plan links to a different effort than the TODO.
+        (self.root / "efforts/other.md").write_text("# Other\n\nStatus: open\n", encoding="utf-8")
+        self.plan.write_text("## Effort\n\n`efforts/other.md`\n", encoding="utf-8")
+        with self.assertRaisesRegex(picker.PickerError, "does not link to effort connect"):
+            check(self.assigned)
         self.plan.write_text("## Effort\n\n`efforts/connect.md`\n", encoding="utf-8")
-        self.assertEqual(state(self.assigned), "queued")
-        self.assertEqual(picker.check_board(self.root, self.assigned)["connect"].queue_state, "pending")
+        self.assertEqual(check(self.assigned).state, "queued")
+        self.assertEqual(check(self.assigned).plans, [{"slug": "first", "queue_state": "pending"}])
         self.index.write_text("", encoding="utf-8")
         self.reports.write_text("- [`first`](reports/first.report.md) landed 2026-10-01 in #1: done\n", encoding="utf-8")
-        self.assertEqual(state(), "review")
+        self.assertEqual(check().state, "review")
+        self.assertEqual(check().review_plans, ["first"])
         for status in ("paused", "finished"):
             self.brief.write_text(f"# Connect\n\nStatus: {status}\n", encoding="utf-8")
-            self.assertEqual(state(), "review")
+            self.assertEqual(check().state, "review")
         self.brief.write_text("# Connect\n\nStatus: open\n", encoding="utf-8")
-        with self.assertRaisesRegex(picker.PickerError, "matching plan"):
-            state(self.step)
+        # An unplanned linked TODO is valid alongside a plan awaiting review.
+        with_next = check(self.step)
+        self.assertEqual(with_next.state, "review")
+        self.assertEqual(with_next.review_plans, ["first"])
+        self.assertEqual(with_next.unplanned_todos, [{"bucket": "Immediate", "key": "First."}])
         self.reports.write_text("", encoding="utf-8")
         self.index.write_text(self.queued, encoding="utf-8")
-        self.assertEqual(state(), "queued")
+        self.assertEqual(check().state, "queued")
         self.index.write_text("", encoding="utf-8")
         self.plan.unlink()
-        self.assertEqual(state(), "reassess")
+        self.assertEqual(check().state, "reassess")
 
 
 class ValidationTest(unittest.TestCase):

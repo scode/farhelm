@@ -122,8 +122,8 @@ From a plain git clone of your own (never an executor's or the monitor's checkou
 - `landing.py --checkout <clone> review-page --out <dir>/page.html --monitor-status '<status line>' --total <n> <summaries.json>...`
   builds the review page's body fragment for the `interactive-artifact` skill from the readers' summaries (JSON arrays
   of `{slug, prs, summary, done, leftovers: [{text, decision_needed}]}`) and the reports in the clone. For a plan with a
-  `## Effort` section include a `recommendation` string in its object. Say what the last step taught us and give a
-  concrete next step or a reason to stop. The page looks up the brief via
+  `## Effort` section include a `recommendation` string in its object. Say what this plan taught us and recommend how
+  far ahead to plan next (concrete TODO(s) or existing queued work) or why to stop. The page looks up the brief via
   `python3 -B scripts/todo-picker.py efforts --review <slug>...` and gives the effort a separate picker.
 - `landing.py --checkout <clone> approve <slug>...` runs `queue approve` for each, from a fresh `origin/main` each time,
   and stops at the first failure. For linked plans first land the brief update per `plans/.agents/reviewing.md`. The

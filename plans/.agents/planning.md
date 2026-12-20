@@ -18,17 +18,17 @@ and a one-to-two sentence summary.
 
 - Apply the clean-main boundary, then work from the latest `main@origin`, so the page shows TODO.md as it is now.
 - Read `efforts/AGENTS.md` and run `python3 -B scripts/todo-picker.py efforts`. Its JSON output gives every effort's
-  state, and for an unplanned linked TODO (`state: "todo"`) names its `bucket` and `todo` key. Read each included
-  effort's brief (`efforts/<slug>.md`) for its objective, why the current step is next, or its reassessment question.
-  Surface stale references (including efforts in `check source`) separately and leave the affected work out of
-  selection. If effort discovery fails, report it and use the skeletons for the covered buckets' ordinary work only.
+  `state`, `unplanned_todos` (each with `bucket` and `key`), queued `plans`, `review_plans`, and `stale_todos`. Read
+  each included effort's brief (`efforts/<slug>.md`) for its objective, why this work is next, or its reassessment
+  questions. Surface stale references (including efforts in `check source`) separately and leave the affected work out
+  of selection. If effort discovery fails, report it and use the skeletons for the covered buckets' ordinary work only.
   Leave malformed buckets out. Compare diagnostics before and after planning so a pre-existing issue in unrelated work
   doesn't prevent planning or hide a new problem.
 - For each covered bucket (the four default buckets on the default flow, or the named bucket on a single-bucket flow),
   run `python3 -B scripts/todo-picker.py skeleton --bucket "<bucket>"` and save its output in your scratch directory
   (`AGENTS.md`, "Agent scratch space"). On the default flow, also run `skeleton --bucket "<bucket>"` for any other
-  bucket that holds an unplanned effort-linked TODO reported by `efforts` (`state: "todo"`), and take only the
-  effort-linked entries reported as `state: "todo"` (matching their `todo` key in that skeleton) — do not pull unrelated
+  bucket appearing in any effort's `unplanned_todos` (regardless of whether the effort also has queued or in-review
+  plans), and take only the listed effort-linked entries (matching their `key` in that skeleton) — do not pull unrelated
   unlinked entries from outside the four default buckets onto the page. Each skeleton lists every entry without a plan,
   in file order, and reports the skipped ones on stderr. Leave malformed buckets out and report them.
 - Fill in each included entry's `label` (a few words) and `tldr` (what it is and, when the entry says so, why or the
@@ -38,17 +38,17 @@ and a one-to-two sentence summary.
   mapped to each entry's bucket and key (keys are unique only within a bucket), a "plan this" choice and a free-text
   field for instructions:
   - On the default page, group all unplanned effort-linked TODO entries by effort (regardless of which bucket they live
-    in), showing each effort's title, `efforts/<slug>.md` path, objective and why this step is next alongside its linked
-    item(s), and noting each item's TODO.md bucket (and subsection, if any) so the maintainer sees where it lives. When
-    an effort-linked entry also lives in one of the four default buckets, show it only under its effort group rather
-    than twice on the page. Group the remaining ordinary unplanned entries from the four default buckets under their
-    bucket's name, in TODO.md's order, and within a bucket under their TODO.md subsection headings when present, keeping
-    entries directly under the bucket separate.
-  - On the default page only, separately show open efforts marked `reassess` with their reassessment question and a
+    in), showing each effort's title, `efforts/<slug>.md` path, objective, any plans already queued or awaiting review,
+    and why this work is next alongside its linked item(s), and noting each item's TODO.md bucket (and subsection, if
+    any) so the maintainer sees where it lives. When an effort-linked entry also lives in one of the four default
+    buckets, show it only under its effort group rather than twice on the page. Group the remaining ordinary unplanned
+    entries from the four default buckets under their bucket's name, in TODO.md's order, and within a bucket under their
+    TODO.md subsection headings when present, keeping entries directly under the bucket separate.
+  - On the default page only, separately show open efforts marked `reassess` with their reassessment questions and a
     free-text field to discuss next steps. Use separate IDs, no plan checkbox and no defaults for these. Text there
-    starts a discussion only; agree and capture a concrete TODO before offering it for planning.
+    starts a discussion only; agree and capture concrete TODO(s) before offering them for planning.
   - On a named single-bucket page ("todo planning flow for <bucket>"), keep all unplanned entries in that bucket's
-    TODO.md order (and subsection headings when present), showing the effort's title, path, objective and why this step
+    TODO.md order (and subsection headings when present), showing the effort's title, path, objective and why this work
     is next alongside any linked entry. Do not include effort-linked entries from other buckets or the `reassess`
     section.
   - Unless the maintainer asks otherwise, pre-check "plan this" for every unplanned entry in the Immediate bucket —
@@ -83,13 +83,19 @@ Never reuse a slug that has ever existed under `plans/`: `queue check-slug <slug
 working log still exists as its record (`plans/.agents/outside-files.md`, "Files outside the repository") and a new plan
 with that name would resume from it.
 
-For a linked TODO read `efforts/AGENTS.md` and its brief before drafting or revising. Keep the increment in its own
-plan. Give the spec reviewer the brief alongside the verbatim TODO. Carry its constraints, the reassessment question and
-the stopping point into the goal. The selected TODO defines the scope. Leave tentative later steps out. Add a
-`## Effort` section before `## Spec compliance` containing only the path `efforts/<slug>.md` in backticks. Keep that
-section on revisions and the TODO's link when appending the assignment. Tell the executor in the goal itself to report
-what it learned and recommend a next step or stopping, leaving the brief and any successor to review. That way an
-executor already waiting for work gets the instruction when it reads the freshly fetched plan.
+For linked TODO(s), read `efforts/AGENTS.md` and the effort brief before drafting or revising. Multiple plans for one
+effort may be queued in the same planning sitting when confidence warrants it — keep each clearly separable piece of
+work in its own plan (ordered with `(after ...)` where needed) rather than squishing separate work into one large
+multi-PR plan, and keep effort work separate from unrelated non-effort TODOs so the `## Effort` link stays clear. (As
+with ordinary TODOs, merging two very tightly coupled TODOs from the same effort still needs the maintainer's
+agreement.) When drafting, suggest adjusting the horizon if clearly settled work could be planned in the same sitting or
+if part of the selection is still too uncertain. Give the spec reviewer the brief alongside the verbatim TODO(s). Carry
+the brief's constraints, the relevant reassessment questions and the stopping point into the goal. The selected TODO(s)
+define the scope; leave uncertain later work out. Add a `## Effort` section before `## Spec compliance` containing only
+the path `efforts/<slug>.md` in backticks. Keep that section on revisions and keep each covered TODO's link when
+appending the assignment. Tell the executor in the goal itself to report what it learned and recommend how much to take
+on next (or stopping), leaving the brief and any new TODOs to review. That way an executor already waiting for work gets
+the instruction when it reads the freshly fetched plan.
 
 For each plan, run `scode-build-goal` with the entry's text (and whatever the maintainer said about it) as the goal,
 with these overrides on top of the skill's own rules:
@@ -157,8 +163,9 @@ with these overrides on top of the skill's own rules:
   "Executing one plan", step 8, says what the executor does with it). A request to revise the plan may revise this
   section too.
 - A TODO plan's last code PR removes the TODO entries it covers. If the maintainer explicitly retains a remainder,
-  replace its assignment with ``From plan `<slug>`.`` so the picker can offer the remainder. For a linked step remove
-  the effort link too. Decide any successor in review. Never pre-file it from the goal.
+  replace its assignment with ``From plan `<slug>`.`` so the picker can offer the remainder, keeping its `Effort:` link
+  if the remainder still belongs to the effort. Never pre-file new effort TODOs from the goal; decide follow-up work in
+  review.
 - The done criterion: every PR exists and has passed its review gate, and the latest `## Decisions` entry, if any, is
   satisfied. Delivering the report is the executor's closing step, not part of the goal.
 - The unattended fallback blocks per `plans/.agents/executing.md`, "Executing one plan" (Blocking), and states the rule
@@ -187,12 +194,13 @@ same time as any other, and a plan listed later can start, deliver and land befo
 (`plans/.agents/executing.md`, "Picking: "pick a plan to execute", "execute the next plan"", prefers the oldest eligible
 plan, but skips it when it would conflict with unlanded work). Listing one plan below another orders nothing. The only
 ordering between plans is `(after x.md)`, and that holds the dependent plan back until the monitor has landed `x.md`,
-which waits on the maintainer only if `x.md` or its landing blocks. When pieces of work must be built in a particular
-order, or one of them touches much of what the others touch (a broad rename that every other change would rebase across,
-say), keep them in one plan whose goal builds them as one stack in that order; for separate TODO entries that is a merge
-to propose, as the first paragraph of this section says. Do not split such work into separate plans on the assumption
-that a later plan runs after an earlier one: without a dependency they may run concurrently and conflict, and with one
-the later work idles until the earlier work lands.
+which waits on the maintainer only if `x.md` or its landing blocks. Use `(after x.md)` when separate, independently
+landable plans need ordering (for example, when one plan introduces a shared type or policy that another builds on, or
+does a broad rename the other would rebase across): waiting on `x.md` to land keeps each plan smaller and easier to
+execute and review than squishing distinct features into one large multi-PR plan. Reserve merging separate TODOs into
+one plan for tightly coupled changes that do not make sense to land or review apart, and only with the maintainer's
+agreement. Do not split ordered work into separate plans without `(after ...)` on the assumption that queue order runs
+them in sequence.
 
 When every plan in the request is written, land them as one commit and one PR per the `jjstack` skill, on top of the
 latest `main@origin`: the plan files, their `INDEX.md` lines, and the TODO.md references, all together. Validate with

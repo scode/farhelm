@@ -25,9 +25,9 @@ step. Every entry, not a selection — the point is to see the whole board at a 
 of each line so an entry can be referred to by name afterwards.
 
 For linked entries, name the effort. Also run `python3 -B scripts/todo-picker.py efforts` and show a separate short list
-of open and paused efforts, including those without a TODO. Say what's queued (call out held and blocked plans),
-awaiting review, ready for reassessment or awaiting source repair. Include finished efforts only on request or when
-their report still awaits approval.
+of open and paused efforts, including those without any TODO. Say what's unplanned, queued (call out held and blocked
+plans), awaiting review, ready for reassessment or awaiting source repair. Include finished efforts only on request or
+when any of their reports still await approval.
 
 ### Todo flow
 
@@ -48,7 +48,7 @@ investigation, no reproduction attempt, no reading the code to check or refine t
 it. A pasted screenshot is the one thing to interpret, because it has to become words. Investigate, reproduce or
 interpret the issue first only when the same request asks for it; the job of a capture is to get the item onto main
 before it is forgotten, and the diagnosis belongs to whatever work later addresses it. The file's own shape is the only
-other addition for an ordinary TODO. For an effort, also capture the agreed brief and any requested link.
+other addition for an ordinary TODO. For an effort, also capture the agreed brief and any requested links.
 
 Before adding or revising an entry, and before answering any question about what TODO.md currently holds (a "tldr todo"
 included), fetch and rebase the working copy onto the latest main per jjstack: `jj git fetch`, then rebase the

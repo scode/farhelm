@@ -27,7 +27,7 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 Only a final ``Plan: `plans/queue/<slug>.md`.`` assigns an entry to a queued plan. Use ``From plan `<slug>`.`` for the
 origin of a decision or leftover. The picker still offers those entries. An optional ``Effort: `efforts/<slug>.md`.``
-links the current step to its larger objective and goes before any assignment (`efforts/AGENTS.md`).
+links an entry to its larger effort and goes before any assignment (`efforts/AGENTS.md`).
 
 ## Definite simplification
 
