@@ -335,8 +335,41 @@ pub(super) fn waiting_agents() -> String {
             and_list(&trust)
         ));
     }
-    words.push("Other agents never show as waiting.".to_owned());
+    words.push(
+        "Farhelm can't tell automatically when other agents are waiting. If any agent reports that it's \
+         blocked, its session shows as waiting. The \"Agent is blocked\" switch below controls alerts for those reports."
+            .to_owned(),
+    );
     words.join(" ")
+}
+
+/// Only the lower-case prompt names are searchable. Including the generated agent list could put
+/// Notifications ahead of an agent's own page in search results (R-JTDBW).
+pub(super) fn waiting_search_synonyms() -> Vec<&'static str> {
+    waiting_terms(
+        LaunchHarness::BUILT_INS
+            .iter()
+            .map(|harness| harness.agent_kind().waiting_alert_support()),
+    )
+}
+
+/// A term belongs in search only while at least one built-in advertises the corresponding kind of wait.
+#[warn(clippy::wildcard_enum_match_arm)]
+fn waiting_terms(support: impl IntoIterator<Item = WaitingAlertSupport>) -> Vec<&'static str> {
+    let mut terms = Vec::new();
+    for capability in support {
+        let words = match capability {
+            WaitingAlertSupport::QuestionsAndApprovals => ["questions", "approvals"],
+            WaitingAlertSupport::WorkspaceTrustOnly => ["folder-trust", "prompts"],
+            WaitingAlertSupport::None => continue,
+        };
+        for word in words {
+            if !terms.contains(&word) {
+                terms.push(word);
+            }
+        }
+    }
+    terms
 }
 
 /// `names` as English joins them: "A", "A and B", "A, B and C".
@@ -1543,13 +1576,42 @@ mod tests {
     /// Pin the switch's exact wording so adding a built-in or changing its coverage requires a deliberate
     /// review of what Settings promises. Codex, Claude Code, Muse Code and Antigravity (ACP) appear in
     /// `LaunchHarness::BUILT_INS` order for questions and approvals. Only the terminal version of Antigravity
-    /// appears for folder trust alone. Agents that never report Waiting stay unnamed.
+    /// appears for folder trust alone. Even an unnamed agent can report itself blocked, which shows as
+    /// waiting but has its own alert switch.
     #[test]
     fn the_waiting_switch_names_the_agents_whose_waits_are_read() {
         assert_eq!(
             waiting_agents(),
             "Covers questions and approvals in Codex, Claude Code, Muse Code and Antigravity (ACP). \
-             In Antigravity, only folder-trust prompts. Other agents never show as waiting."
+             In Antigravity, only folder-trust prompts. Farhelm can't tell automatically when other agents \
+             are waiting. If any agent reports that it's blocked, its session shows as waiting. \
+             The \"Agent is blocked\" switch below controls alerts for those reports."
+        );
+    }
+
+    /// Today's built-ins cover both kinds of prompt, so searching the full catalog alone wouldn't catch
+    /// a term that stayed searchable after the last agent supporting it went away.
+    #[test]
+    fn waiting_terms_follow_the_available_capabilities() {
+        use WaitingAlertSupport::{QuestionsAndApprovals, WorkspaceTrustOnly};
+
+        assert!(waiting_terms([WaitingAlertSupport::None]).is_empty());
+        assert_eq!(
+            waiting_terms([QuestionsAndApprovals]),
+            ["questions", "approvals"]
+        );
+        assert_eq!(
+            waiting_terms([WorkspaceTrustOnly]),
+            ["folder-trust", "prompts"]
+        );
+        assert_eq!(
+            waiting_terms([
+                QuestionsAndApprovals,
+                WaitingAlertSupport::None,
+                WorkspaceTrustOnly,
+                QuestionsAndApprovals,
+            ]),
+            ["questions", "approvals", "folder-trust", "prompts"]
         );
     }
 

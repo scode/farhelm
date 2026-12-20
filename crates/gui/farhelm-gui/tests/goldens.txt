@@ -426,8 +426,8 @@ linux/settings-notifications--dark.png 3194a5eac94cf31aaaf2ac149c43ad2ffe5b46dc
 linux/settings-notifications--light.png 2caa75354a176ee0adfa830b02d2a41339399986
 linux/settings-notifications-close-refused--dark.png edb019cea0cf2666c956deb0355450d9491a6ce6
 linux/settings-notifications-close-refused--light.png 184666ba2690050d23d378539aff7cfb51ed5333
-linux/settings-notifications-edited--dark.png 62d7da4c52abfdaee7846e069cbac9c32d7d91e4
-linux/settings-notifications-edited--light.png 5dc025cf21eae8f959b4ff483738a802cd89045e
+linux/settings-notifications-edited--dark.png d335c8099d26f3bb69868cf19628426e0567f888
+linux/settings-notifications-edited--light.png 22f19a3ca8ff5845ff3f66273de65d726817c1dc
 linux/settings-pi--dark.png 2df81afc920f666f18e2655bc25e3b59ff8af942
 linux/settings-pi--light.png df7b25f6a1ceecc5b2a59843267648c4c4bbd51e
 linux/settings-recipe-editor--dark.png 043275edf1ba802fef5e8a1df5fbafbe40b4a71b
@@ -470,8 +470,8 @@ linux/settings-transfer--dark.png 262bdc6a95fa7873a103ffbdd6302f2ac57c54a6
 linux/settings-transfer--light.png cc3584476cc1efc2989503ce4bd07f9b4d6ae6ae
 linux/settings-tunnel-question-over-terminal--dark.png 06756c44489cb4f932ccb04d52c71d4fceec8fad
 linux/settings-tunnel-question-over-terminal--light.png d78facd0f2ae092dd471c60b0e06e7cb5d33c6fb
-linux/settings-unsaved--dark.png 5e199c8d9a09966a8017c6af11b6a9a364d0227d
-linux/settings-unsaved--light.png 5f0e3497e2a1c84a10a353a7a48b2e55308bc2f5
+linux/settings-unsaved--dark.png 1f1ef7026d6618c1d5bde3af8bc56c4d189b6c75
+linux/settings-unsaved--light.png 52720edf0d5289115c8568f212eb9addf1255622
 linux/solid-button-danger-held--dark.png 90ccd0f77da0946224c592547b42300ea1864c31
 linux/solid-button-danger-held--light.png 054d2c8e6efe21df9bc294995731314ca69a973c
 linux/solid-button-danger-hover--dark.png 35e9d6c249d2d14526cb2c7ae68de42ccf9cca04

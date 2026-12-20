@@ -1161,6 +1161,10 @@ retired: R-M5WZD
 - 2026-12-14 (R-EJJ1R): reconciled with the confirmed configuration import (R-D49ES): an explicit, confirmed import
   replaces all portable configuration, changes an agent or the command line made included, so it joins the exceptions to
   GUI writes never undoing such changes; source: the `config-export-import` plan's spec compliance list
+- 2026-12-19 (R-JTDBW): the maintainer confirmed in the `notifications-waiting-copy` plan that Settings search skips
+  dynamically listed built-in agent names outside Agents so those lists can't outrank an agent's own page. The waiting
+  switch takes its synonyms (`questions`, `approvals`, `folder-trust`, `prompts`) from the built-ins'
+  `WaitingAlertSupport`.
 
 ## Desktop app chrome
 

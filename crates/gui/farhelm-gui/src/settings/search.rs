@@ -53,6 +53,16 @@ pub(super) enum Target {
     Transfer(transfer::Control),
 }
 
+/// The waiting switch adds prompt names to the same search terms as the other push alerts.
+const NTFY_SYNONYMS: &str = "push phone";
+
+/// Search terms that never appear as excerpts. Ordinary synonyms match anywhere. Prompt names come
+/// folded and match at word starts so "omp" won't find the waiting switch through "prompts" (R-JTDBW).
+struct Synonyms {
+    substrings: &'static str,
+    prefixes: Vec<&'static str>,
+}
+
 /// The synonyms shared by the controls under the Quiet hours switch: its hour selects, which focus their own control,
 /// and its priority segments, which land at the top of the section. Their targets differ, so they need two match arms.
 const QUIET_HOURS_PARTS_SYNONYMS: &str =
@@ -100,7 +110,8 @@ impl Entry {
 
     /// Terms may match across different fields of the same entry. A section-name term matches all of its entries.
     fn matches(&self, words: &[String]) -> bool {
-        let fields: Vec<_> = [self.section.label(), self.synonyms(), self.label]
+        let synonyms = self.synonyms();
+        let fields: Vec<_> = [self.section.label(), synonyms.substrings, self.label]
             .into_iter()
             .chain(
                 self.help
@@ -110,9 +121,14 @@ impl Entry {
             )
             .map(fold)
             .collect();
-        words
-            .iter()
-            .all(|word| fields.iter().any(|field| field.contains(word)))
+        words.iter().all(|word| {
+            fields.iter().any(|field| field.contains(word))
+                || synonyms.prefixes.iter().any(|term| {
+                    // Both "folder-tr" and "trust" should find "folder-trust".
+                    term.starts_with(word)
+                        || term.split('-').skip(1).any(|part| part.starts_with(word))
+                })
+        })
     }
 
     /// Prefer the help line that actually contains the query. Keep a little context when the first match would sit
@@ -151,9 +167,10 @@ impl Entry {
         (&line[start..], start > 0)
     }
 
-    /// A synonym names the setting it leads to. A section name is the way to list the whole section.
-    fn synonyms(&self) -> &'static str {
-        match (&self.section, self.target) {
+    /// The waiting switch adds the built-ins' prompt names to the ordinary push alert terms.
+    fn synonyms(&self) -> Synonyms {
+        let mut prefixes = Vec::new();
+        let substrings = match (&self.section, self.target) {
             (Section::Appearance, _) => "dark mode light theme color colour",
             (Section::Hosts, Target::Choice(Choice::AutoUpdateRemoteHosts)) => {
                 "update upgrade server"
@@ -194,7 +211,11 @@ impl Entry {
             (Section::Notifications, Target::Top) if self.id == ntfy::QUIET_PRIORITY_ID => {
                 QUIET_HOURS_PARTS_SYNONYMS
             }
-            (Section::Notifications, _) => "push phone",
+            (Section::Notifications, Target::NtfySwitch(ntfy::Switch::Waiting)) => {
+                prefixes = ntfy::waiting_search_synonyms();
+                NTFY_SYNONYMS
+            }
+            (Section::Notifications, _) => NTFY_SYNONYMS,
             (Section::App, _) => "update upgrade version",
             // How someone moving to a new laptop asks for this page without knowing its name.
             (Section::Transfer, _) => {
@@ -204,6 +225,10 @@ impl Entry {
                 "custom agents wrapper registration harness conversation report resume"
             }
             _ => "",
+        };
+        Synonyms {
+            substrings,
+            prefixes,
         }
     }
 }

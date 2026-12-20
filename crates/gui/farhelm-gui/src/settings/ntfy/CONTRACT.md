@@ -3,6 +3,7 @@ summary = "Settings → Notifications: the Blocked agents and ntfy alerts cards 
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/store"]
 wire_depends = ["crates/farhelm-helm/src/notices","crates/farhelm-helm/src/ui_channel"]
 implements = ["notifications-alerts","agent-integration","settings-and-preferences","keyboard-focus","desktop-chrome-and-ui"]
+implements_rules = ["R-TJ3KT"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/settings/ntfy.rs"

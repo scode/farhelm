@@ -156,6 +156,105 @@ fn words_match_across_fields_and_sections_keep_their_order() {
     );
 }
 
+/// The waiting note's prompt names are searchable alongside the usual push alert terms. A synonym hit
+/// should still show the switch's ordinary help, never a list of search terms.
+#[test]
+fn waiting_search_finds_the_supported_prompts() {
+    let entries = catalog(Platform::Linux);
+    let waiting = entries
+        .iter()
+        .find(|entry| entry.id == "ntfy-waiting")
+        .unwrap();
+    for query in [
+        "questions",
+        "approvals",
+        "folder-trust",
+        "prompts",
+        "push",
+        "phone",
+    ] {
+        let words = [fold(query)];
+        assert!(waiting.matches(&words), "{query:?}");
+        assert_eq!(
+            waiting.excerpt(&words).0,
+            super::ntfy::Switch::Waiting.words().2
+        );
+    }
+}
+
+/// A substring of "prompts" would add the waiting switch to OMP searches. Restrict only the prompt
+/// terms to word starts, including the start of either half of "folder-trust". Substrings of "push"
+/// and "phone" must still work on the same switch.
+#[test]
+fn waiting_prompt_prefixes_keep_omp_out_of_the_waiting_results() {
+    let entries = catalog(Platform::Linux);
+    let waiting = entries
+        .iter()
+        .find(|entry| entry.id == "ntfy-waiting")
+        .unwrap();
+    for query in [
+        "prompt",
+        "approv",
+        "question",
+        "folder-tr",
+        "trus",
+        "ush",
+        "hone",
+    ] {
+        assert!(waiting.matches(&[fold(query)]), "{query:?}");
+    }
+    for query in ["OMP", "proval", "older-tr", "rust"] {
+        assert!(!waiting.matches(&[fold(query)]), "{query:?}");
+    }
+}
+
+/// A generic trust query finds both the waiting alert and the agents' trust settings. Enter opens
+/// the alert first because results follow section order even when only a synonym matched.
+#[test]
+fn folder_trust_finds_the_waiting_alert_before_agent_settings() {
+    let entries = catalog(Platform::Linux);
+    for query in ["trust", "folder trust"] {
+        let words: Vec<_> = query.split_whitespace().map(fold).collect();
+        let mut hits = entries.iter().filter(|entry| entry.matches(&words));
+        assert_eq!(
+            hits.next().map(|entry| entry.id),
+            Some("ntfy-waiting"),
+            "{query:?}"
+        );
+        assert!(
+            hits.any(|entry| matches!(entry.target, Target::Trust(_))),
+            "{query:?}"
+        );
+    }
+}
+
+/// Notifications precedes Agents in the catalog. Including either card's generated list of names in
+/// the index would take a user looking for an agent's settings to Notifications first.
+#[test]
+fn agent_names_find_the_agents_own_settings_first() {
+    let entries = catalog(Platform::Linux);
+    let waiting = entries
+        .iter()
+        .find(|entry| entry.id == "ntfy-waiting")
+        .unwrap();
+    for (query, harness) in [
+        ("codex", LaunchHarness::Codex),
+        ("claude", LaunchHarness::Claude),
+        ("muse", LaunchHarness::Muse),
+        ("antigravity", LaunchHarness::Antigravity),
+        ("claude folder trust", LaunchHarness::Claude),
+    ] {
+        let words: Vec<_> = query.split_whitespace().map(fold).collect();
+        assert!(!waiting.matches(&words), "{query:?}");
+        let first = entries.iter().find(|entry| entry.matches(&words));
+        assert_eq!(
+            first.map(|entry| &entry.section),
+            Some(&Section::Agent(harness)),
+            "{query:?}"
+        );
+    }
+}
+
 /// Mixed-length UTF-8 case conversions and overlapping hits must still produce sorted source ranges that GPUI can
 /// paint. A match on the leading expansion of dotted I colors the original character as one unit.
 #[test]
