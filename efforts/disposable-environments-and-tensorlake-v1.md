@@ -328,3 +328,26 @@ if the recipe editor layout is already clear).
   - **Step 1c: auto-suspend idle billed environments.** (`## Plan follow-ups`, ordered after Step 1d.)
   - **Show the actual provider error reason on failed environment deletes in sidebar attention.** (`## Plan follow-ups`,
     surface the actual failure reason directly with no redaction or hiding.)
+
+## Review of disposable-bulk-lifecycle
+
+- **Landed PRs:** [#5819](https://github.com/scode/farhelm/pull/5819/changes),
+  [#5824](https://github.com/scode/farhelm/pull/5824/changes),
+  [#5827](https://github.com/scode/farhelm/pull/5827/changes).
+- **What was learned:** Step 1d delivered grouped bulk `Suspend`, `Resume`, and `Stop and suspend` across the marked bar
+  and combined marked right-click menu for session-owned Tensorlake sandboxes and Podman containers (hiding disabled
+  plain `Stop` when every non-retired marked row is a billed sandbox with no unresolved hosts, grouping activity reads
+  and confirmations by host, and completing every selected Stop on a host sequentially before suspending once only if
+  every Stop finished cleanly). Keeping single-session and grouped `Stop and suspend` separate avoided introducing an
+  uncoordinated third lock map in `ConnectionManager`, and because a grouped Stop can outlive the desktop's 20-second
+  reply wait, Step 1c's helm-owned idle auto-suspend timer must account for in-flight Stop work on both the
+  single-session and grouped paths while recording suspension timestamp and cause in provider-neutral columns. Review
+  also noted that bulk `Stop and suspend` stays offered for an offline host and fails at the helm with row errors
+  (matching bulk plain `Stop`), while single-session `Stop and suspend` disables offline rows upfront; no change was
+  requested.
+- **Decision (2026-12-20):** **Continue** (`Status: open`). No new TODOs needed; keep the two remaining Wave 1 TODOs
+  already captured in `TODO.md` (`## Plan follow-ups`) to plan together in the next planning sitting as two separate
+  focused plans, leaving Wave 2 in the brief until Wave 1 lands and passes its checkpoint:
+  - **Step 1c: auto-suspend idle billed environments.** (`## Plan follow-ups`.)
+  - **Show the actual provider error reason on failed environment deletes in sidebar attention.**
+    (`## Plan follow-ups`.)
