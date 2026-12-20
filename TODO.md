@@ -37,7 +37,29 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Fix `launcher::pending_tests::the_window_keeps_working_while_a_create_is_out` failing on `main`.** This desktop test
+  (`crates/gui/farhelm-gui/src/launcher/pending_tests.rs`) has failed deterministically since `#5797` made Stop require
+  the session's host to exist in the host registry. The test's sessions run on a host its fixture never registers, so
+  Stop stays disabled; register the session's host in the test setup and verify the test passes again. From plan
+  `disposable-visibility-and-vocab`.
+
+- **Fix misleading wait copy on disabled session controls when another helm owns a suspending sandbox.** When another
+  Farhelm helm owns a sandbox and **Retry** observes it suspending
+  (`HostStateView::OwnedElsewhere { suspending_observed_at: Some(_), .. }`), disabled session controls in
+  `crates/gui/farhelm-gui/src/session_list/availability.rs` say `"Wait for the host to finish changing state"`, even
+  though automatic checks stop behind an ownership refusal and only clicking **Retry** in Hosts checks again. Update
+  that wording to align with the Suspend confirmation dialog's `"Check its status in Hosts"` copy and add a test for
+  that state. From plan `disposable-visibility-and-vocab`.
+
 ## Plan follow-ups
+
+- **Show the actual provider error reason on failed environment deletes in sidebar attention.** When deleting a
+  disposable environment fails (`HostStateView::Deleting { failure: Some(_) }`), the sidebar attention row currently
+  shows only **Delete failed** and leaves the provider's error reason in Hosts, even though `R-4S0RT` requires the
+  sidebar attention area to show the reason. Surface the actual failure reason directly in sidebar attention (no
+  redaction or hiding of why deletion failed) while keeping the link to Hosts (**Details**) for retry and preserving
+  `HostText` escaping (`R-07RYQ`). From plan `disposable-visibility-and-vocab`. Effort:
+  `efforts/disposable-environments-and-tensorlake-v1.md`.
 
 - **Step 1d: grouped bulk Suspend, Resume, and Stop and suspend.** Part of finishing Wave 1 in one planning sitting
   (queue ahead of 1c; order `(after 1b)` if 1b's shared type renames would cause rebase churn). Support bulk lifecycle
