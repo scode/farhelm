@@ -133,3 +133,77 @@ eleven wording suggestions. I applied seven, including the shared recipe label a
 verified the wording changes locally. I kept the explicit explanation of who stopped a check, the complete SSH
 diagnostic, the quoted credential refusal and the actual settings check status. An exit status alone doesn't prove that
 a file is a symlink.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since the stack's base, main gained only the queue's own bookkeeping (this plan's
+report delivery), so there was nothing for the stack to interact with and the cross-plan review had nothing to compare.
+The rebase applied without conflicts, and the stack's combined diff after it is byte for byte the one the executor
+delivered.
+
+#### The earlier landing attempt
+
+The previous delivery was stopped at landing on 2026-12-19. The startup PATH lookup closed its end of the channel that
+carries the login shell's error output as soon as the shell exited, so a background job started by your login startup
+files could be killed the next time it wrote an error. The landing monitor answered on your behalf: keep the channel
+open, and once the app has set its PATH, keep reading and discarding that output in the background. That call is in
+TODO.md's "Plan decisions to revisit" list.
+
+This delivery does that. After a successful lookup the app sets PATH while it still runs a single thread, then starts
+one background reader that discards the shell's leftover error output until the last background job closes it. Startup
+never waits for those jobs, and nothing is written to disk. A new test starts a background job that writes more than the
+channel can hold after the lookup has finished, and checks that the write completes. The startup PATH rule (R-GNYSX) now
+says this. The spec history records the drain-and-discard choice as the monitor's call, not yours, and keeps it separate
+from your earlier confirmation of what the startup refusal shows.
+
+The three smaller fixes the monitor's answer to the block asked for are also in. The promise that credential errors
+never reach logs now covers only errors about unreadable stored JSON that holds secrets, matching the approved rule that
+host credential choices, which carry only names and URLs, may be quoted. The SSH sign-in promise now says that an answer
+SSH echoes in its own error text can reach the app's display and what you copy, but never logs, saved state or agent
+replies. The supervisor's warning when it cannot save an agent's model and effort now includes the full chain of causes.
+
+One new failure mode comes with the reader: if the operating system refuses to start that one thread, the app refuses to
+start, saying it could not keep reading the login shell's error output. That needs a system already out of threads.
+
+The executor also made further fixes after its own reviews: invisible characters in Podman errors are now spelled out,
+so two paths that differ only by a direction control no longer look identical. A command's exit status is kept when long
+output fills the excerpt, and a build failure whose cleanup also fails shows both causes. The executor's final
+whole-stack spec review covered all of these.
+
+#### The landing's spec review
+
+Skipped: the rebase left the stack unchanged and nothing else landed, which are the conditions under which the landing
+relies on the executor's own review. The executor's whole-stack spec review finished with no open findings: a four-part
+review, then fresh delta reviews of each fix, the last passing at 5119222f, followed by changes to message strings only,
+which the executor verified locally. This was the round's only plan. Main gained only queue bookkeeping since the
+stack's base. The rebased stack's diff is identical to the delivered one.
+
+#### Fixes the landing made
+
+None. Nothing in the executor's report became untrue.
+
+#### Checks
+
+Checks run now, on the stack rebased onto the latest main, which is the tree that landed:
+`python3 -B scripts/spec-for check` (0 errors), `cargo fmt -- --check` for helm, supervisor, common, desktop and proto,
+`dprint check` on the changed Markdown, `python3 releasing/check-changelog.py format`,
+`python3 -B scripts/todo-picker.py check`, `python3 scripts/check-agents-md.py`,
+`python -B scripts/check-test-sleeps.py` (no unexplained delays) and `git diff --check` on the stack's changes. All
+passed. After the merges, the landing confirmed that main matches the tested tree apart from the queue's own files.
+
+These ran on an arm64 Linux test machine against the same tree. Both passed:
+
+- `cargo clippy --all-targets -- -D warnings` (whole workspace).
+- The recorder run of
+  `cargo nextest run --lib -p farhelm-helm -p farhelm-supervisor -p farhelm-common -p farhelm-desktop -p farhelm-proto`
+  (run 2cf20afe-20dc-4aeb-b1d4-21d1d0a8b9e3, 4,963 passed, no runtime skip messages). This includes the new test of a
+  background job writing after the startup PATH lookup, and every other startup PATH lookup test.
+
+Reused: none of the executor's runs; the runs above repeat and widen its selection on the rebased stack.
+
+Skipped: the end-to-end suites, GUI snapshot tests, installer and live service tests. The changes are diagnostics on
+existing paths plus the startup reader, with no layout, wire format or rendered scene changes, and the library tests
+cover the failed commands and replies with local fixtures, as the report says. The desktop's startup wiring of the
+reader is a single call made before anything else starts, and the new library test exercises that same call.

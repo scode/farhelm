@@ -6,3 +6,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`wrapped-link-underline`](reports/wrapped-link-underline.report.md) landed 2026-12-19 in #5767, #5769: Unify multi-row terminal link extent, underline full wrapped links, and fix wrapped-link false warnings
 - [`drift-credential-delivery`](reports/drift-credential-delivery.report.md) landed 2026-12-19 in #5764: Add zero-cost loopback drift tests for Claude and Codex endpoint credential delivery
 - [`new-terminal-button-placement`](reports/new-terminal-button-placement.report.md) landed 2026-12-19 in #5772: Unpin New terminal (+) button when tabs fit and disarm new-tab hover close
+- [`redaction-audit`](reports/redaction-audit.report.md) landed 2026-12-20 in #5758, #5762, #5766, #5770: Audit and relax overzealous redaction across Farhelm
