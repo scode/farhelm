@@ -8,3 +8,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`new-terminal-button-placement`](reports/new-terminal-button-placement.report.md) landed 2026-12-19 in #5772: Unpin New terminal (+) button when tabs fit and disarm new-tab hover close
 - [`redaction-audit`](reports/redaction-audit.report.md) landed 2026-12-20 in #5758, #5762, #5766, #5770: Audit and relax overzealous redaction across Farhelm
 - [`muse-model-catalog`](reports/muse-model-catalog.report.md) landed 2026-12-20 in #5776: Update the Muse model catalog to the three current models and their verified per-model effort tiers
+- [`claude-tokenless-endpoint`](reports/claude-tokenless-endpoint.report.md) landed 2026-12-20 in #5777: Fix Claude Code tokenless custom endpoints with a fixed placeholder token and pass the Claude tokenless credential drift check
