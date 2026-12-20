@@ -3207,10 +3207,10 @@ pub(crate) async fn do_stop_session(
 
 /// `POST /api/sessions/{id}/stop` — return Stop's partial-cleanup notice,
 /// or an empty object when every terminal tab closed. An empty request body
-/// remains accepted, including with a JSON content type, for older callers. An
-/// `id` the merged view does not know is a 404 from [`route_session`]
-/// before any host is contacted, and a session whose host is not connected
-/// is a 409 naming that state.
+/// remains accepted, including with a JSON content type, for older callers.
+/// Routing still refuses an unknown session with 404 and a disconnected
+/// host with 409 naming that state. On a routable session, a host requiring
+/// Stop and suspend gets a 409 before the supervisor hears about the Stop.
 pub(crate) async fn stop_session(
     State(state): State<Arc<AppState>>,
     AxPath(id): AxPath<String>,
@@ -3233,6 +3233,24 @@ pub(crate) async fn stop_session(
             Ok(key) => key,
             Err(error) => return http_error(error),
         };
+        // Only plain UI Stop needs this check. Stop and suspend and an
+        // approved agent Stop both use do_stop_session directly.
+        let row = match crate::hosts::registry_row(&state, key.host).await {
+            Ok(row) => row,
+            Err(error) => return http_error(error),
+        };
+        if let Some(reason) = crate::environment::plain_stop_refusal(&row) {
+            // The policy's remedy only makes sense for a routable session.
+            // In particular, never suggest suspending an already suspended
+            // host. Routing alone sends nothing to the supervisor.
+            if let Err(error) = route_active_session(&state, &key).await {
+                return http_error(error);
+            }
+            return http_error(anyhow::Error::new(SupervisorError::helm(
+                ErrorKind::Conflict,
+                reason.into(),
+            )));
+        }
         match do_stop_session(&state, &key, request, None).await {
             Ok(outcome) => axum::Json(outcome).into_response(),
             Err(e) => http_error(e),

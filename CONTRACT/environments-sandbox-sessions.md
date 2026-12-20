@@ -186,8 +186,8 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 
 **Stop and suspend**
 
-- R-5Y41Z: Plain Stop ends the agent and tabs but keeps the sandbox running and billing; its inline question says so and
-  also offers Stop and suspend.
+- R-5Y41Z: On a session-owned sandbox the helm refuses plain UI Stop and directs the user to Stop and suspend.
+  Standalone sandboxes and approved agent Stop keep plain Stop.
 - R-JNWNQ: The sandbox row menu always offers Stop and suspend, so it stays reachable when ordinary confirmations are
   skipped.
 - R-CCZG5: Stop and suspend completes ordinary Stop before requesting host Suspend; a failed or incomplete Stop means
@@ -787,9 +787,9 @@ test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::a_suspended_r
 
 enforced_by: review
 
-### R-5Y41Z: Plain Stop keeps the sandbox running
+### R-5Y41Z: Plain Stop on a sandbox
 
-enforced_by:
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::plain_http_stop_refuses_only_the_session_owned_sandbox,
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::an_environment_sessions_stop_question_offers_stop_and_suspend,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_stop_of_an_environment_session_says_what_keeps_running
 

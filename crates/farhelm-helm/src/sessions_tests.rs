@@ -2100,6 +2100,140 @@ async fn create_session_forwards_the_bodys_extras_to_the_supervisor() {
     peer.await.unwrap();
 }
 
+/// The same provider serves two kinds of host. Only a session-owned one
+/// refuses plain HTTP Stop, even when connected and the session has no
+/// extra tabs. The shared Stop used by agents must still reach that peer.
+#[farhelm_testtrace::test]
+async fn plain_http_stop_refuses_only_the_session_owned_sandbox() {
+    use farhelm_proto::ControlMsg;
+    use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
+
+    for owned in [true, false] {
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let peer = tokio::spawn(async move {
+            let (read, write) = tokio::io::split(peer);
+            let mut reader = FrameReader::new(read);
+            let mut writer = FrameWriter::new(write);
+            handshake(&mut reader, &mut writer, "supervisor")
+                .await
+                .unwrap();
+            let message = parse_control(&next_control_frame(&mut reader).await).unwrap();
+            let ControlMsg::StopSession {
+                req_id,
+                session_id,
+                refuse_if_tabs_open,
+                ..
+            } = message
+            else {
+                panic!("expected StopSession, got {message:?}");
+            };
+            assert_eq!(session_id, "sess-1");
+            // The empty-object HTTP request guards tabs. Only the subsequent
+            // agent request on the owned host may arrive without that guard.
+            assert_eq!(refuse_if_tabs_open, !owned);
+            writer
+                .write_control(&ControlMsg::SessionStopped {
+                    req_id,
+                    notice: None,
+                })
+                .await
+                .unwrap();
+        });
+        let session = rest_harness::session("sess-1", 100);
+        assert!(session.tabs.is_empty());
+        let (h, host) = environment_checkout_harness(Some(client), vec![session], owned).await;
+        h.manager.sync_registry().await.unwrap();
+        h.await_refreshed_as(host, "fresh-recipe-install", 1).await;
+        assert_eq!(h.manager.status(host).unwrap().is_session_owned, owned);
+        let uri = h.session_uri(host, "/api/sessions/sess-1/stop");
+        let (status, text) = post_text(&h, &uri, serde_json::json!({})).await;
+        if owned {
+            assert_eq!(status, axum::http::StatusCode::CONFLICT, "{text}");
+            assert!(text.contains("Stop and suspend"), "{text}");
+            let key = store::SessionKey::new(host, "sess-1");
+            let (_, client) = super::route_active_session(&h.state, &key).await.unwrap();
+            super::do_stop_session(
+                &h.state,
+                &key,
+                farhelm_proto::SessionStopRequest {
+                    refuse_if_tabs_open: false,
+                    ..Default::default()
+                },
+                Some(client.connection_id()),
+            )
+            .await
+            .unwrap();
+        } else {
+            assert_eq!(status, axum::http::StatusCode::OK, "{text}");
+        }
+        peer.await.unwrap();
+    }
+}
+
+/// The remedy for an otherwise routable Stop would mislead someone whose
+/// host is already suspended or whose session disappeared. Both routing
+/// refusals must take precedence on a host that requires Stop and suspend.
+#[farhelm_testtrace::test]
+async fn plain_stop_routing_refusals_precede_the_sandbox_policy() {
+    use crate::manager::HostState;
+    use axum::http::StatusCode;
+
+    let (h, host) =
+        environment_checkout_harness(None, vec![rest_harness::session("sess-1", 100)], true).await;
+    h.manager.sync_registry().await.unwrap();
+    h.await_refreshed_as(host, "fresh-recipe-install", 1).await;
+    assert!(h.manager.status(host).unwrap().is_session_owned);
+    let missing = h.session_uri(host, "/api/sessions/missing/stop");
+    let (status, text) = post_text(&h, &missing, serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
+
+    h.manager
+        .hold_connection(
+            host,
+            HostState::Suspended {
+                observed_at: 0,
+                suspended_by_farhelm_at: None,
+                resume_failed: None,
+            },
+        )
+        .await;
+    assert!(matches!(
+        h.manager.state(host),
+        Some(HostState::Suspended { .. })
+    ));
+    let uri = h.session_uri(host, "/api/sessions/sess-1/stop");
+    let (status, text) = post_text(&h, &uri, serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{text}");
+    assert!(
+        text.contains("is suspended") && text.contains("nothing was queued"),
+        "{text}"
+    );
+}
+
+/// A session-owned container permits plain Stop. Losing its binding must
+/// withhold that permission even though ownership itself hasn't changed.
+#[farhelm_testtrace::test]
+async fn plain_stop_requires_a_known_provider_on_a_session_owned_host() {
+    let h = rest_harness::idle_helm().await;
+    let host = h
+        .store
+        .register_pending_session_container(
+            "farhelm-sess-stop".into(),
+            "dev".into(),
+            rest_harness::local_id(&h.store).await,
+            None,
+        )
+        .await
+        .unwrap();
+    let mut row = crate::hosts::registry_row(&h.state, host).await.unwrap();
+    assert!(row.is_session_owned() && row.environment_binding().is_some());
+    assert_eq!(crate::environment::plain_stop_refusal(&row), None);
+    // Exercise the missing-binding branch without corrupting a stored row.
+    row.podman = None;
+    assert!(row.environment_binding().is_none());
+    assert!(crate::environment::plain_stop_refusal(&row).is_some());
+}
+
 /// Bodyless and empty-object HTTP Stop requests retain agent-stop authority
 /// but cannot authorize the new tab closure. Pin both defaults at the wire
 /// boundary, including an empty JSON-content-type body; a completed Stop

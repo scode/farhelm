@@ -1,4 +1,4 @@
-//! Provider identity and static connection policy shared by the helm and UI.
+//! Provider identity and static lifecycle policy shared by the helm and UI.
 //!
 //! Observations belong to the provider implementation. Decisions that hold for
 //! every observation of one provider belong here, with exhaustive matches so a
@@ -91,6 +91,17 @@ impl Place {
     }
 }
 
+/// The desktop's Stop choice on a session-owned host. A standalone host
+/// keeps plain Stop even when it uses the same provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionOwnedStop {
+    /// The user can end a session's programs and leave the machine running.
+    AllowPlainStop,
+    /// Plain Stop would leave the machine billing. Offer the combined action
+    /// that suspends the whole machine after the session stops cleanly.
+    ReplaceWithStopAndSuspend,
+}
+
 /// Whether a failed status read leaves the connection path worth trying.
 /// This applies only when the provider could not answer. A successful answer
 /// with an unknown state always withholds the dial.
@@ -106,6 +117,15 @@ pub enum WhenStatusUnanswered {
 
 #[warn(clippy::wildcard_enum_match_arm)]
 impl ProviderKind {
+    /// The desktop and its HTTP route must agree on whether stopping just
+    /// the session is an option. Agent-requested Stop has its own contract.
+    pub fn session_owned_stop(self) -> SessionOwnedStop {
+        match self {
+            Self::Tensorlake => SessionOwnedStop::ReplaceWithStopAndSuspend,
+            Self::Podman => SessionOwnedStop::AllowPlainStop,
+        }
+    }
+
     /// Billed cloud creation uses the account's explicit consent setting.
     pub fn asks_before_creating(self) -> bool {
         match self {

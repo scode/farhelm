@@ -275,12 +275,16 @@ pub enum HelmMarker {
     /// [`crate::http::STOP_AND_SUSPEND_TIMEOUT_HEADER`]: the helm's wait for
     /// Stop and suspend elapsed. The host state can still change.
     StopAndSuspendReplyBound,
+    /// A clean Stop followed by a failed Suspend. Only Suspend needs retrying.
+    StopAndSuspendSuspendFailed,
+    /// Stop left cleanup unfinished. The helm skipped Suspend altogether.
+    StopAndSuspendCleanupIncomplete,
 }
 
 impl HelmMarker {
     /// Every marker, in the order a [`Reply`] lists them: what the helm
     /// checks a response's headers against.
-    pub const ALL: [HelmMarker; 8] = [
+    pub const ALL: [HelmMarker; 10] = [
         HelmMarker::Precondition,
         HelmMarker::CreateUnaccepted,
         HelmMarker::YoloConfirmation,
@@ -289,6 +293,8 @@ impl HelmMarker {
         HelmMarker::EnvironmentUnasked,
         HelmMarker::RecipeCaptureConfirmation,
         HelmMarker::StopAndSuspendReplyBound,
+        HelmMarker::StopAndSuspendSuspendFailed,
+        HelmMarker::StopAndSuspendCleanupIncomplete,
     ];
 
     /// The response header that states this marker, and the one value it
@@ -319,6 +325,14 @@ impl HelmMarker {
             HelmMarker::StopAndSuspendReplyBound => (
                 http::STOP_AND_SUSPEND_TIMEOUT_HEADER,
                 http::STOP_AND_SUSPEND_REPLY_BOUND,
+            ),
+            HelmMarker::StopAndSuspendSuspendFailed => (
+                http::STOP_AND_SUSPEND_SUSPEND_FAILED_HEADER,
+                http::STOP_AND_SUSPEND_SUSPEND_FAILED,
+            ),
+            HelmMarker::StopAndSuspendCleanupIncomplete => (
+                http::STOP_AND_SUSPEND_CLEANUP_INCOMPLETE_HEADER,
+                http::STOP_AND_SUSPEND_CLEANUP_INCOMPLETE,
             ),
         }
     }
@@ -1903,6 +1917,18 @@ mod tests {
                 "x-farhelm-stop-and-suspend-timeout",
                 "helm-reply-bound",
                 "stop_and_suspend_reply_bound",
+            ),
+            (
+                HelmMarker::StopAndSuspendSuspendFailed,
+                "x-farhelm-stop-and-suspend-suspend-failed",
+                "stop-complete",
+                "stop_and_suspend_suspend_failed",
+            ),
+            (
+                HelmMarker::StopAndSuspendCleanupIncomplete,
+                "x-farhelm-stop-and-suspend-cleanup-incomplete",
+                "suspension-skipped",
+                "stop_and_suspend_cleanup_incomplete",
             ),
         ];
         assert_eq!(

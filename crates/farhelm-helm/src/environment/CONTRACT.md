@@ -175,6 +175,10 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   `StopAndSuspendReplyBound` marker, while a 504 from the supervisor's Stop is an ordinary failure without it.
 - R-G5ZC9: Stop and suspend completes the ordinary Stop first, then suspends the whole environment; a failed or
   incomplete Stop withholds the Suspend.
+- R-8SEYK: The helm marks incomplete cleanup, failed Suspend after a clean Stop and expiry of its own reply bound
+  separately. A failed Stop, including a supervisor timeout, carries none of those markers.
+- R-WC0FH: `ProviderKind::session_owned_stop` decides whether Stop and suspend replaces plain UI Stop. For a routable
+  session on a session-owned host, plain HTTP Stop refuses the replacement policy or a missing binding (409).
 - R-JXX48: A Stopped Podman container gets one automatic start while its container host is connected; a failure shows
   its reason and Resume, with no timed retry; a Suspended environment never auto-resumes on any provider.
 
@@ -601,10 +605,34 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers
 ### R-G5ZC9: Stop before Suspend
 
 Suspend and Resume reuse the host lifecycle tasks; the Suspend step applies the host Suspend rule to the whole resource.
-A reply at the marked deadline leaves the outcome unknown (R-F4FQM).
+A reply at the marked deadline leaves the outcome unknown (R-F4FQM). R-8SEYK distinguishes the other outcomes.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_never_suspends_before_its_stop_finishes
+
+### R-8SEYK: Stop and suspend failure markers
+
+The helm chooses the marker from the stage reached, independently of HTTP status and error text. A Stop reply with a
+cleanup notice skips Suspend and answers 409 with `StopAndSuspendCleanupIncomplete`. Only a clean Stop followed by a
+failed Suspend gets `StopAndSuspendSuspendFailed`, preserving Suspend's status (even 504) and other markers such as
+`HostBusy`. Only the helm's 20-second bound gets `StopAndSuspendReplyBound` (R-F4FQM).
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_never_suspends_before_its_stop_finishes,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_keeps_the_busy_refusal_after_a_clean_stop,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_keeps_the_provider_failure_after_a_clean_stop,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_returns_supervisor_timeout_without_helm_marker,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers_at_the_reply_bound_and_suspends_after
+
+### R-WC0FH: Plain Stop on a session-owned host
+
+The exhaustive choices are `ReplaceWithStopAndSuspend` for Tensorlake and `AllowPlainStop` for Podman. The helm checks
+ownership and provider on `POST /api/sessions/{id}/stop` before asking the supervisor. Ordinary hosts and standalone
+sandboxes keep plain Stop. The shared `do_stop_session` still serves agent Stop and the first half of Stop and suspend.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::plain_http_stop_refuses_only_the_session_owned_sandbox,
+test:crates/farhelm-helm/src/sessions_tests.rs::plain_stop_routing_refusals_precede_the_sandbox_policy,
+test:crates/farhelm-helm/src/sessions_tests.rs::plain_stop_requires_a_known_provider_on_a_session_owned_host
 
 ### R-JXX48: One automatic start
 

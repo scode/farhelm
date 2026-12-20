@@ -3134,11 +3134,11 @@ async fn session_sandbox_helm(
     (harness, host)
 }
 
-/// The raw route reply preserves the header the UI channel forwards. Status
-/// and text alone cannot distinguish the two 504s.
+/// Keep every stage marker so a refusal with the wrong recovery action
+/// fails the test even if the expected marker is present too.
 struct StopAndSuspendReply {
     status: axum::http::StatusCode,
-    marker: Option<axum::http::HeaderValue>,
+    markers: Vec<farhelm_proto::ui_channel::HelmMarker>,
     body: String,
     waited: Duration,
 }
@@ -3163,10 +3163,13 @@ fn spawn_stop_and_suspend(
         let bytes = axum::body::to_bytes(body, 1 << 16).await.unwrap();
         StopAndSuspendReply {
             status: parts.status,
-            marker: parts
-                .headers
-                .get("x-farhelm-stop-and-suspend-timeout")
-                .cloned(),
+            markers: farhelm_proto::ui_channel::HelmMarker::ALL
+                .into_iter()
+                .filter(|marker| {
+                    let (name, value) = marker.header();
+                    parts.headers.get(name).is_some_and(|sent| sent == value)
+                })
+                .collect(),
             body: String::from_utf8(bytes.to_vec()).unwrap(),
             waited: started.elapsed(),
         }
@@ -3185,7 +3188,7 @@ async fn notice_at_the_bound(call: tokio::task::JoinHandle<StopAndSuspendReply>)
     let bound = crate::sessions::HOST_REPLY_BOUND;
     let StopAndSuspendReply {
         status,
-        marker,
+        markers,
         body,
         waited,
     } = crate::tensorlake::tests::reply_of(call).await;
@@ -3200,7 +3203,10 @@ async fn notice_at_the_bound(call: tokio::task::JoinHandle<StopAndSuspendReply>)
             STOP_AND_SUSPEND_TIMEOUT_NOTICE
         )
     );
-    assert_eq!(marker.unwrap(), "helm-reply-bound");
+    assert_eq!(
+        markers,
+        [farhelm_proto::ui_channel::HelmMarker::StopAndSuspendReplyBound]
+    );
 }
 
 /// Why: Stop and suspend is one command with one reply, so one bound must
@@ -3320,8 +3326,12 @@ async fn stop_and_suspend_never_suspends_before_its_stop_finishes() {
         status,
         body,
         waited,
-        ..
+        markers,
     } = crate::tensorlake::tests::reply_of(call).await;
+    assert_eq!(
+        markers,
+        [farhelm_proto::ui_channel::HelmMarker::StopAndSuspendCleanupIncomplete]
+    );
     assert!(waited < crate::sessions::HOST_REPLY_BOUND, "{waited:?}");
     assert_eq!(
         (status, body.as_str()),
@@ -3332,6 +3342,69 @@ async fn stop_and_suspend_never_suspends_before_its_stop_finishes() {
         )
     );
     assert_no_suspend_asked(&api);
+}
+
+/// A busy host and incomplete cleanup both answer 409. Only a clean Stop
+/// followed by a busy Suspend carries both the failure and busy markers.
+#[farhelm_testtrace::test]
+async fn stop_and_suspend_keeps_the_busy_refusal_after_a_clean_stop() {
+    use farhelm_proto::ui_channel::HelmMarker;
+    let api = FakeApi::default().with_sandbox(
+        "sbx-1",
+        "farhelm-sess-k7q2-owned-abcd",
+        SandboxStatus::Running,
+    );
+    let (peer, stopped) = stop_peer(StopAnswer::Clean);
+    let (harness, host) = session_sandbox_helm(&api, peer).await;
+    let _busy = harness.manager.try_host_provision_lock(host).unwrap();
+    let call = spawn_stop_and_suspend(&harness, host);
+    stop_arrived(stopped).await;
+    let reply = crate::tensorlake::tests::reply_of(call).await;
+    assert_eq!(reply.status, axum::http::StatusCode::CONFLICT);
+    assert_eq!(
+        reply.markers,
+        [
+            HelmMarker::HostBusy,
+            HelmMarker::StopAndSuspendSuspendFailed
+        ]
+    );
+    assert!(
+        reply.body.contains("The session stopped."),
+        "{}",
+        reply.body
+    );
+    assert_no_suspend_asked(&api);
+}
+
+/// Once the provider has been asked to suspend, a transport failure must
+/// retain its ordinary 503 and identify Suspend as the failed step. A busy
+/// marker or the helm's deadline marker would suggest the wrong recovery.
+#[farhelm_testtrace::test]
+async fn stop_and_suspend_keeps_the_provider_failure_after_a_clean_stop() {
+    use farhelm_proto::ui_channel::HelmMarker;
+    let api = FakeApi::default()
+        .with_sandbox(
+            "sbx-1",
+            "farhelm-sess-k7q2-owned-abcd",
+            SandboxStatus::Running,
+        )
+        .failing(
+            "suspend",
+            TensorlakeError::Transport("injected failure".into()),
+        );
+    let (peer, stopped) = stop_peer(StopAnswer::Clean);
+    let (harness, host) = session_sandbox_helm(&api, peer).await;
+    let call = spawn_stop_and_suspend(&harness, host);
+    stop_arrived(stopped).await;
+    let reply = crate::tensorlake::tests::reply_of(call).await;
+    assert!(api.calls().iter().any(|call| call.starts_with("suspend ")));
+    assert_eq!(reply.status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(reply.markers, [HelmMarker::StopAndSuspendSuspendFailed]);
+    assert!(
+        reply.body.starts_with("The session stopped."),
+        "{}",
+        reply.body
+    );
 }
 
 /// A supervisor Stop timeout prevents the Suspend even though the HTTP
@@ -3351,14 +3424,14 @@ async fn stop_and_suspend_returns_supervisor_timeout_without_helm_marker() {
     stop_arrived(stopped).await;
     let StopAndSuspendReply {
         status,
-        marker,
+        markers,
         body,
         waited,
     } = crate::tensorlake::tests::reply_of(call).await;
     assert!(waited < crate::sessions::HOST_REPLY_BOUND, "{waited:?}");
     assert_eq!(status, axum::http::StatusCode::GATEWAY_TIMEOUT);
     assert_eq!(body, "the supervisor could not finish stopping in time");
-    assert!(marker.is_none(), "the supervisor's 504 is a failure");
+    assert!(markers.is_empty(), "the supervisor's 504 is a failure");
     assert_no_suspend_asked(&api);
 }
 
