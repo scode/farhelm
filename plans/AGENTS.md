@@ -63,15 +63,19 @@ then instead of leaving it as a leftover or "possible follow-up" in the report o
 Examples that belong in the PRs: adding a new test category or script to `.agents/validation.md` and
 `.agents/run-all-tests.md`, wiring a missing `enforced_by` test reference or rule citation in a spec or guide the plan
 touches, correcting a stale inline comment next to changed code, fixing a one-line glitch in a new test helper or probe
-(such as a missing socket-reuse flag), or folding in an obvious, unambiguous cleanup a reviewer flagged as optional or
-`record only`. Writing a paragraph for the maintainer to triage later on something that takes two minutes to fix is
-worse than fixing it.
+(such as a missing socket-reuse flag), updating GUI test goldens (`crates/gui/farhelm-gui/tests/goldens.txt` via a full
+`scripts/check-gui-goldens.py --update` and `scripts/gui-goldens.py publish`) after inspecting an intended change to
+rendered golden scenes, or folding in an obvious, unambiguous cleanup a reviewer flagged as optional or `record only`.
+Writing a paragraph for the maintainer to triage later on something that belongs in the PR is worse than fixing it.
 
 This is not license to widen scope or cross fences. Keep these out of the fix:
 
 - anything fenced off from code PRs: `plans/`, user-facing docs under `website/src/content/docs/` (except
   `custom-agent-contract.md`), `scripts/docs-shots/`, frozen material (`AGENTS.md`, "Frozen material"), and publishing
-  shared golden reference images;
+  README or docs screenshots (`scripts/publish-readme-hero.sh`, `scripts/publish-docs-shots.sh`). Desktop GUI test
+  goldens (`scripts/gui-goldens.py publish` and `crates/gui/farhelm-gui/tests/goldens.txt`) are not fenced off; code PRs
+  that intentionally change rendered golden scenes are expected to update them so `check-gui-goldens.py` stays green on
+  main;
 - any product-behavior change, any rule change that needs the maintainer (`.agents/spec-compliance-review.md`, "Rules
   that need the maintainer"), or anything with a genuine design choice, tradeoff, or user-visible risk;
 - non-trivial refactors, new features, or unrelated drive-by cleanups outside what the plan touches.
