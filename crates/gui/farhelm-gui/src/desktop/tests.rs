@@ -1307,6 +1307,10 @@ mod mac {
                     200,
                     Some(serde_json::json!({ "tab": { "id": "tab-2" } })),
                 );
+            } else {
+                // The fake enforces reply order. Opening the session can
+                // queue a seen mark and a tunnel read ahead of New terminal.
+                main.helm.reply(command.id, 200, None);
             }
         }
         assert!(opened, "New terminal sent its request");
