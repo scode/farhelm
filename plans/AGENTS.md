@@ -275,6 +275,7 @@ questions on a local page"), never in conversation. Never reuse a slug that has 
 
 Before the clean-main boundary's starting check, read the planner's list in full, plus:
 
+- `efforts/AGENTS.md`
 - `scripts/todo-picker.py` (its header)
 
 Fence: use the `interactive-artifact` skill for the picker, with its own port and tokenized URL; never stop a process

@@ -22,7 +22,9 @@ that check.
 Run `python3 -B scripts/todo-picker.py efforts`. The TODO, plan and report say where work stands. Don't copy their state
 into the brief. A queued plan retains the link after the code PR removes the TODO, through review and any follow-up on
 that plan. Keep at most one current step per effort. Don't link an already assigned TODO without also revising its plan
-through the planner. A change to a brief never revises an existing plan.
+through the planner. A change to a brief never revises an existing plan. The default todo planning flow
+(`plans/.agents/planning.md`, "Choosing what to plan: "todo planning flow"") surfaces every unplanned effort-linked TODO
+grouped by effort regardless of which bucket it sits in, and separately lists open efforts needing reassessment.
 
 An open effort with no step needs reassessment. Read the brief, revisit the question against what's actually on main and
 recommend one next step or stopping. Resume a paused effort by setting `Status: open`. To set `Status: paused` or

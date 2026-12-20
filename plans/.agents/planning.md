@@ -10,32 +10,51 @@ clean-main starting check of any of these flows (`plans/AGENTS.md`, "Flows and r
 ## Choosing what to plan: "todo planning flow"
 
 "Todo planning flow" lets the maintainer choose entries to plan on a page made with the `interactive-artifact` skill.
-Load and follow that skill by name. By default it covers four buckets: Plan decisions to revisit (the calls made while
-plans ran or landed), Immediate, Plan follow-ups and Near term. A request that names a bucket ("todo planning flow for
-maybe later") covers that bucket alone. The page lists every entry in the covered buckets that has no plan yet, each as
-a short label and a one-to-two sentence summary.
+Load and follow that skill by name. By default it covers four buckets — Plan decisions to revisit (the calls made while
+plans ran or landed), Immediate, Plan follow-ups and Near term — plus any unplanned TODO entries linked to an effort,
+regardless of which bucket they live in (and, separately, open efforts that need reassessment). A request that names a
+bucket ("todo planning flow for maybe later") covers that bucket alone. Each selectable entry appears as a short label
+and a one-to-two sentence summary.
 
 - Apply the clean-main boundary, then work from the latest `main@origin`, so the page shows TODO.md as it is now.
-- Read `efforts/AGENTS.md` and run `python3 -B scripts/todo-picker.py efforts`. For a linked TODO show the effort's
-  title, path, objective and why this step is next alongside the ordinary choice. Keep the usual Immediate default. On
-  the default page only, separately show open efforts marked `reassess` with their question and a free-text field to
-  discuss next steps. Use separate IDs, no plan checkbox and no defaults for these. Text there starts a discussion only.
-  Agree and capture a concrete TODO before offering it for planning. Surface stale references separately and leave the
-  affected work out of selection. If effort discovery fails, report it and use the skeletons for ordinary work only.
+- Read `efforts/AGENTS.md` and run `python3 -B scripts/todo-picker.py efforts`. Its JSON output gives every effort's
+  state, and for an unplanned linked TODO (`state: "todo"`) names its `bucket` and `todo` key. Read each included
+  effort's brief (`efforts/<slug>.md`) for its objective, why the current step is next, or its reassessment question.
+  Surface stale references (including efforts in `check source`) separately and leave the affected work out of
+  selection. If effort discovery fails, report it and use the skeletons for the covered buckets' ordinary work only.
   Leave malformed buckets out. Compare diagnostics before and after planning so a pre-existing issue in unrelated work
   doesn't prevent planning or hide a new problem.
-- For each covered bucket, run `python3 scripts/todo-picker.py skeleton --bucket "<bucket>"` and save its output in your
-  scratch directory (`AGENTS.md`, "Agent scratch space"). It lists every entry without a plan, in file order, and
-  reports the skipped ones on stderr.
-- Fill in each entry's `label` (a few words) and `tldr` (what it is and, when the entry says so, why or the first step),
-  in product terms per `AGENTS.md`, "Talking to the user". Leave the keys and their order alone.
-- Recheck the covered buckets' unplanned entries against the skeletons before showing the page. If TODO.md moved, rerun
-  the skeletons and refresh the summaries. Use the skill's picker markup, with a stable id mapped to each entry's bucket
-  and key (keys are unique only within a bucket), a "plan this" choice and a free-text field for instructions. Group
-  entries under their bucket's name, in TODO.md's order, and within a bucket under their TODO.md subsection headings
-  when present, keeping entries directly under the bucket separate. Unless the maintainer asks otherwise, pre-check
-  "plan this" for every unplanned entry in the Immediate bucket; the maintainer can uncheck them before submitting.
-  Write the body fragment as `page.html` in a private page directory inside your scratch directory, and follow the skill
+- For each covered bucket (the four default buckets on the default flow, or the named bucket on a single-bucket flow),
+  run `python3 -B scripts/todo-picker.py skeleton --bucket "<bucket>"` and save its output in your scratch directory
+  (`AGENTS.md`, "Agent scratch space"). On the default flow, also run `skeleton --bucket "<bucket>"` for any other
+  bucket that holds an unplanned effort-linked TODO reported by `efforts` (`state: "todo"`), and take only the
+  effort-linked entries reported as `state: "todo"` (matching their `todo` key in that skeleton) — do not pull unrelated
+  unlinked entries from outside the four default buckets onto the page. Each skeleton lists every entry without a plan,
+  in file order, and reports the skipped ones on stderr. Leave malformed buckets out and report them.
+- Fill in each included entry's `label` (a few words) and `tldr` (what it is and, when the entry says so, why or the
+  first step), in product terms per `AGENTS.md`, "Talking to the user". Leave the keys and their order alone.
+- Recheck the covered buckets and effort links against `efforts` and the skeletons before showing the page. If TODO.md
+  moved, rerun `efforts` and the skeletons and refresh the summaries. Use the skill's picker markup, with a stable id
+  mapped to each entry's bucket and key (keys are unique only within a bucket), a "plan this" choice and a free-text
+  field for instructions:
+  - On the default page, group all unplanned effort-linked TODO entries by effort (regardless of which bucket they live
+    in), showing each effort's title, `efforts/<slug>.md` path, objective and why this step is next alongside its linked
+    item(s), and noting each item's TODO.md bucket (and subsection, if any) so the maintainer sees where it lives. When
+    an effort-linked entry also lives in one of the four default buckets, show it only under its effort group rather
+    than twice on the page. Group the remaining ordinary unplanned entries from the four default buckets under their
+    bucket's name, in TODO.md's order, and within a bucket under their TODO.md subsection headings when present, keeping
+    entries directly under the bucket separate.
+  - On the default page only, separately show open efforts marked `reassess` with their reassessment question and a
+    free-text field to discuss next steps. Use separate IDs, no plan checkbox and no defaults for these. Text there
+    starts a discussion only; agree and capture a concrete TODO before offering it for planning.
+  - On a named single-bucket page ("todo planning flow for <bucket>"), keep all unplanned entries in that bucket's
+    TODO.md order (and subsection headings when present), showing the effort's title, path, objective and why this step
+    is next alongside any linked entry. Do not include effort-linked entries from other buckets or the `reassess`
+    section.
+  - Unless the maintainer asks otherwise, pre-check "plan this" for every unplanned entry in the Immediate bucket —
+    including an effort-linked entry that lives in Immediate, even though it appears under its effort group on the
+    default page. The maintainer can uncheck them before submitting.
+- Write the body fragment as `page.html` in a private page directory inside your scratch directory, and follow the skill
   for serving it and waiting for submissions. Do not run the legacy picker server.
 - When the maintainer submits, run "plan to implement" (`plans/.agents/planning.md`, "Planning: "plan to implement
   <TODO items>""), with its mandatory spec-compliance review, on exactly the selected entries, mapped back through the
