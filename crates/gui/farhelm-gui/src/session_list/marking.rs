@@ -21,10 +21,8 @@
 //!   gone (`session::listing_proves_gone`) forgets its mark.
 //! - **Targets never grow.** An action takes the targets as they were drawn, keeps only those still shown and marked
 //!   when it runs, and never adds one ([`admitted`]).
-//! - **The marked bar.** While any mark is effective, the heading's band holds "N marked", Stop (drawn only while some
-//!   mark shown is not a retired session, which supports Delete only), Restart/Replace (drawn only while every such mark
-//!   has ended or lost its terminal, [`Projection::start`]) and Delete (their batches, and Stop's and Delete's question,
-//!   are [`super::bulk`]'s), the marked menu's ⋯ (drawn only while one of its actions applies to a marked row) and Clear,
+//! - **The marked bar.** While any mark is effective, the heading's band holds "N marked", the applicable lifecycle
+//!   actions ([`Projection`]), the marked menu's ⋯ (only while a metadata action applies to a marked row) and Clear,
 //!   in place of the order's title, the count, Trash, Templates and New. The cut listing's warning and the failure line
 //!   stay under it. Trash's view and any dialog it opened stay alive; only its button is not drawn. New's shortcut
 //!   still opens the launcher.
@@ -33,7 +31,7 @@
 //!   supplies one deadline for the eligible rows it opened with. Retired containerized sessions support Delete only
 //!   (`super::retired`). Each action sends the row's ordinary request, so its refusal shows on the
 //!   row as the row menu's would. A row whose own commands are refused at that moment (`menu::refused`: a request in
-//!   flight or held for a bulk Stop or Delete, its YOLO question or its interrupted card's Replace question open) is
+//!   flight or held for bulk work, its YOLO question or its interrupted card's Replace question open) is
 //!   skipped and shows its work's "not started" line ([`super::bulk`]). The marks are cleared once the writes are sent,
 //!   not when they are answered.
 //! - **Escape** in the list's column clears the marks and lets the key go on, so the window's own Escape (a tooltip
@@ -43,11 +41,11 @@
 //!   control disappeared. A metadata action from the marked menu hands focus to the order's title only when closing
 //!   the menu returned it to the bar's ⋯; otherwise focus stays where it was before the menu opened.
 //!
-//! An interaction counter ([`Marks::revision`]) moves with every marking choice, so a bulk Stop or Delete accepted
+//! An interaction counter ([`Marks::revision`]) moves with every marking choice, so a bulk action accepted
 //! earlier can tell whether the user has made a newer one since, and clears its own targets only if not.
 //!
-//! The bar and the marked menu share [`super::bulk::DrawnAction::unavailable`]. When no target can take
-//! an action, its help explains why. Otherwise the batch explains each exclusion on the row itself.
+//! The bar and the marked menu share Stop and Delete availability. Environment actions appear only
+//! for eligible hosts and can be disabled during activity checks. Each skip is explained on its row.
 //!
 //! NOTE: GPUI cannot report `aria-haspopup`.
 //!
@@ -65,6 +63,8 @@ use gpui::{
     StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, px,
 };
 
+use super::bulk_environment::DrawnEnvAction;
+use super::environment::{StopDisposition, Verb, stop_disposition};
 use super::seen::{self, Toggle};
 use super::selection::Listed;
 use super::{HEADING_ICON_SIDE, SessionList, bulk, menu, mute, pins, retired, status};
@@ -73,6 +73,7 @@ use crate::components::{
     Button, HoverHelp, IconButton, MenuHeader, MenuItem, MenuStart, TOOLBAR_ACTION_GAP, Tier,
     home_end_keys, menu_separator, submenu, toggle_arrow_keys,
 };
+use crate::environment_ui::{BULK_RESUME_HELP, BULK_STOP_AND_SUSPEND_HELP, BULK_SUSPEND_HELP};
 use crate::focus::{self, Mark};
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::local_state;
@@ -115,9 +116,8 @@ impl Gesture {
 pub(super) struct Marks {
     /// The marked sessions' keys, shown or hidden.
     stored: HashSet<String>,
-    /// How many marking choices this UI session made: each gesture, Clear, plain-click clear, opening the marked menu or
-    /// a bulk question, and dispatching a metadata action counts one. A bulk batch, which clears its own targets when it
-    /// finishes, compares it with the value it was accepted under.
+    /// Each gesture, Clear, opening a marked menu or bulk question, starting a bulk activity check and dispatching
+    /// metadata count as choices. A finishing batch compares this with the value at acceptance before clearing marks.
     revision: u64,
 }
 
@@ -179,7 +179,7 @@ impl Marks {
         self.stored.clear();
     }
 
-    /// Count a choice that changes no mark: opening the marked menu or a bulk question.
+    /// Count a choice that changes no mark, including starting the activity read before a question.
     pub(super) fn touch(&mut self) {
         self.revision += 1;
     }
@@ -370,9 +370,10 @@ pub(super) struct Projection {
     /// The metadata actions at least one of them offers, in the menu's order, each with its targets as this frame
     /// draws them: what the bar's ⋯ and the marked menu offer, and what a chosen item acts on.
     pub(super) offers: Vec<Offer>,
-    /// Whether some mark shown is not a retired containerized session, which supports Delete only
-    /// ([`super::retired`]): the bar draws Stop only then, as the old bar did.
+    /// Plain Stop has a place even when disabled on an unresolved host. Only retired and billed rows omit it.
     pub(super) stop: bool,
+    /// Both surfaces draw the same host actions. Each still waits for its own presentation before acting.
+    environment: Vec<Rc<DrawnEnvAction>>,
     /// Whether the bar offers Restart/Replace ([`super::bulk`]): some mark shown is not a retired session, and every
     /// such mark is a session whose program has ended or whose terminal is gone ([`bulk::startable`]), as after a host
     /// reboot. A live session among them hides it, so one press never mixes restarting what ended with replacing what
@@ -389,7 +390,8 @@ pub(super) struct Offer {
 
 /// What one frame shows of `marks` over `listed`, the rows the list shows in their order ([`Projection`]). The list
 /// projects nothing while marks do not count (the Hosts panel shows, or its listing is not available: R-PTEYX, "a
-/// failed listing exposes no targets"); the stored marks are kept either way.
+/// failed listing exposes no targets"); the stored marks are kept either way. This projects row facts
+/// only. Call [`Projection::project_hosts`] before using Stop or the environment actions.
 pub(super) fn project(listed: &[Listed], marks: &Marks) -> Projection {
     let displayed: Vec<&str> = listed.iter().map(|session| session.key).collect();
     let shown = effective(&displayed, marks);
@@ -404,10 +406,10 @@ pub(super) fn project(listed: &[Listed], marks: &Marks) -> Projection {
             (!targets.is_empty()).then_some(Offer { action, targets })
         })
         .collect();
-    let stop = listed
+    let nonretired = listed
         .iter()
         .any(|session| marks.contains(session.key) && !retired::is(session.row));
-    let start = stop
+    let start = nonretired
         && listed
             .iter()
             .filter(|session| marks.contains(session.key) && !retired::is(session.row))
@@ -415,8 +417,174 @@ pub(super) fn project(listed: &[Listed], marks: &Marks) -> Projection {
     Projection {
         shown: shown.into_iter().map(str::to_owned).collect(),
         offers,
-        stop,
+        stop: false,
+        environment: Vec::new(),
         start,
+    }
+}
+
+impl Projection {
+    /// Complete the row projection with the host registry and pending operations before comparing menu offers.
+    /// A billed host still omits plain Stop when suspended or deleting, even though Stop and suspend can't run.
+    fn project_hosts(&mut self, cx: &App) {
+        if self.shown.is_empty() {
+            return;
+        }
+        let Some(store) = session::current_store(cx) else {
+            return;
+        };
+        let collections = store.read(cx).collections();
+        self.stop = self
+            .shown
+            .iter()
+            .filter_map(|key| collections.get::<SessionRow>(key))
+            .any(|row| {
+                !retired::is(row)
+                    && !matches!(
+                        stop_disposition(row.host, collections),
+                        StopDisposition::StopAndSuspend(_)
+                    )
+            });
+        // Ordinary sessions can form a large selection. Avoid building three sets of consent
+        // text on each frame when none of those sessions owns an environment.
+        if !self
+            .shown
+            .iter()
+            .filter_map(|key| collections.get::<SessionRow>(key))
+            .any(|row| super::environment::Environment::of(row, collections).is_some())
+        {
+            return;
+        }
+        self.environment = ENV_VERBS
+            .into_iter()
+            .map(|verb| {
+                DrawnEnvAction::capture(verb, &self.shown, store.entity_id(), collections, cx)
+            })
+            .filter(DrawnEnvAction::offered)
+            .map(Rc::new)
+            .collect();
+    }
+
+    /// Changing targets alone keeps the menu open. Adding or losing an item changes its keyboard order.
+    fn same_actions(&self, other: &Self) -> bool {
+        self.stop == other.stop
+            && self.start == other.start
+            && self
+                .environment
+                .iter()
+                .map(|a| a.verb)
+                .eq(other.environment.iter().map(|a| a.verb))
+    }
+
+    /// The action the bar projected for this verb, shared with the overlay drawn after the list.
+    fn env_action(&self, verb: Verb) -> Option<&Rc<DrawnEnvAction>> {
+        self.environment.iter().find(|action| action.verb == verb)
+    }
+}
+
+/// Both surfaces use this order, including the menu's choice of initial focus.
+const ENV_VERBS: [Verb; 3] = [Verb::StopAndSuspend, Verb::Suspend, Verb::Resume];
+
+/// Menu descriptions and bar tooltips disclose the same consequences.
+enum Surface {
+    Bar,
+    Menu,
+}
+
+/// Keep focus and presentation tied to the verb. A pushed phase can replace Suspend with Resume between presses.
+struct EnvControl {
+    verb: Verb,
+    focus: FocusHandle,
+    frame: ActionFrame<Rc<DrawnEnvAction>, bool>,
+}
+
+impl EnvControl {
+    /// The bar and each opening of the combined menu get independent controls.
+    fn all(cx: &mut App) -> [Self; 3] {
+        ENV_VERBS.map(|verb| Self {
+            verb,
+            focus: cx.focus_handle().tab_stop(true),
+            frame: ActionFrame::default(),
+        })
+    }
+
+    /// Both sites carry the same guards and warning. Close the menu before taking the press's focus snapshot so
+    /// Cancel can return where the user was before opening the menu.
+    fn draw(
+        &mut self,
+        projection: &Projection,
+        surface: Surface,
+        list: WeakEntity<SessionList>,
+        window: &Window,
+    ) -> Option<AnyElement> {
+        let action = projection.env_action(self.verb)?;
+        let (bar_id, menu_id, icon, label, help) = match self.verb {
+            Verb::StopAndSuspend => (
+                "session-marked-stop-and-suspend",
+                "session-marked-menu-stop-and-suspend",
+                Icon::Stop,
+                "Stop and suspend",
+                BULK_STOP_AND_SUSPEND_HELP,
+            ),
+            Verb::Suspend => (
+                "session-marked-suspend",
+                "session-marked-menu-suspend",
+                Icon::Pause,
+                "Suspend",
+                BULK_SUSPEND_HELP,
+            ),
+            Verb::Resume => (
+                "session-marked-resume",
+                "session-marked-menu-resume",
+                Icon::Play,
+                "Resume",
+                BULK_RESUME_HELP,
+            ),
+        };
+        let unavailable = action.unavailable();
+        let help = action.help(help);
+        let words = match unavailable {
+            Some(why) => format!("{why} {help}"),
+            None => help,
+        };
+        let disabled = unavailable.is_some();
+        let drawn = self.frame.capture(action.clone(), disabled, window);
+        let click = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            if let Some(action) = drawn.shown() {
+                let _ = list.update(cx, |list, cx| {
+                    list.close_marked_menu(window, cx);
+                    list.bulk_environment(action, window, cx);
+                });
+            }
+        };
+        Some(match surface {
+            Surface::Bar => Button::new(bar_id, label, HoverHelp::tooltip(words), Role::Button)
+                .tier(Tier::Neutral)
+                .toolbar()
+                .disabled(disabled)
+                .focus(&self.focus)
+                .on_click(click)
+                .into_any_element(),
+            Surface::Menu => {
+                let item = MenuItem::new(
+                    menu_id,
+                    icon,
+                    label,
+                    HoverHelp::tooltip(words.clone()),
+                    Role::MenuItem,
+                )
+                .description(words)
+                .disabled(disabled)
+                .focus(&self.focus)
+                .on_click(click);
+                let item = if self.verb == Verb::StopAndSuspend {
+                    item.danger()
+                } else {
+                    item
+                };
+                item.into_any_element()
+            }
+        })
     }
 }
 
@@ -440,6 +608,7 @@ pub(super) struct Kept {
     delete_frame: ActionFrame<bulk::DrawnAction, bool>,
     /// Restart/Replace's offer records whether a host change or the absence of eligible rows held it back.
     start_frame: ActionFrame<bulk::DrawnStart, bool>,
+    environment: [EnvControl; 3],
     /// The ⋯ toggle's handle, a tab stop.
     menu_focus: FocusHandle,
     /// Clear's handle, a tab stop.
@@ -473,6 +642,7 @@ impl Kept {
             stop_frame: ActionFrame::default(),
             delete_frame: ActionFrame::default(),
             start_frame: ActionFrame::default(),
+            environment: EnvControl::all(cx),
             menu_focus: cx.focus_handle().tab_stop(true),
             clear_focus: cx.focus_handle().tab_stop(true),
             anchor: None,
@@ -481,19 +651,25 @@ impl Kept {
         }
     }
 
-    /// The first lifecycle item a right press's marked menu draws, in its order (Restart/Replace, Stop, Delete), as
-    /// the last frame offered them: where the menu's focus starts.
+    /// Start focus on the first lifecycle item the last frame offered, in menu order.
     fn lifecycle_first<'a>(&self, items: &'a LifecycleItems) -> &'a FocusHandle {
         if self.offers_start() {
             &items.start
         } else if self.offers_stop() {
             &items.stop
+        } else if let Some(projection) = &self.projection
+            && let Some(first) = items
+                .environment
+                .iter()
+                .find(|item| projection.env_action(item.verb).is_some())
+        {
+            &first.focus
         } else {
             &items.delete
         }
     }
 
-    /// Whether the last frame offered Stop: some mark shown is not a retired session ([`Projection::stop`]).
+    /// Whether the last frame offered plain Stop, including a disabled control with an explanation.
     fn offers_stop(&self) -> bool {
         self.projection
             .as_ref()
@@ -519,6 +695,14 @@ impl Kept {
         self.projection
             .as_ref()
             .map_or(&[], |projection| &projection.offers)
+    }
+
+    /// A quiet action transfers keyboard focus off its own bar button before the bar goes away.
+    /// A menu press may already have returned focus to a terminal.
+    pub(super) fn environment_focused(&self, verb: Verb, window: &Window) -> bool {
+        self.environment
+            .iter()
+            .any(|control| control.verb == verb && control.focus.is_focused(window))
     }
 
     /// "N marked"'s focus handle, where a confirmed bulk question sends focus.
@@ -547,10 +731,13 @@ impl SessionList {
     /// Targets that only change their drawn values (a new activity stamp) leave the menu open.
     pub(super) fn marks_projected(
         &mut self,
-        projection: Option<Projection>,
+        mut projection: Option<Projection>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(projection) = &mut projection {
+            projection.project_hosts(cx);
+        }
         let actions =
             |offers: &[Offer]| offers.iter().map(|offer| offer.action).collect::<Vec<_>>();
         let changed = actions(self.marking.offers())
@@ -562,12 +749,11 @@ impl SessionList {
         let lifecycle_changed = self.marking.menu_lifecycle
             && projection.as_ref().is_none_or(|frame| {
                 frame.shown.len() < 2
-                    || Some((frame.stop, frame.start))
-                        != self
-                            .marking
-                            .projection
-                            .as_ref()
-                            .map(|last| (last.stop, last.start))
+                    || !self
+                        .marking
+                        .projection
+                        .as_ref()
+                        .is_some_and(|last| frame.same_actions(last))
             });
         if (changed || lifecycle_changed)
             && let Some(menu) = self.marked_menu_open(window, cx)
@@ -575,6 +761,14 @@ impl SessionList {
             window.defer(cx, move |window, cx| layers::close(menu, window, cx));
         }
         // A button that disappears has to present its action again when it returns.
+        for item in &mut self.marking.environment {
+            if !projection
+                .as_ref()
+                .is_some_and(|frame| frame.env_action(item.verb).is_some())
+            {
+                item.frame.clear();
+            }
+        }
         if !projection.as_ref().is_some_and(|frame| frame.stop) {
             self.marking.stop_frame.clear();
         }
@@ -680,8 +874,8 @@ const MENU_NAME: &str = "Marked session actions";
 const PANEL_WIDTH: f32 = 246.;
 
 impl SessionList {
-    /// The heading's band while marks are effective (`.marked-bar`): "N marked", Stop, Restart/Replace when every mark
-    /// it acts on has ended, Delete, the ⋯ toggle when an action applies, and Clear, on the heading's ground. `None`
+    /// The heading's band while marks are effective (`.marked-bar`). The lifecycle actions wrap with the count,
+    /// metadata and Clear so even a mixed selection fits the narrow sidebar. `None`
     /// while no mark is effective, when the heading is drawn instead. Each lifecycle button captures the targets and
     /// consent supplied by this store at draw time, so a press delivered before the next redraw uses the same guards
     /// as the presented bar.
@@ -711,8 +905,7 @@ impl SessionList {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::color(palette.fg_0))
         .child(words);
-        // The old `.marked-stop` and `.marked-delete`, with their help. Stop is left out while every mark shown is a
-        // retired session, which supports Delete only, as the old bar left it out.
+        // Stop and Delete can be unavailable even when offered. Keep the reason on the control.
         let offers_stop = self.marking.offers_stop();
         let shown = self.marking.shown();
         let store = session::current_store(cx)?;
@@ -791,11 +984,24 @@ impl SessionList {
             })
             .into_any_element()
         });
-        // In the bar's order: Stop when offered, then Restart/Replace when offered, then Delete, which every mark offers
-        // and the array above therefore always ends with.
+        let mut environment = Vec::new();
+        if let Some(projection) = &self.marking.projection {
+            for control in &mut self.marking.environment {
+                if let Some(button) =
+                    control.draw(projection, Surface::Bar, cx.weak_entity(), window)
+                {
+                    environment.push(button);
+                }
+            }
+        }
+        // Restart/Replace stays beside Stop. Delete always comes last.
         let mut lifecycle = lifecycle.into_iter();
         let delete = lifecycle.next_back();
-        let lifecycle: Vec<AnyElement> = lifecycle.chain(start).chain(delete).collect();
+        let lifecycle: Vec<AnyElement> = lifecycle
+            .chain(start)
+            .chain(environment)
+            .chain(delete)
+            .collect();
         let toggle = (!self.marking.offers().is_empty()).then(|| {
             // Beside the toggle, as the row menu opens and as the old flyout stood out past the sidebar's edge, so the
             // menu covers the session pane rather than the rows it acts on.
@@ -966,6 +1172,7 @@ impl SessionList {
             return None;
         }
         let lifecycle_items = lifecycle.then(|| LifecycleItems {
+            environment: EnvControl::all(cx),
             start: cx.focus_handle().tab_stop(true),
             stop: cx.focus_handle().tab_stop(true),
             delete: cx.focus_handle().tab_stop(true),
@@ -1142,9 +1349,9 @@ impl SessionList {
 ///
 /// Opened by a right press or Shift+F10 on a marked row ([`SessionList::open_marked_context_menu`]; R-3VDST), it also
 /// offers the marked bar's lifecycle actions, above the metadata ones and a separator, in the order Restart/Replace,
-/// Stop, Delete, each only when the bar offers it, and the header reads "Session actions". Each acts exactly as the
-/// bar's button does: it captures its targets and availability when drawn ([`ActionFrame`]), so a press acts on what
-/// the menu showed, and it closes the menu before the batch or its question starts.
+/// Stop, environment actions, Delete. The header reads "Session actions". Each item captures its targets and
+/// availability when drawn ([`ActionFrame`]), so a press acts on what the menu showed. It closes the menu before
+/// the batch or its question starts.
 pub(super) struct MarkedMenu {
     list: WeakEntity<SessionList>,
     /// Focus follows the offered item for this opening. The list closes the
@@ -1160,6 +1367,7 @@ pub(super) struct MarkedMenu {
 /// own, apart from the bar's, since both can be drawn in the same frame and each press must act on what its own control
 /// showed.
 pub(super) struct LifecycleItems {
+    environment: [EnvControl; 3],
     start: FocusHandle,
     stop: FocusHandle,
     delete: FocusHandle,
@@ -1275,6 +1483,18 @@ impl MarkedMenu {
             });
             drawn.push((focus.clone(), item.into_any_element()));
         }
+        // As on the bar, Delete is always present and follows the host actions.
+        let delete = drawn.pop();
+        if let Some(projection) = &list.read(cx).marking.projection {
+            for control in &mut items.environment {
+                if let Some(item) =
+                    control.draw(projection, Surface::Menu, self.list.clone(), window)
+                {
+                    drawn.push((control.focus.clone(), item));
+                }
+            }
+        }
+        drawn.extend(delete);
         drawn
     }
 }

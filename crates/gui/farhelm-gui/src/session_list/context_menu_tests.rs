@@ -3,8 +3,8 @@
 //! one row to another, and with two or more rows marked a right press or Shift+F10 on a marked row opens the marked
 //! menu with the bar's lifecycle actions too (R-0R196, R-0SXN6, R-3VDST).
 //!
-//! The menus themselves (what each command does) are tested from their ⋯ buttons in `menu_tests`, `marking_tests` and
-//! `bulk_tests`; these pin only the gestures, which menu each opens, where it opens and what it leaves alone. They run
+//! The menus' commands are tested in `menu_tests`, `marking_tests` and `bulk_tests`. These tests pin the gestures,
+//! which menu each opens and where, and the environment actions shared by the bar and combined menu. They run
 //! the real main view over the helm client's fake, as those do, and read the menus from GPUI's driver record by their
 //! ids: `session-menu` and `session-menu-items` for a row's, `session-group-menu-items` for a group's, and
 //! `session-marked-menu` with its `session-marked-menu-*` items for the marked one. A right press is what GPUI delivers
@@ -208,6 +208,166 @@ fn a_right_press_on_a_group_header_opens_the_groups_menu(cx: &mut TestAppContext
 }
 
 // ---- Marked rows ---------------------------------------------------------------------------------------------------
+
+/// A billed sandbox has no plain Stop. Both surfaces must warn about the other sessions before a quiet Stop and
+/// suspend can run unasked. Once the host suspends the old menu must close and a new one must focus Resume,
+/// which should send a single request immediately for the two marks.
+#[gpui::test]
+fn marked_environment_controls_follow_the_host_phase(cx: &mut TestAppContext) {
+    use super::environment_tests::{
+        Provider, connected, environment_host, one, open, pending, push_host, suspended_at,
+    };
+    use super::host_rail::tests::hover_help;
+    use farhelm_helm_client::Method;
+
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0), (session("b"), 0)], true, &host);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    assert!(!drawn(cx, super::bulk::STOP_ID));
+    assert!(drawn(cx, "session-marked-suspend"));
+    assert!(!drawn(cx, "session-marked-resume"));
+    let help = hover_help(cx, "session-marked-stop-and-suspend");
+    assert!(
+        help.as_deref()
+            .is_some_and(|words| words.contains("Other sessions freeze until Resume")),
+        "{help:?}"
+    );
+    let at = on_row(cx, "b");
+    right_press(cx, at);
+    assert!(!drawn(cx, MENU_STOP_ID));
+    assert!(drawn(cx, "session-marked-menu-suspend"));
+    assert!(!drawn(cx, "session-marked-menu-resume"));
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("session-marked-menu-stop-and-suspend")
+    );
+    assert_eq!(hover_help(cx, "session-marked-menu-stop-and-suspend"), help);
+
+    push_host(
+        &mut fake,
+        &environment_host(Provider::Sandbox, suspended_at(1)),
+        cx,
+    );
+    assert!(!drawn(cx, MENU_ID));
+    assert!(drawn(cx, "session-marked-resume"));
+    assert!(!drawn(cx, "session-marked-suspend"));
+    assert!(!drawn(cx, super::bulk::STOP_ID));
+    let before = focused_id(cx);
+    let at = on_row(cx, "b");
+    right_press(cx, at);
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("session-marked-menu-resume")
+    );
+    assert!(pending(&mut fake).is_empty());
+    test_support::click(cx, "session-marked-menu-resume");
+    test_support::settle(cx);
+    assert!(!drawn(cx, MENU_ID));
+    assert!(!drawn(cx, "prompt"));
+    one(&mut fake, Method::Post, "/api/hosts/2/resume");
+    assert_eq!(focused_id(cx), before);
+}
+
+/// A stopped container has no frozen processes to restore. Explain the loss before
+/// either control can start it without a confirmation.
+#[gpui::test]
+fn marked_resume_explains_a_stopped_container(cx: &mut TestAppContext) {
+    use super::environment_tests::{Provider, environment_host, open};
+    use super::host_rail::tests::hover_help;
+    let host = environment_host(
+        Provider::Container,
+        farhelm_proto::ui_channel::HostStateView::Stopped {
+            start_failed: None,
+            waiting_for_place: false,
+        },
+    );
+    let (_fake, cx) = open(
+        cx,
+        &[(session("a").stale(), 0), (session("b").stale(), 0)],
+        true,
+        &host,
+    );
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    let help = hover_help(cx, "session-marked-resume").unwrap();
+    assert!(help.contains("exited or interrupted"), "{help}");
+    let at = on_row(cx, "a");
+    right_press(cx, at);
+    assert_eq!(hover_help(cx, "session-marked-menu-resume"), Some(help));
+}
+
+/// On a container the two Stop choices coexist. A press on the combined action must check activity once and
+/// send both sessions to the grouped route. A plain Stop followed by a separate Suspend could race a failed Stop.
+#[gpui::test]
+fn marked_containers_offer_both_stops(cx: &mut TestAppContext) {
+    use super::environment_tests::{
+        Provider, connected, environment_host, idle, listing, one, open, pending,
+    };
+    use farhelm_helm_client::Method;
+
+    let host = environment_host(Provider::Container, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0), (session("b"), 0)], true, &host);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    assert!(drawn(cx, super::bulk::STOP_ID));
+    assert!(drawn(cx, "session-marked-stop-and-suspend"));
+    assert!(
+        super::host_rail::tests::hover_help(cx, "session-marked-suspend")
+            .unwrap()
+            .contains("memory")
+    );
+    let at = on_row(cx, "b");
+    right_press(cx, at);
+    assert!(drawn(cx, MENU_STOP_ID));
+    assert!(drawn(cx, "session-marked-menu-stop-and-suspend"));
+    keys(cx, "escape");
+    assert!(!drawn(cx, MENU_ID));
+    assert!(pending(&mut fake).is_empty());
+    test_support::click(cx, "session-marked-stop-and-suspend");
+    test_support::settle(cx);
+    let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+    fake.reply(read, 200, Some(listing(&[idle("a"), idle("b")], false)));
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    let (_, body) = one(&mut fake, Method::Post, "/api/hosts/2/stop-and-suspend");
+    let targets = body["sessions"].as_array().unwrap();
+    assert_eq!(targets.len(), 2);
+    assert_eq!(targets[0]["id"], "a");
+    assert_eq!(targets[1]["id"], "b");
+}
+
+/// The marked menu must not turn a mixed Suspend into a silent single-host action. Even with confirmations
+/// skipped and every session idle, the user must be able to back out without losing either mark.
+#[gpui::test]
+fn mixed_suspend_from_the_marked_menu_still_asks(cx: &mut TestAppContext) {
+    use super::environment_tests::{
+        Provider, connected, environment_host, idle, listing, one, open, pending,
+    };
+    use farhelm_helm_client::Method;
+
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(idle("a"), 0), (idle("b").host(1), 0)], true, &host);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    let at = on_row(cx, "b");
+    right_press(cx, at);
+    assert!(drawn(cx, MENU_STOP_ID));
+    assert!(drawn(cx, "session-marked-menu-suspend"));
+    assert!(pending(&mut fake).is_empty());
+    test_support::click(cx, "session-marked-menu-suspend");
+    test_support::settle(cx);
+    assert!(!drawn(cx, MENU_ID));
+    let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+    fake.reply(read, 200, Some(listing(&[idle("a")], false)));
+    test_support::settle(cx);
+    assert!(drawn(cx, "prompt"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    keys(cx, "escape");
+    assert!(!drawn(cx, "prompt"));
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    assert!(pending(&mut fake).is_empty());
+}
 
 /// A right press must not bypass the bar's disabled Stop. With no host registry yet, both controls explain
 /// the missing evidence and the menu refuses to open a question about the two sessions with tabs.

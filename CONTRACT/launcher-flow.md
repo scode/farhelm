@@ -396,9 +396,12 @@ review
 
 While a pending launcher submission targets or is waking a host, the window disables and refuses Suspend, Resume and
 Stop and suspend there. This applies in Hosts, in an environment session's row menu and top bar, on the post-Stop
-Suspend recovery button and in a container's Stop question.
+Suspend recovery button and in a container's Stop question. The marked bar and combined marked menu exclude that host
+too. Recheck after activity reads, when rewording a bulk question and at dispatch. Other hosts remain available
+(R-X9EF2).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_launch_during_the_read_excludes_its_host,
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::a_launch_holds_its_hosts_stop_and_suspend_answer,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_launch_elsewhere_does_not_hold_suspend, review
 

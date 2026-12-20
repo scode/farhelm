@@ -68,6 +68,7 @@ struct Row {
 #[derive(Clone, Debug, PartialEq)]
 struct Host {
     ui: ProviderUi,
+    stopped: bool,
     name: HostText,
     target: farhelm_proto::LaunchTarget,
     place_name: Option<String>,
@@ -107,6 +108,7 @@ fn eligible(
     }
     Ok(Host {
         ui: env.ui,
+        stopped: env.stopped(),
         name: HostText::from_host(view.name.as_str()),
         target: env.described.target.clone(),
         place_name: env.described.place_name.clone(),
@@ -172,6 +174,29 @@ impl DrawnEnvAction {
             rows,
             skip_tabs: menu::skips_questions(collections),
         }
+    }
+
+    /// A quiet batch can run without a question. Disclose each applicable cost on the
+    /// control itself, once per provider, and distinguish starting from unfreezing.
+    pub(super) fn help(&self, base: &str) -> String {
+        let mut help = base.to_owned();
+        let mut seen = Vec::new();
+        for host in self
+            .rows
+            .iter()
+            .filter_map(|row| row.eligibility.as_ref().ok())
+        {
+            if self.verb == Verb::Resume {
+                if host.stopped {
+                    return environment_ui::BULK_START_HELP.to_owned();
+                }
+            } else if !seen.contains(&host.ui) {
+                seen.push(host.ui);
+                help.push(' ');
+                help.push_str(host.ui.bulk_suspend_caveat());
+            }
+        }
+        help
     }
 
     /// A fully excluded selection offers no button. A pending read keeps the button in place.
@@ -418,7 +443,9 @@ impl SessionList {
             return;
         }
         if action.verb == Verb::Resume {
-            focus::focus_control(self.marking.count_focus(), &mark, window, cx);
+            if self.marking.environment_focused(action.verb, window) {
+                focus::focus_control(self.marking.count_focus(), &mark, window, cx);
+            }
             self.send_environments(action, cx);
             return;
         }
@@ -509,7 +536,9 @@ impl SessionList {
             .iter()
             .any(|group| activity[&group.id].asks(&group.exclusions(action.verb), cx));
         if !asks {
-            focus::focus_control(self.marking.count_focus(), &mark, window, cx);
+            if self.marking.environment_focused(action.verb, window) {
+                focus::focus_control(self.marking.count_focus(), &mark, window, cx);
+            }
             self.send_environments(action, cx);
             return;
         }

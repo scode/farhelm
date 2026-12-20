@@ -53,18 +53,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   `HostText` escaping (`R-07RYQ`). From plan `disposable-visibility-and-vocab`. Effort:
   `efforts/disposable-environments-and-tensorlake-v1.md`.
 
-- **Step 1d: grouped bulk Suspend, Resume, and Stop and suspend.** Part of finishing Wave 1 in one planning sitting
-  (queue ahead of 1c; order `(after 1b)` if 1b's shared type renames would cause rebase churn). Support bulk lifecycle
-  actions in the session list (updating R-KCWCF's bulk half while keeping its template half until Wave 3) and offer
-  grouped **Stop and suspend** for billed rows while keeping them out of plain bulk **Stop**. Group marked sessions by
-  environment host, explain mixed selections before dispatch (which sessions stop, which other sessions freeze, and
-  which rows are skipped), ask host-wide activity consent once per host (covering unmarked sessions), Suspend/Resume
-  once per host, and for grouped Stop and suspend have the helm complete every selected Stop on a host cleanly before
-  suspending once (withholding Suspend on any host with a refused, incomplete, or unresolved Stop while keeping other
-  hosts independent). Reconcile R-X4PSX, R-G7ACS, R-RY01J, and R-YRP81, and route shared bulk and collective wording
-  through `environment_ui.rs`. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan:
-  `plans/queue/disposable-bulk-lifecycle.md`.
-
 - **Step 1c: auto-suspend idle billed environments.** Part of finishing Wave 1 in one planning sitting (order
   `(after 1b)` and `(after 1d)` so it builds directly on 1b's running-cost policy and cleaned-up `HostView` and covers
   both single and grouped Stop-and-suspend paths cleanly while keeping its safety review isolated). Automatically

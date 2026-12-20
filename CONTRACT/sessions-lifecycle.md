@@ -19,8 +19,8 @@ the environments-sandbox-sessions and environments-containers parts.
   delete on sessions.
 - R-3QQC4: Sandbox and container sessions also offer Suspend, Resume and Stop and suspend.
 - R-MCT2Z: Retired containerized sessions support only Delete.
-- R-5EYGS: Marked sessions can be stopped, deleted, or restarted or replaced together from the session list's marked
-  bar.
+- R-5EYGS: Marked sessions can be stopped, deleted, or restarted or replaced together from the session list's marked bar
+  or combined marked menu. Eligible environment sessions also offer bulk Suspend, Resume and Stop and suspend.
 - R-NJQ00: A pending Stop, Restart, Replace or Delete does not block opening other sessions, marking, clearing marks, or
   acting on other sessions.
 - R-DEXZZ: While a session has an open lifecycle confirmation or pending request, another lifecycle action, New terminal
@@ -160,7 +160,7 @@ test:crates/farhelm/tests/e2e/containerized_sessions.rs::retired_session_refuses
 
 ### R-5EYGS: Acting on marked sessions together
 
-The marked bar itself is in the session-list part.
+The marked bar and combined menu share the same environment actions and group targets by host (R-KS7NC).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_stop_asks_about_tabs_and_freezes_each_rows_preconditions,

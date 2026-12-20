@@ -35,6 +35,16 @@ pub(crate) const STOP_UNRESOLVED: &str = "Farhelm can't tell whether this sessio
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ProviderUi(pub(crate) ProviderKind);
 
+/// Both marked controls describe the effect on sessions outside the selection.
+pub(crate) const BULK_STOP_AND_SUSPEND_HELP: &str = "Stop marked sessions and suspend their sandboxes or containers. Other sessions freeze until Resume.";
+/// The user chooses sessions, but Suspend affects the entire host.
+pub(crate) const BULK_SUSPEND_HELP: &str =
+    "Freeze all sessions in the same sandboxes or containers as the marked sessions.";
+/// Use only when every eligible environment is frozen.
+pub(crate) const BULK_RESUME_HELP: &str = "Resume the sandboxes or containers for marked sessions, including any other sessions frozen there.";
+/// Starting a stopped container cannot restore the processes it lost.
+pub(crate) const BULK_START_HELP: &str = "Resume or start the sandboxes or containers for marked sessions. Sessions in stopped containers come back exited or interrupted.";
+
 /// Disabled bulk Stop must explain why even an ordinary host is ineligible while the registry is unavailable.
 pub(crate) const BULK_STOP_UNRESOLVED: &str = "Farhelm can't tell which marked sessions run in billed sandboxes. Check Hosts before stopping them.";
 
@@ -763,9 +773,9 @@ impl ProviderUi {
     pub(crate) fn bulk_stop_exclusion(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
-                "Use Stop and suspend on each sandbox session so the sandbox doesn't keep billing."
+                "Choose Stop and suspend for marked sandbox sessions so the sandbox doesn't keep billing."
             }
-            ProviderKind::Podman => "Use Stop and suspend on each container session.",
+            ProviderKind::Podman => "Choose Stop and suspend for marked container sessions.",
         }
     }
 
@@ -773,9 +783,11 @@ impl ProviderUi {
     pub(crate) fn bulk_stop_skipped(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
-                "skipped — use Stop and suspend on this sandbox session so it doesn't keep billing."
+                "skipped — choose Stop and suspend for marked sandbox sessions so the sandbox doesn't keep billing."
             }
-            ProviderKind::Podman => "skipped — use Stop and suspend on this container session.",
+            ProviderKind::Podman => {
+                "skipped — choose Stop and suspend for marked container sessions."
+            }
         }
     }
 
@@ -1180,8 +1192,9 @@ pub(crate) fn skip_session_confirmations_help() -> &'static str {
     match ProviderKind::Tensorlake {
         ProviderKind::Tensorlake | ProviderKind::Podman => {
             "Stop, delete, replace, restart, and close terminal tabs on the first click. Deleting a session with \
-             open terminal tabs, or any sandbox or container session, still asks to confirm. Other prompts (YOLO \
-             mode, hosts, trash, and config imports) aren't affected."
+             open terminal tabs, or any sandbox or container session, still asks to confirm. Stop and suspend skips \
+             only the warning about open tabs. Farhelm still asks before suspending if work may be active or sessions will be skipped. \
+             Other prompts (YOLO mode, hosts, trash, and config imports) aren't affected."
         }
     }
 }

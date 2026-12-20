@@ -2166,10 +2166,8 @@ fn bulk_stop_explains_exclusions_and_keeps_their_marks(cx: &mut TestAppContext) 
     let (mut fake, list, cx) = open_list(cx, state);
     requests(&mut fake);
     toggle(cx, &["session-row-a"]);
-    assert_eq!(
-        hover_help(cx, STOP_ID).as_deref(),
-        Some(sandbox().bulk_stop_exclusion())
-    );
+    assert!(!drawn(cx, STOP_ID), "only a billed sandbox is marked");
+    assert!(drawn(cx, "session-marked-stop-and-suspend"));
     toggle(cx, &["session-row-b"]);
     assert_eq!(
         hover_help(cx, STOP_ID).as_deref(),
@@ -2186,7 +2184,7 @@ fn bulk_stop_explains_exclusions_and_keeps_their_marks(cx: &mut TestAppContext) 
     assert_eq!(question_rows(cx), ["c"]);
     assert_eq!(
         label_of(cx, "session-outcome-a"),
-        Some("Stop: skipped — use Stop and suspend on this sandbox session so it doesn't keep billing.".to_owned())
+        Some(format!("Stop: {}", sandbox().bulk_stop_skipped()))
     );
     assert!(
         label_of(cx, "session-outcome-b")
@@ -2422,17 +2420,35 @@ fn queued_stop_checks_the_registry_at_dispatch(cx: &mut TestAppContext) {
     );
 }
 
-/// The old e2e ":986", its bulk half, and the old `LifecycleOffer`: a control whose every target's environment is being
-/// deleted would do nothing, so it is drawn unavailable and says why, while a mixed selection keeps it, since the batch
-/// leaves those targets out with their reason. Specified, a on a sandbox being deleted and ordinary b on the local host:
-/// with a alone marked, the bar's Stop and Delete are helped by "The marked sessions' environments are being deleted,
-/// so their actions are unavailable", and a click on Delete opens nothing, sends nothing and leaves no line; with b
-/// marked too, Delete is helped by "Delete the marked sessions currently shown" again.
+/// A deleting sandbox offers neither kind of Stop. Delete stays visible with the
+/// deletion reason, so the missing environment controls do not suggest a retry.
+#[gpui::test]
+fn deleting_sandbox_hides_both_stops(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, deleting(None));
+    let (_fake, cx) = open_environment(cx, &[(session("a"), 0)], false, &host);
+    toggle(cx, &["session-row-a"]);
+    for id in [
+        STOP_ID,
+        "session-marked-stop-and-suspend",
+        "session-marked-suspend",
+        "session-marked-resume",
+    ] {
+        assert!(!drawn(cx, id), "{id}");
+    }
+    assert_eq!(
+        hover_help(cx, DELETE_ID).as_deref(),
+        Some(ALL_BEING_DELETED)
+    );
+}
+
+/// A container offers plain Stop alongside Delete. While the container is being deleted, both controls
+/// should explain why the user can't act. Clicking Delete must do nothing. Adding an ordinary local session
+/// to the selection makes Delete available again, because that session can still be deleted independently.
 #[gpui::test]
 fn the_bars_stop_and_delete_are_unavailable_while_every_marks_environment_is_being_deleted(
     cx: &mut TestAppContext,
 ) {
-    let host = environment_host(Provider::Sandbox, deleting(None));
+    let host = environment_host(Provider::Container, deleting(None));
     let (mut fake, cx) = open_environment(
         cx,
         &[(session("a"), 0), (session("b").host(1), 0)],

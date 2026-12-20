@@ -43,27 +43,29 @@ bulk bar and marks in the session-list part.
 - R-KZ5JW: Skip session confirmations never skips an environment session's Delete, in either form, including bulk
   Delete.
 - R-HXPNJ: Skip session confirmations never skips YOLO, host, trash or configuration-import questions, the Restart with
-  / Replace with launcher, or the host-wide activity confirmation of environment Suspend and Stop and suspend. Only Stop
-  and suspend excludes the clicked session's own Running status.
+  / Replace with launcher, or the activity and mixed-selection warnings for Suspend and Stop and suspend. Only Stop and
+  suspend can exempt fresh Running status on the sessions it stops (R-N0VYH).
 - R-0CP42: Settings' Sessions section holds the switch, off by default; its help names what it skips and what it
   excludes.
 - R-1PRZX: Turning the switch off restores confirmations only once the helm saves it; a refused save keeps them skipped,
   reports beside the switch, and keeps Settings open.
 
-**Bulk Stop and Delete**
+**Bulk actions**
 
-- R-BTHWQ: Bulk Stop and Delete ask once when any target needs its ordinary confirmation, unless Skip session
-  confirmations is on; a batch with an environment Delete always asks.
+- R-BTHWQ: Bulk Stop and Delete ask once if any target needs confirmation, unless Skip session confirmations is on;
+  environment Delete always asks. Resume never asks. Suspend and Stop and suspend ask once for skips, activity,
+  uncertainty or unskipped tab warnings.
 - R-MVW5B: The bulk question lists one row per target with status, name, full host and what the action will do,
-  including Delete's conditional managed-checkout consequence.
+  including Delete's conditional managed-checkout consequence. Environment lifecycle questions group by host,
+  distinguishing what stops, what freezes and what is skipped.
 - R-FMMJV: Environment rows in bulk Delete say which Delete they get and its consequences; a whole-resource Delete runs
   once per resource (details).
 - R-X4PSX: Bulk Stop never suspends. It excludes session-owned billed environments and unresolved hosts at draw, press,
   confirmation and each dispatch. Skipped rows stay marked and explain why even with confirmations off. Rows name the
   agent and tabs ended and any container left running. Each target shown with no tabs carries a separate no-tabs
   precondition.
-- R-G7ACS: A bulk answer authorizes only the listed identities and drawn consequences; a changed target rewords the
-  question and nothing dispatches by itself (details).
+- R-G7ACS: Confirm only the identities and effects shown. Changes reword in place and never dispatch. A question can
+  lose targets but never gain them, and closes when none remain.
 - R-WDCMN: Cancel, Close and Escape dismiss the bulk question without clearing marks; after confirmation, focus returns
   to the marked count.
 - R-849X5: Pending launches and actions on other sessions do not lock the bulk buttons; each action still refuses its
@@ -209,8 +211,8 @@ the running-program check of the marked bar's Restart/Replace Replace (the sessi
 on the first click through the ordinary action path, with consent from the state shown by that render.
 
 Exceptions: an environment session's Delete (R-KZ5JW); a single session's Delete while it has an open terminal tab
-(R-PAD9D, the sessions-delete part); and the questions of R-HXPNJ. Where Stop and suspend replaces plain Stop on a
-billed session-owned environment, the switch skips only the clicked session's open-tabs question.
+(R-PAD9D, the sessions-delete part); and the questions of R-HXPNJ. For single and bulk Stop and suspend the switch skips
+only the open-tabs trigger.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::skip_session_confirmations_runs_bulk_stop_and_delete_unasked,
@@ -235,10 +237,9 @@ review
 
 ### R-HXPNJ: What the switch never skips
 
-The switch does not skip YOLO, host, trash or configuration-import questions, or the Restart with or Replace with
-launcher. Host setup and removal keep their own separate choices (the Hosts switches). Environment Suspend and Stop and
-suspend keep the host-wide activity confirmation of the environments-sandbox-sessions and environments-containers parts.
-Stop and suspend still checks for activity even when the switch skips the open-tabs question (R-N0VYH).
+Keep YOLO, host, trash and configuration-import questions and the Restart with and Replace with launchers. The Hosts
+switches govern setup and removal separately. Even when skipping tab questions, Suspend and Stop and suspend keep
+host-wide activity checks (R-N0VYH) and mixed-selection warnings (R-BTHWQ).
 
 enforced_by: review
 
@@ -264,21 +265,30 @@ switch's next save starts.
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_switch_save_keeps_a_waiting_close_open_on_its_page, review
 
-### R-BTHWQ: When bulk Stop and Delete ask
+### R-BTHWQ: When bulk actions ask
 
-Beyond R-KZ5JW (an environment Delete is never skipped): bulk Stop and Delete ask once when any target would need its
-ordinary confirmation, unless **Skip session confirmations** is on; a batch containing an environment Delete always
-asks, even with the switch on.
+Bulk Stop and Delete ask once if any target normally asks and **Skip session confirmations** is off. Any environment
+Delete forces a question (R-KZ5JW).
 
-enforced_by:
+Resume immediately, explaining skips per row. For Suspend and Stop and suspend check eligible hosts in parallel
+(R-0QQ0X). Ask once only for skipped marks, active or uncertain hosts, or tabs Stop would close with the switch off. If
+the user moved on, explain on the rows instead of asking or sending anything requiring consent (R-V4P1S).
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::mixed_resume_skips_without_asking,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_late_question_respects_moved_focus,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::skip_session_confirmations_runs_bulk_stop_and_delete_unasked,
 review
 
 ### R-MVW5B: The bulk question's rows
 
-The managed-checkout consequence for Delete is the same conditional one the single-session Delete states.
+Repeat single Delete's conditional managed-checkout warning.
+
+For Suspend and Stop and suspend use one centered 620 px dialog. Per host list programs and tabs to stop, sessions
+freezing until Resume (including known unmarked sessions on quiet hosts), activity or uncertainty and billing or memory
+caveats. List skips separately with reasons and retained marks.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::one_question_includes_quiet_hosts_and_skips,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks
 
 ### R-FMMJV: Environment rows in bulk Delete
@@ -297,10 +307,9 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::an_unconnected_envir
 Stop names the agent and terminal tabs it ends, with a separate no-tabs precondition for every target whose displayed
 state showed no tabs. A container row says that the container keeps running.
 
-Bulk Stop never suspends a host. Sessions that require Stop and suspend and those whose host ownership or provider
-Farhelm can't verify stay out of the question and the batch (R-RY01J). Check at draw, press, confirmation and each
-dispatch. A host change can remove a target from the open question but never add one. A skipped row keeps its mark and
-explains why it was skipped, even with confirmations off.
+Bulk Stop never suspends. Exclude billed session environments and unresolved ownership or provider from both question
+and batch at draw, press, confirmation and dispatch. Keep skips marked and explain even with confirmations off. Point
+billed rows to bulk **Stop and suspend**. Both surfaces follow R-RY01J for Stop visibility.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_stop_asks_about_tabs_and_freezes_each_rows_preconditions,
@@ -310,14 +319,16 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_host_change_narrow
 
 ### R-G7ACS: A bulk answer authorizes only what it listed
 
-The answer authorizes only the listed identities and drawn consequences. An accepted changed target rewords the question
-and replaces its opening; authoritative disappearance can remove a target, while a filtered, partial, failed or
-non-authoritative omission cannot. An old answer cannot authorize a replacement question. At the answer, the only
-targets dropped are those that have stopped being displayed or marked and, for bulk Stop, those the host check excludes
-(R-X4PSX). That check also applies when rewording the question and before dispatch. It can never add a target. Changed
-facts or confirmation preferences never dispatch a destructive action by themselves.
+Only authoritative disappearance removes a missing target. Filtered, partial or failed listings cannot. On Confirm drop
+only hidden, unmarked or host-excluded targets (R-X4PSX, R-KS7NC). Recheck hosts at reword and dispatch. Never add
+targets, accept an old answer after a reword or dispatch on fact or preference changes alone.
 
-enforced_by:
+Reword in place on target changes. For environments retain fetched activity and reword on host, phase, launch refusal,
+warning or skip changes. Freeze Stop guards at press and reword. Tab, failed-run or ended-agent changes need a new
+answer even if wording matches. Withhold a host losing a Stop at Confirm. Close without sending when no host remains.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_reword_replaces_the_failed_run,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_question_narrows_and_closes_without_regaining_hosts,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_changed_target_rewords_the_question_which_never_gains_one,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_confirmation_rechecks_the_host_before_reword,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,
