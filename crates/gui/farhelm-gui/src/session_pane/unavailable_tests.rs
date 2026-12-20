@@ -15,8 +15,8 @@ use std::rc::Rc;
 
 use farhelm_helm_client::fake::terminal::{FakePhase, FakeTerminal, FakeTerminalRequest};
 use farhelm_proto::DetachCode;
+use farhelm_proto::LifecycleDirection;
 use farhelm_proto::http::LOCAL_SUPERVISOR_NOT_RUNNING;
-use farhelm_proto::tensorlake::LifecycleDirection;
 use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, CollectionState, ConnectionStage, HostStateView, HostView,
     KeyedEntry, RefreshView, SessionRow,
@@ -856,7 +856,7 @@ fn the_card_names_the_provider_asked_to_change_the_host() {
         let host = crate::hosts::tests::host(
             2,
             kind,
-            HostStateView::TensorlakeChanging {
+            HostStateView::EnvironmentChanging {
                 direction,
                 requested_at: 1_700_000_000_000,
                 starting: false,
@@ -950,7 +950,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         "buildbox is suspended. This session will continue when it resumes."
     );
     assert!(detail.is_some_and(|detail| detail.starts_with("buildbox: Found suspended at ")));
-    let suspending = HostStateView::TensorlakeChanging {
+    let suspending = HostStateView::EnvironmentChanging {
         starting: false,
         direction: LifecycleDirection::Suspending,
         requested_at: 0,

@@ -343,9 +343,9 @@ fn host_list_body() -> serde_json::Value {
         port: 3000,
     };
     hosts[9].outbound_tunnels = Some(vec![mapping.clone()]);
-    hosts[9].tunnels = Some(farhelm_proto::tensorlake::TunnelView {
+    hosts[9].tunnels = Some(farhelm_proto::TunnelView {
         tunnels: vec![mapping],
-        state: farhelm_proto::tensorlake::TunnelState::Up,
+        state: farhelm_proto::TunnelState::Up,
     });
     // The route builds its envelope with `json!` rather than a struct
     // (`hosts::list_hosts`); this is the same envelope.

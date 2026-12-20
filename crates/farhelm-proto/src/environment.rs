@@ -1,10 +1,43 @@
-//! Provider identity and static lifecycle policy shared by the helm and UI.
+//! Provider identity, lifecycle policy and live host views shared by the helm and UI.
 //!
 //! Observations belong to the provider implementation. Decisions that hold for
 //! every observation of one provider belong here, with exhaustive matches so a
 //! new provider must choose its behavior before it compiles.
 
 use serde::{Deserialize, Serialize};
+
+/// The direction of a lifecycle change still in progress. Resuming includes
+/// starting a stopped container, distinguished by the host's `starting` flag.
+/// Suspending alone says nothing about whether the provider has stopped billing.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LifecycleDirection {
+    Suspending,
+    Resuming,
+}
+
+/// Outbound tunnels on one supervisor connection. The mappings come from
+/// the environment's recipe or an ordinary SSH host's own settings.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct TunnelView {
+    pub tunnels: Vec<crate::recipes::Tunnel>,
+    pub state: TunnelState,
+}
+
+/// A connected host can still have failed tunnels. This state describes
+/// the listeners, independent of whether the supervisor is reachable.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "phase", rename_all = "snake_case")]
+pub enum TunnelState {
+    Up,
+    Failed {
+        reason: String,
+    },
+    Retrying {
+        reason: Option<String>,
+        delay_secs: u64,
+    },
+}
 
 /// A provider of disposable machines running an ordinary Farhelm supervisor.
 /// The spelling is durable vocabulary for environment bindings and UI choices.
@@ -228,7 +261,7 @@ pub struct EnvironmentHostView {
     pub place_name: Option<String>,
     pub target: LaunchTarget,
     #[serde(default)]
-    pub tunnels: Option<crate::tensorlake::TunnelView>,
+    pub tunnels: Option<TunnelView>,
     #[serde(default)]
     pub credential_warning: Option<String>,
 }

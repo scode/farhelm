@@ -35,8 +35,8 @@
 //! escapes it; the wording a row shows on screen draws its host parts through [`Line`] for the same reason.
 
 use farhelm_helm_client::Collections;
+use farhelm_proto::LifecycleDirection;
 use farhelm_proto::SessionStatus;
-use farhelm_proto::tensorlake::LifecycleDirection;
 use farhelm_proto::ui_channel::{
     Availability, Collection, ConnectionStage, HostStateView, HostView, SessionRow,
 };
@@ -529,7 +529,7 @@ pub(crate) fn cause(lookup: HostLookup<'_>) -> &'static str {
         HostStateView::Duplicate { .. } => "Duplicate host",
         HostStateView::Suspended { .. } => "Host suspended",
         HostStateView::Stopped { .. } => "Host stopped",
-        HostStateView::TensorlakeChanging { direction, .. } => match direction {
+        HostStateView::EnvironmentChanging { direction, .. } => match direction {
             LifecycleDirection::Suspending => "Host suspending",
             LifecycleDirection::Resuming => "Host resuming",
         },

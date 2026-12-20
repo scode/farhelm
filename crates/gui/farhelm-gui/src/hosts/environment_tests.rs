@@ -198,7 +198,7 @@ fn account(skips: bool) -> Value {
 /// (`ok`), while its words stay "Connected".
 #[gpui::test]
 fn failed_forwards_paint_the_rows_status_amber(cx: &mut TestAppContext) {
-    use farhelm_proto::tensorlake::{TunnelState, TunnelView};
+    use farhelm_proto::{TunnelState, TunnelView};
     let mut gpubox = sandbox(connected());
     if let Some(binding) = gpubox.tensorlake.as_mut() {
         binding.tunnels = Some(TunnelView {
@@ -591,9 +591,9 @@ fn suspended() -> HostStateView {
 
 /// `gpubox` resuming, asked at the epoch.
 fn resuming() -> HostStateView {
-    HostStateView::TensorlakeChanging {
+    HostStateView::EnvironmentChanging {
         starting: false,
-        direction: farhelm_proto::tensorlake::LifecycleDirection::Resuming,
+        direction: farhelm_proto::LifecycleDirection::Resuming,
         requested_at: 0,
     }
 }
@@ -676,9 +676,9 @@ fn a_changing_row_counts_the_seconds_since_farhelm_asked(cx: &mut TestAppContext
         .unwrap_or(0);
     push_sandbox(
         &mut helm,
-        HostStateView::TensorlakeChanging {
+        HostStateView::EnvironmentChanging {
             starting: false,
-            direction: farhelm_proto::tensorlake::LifecycleDirection::Resuming,
+            direction: farhelm_proto::LifecycleDirection::Resuming,
             requested_at: now_ms - 12_000,
         },
     );
@@ -936,9 +936,9 @@ fn suspend_goes_at_once_when_every_session_there_is_idle(cx: &mut TestAppContext
     );
     push_sandbox(
         &mut helm,
-        HostStateView::TensorlakeChanging {
+        HostStateView::EnvironmentChanging {
             starting: false,
-            direction: farhelm_proto::tensorlake::LifecycleDirection::Suspending,
+            direction: farhelm_proto::LifecycleDirection::Suspending,
             requested_at: 0,
         },
     );

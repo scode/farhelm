@@ -3023,7 +3023,7 @@ fn suspend_with_recents(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestCo
         cx,
         &mut host,
         crate::session_list::environment_tests::changing(
-            farhelm_proto::tensorlake::LifecycleDirection::Suspending,
+            farhelm_proto::LifecycleDirection::Suspending,
         ),
     );
     assert!(

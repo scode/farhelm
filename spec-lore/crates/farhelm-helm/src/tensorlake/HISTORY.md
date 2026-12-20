@@ -17,6 +17,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-20 (R-43KJ4): The maintainer approved renaming `tensorlake-changing` to `environment-changing`. The rule moved
+  to the environment contract since both providers use that phase.
 - 2026-12-19 (R-CMWQX, R-XYM7C): the maintainer confirmed showing sanitized transport causes and raising the
   300-character error limit to 512–1024 characters, masking the key before truncation. Source: maintainer decision
   2026-12-19.

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
-use farhelm_proto::tensorlake::LifecycleDirection;
+use farhelm_proto::LifecycleDirection;
 use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, HostStateView, HostView, KeyedEntry, WakeOutcome, WakeResult,
 };
@@ -1192,7 +1192,7 @@ fn a_repeated_container_start_failure_returns_the_draft_at_once(cx: &mut TestApp
         &mut helm,
         cx,
         &mut host,
-        HostStateView::TensorlakeChanging {
+        HostStateView::EnvironmentChanging {
             starting: true,
             direction: LifecycleDirection::Resuming,
             requested_at: 1,

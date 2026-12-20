@@ -21,6 +21,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - undated (R-RMDS0, R-583WC): version 8 added the agents listing, and protocol 90 added its relay verb and reply tags;
   source: I0707.9.
 - undated (R-59EY3): protocol 92 added the hosts' `tailscale` flag, additive under schema version 8; source: I0707.9.
+- 2026-12-20 (R-43KJ4, R-ZZXEG, R-RMDS0): The maintainer approved changing the `farhelm agent hosts` state
+  `tensorlake-changing` to `environment-changing` within schema 8. The phase moved to the environment contract. The
+  agent instructions never named the old value.
 
 ## Hyphen-leading values
 

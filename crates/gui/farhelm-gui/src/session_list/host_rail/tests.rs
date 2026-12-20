@@ -1685,9 +1685,9 @@ fn each_avatar_draws_its_dot_and_names_its_phase(cx: &mut TestAppContext) {
         suspended_by_farhelm_at: None,
         resume_failed: None,
     };
-    let changing = HostStateView::TensorlakeChanging {
+    let changing = HostStateView::EnvironmentChanging {
         starting: false,
-        direction: farhelm_proto::tensorlake::LifecycleDirection::Resuming,
+        direction: farhelm_proto::LifecycleDirection::Resuming,
         requested_at: 1,
     };
     for (state, dims) in [
@@ -2047,7 +2047,7 @@ fn the_rings_and_the_hosts_arrows_inks_follow_the_old_sheet() {
 /// A Tensorlake sandbox host `id`, connected, whose forwards failed when `tunnels_failed` and whose credentials were
 /// not delivered when `credentials_failed`.
 fn troubled_sandbox(id: i64, tunnels_failed: bool, credentials_failed: bool) -> HostView {
-    use farhelm_proto::tensorlake::{TunnelState, TunnelView};
+    use farhelm_proto::{TunnelState, TunnelView};
     let mut view = status_host(id, "tensorlake", connected());
     view.tensorlake = Some(farhelm_proto::ui_channel::TensorlakeHostView {
         sandbox: "farhelm-host-k7q2".into(),
@@ -2108,7 +2108,7 @@ fn failing_credentials_and_forwards_join_the_avatars_words_after_its_phase() {
 /// with an unreadable list paints amber too, without promising a retry the helm won't make.
 #[gpui::test]
 fn failed_forwards_paint_the_rail_dot_amber(cx: &mut TestAppContext) {
-    use farhelm_proto::tensorlake::{TunnelState, TunnelView};
+    use farhelm_proto::{TunnelState, TunnelView};
     let mut ssh = status_host(2, "ssh", connected());
     ssh.tunnels = Some(TunnelView {
         tunnels: Vec::new(),

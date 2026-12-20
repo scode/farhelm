@@ -6,7 +6,7 @@
 
 use super::run_relays;
 use crate::{client::SupervisorClient, feed::FleetEvents};
-use farhelm_proto::tensorlake::{TunnelState, TunnelView, recipes::Tunnel};
+use farhelm_proto::{TunnelState, TunnelView, recipes::Tunnel};
 use farhelm_supervisor::service::{Supervisor, handle_connection};
 use std::{
     io::ErrorKind, net::SocketAddr, os::unix::process::ExitStatusExt, path::PathBuf,

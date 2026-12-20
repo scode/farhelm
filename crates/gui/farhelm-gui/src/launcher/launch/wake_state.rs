@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use farhelm_proto::tensorlake::LifecycleDirection;
+use farhelm_proto::LifecycleDirection;
 use farhelm_proto::ui_channel::HostStateView;
 
 use crate::environment_ui::WakeWords;
@@ -56,7 +56,7 @@ impl Watch {
                 self.connection_seen = true;
                 Observation::Connected
             }
-            HostStateView::TensorlakeChanging { direction, .. } => Observation::Changing {
+            HostStateView::EnvironmentChanging { direction, .. } => Observation::Changing {
                 resuming: *direction == LifecycleDirection::Resuming,
             },
             HostStateView::Suspended {

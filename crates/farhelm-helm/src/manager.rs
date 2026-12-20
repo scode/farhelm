@@ -604,17 +604,13 @@ pub enum HostState {
         /// without a second lookup.
         identity: String,
     },
-    /// A provider lifecycle request owns a connection hold. The legacy name
-    /// preserves existing projection/wire compatibility for Tensorlake. Intent
-    /// is separate from provider confirmation; starting distinguishes a stopped
-    /// container start from resuming paused processes.
-    /// The request time (unix ms) lets clients show elapsed work without
-    /// inventing a suspension time. Release hands presentation back to the actor.
-    /// The legacy Rust/wire name is retained for existing Tensorlake clients;
-    /// it describes both providers. starting is true only for an actual start
-    /// from Stopped, never for unpause or Tensorlake resume.
-    TensorlakeChanging {
-        direction: farhelm_proto::tensorlake::LifecycleDirection,
+    /// A lifecycle request holds the connection actor until the operation
+    /// releases it. The request time (Unix ms) measures elapsed work and
+    /// says nothing about when the provider confirmed suspension.
+    /// `starting` distinguishes starting a stopped container from resuming
+    /// paused processes.
+    EnvironmentChanging {
+        direction: farhelm_proto::LifecycleDirection,
         requested_at: i64,
         starting: bool,
     },
@@ -709,7 +705,7 @@ impl HostState {
             HostState::OwnedElsewhere { .. } => "owned-elsewhere",
             HostState::IdentityUnverified { .. } => "identity-unverified",
             HostState::Duplicate { .. } => "duplicate",
-            HostState::TensorlakeChanging { .. } => "tensorlake-changing",
+            HostState::EnvironmentChanging { .. } => "environment-changing",
             HostState::Stopped { .. } => "stopped",
             HostState::Suspended { .. } => "suspended",
             HostState::Retired { .. } => "retired",
@@ -2040,10 +2036,7 @@ impl ConnectionManager {
 
     /// The SSH host's own live lease. Its containers have separate leases
     /// in their provider, even when they share the SSH transport.
-    pub(crate) fn host_tunnel_view(
-        &self,
-        host: HostId,
-    ) -> Option<farhelm_proto::tensorlake::TunnelView> {
+    pub(crate) fn host_tunnel_view(&self, host: HostId) -> Option<farhelm_proto::TunnelView> {
         self.host_tunnels.view(host)
     }
 
@@ -13664,7 +13657,7 @@ mod tests {
     /// and let the next changed save replace this connection as usual.
     #[farhelm_testtrace::test]
     async fn a_repeated_watchdog_mismatch_fails_tunnels_without_a_dial_loop() {
-        use farhelm_proto::tensorlake::TunnelState;
+        use farhelm_proto::TunnelState;
         let fixture = fixture(Cadence::default(), |store, transport| async move {
             let host = store
                 .add_ssh_host("plain.example", None, None)
@@ -17431,9 +17424,9 @@ mod tests {
             manager
                 .hold_connection(
                     binding.host,
-                    HostState::TensorlakeChanging {
+                    HostState::EnvironmentChanging {
                         starting: true,
-                        direction: farhelm_proto::tensorlake::LifecycleDirection::Resuming,
+                        direction: farhelm_proto::LifecycleDirection::Resuming,
                         requested_at: unix_millis(),
                     },
                 )

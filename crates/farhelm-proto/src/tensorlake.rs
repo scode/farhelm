@@ -18,16 +18,6 @@ pub mod recipes;
 
 use serde::{Deserialize, Serialize};
 
-/// The explicit lifecycle operation Farhelm is still handling under a hold.
-/// This is a display direction, not the vendor's sandbox status: a suspended
-/// sandbox stays suspended until Farhelm asks to resume it.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum LifecycleDirection {
-    Suspending,
-    Resuming,
-}
-
 /// The non-secret snapshot returned after loading or saving the settings.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Settings {
@@ -107,27 +97,6 @@ pub struct SaveSettings {
 pub struct TestResult {
     /// How many sandboxes (of any kind, not only Farhelm's) the key can see.
     pub sandboxes: u64,
-}
-
-/// Recipe forwards sharing one SSH connection and its health.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub struct TunnelView {
-    pub tunnels: Vec<recipes::Tunnel>,
-    pub state: TunnelState,
-}
-
-/// Live forwarding health, independent of the supervisor's connection.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(tag = "phase", rename_all = "snake_case")]
-pub enum TunnelState {
-    Up,
-    Failed {
-        reason: String,
-    },
-    Retrying {
-        reason: Option<String>,
-        delay_secs: u64,
-    },
 }
 
 /// A reserved-name sandbox no host or recipe on this helm owns. IDs keep

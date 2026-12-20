@@ -11,7 +11,7 @@
 //! card's Resume `session-unavailable-resume` and its refusal `session-unavailable-resume-failure`.
 
 use farhelm_helm_client::Method;
-use farhelm_proto::tensorlake::LifecycleDirection;
+use farhelm_proto::LifecycleDirection;
 use farhelm_proto::ui_channel::HostStateView;
 use gpui::TestAppContext;
 use serde_json::json;
@@ -454,7 +454,7 @@ fn the_cards_words_and_resume_follow_the_host() {
     assert_eq!(heading, "Session unavailable — host stopped");
     assert_eq!(resume, Some((2, true)));
 
-    let starting = HostStateView::TensorlakeChanging {
+    let starting = HostStateView::EnvironmentChanging {
         starting: true,
         direction: LifecycleDirection::Resuming,
         requested_at: 0,

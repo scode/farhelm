@@ -391,7 +391,7 @@ impl E2eTensorlake {
     pub(crate) async fn run_tunnels(
         &self,
         _sandbox: &str,
-        tx: &tokio::sync::watch::Sender<farhelm_proto::tensorlake::TunnelView>,
+        tx: &tokio::sync::watch::Sender<farhelm_proto::TunnelView>,
         events: &crate::feed::FleetEvents,
     ) -> Result<(), String> {
         loop {
@@ -399,8 +399,8 @@ impl E2eTensorlake {
             if let Some(failure) = config.fail.get("tunnels") {
                 return Err(failure.message.clone());
             }
-            if tx.borrow().state != farhelm_proto::tensorlake::TunnelState::Up {
-                tx.send_modify(|view| view.state = farhelm_proto::tensorlake::TunnelState::Up);
+            if tx.borrow().state != farhelm_proto::TunnelState::Up {
+                tx.send_modify(|view| view.state = farhelm_proto::TunnelState::Up);
                 events.bump();
             }
             tokio::time::sleep(HOLD_POLL).await;

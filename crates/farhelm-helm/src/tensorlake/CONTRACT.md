@@ -202,8 +202,6 @@ bound, counted from the handler's start.
 - R-Z0ZFC: Tensorlake Suspend and Resume are `POST /api/hosts/{id}/suspend` and `/resume`, run on helm-owned tasks.
 - R-4KYSS: Suspend or Resume with neither a saved sandbox ID nor an outstanding create is refused with 409 before
   checking the key or holding the actor.
-- R-43KJ4: The transient Suspend/Resume host state carries its direction and request time under wire phase
-  `tensorlake-changing`.
 - R-7N8FT: Suspend holds the actor, releases both shared masters, asks Tensorlake and waits up to 60 s; only confirmed
   suspension records the time and shows Suspended.
 - R-EKMKD: Resume holds the disconnected actor as Resuming, waits up to 120 s for running, clears the time and releases
@@ -518,13 +516,6 @@ is checked or a connection hold is taken.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_refuses_a_reserved_name_without_sandbox_ownership
-
-### R-43KJ4: The changing state on the wire
-
-`HostState::TensorlakeChanging` and its UI projection carry `LifecycleDirection` (suspending or resuming) and the
-request's unix-ms time under wire phase `tensorlake-changing`.
-
-enforced_by: review
 
 ### R-7N8FT: Suspend
 

@@ -1151,7 +1151,7 @@ pub struct HostView {
     /// Status for the current SSH connection only. The saved list above
     /// stays available offline. Recipe status stays in the environment view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tunnels: Option<crate::tensorlake::TunnelView>,
+    pub tunnels: Option<crate::TunnelView>,
 }
 
 /// `PUT /api/hosts/{id}/tunnels` replaces an ordinary SSH host's entire list.
@@ -1351,7 +1351,7 @@ pub struct TensorlakeHostView {
     /// The connected phase's forwards, absent without a lease. Their
     /// failure never claims the supervisor itself is disconnected.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tunnels: Option<crate::tensorlake::TunnelView>,
+    pub tunnels: Option<crate::TunnelView>,
     /// Delivery is independent of connectivity and can fail during setup too.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub credential_warning: Option<String>,
@@ -1452,10 +1452,10 @@ pub enum HostStateView {
     /// direction records intent, not a confirmed suspension. The unix-ms
     /// request time is display metadata; reconnection after Resume uses the
     /// ordinary Connecting phase.
-    #[serde(rename = "tensorlake-changing")]
-    TensorlakeChanging {
+    #[serde(rename = "environment-changing")]
+    EnvironmentChanging {
         starting: bool,
-        direction: crate::tensorlake::LifecycleDirection,
+        direction: crate::LifecycleDirection,
         requested_at: i64,
     },
     /// A disposable environment whose reported suspension prevents a supervisor
@@ -1516,7 +1516,7 @@ impl HostStateView {
             HostStateView::OwnedElsewhere { .. } => "owned-elsewhere",
             HostStateView::IdentityUnverified { .. } => "identity-unverified",
             HostStateView::Duplicate { .. } => "duplicate",
-            HostStateView::TensorlakeChanging { .. } => "tensorlake-changing",
+            HostStateView::EnvironmentChanging { .. } => "environment-changing",
             HostStateView::Suspended { .. } => "suspended",
             HostStateView::Stopped { .. } => "stopped",
             HostStateView::Retired { .. } => "retired",

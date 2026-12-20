@@ -6,9 +6,9 @@
 
 use super::{FleetEvents, SupervisorClient, run_relays};
 use farhelm_proto::{
-    ControlMsg, FrameKind,
+    ControlMsg, FrameKind, TunnelState, TunnelView,
     io::{FrameReader, FrameWriter, handshake},
-    tensorlake::{TunnelState, TunnelView, recipes::Tunnel},
+    recipes::Tunnel,
 };
 use farhelm_supervisor::service::{Supervisor, handle_connection};
 use std::{net::Ipv4Addr, sync::Arc, time::Duration};

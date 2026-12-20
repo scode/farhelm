@@ -358,7 +358,7 @@ pub(super) fn hosts_panel_details_setup(state: &SceneState, _: &mut Window, cx: 
 /// the connection snapshot in sync so the editor and Details show the same endpoints before any edits.
 fn hosts_with_tunnels() -> Vec<HostView> {
     use farhelm_proto::recipes::Tunnel;
-    use farhelm_proto::tensorlake::{TunnelState, TunnelView};
+    use farhelm_proto::{TunnelState, TunnelView};
 
     let mut listed = crate::hosts::tests::reference_hosts();
     let mappings = vec![

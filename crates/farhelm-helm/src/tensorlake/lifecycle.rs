@@ -19,8 +19,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use farhelm_proto::{
-    ErrorKind,
-    tensorlake::LifecycleDirection,
+    ErrorKind, LifecycleDirection,
     ui_channel::{ResumeHostBody, WakeOutcome, WakeResult},
 };
 use std::{sync::Arc, time::Duration};
@@ -199,7 +198,7 @@ pub(super) async fn change_tensorlake(
         .api_key()
         .await
         .map_err(|reason| refusal(ErrorKind::Conflict, &reason))?;
-    let changing = HostState::TensorlakeChanging {
+    let changing = HostState::EnvironmentChanging {
         starting: false,
         direction: if resume {
             LifecycleDirection::Resuming

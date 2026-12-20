@@ -430,7 +430,7 @@ fn each_host_state_names_its_cause() {
     ] {
         assert_eq!(
             known(json!({
-                "phase": "tensorlake-changing",
+                "phase": "environment-changing",
                 "starting": false,
                 "direction": direction,
                 "requested_at": 1_700_000_000_000_i64,

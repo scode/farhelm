@@ -14,10 +14,10 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use farhelm_proto::http::LOCAL_SUPERVISOR_NOT_RUNNING;
-use farhelm_proto::tensorlake::{LifecycleDirection, TunnelState, TunnelView};
 use farhelm_proto::ui_channel::{
     ConnectionFailure, ConnectionStage, HostStateView, HostView, RefreshView,
 };
+use farhelm_proto::{LifecycleDirection, TunnelState, TunnelView};
 use gpui::SharedString;
 
 use crate::environment_ui::ProviderUi;
@@ -62,8 +62,8 @@ pub(crate) fn words(state: &HostStateView) -> &'static str {
         HostStateView::OwnedElsewhere { .. } => "Managed by another Farhelm",
         HostStateView::IdentityUnverified { .. } => "Identity unverified",
         HostStateView::Duplicate { .. } => "Duplicate",
-        HostStateView::TensorlakeChanging { starting: true, .. } => "Starting…",
-        HostStateView::TensorlakeChanging { direction, .. } => changing_words(*direction),
+        HostStateView::EnvironmentChanging { starting: true, .. } => "Starting…",
+        HostStateView::EnvironmentChanging { direction, .. } => changing_words(*direction),
         HostStateView::Suspended { .. } => "Suspended",
         HostStateView::Stopped { .. } => "Stopped",
         HostStateView::Retired { .. } => "Disconnected",
@@ -83,14 +83,11 @@ pub(crate) fn changing_words(direction: LifecycleDirection) -> &'static str {
     }
 }
 
-/// How long ago Farhelm asked the provider to change `host`'s machine, as its changing row says it after the phase's
-/// words (R-6HA0W: Suspend shows "**Suspending…** with a spinner and elapsed time", and "The elapsed time is how long
-/// ago Tensorlake was asked"): "asked Tensorlake 12 s ago", the old `TensorlakeChangingStatus`'s elapsed, in the
-/// provider's words. `None` while the host is not changing or has no provider. A viewer clock behind the helm's reads
-/// 0 s rather than wrapping, as the old `lifecycle_age_secs` clamped it; the row redraws from the ticker's one-second
-/// clock while it shows (`crate::hosts`).
+/// Elapsed time since Farhelm asked the provider (R-6HA0W), e.g. "asked Tensorlake 12 s ago".
+/// A viewer clock behind the helm's reads 0 s. The row redraws on the one-second ticker
+/// while changing and omits this text outside that phase or without a provider.
 pub(crate) fn asked_ago(host: &HostView, now: SystemTime) -> Option<String> {
-    let HostStateView::TensorlakeChanging { requested_at, .. } = host.state else {
+    let HostStateView::EnvironmentChanging { requested_at, .. } = host.state else {
         return None;
     };
     let provider = HostKind::of(host).provider()?;
@@ -142,7 +139,7 @@ pub(crate) fn tone(state: &HostStateView) -> Tone {
         } => Tone::Advisory,
         HostStateView::Connected { .. } => Tone::Connected,
         HostStateView::Connecting { .. }
-        | HostStateView::TensorlakeChanging { .. }
+        | HostStateView::EnvironmentChanging { .. }
         | HostStateView::Deleting { failure: None } => Tone::Pending,
         HostStateView::Suspended { .. } => Tone::Quiet,
         HostStateView::VersionSkew { .. }
@@ -442,7 +439,7 @@ pub(crate) fn host_evidence(
     match (&host.state, HostKind::of(host).provider()) {
         // The old `lifecycle_request_detail`: whom Farhelm asked, in the provider's words.
         (
-            HostStateView::TensorlakeChanging {
+            HostStateView::EnvironmentChanging {
                 starting,
                 direction,
                 requested_at,
@@ -640,7 +637,7 @@ pub(crate) fn evidence(
                 None => line,
             }
         }
-        HostStateView::TensorlakeChanging {
+        HostStateView::EnvironmentChanging {
             direction,
             requested_at,
             ..
@@ -691,7 +688,7 @@ pub(crate) fn remedy(
         | HostStateView::Connected { .. }
         | HostStateView::Suspended { .. }
         | HostStateView::Stopped { .. }
-        | HostStateView::TensorlakeChanging { .. }
+        | HostStateView::EnvironmentChanging { .. }
         | HostStateView::Deleting { failure: None } => None,
         // The helm's own sentence, verbatim: it knows which side is behind.
         HostStateView::VersionSkew { remediation, .. } => {

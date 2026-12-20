@@ -6,8 +6,8 @@
 
 use farhelm_proto::recipes::RecipeSize;
 use farhelm_proto::tensorlake::recipes::Tunnel;
-use farhelm_proto::tensorlake::{LifecycleDirection, TunnelState, TunnelView};
 use farhelm_proto::ui_channel::{ConnectionStage, HostStateView, RefreshView};
+use farhelm_proto::{LifecycleDirection, TunnelState, TunnelView};
 
 use super::{Kind, Tone, detail_lines, host_tone, hover, tone, tunnel_warning, words};
 use crate::host_text::HostText;
@@ -98,7 +98,7 @@ fn every_phase_has_its_words_and_tone() {
             Tone::Attention,
         ),
         (
-            HostStateView::TensorlakeChanging {
+            HostStateView::EnvironmentChanging {
                 starting: true,
                 direction: LifecycleDirection::Resuming,
                 requested_at: 0,
@@ -107,7 +107,7 @@ fn every_phase_has_its_words_and_tone() {
             Tone::Pending,
         ),
         (
-            HostStateView::TensorlakeChanging {
+            HostStateView::EnvironmentChanging {
                 starting: false,
                 direction: LifecycleDirection::Suspending,
                 requested_at: 0,
@@ -116,7 +116,7 @@ fn every_phase_has_its_words_and_tone() {
             Tone::Pending,
         ),
         (
-            HostStateView::TensorlakeChanging {
+            HostStateView::EnvironmentChanging {
                 starting: false,
                 direction: LifecycleDirection::Resuming,
                 requested_at: 0,
@@ -489,7 +489,7 @@ fn environment_times_read_in_the_viewers_zone() {
             "Found suspended at 2023-11-14 17:13:20. Resume failed: quota".to_owned()
         )]
     );
-    let asked = HostStateView::TensorlakeChanging {
+    let asked = HostStateView::EnvironmentChanging {
         starting: false,
         direction: LifecycleDirection::Suspending,
         requested_at: 1_700_000_000_000,
@@ -903,7 +903,7 @@ fn a_red_phase_stays_red_beside_undelivered_credentials() {
 #[test]
 fn a_change_names_whom_farhelm_asked() {
     let mut sandbox = sandbox(None);
-    sandbox.state = HostStateView::TensorlakeChanging {
+    sandbox.state = HostStateView::EnvironmentChanging {
         starting: false,
         direction: LifecycleDirection::Resuming,
         requested_at: 1_700_000_000_000,
@@ -922,7 +922,7 @@ fn a_change_names_whom_farhelm_asked() {
         let container = host(
             5,
             "podman",
-            HostStateView::TensorlakeChanging {
+            HostStateView::EnvironmentChanging {
                 starting,
                 direction,
                 requested_at: 1_700_000_000_000,
@@ -999,7 +999,7 @@ fn the_count_since_farhelm_asked_clamps_and_names_whom_it_asked() {
         host(
             4,
             kind,
-            HostStateView::TensorlakeChanging {
+            HostStateView::EnvironmentChanging {
                 starting: false,
                 direction: LifecycleDirection::Suspending,
                 requested_at: at,

@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-20 (R-43KJ4): The lifecycle phase moved here from the Tensorlake contract because it also covers Podman,
+  including starting a stopped container. The maintainer approved changing `tensorlake-changing` to
+  `environment-changing` on the UI channel, in diagnostics and in `farhelm agent hosts`.
 - 2026-12-19 (R-V1376, R-PNGPJ, R-6AJ10): The maintainer approved the supervisor connection's watchdog for ordinary SSH
   hosts with outbound tunnels in the `ssh-host-outbound-tunnels` plan. The claim lifetime stays the same for both
   sources of mappings. An SSH host edit can revoke access immediately by retiring that connection.

@@ -14,7 +14,7 @@ use crate::tensorlake::api::{
     CreateSandbox, CreatedSandbox, CreatedSnapshot, SandboxInfo, SandboxPage, SnapshotInfo,
     SnapshotList, SnapshotStatus, SnapshotType,
 };
-use farhelm_proto::tensorlake::{LifecycleDirection, SaveSettings};
+use farhelm_proto::{LifecycleDirection, tensorlake::SaveSettings};
 use std::sync::{Arc, Mutex};
 
 const KEY: &str = "tl_test_key";
@@ -2474,7 +2474,7 @@ async fn lifecycle_suspend_holds_routing_and_excludes_removal() {
         .unwrap();
     let held = harness.state.manager.status(host).unwrap();
     assert!(held.client.is_none());
-    let HostState::TensorlakeChanging {
+    let HostState::EnvironmentChanging {
         direction,
         requested_at,
         starting: false,
@@ -2558,7 +2558,7 @@ async fn lifecycle_resume_holds_its_direction_until_the_api_finishes() {
     let held = harness.state.manager.status(host).unwrap();
     assert!(matches!(
         held.state,
-        HostState::TensorlakeChanging {
+        HostState::EnvironmentChanging {
             direction: LifecycleDirection::Resuming,
             requested_at: 1..,
             starting: false,
@@ -2685,7 +2685,7 @@ async fn lifecycle_outcomes_before_and_after_the_reply_bound_in_each_direction()
                 .unwrap();
             assert!(matches!(
                 harness.state.manager.state(host),
-                Some(HostState::TensorlakeChanging { direction, .. })
+                Some(HostState::EnvironmentChanging { direction, .. })
                     if direction == if resume { LifecycleDirection::Resuming } else { LifecycleDirection::Suspending }
             ));
             assert_eq!(api.0.lock().unwrap().sandboxes[0].2, initial);
@@ -2738,7 +2738,7 @@ async fn lifecycle_outcomes_before_and_after_the_reply_bound_in_each_direction()
                 tokio::time::advance(budget - bound).await;
                 harness
                     .await_state(host, |state| {
-                        !matches!(state, HostState::TensorlakeChanging { .. })
+                        !matches!(state, HostState::EnvironmentChanging { .. })
                     })
                     .await;
             }
@@ -2861,7 +2861,7 @@ async fn a_tagged_resume_publishes_its_late_failure_and_the_next_one_replaces_it
         .unwrap();
     assert!(matches!(
         harness.state.manager.state(host),
-        Some(HostState::TensorlakeChanging {
+        Some(HostState::EnvironmentChanging {
             direction: LifecycleDirection::Resuming,
             ..
         })
@@ -3444,9 +3444,9 @@ async fn stop_and_suspend_returns_supervisor_timeout_without_helm_marker() {
 #[farhelm_testtrace::test]
 async fn lifecycle_holds_end_tunnels_and_resume_reads_the_recipe_again() {
     use crate::tensorlake::e2e::E2eTensorlake;
-    use farhelm_proto::tensorlake::{
+    use farhelm_proto::{
         TunnelState,
-        recipes::{RecipeBase, RecipeSave, RecipeSize, Tunnel},
+        tensorlake::recipes::{RecipeBase, RecipeSave, RecipeSize, Tunnel},
     };
     let api = FakeApi::default().with_sandbox(
         "sbx-1",

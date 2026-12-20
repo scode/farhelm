@@ -140,11 +140,11 @@ impl From<&HostState> for HostStateView {
                 twin: *twin,
                 identity: identity.clone(),
             },
-            HostState::TensorlakeChanging {
+            HostState::EnvironmentChanging {
                 starting,
                 direction,
                 requested_at,
-            } => HostStateView::TensorlakeChanging {
+            } => HostStateView::EnvironmentChanging {
                 starting: *starting,
                 direction: *direction,
                 requested_at: *requested_at,
@@ -2050,14 +2050,14 @@ mod tests {
                 twin: 1,
                 identity: "a".to_string(),
             },
-            HostStateView::TensorlakeChanging {
+            HostStateView::EnvironmentChanging {
                 starting: false,
-                direction: farhelm_proto::tensorlake::LifecycleDirection::Suspending,
+                direction: farhelm_proto::LifecycleDirection::Suspending,
                 requested_at: 1,
             },
-            HostStateView::TensorlakeChanging {
+            HostStateView::EnvironmentChanging {
                 starting: false,
-                direction: farhelm_proto::tensorlake::LifecycleDirection::Resuming,
+                direction: farhelm_proto::LifecycleDirection::Resuming,
                 requested_at: 2,
             },
             HostStateView::Suspended {
@@ -2085,17 +2085,19 @@ mod tests {
 
     /// Explicit lifecycle intent must survive projection without suspension
     /// metadata: clients may only claim Suspended after vendor confirmation.
-    /// Pin both direction spellings and the unix-ms request time on the wire.
+    /// Pin the Unix-ms request time and both directions. Starting a stopped
+    /// machine must stay distinguishable from resuming paused processes.
     #[farhelm_testtrace::test]
-    fn tensorlake_lifecycle_intent_projects_without_claiming_suspension() {
+    fn environment_lifecycle_intent_projects_without_claiming_suspension() {
         use crate::manager::HostState;
-        use farhelm_proto::tensorlake::LifecycleDirection;
-        for (direction, word) in [
-            (LifecycleDirection::Suspending, "suspending"),
-            (LifecycleDirection::Resuming, "resuming"),
+        use farhelm_proto::LifecycleDirection;
+        for (direction, word, starting) in [
+            (LifecycleDirection::Suspending, "suspending", false),
+            (LifecycleDirection::Resuming, "resuming", false),
+            (LifecycleDirection::Resuming, "resuming", true),
         ] {
-            let state = HostState::TensorlakeChanging {
-                starting: false,
+            let state = HostState::EnvironmentChanging {
+                starting,
                 direction,
                 requested_at: 1_700_000_000_000,
             };
@@ -2104,8 +2106,8 @@ mod tests {
             assert_eq!(
                 serde_json::to_value(&view).unwrap(),
                 serde_json::json!({
-                    "phase": "tensorlake-changing",
-                    "starting": false,
+                    "phase": "environment-changing",
+                    "starting": starting,
                     "direction": word,
                     "requested_at": 1_700_000_000_000_i64,
                 })
@@ -6170,7 +6172,7 @@ impl HostKind {
         self,
         state: &AppState,
         host: HostId,
-    ) -> Option<farhelm_proto::tensorlake::TunnelView> {
+    ) -> Option<farhelm_proto::TunnelView> {
         match self {
             Self::Local | Self::Ssh => None,
             Self::Tensorlake => state.tensorlake.tunnel_view(host),
