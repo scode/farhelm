@@ -1165,7 +1165,7 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
             custom_agent: None,
             permission_flags: None,
             harness: LaunchHarness::Muse,
-            model: Some("muse-spark-1.3-contributor".to_string()),
+            model: Some("muse-ember-1.1".to_string()),
             effort: Some(LaunchEffort::Xhigh.into()),
             permissions: Some(LaunchPermission::Yolo),
             wrapper_prefix: None,

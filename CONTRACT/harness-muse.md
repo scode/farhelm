@@ -1,6 +1,6 @@
 +++
 kind = "harness"
-scope = "Muse Code: flags, screen-reader states, per-launch hooks, resume by UUID, positional pinning, deferred /clear, pointer as developer context, trust switch"
+scope = "Muse Code: model and effort choices, flags, screen-reader states, per-launch hooks, resume by UUID, positional pinning, deferred /clear, pointer as developer context, trust switch"
 +++
 
 # Muse
@@ -13,6 +13,10 @@ Claude's positional attribution (R-4425D) and pin rules (R-9V221 points at them)
 
 **Launch and status**
 
+- R-J6HT3: The launcher suggests three Muse models (list in detail) and accepts literal custom IDs. Farhelm passes the
+  model with `--model` and the effort with `--reasoning-effort`.
+- R-50J8Y: All three Muse suggestions offer minimal, low, medium, high and xhigh effort. `muse-ember-1.1`, custom IDs
+  and launches with no model chosen also offer max.
 - R-JP4QM: Muse Guarded is `muse --permission-profile :auto-review` (AI reviewer and workspace sandbox); YOLO is
   `muse --yolo` (no approval prompts or sandbox, workspace trusted for the run).
 - R-WY0MX: Muse's reader recognizes Working, Thinking, Calling tools and the composer at rest. Recognized trust,
@@ -55,6 +59,24 @@ Claude's positional attribution (R-4425D) and pin rules (R-9V221 points at them)
   recreated; nothing backfills one.
 
 ## Rules
+
+### R-J6HT3: Muse models and family words
+
+The launcher suggests `muse-wonder-1.0` (family `wonder`), `muse-ember-1.1` (`ember`) and `muse-spark-1.3` (`spark`).
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::muse_catalog_matches_the_model_and_effort_pickers,
+test:crates/farhelm-helm/src/launches.rs::explicit_choices_use_each_harnesses_documented_flags,
+test:crates/farhelm-helm/src/launches.rs::a_retired_catalog_model_requires_an_explicit_agent
+
+### R-50J8Y: Muse effort per model
+
+Muse rejects `none` with `--provider meta` and gates `ultra`. For suggested models Farhelm follows Muse's `/effort`
+menu, which offers `max` only on Ember. Muse starts without a warning with `--reasoning-effort max` even on Wonder and
+Spark or with no `--model`. Farhelm therefore allows the full range through max when the user leaves the model to Muse
+or types a custom ID. Startup alone does not establish which effort the model uses.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::muse_catalog_matches_the_model_and_effort_pickers,
+test:crates/farhelm-helm/src/launches.rs::muse_compiler_checks_effort_with_and_without_a_catalog_model
 
 ### R-JP4QM: Muse's commands
 

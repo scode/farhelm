@@ -44,7 +44,20 @@ const CLAUDE_EFFORTS: &[LaunchEffort] = &[
     LaunchEffort::Xhigh,
     LaunchEffort::Max,
 ];
+/// Ember's choices also apply to custom IDs and launches that leave the
+/// model to Muse. Its CLI accepts max even without an explicit model.
 const MUSE_EFFORTS: &[LaunchEffort] = &[
+    LaunchEffort::Minimal,
+    LaunchEffort::Low,
+    LaunchEffort::Medium,
+    LaunchEffort::High,
+    LaunchEffort::Xhigh,
+    LaunchEffort::Max,
+];
+/// For known models follow Muse's /effort menu. Wonder and Spark accept
+/// the max flag at startup but leave it out of that menu.
+const MUSE_EFFORTS_THROUGH_XHIGH: &[LaunchEffort] = &[
+    LaunchEffort::Minimal,
     LaunchEffort::Low,
     LaunchEffort::Medium,
     LaunchEffort::High,
@@ -154,11 +167,25 @@ const CATALOG: &[CatalogModel] = &[
         efforts: CLAUDE_EFFORTS,
     },
     CatalogModel {
-        id: "muse-spark-1.3-contributor",
-        family: "spark",
+        id: "muse-wonder-1.0",
+        family: "wonder",
+        latest: true,
+        harness: LaunchHarness::Muse,
+        efforts: MUSE_EFFORTS_THROUGH_XHIGH,
+    },
+    CatalogModel {
+        id: "muse-ember-1.1",
+        family: "ember",
         latest: true,
         harness: LaunchHarness::Muse,
         efforts: MUSE_EFFORTS,
+    },
+    CatalogModel {
+        id: "muse-spark-1.3",
+        family: "spark",
+        latest: true,
+        harness: LaunchHarness::Muse,
+        efforts: MUSE_EFFORTS_THROUGH_XHIGH,
     },
     CatalogModel {
         id: "z-ai/glm-5.3-flash",
@@ -2412,7 +2439,13 @@ mod tests {
             host_fixed: false,
         };
         let empty = LauncherState::default();
-        for model in ["gpt-5.6-terra", "auto", "composer-2.5", "composer"] {
+        for (model, harness, flag) in [
+            ("gpt-5.6-terra", LaunchHarness::Codex, "-m"),
+            ("auto", LaunchHarness::Codex, "-m"),
+            ("composer-2.5", LaunchHarness::Codex, "-m"),
+            ("composer", LaunchHarness::Codex, "-m"),
+            ("muse-spark-1.3-contributor", LaunchHarness::Muse, "--model"),
+        ] {
             assert!(catalog.iter().all(|entry| !entry.id.ends_with(model)));
             let mut template: LaunchTemplate = serde_json::from_value(serde_json::json!({
                 "name": "old-model",
@@ -2425,10 +2458,10 @@ mod tests {
             assert_eq!(refusal.field, "model");
             assert_eq!(refusal.reason, "needs an agent type, and none is chosen");
 
-            template.fields.agent = Some(LaunchHarness::Codex);
+            template.fields.agent = Some(harness);
             let draft = apply_template(&empty, &template, &context)
                 .expect("apply a deliberately chosen retired model");
-            assert_eq!(draft.harness, Some(LaunchHarness::Codex));
+            assert_eq!(draft.harness, Some(harness));
             assert_eq!(draft.model.as_deref(), Some(model));
             let launch = compile(LaunchSelection {
                 model: draft.model,
@@ -2436,7 +2469,7 @@ mod tests {
             })
             .expect("compile the model as a custom choice");
             let argv = shell_words::split(&launch.invocation).unwrap();
-            assert!(argv.windows(2).any(|words| words == ["-m", model]));
+            assert!(argv.windows(2).any(|words| words == [flag, model]));
         }
     }
 
@@ -2618,7 +2651,7 @@ mod tests {
             custom_agent: None,
             permission_flags: None,
             harness: LaunchHarness::Muse,
-            model: Some("muse-spark-1.3-contributor".to_string()),
+            model: Some("muse-ember-1.1".to_string()),
             effort: Some(LaunchEffort::Xhigh.into()),
             permissions: Some(LaunchPermission::Yolo),
             wrapper_prefix: None,
@@ -2630,7 +2663,7 @@ mod tests {
             [
                 "muse",
                 "--model",
-                "muse-spark-1.3-contributor",
+                "muse-ember-1.1",
                 "--reasoning-effort",
                 "xhigh",
                 "--yolo"
@@ -2974,28 +3007,74 @@ mod tests {
         assert!(compile(embedded).is_ok());
     }
 
-    /// Muse Contributor 1.3 deliberately stops at xhigh in Farhelm's
-    /// released catalog. This is a model-specific evidence boundary: the
-    /// broader Muse CLI vocabulary and a different non-contributor row do
-    /// not establish max or ultra for this contributor offering.
+    /// Pin each Muse row's ID, family word, latest marker and efforts.
+    /// Muse accepts effort flags at startup that its picker omits.
     #[test]
-    fn muse_contributor_catalog_stops_at_xhigh() {
-        for effort in [LaunchEffort::Max, LaunchEffort::Ultra] {
-            let selection = LaunchSelection {
-                custom_agent: None,
-                permission_flags: None,
-                harness: LaunchHarness::Muse,
-                model: Some("muse-spark-1.3-contributor".to_string()),
-                effort: Some(effort.into()),
-                permissions: None,
-                wrapper_prefix: None,
-                container: None,
-                workspace_trust: None,
-            };
-            assert!(
-                compile(selection).is_err(),
-                "the contributor catalog must not imply {effort:?} support"
-            );
+    fn muse_catalog_matches_the_model_and_effort_pickers() {
+        use LaunchEffort::{High, Low, Max, Medium, Minimal, Xhigh};
+
+        let catalog = super::launcher_catalog();
+        let models: Vec<_> = catalog
+            .iter()
+            .filter(|row| row.harness == LaunchHarness::Muse)
+            .map(|row| {
+                (
+                    row.id.as_str(),
+                    row.family.as_str(),
+                    row.latest,
+                    row.efforts.as_slice(),
+                )
+            })
+            .collect();
+        let through_xhigh = &[Minimal, Low, Medium, High, Xhigh][..];
+        let through_max = &[Minimal, Low, Medium, High, Xhigh, Max][..];
+        assert_eq!(
+            models,
+            [
+                ("muse-wonder-1.0", "wonder", true, through_xhigh),
+                ("muse-ember-1.1", "ember", true, through_max),
+                ("muse-spark-1.3", "spark", true, through_xhigh),
+            ]
+        );
+    }
+
+    /// The launcher and compiler must agree on each model's efforts. For
+    /// custom IDs and Muse's default the launcher takes the union of the
+    /// catalog rows, while the compiler checks the harness's own list.
+    #[test]
+    fn muse_compiler_checks_effort_with_and_without_a_catalog_model() {
+        use LaunchEffort::{High, Low, Max, Medium, Minimal, Off, Ultra, Xhigh};
+
+        let catalog = super::launcher_catalog();
+        for (model, accepts_max) in [
+            (Some("muse-wonder-1.0"), false),
+            (Some("muse-ember-1.1"), true),
+            (Some("muse-spark-1.3"), false),
+            (Some("muse-custom"), true),
+            (None, true),
+        ] {
+            let offered =
+                farhelm_proto::launcher::compatible_efforts(LaunchHarness::Muse, model, &catalog);
+            for effort in LaunchEffort::ALL {
+                let mut choice = selection(LaunchHarness::Muse);
+                choice.model = model.map(String::from);
+                choice.effort = Some(effort.into());
+                let accepted = match effort {
+                    Off | Ultra => false,
+                    Max => accepts_max,
+                    Minimal | Low | Medium | High | Xhigh => true,
+                };
+                assert_eq!(
+                    offered.contains(&effort),
+                    accepted,
+                    "launcher: {model:?} {effort:?}"
+                );
+                assert_eq!(
+                    super::compile(choice).is_ok(),
+                    accepted,
+                    "{model:?} {effort:?}"
+                );
+            }
         }
     }
 
