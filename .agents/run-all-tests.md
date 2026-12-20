@@ -304,8 +304,8 @@ the sweep. That selects every drift category, including `model_selection`, `acp_
 and Claude Code login URLs; `credential_delivery` checks custom-endpoint auth headers against a local HTTP server). The
 bare command runs only the terminal agents' `base` cases. Antigravity (ACP) checks the handshake, a real turn and
 Restart. Both Antigravity integrations share one `agy` update. The runner upgrades each CLI in the live cases to its
-vendor's latest release before running them (`docs/harness-drift-tests.md`, "Upgrading the agents first"). Each tracked
-agent then spends two real vendor turns to verify that Restart preserves the conversation. Record PASSED, COULD NOT RUN
+vendor's latest release before running them (`docs/harness-drift-tests.md`, "Upgrading the agents first"). The `base` and
+`wrapper_prefix` cases each spend two turns per tracked terminal agent to check Restart. Record PASSED, COULD NOT RUN
 and FAILED separately with the version each ran against and the recorder run IDs, and report any UPGRADE FAILED line.
 Grok cases require Grok Build 2.x. If the version probe can't confirm that, they report COULD NOT RUN without a recorder
 run ID. Leave the channel alone. Missing credentials leave coverage unknown for that agent; never sign in to get past

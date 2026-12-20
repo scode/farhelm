@@ -1304,7 +1304,8 @@ systemd or SSH substrate ran.
   leaves later copies eligible but fails the case) and guard that every agent with global hook files has a drift profile
   and hook paths that copy can hold. The `browser_opener` tests check harness coverage, URL matching and independence
   from an inherited `BROWSER`. The `credential_delivery` tests check endpoint coverage, clean-shell isolation and the
-  local HTTP capture stub. Run them with
+  local HTTP capture stub. The `wrapper_prefix` tests check coverage of tracked terminal agents, the full start and
+  resume commands behind the wrapper and OMP's single `env` with both assignments. Run them with
   `cargo nextest run -p farhelm --test e2e -E 'test(/^real_agent_capture::drift::/)'` when the drift test or persistent
   hook setup changes.
 - `python3 -B scripts/run-harness-drift.py` — manual, opt-in Linux checks. The default `base` category checks agent
@@ -1315,6 +1316,8 @@ systemd or SSH substrate ran.
   2.x and report COULD NOT RUN without a verified 2.x version. See `docs/harness-drift-tests.md` for credentials, and
   for the private copy of the vendor configuration that Grok's and Antigravity's cases set their hooks up in. The
   ignored cases stay out of default nextest, deflake, CI and release gates.
+- `python3 -B scripts/run-harness-drift.py --no-upgrade --category wrapper_prefix` — check conversation capture and
+  Restart through `env` and `bash -c` for all eight tracked terminal agents. Each case spends two vendor turns.
 - `python3 -B scripts/run-harness-drift.py --no-upgrade --category acp_base` — check the installed Antigravity (ACP)
   handshake and recall across Restart. Spends two real vendor turns using the existing login. The harness name is
   `antigravity_acp`.
