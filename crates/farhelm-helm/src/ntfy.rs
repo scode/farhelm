@@ -1,6 +1,6 @@
 //! Helm-owned ntfy alerts: connection-local waiting evidence, one bounded fleet
 //! queue, and explicit configuration routes. Neither secrets nor peer titles
-//! belong in diagnostics; HTTP responses from ntfy are never read as text.
+//! belong in diagnostics. Only Send test shows a masked server refusal.
 //!
 //! Two waits stand between an event and its alert, and they are separate on
 //! purpose. [`SETTLE`] is the waiting policy's: a session must read Waiting for
@@ -52,6 +52,12 @@ pub(crate) struct Config {
 }
 
 impl Config {
+    /// Startup, reads and saves can all report failures to the log.
+    /// Drop the decoder before it can carry a topic or token there.
+    fn from_storage(json: &str) -> anyhow::Result<Self> {
+        serde_json::from_str(json).map_err(|_| crate::store::InvalidStoredSettings("ntfy").into())
+    }
+
     /// Preserve an omitted secret only for the same server origin. Resolve this
     /// against stored settings inside the save operation: a stale form must not
     /// move a stored token to a new server. Refusals use fixed messages
@@ -882,7 +888,7 @@ impl Alerts {
             self.0.client.as_ref(),
             &config,
             outcome.priority,
-            "Farhelm ntfy alerts are working".into(),
+            Outgoing::Test,
         )
         .await?;
         Ok(outcome)
@@ -929,7 +935,7 @@ async fn sleep_until_due(due: Option<Instant>) {
     }
 }
 
-/// The stored settings, or `None` with a warning when they cannot be read, in which case the alert at hand is dropped.
+/// A failed read drops this alert. The store logs the cause for all callers.
 async fn read_config(store: &HelmStore) -> Option<Config> {
     match store.ntfy_config().await {
         Ok(config) => Some(config),
@@ -960,8 +966,8 @@ async fn deliver(
     };
     let host = match store.list_hosts().await {
         Ok(hosts) => hosts.into_iter().find(|host| host.id == alert.key.host),
-        Err(_) => {
-            tracing::warn!("could not read ntfy alert host; dropping alert");
+        Err(error) => {
+            crate::store::warn_storage("could not read ntfy alert host; dropping alert", &error);
             return;
         }
     };
@@ -978,7 +984,17 @@ async fn deliver(
     if dropped > 0 {
         body.push_str(&format!(" (and {dropped} more)"));
     }
-    match post(client, config, priority, body).await {
+    match post(
+        client,
+        config,
+        priority,
+        Outgoing::Alert {
+            body,
+            title: &alert.title,
+        },
+    )
+    .await
+    {
         Ok(()) => tracing::info!("ntfy alert sent"),
         Err(reason) => tracing::warn!(%reason, "ntfy alert failed; dropping alert"),
     }
@@ -994,19 +1010,29 @@ pub(crate) fn client_builder() -> reqwest::ClientBuilder {
         .user_agent(concat!("farhelm/", env!("CARGO_PKG_VERSION")))
 }
 
-/// Send exactly one body at `priority`, ignoring the response body entirely. Errors are
-/// classified into fixed reasons; the topic-bearing request URL is stripped
-/// even before classification and no source chain is displayed or logged.
+/// Only a Send test refusal can go straight to Settings. An alert's failure
+/// goes to the log, where even a server echo of the title is private (R-C4SMG).
+enum Outgoing<'a> {
+    Test,
+    Alert { body: String, title: &'a str },
+}
+
+/// Send once. Keep the response body off the background path entirely.
 async fn post(
     client: Option<&reqwest::Client>,
     config: &Config,
     priority: Priority,
-    body: String,
+    outgoing: Outgoing<'_>,
 ) -> Result<(), String> {
     if config.settings.topic.is_empty() {
         return Err("save a topic before sending a test".into());
     }
     let client = client.ok_or("this helm cannot make outbound connections")?;
+    let reads_refusal_body = matches!(outgoing, Outgoing::Test);
+    let (body, title) = match outgoing {
+        Outgoing::Test => ("Farhelm ntfy alerts are working".into(), None),
+        Outgoing::Alert { body, title } => (body, Some(title)),
+    };
     let url = format!("{}/{}", config.settings.server_url, config.settings.topic);
     let mut request = client
         .post(url)
@@ -1017,22 +1043,99 @@ async fn post(
     if let Some(token) = &config.token {
         request = request.bearer_auth(token);
     }
-    let response = request.send().await.map_err(|error| {
-        let error = error.without_url();
-        if error.is_timeout() {
-            "the ntfy server did not answer in time".to_string()
-        } else {
-            "the ntfy server could not be reached".to_string()
-        }
-    })?;
+    let response = request
+        .send()
+        .await
+        .map_err(|error| transport(error, config, title))?;
     if response.status().is_success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "the ntfy server refused it (HTTP {})",
-            response.status().as_u16()
-        ))
+        return Ok(());
     }
+    let mut reason = format!(
+        "The ntfy server refused the alert (HTTP {})",
+        response.status().as_u16()
+    );
+    if reads_refusal_body {
+        let detail = test_refusal(response, config).await;
+        if !detail.is_empty() {
+            reason.push_str(": ");
+            reason.push_str(&detail);
+        }
+    }
+    Err(reason)
+}
+
+/// The request URL includes the topic. Remove it before rendering the
+/// cause chain, which carries the DNS, TLS or socket error.
+fn transport(error: reqwest::Error, config: &Config, title: Option<&str>) -> String {
+    let summary = if error.is_timeout() {
+        "The ntfy server did not answer in time"
+    } else {
+        "The ntfy server could not be reached"
+    };
+    let detail = transport_cause(error, config, title);
+    format!("{summary}: {detail}")
+}
+
+/// Once the server has answered, only the cause belongs beside the status.
+/// A read timeout at that point says nothing about reachability.
+fn transport_cause(error: reqwest::Error, config: &Config, title: Option<&str>) -> String {
+    let cause = anyhow::Error::new(error.without_url());
+    diagnostic(&format!("{cause:#}"), config, title)
+}
+
+const MAX_DETAIL_CHARS: usize = 512;
+
+/// Read enough to check a whole token (4096 ASCII bytes, R-7YYNM) starting
+/// anywhere in the first 512 scalars, even if it crosses a chunk boundary.
+async fn test_refusal(mut response: reqwest::Response, config: &Config) -> String {
+    const LIMIT: usize = MAX_DETAIL_CHARS * 4 + 4096;
+    let mut bytes = Vec::new();
+    while bytes.len() < LIMIT {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                bytes.extend_from_slice(&chunk[..chunk.len().min(LIMIT - bytes.len())])
+            }
+            Ok(None) => break,
+            // An interrupted echo may contain only a prefix of the token.
+            Err(error) => return transport_cause(error, config, None),
+        }
+    }
+    diagnostic(&String::from_utf8_lossy(&bytes), config, None)
+}
+
+/// Check for matches against the original text at every position. Replacing
+/// one secret at a time can expose part of the next when they overlap.
+fn diagnostic(raw: &str, config: &Config, title: Option<&str>) -> String {
+    let secrets = [
+        config.token.as_deref().unwrap_or_default(),
+        &config.settings.topic,
+        title.unwrap_or_default(),
+    ];
+    let mut masked = String::new();
+    let mut hidden_until = 0;
+    for (at, ch) in raw.char_indices().take(MAX_DETAIL_CHARS) {
+        for secret in secrets {
+            if !secret.is_empty() && raw[at..].starts_with(secret) {
+                if at >= hidden_until {
+                    masked.push_str("[redacted]");
+                }
+                hidden_until = hidden_until.max(at + secret.len());
+            }
+        }
+        if at >= hidden_until {
+            masked.push(ch);
+        }
+    }
+    let mut shown = String::new();
+    let mut remaining = MAX_DETAIL_CHARS;
+    for unit in farhelm_proto::text::escaped_units(&masked) {
+        let Some(left) = remaining.checked_sub(unit.chars().count()) else {
+            break;
+        };
+        remaining = left;
+        shown.push_str(&unit);
+    }
+    shown
 }
 
 /// GET never serializes the stored token, including after a replacement.
@@ -1113,9 +1216,7 @@ pub(crate) fn sends_waiting_alerts_in(conn: &rusqlite::Connection) -> anyhow::Re
         [],
         |row| row.get(0),
     )?;
-    Ok(serde_json::from_str::<Config>(&json)?
-        .settings
-        .sends_waiting_alerts())
+    Ok(Config::from_storage(&json)?.settings.sends_waiting_alerts())
 }
 
 /// [`sends_waiting_alerts_in`] for every store open: a failure is logged and
@@ -1124,13 +1225,18 @@ pub(crate) fn sends_waiting_alerts_in(conn: &rusqlite::Connection) -> anyhow::Re
 /// stop the helm from starting; saving the settings again replaces it.
 pub(crate) fn seed_waiting_alerts(conn: &rusqlite::Connection) -> bool {
     sends_waiting_alerts_in(conn).unwrap_or_else(|error| {
-        tracing::warn!(%error, "could not read whether ntfy waiting alerts are on; treating them as off");
+        crate::store::warn_storage(
+            "could not read whether ntfy waiting alerts are on; treating them as off",
+            &error,
+        );
         false
     })
 }
 
 impl HelmStore {
-    /// Read dedicated helm configuration, never the shared preference snapshot.
+    /// Launches, background sends and Settings share this read. Discard
+    /// decoder text here since a caller can log the returned error and
+    /// the JSON contains both the token and the topic.
     pub(crate) async fn ntfy_config(&self) -> anyhow::Result<Config> {
         self.conn()
             .call("ntfy settings read", |conn| {
@@ -1139,9 +1245,12 @@ impl HelmStore {
                     [],
                     |row| row.get(0),
                 )?;
-                Ok(serde_json::from_str(&json)?)
+                Config::from_storage(&json)
             })
             .await
+            .inspect_err(|error| {
+                crate::store::warn_storage("could not read ntfy alert settings", error)
+            })
     }
 
     /// Test convenience wrapper over [`Self::save_ntfy_config_noting_switch_on`]
@@ -1178,7 +1287,7 @@ impl HelmStore {
                     [],
                     |row| row.get(0),
                 )?;
-                let config = match Config::saved(serde_json::from_str(&previous)?, save) {
+                let config = match Config::saved(Config::from_storage(&previous)?, save) {
                     Ok(config) => config,
                     Err(reason) => return Ok(Err(reason)),
                 };
@@ -1191,7 +1300,10 @@ impl HelmStore {
                 Ok(Ok((config.settings, now_on && !was_on)))
             })
             .await
-            .map_err(|_| SaveError::Storage)?;
+            .map_err(|error| {
+                crate::store::warn_storage("could not save ntfy alert settings", &error);
+                SaveError::Storage
+            })?;
         result.map_err(SaveError::Invalid)
     }
 }

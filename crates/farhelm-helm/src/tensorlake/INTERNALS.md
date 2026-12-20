@@ -21,8 +21,9 @@ their own records.
   (known gap in detail).
 - R-BXTG1: Tensorlake failures are classified as auth, not found, conflict, refused, other status, transport and
   undecodable reply (codes in detail).
-- R-CMWQX: Tensorlake server messages are shown bounded, whitespace-collapsed and stripped of unsafe characters, with
-  the key replaced if echoed.
+- R-CMWQX: Show Tensorlake server messages and transport causes (request URL stripped) bounded to 1024 characters,
+  whitespace-collapsed and stripped of unsafe characters. Mask the key before truncation, including at the error body
+  byte limit.
 - R-6ZDNE: The helm tag is four base-36 digits from the first eight bytes of a domain-prefixed SHA-256 of the registry
   namespace; a unit test pins it.
 
@@ -276,9 +277,12 @@ test:crates/farhelm-helm/src/tensorlake/tests.rs::an_unreachable_server_is_a_tra
 
 ### R-CMWQX: Server messages
 
-Server messages are kept for display.
+Keep up to 1024 characters for display. Strip the request URL before formatting a transport cause and clean it like a
+server message. Mask the key before truncation, including when the 4 KiB error body limit splits it.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/tests.rs::an_echoed_key_is_redacted,
+test:crates/farhelm-helm/src/tensorlake/tests.rs::an_unreachable_server_is_a_transport_failure,
+test:crates/farhelm-helm/src/tensorlake/http.rs::interrupted_bodies_report_the_read_failure,
 test:crates/farhelm-helm/src/tensorlake/tests.rs::successful_sandbox_status_diagnostics_are_cleaned
 
 ### R-6ZDNE: The helm tag's derivation

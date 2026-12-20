@@ -55,13 +55,6 @@ links the current step to its larger objective and goes before any assignment (`
 
 ## Immediate
 
-- **Audit the entire codebase for overzealous redaction decisions.** I was just planning some stuff with an agent, and
-  it kept trying to make ridiculous behavioral decisions because of redaction concerns. Oh my god, SSH might print back
-  the password after an authentication failure, so we can't give the user the actual fucking error that happened. This
-  is insane, and I want to retroactively go and see where we are redacting things that make things harder to debug,
-  harder for the user to understand what went wrong, etc., and reevaluate those cases. Plan:
-  `plans/queue/redaction-audit.md`.
-
 - **Update the Muse model catalog to currently available models.** Remove the retired `muse-spark-1.3-contributor` model
   from the launcher catalog (`crates/farhelm-helm/src/launches.rs`) and list only the modern Muse models that are
   currently available, verifying each model's supported effort levels instead of assuming Spark's list. The

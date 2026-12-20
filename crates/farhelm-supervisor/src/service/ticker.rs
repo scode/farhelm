@@ -1246,7 +1246,11 @@ async fn direct_agents_pass(sup: &Arc<Supervisor>, stop: &mut oneshot::Receiver<
         }
         sup.commit_direct_conversation(entry).await;
         if let Err(error) = sup.commit_direct_config_overrides(entry, None).await {
-            warn!(session = %entry.info.id, %error, "could not save the agent's model and effort");
+            warn!(
+                session = %entry.info.id,
+                error = %format!("{error:#}"),
+                "could not save the agent's model and effort"
+            );
         }
     }
 }

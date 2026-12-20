@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Alerts
 
+- 2026-12-19 (R-KWMXF, R-PX0ES): the maintainer confirmed showing sanitized transport causes for all sends and a
+  bounded, masked refusal body for Send test alone. Background sends still ignore bodies to keep titles out of logs.
+  Source: maintainer decision 2026-12-19.
+
 - undated (R-30P76, R-441ZS, R-898F6, R-DGH04, R-KXXRN, R-PZ5XH, R-Q0EM9, R-QMEWR): before the grace period existed, the
   reconnect blip window was only the 3-second settling time; source: I0568.4.
 - undated (R-0880Z, R-8QPR7, R-AW5H3, R-QDESX): until helm schema 105 an agent's blocked report was an `agent_blocked`

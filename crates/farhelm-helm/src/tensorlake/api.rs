@@ -249,11 +249,11 @@ pub(crate) enum TensorlakeError {
     /// Any other non-success status, typically a server-side failure.
     #[error("Tensorlake answered HTTP {status}{}", suffix(.message))]
     Status { status: u16, message: String },
-    /// No HTTP answer at all: DNS, connect, TLS, timeout, or a helm that is
-    /// not allowed to make outbound connections.
+    /// No complete answer. Network failures carry their cleaned cause,
+    /// including when the connection broke during a success body read.
     #[error("{0}")]
     Transport(String),
-    /// A success status whose body Farhelm could not read.
+    /// A success body that exceeded the size limit or failed to decode.
     #[error("Tensorlake sent a reply Farhelm could not read")]
     Decode,
 }

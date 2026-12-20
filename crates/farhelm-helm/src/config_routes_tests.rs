@@ -28,6 +28,40 @@ use crate::store::{HostId, SessionKey};
 /// failure these bounds exist to report, not a slow machine.
 const STUCK: Duration = Duration::from_secs(30);
 
+/// OS errors from local scratch space belong in the log. Even a cause
+/// wrapped with private context must leave the import refusal fixed.
+#[farhelm_testtrace::test]
+async fn local_bundle_io_errors_reach_only_the_log() {
+    let capture = crate::test_capture::current();
+    let io = std::io::Error::from_raw_os_error(libc::EACCES);
+    let cause = io.to_string();
+    let error = anyhow::Error::new(io).context("private-context-marker");
+    let response = super::refusal(ConfigBundleError::Storage(error));
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let bytes = axum::body::to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap();
+    assert_eq!(
+        &bytes[..],
+        b"the configuration could not be read or written"
+    );
+    let warnings = capture
+        .matching_events(|event| event.level == "WARN")
+        .expect("complete trace evidence");
+    assert!(warnings.iter().any(|event| {
+        event
+            .fields
+            .get("error")
+            .is_some_and(|value| value.contains(&cause))
+    }));
+    assert!(warnings.iter().all(|event| {
+        event
+            .fields
+            .values()
+            .all(|value| !value.contains("private-context-marker"))
+    }));
+}
+
 // ---- Fixtures ---------------------------------------------------------------
 
 /// A started helm with this machine's host and one ordinary SSH host at `destination`, and that host's ID.

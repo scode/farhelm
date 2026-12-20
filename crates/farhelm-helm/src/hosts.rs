@@ -750,7 +750,7 @@ pub(crate) const CREDENTIALS_BODY_LIMIT: usize = 16 * 1024;
 /// by catalog name) and answer with the host view plus how delivery went.
 ///
 /// Refused with a 4xx and nothing written: a body that does not decode
-/// (fixed text, like the recipe routes, so no decoder diagnostic quotes it),
+/// (with the decoder's diagnostic since choices contain no tokens, R-M6FBY),
 /// choices that fail the shared selection checks or name a credential the
 /// catalog does not hold with the right kind (400), the local host, an
 /// environment host or a changed installation identity (409), and an
@@ -785,12 +785,15 @@ pub(crate) async fn put_host_credentials(
     >,
 ) -> axum::response::Response {
     let reply_by = tokio::time::Instant::now() + crate::sessions::HOST_REPLY_BOUND;
-    let Ok(axum::Json(save)) = body else {
-        return (
-            axum::http::StatusCode::BAD_REQUEST,
-            "could not read the host credentials request",
-        )
-            .into_response();
+    let axum::Json(save) = match body {
+        Ok(save) => save,
+        Err(error) => {
+            return (
+                axum::http::StatusCode::BAD_REQUEST,
+                farhelm_proto::text::escaped(&error.body_text()),
+            )
+                .into_response();
+        }
     };
     let expected_identity = save.expected_identity.clone();
     let credentials = match crate::credentials::StoredHostCredentials::saved(save) {
@@ -3927,7 +3930,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
-        assert_eq!(text, "could not read the host credentials request");
+        assert!(text.contains("missing field `expected_identity`"), "{text}");
         assert_eq!(
             listed_host(&harness, host).await["credentials"],
             no_credentials()
@@ -3986,8 +3989,7 @@ mod tests {
     /// when it names a credential the catalog does not hold, or holds with the
     /// other kind (a GitHub token as an endpoint token and the reverse), when
     /// an endpoint's base URL fails the recipe's URL check, and when the body
-    /// carries a field the shape does not know (fixed text, no decoder
-    /// diagnostic).
+    /// carries a field the decoder does not know. The refusal names that field.
     ///
     /// Why it matters: a host naming a missing or wrong-kind credential would
     /// have nothing valid to deliver, and an unknown field silently dropped
@@ -4048,7 +4050,8 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(text, "could not read the host credentials request");
+        assert!(text.contains("unknown field `secret`"), "{text}");
+        assert!(!text.contains("pasted"), "{text}");
         assert_eq!(listed_host(&harness, host).await["credentials"], kept);
     }
 

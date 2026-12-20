@@ -28,12 +28,9 @@
 //! `spec_json`. A base or package edit keeps the built snapshot until the next
 //! build replaces it; `state_json` remains the build engine's.
 //!
-//! Endpoints store credential names, never values. Because an outdated client
-//! can still submit an embedded token, a body that does not
-//! decode gets a fixed refusal instead of serde's diagnostic, which can quote
-//! the submitted text. Only transient delivery inputs carry secret values.
-//! Subscription names obey the same transactional reference protection as
-//! endpoint tokens; each agent selects exactly one authentication mode.
+//! Endpoints store credential names, never values. This lets the editor
+//! report JSON decode errors (R-W991D). The old embedded token fields
+//! are still rejected as unknown fields, before decoding their values.
 //!
 //! Saving never builds: a build bills, so only the explicit build route starts
 //! one. Apart from an explicit build, the routes call Tensorlake only for a
@@ -166,11 +163,26 @@ pub(crate) fn now_secs() -> i64 {
         .map_or(0, |elapsed| elapsed.as_secs() as i64)
 }
 
-/// Decode a stored spec without letting serde's message through: on a
-/// hand-edited row it can quote a value, and that value can be a token.
+/// Only the desktop listing should show the JSON diagnostic (R-W991D).
+/// Agent requests read the same rows to resolve templates and can print
+/// the entire error chain. Keep the decoder out of Display and source.
+#[derive(Debug, thiserror::Error)]
+#[error("Recipe {name:?} has {part} this version of Farhelm cannot read")]
+pub(super) struct UnreadableRecipe {
+    pub(super) name: String,
+    pub(super) part: &'static str,
+    pub(super) diagnostic: serde_json::Error,
+}
+
+/// Identify the failed definition even when it is one row of a listing.
 pub(super) fn decode_spec(name: &str, json: &str) -> anyhow::Result<StoredRecipe> {
-    serde_json::from_str(json).map_err(|_| {
-        anyhow::anyhow!("Tensorlake recipe {name:?} has a definition this build cannot read")
+    serde_json::from_str(json).map_err(|diagnostic| {
+        UnreadableRecipe {
+            name: name.into(),
+            part: "a definition",
+            diagnostic,
+        }
+        .into()
     })
 }
 
@@ -426,9 +438,8 @@ fn refusal_response(name: &str, refusal: Refusal) -> Response {
     }
 }
 
-/// A storage failure, logged in full and answered with a fixed message. The
-/// errors built in this module carry no secret, but the answer stays fixed
-/// anyway: the user can act on "could not" and nothing more specific.
+/// Keep database diagnostics local. The listing handles undecodable
+/// recipe rows separately (R-W991D).
 fn storage_failure(action: &'static str, error: anyhow::Error) -> Response {
     tracing::warn!("Tensorlake recipes: could not {action}: {error:#}");
     (
@@ -438,10 +449,13 @@ fn storage_failure(action: &'static str, error: anyhow::Error) -> Response {
         .into_response()
 }
 
-/// The fixed refusal for a body that does not decode. serde's own message can
-/// quote submitted text, which may be a token.
-fn malformed_body() -> Response {
-    (StatusCode::BAD_REQUEST, "invalid recipe").into_response()
+/// Preserve the recipe API's 400 even for type errors that axum maps to 422.
+fn malformed_body(error: JsonRejection) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        farhelm_proto::text::escaped(&error.body_text()),
+    )
+        .into_response()
 }
 
 /// Project both snapshot layers without changing the user's recipe definition.
@@ -481,7 +495,14 @@ pub(crate) async fn list_recipes(State(state): State<Arc<AppState>>) -> Response
                 .collect(),
         })
         .into_response(),
-        Err(error) => storage_failure("read Tensorlake recipes", error),
+        Err(error) => match error.downcast_ref::<UnreadableRecipe>() {
+            Some(row) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                farhelm_proto::text::escaped(&format!("{row}: {}", row.diagnostic)),
+            )
+                .into_response(),
+            None => storage_failure("read Tensorlake recipes", error),
+        },
     }
 }
 
@@ -494,8 +515,9 @@ pub(crate) async fn create_recipe(
     State(state): State<Arc<AppState>>,
     body: Result<Json<CreateRecipe>, JsonRejection>,
 ) -> Response {
-    let Ok(Json(CreateRecipe { name, recipe })) = body else {
-        return malformed_body();
+    let Json(CreateRecipe { name, recipe }) = match body {
+        Ok(recipe) => recipe,
+        Err(error) => return malformed_body(error),
     };
     match state
         .store
@@ -527,8 +549,9 @@ pub(crate) async fn update_recipe(
     Path(name): Path<String>,
     body: Result<Json<RecipeSave>, JsonRejection>,
 ) -> Response {
-    let Ok(Json(save)) = body else {
-        return malformed_body();
+    let Json(save) = match body {
+        Ok(save) => save,
+        Err(error) => return malformed_body(error),
     };
     if state.tensorlake.builds().is_deleting(&name) {
         return (

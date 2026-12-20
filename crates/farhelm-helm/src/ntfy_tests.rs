@@ -440,7 +440,16 @@ async fn stand_in(answer: Answer) -> StandIn {
             match answer {
                 Answer::Success => StatusCode::OK.into_response(),
                 Answer::Refuse => {
-                    (StatusCode::FORBIDDEN, format!("{TOPIC} {TOKEN} {TITLE}")).into_response()
+                    // Echo the actual request, which carries a session title only for background alerts.
+                    let echo = String::from_utf8_lossy(&body);
+                    (
+                        StatusCode::FORBIDDEN,
+                        format!(
+                            "access denied\r\n\u{202e}{TOPIC} {TOKEN} {echo} {}",
+                            "x".repeat(10_000)
+                        ),
+                    )
+                        .into_response()
                 }
                 Answer::Redirect => {
                     (StatusCode::TEMPORARY_REDIRECT, [("location", "/elsewhere")]).into_response()
@@ -949,8 +958,9 @@ async fn test_send_request_shape_and_saved_secret() {
     );
 }
 
-/// An ntfy refusal body is untrusted and a redirect is not permission to send
-/// elsewhere. Both produce one fixed failure and exactly one server request.
+/// Send test shows a bounded, escaped explanation. The same refusal of
+/// a background alert logs only the status, since the server echoes titles.
+/// Neither request gets retried or redirected.
 #[farhelm_testtrace::test]
 async fn refusal_and_redirect_do_not_leak_or_retry() {
     let capture = crate::test_capture::current();
@@ -973,12 +983,29 @@ async fn refusal_and_redirect_do_not_leak_or_retry() {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-        assert_eq!(
-            text(response).await,
-            format!("the ntfy server refused it (HTTP {code})")
-        );
+        let status = format!("The ntfy server refused the alert (HTTP {code})");
+        let reply = text(response).await;
+        if code == 403 {
+            let detail = reply.strip_prefix(&format!("{status}: ")).unwrap();
+            // In the first 512 scalars the two masks save 20 characters,
+            // while the three escapes add 21. The final cap must trim one x.
+            let prefix = "access denied<U+000D><U+000A><U+202E>[redacted] [redacted] Farhelm ntfy alerts are working ";
+            let padding = "x".repeat(512 - prefix.chars().count());
+            assert_eq!(detail, format!("{prefix}{padding}"));
+            assert!(!detail.contains(TOKEN) && !detail.contains(TOPIC));
+        } else {
+            assert_eq!(reply, status);
+        }
         server.arrived(1).await;
         assert_eq!(server.received.lock().unwrap().len(), 1);
+        let host = harness.store.list_hosts().await.unwrap()[0].id;
+        harness.state.ntfy.enqueue(host, settled_now());
+        taken(&harness, 1).await;
+        let log = crate::test_capture::matching(&capture, "ntfy alert failed");
+        assert_eq!(log.last().unwrap().field("reason"), Some(status.as_str()));
+        let requests = server.received.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].body.contains(TITLE));
     }
     assert!(
         capture
@@ -1010,11 +1037,69 @@ async fn connection_failure_is_secret_safe() {
         .await
         .ok()
         .unwrap();
-    assert_eq!(
-        harness.state.ntfy.test().await.unwrap_err(),
-        "the ntfy server could not be reached"
-    );
+    let reason = harness.state.ntfy.test().await.unwrap_err();
+    let host = harness.store.list_hosts().await.unwrap()[0].id;
+    harness.state.ntfy.enqueue(host, settled_now());
+    taken(&harness, 1).await;
+    let log = crate::test_capture::matching(&crate::test_capture::current(), "ntfy alert failed");
+    assert_eq!(log.len(), 1);
+    for detail in [&reason[..], log[0].field("reason").unwrap()] {
+        assert!(detail.to_ascii_lowercase().contains("refused"), "{detail}");
+        for secret in [TOKEN, TOPIC, TITLE, &server] {
+            assert!(!detail.contains(secret), "{detail}");
+        }
+    }
     drop(socket);
+}
+
+/// An interrupted refusal can leave an unrecognizable token prefix.
+/// Only the masked read cause belongs beside the status already received.
+#[farhelm_testtrace::test]
+async fn interrupted_refusal_discards_the_partial_echo() {
+    let config = Config::saved(
+        Config::default(),
+        save("https://example.test", Some(TOKEN), true),
+    )
+    .unwrap();
+    let stream = futures_util::stream::iter([
+        Ok("partial private-token"),
+        Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("read stalled {TOKEN} {TOPIC}"),
+        )),
+    ]);
+    let response = axum::http::Response::builder()
+        .status(403)
+        .body(reqwest::Body::wrap_stream(stream))
+        .unwrap();
+    let detail = test_refusal(response.into(), &config).await;
+    assert!(
+        detail.contains("read stalled [redacted] [redacted]"),
+        "{detail}"
+    );
+    for unexpected in ["partial", "private-token", TOPIC, "ntfy server"] {
+        assert!(!detail.contains(unexpected), "{detail}");
+    }
+}
+
+/// A topic inside a token must not leave the token's suffix readable.
+/// The last match starts inside the display limit but ends outside it.
+#[farhelm_testtrace::test]
+fn overlapping_secrets_are_masked_before_truncation() {
+    let mut config = Config {
+        token: Some(TOKEN.into()),
+        ..Config::default()
+    };
+    config.settings.topic = "private".into();
+    let prefix = "界".repeat(509);
+    assert_eq!(
+        diagnostic(&format!("{TOKEN} {TITLE}"), &config, Some(TITLE)),
+        "[redacted] [redacted]"
+    );
+    assert_eq!(
+        diagnostic(&format!("{prefix}{TOKEN}"), &config, None),
+        format!("{prefix}[re")
+    );
 }
 
 /// A blocked alert is the agent's own request to reach the user, so it goes out only under its own switch, and says
@@ -1107,10 +1192,12 @@ async fn stalled_sender_queue_bound_and_timeout() {
     server.arrived(2).await;
     tokio::time::pause();
     tokio::time::advance(SEND_TIMEOUT + Duration::from_secs(1)).await;
-    assert_eq!(
-        send.await.unwrap().unwrap_err(),
-        "the ntfy server did not answer in time"
+    let reason = send.await.unwrap().unwrap_err();
+    assert!(
+        reason.starts_with("The ntfy server did not answer in time: "),
+        "{reason}"
     );
+    assert!(reason.contains("timed out"), "{reason}");
     tokio::time::resume();
     assert!(
         capture

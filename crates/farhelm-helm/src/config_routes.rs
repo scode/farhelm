@@ -122,9 +122,8 @@ const _: () = assert!(MAX_BUNDLE_BYTES == BUNDLE_BODY_LIMIT);
 /// `POST /api/config/export`: this helm's configuration as a bundle file,
 /// with saved credentials only when the request opts in.
 ///
-/// A malformed body gets a fixed refusal rather than the decoder's text, like
-/// every route next to a credential (R-TD045). A storage failure is logged
-/// and answered with fixed sentences; its diagnostic reaches neither.
+/// Malformed bodies and storage failures get fixed replies. Only the local
+/// log gets the underlying SQLite or OS cause (R-TD045).
 pub(crate) async fn export(
     State(state): State<Arc<AppState>>,
     body: Result<Json<ExportConfigRequest>, axum::extract::rejection::JsonRejection>,
@@ -165,11 +164,8 @@ pub(crate) async fn export(
         Err(error) if error.downcast_ref::<ExportTooLarge>().is_some() => {
             (StatusCode::UNPROCESSABLE_ENTITY, error.to_string()).into_response()
         }
-        // The export reads every saved secret, so its database diagnostics
-        // stay out of the log as well as the reply (R-TD045), as the
-        // credential routes' storage failures do.
-        Err(_) => {
-            tracing::warn!("configuration export failed in storage");
+        Err(error) => {
+            crate::store::warn_storage("configuration export failed in storage", &error);
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "the configuration could not be exported",
@@ -274,12 +270,10 @@ pub(crate) async fn import(
     match import_bundle(&state, body.into(), query).await {
         Ok(result) => Json(result).into_response(),
         Err(ImportFailure::Refused(error)) => refusal(error),
-        // The registry sync's error can carry a database diagnostic, which
-        // stays out of the log (R-TD045); the fixed sentence is enough to
-        // tell an operator that a restart is due.
-        Err(ImportFailure::NotReconciled) => {
-            tracing::warn!(
-                "configuration import committed, but the host connections could not be reconciled"
+        Err(ImportFailure::NotReconciled(error)) => {
+            crate::store::warn_storage(
+                "configuration import committed, but the host connections could not be reconciled",
+                &error,
             );
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -297,7 +291,7 @@ enum ImportFailure {
     Refused(ConfigBundleError),
     /// The configuration was replaced and the removed hosts were torn down,
     /// but the registry sync that starts the imported hosts' actors failed.
-    NotReconciled,
+    NotReconciled(anyhow::Error),
 }
 
 impl From<ConfigBundleError> for ImportFailure {
@@ -478,7 +472,7 @@ async fn import_bundle(
         state.manager.refresh_all_now();
     }
     state.manager.events().bump();
-    synced.map_err(|_| ImportFailure::NotReconciled)?;
+    synced.map_err(ImportFailure::NotReconciled)?;
     Ok(applied.result)
 }
 
@@ -636,8 +630,8 @@ fn describe(blocker: &ConfigImportBlocker) -> String {
 
 /// The HTTP answer for a refused load, inspection or import.
 ///
-/// Every message is the store's fixed sentence (R-TD045); a storage failure's
-/// diagnostic reaches neither the reply nor the log. R-R73TB: each status is chosen here for
+/// Only local storage errors may supply diagnostics to the log. Bundle
+/// refusals stay fixed (R-XQSR9). R-R73TB: each status is chosen here for
 /// what the desktop app does with it, not carried over from the store.
 fn refusal(error: ConfigBundleError) -> Response {
     let status = match &error {
@@ -655,10 +649,8 @@ fn refusal(error: ConfigBundleError) -> Response {
         // This machine's own state folder cannot hold the scratch copy
         // (R-039HR); the message names the folder, so it is shown as is.
         ConfigBundleError::StateDirNotUtf8(_) => StatusCode::INTERNAL_SERVER_ERROR,
-        // The import writes credential rows, so a database diagnostic stays
-        // out of the log as well as the reply (R-TD045).
-        ConfigBundleError::Storage(_) => {
-            tracing::warn!("configuration bundle storage failed");
+        ConfigBundleError::Storage(cause) => {
+            crate::store::warn_storage("configuration bundle storage failed", cause);
             StatusCode::INTERNAL_SERVER_ERROR
         }
     };

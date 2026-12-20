@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-19 (R-TD045, R-M6FBY) The maintainer confirmed during planning of `redaction-audit` that the helm may log
+  local SQLite and OS errors while keeping stored secrets, secret-bearing JSON errors and imported database errors
+  private. Host credential choices carry names and URLs, so a malformed save can report its decoder error.
+
 - 2026-12-13 (R-ZB1PF): confirmed that ordinary credential reads stay metadata only and that the explicit opt-in
   configuration export bundle is the one place a stored secret is returned to a client (delivery to hosts, R-52Y2H, is
   unchanged); source: planning questions page of the `config-export-import` plan

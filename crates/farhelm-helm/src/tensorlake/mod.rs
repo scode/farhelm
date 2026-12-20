@@ -314,6 +314,20 @@ impl Tensorlake {
         self.0.tunnels.view(host)
     }
 
+    /// The registration command and key creation must use the same tag.
+    /// A registry lookup failure gets the same local diagnostic on both paths.
+    async fn registration_tag(&self) -> anyhow::Result<String> {
+        let namespace = self
+            .0
+            .store
+            .registry_namespace()
+            .await
+            .inspect_err(|error| {
+                crate::store::warn_storage("could not read this helm's registry", error);
+            })?;
+        Ok(helm_tag(&namespace))
+    }
+
     /// The settings snapshot the routes return. Read-only: it reports
     /// Farhelm's ssh key as it is on disk and never creates one, so opening
     /// Settings (which mounts every section) leaves no credential behind for
@@ -321,7 +335,7 @@ impl Tensorlake {
     /// Settings request or as part of an add probe.
     pub(crate) async fn settings(&self) -> anyhow::Result<Settings> {
         let config = self.0.store.tensorlake_config().await?;
-        let tag = helm_tag(&self.0.store.registry_namespace().await?);
+        let tag = self.registration_tag().await?;
         let ssh_key = match &self.0.ssh_keys {
             None => no_key_store(),
             Some(keys) => match keys.read().await {
@@ -345,14 +359,10 @@ impl Tensorlake {
         let Some(keys) = &self.0.ssh_keys else {
             return Err("this helm keeps no SSH key for Tensorlake".into());
         };
-        let tag = helm_tag(
-            &self
-                .0
-                .store
-                .registry_namespace()
-                .await
-                .map_err(|_| "could not read this helm's registry".to_string())?,
-        );
+        let tag = self
+            .registration_tag()
+            .await
+            .map_err(|_| "could not read this helm's registry".to_string())?;
         keys.ensure(&key_name(&tag)).await.map(|_| ())
     }
 
