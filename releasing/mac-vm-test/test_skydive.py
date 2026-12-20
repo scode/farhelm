@@ -1,0 +1,439 @@
+"""Exercise the formal assignment boundary with real private files and a fictional guest."""
+
+from argparse import Namespace
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from brick_test import Run, pass_roles, plan
+from control import Refused
+from fixture_probe import probe
+import skydive
+import skydive_commands
+from skydive_assignment import states
+import trial_commands
+from test_brick_test import FakeSource
+from test_fixture_probe import Commands
+from test_skydive_commands import host
+from test_window_geometry import trace
+from trial_guest import FRESH, FRESH_PAIRS, INSTALLER
+
+
+class OperatorImport(unittest.TestCase):
+    """Keep the real foreground lease and acceptance rules, replacing only external operations."""
+
+    def setUp(self):
+        """Give the guest independently specified versions and observations for a fresh installation."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.run_state = run = Run(root / 'run', SimpleNamespace(values={'evidence_root': str(root),
+                                                                        'journal': str(root / 'journal'),
+                                                                        'tart_home': str(root / 'storage'),
+                                                                        'operator_policy': 'fictional'}))
+        self.enterContext(patch.object(run, 'budget', return_value=10**12))
+        self.enterContext(patch.object(run, 'note'))
+        self.enterContext(patch('brick_test.require_setup'))
+        release = plan('v0.25.0-rc.1', 'v0.24.0', FakeSource(), floor='v0.23.0')
+        release['sha256sums_sha256'] = 'a' * 64
+        run.create(release, scope='p0-only', runner='skydive')
+        self.entry = run.selected(FRESH)
+        (run.directory / FRESH).mkdir()
+        self.entry.update(phase='ready', guests={'mac': {'name': 'window'}}, ssh={'alias': 'peer'})
+        run.save()
+        self.execute = self.enterContext(patch('trial_guest.execute', side_effect=self.transfer))
+        clean = [probe(role, Path('/fixture/home'), {}, runner=Commands(), present=lambda path: False,
+                       which=lambda name: None) for role in ('mac', 'linux')]
+        signed = dict(version='v0.25.0-rc.1', previous_trust_ring='v0.24.0', signature='verified',
+                      trusted_comment='verified', installer_checksum='verified', sha256sums_sha256='a' * 64,
+                      installer_sha256='b' * 64)
+        self.stage = dict(candidate=signed, clean=dict(format=1, clean=True, observations=clean))
+        self.actions = []
+        self.reply = dict(stopped=True, report='Matched window and stopped after checking Local.',
+                          checks={'app-start': dict(status='pass', detail='Candidate opened on the empty list.',
+                                                   observations={'version': '0.25.0-rc.1', 'session-list': 'empty',
+                                                                 'local': 'connected'})})
+
+    def transfer(self, run, pair, action):
+        """A short machine trace lets the test vary the command evidence independently of the reply."""
+        self.actions.append(action)
+        task = self.entry['pending_task']
+        identity = dict(pass_id=pair, task_id=task['id'], run_id=run.data['run_id'])
+        body = dict(identity, action=action, ok=True)
+        if action == 'stage':
+            body.update(observations=self.stage)
+        else:
+            self.assertEqual(action, 'export')
+            version = '0.25.0-rc.1'
+            installed = dict(installed=version, bundle=version, cli={'stdout': 'farhelm ' + version},
+                             desktop_pids=[], running_versions=[])
+            running = dict(installed, desktop_pids=[10], running_versions=[version])
+            facts = {'stage': self.stage, 'installed': dict(versions=installed, installer_log_bytes=14),
+                     'launch': dict(launch={'running': running}, desktop=dict(pid=10, start='first'))}
+            events = [dict(identity, seq=1, source='mac', kind='change', at=0, observations={'desktop': []}),
+                      dict(identity, seq=2, source='monitor', kind='stop', at=5, observations={'reason': 'requested'})]
+            body.update(steps=[dict(action=name, facts=value, ok=True, started=i, at=i + 0.5)
+                               for i, (name, value) in enumerate(facts.items())],
+                        monitor=dict(healthy=True, gaps=[], events=events))
+        ref = pair + '/' + action + '.json'
+        (run.directory / ref).write_text(json.dumps(body))
+        return dict(evidence=ref)
+
+    def call(self, command, **fields):
+        """Use the same assignment dispatch as the CLI with injected stdin."""
+        return skydive.transition(self.run_state, Namespace(command=command, pass_id=FRESH, **fields))
+
+    def start(self):
+        """The owner must still be holding its lease while the conversation is open."""
+        self.enterContext(self.run_state.tester_owner())
+        message = self.call('ask')
+        task_id = self.entry['pending_task']['id']
+        self.assertIn(task_id, message)
+        self.assertIn('~/trial/install', message)
+        self.assertEqual(self.actions, ['stage'])
+        return task_id
+
+    def test_lost_owner_blocks_staging(self):
+        """A ready manifest without the supervisor must not issue work to a stale window."""
+        with self.assertRaisesRegex(Refused, 'owner'):
+            self.call('ask')
+        self.execute.assert_not_called()
+        self.assertNotIn('pending_task', self.entry)
+
+    def test_handoff_budget(self):
+        """Count issued assignments, including the final reply and every historical upgrade.
+
+        Supply fictional observations inside the staged sequence. Exercise the
+        scheduler, assignment renderer, export, reply parser and saved count.
+        The other tests vary individual receipts independently of the visual report.
+        """
+        run = self.run_state
+        run.profile.values.update(operator_policy='fictional', guest_tester={'settings': {'model': 'test'}})
+        for suffix in ('', '-rc.1', '-dev.1'):
+            for scope, count in [('p0-only', 2), ('p1-only', 3), ('p2-only', 4), ('full', 5)]:
+                with self.subTest(suffix=suffix, scope=scope):
+                    release = plan('v0.25.0' + suffix, 'v0.24.0', FakeSource(['v0.24.0']), floor='v0.23.0')
+                    release['sha256sums_sha256'] = 'a' * 64
+                    run = Run(run.directory.parent / (scope + suffix), run.profile)
+                    with patch.object(run, 'budget', return_value=10**12), patch.object(run, 'note'):
+                        run.create(release, scope=scope, runner='skydive')
+                        self.exercise_plan(run, count + int(not suffix))
+
+    def exercise_plan(self, run, count):
+        """Only a separate, eligible installer follow-up may include the live feedback instructions."""
+        pairs = list(run.data['plan']['p0_sequence'])
+        if run.in_scope('P1'):
+            pairs.append('p1-remote-mac')
+        if run.in_scope('bonus'):
+            historical = [key for key in run.data['passes'] if key.startswith('upgrade-')]
+            self.assertEqual(historical, ['upgrade-v0.24.0', 'upgrade-v0.23.0'])
+            pairs.extend([*historical, 'fresh'])
+            count += len(historical)
+            (run.directory / 'addendum.md').write_text('Check the release-specific change.')
+            run.add_check('fresh', 'extra-command')
+            run.add_check('fresh', 'extra-dialog', gui=True)
+        self.execute.side_effect = self.guest
+        with (run.tester_owner(), patch('trial_commands.wrappers'), patch('trial_monitor.start'),
+              patch('skydive_commands.probe', side_effect=self.observe)):
+            for pair in pairs:
+                (run.directory / pair).mkdir()
+                entry = run.selected(pair)
+                entry.update(phase='ready', guests={'mac': {'name': 'owned'}}, ssh={'alias': 'peer'},
+                             homes={'local': '/home/local', 'remote': '/home/remote'})
+                for index in range(2 if pair == INSTALLER and run.in_scope('P2') else 1):
+                    message = skydive.transition(run, Namespace(command='ask', pass_id=pair))
+                    task = entry['pending_task']
+                    self.assertEqual('Press Send once' in message, index == 1)
+                    self.assertEqual('~/trial/seed' in message, pair.startswith('upgrade-') or
+                                     (pair == INSTALLER and run.in_scope('P1') and not index))
+                    if pair == 'fresh':
+                        self.assertEqual(task['checks'][-3:], ['extra-command', 'extra-dialog', 'window-drag'])
+                    groups = skydive_commands.groups(pair, entry['update_path'], task['checks'])
+                    for command in groups:
+                        if command != 'stage':
+                            alias = 'frame' if command.startswith('frame') else command
+                            self.assertIn(('~/p2/' if index else '~/trial/') + alias + '`', message)
+                            state = json.loads((self.root / 'sequence.json').read_text())
+                            trial_commands.advance(self.root, state, alias)
+                            self.assertTrue(state['steps'][-1]['ok'], state['steps'][-1])
+                    rows = {}
+                    for key in task['checks']:
+                        visual = {field: f'{key} showed {field}' for field in states(pair, key)}
+                        if 'version' in visual:
+                            visual['version'] = (entry['previous'] if key in ('old-fixture', 'seed-state')
+                                                 else run.data['plan']['candidate'])
+                        if visual:
+                            rows[key] = dict(status='pass', detail=f'Observed {key}', observations=visual)
+                            if key == 'update-relaunch' and entry['update_path'] == 'override':
+                                rows[key]['latest'] = 'v0.24.0'
+                    skydive.transition(run, Namespace(command='reply', pass_id=pair, id=task['id'],
+                                                     text=json.dumps(dict(stopped=True, report='finished', checks=rows))))
+                    self.assertEqual({k: v['detail'] for k, v in entry['results'].items() if v['status'] != 'pass'}, {})
+                entry['phase'] = 'deleted'
+                run.save()
+        with run.locked():
+            report = run.report()
+            self.assertEqual(report['assignments'], count)
+            self.assertEqual(report['requested_verdict'], 'pass' if run.data['plan']['candidate'] == 'v0.25.0'
+                             else 'could not run')
+            self.assertTrue(run.p0_executable_complete())
+
+    def guest(self, run, pair, action):
+        """Stand in for Tart transport. Each assignment gets its own on-disk guest sequence."""
+        entry = run.selected(pair)
+        pending = entry['pending_task']
+        self.root = run.directory / pair / ('guest-' + pending['id'])
+        self.root.mkdir(exist_ok=True)
+        identity = dict(task_id=pending['id'], pass_id=pair, run_id=run.data['run_id'])
+        ctx = dict(pass_directory=str(self.root), skydive=pending['checks'], candidate=run.data['plan']['candidate'],
+                   digest='a' * 64, ssh=entry['ssh'], previous=entry['previous'], previous_commit='source',
+                   old_supports_override=True, update_path=entry['update_path'], addendum=pending.get('addendum'))
+        task = dict(identity, settings=dict(model='test'), context=ctx)
+        events = [dict(identity, seq=1, source='mac', kind='change', at=0, observations={'desktop': []}),
+                  dict(identity, seq=2, source='monitor', kind='stop', at=10, observations={'reason': 'requested'})]
+        with patch('trial_monitor.finish', return_value=dict(healthy=True, events=events, gaps=[])):
+            body = trial_commands.transfer(task, action)
+        ref = pair + '/' + pending['id'] + '-' + action + '.json'
+        (run.directory / ref).write_text(json.dumps(body))
+        return dict(evidence=ref)
+
+    def observe(self, ops, state, action, facts):
+        """Supply versioned machine observations independently of the operator's UI testimony."""
+        ctx, pair = ops.context, ops.task['pass_id']
+        mac = pair == 'p1-remote-mac'
+        candidate, previous = ctx['candidate'], ctx['previous']
+        if action == 'stage' and 'p2-feedback-send' not in ctx['skydive']:
+            signed = dict(self.stage['candidate'], previous_trust_ring=previous)
+            clean = [probe(role, Path('/fixture/home'), {}, runner=Commands(), present=lambda p: False,
+                           which=lambda n: None) for role in pass_roles(pair)]
+            facts.update(candidate=dict(signed, version=candidate), previous=dict(signed, version=previous),
+                         clean=dict(format=1, clean=True, observations=clean))
+            return
+        old = pair not in FRESH_PAIRS and action in ('installed', 'launch', 'old-remote', 'select-update', 'upgrade',
+                                                     'override', 'seed-old', 'seed-state', 'continuity-before')
+        version = (previous if old else candidate)[1:]
+        pid = 1 if old or action == 'pending' else 2
+        live = dict(installed=version, bundle=version, cli={'stdout': 'farhelm ' + version},
+                    desktop_pids=[] if action == 'installed' else [pid],
+                    running_versions=[previous[1:] if action == 'pending' else version])
+        facts.update(versions=live, desktop=dict(pid=pid, start=str(pid)), automatic_updates=False)
+        proof = facts['proof'] = {}
+        service = dict(pid=31, version=version, active=True, running=True)
+        if action in ('launch', 'override'):
+            facts.update(launch={'running': live}, override_active=action == 'override')
+        if action == 'select-update':
+            facts.update(latest='v0.24.0', update_path=ctx['update_path'])
+        if action == 'pending':
+            facts.update(updater_installed=True)
+        if action == 'restarted':
+            facts.update(latest={'version': 'v0.24.0'})
+        if action in ('old-remote', 'upgrade', 'remote', 'remote-agent'):
+            facts['remote'] = service
+        first = dict(id='old', generation=1, captured_conversation='original')
+        second = dict(id='new', generation=1, captured_conversation='newer')
+        seeded = 'old-sessions' in ctx['skydive']
+        if action == 'seed-old':
+            proof.update({side: dict(sessions=[first], hosts=[host(10)]) for side in ('local', 'remote')})
+        if action in ('local', 'remote', 'local-agent', 'remote-agent', 'conversation'):
+            facts['sessions'] = [first] if seeded else []
+            if seeded:
+                proof.update(baseline=dict(ids=['old'], hosts=[host(10)]),
+                             observed=[first, second], terminals=[host(10), host(20)])
+            if action.endswith('-agent') or action == 'conversation':
+                facts.update(agent='codex', model='test', sessions=[second], hosts=[host(20)])
+        if action in ('local-before', 'local-after', 'remote-before', 'remote-after'):
+            proof.update(survival=dict(survived=True, old_fixture_host=host(10), old_session=first),
+                         after=dict(session=dict(first, generation=2), appeared_hosts=[host(30)], old_host_present=False))
+        if action in ('before-remove', 'after-remove', 'readded', 'before-uninstall', 'after-uninstall'):
+            active = (dict(kind='launchd', loaded=True, state='running', pid=31) if mac else
+                      dict(ActiveState='active', SubState='running', MainPID='31'))
+            stopped = (dict(kind='launchd', loaded=False, pid=None) if mac else
+                       dict(MainPID='0', ActiveState='inactive', LoadState='not-found'))
+            before = dict(service=active, farhelm_pids=[31], session_ids=['old'] if mac else ['old', 'new'],
+                          lib_present=True, unit_present=True, binary_sha256='binary', unit_sha256='unit',
+                          data_present=True, database_present=True)
+            gone = dict(before, service=stopped, farhelm_pids=[], lib_present=False, unit_present=False,
+                        binary_sha256=None, unit_sha256=None)
+            proof.update(before=before, after=gone if action == 'after-uninstall' else before,
+                         original=[first, second], sessions=[first, second])
+        if action in ('peer', 'readded', 'remote-update', 'reopen'):
+            proof.update(service=service, mac=dict(version='farhelm ' + version,
+                                                  service=dict(loaded=True, pid=31, state='running')))
+        if action == 'feed':
+            proof.update(feed=dict(available=True, status={'announcements-test.json': 200,
+                                                           'announcements-test.json.minisig': 200}))
+        if action in ('bell', 'normal'):
+            proof.update(announcement_override='announcements-test.json' if action == 'bell' else None)
+        if action == 'terminal':
+            proof.update(session=second, terminal=host(20))
+        if action == 'extra':
+            proof.update(addendum=hashlib.sha256(ctx['addendum'].encode()).hexdigest())
+        if action.startswith('frame'):
+            frames = [row['observation']['frame'] for row in trace()]
+            frames.extend([frames[-1]] * 9)
+            proof.update(frame=frames[int(action[5:]) - 1])
+            if action == 'frame19':
+                proof.update(frames=frames)
+        if action in ('seed-state', 'preserved', 'resumed', 'reopen'):
+            original = dict(session=first, templates=['saved'], preferences=[dict(compact=True)])
+            proof.update(original=original, snapshot=dict(original, session=dict(first, generation=2))
+                         if action in ('resumed', 'reopen') else original)
+        milestones = ('continuity-before', 'remote-update', 'reopen')
+        if action in milestones:
+            before = dict(counter=milestones.index(action), pid=7, start_ticks=10, boot_id=ops.task['run_id'])
+            after = dict(before, counter=before['counter'] + 1)
+            proof.update(continuity=dict(before=before, after=after))
+            if action == 'reopen':
+                identity = dict(run_id=ops.task['run_id'], pass_id=pair, attempt=ops.task['task_id'], check_id=action)
+                proof.update(transition=dict(identity=identity, before=dict(desktop_pids=[2], sample=before),
+                                             quit=dict(requested=True, desktop_pids=[]), launched_desktop_pids=[3],
+                                             after=dict(desktop_pids=[3], sample=after)))
+
+    def test_single_reply_and_recovery(self):
+        """An interrupted export can retry collection, never issuance, input or product actions."""
+        task_id = self.start()
+        text = json.dumps(self.reply)
+        with self.assertRaisesRegex(Refused, 'matching'):
+            self.call('reply', id='stale', text=text)
+        with self.assertRaisesRegex(Refused, 'stopped'):
+            self.call('reply', id=task_id, text=json.dumps(dict(self.reply, stopped=False)))
+        with self.assertRaisesRegex(Refused, 'outstanding'):
+            self.call('collect')
+        self.assertEqual(self.actions, ['stage'])
+        self.execute.side_effect = Refused('lost transport')
+        with self.assertRaisesRegex(Refused, 'lost transport'):
+            self.call('reply', id=task_id, text=text)
+        saved = json.loads(self.run_state.path.read_text())['passes'][FRESH]
+        self.assertEqual(saved['pending_task']['reply'], self.reply)
+        with self.assertRaisesRegex(Refused, 'matching'):
+            self.call('reply', id=task_id, text=text)
+        self.execute.side_effect = self.transfer
+        results = self.call('collect')
+        self.assertEqual(self.actions, ['stage', 'export'])
+        self.assertEqual(self.run_state.verdict(self.entry), 'pass', results)
+        self.assertNotIn('pending_task', self.entry)
+        self.assertEqual([task['id'] for task in self.entry['tasks']], [task_id])
+        self.assertNotIn('native', results['app-start'])
+        report = self.entry['tasks'][0]['report']
+        (self.run_state.directory / report).write_text('{}')
+        self.assertEqual(self.run_state.verdict(self.entry), 'could not run')
+
+    def test_visual_gap_preserves_commands(self):
+        """A missing visual observation leaves actual install evidence intact without passing the UI."""
+        task_id = self.start()
+        self.reply['checks']['app-start']['observations']['local'] = 'OK'
+        results = self.call('reply', id=task_id, text=json.dumps(self.reply))
+        self.assertEqual(results['install']['status'], 'pass')
+        self.assertEqual(results['app-start']['status'], 'could-not-run')
+        self.assertIn('local', results['app-start']['detail'])
+
+    def test_placeholders_and_wrong_candidate(self):
+        """An acknowledgment cannot substitute for three observations or override a wrong readout."""
+        row = self.reply['checks']['app-start']
+        for visual in [dict.fromkeys(row['observations'], 'looked fine'),
+                       dict(row['observations'], version='0.24.0')]:
+            status, _ = skydive.assess(self.entry, 'app-start', dict(row, observations=visual),
+                                       ['launch'], {'launch': {}}, {}, None, 'v0.25.0-rc.1')
+            self.assertEqual(status, 'could-not-run')
+
+    def test_dispatched_send_and_independent_failure(self):
+        """A scope stop preserves a send underway. A proven 404 survives a simultaneous harness fault."""
+        run = self.run_state
+        entry = run.selected(INSTALLER)
+        feedback, feed = 'p2-feedback-send', 'p2-announcements'
+        row = dict(status='pass', detail='Dialog closed after Send', dispatched_before_scope_stop=True,
+                   observations={key: 'Observed ' + key for key in states(INSTALLER, feedback)})
+        row['observations']['version'] = '0.25.0-rc.1'
+        report = dict(stopped=True, report='Stopped after Send', checks={feedback: row})
+        (run.directory / 'reply').write_text(json.dumps(report))
+        entry.update(phase='ready', pending_task=dict(id='sent', checks=[feedback, feed],
+                                                     report='reply', reply=report))
+        skydive.record(run, INSTALLER, {'stage': {}}, {}, None)
+        self.assertTrue(entry['results'][feedback]['dispatched_before_scope_stop'])
+        self.assertNotIn(feed, entry['results'])
+        # Model a different stopped report at the announcement boundary.
+        run.data['scope'] = 'full'
+        report.update(automation_failure=feed, report='Helper stopped')
+        skydive.record(run, INSTALLER, {'stage': {}}, {'feed': 'signature HTTP 404'}, 'feed failed')
+        self.assertEqual(entry['results'][feed]['status'], 'fail')
+        self.assertIn('404', entry['results'][feed]['detail'])
+        self.assertEqual(entry['automation_failure']['check_id'], feed)
+
+    def test_interrupted_p1_failure(self):
+        """A journal interruption after saving a failure must still settle the dependent skips on resume."""
+        run = self.run_state
+        run.data['scope'] = 'p1-only'
+        entry = run.selected(INSTALLER)
+        first = 'local-old-session'
+        keys = [key for key, spec in entry['required'].items() if spec['priority'] != 'P2']
+        entry['results'] = {key: dict(status='pass') for key in keys[:keys.index(first)]}
+        (run.directory / 'reply').write_text('stopped after a lost session')
+        row = dict(status='fail', detail='Old Local session disappeared')
+        entry.update(phase='ready', pending_task=dict(id='first', checks=keys, report='reply',
+                                                     reply=dict(stopped=True, checks={first: row})))
+        with patch.object(run, 'note', side_effect=OSError('interrupted')), self.assertRaises(OSError):
+            skydive.record(run, INSTALLER, {}, {}, None)
+        with run.locked():
+            results = run.selected(INSTALLER)['results']
+            self.assertEqual(results[first]['status'], 'fail')
+            self.assertNotIn('remote-old-session', results)
+            skydive.record(run, INSTALLER, {}, {}, None)
+            self.assertEqual(results['remote-old-session']['status'], 'skipped')
+
+    def test_changed_stage(self):
+        """A second, inconsistent copy of the signed receipt must not replace the original."""
+        task_id = self.start()
+        self.stage['candidate']['installer_sha256'] = 'c' * 64
+        results = self.call('reply', id=task_id, text=json.dumps(self.reply))
+        self.assertEqual(results['artifact-verification']['status'], 'could-not-run')
+        self.assertIn('staging evidence changed', results['artifact-verification']['detail'])
+        self.assertNotIn('app-start', results)
+
+    def test_changed_baselines(self):
+        """The final action cannot rewrite an earlier baseline or window measurement."""
+        with self.assertRaisesRegex(Refused, 'agent launch baseline'):
+            skydive.cross_check('local-agent', {'baseline': []}, {'local': {'baseline': ['old']}})
+        frames = skydive_commands.FRAMES
+        history = {key: {'frame': i} for i, key in enumerate(frames)}
+        with self.assertRaisesRegex(Refused, 'window measurements'):
+            skydive.cross_check(frames[-1], dict(frame=18, frames=[18] * len(frames)), history)
+
+    def test_owner_lost_during_assignment(self):
+        """Recover evidence after a stopped reply, without allowing an ownerless next assignment."""
+        with self.run_state.tester_owner():
+            self.call('ask')
+            task_id = self.entry['pending_task']['id']
+        with self.assertRaisesRegex(Refused, 'owner'):
+            self.call('collect')
+        with self.assertRaisesRegex(Refused, 'owner'):
+            self.call('reply', id=task_id, text=json.dumps(self.reply))
+        self.assertEqual(self.actions, ['stage'])
+        results = self.call('collect')
+        self.assertEqual(results['app-start']['status'], 'pass')
+        self.assertEqual(self.actions, ['stage', 'export'])
+        self.assertEqual(self.entry['automation_failure']['check_id'], 'operator-owner')
+        with self.assertRaisesRegex(Refused, 'stop after'):
+            self.run_state.require_no_failure()
+
+    def test_lost_export(self):
+        """A transport outage alone cannot release an active operator or authorize a replay."""
+        task_id = self.start()
+        loss = [task_id, 'guest disk unreadable after investigation']
+        with self.assertRaisesRegex(Refused, 'stopped operator'):
+            self.call('collect', failed_export=loss)
+        self.execute.side_effect = Refused('disk unavailable')
+        self.reply['checks']['app-start']['status'] = 'fail'
+        with self.assertRaisesRegex(Refused, 'disk unavailable'):
+            self.call('reply', id=task_id, text=json.dumps(self.reply))
+        self.assertTrue(self.run_state.report()['promotion_blocked_pending_review'])
+        with self.assertRaisesRegex(Refused, 'matching'):
+            self.call('collect', failed_export=['stale', loss[1]])
+        self.call('collect', failed_export=loss)
+        self.assertNotIn('pending_task', self.entry)
+        self.assertEqual(self.entry['tasks'][0]['reply'], self.reply)
+        self.assertEqual(self.entry['unverified_failures'][0]['identity']['check_id'], 'app-start')
+        self.assertEqual(len(self.run_state.report()['unverified_product_failures']), 1)
+        with self.assertRaisesRegex(Refused, 'stop after'):
+            self.call('ask')

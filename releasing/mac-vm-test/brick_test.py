@@ -263,7 +263,7 @@ def pass_roles(pass_id):
 def checks(pass_id, smoke=False):
     """Declare acceptance boundaries before evidence is recorded.
 
-GUI checks require actual image evidence and explicit operator observations.
+GUI checks require explicit observations and, for native runs, actual image evidence.
 Continuity checkpoints require independent before/after receipts as well.
 """
     if smoke:
@@ -775,8 +775,8 @@ their declared rules.
 Every guest-native pass binds its observation to the current checkpoint and
 runtime, including command-only checks. GUI passes additionally require actual
 native capture bytes; a matching task file cannot lend a stale result its identity.
-Only the owning guest import (`in_flight`) can retain an observation whose
-checkpoint was dispatched before the scope narrowed past it. A stop request
+Only the owning guest import or a stopped operator's report of an action
+already dispatched can cross a scope stop. A stop request
 fences future actions; it cannot recall a live send or erase its independently
 retained outcome.
 """
@@ -1967,6 +1967,13 @@ projections.
                       and (entry.get('tester', {}).get('observation') or {}).get('status') == 'fail']
             claims += [{'pass_id': key, 'check_id': claim['identity']['check_id'], 'detail': claim['detail']}
                        for key, entry in self.data['passes'].items() for claim in entry.get('unverified_failures', [])]
+            # A lost export can leave a stopped reply pending indefinitely.
+            # Surface its failure claims as soon as the reply is durable.
+            claims += [{'pass_id': key, 'check_id': check, 'detail': row['detail']}
+                       for key, entry in self.data['passes'].items()
+                       for check, row in entry.get('pending_task', {}).get('reply', {}).get('checks', {}).items()
+                       if check != 'old-sessions' and row['status'] == 'fail'
+                       and entry['results'].get(check, {}).get('status') != 'fail']
             output['unverified_product_failures'] = claims
             output['promotion_blocked_pending_review'] = bool(claims)
         if self.data['kind'] == 'release':
@@ -2142,6 +2149,8 @@ def main():
         child = sub.add_parser(name)
         child.add_argument('candidate')
         if name == 'init':
+            child.add_argument('--runner', choices=('skydive', 'guest-native'), default='skydive',
+                               help='supervised Skydive (default) or the independent guest-native tester')
             scope = child.add_mutually_exclusive_group()
             scope.add_argument('--stop-after-p0', action='store_true',
                                help='complete the P0 checks only: no old sessions, feedback or bonus fixtures')
@@ -2150,14 +2159,20 @@ def main():
             scope.add_argument('--stop-after-p2', action='store_true',
                                help='complete P0, P1 and both P2 checks, then refuse bonus fixtures')
     sub.add_parser('smoke')
+    operator_commands = ('ask', 'reply', 'inspect', 'collect')
     scope_commands = ('stop-after-p0', 'stop-after-p1', 'stop-after-p2')
     for name in ('serve', 'test', 'retry-readiness', 'retry-unavailable', 'reconcile-tester', 'status', 'select-update',
-                 'record', 'add-check', 'cleanup', *scope_commands, 'continue-full'):
+                 'record', 'add-check', 'cleanup', *scope_commands, 'continue-full', *operator_commands):
         child = sub.add_parser(name)
         child.add_argument('run_dir', type=Path)
         if name not in ('status', *scope_commands, 'continue-full'):
             child.add_argument('pass_id')
-        if name == 'serve':
+        if name == 'reply':
+            child.add_argument('id', help='outstanding assignment ID, with redacted JSON on stdin')
+        elif name == 'collect':
+            child.add_argument('--failed-export', nargs=2, metavar=('ID', 'REASON'),
+                               help='close an irrecoverable export after investigation and confirmed operator stop')
+        elif name == 'serve':
             child.add_argument('--headless', action='store_true')
         elif name == 'test':
             child.add_argument('--timeout', type=int, default=1200,
@@ -2193,13 +2208,12 @@ def main():
         if args.action == 'init':
             scope = ('p0-only' if args.stop_after_p0 else 'p1-only' if args.stop_after_p1
                      else 'p2-only' if args.stop_after_p2 else 'full')
-            # Only scopes that reach P2 include the live feedback send.
-            require_setup(profile, feedback='P2' in SCOPE_TIERS[scope])
         root = Path(profile.values['evidence_root'])
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         run = Run(root / ('brick-' + str(uuid.uuid4())), profile)
         run.create(release if args.action == 'init' else None,
-                   inputs if args.action == 'init' else None, smoke=args.action == 'smoke', scope=scope)
+                   inputs if args.action == 'init' else None, smoke=args.action == 'smoke', scope=scope,
+                   runner=getattr(args, 'runner', None))
         if args.action == 'smoke':
             smoke(run)
         else:
@@ -2207,6 +2221,18 @@ def main():
                 print(json.dumps(run.report(), indent=2))
         return
     run = Run(args.run_dir, profile)
+    with run.locked():
+        if args.action in operator_commands:
+            import skydive
+            args.command = args.action
+            result = skydive.transition(run, args)
+            if args.action in ('reply', 'collect'):
+                result = run.status()
+            print(result if isinstance(result, str) else json.dumps(result, indent=2))
+            return
+        if run.skydive and args.action in ('test', 'retry-readiness', 'retry-unavailable', 'reconcile-tester',
+                                           'select-update', 'record'):
+            raise Refused('use ask and reply for a supervised Skydive run')
     if args.action in ('retry-readiness', 'retry-unavailable'):
         if args.action == 'retry-readiness':
             run.retry_readiness(args.pass_id)
@@ -2227,16 +2253,19 @@ def main():
         return
     if args.action == 'serve':
         processes = []
-        try:
-            with run.locked():
-                run.prepare(args.pass_id, processes, args.headless)
-                print(json.dumps(run.report(), indent=2), flush=True)
-        except BaseException as error:
-            print(f'Preparation failed: {error}; inspect {run.directory}. Started guests remain supervised.',
-                  file=sys.stderr, flush=True)
-            raise
-        finally:
-            supervise(processes)
+        # The native tester owns this lease during test. Skydive needs
+        # proof of the foreground Tart owner across conversation turns.
+        with run.tester_owner() if run.skydive else contextlib.nullcontext():
+            try:
+                with run.locked():
+                    run.prepare(args.pass_id, processes, args.headless)
+                    print(json.dumps(run.report(), indent=2), flush=True)
+            except BaseException as error:
+                print(f'Preparation failed: {error}; inspect {run.directory}. Started guests remain supervised.',
+                      file=sys.stderr, flush=True)
+                raise
+            finally:
+                supervise(processes)
         return
     with run.locked():
         if args.action == 'record':
