@@ -66,3 +66,99 @@ passed follow-up reviews after changes to consent accessibility, recovery messag
 passed a follow-up review after fixes to the timeout explanation and a race where an early suspension update could hide
 a tab cleanup failure. Gemini 4 Neon raised 19 wording issues. I addressed them and verified the wording locally,
 including distinguishing skipped Stop and suspend from a failed Stop.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since the stack's base, main gained no product code and no rules: changes to the
+release test harness, review notes in the disposable environments effort brief, and two new TODO entries. The rebase had
+one text conflict, in TODO.md, where main added an entry next to the one this plan removes; the landing kept both
+changes. Apart from the landing's fixes below, this plan's changes are exactly as delivered.
+
+A separate reviewer read main's new effort notes against this plan and found they agree with it. The notes say automatic
+idle suspension must wait while a grouped Stop and suspend is still running. As its decisions say, this plan leaves that
+to the idle-suspension work the report recommends next. The notes also ask for no new handling of sandboxes owned by
+another helm, and this plan adds none.
+
+#### The landing's spec review
+
+It ran in full on the rebased stack, because main gained more than queue bookkeeping since the stack's base. The rules
+split into three parts, each with its own reviewer, and those reviewers also checked what main gained against this plan.
+A separate reviewer looked for interactions between this plan and what main gained that cause no text conflict, and
+found none. Nothing needed the maintainer, and no rule was found violated: every rule the plan changes matches its
+approved text. The review asked for the fixes below. One of them changes which rules a later change to the helm is
+checked against, so a fresh reviewer checked the fixes afterwards, together with the helm code they newly tie to those
+rules, and found nothing further to fix.
+
+#### Fixes the landing made
+
+- **Bulk question summaries.** Two rule summaries in the destructive consent rules said less than their own detail. One
+  dropped the condition that bulk Stop and Delete do not ask when Skip session confirmations is on. The other said only
+  for environment actions that an open bulk question can drop sessions but never add one, though that holds for every
+  bulk question. Both summaries now match their detail, the tests and what the maintainer confirmed at planning (in
+  #5827).
+- **Linking the helm's grouped Stop to its rules.** Two session list rules say what the helm does in a grouped Stop and
+  suspend: it runs the selected Stops one after another (R-YRP81), and a failed Stop leaves the rest to run (R-87FAP).
+  The helm code that does this was not linked to those rules, so a later change to that code alone would not have been
+  checked against them. It is now linked (in #5827).
+- **Shared request file note.** A protocol rule still said the shared request file holds only launch requests. It now
+  names the grouped Stop and suspend requests too (in #5819).
+- **Test links.** Three of the plan's new tests now count as enforcing the rules they check: the marked controls
+  following the host's state; a session that Stop and suspend is about to stop not counting, by itself, as activity that
+  needs a question; and one grouped request per host (in #5827).
+
+All of these change only rule text or routing metadata, not code or tests.
+
+#### Left over
+
+- **A launcher test fails on main, and not because of this plan.** An earlier plan (`disposable-visibility-and-vocab`)
+  filed it under "Immediate" in TODO.md (`launcher::pending_tests::the_window_keeps_working_while_a_create_is_out`). It
+  started failing with an earlier change that made Stop require the session's host to be registered
+  ([#5797](https://github.com/scode/farhelm/pull/5797/changes)), which this plan did not touch. It was the only failure
+  in the desktop app's full library suite here. The landing monitor left it to that existing entry because fixing it is
+  outside this plan's changes.
+- **Bulk Stop and suspend on an offline host.** On a single session, Stop and suspend is disabled while its host is
+  offline. In the marked bar it stays offered, and the helm refuses it for that host with an error on its rows; nothing
+  on that host is stopped or suspended. One of the landing's spec reviewers noted this and judged it consistent with how
+  bulk plain Stop already behaves and with the plan's rules. The landing monitor left it as it is, because changing it
+  would be a product choice beyond this plan's decisions.
+
+#### Checks
+
+Checks run now, on the stack rebased onto the latest main. These passed on the final revision, after the landing's
+fixes:
+
+- `python3 -B scripts/spec-for check` (0 errors)
+- `cargo fmt --all -- --check`
+- `dprint check` on the 16 added or changed Markdown files
+- `python3 releasing/check-changelog.py format`
+- `python3 -B scripts/todo-picker.py check`
+- `python3 scripts/check-agents-md.py` (no errors; its one warning is about an archived triage record this plan does not
+  touch)
+- `python -B scripts/check-test-sleeps.py` (no unexplained delays)
+- `git diff --check` on the stack's changes
+
+On the rebased stack before the landing's fixes, which changed only rule text and routing metadata:
+
+- On an arm64 Linux test machine,
+  `cargo clippy -p farhelm-gui -p farhelm-helm -p farhelm-proto -p farhelm-desktop --all-targets -- -D warnings` passed
+  (not run through the recorder).
+- On the same machine, the whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`, ran 4,559
+  tests: 4,558 passed and 1 failed (`56d66127-6c4b-4881-93d4-b9cd35bec334`). The failure is the launcher test under
+  "Left over", already filed in TODO.md. The executor's own run was filtered to the session list, session pane,
+  operations and Settings, so this was the first run of the whole suite with this plan.
+- On the same machine, the whole helm and protocol library suites,
+  `cargo nextest run --locked -p farhelm-helm -p farhelm-proto --lib`, passed 2,650 tests
+  (`3b01284c-7ebb-4dad-bd74-ada8cfaa6d0c`).
+- On the landing machine, the full Linux GUI screenshot comparison, `python3 scripts/check-gui-goldens.py`, passed
+  (`f4a3d445-f5e6-460e-a55b-9c1326584aaf`).
+
+After the merge, the landing confirmed that main matches the tested tree outside the plan queue's own files.
+
+Reused: none of the executor's runs were needed, since the runs above cover the same suites in full.
+
+Skipped: end-to-end and browser suites. The executor judged them unrelated to this change, and since main gained no code
+and the rebase left the plan's changes as they were, nothing gives a new reason to run them. Live provider calls, which
+cost money, were also skipped; the helm and desktop tests already use controlled replies to cover partial failures and
+timeouts. On-demand CI was skipped because landing does not require it.
