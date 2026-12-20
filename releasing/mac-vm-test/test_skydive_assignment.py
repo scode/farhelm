@@ -27,6 +27,8 @@ class Assignment(unittest.TestCase):
         """Every handoff has to identify the exact guest and define a stopping point."""
         text = assignment(self.run, pair, 'current-id', keys)
         for token in ('current-id', 'test-window', 'Reply once', 'title and focus', 'authentication',
+                      'Window menu', 'unrelated windows', 'Never grant permissions or sign in',
+                      'Stop if the test requests OS permission or authentication',
                       'signed SHA256SUMS', 'https://get.farhelm.io/v1.2.3/install.sh'):
             self.assertIn(token, text)
         return text
