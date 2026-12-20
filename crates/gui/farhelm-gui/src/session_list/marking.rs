@@ -46,10 +46,8 @@
 //! An interaction counter ([`Marks::revision`]) moves with every marking choice, so a bulk Stop or Delete accepted
 //! earlier can tell whether the user has made a newer one since, and clears its own targets only if not.
 //!
-//! The bar's Stop and Delete are drawn unavailable, with "The marked sessions' environments are being deleted, so their
-//! actions are unavailable" as their help, while every mark each would act on is a session whose environment is being
-//! deleted ([`super::bulk::DrawnAction::all_being_deleted`]); what a batch does with environment sessions is
-//! [`super::bulk`]'s.
+//! The bar and the marked menu share [`super::bulk::DrawnAction::unavailable`]. When no target can take
+//! an action, its help explains why. Otherwise the batch explains each exclusion on the row itself.
 //!
 //! NOTE: GPUI cannot report `aria-haspopup`.
 //!
@@ -716,9 +714,6 @@ impl SessionList {
         // The old `.marked-stop` and `.marked-delete`, with their help. Stop is left out while every mark shown is a
         // retired session, which supports Delete only, as the old bar left it out.
         let offers_stop = self.marking.offers_stop();
-        // Each is drawn unavailable, saying why, while every mark it would act on is a session whose environment is
-        // being deleted, as the old bar's were (its `LifecycleOffer`); a mixed selection keeps it, and the batch leaves
-        // those sessions out with their reason.
         let shown = self.marking.shown();
         let store = session::current_store(cx)?;
         let collections = store.read(cx).collections();
@@ -744,18 +739,14 @@ impl SessionList {
         .filter(|(action, ..)| offers_stop || *action != bulk::Lifecycle::Stop)
         .map(|(action, id, help, tier, focus, frame)| {
             let drawn = bulk::DrawnAction::capture(action, &shown, store.entity_id(), collections);
-            let unavailable = drawn.all_being_deleted();
-            let drawn = frame.capture(drawn, unavailable, window);
+            let unavailable = drawn.unavailable();
+            let drawn = frame.capture(drawn, unavailable.is_some(), window);
             let list = cx.weak_entity();
-            let help = if unavailable {
-                bulk::ALL_BEING_DELETED
-            } else {
-                help
-            };
+            let help = unavailable.unwrap_or(help);
             Button::new(id, action.label(), HoverHelp::tooltip(help), Role::Button)
                 .tier(tier)
                 .toolbar()
-                .disabled(unavailable)
+                .disabled(unavailable.is_some())
                 .focus(focus)
                 .on_click(move |_, window, cx| {
                     if let Some(drawn) = drawn.shown() {
@@ -1257,13 +1248,9 @@ impl MarkedMenu {
             };
             let captured =
                 bulk::DrawnAction::capture(action, &shown, store_id, store.read(cx).collections());
-            let unavailable = captured.all_being_deleted();
-            let captured = frame.capture(captured, unavailable, window);
-            let words = if unavailable {
-                bulk::ALL_BEING_DELETED
-            } else {
-                help
-            };
+            let unavailable = captured.unavailable();
+            let captured = frame.capture(captured, unavailable.is_some(), window);
+            let words = unavailable.unwrap_or(help);
             let list = self.list.clone();
             let item = MenuItem::new(
                 id,
@@ -1274,7 +1261,7 @@ impl MarkedMenu {
             )
             .description(words)
             .danger()
-            .disabled(unavailable)
+            .disabled(unavailable.is_some())
             .focus(focus)
             .on_click(move |_, window, cx| {
                 if let Some(captured) = captured.shown() {

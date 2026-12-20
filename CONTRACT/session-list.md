@@ -60,7 +60,10 @@ sessions-lifecycle, and the main pane in session-view.
 
 - R-XDAA9: With any effective marks, the marked bar (count, Stop, Restart/Replace, Delete, metadata menu, Clear)
   replaces the title, count and icon buttons; filters and warnings stay.
-- R-RY01J: Bulk Stop and Delete apply to every marked row displayed at acceptance.
+- R-RY01J: Bulk Stop and Delete target displayed marks outside environments being deleted. Stop also excludes retired
+  sessions, sessions requiring Stop and suspend, and sessions whose host ownership or provider is unresolved. The bar
+  and marked menu omit Stop for retired-only marks. Otherwise they disable an action with no eligible targets and
+  explain why.
 - R-6WZNJ: Bulk Pin applies only to unpinned marked rows, Unpin only to pinned ones, and Mark read/unread and
   Mute/Unmute only to rows whose own menus offer them.
 - R-EG5RF: Bulk metadata choices reuse the ordinary writes and row-local errors, and clear the marks once their eligible
@@ -419,7 +422,19 @@ test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::the_bar_replaces_
 
 ### R-RY01J: Bulk Stop and Delete targets
 
-enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown
+Both actions take the marked rows displayed at acceptance, subject to these exclusions. Retired containerized sessions
+support only Delete. The bar and marked menu omit Stop when every displayed mark is retired. Otherwise, when every
+target of an action is excluded, both surfaces disable it with help explaining why.
+
+Plain bulk Stop includes ordinary hosts, standalone Tensorlake hosts and Podman containers. It skips session-owned
+environments whose provider replaces plain Stop with Stop and suspend, and sessions whose host details Farhelm can't
+verify (R-X4PSX). Excluded rows keep their marks even when the exclusion arises while queued (R-Q4DVY). Filtering or a
+session listing failure alone still leaves accepted work intact (R-7VQSH).
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_explains_exclusions_and_keeps_their_marks,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::queued_stop_checks_the_registry_at_dispatch,
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::unresolved_hosts_disable_both_marked_stop_controls
 
 ### R-6WZNJ: Bulk metadata targets
 
@@ -461,9 +476,10 @@ test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::a_busy_row_gets_t
 An accepted batch clears its own targets when every completion has finished, including when some rows failed or were
 refused, but only if the user has made no newer marking choice and opened no marked-actions menu or bulk question.
 Otherwise it leaves the current marks alone, its original targets included, even if that newer menu or question was then
-cancelled.
+cancelled. A row that the bulk Stop host check excludes at dispatch (R-X4PSX) leaves the batch and keeps its mark.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::completion_keeps_the_marks_of_a_later_question,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::queued_stop_checks_the_registry_at_dispatch,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::completion_keeps_a_target_marked_again,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::completion_keeps_the_marks_under_a_later_menu
 

@@ -452,6 +452,9 @@ retired: R-CVE73
   inspected file carries, across how many hosts, and the access to local services that grants once connected. With none,
   importing clears existing SSH host tunnels and the question must say so. The separate export opt-in starts unchecked.
   Source: `ssh-host-outbound-tunnels`, decision 4.
+- 2026-12-19 (R-X4PSX): the maintainer confirmed that plain bulk Stop skips session-owned billed environments and
+  sessions whose host ownership or provider Farhelm can't verify. Skipped rows keep their marks and explain why, so
+  stopping a group can't silently leave a session's own sandbox billing. Source: `disposable-billing-safe-stop`, Q4.
 
 ## Keyboard focus rulebook
 

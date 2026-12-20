@@ -892,6 +892,9 @@ pub struct Failure {
     pub work: Work,
     pub message: HostText,
     pub tone: Tone,
+    /// Bulk Stop can skip a session while its Stop and suspend outcome still matters. This explanation
+    /// belongs to that line and goes away with it, including when the host suspends or starts deleting.
+    pub(crate) bulk_stop_skip: Option<&'static str>,
 }
 
 /// A refusal or incomplete result needs attention. Both the deadline notice and post-Stop recovery belong to
@@ -1131,6 +1134,7 @@ impl Operations {
                     work,
                     message: refusal.words.clone(),
                     tone: Tone::Danger,
+                    bulk_stop_skip: None,
                 },
             );
         }
@@ -1156,6 +1160,28 @@ impl Operations {
         cx: &mut Context<Operations>,
     ) {
         self.record_line(key, work, message, Tone::Danger, cx);
+    }
+
+    /// An excluded session has started no new work. Retain its deadline notice or Suspend remedy and
+    /// replace just the explanation of the skip. Other rows get the usual stand-alone Stop line.
+    pub(crate) fn skipped_stop(
+        &mut self,
+        key: &OpKey,
+        message: HostText,
+        beside_outcome: &'static str,
+        cx: &mut Context<Operations>,
+    ) {
+        if self.retired {
+            return;
+        }
+        if let Some(line) = self.failures.get_mut(key)
+            && matches!(line.tone, Tone::Notice { .. } | Tone::RecoverSuspend { .. })
+        {
+            line.bulk_stop_skip = Some(beside_outcome);
+            cx.notify();
+        } else {
+            self.note(key, Work::Stop, message, cx);
+        }
     }
 
     /// Replace the deadline reply's default failure line with a neutral Stop and suspend notice. Keep the host id
@@ -1211,6 +1237,7 @@ impl Operations {
                 work,
                 message,
                 tone,
+                bulk_stop_skip: None,
             },
         );
         cx.notify();

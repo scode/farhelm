@@ -12,7 +12,9 @@ use farhelm_helm_client::Method;
 use farhelm_helm_client::collections::decode_changes;
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::ProviderKind;
-use farhelm_proto::ui_channel::{CollectionChanges, HostView, Preferences, SessionRow};
+use farhelm_proto::ui_channel::{
+    Collection, CollectionChanges, CollectionState, HostView, Preferences, SessionRow,
+};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -24,9 +26,7 @@ use super::environment_tests::{
 };
 use super::host_rail::tests::{filtered, hover_help};
 use super::marking::{CLEAR_ID, COUNT_ID, MENU_ID, MENU_TOGGLE_ID};
-use super::marking_tests::{
-    click_with, count, ctrl, fleet, open_list, requests, rows, start_rename, stored,
-};
+use super::marking_tests::{click_with, count, ctrl, fleet, requests, rows, start_rename, stored};
 use super::menu_tests::{any_layer, drawn, ended, entry, label_of, push, snapshot};
 use super::pins_tests::away;
 use super::retired_tests::retired;
@@ -45,6 +45,26 @@ use crate::terminal::tunnels;
 use crate::test_support::{self, focused_id, frame, show_next_frame};
 
 // ---- Helpers ---------------------------------------------------------------------------------------------------------
+
+/// Plain Stop needs a known host even when no question is due. Supply the fleet's ordinary hosts unless
+/// the test provides its own registry, including intentionally missing entries.
+pub(super) fn open_list(
+    cx: &mut TestAppContext,
+    mut snapshot: Vec<CollectionState>,
+) -> (
+    FakeHelm,
+    gpui::Entity<super::SessionList>,
+    &mut VisualTestContext,
+) {
+    if !snapshot
+        .iter()
+        .any(|state| state.collection == Collection::Hosts)
+    {
+        use crate::hosts::tests::{hosts, reference_hosts};
+        snapshot.push(hosts(&reference_hosts()));
+    }
+    super::marking_tests::open_list(cx, snapshot)
+}
 
 /// The commands the window sent since the last look, left unanswered, as (method, path).
 fn paths(commands: &[FakeCommand]) -> Vec<(Method, &str)> {
@@ -1550,7 +1570,7 @@ fn a_bulk_stop_leaves_a_retired_session_out_and_delete_takes_it(cx: &mut TestApp
 /// reason.
 #[gpui::test]
 fn a_bulk_action_leaves_out_a_session_being_deleted_and_says_why(cx: &mut TestAppContext) {
-    let mut snapshot = snapshot(&[(session("a"), 0), (session("b").host(3), 0)], true);
+    let mut snapshot = snapshot(&[(session("a"), 0), (session("b").host(1), 0)], true);
     snapshot.push(registry(&environment_host(
         Provider::Sandbox,
         deleting(None),
@@ -2109,13 +2129,10 @@ fn a_504_settles_its_row_quietly_and_stops_its_environments_queue(cx: &mut TestA
     assert_eq!(count(cx), None, "the batch finished and cleared its marks");
 }
 
-/// The old bulk Stop's row added the provider's Stop help, since plain Stop of a sandbox session leaves the sandbox
-/// running and billing, which the user consents to by answering. Specified: a bulk Stop of a with one tab on a
-/// connected sandbox asks with a's row saying "Stop the agent and close 1 terminal tab? The sandbox keeps running and
-/// billing until you suspend or delete it."; Confirm sends a's ordinary Stop.
+/// A container still supports plain Stop. Its question must name both the tab that closes and what stays running.
 #[gpui::test]
 fn a_bulk_stop_of_an_environment_session_says_what_keeps_running(cx: &mut TestAppContext) {
-    let host = environment_host(Provider::Sandbox, connected());
+    let host = environment_host(Provider::Container, connected());
     let (mut fake, cx) = open_environment(cx, &[(session("a"), 1)], false, &host);
     toggle(cx, &["session-row-a"]);
     test_support::click(cx, STOP_ID);
@@ -2123,13 +2140,286 @@ fn a_bulk_stop_of_an_environment_session_says_what_keeps_running(cx: &mut TestAp
     assert_eq!(
         label_of(cx, "bulk-target-consequence-a").as_deref(),
         Some(
-            "Stop the agent and close 1 terminal tab? The sandbox keeps running and billing until you suspend or \
-             delete it."
+            "Stop the agent and close 1 terminal tab? The container keeps running until you suspend or delete it. \
+             Suspending freezes its processes; its memory stays in use on its host."
         )
     );
     test_support::click(cx, "prompt-confirm");
     test_support::settle(cx);
     assert_eq!(owned(&lifecycle(fake.commands()).0), [stop("a")]);
+}
+
+/// One eligible session must remain stoppable even when the other marks need a different action or have no
+/// known host. Neither excluded row belongs in the question or in the set of marks cleared on completion.
+#[gpui::test]
+fn bulk_stop_explains_exclusions_and_keeps_their_marks(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let mut state = snapshot(
+        &[
+            (session("a"), 1),
+            (session("b").host(3), 1),
+            (session("c").host(1), 1),
+        ],
+        false,
+    );
+    state.push(registry(&host));
+    let (mut fake, list, cx) = open_list(cx, state);
+    requests(&mut fake);
+    toggle(cx, &["session-row-a"]);
+    assert_eq!(
+        hover_help(cx, STOP_ID).as_deref(),
+        Some(sandbox().bulk_stop_exclusion())
+    );
+    toggle(cx, &["session-row-b"]);
+    assert_eq!(
+        hover_help(cx, STOP_ID).as_deref(),
+        Some(super::bulk::MIXED_STOP_EXCLUSIONS)
+    );
+    test_support::click(cx, STOP_ID);
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert!(fake.commands().is_empty());
+    toggle(cx, &["session-row-c"]);
+    assert_eq!(count(cx).as_deref(), Some("3 marked"));
+    test_support::click(cx, STOP_ID);
+    test_support::settle(cx);
+    assert_eq!(question_rows(cx), ["c"]);
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some("Stop: skipped — use Stop and suspend on this sandbox session so it doesn't keep billing.".to_owned())
+    );
+    assert!(
+        label_of(cx, "session-outcome-b")
+            .unwrap()
+            .starts_with("Stop: skipped — Farhelm can't tell")
+    );
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    let sent = fake.commands();
+    assert_eq!(owned(&sent), [stop("c")]);
+    done(&mut fake, &sent[0]);
+    test_support::settle(cx);
+    assert!(stored(&list, "a", cx) && stored(&list, "b", cx));
+    assert!(!stored(&list, "c", cx));
+}
+
+/// Only b belongs in the question. Repeatedly cancelling it must leave a's original Stop and suspend
+/// outcome and one explanation of the skip, both until a's host reports suspension.
+fn skip_with_outcome(
+    cx: &mut TestAppContext,
+    marker: HelmMarker,
+    message: &str,
+    tone: crate::operations::Tone,
+) {
+    let mut host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open_environment(
+        cx,
+        &[(session("a"), 0), (session("b").host(1), 1)],
+        false,
+        &host,
+    );
+    let id = super::environment_tests::send_stop_and_suspend(&mut fake, cx);
+    fake.reply_marked(id, 504, vec![marker], Some(json!(message)));
+    test_support::settle(cx);
+    assert_eq!(label_of(cx, "session-outcome-a").as_deref(), Some(message));
+    let original = cx
+        .update(|_, cx| super::outcome::current_line("a", cx))
+        .unwrap();
+    assert_eq!(original.tone, tone);
+    toggle(cx, &["session-row-a", "session-row-b"]);
+    for _ in 0..2 {
+        assert_eq!(count(cx).as_deref(), Some("2 marked"));
+        test_support::click(cx, STOP_ID);
+        test_support::settle(cx);
+        assert_eq!(question_rows(cx), ["b"]);
+        test_support::click(cx, "prompt-cancel");
+        test_support::settle(cx);
+        assert!(fake.commands().is_empty());
+        let line = cx
+            .update(|_, cx| super::outcome::current_line("a", cx))
+            .unwrap();
+        assert_eq!(line.work, original.work);
+        assert_eq!(line.message, original.message);
+        assert_eq!(line.tone, tone);
+        assert_eq!(
+            label_of(cx, "session-outcome-a"),
+            Some(format!(
+                "{message} · Bulk Stop skips sessions that require Stop and suspend."
+            ))
+        );
+        assert_eq!(
+            drawn(cx, "session-recover-suspend-a"),
+            matches!(tone, crate::operations::Tone::RecoverSuspend { .. })
+        );
+    }
+    host.state = suspended_at(0);
+    push_host(&mut fake, &host, cx);
+    assert!(
+        cx.update(|_, cx| super::outcome::current_line("a", cx))
+            .is_none()
+    );
+    assert!(!drawn(cx, "session-outcome-a"));
+    assert!(!drawn(cx, "session-recover-suspend-a"));
+}
+
+/// The helm may still be stopping the session. A bulk skip must leave the uncertainty visible
+/// without offering a second Stop or a premature Suspend.
+#[gpui::test]
+fn bulk_stop_keeps_an_excluded_sessions_deadline_notice(cx: &mut TestAppContext) {
+    skip_with_outcome(
+        cx,
+        HelmMarker::StopAndSuspendReplyBound,
+        super::environment_tests::STOP_AND_SUSPEND_NOTICE,
+        crate::operations::Tone::Notice { host: 2 },
+    );
+}
+
+/// A timed-out Suspend after a clean Stop leaves a billed host. Skipping that session in a batch
+/// must leave the user the original explanation and the button to suspend it.
+#[gpui::test]
+fn bulk_stop_keeps_an_excluded_sessions_suspend_recovery(cx: &mut TestAppContext) {
+    skip_with_outcome(
+        cx,
+        HelmMarker::StopAndSuspendSuspendFailed,
+        "The sandbox may still bill.",
+        crate::operations::Tone::RecoverSuspend { host: 2 },
+    );
+}
+
+/// A host push can beat its redraw. Even a press on the old, enabled button must leave a now-billed
+/// session alone when the user has opted out of confirmations.
+#[gpui::test]
+fn bulk_stop_rechecks_the_host_before_asking_or_sending(cx: &mut TestAppContext) {
+    let (mut fake, _, cx) = open_list(cx, snapshot(&[(session("a"), 1)], true));
+    requests(&mut fake);
+    toggle(cx, &["session-row-a"]);
+    show_next_frame(cx);
+    assert_eq!(
+        hover_help(cx, STOP_ID).as_deref(),
+        Some(super::bulk::STOP_HELP)
+    );
+    let position = test_support::center(cx, STOP_ID);
+    let owned_host = registry(&environment_host(Provider::Sandbox, connected()));
+    let changes = decode_changes(CollectionChanges {
+        collection: owned_host.collection,
+        meta: owned_host.meta,
+        upsert: owned_host.entries,
+        remove: vec![HostView::key(3)],
+    })
+    .unwrap();
+    cx.update(|window, cx| {
+        let store = session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&changes, cx));
+        test_support::click_before_redraw(position, window, cx);
+    });
+    test_support::settle(cx);
+    assert!(fake.commands().is_empty());
+    assert_eq!(count(cx).as_deref(), Some("1 marked"));
+    assert!(
+        label_of(cx, "session-outcome-a")
+            .unwrap()
+            .contains("Stop and suspend")
+    );
+}
+
+/// A standalone sandbox and an ordinary session are both eligible when the question opens. Change the
+/// sandbox to session-owned either just before the old answer or early enough to reword the question.
+/// In both cases only the ordinary session should stop and lose its mark.
+fn confirm_after_ownership_change(cx: &mut TestAppContext, before_redraw: bool) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let mut standalone = host.clone();
+    standalone.is_session_owned = false;
+    let mut state = snapshot(
+        &[
+            (session("o").host(1), 0),
+            (session("a"), 1),
+            (session("b").host(1), 0),
+        ],
+        false,
+    );
+    state.push(registry(&standalone));
+    let (mut fake, list, cx) = open_list(cx, state);
+    requests(&mut fake);
+    toggle(cx, &["session-row-a", "session-row-b"]);
+    test_support::click(cx, STOP_ID);
+    test_support::settle(cx);
+    assert_eq!(question_rows(cx), ["a", "b"]);
+    if before_redraw {
+        show_next_frame(cx);
+        let position = test_support::center(cx, "prompt-confirm");
+        let updated = registry(&host);
+        let changes = decode_changes(CollectionChanges {
+            collection: updated.collection,
+            meta: updated.meta,
+            upsert: updated.entries,
+            remove: Vec::new(),
+        })
+        .unwrap();
+        cx.update(|window, cx| {
+            let store = session::current_store(cx).unwrap();
+            store.update(cx, |store, cx| store.apply(&changes, cx));
+            test_support::click_before_redraw(position, window, cx);
+        });
+    } else {
+        push_host(&mut fake, &host, cx);
+        assert_eq!(question_rows(cx), ["b"]);
+        push_host(&mut fake, &standalone, cx);
+        assert_eq!(question_rows(cx), ["b"]);
+        assert!(fake.commands().is_empty());
+        show_next_frame(cx);
+        test_support::click(cx, "prompt-confirm");
+    }
+    test_support::settle(cx);
+    let sent = fake.commands();
+    assert_eq!(owned(&sent), [stop("b")]);
+    assert_eq!(
+        label_of(cx, "session-outcome-a"),
+        Some(format!("Stop: {}", sandbox().bulk_stop_skipped()))
+    );
+    done(&mut fake, &sent[0]);
+    test_support::settle(cx);
+    assert!(stored(&list, "a", cx));
+    assert!(!stored(&list, "b", cx));
+}
+
+/// A registry refresh can remove a question target but must never add it back or dispatch by itself.
+#[gpui::test]
+fn a_host_change_narrows_the_bulk_stop_question(cx: &mut TestAppContext) {
+    confirm_after_ownership_change(cx, false);
+}
+
+/// Confirmation can beat the deferred reword. The old answer can't authorize a newly ineligible Stop.
+#[gpui::test]
+fn bulk_stop_confirmation_rechecks_the_host_before_reword(cx: &mut TestAppContext) {
+    confirm_after_ownership_change(cx, true);
+}
+
+/// A host's next queued Stop must still be safe at its turn, even with confirmations skipped. Losing
+/// provider metadata releases the hold and leaves the skipped row marked for a fresh choice.
+#[gpui::test]
+fn queued_stop_checks_the_registry_at_dispatch(cx: &mut TestAppContext) {
+    let mut host = environment_host(Provider::Sandbox, connected());
+    host.is_session_owned = false;
+    let (mut fake, cx) = open_environment(cx, &[(session("a"), 1), (session("b"), 1)], true, &host);
+    toggle(cx, &["session-row-a", "session-row-b"]);
+    test_support::click(cx, STOP_ID);
+    test_support::settle(cx);
+    let sent = fake.commands();
+    assert_eq!(owned(&sent), [stop("a")]);
+    assert_eq!(in_flight(cx, "b"), Some(Work::Stop));
+    host.is_session_owned = true;
+    host.environment = None;
+    push_host(&mut fake, &host, cx);
+    done(&mut fake, &sent[0]);
+    test_support::settle(cx);
+    assert!(fake.commands().is_empty());
+    assert_eq!(in_flight(cx, "b"), None);
+    assert_eq!(count(cx).as_deref(), Some("1 marked"));
+    assert!(
+        label_of(cx, "session-outcome-b")
+            .unwrap()
+            .starts_with("Stop: skipped — Farhelm can't tell")
+    );
 }
 
 /// The old e2e ":986", its bulk half, and the old `LifecycleOffer`: a control whose every target's environment is being
