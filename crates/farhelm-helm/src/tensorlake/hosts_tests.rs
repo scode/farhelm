@@ -3052,6 +3052,30 @@ enum StopAnswer {
     TimedOut,
 }
 
+impl StopAnswer {
+    /// Keep the supervisor's replies identical across both HTTP routes.
+    fn reply(self, req_id: u64) -> Option<farhelm_proto::ControlMsg> {
+        use farhelm_proto::ControlMsg;
+        match self {
+            StopAnswer::Never => None,
+            StopAnswer::Clean => Some(ControlMsg::SessionStopped {
+                req_id,
+                notice: None,
+            }),
+            StopAnswer::LeavesBehind(notice) => Some(ControlMsg::SessionStopped {
+                req_id,
+                notice: Some(notice.to_string()),
+            }),
+            StopAnswer::TimedOut => Some(ControlMsg::Error {
+                req_id,
+                kind: farhelm_proto::ErrorKind::Timeout,
+                message: "the supervisor could not finish stopping in time".into(),
+                create_unaccepted: false,
+            }),
+        }
+    }
+}
+
 /// A supervisor peer that answers the helm's first `StopSession` as `answer`
 /// says and ignores everything else, reading on until the helm drops the
 /// connection so that it never ends the connection itself. The receiver
@@ -3081,23 +3105,7 @@ fn stop_peer(
             else {
                 continue;
             };
-            let reply = match answer {
-                StopAnswer::Never => None,
-                StopAnswer::Clean => Some(ControlMsg::SessionStopped {
-                    req_id,
-                    notice: None,
-                }),
-                StopAnswer::LeavesBehind(notice) => Some(ControlMsg::SessionStopped {
-                    req_id,
-                    notice: Some(notice.to_string()),
-                }),
-                StopAnswer::TimedOut => Some(ControlMsg::Error {
-                    req_id,
-                    kind: farhelm_proto::ErrorKind::Timeout,
-                    message: "the supervisor could not finish stopping in time".into(),
-                    create_unaccepted: false,
-                }),
-            };
+            let reply = answer.reply(req_id);
             if let Some(reply) = reply {
                 writer.write_control(&reply).await.unwrap();
             }
@@ -3128,6 +3136,16 @@ async fn stop_arrived(stopped: tokio::sync::oneshot::Receiver<String>) {
 async fn session_sandbox_helm(
     api: &FakeApi,
     peer: tokio::io::DuplexStream,
+) -> (crate::rest_harness::Harness, HostId) {
+    sandbox_with_sessions(api, peer, &["sess-1"]).await
+}
+
+/// Install the complete listing before the request. A missing member is
+/// an admission error, so a partial fixture would bypass the Stop loop.
+async fn sandbox_with_sessions(
+    api: &FakeApi,
+    peer: tokio::io::DuplexStream,
+    sessions: &[&str],
 ) -> (crate::rest_harness::Harness, HostId) {
     let harness = crate::rest_harness::FleetBuilder::new()
         .await
@@ -3172,13 +3190,18 @@ async fn session_sandbox_helm(
     harness.fleet.edit(host, |script| {
         *script = crate::rest_harness::HostScript {
             identity: Some("owned-install".into()),
-            sessions: vec![crate::rest_harness::session("sess-1", 100)],
+            sessions: sessions
+                .iter()
+                .map(|id| crate::rest_harness::session(id, 100))
+                .collect(),
             peer: Some(peer),
             ..crate::rest_harness::HostScript::default()
         }
     });
     harness.manager.sync_registry().await.unwrap();
-    harness.await_refreshed(host).await;
+    harness
+        .await_refreshed_as(host, "owned-install", sessions.len())
+        .await;
     (harness, host)
 }
 
@@ -3197,13 +3220,21 @@ fn spawn_stop_and_suspend(
     harness: &crate::rest_harness::Harness,
     host: HostId,
 ) -> tokio::task::JoinHandle<StopAndSuspendReply> {
-    use tower::ServiceExt;
-
     let request = crate::tensorlake::tests::request(
         "POST",
         &harness.session_uri(host, "/api/sessions/sess-1/stop-and-suspend"),
         Some("{}".into()),
     );
+    spawn_stop_request(harness, request)
+}
+
+/// Measure both routes from submission so a new deadline per Stop
+/// cannot hide behind the time taken to reach the last supervisor call.
+fn spawn_stop_request(
+    harness: &crate::rest_harness::Harness,
+    request: axum::http::Request<axum::body::Body>,
+) -> tokio::task::JoinHandle<StopAndSuspendReply> {
+    use tower::ServiceExt;
     let router = harness.router();
     let started = tokio::time::Instant::now();
     tokio::spawn(async move {
@@ -3232,7 +3263,7 @@ const STOP_AND_SUSPEND_TIMEOUT_NOTICE: &str = "Stop and suspend did not finish w
 
 /// Pin the helm deadline as the source of the notice. A 504 alone could have
 /// come from the supervisor and would need to be shown as a failure.
-async fn notice_at_the_bound(call: tokio::task::JoinHandle<StopAndSuspendReply>) {
+async fn notice_at_the_bound(call: tokio::task::JoinHandle<StopAndSuspendReply>, expected: &str) {
     let bound = crate::sessions::HOST_REPLY_BOUND;
     let StopAndSuspendReply {
         status,
@@ -3246,10 +3277,7 @@ async fn notice_at_the_bound(call: tokio::task::JoinHandle<StopAndSuspendReply>)
     );
     assert_eq!(
         (status, body.as_str()),
-        (
-            axum::http::StatusCode::GATEWAY_TIMEOUT,
-            STOP_AND_SUSPEND_TIMEOUT_NOTICE
-        )
+        (axum::http::StatusCode::GATEWAY_TIMEOUT, expected)
     );
     assert_eq!(
         markers,
@@ -3286,7 +3314,7 @@ async fn stop_and_suspend_answers_at_the_reply_bound_and_suspends_after() {
     tokio::time::timeout(Duration::from_secs(10), gate.entered.notified())
         .await
         .expect("premise: the Suspend reached Tensorlake and is held there");
-    notice_at_the_bound(call).await;
+    notice_at_the_bound(call, STOP_AND_SUSPEND_TIMEOUT_NOTICE).await;
     assert!(
         harness
             .state
@@ -3346,7 +3374,7 @@ async fn stop_and_suspend_never_suspends_before_its_stop_finishes() {
     tokio::time::pause();
     let call = spawn_stop_and_suspend(&harness, host);
     stop_arrived(stopped).await;
-    notice_at_the_bound(call).await;
+    notice_at_the_bound(call, STOP_AND_SUSPEND_TIMEOUT_NOTICE).await;
     assert_no_suspend_asked(&api);
     assert!(
         harness
@@ -3481,6 +3509,325 @@ async fn stop_and_suspend_returns_supervisor_timeout_without_helm_marker() {
     assert_eq!(body, "the supervisor could not finish stopping in time");
     assert!(markers.is_empty(), "the supervisor's 504 is a failure");
     assert_no_suspend_asked(&api);
+}
+
+/// Exercise the host route through the same router, supervisor wire and
+/// provider as the single-session route. Keep one unselected session on
+/// the host so that "all selected" differs from "all on the host".
+mod grouped {
+    use super::*;
+    use crate::rest_harness::{FakeSupervisor, Harness};
+    use crate::tensorlake::tests::reply_of;
+    use axum::http::StatusCode;
+    use farhelm_proto::{
+        ControlMsg, FailedRun, HostStopAndSuspendOutcome, HostStopAndSuspendRequest,
+        HostStopSessionTarget, HostSuspendOutcome, SessionStopRequest,
+    };
+
+    /// Match the ID and name registered by `sandbox_with_sessions` so
+    /// the actor can dial and a clean group needs a real Suspend call.
+    fn running() -> FakeApi {
+        FakeApi::default().with_sandbox(
+            "sbx-1",
+            "farhelm-sess-k7q2-owned-abcd",
+            SandboxStatus::Running,
+        )
+    }
+
+    /// Keep the supervisor end in the test. A Stop has no answer until the
+    /// test supplies one, so the next Stop and Suspend can be observed separately.
+    async fn fixture(api: &FakeApi) -> (Harness, HostId, FakeSupervisor) {
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let ((harness, host), supervisor) = tokio::join!(
+            sandbox_with_sessions(api, client, &["a", "b", "c", "unmarked"]),
+            FakeSupervisor::accept(peer),
+        );
+        (harness, host, supervisor)
+    }
+
+    /// Use different guards in non-list order. Reusing the first session's
+    /// consent for its siblings would authorize stopping a different agent.
+    fn targets(harness: &Harness, host: HostId) -> Vec<HostStopSessionTarget> {
+        let mut sessions: Vec<_> = ["c", "a", "b"]
+            .map(|id| HostStopSessionTarget {
+                id: harness.session_ref(host, id),
+                request: SessionStopRequest::default(),
+            })
+            .into();
+        sessions[0].request.failed_run = Some(FailedRun::Id([7; 16]));
+        sessions[1].request.refuse_if_agent_running = true;
+        sessions[1].request.refuse_if_tabs_open = false;
+        sessions
+    }
+
+    /// Return immediately so the test can answer Stops on the same runtime.
+    fn post(
+        harness: &Harness,
+        host: HostId,
+        sessions: &[HostStopSessionTarget],
+    ) -> tokio::task::JoinHandle<StopAndSuspendReply> {
+        let body = serde_json::to_string(&HostStopAndSuspendRequest {
+            sessions: sessions.to_vec(),
+        })
+        .unwrap();
+        spawn_stop_request(
+            harness,
+            crate::tensorlake::tests::request(
+                "POST",
+                &format!("/api/hosts/{host}/stop-and-suspend"),
+                Some(body),
+            ),
+        )
+    }
+
+    /// Ignore connection housekeeping while observing the supervisor side
+    /// of the route. The helm must strip only the entry prefix from the ID.
+    async fn next_stop(peer: &mut FakeSupervisor) -> (u64, String, SessionStopRequest) {
+        loop {
+            if let ControlMsg::StopSession {
+                req_id,
+                session_id,
+                refuse_if_agent_running,
+                refuse_if_tabs_open,
+                failed_run,
+            } = peer.recv().await
+            {
+                return (
+                    req_id,
+                    session_id,
+                    SessionStopRequest {
+                        refuse_if_agent_running,
+                        refuse_if_tabs_open,
+                        failed_run,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Check consent at the supervisor, where a dropped guard could
+    /// actually stop a new agent or close an unexpected tab.
+    async fn expect_stop(
+        harness: &Harness,
+        host: HostId,
+        peer: &mut FakeSupervisor,
+        target: &HostStopSessionTarget,
+    ) -> u64 {
+        let (req_id, id, request) = tokio::time::timeout(Duration::from_secs(10), next_stop(peer))
+            .await
+            .unwrap_or_else(|_| {
+                panic!("missing {target:?}, host {:?}", harness.manager.state(host))
+            });
+        assert_eq!(harness.session_ref(host, &id), target.id);
+        assert_eq!(request, target.request);
+        req_id
+    }
+
+    /// A bad final target must leave even the valid first target untouched.
+    /// Observe the wire while awaiting refusal so a premature Stop fails here
+    /// instead of hanging the request until the helm deadline.
+    #[farhelm_testtrace::test]
+    async fn grouped_stop_checks_every_target_before_stopping_any() {
+        let api = running().with_sandbox(
+            "sbx-2",
+            "farhelm-host-k7q2-other-m3x9",
+            SandboxStatus::Running,
+        );
+        let (harness, host, mut peer) = fixture(&api).await;
+        let other = plant(
+            &harness.store,
+            "other",
+            "farhelm-host-k7q2-other-m3x9",
+            "dev",
+            Some("sbx-2"),
+        )
+        .await;
+        harness
+            .store
+            .admit_tensorlake_install(other, "/fixture/farhelm", "/fixture/state")
+            .await
+            .unwrap();
+        harness.fleet.edit(other, |script| {
+            script.identity = Some("other-install".into());
+            script.sessions = vec![crate::rest_harness::session("a", 100)];
+        });
+        harness.manager.sync_registry().await.unwrap();
+        harness.await_refreshed_as(other, "other-install", 1).await;
+
+        let valid = targets(&harness, host);
+        let mut invalid = valid.clone();
+        invalid[2].request.refuse_if_agent_running = true;
+        invalid[2].request.failed_run = Some(FailedRun::Unknown);
+        let mut cases = vec![
+            (vec![], StatusCode::BAD_REQUEST),
+            (invalid, StatusCode::BAD_REQUEST),
+        ];
+        for (id, status) in [
+            (valid[0].id.clone(), StatusCode::BAD_REQUEST),
+            ("b".into(), StatusCode::BAD_REQUEST),
+            (harness.session_ref(other, "a"), StatusCode::BAD_REQUEST),
+            (harness.session_ref(host, "absent"), StatusCode::NOT_FOUND),
+        ] {
+            let mut sessions = valid.clone();
+            sessions[2].id = id;
+            cases.push((sessions, status));
+        }
+        for (sessions, expected) in cases {
+            tokio::select! {
+                reply = reply_of(post(&harness, host, &sessions)) => {
+                    assert_eq!(reply.status, expected, "{sessions:?}: {}", reply.body);
+                }
+                stop = next_stop(&mut peer) => panic!("Stop before admission: {stop:?}"),
+            }
+        }
+
+        // A standalone sandbox can suspend from Hosts, but a session
+        // selection has no authority to freeze it.
+        let standalone = HostStopSessionTarget {
+            id: harness.session_ref(other, "a"),
+            request: SessionStopRequest::default(),
+        };
+        let reply = reply_of(post(&harness, other, &[standalone])).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.body);
+        assert_no_suspend_asked(&api);
+
+        let (down, suspended) = suspended_session_sandbox(&api).await;
+        let mut selected = valid[0].clone();
+        selected.id = down.session_ref(suspended, "selected");
+        let reply = reply_of(post(&down, suspended, &[selected])).await;
+        assert_eq!(reply.status, StatusCode::CONFLICT, "{}", reply.body);
+        assert!(reply.body.contains("suspended"), "{}", reply.body);
+    }
+
+    /// Match each result to the exact request seen at the supervisor.
+    /// A supervisor timeout here is a completed Stop failure, distinct from
+    /// the helm timing out while awaiting the whole operation.
+    async fn run(api: &FakeApi, answers: [StopAnswer; 3]) -> HostSuspendOutcome {
+        let (harness, host, mut peer) = fixture(api).await;
+        let sessions = targets(&harness, host);
+        let call = post(&harness, host, &sessions);
+        for (target, answer) in sessions.iter().zip(answers) {
+            let req_id = expect_stop(&harness, host, &mut peer, target).await;
+            assert_no_suspend_asked(api);
+            peer.send(&answer.reply(req_id).unwrap()).await;
+        }
+        let reply = reply_of(call).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        assert!(reply.markers.is_empty());
+        let outcome: HostStopAndSuspendOutcome = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(outcome.sessions.len(), sessions.len());
+        for ((result, target), answer) in outcome.sessions.iter().zip(sessions).zip(answers) {
+            assert_eq!(result.id, target.id);
+            use farhelm_proto::HostStopResult;
+            match (answer, &result.result) {
+                (StopAnswer::TimedOut, HostStopResult::Failed { error }) => {
+                    assert!(error.contains("could not finish stopping in time"));
+                }
+                (StopAnswer::LeavesBehind(text), HostStopResult::Stopped { notice }) => {
+                    assert_eq!(notice.as_deref(), Some(text));
+                }
+                (StopAnswer::Clean, HostStopResult::Stopped { notice: None }) => {}
+                _ => panic!("wrong Stop outcome for {target:?}: {result:?}"),
+            }
+        }
+        outcome.suspend
+    }
+
+    /// A failed Stop determines the host result even when another session
+    /// left a tab behind, regardless of which reply came first.
+    /// In both cases the last selected session must still stop.
+    #[farhelm_testtrace::test]
+    async fn grouped_stop_continues_after_failure_and_reports_each_result() {
+        use StopAnswer::*;
+        let notice = LeavesBehind("could not close tab");
+        for (answers, expected) in [
+            (
+                [notice, Clean, Clean],
+                HostSuspendOutcome::SkippedCleanupIncomplete,
+            ),
+            (
+                [TimedOut, notice, Clean],
+                HostSuspendOutcome::SkippedStopFailed,
+            ),
+            (
+                [notice, TimedOut, Clean],
+                HostSuspendOutcome::SkippedStopFailed,
+            ),
+            (
+                [TimedOut, Clean, Clean],
+                HostSuspendOutcome::SkippedStopFailed,
+            ),
+        ] {
+            let api = running();
+            assert_eq!(run(&api, answers).await, expected);
+            assert_no_suspend_asked(&api);
+        }
+    }
+
+    /// Suspend belongs to the host. Even a provider rejection gets one
+    /// request and leaves all the clean Stop results intact.
+    #[farhelm_testtrace::test]
+    async fn grouped_stop_suspends_once_only_after_all_stops_are_clean() {
+        for fails in [false, true] {
+            let mut api = running();
+            if fails {
+                api = api.failing(
+                    "suspend",
+                    TensorlakeError::Transport("injected failure".into()),
+                );
+            }
+            let outcome = run(&api, [StopAnswer::Clean; 3]).await;
+            let calls: Vec<_> = api
+                .calls()
+                .into_iter()
+                .filter(|s| s.starts_with("suspend "))
+                .collect();
+            assert_eq!(calls, ["suspend sbx-1"]);
+            if fails {
+                assert!(
+                    matches!(outcome, HostSuspendOutcome::Failed { error } if error.contains("injected failure"))
+                );
+            } else {
+                assert_eq!(outcome, HostSuspendOutcome::Suspended);
+                assert_eq!(
+                    api.0.lock().unwrap().sandboxes[0].2,
+                    SandboxStatus::Suspended
+                );
+            }
+        }
+    }
+
+    /// Spend part of the reply budget on the first Stop and hold the
+    /// second past the original deadline. A fresh budget for each Stop
+    /// would answer late. The last Stop and Suspend must still run.
+    #[farhelm_testtrace::test]
+    async fn grouped_stop_has_one_reply_bound_and_keeps_working() {
+        let api = running();
+        let (harness, host, mut peer) = fixture(&api).await;
+        tokio::time::pause();
+        let sessions = targets(&harness, host);
+        let call = post(&harness, host, &sessions);
+        let first = expect_stop(&harness, host, &mut peer, &sessions[0]).await;
+        tokio::time::advance(Duration::from_secs(5)).await;
+        peer.send(&StopAnswer::Clean.reply(first).unwrap()).await;
+        let second = expect_stop(&harness, host, &mut peer, &sessions[1]).await;
+        tokio::select! {
+            () = notice_at_the_bound(call,
+                "Stop and suspend may still be running after 20 seconds. Farhelm suspends this sandbox or container \
+                 only if every selected session on it stops cleanly. Check the session list for the result."
+            ) => {}
+            early = next_stop(&mut peer) => panic!("concurrent Stop: {early:?}"),
+        }
+        tokio::time::resume();
+        assert_no_suspend_asked(&api);
+        peer.send(&StopAnswer::Clean.reply(second).unwrap()).await;
+        let third = expect_stop(&harness, host, &mut peer, &sessions[2]).await;
+        assert_no_suspend_asked(&api);
+        peer.send(&StopAnswer::Clean.reply(third).unwrap()).await;
+        harness
+            .await_state(host, |s| matches!(s, HostState::Suspended { .. }))
+            .await;
+    }
 }
 
 /// Suspend and Delete must drop actual actor-owned tunnel leases before

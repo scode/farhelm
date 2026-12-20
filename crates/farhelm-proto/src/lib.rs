@@ -163,9 +163,12 @@ pub mod provisioning;
 // The GUI's one ordered channel to the helm. Its docs are its own, for the
 // same rustdoc-link reason as `grid`.
 pub mod ui_channel;
-// The GUI's bodies for the helm's create, Restart and Replace routes (see the
-// module's own docs).
+// Shared GUI and helm request bodies, including grouped Stop and suspend.
 pub mod session_requests;
+pub use session_requests::{
+    HostStopAndSuspendOutcome, HostStopAndSuspendRequest, HostStopResult, HostStopSessionResult,
+    HostStopSessionTarget, HostSuspendOutcome,
+};
 
 /// The JSON bodies of the helm's file stat, native save and attachment upload routes, which the helm and its GUI
 /// client both use (see the module's own docs).

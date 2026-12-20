@@ -68,7 +68,7 @@ reason = "provisioning progress and probe shapes served to the GUI"
 [[owns]]
 path = "crates/farhelm-proto/src/session_requests.rs"
 tag = "move"
-reason = "bodies of the helm launch routes"
+reason = "session request and reply bodies the helm and GUI share: launch routes, session group edits and grouped Stop and suspend"
 
 [[owns]]
 path = "crates/farhelm-proto/src/tensorlake.rs"
@@ -125,6 +125,8 @@ calls. The UI channel's wire types are in `crates/farhelm-proto/src/ui_channel.r
 
 **Other shared shapes**
 
+- R-RTG00: Grouped Stop and suspend sends one unordered command per host. Strict shared bodies carry each session's full
+  ID and Stop guards, then each Stop result and one Suspend outcome for the host.
 - R-2VD3M: Only an initial shell-tab attach refused as Unavailable earns `tab_unavailable: true` (code `other`) on the
   helm's `detached` notice; a desktop that recognizes it waits for Reconnect, and an older helm may omit it.
 - R-X1SRH: File-transfer JSON bodies are `farhelm_proto::file_transfers` types shared by helm and helm client.
@@ -202,6 +204,22 @@ correct GUI never meets this, because its builder cannot produce such a path.
 enforced_by: test:crates/farhelm-proto/src/ui_channel/path.rs::non_canonical_paths_are_refused_and_canonical_ones_pass,
 test:crates/farhelm-proto/src/ui_channel/path.rs::paths_serialize_as_strings_and_decode_only_when_canonical,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::a_command_whose_path_is_not_canonical_ends_the_channel_unrouted
+
+### R-RTG00: Grouped Stop and suspend on the UI channel
+
+The desktop builds `POST /api/hosts/{id}/stop-and-suspend` with `ApiPath` on `Lane::Unordered` so one host can finish
+while another is still stopping sessions. The shared bodies in `crates/farhelm-proto/src/session_requests.rs` reject
+unknown fields (`#[serde(deny_unknown_fields)]`).
+
+`HostStopAndSuspendRequest.sessions` lists `HostStopSessionTarget` objects, each with the full session `id` and its own
+`request` (`SessionStopRequest`, R-B2QVC). In a 200 reply, `HostStopAndSuspendOutcome.sessions` lists one
+`HostStopSessionResult` per target in request order, with the same `id` and a `result` tagged by `state` (`stopped` with
+an optional `notice` or `failed` with an `error` string). The host's `suspend` field is a `HostSuspendOutcome` tagged by
+`state` (`suspended`, `skipped_stop_failed`, `skipped_cleanup_incomplete` or `failed` with an `error` string). R-H0WDZ
+decides which. Error strings are for display only (R-4NHYT).
+
+enforced_by: test:crates/farhelm-proto/src/session_requests.rs::grouped_stop_request_is_strict,
+test:crates/farhelm-proto/src/session_requests.rs::grouped_stop_outcomes_round_trip, review
 
 ### R-2VD3M: An unavailable tab waits for Reconnect
 

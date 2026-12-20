@@ -79,7 +79,7 @@ pub(crate) use sandbox::ENVIRONMENT_DELETE_REPLY_DEADLINE;
 pub(crate) use sandbox::{
     EnvironmentUnasked, finish_seal_locked, retry_environment_delete, spawn_seal_finisher,
 };
-pub(crate) use sandbox::{create_environment_session, stop_and_suspend};
+pub(crate) use sandbox::{create_environment_session, host_stop_and_suspend, stop_and_suspend};
 
 /// Query parameters for `GET /api/sessions`: the filters and order. There is
 /// no cursor and no page size, by contract (R-BC26T):
@@ -3168,6 +3168,17 @@ pub(crate) fn invalid_request(message: String) -> anyhow::Error {
     anyhow::Error::new(SupervisorError::helm(ErrorKind::InvalidRequest, message))
 }
 
+/// A failed run and an ended agent require mutually exclusive guards. Every Stop checks
+/// this at dispatch. Grouped Stop also checks all targets up front so one bad request stops nothing.
+fn validate_stop_request(request: &farhelm_proto::SessionStopRequest) -> anyhow::Result<()> {
+    if request.failed_run.is_some() && request.refuse_if_agent_running {
+        return Err(invalid_request(
+            "Stop cannot ask for both a failed run and an ended agent".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Route Stop to the owning host, leaving the agent terminal viewable and
 /// closing the session's terminal tabs. Approval of an agent-requested Stop
 /// authorizes stopping the agent and closing tabs. It names no failed
@@ -3185,11 +3196,7 @@ pub(crate) async fn do_stop_session(
     request: farhelm_proto::SessionStopRequest,
     agent_connection: Option<u64>,
 ) -> anyhow::Result<farhelm_proto::SessionStopOutcome> {
-    if request.failed_run.is_some() && request.refuse_if_agent_running {
-        return Err(invalid_request(
-            "Stop cannot ask for both a failed run and an ended agent".into(),
-        ));
-    }
+    validate_stop_request(&request)?;
     let (_claim, client) = route_active_session(state, key).await?;
     if agent_connection.is_some_and(|expected| expected != client.connection_id()) {
         return Err(anyhow::Error::new(SupervisorError::helm(
@@ -3913,11 +3920,11 @@ pub(crate) async fn rename_session(
 /// the settings read shows the key once it is in place
 /// (`crate::tensorlake::create_ssh_key`).
 ///
-/// So are an environment host's Suspend and Resume and a session's Stop and
-/// suspend (`crate::tensorlake::lifecycle::suspend` and `resume`,
-/// `sandbox::stop_and_suspend`), which can wait far longer than the bound: a
-/// Tensorlake Resume up to two minutes, a container's change on its container
-/// host's commands, and Stop and suspend can spend the whole bound on Stop
+/// So are Suspend, Resume and both forms of Stop and suspend
+/// (`crate::tensorlake::lifecycle::suspend` and `resume`,
+/// `sandbox::stop_and_suspend` and `sandbox::host_stop_and_suspend`). A
+/// Tensorlake Resume can wait two minutes, a container waits on commands
+/// on its host, and Stop and suspend can spend the whole bound on Stop
 /// (decided by the migration's orchestrator on 2026-11-15, in place of the
 /// accepted form, since their outcome already lands in the pushed host
 /// state). The host's state in the hosts and session lists shows the result
@@ -4036,14 +4043,17 @@ async fn await_host_reply(
     }
 }
 
+/// Include enough of a late failure to diagnose it without logging an
+/// arbitrarily large response from a supervisor.
+fn log_excerpt(text: &str) -> String {
+    text.chars().take(400).collect()
+}
+
 /// Keep the eventual failure of work that outlasted the helm's reply bound.
 /// The caller already has its reply, so only the helm's log gets the reason.
 async fn log_late_failure(
     task: impl std::future::Future<Output = Result<axum::response::Response, tokio::task::JoinError>>,
 ) {
-    /// How much of a late failure's text the log keeps: enough for the
-    /// helm's own sentence, without logging an arbitrarily large body.
-    const SHOWN: usize = 400;
     let response = match task.await {
         Ok(response) => response,
         Err(join) => {
@@ -4056,10 +4066,7 @@ async fn log_late_failure(
         return;
     }
     let text = match axum::body::to_bytes(response.into_body(), 64 * 1024).await {
-        Ok(bytes) => String::from_utf8_lossy(&bytes)
-            .chars()
-            .take(SHOWN)
-            .collect::<String>(),
+        Ok(bytes) => log_excerpt(&String::from_utf8_lossy(&bytes)),
         Err(error) => format!("(its text could not be read: {error})"),
     };
     tracing::warn!(
