@@ -1284,34 +1284,39 @@ systemd or SSH substrate ran.
 - `python3 -B scripts/test-run-harness-drift.py` — the drift runner's build and category discovery, default base
   selection, refusal when any named harness has no matching case, removal of inherited `BROWSER` and session markers,
   timeouts, verdicts and evidence against stand-ins, including cancellation without a failing drift verdict. A Grok case
-  needs a leading 2.x version in the final probe before the runner starts it. The tests also check the once-per-harness
-  upgrade step (`scripts/harness_upgrades.py`): recipes for exactly the base cases' binaries, versions around each
-  updater, stdin closed, the fallback installer only after a failed updater, HTTPS throughout the download, and a failed
-  upgrade failing the run; and each updater's transient user scope against stand-ins whose workers detach with `setsid`
-  (a worker that finishes after the updater exits waited for, one still running at the deadline or behind an overrunning
-  updater stopped with it, SIGTERM stopping the scope before the cancellation ends the run, a signal as the updater
-  starts, no user manager failing without running anything, a scope that cannot be confirmed stopped ending the run).
-  The scope tests and the stand-in updater tests (versions around each updater, stdin closed, installer order) need a
-  systemd user manager and print `SKIPPED` without one, which is missing coverage. Run it when the runner or upgrade
-  recipes change. Seconds and zero vendor turns. The non-ignored e2e tests in `real_agent_capture::drift::tests` check
-  the reply and recall lines, fresh accepted hook evidence, matching resume arguments, captured conversation selectors,
-  and cleanup after a panicking check without starting a vendor CLI. The base module checks that only offered terminal
-  agents have live profiles. The supervisor's status-line fixtures still exercise retired agents' permission warnings.
-  Tests in `real_agent_capture::drift::private_config::tests` check the private copy of a vendor's configuration (hook
-  files and the directories above them private, everything else linked, rewritten files copied back only over an
-  unchanged original, unconfirmed teardown skips write-back, and a failed replacement leaves later copies eligible but
-  fails the case) and guard that every agent with global hook files has a drift profile and hook paths that copy can
-  hold. The `browser_opener` tests check harness coverage, URL matching and independence from an inherited `BROWSER`.
-  Run them with `cargo nextest run -p farhelm --test e2e -E 'test(/^real_agent_capture::drift::/)'` when the drift test
-  or persistent hook setup changes.
+  needs a leading 2.x version in the final probe before the runner starts it. The tests also check the once-per-binary
+  upgrade step (`scripts/harness_upgrades.py`), including one shared result for both Antigravity integrations, recipes
+  for exactly the harnesses registered across all categories, versions around each updater, stdin closed, the fallback
+  installer only after a failed updater, HTTPS throughout the download, and a failed upgrade failing the run; and each
+  updater's transient user scope against stand-ins whose workers detach with `setsid` (a worker that finishes after the
+  updater exits waited for, one still running at the deadline or behind an overrunning updater stopped with it, SIGTERM
+  stopping the scope before the cancellation ends the run, a signal as the updater starts, no user manager failing
+  without running anything, a scope that cannot be confirmed stopped ending the run). The scope tests and the stand-in
+  updater tests (versions around each updater, stdin closed, installer order) need a systemd user manager and print
+  `SKIPPED` without one, which is missing coverage. Run it when the runner or upgrade recipes change. Seconds and zero
+  vendor turns. The non-ignored e2e tests in `real_agent_capture::drift::tests` check the reply and recall lines, fresh
+  accepted hook evidence, matching resume arguments, captured conversation selectors, and cleanup after a panicking
+  check without starting a vendor CLI. The base module checks that only offered terminal agents have live profiles. The
+  `acp_base` guard checks coverage of directly integrated agents. The supervisor's status-line fixtures still exercise
+  retired agents' permission warnings. Tests in `real_agent_capture::drift::private_config::tests` check the private
+  copy of a vendor's configuration (hook files and the directories above them private, everything else linked, rewritten
+  files copied back only over an unchanged original, unconfirmed teardown skips write-back, and a failed replacement
+  leaves later copies eligible but fails the case) and guard that every agent with global hook files has a drift profile
+  and hook paths that copy can hold. The `browser_opener` tests check harness coverage, URL matching and independence
+  from an inherited `BROWSER`. Run them with
+  `cargo nextest run -p farhelm --test e2e -E 'test(/^real_agent_capture::drift::/)'` when the drift test or persistent
+  hook setup changes.
 - `python3 -B scripts/run-harness-drift.py` — manual, opt-in Linux checks. The default `base` category checks agent
-  launch flags, conversation reports and Restart. Select categories with repeatable `--category` or pass
+  launch flags, conversation reports and Restart for terminal agents. Repeat `--category` to select several or pass
   `--category all`, optionally filtered by `--harness`. It upgrades each selected CLI once (`--no-upgrade` skips that).
   Tracked agents spend two real vendor turns to check recall across Restart and verify a fresh accepted hook report. The
   runner records each case it starts and reports PASSED, COULD NOT RUN or FAILED. The `grok` cases exercise Grok Build
   2.x and report COULD NOT RUN without a verified 2.x version. See `docs/harness-drift-tests.md` for credentials, and
   for the private copy of the vendor configuration that Grok's and Antigravity's cases set their hooks up in. The
   ignored cases stay out of default nextest, deflake, CI and release gates.
+- `python3 -B scripts/run-harness-drift.py --no-upgrade --category acp_base` — check the installed Antigravity (ACP)
+  handshake and recall across Restart. Spends two real vendor turns using the existing login. The harness name is
+  `antigravity_acp`.
 - `python3 -B scripts/run-harness-drift.py --no-upgrade --category browser_opener` — check how the installed Codex and
   Claude Code pass their login URLs to the remote browser opener. The cases use private homes and stop before sign-in.
   No vendor turns.

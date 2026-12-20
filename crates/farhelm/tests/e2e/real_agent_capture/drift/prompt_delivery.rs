@@ -46,42 +46,10 @@ const QUEUE_LIMIT: Duration = Duration::from_secs(10);
 /// until the release, which is why the order is judged from the transcript afterwards ([`queue_verdict`]).
 const HOLD_OBSERVATION: Duration = Duration::from_secs(3);
 
-/// The script Turn 1 asks the agent to run. It marks that it started, then waits for the test's `release.flag`,
-/// giving up after 30 seconds (150 polls of 0.2 s) so a test that died mid-case cannot leave it waiting for ever; the
-/// session's Delete also ends it. Its outcome is written to `done.flag` by rename, so the test never reads half a
-/// word: `released` when it was let go, `timeout` when it gave up. A `done.flag` written any other way, or missing
-/// after the release, means the agent did not run it to the end (an interrupted Turn 1 kills it).
-///
-/// A killed script writes no outcome, so it also touches `alive.flag` on every poll. That heartbeat is what lets the
-/// test tell "still holding" from "killed without an outcome" while it waits ([`HEARTBEAT_STALE`]); it is touched
-/// before `started.flag` exists, so the test never sees a started script without one.
-const HOLD_SCRIPT: &str = r#"#!/bin/sh
-# Written by Farhelm's prompt_delivery drift case; it holds the agent's turn until the test releases it.
-touch alive.flag
-: > started.flag
-i=0
-while [ ! -e release.flag ]; do
-  touch alive.flag
-  i=$((i + 1))
-  if [ "$i" -gt 150 ]; then
-    echo timeout > done.tmp && mv done.tmp done.flag
-    echo 'hold.sh: gave up waiting for release'
-    exit 1
-  fi
-  sleep 0.2
-done
-echo released > done.tmp && mv done.tmp done.flag
-echo 'hold.sh: released'
-"#;
-
 /// The reply the idle prompt's fallback asks for when the message the model received has no first line. A
 /// delivery that submitted early, at the newline or at the tab, splits the prompt into two messages, and the second
 /// one asks for this.
 const SPLIT_REPLY: &str = "SINGLELINE";
-
-/// How old `hold.sh`'s heartbeat may get before the test reads the script as gone. It touches `alive.flag` every 0.2 s,
-/// so 3 s is fifteen missed polls, enough slack for a loaded machine.
-const HEARTBEAT_STALE: Duration = Duration::from_secs(3);
 
 /// The three prompts one case sends, and the replies that witness each. Every reply is a random test label the prompt
 /// asks the agent to repeat, never one it has to assemble: Claude Code 2.1.341 on Haiku 5.5 and Codex 0.175.0 on
@@ -142,9 +110,9 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
         ..ordinary_selection(harness, &profile)
     };
     with_drift_supervisor(&profile, selection, None, async |env, launch| {
-        std::fs::write(env.work.join("hold.sh"), HOLD_SCRIPT).map_err(anyhow::Error::from)?;
+        let flags = HoldFlags::install(env.work, Duration::from_secs(30))?;
         env.with_session(launch, farhelm_helm::CreateExtras::default(), async |id| {
-            check_delivery(&env, &profile, id).await
+            check_delivery(&env, &profile, id, flags).await
         })
         .await
     })
@@ -153,7 +121,12 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
 
 /// The whole case on one live session. `turned` flips once the idle turn has answered, after which a login screen
 /// is a failure rather than a missing prerequisite (`refusal`).
-async fn check_delivery(env: &DriftEnv<'_>, profile: &Harness, id: &str) -> DriftResult {
+async fn check_delivery(
+    env: &DriftEnv<'_>,
+    profile: &Harness,
+    id: &str,
+    flags: HoldFlags,
+) -> DriftResult {
     // Wide enough that no prompt echo wraps, so a reply word never starts an echoed line.
     let mut terminal = Terminal::attach_with_width(env.sup, env.client, id, false, 200).await?;
     println!("prompt delivery: at attach: {}", paste_mode(&terminal));
@@ -171,7 +144,7 @@ async fn check_delivery(env: &DriftEnv<'_>, profile: &Harness, id: &str) -> Drif
     idle_turn(&mut terminal, env.client, id, &prompts).await?;
 
     wait_until_idle(&mut terminal, env.client, id, true).await?;
-    busy_turns(&mut terminal, env, id, &prompts).await
+    busy_turns(&mut terminal, env.client, id, &prompts, flags).await
 }
 
 // ---- Status ---------------------------------------------------------------------------------------------------------
@@ -366,69 +339,16 @@ fn echoed_whole(screen: &str, label: &str) -> bool {
 
 // ---- Busy delivery ---------------------------------------------------------------------------------------------------
 
-/// The flag files `hold.sh` and the test exchange in the session's workspace.
-struct HoldFlags {
-    alive: PathBuf,
-    started: PathBuf,
-    release: PathBuf,
-    done: PathBuf,
-}
-
-impl HoldFlags {
-    fn in_work(work: &Path) -> Self {
-        Self {
-            alive: work.join("alive.flag"),
-            started: work.join("started.flag"),
-            release: work.join("release.flag"),
-            done: work.join("done.flag"),
-        }
-    }
-
-    /// The script's outcome word, or `None` while it is still holding (or never ran).
-    fn outcome(&self) -> Option<String> {
-        std::fs::read_to_string(&self.done)
-            .ok()
-            .map(|text| text.trim().to_owned())
-    }
-
-    /// How long ago the script last touched its heartbeat, or `None` when it never did.
-    fn heartbeat_age(&self) -> Option<Duration> {
-        let touched = std::fs::metadata(&self.alive).ok()?.modified().ok()?;
-        Some(touched.elapsed().unwrap_or_default())
-    }
-
-    /// Every flag's state, for a failure message: whether the script started and is still beating, whether the test
-    /// released it, and how it ended.
-    fn state(&self) -> String {
-        format!(
-            "heartbeat age {:?}, started.flag {}, release.flag {}, done.flag {:?}",
-            self.heartbeat_age(),
-            if self.started.exists() {
-                "present"
-            } else {
-                "absent"
-            },
-            if self.release.exists() {
-                "present"
-            } else {
-                "absent"
-            },
-            self.outcome()
-        )
-    }
-}
-
 /// Deliver Turn 1 at idle, wait until its `hold.sh` runs, deliver Turn 2 while the session reads Running and the
 /// script holds, then release the script and judge from the agent's own transcript whether Turn 2 queued behind Turn 1
 /// ([`queue_verdict`]). Returns with the session back at strict idle.
 async fn busy_turns(
     terminal: &mut Terminal<'_>,
-    env: &DriftEnv<'_>,
+    client: &SupervisorClient,
     id: &str,
     prompts: &Prompts,
+    flags: HoldFlags,
 ) -> DriftResult {
-    let client = env.client;
-    let flags = HoldFlags::in_work(env.work);
     for path in [&flags.started, &flags.release, &flags.done] {
         if path.exists() {
             return Err(anyhow::anyhow!("{} existed before Turn 1", path.display()).into());

@@ -121,9 +121,11 @@ mod host_connection;
 #[cfg(target_os = "linux")]
 mod merged_hosts;
 
-// Directly integrated agents (the fake ACP agent in a real agent host).
+// Direct agents. The fake ACP suite and live drift checks share a viewer.
 #[cfg(target_os = "linux")]
 mod direct_agents;
+#[cfg(target_os = "linux")]
+mod direct_viewer;
 
 #[cfg(target_os = "linux")]
 mod agent_listing_real_stack;

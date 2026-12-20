@@ -34,6 +34,7 @@
 //!   before a load replay included), Stop and Delete, the startup reclaim of
 //!   orphaned agent hosts, and shell tabs beside a direct agent.
 
+use crate::direct_viewer::{DirectViewer, flatten};
 use crate::harness::*;
 use farhelm_helm::CreateExtras;
 use farhelm_proto::direct_agent::{
@@ -41,10 +42,9 @@ use farhelm_proto::direct_agent::{
     ToolKind, ToolOutcome,
 };
 use farhelm_proto::{
-    AgentKind, DetachCode, FailedRun, LaunchHarness, LaunchPermission, LaunchSelection,
-    RestartOffer, SessionLaunch, StreamKind,
+    AgentKind, FailedRun, LaunchHarness, LaunchPermission, LaunchSelection, RestartOffer,
+    SessionLaunch,
 };
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// How long any single wait in this suite may take. Generous, because each
@@ -266,162 +266,43 @@ fn agent_sockets(state: &Path) -> Vec<PathBuf> {
 
 // ---- The viewer ------------------------------------------------------------------
 
-/// A helm-like connection to a supervisor that attaches direct agent
-/// streams and files every message it receives by channel.
-struct DirectViewer {
-    peer: RawPeer,
-    received: HashMap<u32, Vec<DirectAgentOutput>>,
-    /// How many messages each channel had received when its
-    /// `ReplayComplete` arrived.
-    replayed: HashMap<u32, usize>,
-    detached: HashMap<u32, DetachCode>,
-    replies: HashMap<u64, ControlMsg>,
-}
-
+// Keep the fixture's assertions and short waits here. Live checks use the
+// fallible methods directly so they can classify an agent's refusal.
 impl DirectViewer {
-    async fn connect(sup: &Arc<Supervisor>) -> DirectViewer {
-        DirectViewer {
-            peer: RawPeer::connect(sup).await,
-            received: HashMap::new(),
-            replayed: HashMap::new(),
-            detached: HashMap::new(),
-            replies: HashMap::new(),
-        }
-    }
-
-    /// Attach `session`'s direct agent stream on `channel` and wait for its
-    /// catch-up to complete. Fails the test unless the attach is accepted.
-    async fn attach(&mut self, session: &str, channel: u32) {
-        let reply = self.request_attach(session, channel).await;
-        assert!(
-            matches!(reply, ControlMsg::Attached { .. }),
-            "the direct agent attach must be accepted: {reply:?}"
-        );
-        self.until("the attach's catch-up", |viewer| {
-            viewer.replayed.contains_key(&channel)
-        })
-        .await;
-    }
-
-    /// Like [`Self::attach`], but for a runtime that may still be adopting
-    /// its host after Create or Restart:
-    /// an attach refused as unavailable is asked again until it is
-    /// accepted, within [`WAIT_SECS`]. The runtime refuses an attach until
-    /// it has restored its state, and nothing in either reply says
-    /// it has.
-    async fn attach_once_served(&mut self, session: &str, channel: u32) {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(WAIT_SECS);
-        loop {
-            match self.request_attach(session, channel).await {
-                ControlMsg::Attached { .. } => break,
-                ControlMsg::Error {
-                    kind: ErrorKind::Unavailable,
-                    message,
-                    ..
-                } => assert!(
-                    tokio::time::Instant::now() < deadline,
-                    "the direct agent attach was still refused after {WAIT_SECS}s: {message}"
-                ),
-                other => panic!("the direct agent attach must be accepted: {other:?}"),
-            }
-            // sleep-ok: the runtime publishes no signal for having restored its state; ask again until it serves the attach.
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        self.until("the attach's catch-up", |viewer| {
-            viewer.replayed.contains_key(&channel)
-        })
-        .await;
-    }
-
-    /// Send an attach of `session`'s direct agent stream on `channel` and
-    /// return its reply.
-    async fn request_attach(&mut self, session: &str, channel: u32) -> ControlMsg {
-        let req_id = u64::from(channel) + 1000;
-        self.peer
-            .control(&ControlMsg::Attach {
-                req_id,
-                session_id: session.to_string(),
-                channel,
-                cols: 100,
-                rows: 30,
-                terminal: TerminalSelector::Agent,
-                lease: format!("direct-viewer-{channel}"),
-                if_unowned: false,
-                stream: StreamKind::DirectAgent,
-            })
-            .await;
-        self.until("the attach's reply", |viewer| {
-            viewer.replies.contains_key(&req_id)
-        })
-        .await;
-        self.replies.remove(&req_id).expect("the reply")
-    }
-
-    /// Send one input message on `channel`, encoded as the composer does.
-    async fn input(&mut self, channel: u32, input: &DirectAgentInput) {
-        let bytes = input.encode().expect("a valid input message");
-        self.peer.data(channel, bytes).await;
-    }
-
-    async fn read_one(&mut self) {
-        let frame = self
-            .peer
-            .reader
-            .read_frame()
+    async fn connect(sup: &Arc<Supervisor>) -> Self {
+        Self::try_connect(sup, Duration::from_secs(WAIT_SECS))
             .await
-            .expect("read a frame")
-            .expect("the connection stays open");
-        match frame.kind {
-            FrameKind::Data => {
-                let message =
-                    DirectAgentOutput::decode(&frame.body).expect("a valid direct-agent message");
-                self.received
-                    .entry(frame.channel)
-                    .or_default()
-                    .push(message);
-            }
-            FrameKind::Control => match parse_control(&frame).expect("a control frame") {
-                ControlMsg::ReplayComplete { channel } => {
-                    let count = self.received.get(&channel).map_or(0, Vec::len);
-                    self.replayed.insert(channel, count);
-                }
-                ControlMsg::Detached { channel, code, .. } => {
-                    self.detached.insert(channel, code);
-                }
-                other => {
-                    if let Some(req_id) = other.reply_req_id() {
-                        self.replies.insert(req_id, other);
-                    }
-                }
-            },
-        }
+            .expect("connect viewer")
     }
 
-    /// Read frames until `done` holds; fails after [`WAIT_SECS`].
+    /// A refusal here fails the test even if the next attempt would succeed.
+    async fn attach(&mut self, session: &str, channel: u32) {
+        self.try_attach(session, channel, Duration::from_secs(WAIT_SECS), false)
+            .await
+            .expect("attach viewer");
+    }
+
+    /// Allow the runtime to finish adopting its host after Create or Restart.
+    async fn attach_once_served(&mut self, session: &str, channel: u32) {
+        self.try_attach_once_served(session, channel, Duration::from_secs(WAIT_SECS))
+            .await
+            .expect("attach viewer after adoption");
+    }
+
+    async fn input(&mut self, channel: u32, input: &DirectAgentInput) {
+        self.try_input(channel, input, Duration::from_secs(WAIT_SECS))
+            .await
+            .expect("send viewer input");
+    }
+
+    /// Include the fake agent's events in a failure to expose unexpected ordering.
     async fn until(&mut self, what: &str, done: impl Fn(&DirectViewer) -> bool) {
-        let reached = tokio::time::timeout(Duration::from_secs(WAIT_SECS), async {
-            while !done(self) {
-                self.read_one().await;
-            }
-        })
-        .await;
-        assert!(
-            reached.is_ok(),
-            "{what} did not happen; received {:?}, detached {:?}",
-            self.received,
-            self.detached
-        );
-    }
-
-    /// Everything `channel` received, oldest first.
-    fn on(&self, channel: u32) -> &[DirectAgentOutput] {
-        self.received.get(&channel).map_or(&[], Vec::as_slice)
-    }
-
-    /// The text a reader of `channel` would see: the attach's snapshot
-    /// transcript and every live event after it, flattened.
-    fn text(&self, channel: u32) -> String {
-        flatten(self.on(channel))
+        if let Err(error) = self
+            .try_until(what, Duration::from_secs(WAIT_SECS), done)
+            .await
+        {
+            panic!("{error}, received {:?}", self.received);
+        }
     }
 
     /// The pending permission requests in `channel`'s catch-up snapshot.
@@ -450,14 +331,6 @@ impl DirectViewer {
             other => panic!("an attach starts with a snapshot, not {other:?}"),
         }
     }
-
-    /// How many `TurnFinished` events `channel` has received live.
-    fn turns_finished(&self, channel: u32) -> usize {
-        self.on(channel)
-            .iter()
-            .filter(|event| matches!(event, DirectAgentOutput::TurnFinished { .. }))
-            .count()
-    }
 }
 
 /// The ID a viewer answers `request` with to pick the option labeled
@@ -471,42 +344,6 @@ fn option_labeled(request: &farhelm_proto::direct_agent::PermissionRequest, labe
         .unwrap_or_else(|| panic!("no option labeled {label:?}: {request:?}"))
         .id
         .clone()
-}
-
-/// `events` as one string a test can search: text and prompts as written,
-/// other events as bracketed tags, a snapshot as its transcript.
-fn flatten(events: &[DirectAgentOutput]) -> String {
-    let mut out = String::new();
-    for event in events {
-        match event {
-            DirectAgentOutput::Snapshot(snapshot) => {
-                if snapshot.earlier_omitted {
-                    out.push_str("[omitted]\n");
-                }
-                out.push_str(&flatten(&snapshot.transcript));
-            }
-            DirectAgentOutput::UserPrompt { text, .. } => {
-                out.push_str(&format!("[user] {text}\n"));
-            }
-            DirectAgentOutput::AssistantTextDelta { text } => out.push_str(text),
-            DirectAgentOutput::ThoughtDelta { text } => {
-                out.push_str(&format!("[thought] {text}\n"))
-            }
-            DirectAgentOutput::Notice { kind, text } => {
-                out.push_str(&format!("\n[notice {kind:?}] {text}\n"));
-            }
-            DirectAgentOutput::PermissionRequested(request) => {
-                out.push_str(&format!("\n[ask] {}\n", request.title));
-            }
-            DirectAgentOutput::OutputGap { .. } => out.push_str("\n[gap]\n"),
-            DirectAgentOutput::Exited { code, .. } => {
-                out.push_str(&format!("\n[exited {code:?}]\n"));
-            }
-            DirectAgentOutput::TurnFinished { .. } => out.push_str("\n[turn finished]\n"),
-            _ => {}
-        }
-    }
-    out
 }
 
 /// Only what the agent said in `events` (its reply text, a snapshot's

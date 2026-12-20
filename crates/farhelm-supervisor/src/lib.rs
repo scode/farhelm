@@ -54,6 +54,10 @@ pub mod container;
 /// session lifecycle that starts and ends runtimes is
 /// `service::core::direct_agents`.
 pub(crate) mod direct_agent;
+#[cfg(any(test, feature = "test-seams"))]
+pub use direct_agent::runtime::{DirectWireDirection, DirectWireTap};
+#[cfg(any(test, feature = "test-seams"))]
+pub use direct_agent::takes_prompt_mid_turn_for_test;
 /// Turning a grid viewer's input messages into the bytes a program in a
 /// terminal host reads, from the program's modes.
 pub mod grid_input;

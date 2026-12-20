@@ -184,7 +184,9 @@
 //!   `delivers_instructions` test seam reads the start expansion to
 //!   determine which integrations need a live instructions-delivery case,
 //!   and `types_prompts_for_test` reads [`prompt_delivery`] to
-//!   determine which need a live prompt-delivery case.
+//!   determine which need a live prompt-delivery case. For direct agents,
+//!   `crate::takes_prompt_mid_turn_for_test` asks the selected adapter
+//!   which ones need a live mid-turn prompt case.
 //!   Screen readers:
 //!   `screen_reader.rs`, including exhaustive launch-harness permission-footer
 //!   and workspace-trust readers. These dispatch on the launch harness.

@@ -42,9 +42,9 @@ VERSION_TIMEOUT = 60
 class Recipe(NamedTuple):
     """How one harness reports its version and upgrades itself.
 
-    `binary` must match the binary the harness's drift profile launches (`real_agent_capture/drift/mod.rs`); the runner's
-    tests check that every drift case has a recipe. `quiet_env` is added to every invocation, version probes included,
-    and exists for launchers that would otherwise update in the background during a probe. `upgrade_env` is added only
+    `binary` must match the executable the drift case launches. Harnesses that share an executable share a recipe
+    because the runner prepares each binary only once. `quiet_env` applies to every invocation, version probes included,
+    for launchers that would otherwise update in the background during a probe. `upgrade_env` is added only
     to the upgrade command. `installer_env` is the environment the fallback installer needs to run unattended.
     """
 
@@ -56,11 +56,14 @@ class Recipe(NamedTuple):
     installer_env: dict[str, str] = {}
 
 
-# Keyed by drift case name, which can differ from the binary name (antigravity is `agy`).
+AGY_RECIPE = Recipe("agy", ("agy", "update"))
+
+# Keyed by drift harness name. Both Antigravity integrations launch the same installation.
 RECIPES: dict[str, Recipe] = {
     "claude": Recipe("claude", ("claude", "update")),
     "codex": Recipe("codex", ("codex", "update")),
-    "antigravity": Recipe("agy", ("agy", "update")),
+    "antigravity": AGY_RECIPE,
+    "antigravity_acp": AGY_RECIPE,
     # CONFIGURE=false stops the installer from running `goose configure`, which reads its answers from /dev/tty.
     "goose": Recipe(
         "goose",

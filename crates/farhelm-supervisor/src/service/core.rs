@@ -1029,6 +1029,12 @@ pub struct SupervisorSeams {
     /// The fault and gate hooks tests install. See [`FaultHooks`]: without
     /// the `test-seams` feature it is empty and every hook reads as absent.
     pub faults: FaultHooks,
+    /// Observe protocol lines for direct agents this supervisor starts,
+    /// including Restart. Startup reload runs before the supervisor exists
+    /// and gets no tap. Use a separate supervisor per case since all its
+    /// launches share this observer.
+    #[cfg(any(test, feature = "test-seams"))]
+    pub direct_wire_tap: Option<crate::DirectWireTap>,
     /// The home directory a create's `~`-prefixed working directory expands
     /// against (see [`expand_tilde_cwd`]).
     ///
@@ -1249,6 +1255,8 @@ impl Default for SupervisorSeams {
             agent_instructions: crate::agent_kind::AgentInstructions::default(),
             session_start_path: None,
             faults: FaultHooks::default(),
+            #[cfg(any(test, feature = "test-seams"))]
+            direct_wire_tap: None,
             user_home: None,
             grok_home: None,
             ticker_interval: TICKER_INTERVAL,

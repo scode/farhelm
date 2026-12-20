@@ -25,7 +25,7 @@
 //!
 //! Which driver and adapter a session gets is the per-kind decision
 //! `crate::agent_kind::direct_driver`; [`restore_driver`] and
-//! [`new_driver`] are its only readers.
+//! [`new_driver`] are its only production readers.
 //!
 //! This module is the agent's side. The session's side lives in
 //! `crate::service`: the stream served to viewers (`direct_stream`), and the
@@ -57,6 +57,19 @@ pub(crate) const PROTOCOL_ACP: &str = "acp";
 
 /// Antigravity (ACP)'s adapter.
 static ANTIGRAVITY_ACP: antigravity::AntigravityAcp = antigravity::AntigravityAcp;
+
+/// Which agents need a mid-turn prompt drift test. Ask the same adapter a
+/// new session uses, even if an older checkpoint still queues prompts.
+#[cfg(any(test, feature = "test-seams"))]
+#[warn(clippy::wildcard_enum_match_arm)]
+pub fn takes_prompt_mid_turn_for_test(kind: AgentKind) -> bool {
+    use antigravity::AcpAdapter;
+
+    match direct_driver(kind) {
+        Some(DirectDriver::AntigravityAcp) => ANTIGRAVITY_ACP.takes_prompt_mid_turn(),
+        None => false,
+    }
+}
 
 /// A driver with nothing sent yet for a session of `kind`, and the
 /// protocol name its checkpoints record; `None` for a kind that runs in a
