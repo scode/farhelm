@@ -43,6 +43,7 @@ links the current step to its larger objective and goes before any assignment (`
   three credential checks must pass live. The alternatives were holding the plan until a product change for tokenless
   Claude endpoints lands, or making the check pass with a dummy key or by accepting the login prompt, which would leave
   the tokenless request untested. The product change itself is still needed. From plan `drift-credential-delivery`.
+  Plan: `plans/queue/claude-tokenless-endpoint.md`.
 
 - **Revisit discarding the output of background jobs left over from the startup PATH lookup.** On 2026-12-19 the landing
   monitor answered a block on your behalf. When the desktop app runs your login shell at startup to learn PATH, it now
@@ -59,13 +60,14 @@ links the current step to its larger objective and goes before any assignment (`
   from the launcher catalog (`crates/farhelm-helm/src/launches.rs`) and list only the modern Muse models that are
   currently available, verifying each model's supported effort levels instead of assuming Spark's list. The
   `-contributor` model ID is gone — contributor mode is now a model-agnostic mode (`--contributor-mode`) in the client,
-  API, and harness instead. From plan `muse-waiting-status-detection`.
+  API, and harness instead. From plan `muse-waiting-status-detection`. Plan: `plans/queue/muse-model-catalog.md`.
 
 - **Fix the Settings → Notifications waiting-switch description and search indexing.** Under Settings → Notifications
   (`crates/gui/farhelm-gui/src/settings/ntfy.rs`), the Waiting alert switch note ends with "Other agents never show as
   waiting.", which is inaccurate because any agent session that marks itself blocked via `farhelm agent notify` shows as
   waiting. Fix the wording so it accounts for blocked sessions, and check whether the dynamic agent list in that note
-  should also be indexed by Settings search. From plan `muse-waiting-status-detection`.
+  should also be indexed by Settings search. From plan `muse-waiting-status-detection`. Plan:
+  `plans/queue/notifications-waiting-copy.md`.
 
 ## Plan follow-ups
 
@@ -153,7 +155,7 @@ links the current step to its larger objective and goes before any assignment (`
 
 - **Outbound tunnels for ordinary SSH hosts.** Extend recipe outbound tunnels so ordinary SSH hosts can expose local
   services into remote sessions too. Asked for by the maintainer while planning `ssh-host-credentials` (which scopes
-  ordinary SSH host settings to credentials only).
+  ordinary SSH host settings to credentials only). Plan: `plans/queue/ssh-host-outbound-tunnels.md`.
 
 - **Cut the new desktop app's idle CPU with a large running fleet.** The helm's part is done (#5111 to #5120): a running
   fleet used to make the embedded helm refresh a host and recompute everything the window shows about once a second, and
@@ -226,7 +228,7 @@ links the current step to its larger objective and goes before any assignment (`
   Antigravity accepting a `session/prompt` while one is still open (R-7SXR6); a check would hold a turn open with a
   background command, send a second prompt, and expect the first to end `end_turn` while the command keeps running.
   Today the drift categories under `crates/farhelm/tests/e2e/real_agent_capture/drift/` skip `AntigravityAcp` and
-  nothing exercises ACP.
+  nothing exercises ACP. Plan: `plans/queue/acp-drift-tests.md`.
 
 ## Linux support
 
