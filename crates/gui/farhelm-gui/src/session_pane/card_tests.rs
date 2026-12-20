@@ -729,7 +729,7 @@ fn an_interrupted_session_whose_host_drops_away_mounts_no_terminal(cx: &mut Test
 /// nothing on screen to answer until the host came back. The old card cleared its Replace prompt the moment it was
 /// hidden (`use_clear_when_hidden`), and a stale row hid it. Specified: with the card's Replace question open on a, a
 /// push that lists a on an unreachable host takes the card and the question away and shows the unavailable card, and
-/// a's menu then offers Rename, Clone, Replace with…, Replace, Stop and Delete; once a is listed reachable and
+/// a's menu releases Rename, Clone, Replace with…, Replace and Delete. Only Stop waits for the host. Once a is reachable and
 /// interrupted again, the card shows with no question open.
 #[gpui::test]
 fn the_cards_question_goes_when_its_host_drops_away(cx: &mut TestAppContext) {
@@ -757,7 +757,11 @@ fn the_cards_question_goes_when_its_host_drops_away(cx: &mut TestAppContext) {
     assert!(!drawn(main.cx, "prompt-confirm"), "no question is drawn");
     test_support::click(main.cx, "session-menu-a");
     for item in ROW_ACTIONS {
-        assert!(takes_clicks(main.cx, item), "{item} is available");
+        assert_eq!(
+            takes_clicks(main.cx, item),
+            item != "session-menu-stop",
+            "{item}"
+        );
     }
     test_support::keys(main.cx, "escape");
 

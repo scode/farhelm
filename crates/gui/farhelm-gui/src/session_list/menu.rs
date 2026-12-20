@@ -45,6 +45,12 @@
 //! line, which agent it runs and its status. Below it come the commands, in a [`Role::Menu`] of their own, so the
 //! header is not read out as one of them.
 //!
+//! **Which actions can run.** The menu chooses which commands to show. [`SessionAvailability`] decides whether
+//! each lifecycle or launcher command is available and supplies its refusal. One frame binds those offers to the
+//! row the user saw. [`Actionable::allows_action`] rechecks the chosen command before it opens a question, starts
+//! a request or opens the launcher. In particular an offline host disables both kinds of Stop while the provider
+//! can still suspend the environment.
+//!
 //! **Keys and the one highlight.** A click, Enter or Space on the closed button opens the menu on its first command,
 //! Rename; Down opens it there too and Up on its last, Delete, as the old toggle did ([`toggle_arrow_keys`]). Inside it
 //! Up and Down walk the commands and wrap (the layer manager's menu context), and Home and End go to Rename and Delete
@@ -151,6 +157,7 @@ use gpui::{
     Styled, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use super::availability::{OfferSnapshot, SessionAction, SessionAvailability};
 use super::environment::{self, Environment, StopDisposition};
 use super::row_marks::HelpPlace;
 use super::{SessionList, delete, outcome, replace, seen, selection, status, stop};
@@ -502,7 +509,6 @@ impl SessionList {
         let list = cx.weak_entity();
         let view = cx.new(|_| RowMenu {
             action_frame: Default::default(),
-            environment_frame: Default::default(),
             key: key.to_owned(),
             list,
             rename_focus,
@@ -606,7 +612,7 @@ impl SessionList {
         cx: &mut Context<Self>,
     ) {
         self.close_menu(key, window, cx);
-        seen::send(key, toggle, cx);
+        seen::send_if_offered(key, toggle, cx);
     }
 
     /// One of the menu's lifecycle commands was chosen at `mark`: close the menu, which returns focus where the menu
@@ -620,11 +626,7 @@ impl SessionList {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let allowed = match command {
-            LifecycleCommand::Replace | LifecycleCommand::Stop => target.allows_active(false, cx),
-            LifecycleCommand::Delete => target.allows_delete(cx),
-        };
-        if !allowed {
+        if !target.allows_action(command.action(), cx) {
             return;
         }
         self.close_menu(&target.key, window, cx);
@@ -698,6 +700,17 @@ enum LifecycleCommand {
     Delete,
 }
 
+impl LifecycleCommand {
+    /// The menu offers only these three plain lifecycle commands. Keep the lookup identical at draw and click.
+    fn action(self) -> SessionAction {
+        match self {
+            Self::Replace => SessionAction::Replace,
+            Self::Stop => SessionAction::Stop,
+            Self::Delete => SessionAction::Delete,
+        }
+    }
+}
+
 /// The target and consent a session action was drawn from. Keep these together so a click can use the same row and
 /// preferences whether it sends a request immediately or opens a question.
 #[derive(PartialEq, Eq)]
@@ -730,56 +743,65 @@ impl Actionable {
         })
     }
 
-    /// Check the live session solely for refusal. A reconnect or retarget can reuse the key, so check the store and
-    /// host identity too. The caller's test can narrow availability without replacing the drawn consent.
-    pub(crate) fn allows(&self, cx: &App, available: impl FnOnce(&SessionRow) -> bool) -> bool {
-        let Some(store) = session::current_store(cx) else {
+    /// A reconnect or retarget can reuse the key. Check the store and host identities even for a standalone
+    /// host's Resume.
+    pub(super) fn same_session(&self, cx: &App) -> bool {
+        self.live_row(cx).is_some()
+    }
+
+    /// Only the same session can tell us whether a control's meaning has changed, e.g. which Delete we'd ask.
+    fn live_row<'a>(&self, cx: &'a App) -> Option<&'a SessionRow> {
+        let store = session::current_store(cx)?;
+        let row = store.read(cx).collections().get::<SessionRow>(&self.key)?;
+        (store.entity_id() == self.store
+            && row.host == self.row.host
+            && row.host_identity == self.row.host_identity)
+            .then_some(row)
+    }
+
+    /// A split menu can still explain why both choices are unavailable.
+    pub(crate) fn allows_caret(&self, cx: &mut App) -> bool {
+        self.same_session(cx)
+            && SessionAvailability::for_live_dispatch(&self.key, cx)
+                .is_some_and(|live| live.caret_reason().is_none())
+    }
+
+    /// Recheck the initial press against the same rules as the drawn control. Live state can refuse the press
+    /// but can't supply new consent. In particular a changed Delete lane needs a different warning, and a
+    /// changed environment mustn't turn Suspend into Resume or plain Stop into Stop and suspend.
+    ///
+    /// An already open question keeps its own confirmation path so a refusal can say what changed.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub(crate) fn allows_action(&self, action: SessionAction, cx: &mut App) -> bool {
+        let Some(live) = SessionAvailability::for_live_dispatch(&self.key, cx) else {
             return false;
         };
-        store.entity_id() == self.store
-            && !refused(&self.key, cx)
-            && store
-                .read(cx)
-                .collections()
-                .get::<SessionRow>(&self.key)
-                .is_some_and(|row| {
-                    row.host == self.row.host
-                        && row.host_identity == self.row.host_identity
-                        && available(row)
-                })
-    }
-
-    /// Stop, Restart and Replace have no route on a retired or frozen session. Stop additionally requires a live host.
-    pub(crate) fn allows_active(&self, must_reach_host: bool, cx: &App) -> bool {
-        self.allows(cx, |row| {
-            !super::retired::is(row)
-                && (!must_reach_host || !row.stale)
-                && !environment::of_key(&self.key, cx).is_some_and(Environment::frozen)
-        })
-    }
-
-    /// Opening a launcher preserves the drawn session identity while letting it prepare a resumable environment.
-    pub(crate) fn allows_launch_with(&self, cx: &App) -> bool {
-        self.allows(cx, |row| {
-            !super::retired::is(row)
-                && environment::of_key(&self.key, cx)
-                    .is_none_or(Environment::permits_launch_preparation)
-        })
-    }
-
-    /// A different environment Delete lane requires a different warning, so refuse the old action.
-    pub(crate) fn allows_delete(&self, cx: &App) -> bool {
-        self.allows(cx, |row| {
-            super::environment_delete::asked(row, cx) == self.environment_delete
-        })
+        let Some(row) = self.live_row(cx) else {
+            return false;
+        };
+        if !live.get(action).is_available() {
+            return false;
+        }
+        match action {
+            SessionAction::Delete => {
+                super::environment_delete::asked(row, cx) == self.environment_delete
+            }
+            SessionAction::Stop => live.stop == self.stop,
+            SessionAction::StopAndSuspend | SessionAction::Suspend | SessionAction::Resume => {
+                live.stop == self.stop && live.environment == self.environment
+            }
+            SessionAction::Restart
+            | SessionAction::RestartWith
+            | SessionAction::Replace
+            | SessionAction::ReplaceWith
+            | SessionAction::Clone => true,
+        }
     }
 }
 
-/// `key`'s row, for a lifecycle action the user just asked for (from the row's menu, the open session's header, or its
-/// interrupted card), or `None` when nothing may happen: the store holds no row for the session, or its lifecycle
-/// commands are refused ([`refused`]: a request in flight, or its YOLO question or its card's Replace question open).
-/// The row is read by key, so the open session the helm carries outside a filtered or cut list is actionable like a
-/// listed one.
+/// Read a fresh row for Delete's follow-up question when the helm requires whole-environment consent.
+/// A missing row or a new hold ([`refused`]) prevents the question. Initial presses use the shown frame
+/// and [`Actionable::allows_action`] instead.
 pub(crate) fn actionable(key: &str, cx: &App) -> Option<Actionable> {
     let store = session::current_store(cx)?;
     let collections = store.read(cx).collections();
@@ -848,9 +870,8 @@ pub(super) fn send_with(
 /// R-0762X: "Launches and host-registry changes exclude each other". The migration's orchestrator decided on 2026-11-15
 /// that Restart and Replace count as launches for this half of the exclusion, as they already do for the other
 /// ([`Work::creates_a_session`]); the old app's wider rule, every write waiting, is not carried over. So it is not part
-/// of [`refused`]: it concerns the window, not one session, and Rename, Stop and Delete do not wait for it. A new
-/// surface that offers either action gets the refusal through their send functions but must draw the wait itself, from
-/// this function, or its control looks ready while it does nothing.
+/// of [`refused`]. Rename, Stop and Delete do not wait for it. [`SessionAvailability`] reads the wait for the
+/// controls, and the send functions check it again after any question.
 pub(crate) fn launch_wait(cx: &App) -> Option<&'static str> {
     crate::hosts::host_change_in_flight(cx)
         .then_some(crate::launcher::launch::HOST_CHANGE_IN_FLIGHT)
@@ -929,10 +950,8 @@ fn actions_label(title: &str) -> String {
 /// The open menu of one row: drawn from the store while it is open, so its header and its commands' availability
 /// follow the session.
 pub(super) struct RowMenu {
-    /// The menu's drawn row and command availability, kept through click or keyboard dispatch.
-    action_frame: crate::prompt::ActionFrame<Actionable, [bool; 3]>,
-    /// The environment actions use the row, provider phase and availability that this menu showed.
-    environment_frame: crate::prompt::ActionFrame<Actionable, bool>,
+    /// One shown row supplies the launcher's source, the environment verb and the destructive commands' guards.
+    action_frame: crate::prompt::ActionFrame<Actionable, OfferSnapshot>,
     key: String,
     list: WeakEntity<SessionList>,
     /// The Rename command's focus handle: the menu's first command, where a click or Down opens it and Home goes.
@@ -980,18 +999,19 @@ impl RowMenu {
         // Read before the row, which borrows the store from the context.
         let launcher_wait = launcher_wait(cx);
         let Some(store) = session::current_store(cx) else {
-            self.environment_frame.clear();
+            self.action_frame.clear();
             return panel;
         };
         // A session gone from the store takes its row, and so the menu's anchor, with it; until that frame there is
         // nothing to show.
         let collections = store.read(cx).collections();
         let Some(row) = collections.get::<SessionRow>(&self.key) else {
-            self.environment_frame.clear();
+            self.action_frame.clear();
             return panel;
         };
         let title = HostText::from_host(row.info.title.as_str());
-        let busy = refused(&self.key, cx);
+        let availability = SessionAvailability::of(&self.key, row, collections, launcher_wait, cx);
+        let busy = availability.busy;
         // Home and End, the old menu's: the layer manager's menu context binds only Up and Down. A retired session's
         // menu holds Delete alone, so both go there.
         let retired = super::retired::is(row);
@@ -1002,50 +1022,25 @@ impl RowMenu {
         };
         let panel = panel.on_key_down(home_end_keys(first.clone(), self.delete_focus.clone()));
         let open = local_state::selected(cx).as_deref() == Some(self.key.as_str());
-        // An environment session's own commands and freeze (the module docs), read from the registry now.
+        // The menu also needs the provider's wording for commands that are available.
         let environment = Environment::of(row, collections);
-        let frozen = environment.is_some_and(|environment| environment.frozen());
-        let launch_wait = launch_wait(cx);
         let Some(target) = Actionable::drawn(&self.key, row.clone(), cx) else {
             return panel;
         };
         // The shortcut routes through the header. Both entry points use the same guard and environment lane, but
         // the header can ask for confirmation when the menu would delete at once.
-        let delete_shortcut =
-            open && !busy && delete::asks(&target, false) == delete::asks(&target, true);
-        let stop_offer = target.stop;
-        let captured =
-            self.action_frame
-                .capture(target, [busy, frozen, launch_wait.is_some()], window);
-        let environment_items = if let Some(environment) = environment
-            && let Some(target) = Actionable::drawn(&self.key, row.clone(), cx)
-        {
-            let unavailable = environment::unavailable(&self.key, environment, cx);
-            let captured = self.environment_frame.capture(target, unavailable, window);
-            let launch_refusal =
-                crate::launcher::launch::host_lifecycle_refusal(environment.host.id, cx);
-            self.environment_items(
-                environment,
-                row,
-                unavailable,
-                launch_refusal,
-                &captured,
-                stop_offer,
-            )
-        } else {
-            self.environment_frame.clear();
-            Vec::new()
-        };
-        // While the environment is being deleted, Clone and Delete say why everything is unavailable (the module docs).
-        let deleting = environment
-            .and_then(Environment::deleting)
-            .map(|deleting| deleting.help);
-        // Otherwise an environment session's Delete says which of its two Deletes a click asks for, as the old item's
-        // description did (`super::environment_delete::help`).
-        let delete_help = deleting.or_else(|| {
-            environment.map(|environment| {
-                super::environment_delete::help(environment, store.read(cx).collections())
-            })
+        let delete_shortcut = open
+            && availability.get(SessionAction::Delete).is_available()
+            && delete::asks(&target, false) == delete::asks(&target, true);
+        let stop_offer = availability.stop;
+        let captured = self
+            .action_frame
+            .capture(target, availability.snapshot(), window);
+        let environment_items = environment.map_or_else(Vec::new, |environment| {
+            self.environment_items(environment, row, &availability, &captured)
+        });
+        let delete_help = environment.map_or("Remove this session", |environment| {
+            super::environment_delete::help(environment, collections)
         });
         let (list, key) = (self.list.clone(), self.key.clone());
         let rename = MenuItem::new(
@@ -1092,52 +1087,59 @@ impl RowMenu {
                          description: &'static str,
                          command: LifecycleCommand| {
             let (list, captured) = (self.list.clone(), captured.clone());
-            MenuItem::new(id, icon, label, HoverHelp::tooltip(help), Role::MenuItem)
-                .description(description)
-                .danger()
-                .disabled(busy)
-                .on_click(move |_, window, cx| {
-                    let mark = Mark::take(cx);
-                    if let Some(target) = captured.shown() {
-                        let _ = list.update(cx, |list, cx| {
-                            list.lifecycle_from_menu(target, &mark, command, window, cx)
-                        });
-                    }
-                })
+            let offer = availability.get(command.action());
+            let reason = offer.menu_reason(command.action());
+            MenuItem::new(
+                id,
+                icon,
+                label,
+                HoverHelp::tooltip(offer.reason().unwrap_or(help)),
+                Role::MenuItem,
+            )
+            .description(reason.unwrap_or(description))
+            .danger()
+            .disabled(!offer.is_available())
+            .on_click(move |_, window, cx| {
+                let mark = Mark::take(cx);
+                if let Some(target) = captured.shown() {
+                    let _ = list.update(cx, |list, cx| {
+                        list.lifecycle_from_menu(target, &mark, command, window, cx)
+                    });
+                }
+            })
         };
-        // Clone and Replace with open the launcher on this session. They are unavailable while the session's own
-        // commands are refused, as Rename is, and while the launcher cannot open ([`launcher_wait`]: a launch pending,
-        // a host change in flight), saying why then in place of their help and description.
-        let launcher_busy = busy || launcher_wait.is_some();
-        // `reason` says why the item is unavailable, in place of its help and description.
+        // A newly drawn menu can have a different launcher source even if its key hasn't changed.
         let launcher_item = |id: &'static str,
                              icon: Icon,
                              label: &'static str,
                              help: &'static str,
                              description: &'static str,
-                             reason: Option<&'static str>,
+                             action: SessionAction,
                              open: LauncherEntry| {
-            let (list, key) = (self.list.clone(), self.key.clone());
+            let (list, captured) = (self.list.clone(), captured.clone());
+            let offer = availability.get(action);
+            let reason = offer.menu_reason(action);
             MenuItem::new(
                 id,
                 icon,
                 label,
-                HoverHelp::tooltip(reason.unwrap_or(help)),
+                HoverHelp::tooltip(offer.reason().unwrap_or(help)),
                 Role::MenuItem,
             )
             .description(reason.unwrap_or(description))
-            .disabled(launcher_busy)
+            .disabled(!offer.is_available())
             .on_click(move |_, window, cx| {
+                let Some(target) = captured.shown() else {
+                    return;
+                };
+                if !target.allows_action(action, cx) {
+                    return;
+                }
                 // Closed first, which returns focus where the menu sends it (its button, or where it was for a context
                 // menu): the entry point refuses while a menu is open,
                 // and the launcher returns focus to what held it when it opened.
-                let _ = list.update(cx, |list, cx| list.close_menu(&key, window, cx));
-                // A press drawn a frame before the session's commands were refused: the entry points check only
-                // whether the launcher may open, so the refusal is checked here, as the other commands check it.
-                if actionable(&key, cx).is_none() {
-                    return;
-                }
-                if !open(&key, window, cx) {
+                let _ = list.update(cx, |list, cx| list.close_menu(&target.key, window, cx));
+                if !open(&target.key, window, cx) {
                     tracing::debug!(label, "the launcher refused to open from the row menu");
                 }
             })
@@ -1152,7 +1154,7 @@ impl RowMenu {
             } else {
                 "New session, keep this one"
             },
-            deleting.or(launcher_wait),
+            SessionAction::Clone,
             entry::open_clone,
         );
         let replace_with = launcher_item(
@@ -1161,55 +1163,42 @@ impl RowMenu {
             "Replace with…",
             REPLACE_WITH_HELP,
             "Edit settings, then swap",
-            launcher_wait,
+            SessionAction::ReplaceWith,
             entry::open_replace_with,
-        )
-        .disabled(
-            launcher_busy || environment.is_some_and(|host| !host.permits_launch_preparation()),
         );
-        let cannot_copy = replace::unavailable(row);
-        let replace_wait = launch_wait.or(cannot_copy);
         let replace = lifecycle(
             "session-menu-replace",
             Icon::Replace,
             "Replace",
-            replace_wait.unwrap_or_else(|| replace::menu_help(row)),
-            cannot_copy.unwrap_or(if row.info.launch.is_shell() {
+            replace::menu_help(row),
+            if row.info.launch.is_shell() {
                 "Fresh shell, same settings"
             } else {
                 "Fresh conversation, same settings"
-            }),
+            },
             LifecycleCommand::Replace,
-        )
-        .disabled(busy || replace_wait.is_some() || frozen);
-        let unresolved = match stop_offer {
-            StopDisposition::Unresolved(reason) => Some(reason),
-            StopDisposition::Plain | StopDisposition::StopAndSuspend(_) => None,
-        };
+        );
         let stop = lifecycle(
             "session-menu-stop",
             Icon::Stop,
             "Stop",
-            unresolved.unwrap_or_else(|| stop::menu_help(row)),
-            unresolved.unwrap_or_else(|| {
-                environment.map_or(
-                    if row.info.launch.is_shell() {
-                        "Ends the shell and its processes, and closes terminal tabs"
-                    } else {
-                        "Ends the agent and its processes, and closes terminal tabs"
-                    },
-                    |environment| environment.ui.stop_help(),
-                )
-            }),
+            stop::menu_help(row),
+            environment.map_or(
+                if row.info.launch.is_shell() {
+                    "Ends the shell and its processes, and closes terminal tabs"
+                } else {
+                    "Ends the agent and its processes, and closes terminal tabs"
+                },
+                |environment| environment.ui.stop_help(),
+            ),
             LifecycleCommand::Stop,
-        )
-        .disabled(busy || frozen || unresolved.is_some());
+        );
         let delete = lifecycle(
             "session-menu-delete",
             Icon::Trash,
             "Delete",
-            delete_help.unwrap_or("Remove this session"),
-            delete_help.unwrap_or("Remove this session"),
+            delete_help,
+            delete_help,
             LifecycleCommand::Delete,
         )
         .when(delete_shortcut, |item| {
@@ -1414,13 +1403,19 @@ impl RowMenu {
         &self,
         environment: Environment,
         row: &SessionRow,
-        unavailable: bool,
-        launch_refusal: Option<&'static str>,
+        availability: &SessionAvailability,
         captured: &crate::prompt::ShownAction<Actionable>,
-        stop_offer: StopDisposition<environment::Shown>,
     ) -> Vec<MenuItem> {
         let resume = environment.resumable();
         let stopped = environment.stopped();
+        let stop_offer = availability.stop;
+        let action = if resume {
+            SessionAction::Resume
+        } else {
+            SessionAction::Suspend
+        };
+        let offer = availability.get(action);
+        let reason = offer.menu_reason(action);
         let item = |stop: bool| {
             let (list, captured) = (self.list.clone(), captured.clone());
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
@@ -1457,45 +1452,61 @@ impl RowMenu {
                 Icon::Play,
                 "Resume",
                 HoverHelp::tooltip(
-                    launch_refusal.unwrap_or_else(|| environment.ui.resume_help(stopped)),
+                    offer
+                        .reason()
+                        .unwrap_or_else(|| environment.ui.resume_help(stopped)),
                 ),
                 Role::MenuItem,
             )
-            .description(launch_refusal.unwrap_or("Resume paused processes"))
+            .description(reason.map_or_else(
+                || {
+                    if stopped {
+                        format!("Start this {} again", environment.ui.noun())
+                    } else {
+                        "Resume paused processes".to_owned()
+                    }
+                },
+                str::to_owned,
+            ))
             .on_click(item(false))
         } else {
             MenuItem::new(
                 "session-menu-suspend",
                 Icon::Pause,
                 "Suspend",
-                HoverHelp::tooltip(launch_refusal.unwrap_or_else(|| environment.ui.suspend_help())),
+                HoverHelp::tooltip(
+                    offer
+                        .reason()
+                        .unwrap_or_else(|| environment.ui.suspend_help()),
+                ),
                 Role::MenuItem,
             )
-            .description(
-                launch_refusal.unwrap_or("Freeze every process; everything continues on Resume"),
-            )
+            .description(reason.unwrap_or("Freeze every process; everything continues on Resume"))
             .on_click(item(false))
         };
-        let mut items = vec![toggle.disabled(unavailable)];
+        let mut items = vec![toggle.disabled(!offer.is_available())];
         if matches!(stop_offer, StopDisposition::StopAndSuspend(_))
             || (!resume && matches!(stop_offer, StopDisposition::Plain))
         {
             let stops = environment::stop_target(row);
-            let help = launch_refusal.map_or_else(
-                || environment.ui.stop_and_suspend_help(stops),
-                str::to_owned,
-            );
+            let offer = availability.get(SessionAction::StopAndSuspend);
+            let help = offer
+                .menu_reason(SessionAction::StopAndSuspend)
+                .map_or_else(
+                    || environment.ui.stop_and_suspend_help(stops),
+                    str::to_owned,
+                );
             items.push(
                 MenuItem::new(
                     "session-menu-stop-and-suspend",
                     Icon::Stop,
                     "Stop and suspend",
-                    HoverHelp::tooltip(help.clone()),
+                    HoverHelp::tooltip(offer.reason().map_or_else(|| help.clone(), str::to_owned)),
                     Role::MenuItem,
                 )
                 .description(help)
                 .danger()
-                .disabled(unavailable || environment.frozen())
+                .disabled(!offer.is_available())
                 .on_click(item(true)),
             );
         }

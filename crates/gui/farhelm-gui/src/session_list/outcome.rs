@@ -53,6 +53,7 @@ use gpui::{
     Subscription, div, prelude::FluentBuilder as _, px,
 };
 
+use super::availability::{Availability, SessionAction, SessionAvailability};
 use super::{environment, menu};
 use crate::components::{Button, HoverHelp, spinner_icon};
 use crate::host_text::{HostSentence, HostText};
@@ -147,8 +148,9 @@ pub(super) fn row_line(
     ))
 }
 
-/// A recovery click is an ordinary Suspend. Reuse the shown-action and live checks, including the check
-/// for a launch that started after the button was painted. Never let the button turn into Resume.
+/// The post-Stop marker determines whether to show recovery. Only Suspend's availability matters for
+/// the frame, even on a host that cannot be stopped. `begin_shown` rechecks Suspend at the press, so
+/// a new launch can refuse it and a newly suspended environment cannot turn it into Resume.
 pub(crate) fn recovery(
     key: &str,
     surface: &str,
@@ -158,6 +160,7 @@ pub(crate) fn recovery(
     let Tone::RecoverSuspend { host } = current_line(key, cx)?.tone else {
         return None;
     };
+    let launcher_wait = menu::launcher_wait(cx);
     let store = session::current_store(cx)?;
     let collections = store.read(cx).collections();
     let row = collections.get::<SessionRow>(key)?;
@@ -168,19 +171,15 @@ pub(crate) fn recovery(
     let target = menu::Actionable::drawn(key, row.clone(), cx)?;
     // A failed registry refresh withholds plain Stop, but this is Suspend. The retained host can
     // still be suspended with consent. The activity read requires a fresh registry to skip asking.
-    let refusal = crate::launcher::launch::host_lifecycle_refusal(host, cx)
-        .or_else(|| environment::pending(key, env, cx).map(environment::Pending::label))
-        .or_else(|| {
-            menu::refused(key, cx)
-                .then_some("Wait for the current action on this session to finish.")
-        });
-    let help = HoverHelp::tooltip(refusal.unwrap_or_else(|| env.ui.suspend_help()));
+    let suspend = SessionAvailability::of(key, row, collections, launcher_wait, cx)
+        .get(SessionAction::Suspend);
+    let help = HoverHelp::tooltip(suspend.reason().unwrap_or_else(|| env.ui.suspend_help()));
     let frame = window.use_keyed_state(
         SharedString::from(format!("{surface}-recovery-frame-{key}")),
         cx,
-        |_, _| crate::prompt::ActionFrame::<menu::Actionable, Option<&'static str>>::default(),
+        |_, _| crate::prompt::ActionFrame::<menu::Actionable, Availability>::default(),
     );
-    let captured = frame.update(cx, |frame, _| frame.capture(target, refusal, window));
+    let captured = frame.update(cx, |frame, _| frame.capture(target, suspend, window));
     Some(
         Button::new(
             format!("{surface}-recover-suspend-{key}"),
@@ -188,7 +187,7 @@ pub(crate) fn recovery(
             help,
             Role::Button,
         )
-        .disabled(refusal.is_some())
+        .disabled(!suspend.is_available())
         .on_click(move |_, window, cx| {
             let Some(target) = captured.shown() else {
                 return;

@@ -70,13 +70,15 @@ use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity::{self, phase};
 use crate::local_time::Zone;
 use crate::operations::Work;
+use crate::prompt::ActionFrame;
 use crate::session;
 use crate::session_list::age::Age;
+use crate::session_list::availability::{self, SessionAction, SessionAvailability};
 use crate::session_list::environment::{self, Environment};
 use crate::session_list::status::{self, HostLookup};
 use crate::session_list::{menu, outcome};
 use crate::theme::{self, Palette, metrics};
-use crate::{focus, layers};
+use crate::{focus, layers, local_state};
 
 /// The card's keyboard stop, the region over the terminal area, by which tests and the bridge find it.
 pub(crate) const CARD_ID: &str = "session-unavailable";
@@ -311,22 +313,11 @@ pub(crate) fn notice(
 /// visible during deletion, so its card must describe that phase.
 fn environment_notice(mut notice: Notice, host: &HostView, zone: Zone) -> Notice {
     let environment = Environment::of_host(host).map(|environment| environment.ui);
-    notice.resume = match host.state {
-        HostStateView::Suspended { .. } => Some(Offer {
-            host: host.id,
-            environment,
-            stopped: false,
-        }),
-        HostStateView::Stopped {
-            waiting_for_place: false,
-            ..
-        } => Some(Offer {
-            host: host.id,
-            environment,
-            stopped: true,
-        }),
-        _ => None,
-    };
+    notice.resume = crate::hosts::offers::resumable(&host.state).then_some(Offer {
+        host: host.id,
+        environment,
+        stopped: matches!(host.state, HostStateView::Stopped { .. }),
+    });
     let Some(ui) = environment else {
         return notice;
     };
@@ -428,7 +419,9 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
     } else {
         spinner_icon(step, px(SPINNER), accent).into_any_element()
     };
-    let resume = notice.resume.map(|offer| resume_button(key, offer, cx));
+    let resume = notice
+        .resume
+        .and_then(|offer| resume_button(key, offer, window, cx));
     // A refused Resume shows here, the card being where it was pressed; the header leaves it out meanwhile.
     let refused = outcome::current_line(key, cx)
         .filter(|failure| failure.work == Work::Resume && notice.resume.is_some())
@@ -545,10 +538,23 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
 }
 
 /// The card's Resume for `key`'s session, as `offer` says: "Resume" in the primary tier for its own environment, with
-/// the provider's help, or "Resume host" for an ordinary host (the old card's plain button). It sends the session's
-/// Resume (`session_list::environment::resume`), and is unavailable while the session's commands are refused, a Resume
-/// already pending among them.
-fn resume_button(key: &str, offer: Offer, cx: &App) -> Button {
+/// the provider's help, or "Resume host" for an ordinary host. The latter has no environment controls in the
+/// header. Keep a frame for this button alone so either offer has to be shown before a press can resume the host.
+fn resume_button(key: &str, offer: Offer, window: &mut Window, cx: &mut App) -> Option<Button> {
+    let launcher_wait = menu::launcher_wait(cx);
+    let store = session::current_store(cx)?;
+    let collections = store.read(cx).collections();
+    let row = collections.get::<SessionRow>(key)?;
+    let target = menu::Actionable::drawn(key, row.clone(), cx)?;
+    let resume = match offer.environment {
+        Some(_) => SessionAvailability::of(key, row, collections, launcher_wait, cx)
+            .get(SessionAction::Resume),
+        None => availability::standalone_resume(key, row, collections, cx)?,
+    };
+    let frame = window.use_keyed_state("session-unavailable-resume-frame", cx, |_, _| {
+        ActionFrame::<menu::Actionable, availability::Availability>::default()
+    });
+    let captured = frame.update(cx, |frame, _| frame.capture(target, resume, window));
     let (label, tier, help) = match offer.environment {
         Some(ui) => ("Resume", Tier::Primary, ui.resume_help(offer.stopped)),
         None => (
@@ -557,20 +563,36 @@ fn resume_button(key: &str, offer: Offer, cx: &App) -> Button {
             "Resume host: this session continues when its host resumes",
         ),
     };
-    let launch_refusal = crate::launcher::launch::host_lifecycle_refusal(offer.host, cx);
-    let key = key.to_owned();
-    Button::new(
-        RESUME_ID,
-        label,
-        HoverHelp::tooltip(launch_refusal.unwrap_or(help)),
-        Role::Button,
+    Some(
+        Button::new(
+            RESUME_ID,
+            label,
+            HoverHelp::tooltip(resume.reason().unwrap_or(help)),
+            Role::Button,
+        )
+        .help_below()
+        .icon(Icon::Play)
+        .tier(tier)
+        .compact()
+        .disabled(!resume.is_available())
+        .on_click(move |_, _, cx| {
+            let Some(target) = captured.shown() else {
+                return;
+            };
+            if local_state::selected(cx).as_deref() != Some(target.key.as_str())
+                || !shows(&target.key, cx)
+            {
+                return;
+            }
+            let allowed = match offer.environment {
+                Some(_) => target.allows_action(SessionAction::Resume, cx),
+                None => availability::allows_standalone_resume(target, cx),
+            };
+            if allowed {
+                environment::resume(&target.key, offer.host, cx);
+            }
+        }),
     )
-    .help_below()
-    .icon(Icon::Play)
-    .tier(tier)
-    .compact()
-    .disabled(menu::refused(&key, cx) || launch_refusal.is_some())
-    .on_click(move |_, _, cx| environment::resume(&key, offer.host, cx))
 }
 
 /// Whether `key`'s card shows a refused Resume itself (see [`draw`]), so the lines above the terminal leave it out

@@ -37,16 +37,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
-- **Unify duplicated session-action availability logic across UI surfaces (row menu vs. header Stop drift).** When an
-  ordinary host is offline (session state is stale), the open-session header disables **Stop** (`header.rs` checks
-  `row.stale`), while the session row menu still shows **Stop** as clickable (`menu.rs` omits `row.stale`, so clicking
-  it silently refuses at dispatch). Do not just paper over this one `row.stale` check: during planning, examine why
-  availability and dispatch gating drifted across surfaces and look for the systematic fix — auditing where the same
-  session action (Stop, Restart, Replace, Clone, Delete, environment Suspend/Resume, and bulk equivalents) duplicates
-  rules across the row menu, open-session header, interrupted card, and bulk controls, and establishing a mandatory
-  shared-logic pattern so multiple UI elements controlling the same action cannot drift apart. From plan
-  `disposable-billing-safe-stop`. Plan: `plans/queue/unify-session-action-availability.md`.
-
 ## Plan follow-ups
 
 - **Step 1b: main-window running/billing visibility, Hosts panel polish, and shared lifecycle vocabulary.** Part of

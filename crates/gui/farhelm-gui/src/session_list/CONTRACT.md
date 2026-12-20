@@ -57,7 +57,7 @@ reason = "user-visible trash, attention and Replace behavior moved here from INT
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "31 rule summaries come to 5.8 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "34 rule summaries come to 7.0 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -137,6 +137,12 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 
 **Row operations**
 
+- R-08Z5Q: Every surface gets single-session Stop, Stop and suspend, Restart, Restart with, Replace, Replace with,
+  Clone, Delete, Suspend and Resume availability from `session_list::availability`. Use exhaustive `SessionAction` for
+  drawing and `Actionable::allows_action` for the live check before confirmation or direct dispatch. No private
+  availability flags or boolean parameters to select availability checks. Resume host uses the standalone helper, Rename
+  and the status dot share `menu::refused`, and open questions keep visible refusals (surface differences and bulk
+  actions in detail).
 - R-M9ES0: Withhold plain Stop on unresolved hosts, with an explanation. Single-session and bulk Stop recheck the host
   at dispatch.
 - R-VFSWX: Stop and suspend uses typed helm markers to distinguish post-Stop recovery, the neutral deadline notice and
@@ -396,6 +402,30 @@ session Delete reports that it archived a checkout, through ticker steps, and ne
 
 enforced_by: test:crates/gui/farhelm-gui/src/trash/cue/tests.rs::a_confirmed_archive_from_this_window_wiggles_the_can,
 test:crates/gui/farhelm-gui/src/trash/cue/tests.rs::reduced_motion_or_a_hidden_button_plays_nothing
+
+### R-08Z5Q: One availability decision per session action
+
+The row menu, open-session header, caret menus, recovery and unavailable cards, post-Stop recovery and Delete shortcut
+share the decision, including why an action is unavailable (for offline Stop, R-S63QS). The live check can veto a press.
+It cannot change what the user acted on (R-DT3YT, R-2TZ5M). Once a question is open, keep its own guards and show a
+refusal if the operation cannot proceed (R-0GZCQ, R-M9ES0). Silently dropping the answer through `allows_action` would
+look like success.
+
+Keep the surface differences the product specifies (R-KJ5VF).
+
+- The row menu omits Restart and Restart with. The recovery card offers Restart only when resumable and substitutes
+  Replace with for Replace on legacy, Cursor and old Grok sessions (R-ZW3YM, R-2DFP2).
+- A toolbar button can use `Button::busy` to keep an explanation keyboard-reachable where a menu uses
+  `MenuItem::disabled`. An unavailable Restart alone never closes off its caret menu (R-46TP5, R-CTR2H).
+- Header Delete asks even for an ended session where the row can proceed directly, subject to the skip preference
+  (R-PWN9D, R-CR7XB). The Delete shortcut invokes header Delete (R-X3S14).
+
+The unavailable card's **Resume host** targets a standalone host (R-HBM0E). Use the standalone helper in
+`session_list::availability` for both drawing and dispatch. Rename and the status dot check retirement and
+`menu::refused` directly. Quick-launch naming can precede its row (R-4THBT), and drawing a status dot needs no lifecycle
+snapshot (R-WA74T). Bulk eligibility stays in `bulk.rs` (R-RY01J, R-X4PSX).
+
+enforced_by: test:availability.rs::session_action_matrix, test:environment_tests.rs::session_action_parity, review
 
 ### R-M9ES0: When plain Stop is safe
 

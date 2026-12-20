@@ -826,6 +826,14 @@ impl ProviderUi {
         }
     }
 
+    /// Plain session operations need the supervisor now. A launch that can wake the environment has its own path.
+    pub(crate) fn session_suspended_help(self) -> &'static str {
+        match self.0 {
+            ProviderKind::Tensorlake => "This sandbox is suspended. Resume it first.",
+            ProviderKind::Podman => "This container is suspended. Resume it first.",
+        }
+    }
+
     /// The suspended card's explanation: the state, not the Suspend button's instruction again, with the provider's
     /// own cost caveat.
     pub(crate) fn suspended_explanation(self) -> &'static str {

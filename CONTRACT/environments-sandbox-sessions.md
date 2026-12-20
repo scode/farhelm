@@ -124,8 +124,9 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   lost Delete reply.
 - R-TDR5H: The helm saves the seal before its first destruction attempt and, after a restart, tries once to finish each
   remembered deletion.
-- R-4S0RT: During deletion Hosts and the sidebar show the sandbox and its sessions as being deleted; on failure Hosts
-  shows the reason with Retry, and the sidebar attention area shows the reason and opens Hosts (**Details**) for retry.
+- R-4S0RT: During deletion Hosts and the sidebar show the sandbox and its sessions as being deleted, with session
+  actions unavailable. On failure Hosts shows the reason with Retry, and the sidebar attention area shows the reason and
+  opens Hosts (**Details**) for retry.
 - R-DVKFK: Deleting the last two sessions at once can briefly show "the sandbox stays" for one Delete before the other
   seals; the list then corrects it (known gap).
 

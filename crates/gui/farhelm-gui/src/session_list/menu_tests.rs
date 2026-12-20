@@ -988,8 +988,8 @@ fn the_menus_clone_and_replace_with_open_the_launcher_on_their_row(cx: &mut Test
 
 /// Clone and Replace with open the launcher, which R-0762X keeps from opening while a host change runs (or a launch is
 /// pending), so they are drawn unavailable then, as New's button is, and say why, as the menu's plain Replace does.
-/// Specified: with Add host's probe in flight, b's menu draws both with "Wait for the host change to finish" as their
-/// help and painted description, and a click on either leaves the menu open with no launcher.
+/// During Add host's probe, all three choices must explain the same wait in both the menu and hover help.
+/// Pressing any of them must leave the menu open without opening the launcher or a confirmation.
 #[gpui::test]
 fn the_menus_launcher_commands_wait_while_a_host_change_runs(cx: &mut TestAppContext) {
     use super::host_rail::tests::hover_help;
@@ -1003,16 +1003,22 @@ fn the_menus_launcher_commands_wait_while_a_host_change_runs(cx: &mut TestAppCon
         "the premise: the probe is in flight"
     );
     test_support::click(cx, "session-menu-b");
-    let painted = painted(&frame(cx));
-    assert!(
-        painted.iter().filter(|text| *text == WAIT).count() == 2,
-        "exactly Clone and Replace with… describe the wait: {painted:?}"
-    );
-    for item in ["session-menu-clone", "session-menu-replace-with"] {
+    let nodes = frame(cx);
+    for item in [
+        "session-menu-clone",
+        "session-menu-replace-with",
+        "session-menu-replace",
+    ] {
+        assert!(
+            texts_within(&nodes, item)
+                .iter()
+                .any(|text| text.text.as_ref() == WAIT),
+            "{item} describes the wait"
+        );
         assert_eq!(hover_help(cx, item).as_deref(), Some(WAIT), "{item}");
         test_support::click(cx, item);
         assert!(
-            drawn(cx, "session-menu") && !drawn(cx, "launcher"),
+            drawn(cx, "session-menu") && !drawn(cx, "launcher") && !drawn(cx, "prompt"),
             "{item} is unavailable: the menu is still open and the launcher closed"
         );
     }

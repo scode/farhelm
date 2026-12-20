@@ -28,10 +28,9 @@
 //!   A legacy launch (a session from before launch kinds) or a launch naming a retired agent cannot be copied,
 //!   so its card offers the launcher's Replace with in Replace's place. Once the launcher opens, the sidebar shows
 //!   Sessions in place of the Hosts panel, a New handoff like the header's Replace with… (`super::header`). Restart
-//!   and Replace start a session, so they wait for a host change as the header's and the row's do
-//!   (`session_list::menu::launch_wait`). Replace with opens the launcher, so it waits whenever the launcher cannot
-//!   open (`session_list::menu::launcher_wait`: a pending launch as well as a host change), as the row's and the
-//!   header's Replace with do, saying why in its hover help.
+//!   and Replace need the supervisor. The environment can already be frozen while the row still says reachable.
+//!   The card shares the header's action snapshot and uses `session_list::availability` for those waits and for
+//!   Replace with, which can open the launcher even when the launch will first have to wake the host.
 //! - **While it asks.** The card's open Replace question is a lifecycle confirmation like any other, so it refuses the
 //!   session's other lifecycle actions (R-DEXZZ: "While a session has an open lifecycle confirmation or pending
 //!   request, another lifecycle action ... on it is refused"): the header's, the row menu's and the card's own Restart.
@@ -70,6 +69,7 @@ use crate::host_text::HostSentence;
 use crate::operations::Work;
 use crate::prompt::{self, Inline, ShownAction};
 use crate::session::{self, ObservingCurrent, PerSession};
+use crate::session_list::availability::{SessionAction, SessionAvailability, offers_replace_with};
 use crate::session_list::replace_yolo::{self, Surface};
 use crate::session_list::{self, menu, outcome, replace, restart};
 use crate::theme::{self, metrics};
@@ -262,11 +262,6 @@ pub(crate) fn asks(key: &str, cx: &App) -> bool {
     question(key, cx).is_some_and(|question| question.is_open(cx))
 }
 
-/// Launches that can't be copied need an explicit edit in Replace with before the user can start over.
-fn offers_replace_with(row: &SessionRow) -> bool {
-    replace::unavailable(row).is_some()
-}
-
 /// Name the reason the pane has no terminal and what each recovery action does. An interrupted session keeps the
 /// explanation about a reboot or update. The missing-terminal report does not identify a cause.
 /// A saved Grok command gets the header's compatibility refusal before the general advice for retired agents.
@@ -420,9 +415,14 @@ pub(crate) fn draw(
     let palette = theme::palette(cx);
     let question = question.filter(|question| question.is_open(cx));
     let asking = question.is_some();
-    // The card's own open question is among what `refused` counts ([`asks`]); it refuses the card's Restart, but its
-    // Replace stays drawn pressed rather than unavailable, so focus can rest on it and come back to it on Escape.
-    let busy = menu::refused(key, cx) && !asking;
+    // Even a held card with no action snapshot needs to draw its controls. With no store the row alone
+    // supplies the presentation and no handler can pass the shown-frame check.
+    let availability = match session::current_store(cx) {
+        Some(store) => {
+            SessionAvailability::of(key, row, store.read(cx).collections(), launcher_wait, cx)
+        }
+        None => SessionAvailability::of(key, row, &Default::default(), launcher_wait, cx),
+    };
     let text = text(row);
     let name = text.accessible_name();
     let ink = theme::color(palette.fg_0);
@@ -444,18 +444,15 @@ pub(crate) fn draw(
     if let Some(line) = outcome::pane_line(key, cx) {
         lines.push(line.w_full().into_any_element());
     }
-    // Restart and Replace start a session, so they wait for a host change as the header's and the row's do
-    // (`menu::launch_wait`), saying why in place of what they do; busy rather than disabled, so that reason stays
-    // reachable. Replace with waits for the launcher instead (`Drawn::launcher_wait`), the same way.
-    let wait = menu::launch_wait(cx);
     let mut buttons: Vec<AnyElement> = Vec::new();
     if restart::offered(row) {
+        let restart = availability.get(SessionAction::Restart);
         let captured = action.clone();
         buttons.push(
             Button::new(
                 "session-card-restart",
                 "Restart",
-                wait.map_or_else(
+                restart.reason().map_or_else(
                     || HoverHelp::sentence(restart::hover_help(row, "recovery-restart-help")),
                     HoverHelp::tooltip,
                 ),
@@ -465,40 +462,36 @@ pub(crate) fn draw(
             .tier(Tier::Primary)
             // The visible word matches the text's "Restart or Replace"; the name keeps the conversation's promise.
             .accessible_name(restart::offer_label(row))
-            .busy(wait.is_some())
-            .disabled(busy || asking)
+            .busy(restart.is_focusable_wait())
+            .disabled(!restart.is_available() && !restart.is_focusable_wait())
             .on_click(move |_, _, cx| restart_from_card(captured.as_ref(), cx))
             .into_any_element(),
         );
     }
     let replace_button = if offers_replace_with(row) {
         let captured = action.clone();
-        // As in the header's split menu, the launcher can wake a resumable environment but can't open while
-        // the environment is changing or being deleted.
-        let launcher_wait = session_list::environment::of_key(key, cx)
-            .filter(|host| !host.permits_launch_preparation())
-            .map(|_| "Wait for this host to connect")
-            .or(launcher_wait);
+        let launch = availability.get(SessionAction::ReplaceWith);
         Button::new(
             "session-card-replace-with",
             "Replace with",
-            HoverHelp::tooltip(launcher_wait.unwrap_or(
+            HoverHelp::tooltip(launch.reason().unwrap_or(
                 "Replace with: edit the settings, then swap this session for a new one",
             )),
             Role::Button,
         )
         .help_below()
-        // The launcher holds one launch at a time, so a pending launch keeps it from opening as a host change does; the
-        // entry point refuses then anyway (`launcher::entry::new_available`), and this says why rather than look ready.
-        .busy(launcher_wait.is_some())
+        .busy(launch.is_focusable_wait())
+        .disabled(!launch.is_available() && !launch.is_focusable_wait())
         // A New handoff, as the header's Replace with… is (`super::header`, "Into the launcher from Hosts"): once
         // the launcher opens, Sessions shows in place of the Hosts panel, as the old card's did through the header's
         // path.
         .on_click(move |_, window, cx| {
             if let Some(target) = captured.as_ref().and_then(ShownAction::shown)
                 && local_state::selected(cx).as_deref() == Some(target.key.as_str())
-                && target.allows(cx, |row| {
-                    shows_row(&target.key, row, cx) && offers_replace_with(row)
+                && target.allows_action(SessionAction::ReplaceWith, cx)
+                // The launcher can still open from the header after this card swaps back to Replace.
+                && self::row(&target.key, cx).is_some_and(|live| {
+                    shows_row(&target.key, &live, cx) && offers_replace_with(&live)
                 })
                 && launcher::entry::open_replace_with(&target.key, window, cx)
             {
@@ -506,17 +499,21 @@ pub(crate) fn draw(
             }
         })
     } else {
+        let replace = availability.get(SessionAction::Replace);
         Button::new(
             "session-card-replace",
             "Replace",
-            HoverHelp::tooltip(wait.unwrap_or_else(|| replace::menu_help(row))),
+            HoverHelp::tooltip(replace.reason().unwrap_or_else(|| replace::menu_help(row))),
             Role::Button,
         )
         .help_below()
-        .busy(wait.is_some())
+        // Its own question refuses a second Replace. Leave the trigger pressed and focusable so
+        // Escape can return there, even though the other controls are unavailable.
+        .busy(replace.is_focusable_wait())
+        .disabled(!asking && !replace.is_available() && !replace.is_focusable_wait())
         .expanded(asking)
         .on_click(move |_, window, cx| {
-            if let Some(target) = action.as_ref().and_then(ShownAction::shown) {
+            if !asking && let Some(target) = action.as_ref().and_then(ShownAction::shown) {
                 let mark = Mark::take(cx);
                 let _ = pane.update(cx, |pane, cx| {
                     pane.replace_from_card(target, &mark, window, cx)
@@ -524,12 +521,7 @@ pub(crate) fn draw(
             }
         })
     };
-    buttons.push(
-        replace_button
-            .tier(Tier::Primary)
-            .disabled(busy)
-            .into_any_element(),
-    );
+    buttons.push(replace_button.tier(Tier::Primary).into_any_element());
     let yolo = replace_yolo::shown(key, Surface::Card, cx);
     let card = div()
         .id("session-interrupted-card")
@@ -596,15 +588,10 @@ pub(crate) fn draw(
 /// (the accepted gap of R-A8JR4).
 /// The shown row supplies the guard while the current row still offers Restart on this card.
 fn restart_from_card(snapshot: Option<&ShownAction<menu::Actionable>>, cx: &mut App) {
-    use session_list::environment::{self, Environment};
-
     if let Some(target) = snapshot.and_then(ShownAction::shown)
         && local_state::selected(cx).as_deref() == Some(target.key.as_str())
-        && target.allows(cx, |row| {
-            shows_row(&target.key, row, cx)
-                && restart::offered(row)
-                && !environment::of_key(&target.key, cx).is_some_and(Environment::frozen)
-        })
+        && shows(&target.key, cx)
+        && target.allows_action(SessionAction::Restart, cx)
     {
         restart::send(&target.key, false, cx);
     }
@@ -623,7 +610,8 @@ impl SessionPane {
     ) {
         let key = &target.key;
         if self.open_key(cx).as_ref() != Some(key)
-            || !target.allows(cx, |row| shows_row(key, row, cx))
+            || !shows(key, cx)
+            || !target.allows_action(SessionAction::Replace, cx)
         {
             return;
         }

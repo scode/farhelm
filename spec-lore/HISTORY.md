@@ -1010,6 +1010,9 @@ retired: R-ZP6WB
   recording and showing the settings the agent actually took at launch, which would add state only to repeat what the
   session's status line already shows; source: the maintainer's planning answers of 2026-12-13 for the
   `direct-agent-surface-and-composer` plan (triage outcome `trailing-launch-settings-description.md`).
+- 2026-12-20 (R-S63QS): the maintainer confirmed that the row menu and open-session top bar should both disable Stop and
+  Stop and suspend with an offline explanation when the host is unreachable. Plain bulk Stop keeps its existing
+  eligibility rules. Source: planning answers for `unify-session-action-availability`.
 
 ## Deleting sessions
 

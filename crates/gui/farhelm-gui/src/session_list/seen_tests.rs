@@ -245,7 +245,7 @@ fn a_refused_toggle_shows_on_the_row_until_the_next_operation(cx: &mut TestAppCo
 /// toggle is such a request (the old app ran it beside them). Other sessions stay usable. Specified: with b's toggle
 /// sent and unanswered, each of Rename, the toggle, Replace, Stop and Delete in b's menu ignores a click (the menu stays
 /// open and asks nothing), and a click on b's dot sends nothing more and does not open b; a's Replace still asks; once
-/// the toggle is answered, b's Replace asks.
+/// the toggle is answered, b's Replace asks. The held dot reports status without advertising a second toggle.
 #[gpui::test]
 fn a_pending_toggle_makes_the_sessions_other_actions_unavailable(cx: &mut TestAppContext) {
     let rows = [(session("a"), 0), (unseen("b"), 0)];
@@ -258,6 +258,13 @@ fn a_pending_toggle_makes_the_sessions_other_actions_unavailable(cx: &mut TestAp
     };
     let pending = pending.id;
 
+    assert!(
+        test_support::frame(cx)
+            .iter()
+            .any(|node| node.element_id.as_deref() == Some("session-seen-b")
+                && node.role == Some(gpui::Role::Status)
+                && !node.flags.click)
+    );
     test_support::click(cx, "session-menu-b");
     for item in [
         "session-menu-rename",
