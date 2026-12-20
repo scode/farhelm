@@ -1199,10 +1199,10 @@ pub struct SupervisorClient {
     /// Bidirectional raw TCP channels. Their futures own route retirement;
     /// demux only appends bounded bytes or publishes credit/terminal state.
     tcp_relays: Mutex<HashMap<u32, Arc<farhelm_proto::tcp_relay::TcpRelayState>>>,
-    /// Recipe listeners have one owner on a connection. The synchronous lock
+    /// Outbound tunnels have one owner on a connection. The synchronous lock
     /// also lets cancellation withdraw an event receiver without an async task.
     tcp_tunnel_claim: std::sync::Mutex<tcp_relays::TunnelClaim>,
-    /// Admission includes events queued for the recipe manager and destination
+    /// Admission includes events queued for the tunnel manager and destination
     /// dials, not just channels which have already begun forwarding bytes.
     tcp_tunnel_admission: Arc<Semaphore>,
     /// The connection-wide ration of bulk frames allowed to occupy the
@@ -1745,10 +1745,10 @@ impl SupervisorClient {
         Self::start_for_host_with_heartbeat(r, w, handler, host, helm, false, None).await
     }
 
-    /// Tensorlake connections enable `heartbeat`: the writer emits an empty
-    /// channel-zero data frame every 30 seconds, independently of requests or
-    /// cache work. This existing no-op frame is tolerated by older peers too;
-    /// it becomes a liveness contract only when the remote helper opts in.
+    /// Enable `heartbeat` when the proxy has an input deadline (environments
+    /// and ordinary SSH hosts with outbound tunnels). The writer emits an
+    /// empty channel-zero data frame every 30 seconds, independently of requests
+    /// or cache work. See R-GFD8X for compatibility with older peers.
     pub(crate) async fn start_for_host_with_heartbeat<R, W>(
         r: R,
         w: W,

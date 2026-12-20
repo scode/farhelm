@@ -23,6 +23,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   protocol avoids that extra channel lifetime; source: I0682.4.
 - undated (R-JXS9S): the provider trait replaced a Tensorlake-only status source; source: I0593.1.
 
+- 2026-12-19 (R-V1376, R-PNGPJ, R-6AJ10): The maintainer approved the supervisor connection's watchdog for ordinary SSH
+  hosts with outbound tunnels in the `ssh-host-outbound-tunnels` plan. The claim lifetime stays the same for both
+  sources of mappings. An SSH host edit can revoke access immediately by retiring that connection.
+
 ## Schema
 
 - undated (R-9C2HG): helm schema 71 added the `tensorlake_recipes` table; source: I0646.1.

@@ -1012,6 +1012,14 @@ impl Drop for ProvisionLockGuard {
 #[derive(Clone)]
 struct ActorStatus {
     state: HostState,
+    /// A tunnel save must also reach an accepted SSH connection still
+    /// acquiring its leases. Keep it unroutable until Connected, and weak
+    /// so cancellation of the hook can't keep its transport alive.
+    setting_up_tunnels: std::sync::Weak<SupervisorClient>,
+    /// Watchdog setting for which this actor has already redialed once.
+    /// A changed save resets it even during dial, when there is no client
+    /// to withdraw. This includes clearing and then restoring the list.
+    watchdog_retry: Option<bool>,
     /// Published under the same withdrawal guard as the attempt's state.
     connection_failure: Option<ConnectionFailure>,
     client: Option<Arc<SupervisorClient>>,
@@ -1127,6 +1135,18 @@ struct Takeover {
     host_identity: String,
     owner_revision: String,
     dialed: DialedAs,
+}
+
+impl ActorStatus {
+    /// A manager withdrawal also ends an SSH connection whose tunnels
+    /// can already be listening before the host is available for routing.
+    /// The actor's own publication takes only the public client, since
+    /// publishing Connected promotes the very connection being set up.
+    fn withdraw_connection(&mut self) -> Option<Arc<SupervisorClient>> {
+        self.watchdog_retry = None;
+        let pending = std::mem::take(&mut self.setting_up_tunnels);
+        self.client.take().or_else(|| pending.upgrade())
+    }
 }
 
 /// An out-of-band request from the manager to one actor: stop whatever you
@@ -1409,6 +1429,9 @@ pub struct ConnectionManager {
     /// find no connected host. `AppState` asserts that when it is assembled.
     /// `None` only for managers built without provisioning (most tests).
     credential_delivery: Option<Arc<crate::provisioning::credential_delivery::CredentialDelivery>>,
+    /// Ordinary SSH hosts own their mappings independently of any recipes
+    /// for containers they happen to run.
+    host_tunnels: Arc<crate::tensorlake::tunnels::Tunnels>,
     /// The place checks published by AppState. Adoption withdraws their
     /// evidence at the same boundary as it withdraws the old connection.
     podman_places:
@@ -1862,6 +1885,7 @@ impl ConnectionManager {
             transport,
             providers,
             credential_delivery,
+            host_tunnels: Default::default(),
             podman_places: Default::default(),
             cadence,
             #[cfg(test)]
@@ -1947,7 +1971,7 @@ impl ConnectionManager {
             handle.status.send_modify(|status| {
                 status.state = shown;
                 status.connection_failure = None;
-                withdrawn = status.client.take();
+                withdrawn = status.withdraw_connection();
                 status.live_sessions = None;
                 status.incarnation = self
                     .incarnations
@@ -2012,6 +2036,74 @@ impl ConnectionManager {
         &self,
     ) -> Option<&Arc<crate::provisioning::credential_delivery::CredentialDelivery>> {
         self.credential_delivery.as_ref()
+    }
+
+    /// The SSH host's own live lease. Its containers have separate leases
+    /// in their provider, even when they share the SSH transport.
+    pub(crate) fn host_tunnel_view(
+        &self,
+        host: HostId,
+    ) -> Option<farhelm_proto::tensorlake::TunnelView> {
+        self.host_tunnels.view(host)
+    }
+
+    /// Observe the synchronous wake request even if the actor hasn't yet
+    /// been scheduled to dial. A dial count alone misses that ordering.
+    #[cfg(test)]
+    pub(crate) fn nudge_revision(&self, host: HostId) -> u64 {
+        let map = self.actors.lock().expect("actor map mutex poisoned");
+        map.actors[&host].nudge.borrow().revision
+    }
+
+    /// Withdraw only an already accepted connection after a changed save.
+    /// The route holds the host write lock and bumps the feed for the save.
+    /// An attempt still dialing will read the new list itself. Going through
+    /// Retry here would also lift sign-in freezes and wake parked hosts.
+    pub(crate) fn host_tunnels_changed(&self, host: HostId) {
+        let withdrawn = {
+            let map = self.actors.lock().expect("actor map mutex poisoned");
+            let Some(handle) = map.actors.get(&host) else {
+                return;
+            };
+            let mut withdrawn = None;
+            handle.status.send_if_modified(|status| {
+                if status.hold.is_some() || handle.nudge.is_closed() {
+                    return false;
+                }
+                withdrawn = status.withdraw_connection();
+                if withdrawn.is_none() {
+                    return false;
+                }
+                // The same token guards the initial Connected publication.
+                // Changing it here closes the gap between loading and serving.
+                // The actor will already see Connecting when it next logs.
+                if status.state.phase() != "connecting" {
+                    info!(
+                        host,
+                        kind = ?handle.row.kind,
+                        destination = display_destination(&handle.row),
+                        from = status.state.phase(),
+                        to = "connecting",
+                        "outbound tunnels changed, reconnecting the host"
+                    );
+                }
+                status.incarnation = self
+                    .incarnations
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                status.live_sessions = None;
+                status.connection_failure = None;
+                status.state = HostState::Connecting {
+                    attempt: 0,
+                    stage: ConnectionStage::WaitingToConnect,
+                    last_error: None,
+                };
+                handle.nudge(true, None);
+                true
+            });
+            withdrawn
+        };
+        // Closing this channel leaves the shared SSH master available.
+        retire_withdrawn(withdrawn);
     }
 
     /// Re-read ownership under the ordinary provisioning lock before I/O.
@@ -2106,7 +2198,7 @@ impl ConnectionManager {
             // A task abort does not close client clones retained by a caller.
             // Withdraw first, then retire after releasing the map lock.
             handle.status.send_modify(|status| {
-                if let Some(client) = status.client.take() {
+                if let Some(client) = status.withdraw_connection() {
                     withdrawn.push(client);
                 }
             });
@@ -2162,7 +2254,7 @@ impl ConnectionManager {
                         // client is withdrawn here and retired with the
                         // others once the map lock is released.
                         previous.status.send_modify(|status| {
-                            if let Some(client) = status.client.take() {
+                            if let Some(client) = status.withdraw_connection() {
                                 withdrawn.push(client);
                             }
                         });
@@ -2208,7 +2300,7 @@ impl ConnectionManager {
                                 stage: ConnectionStage::WaitingToConnect,
                                 last_error: None,
                             };
-                            withdrawn = status.client.take();
+                            withdrawn = status.withdraw_connection();
                             // Retargeting drops an identity-less host's
                             // in-memory list with its connection: those
                             // sessions belonged to the address the user
@@ -2299,6 +2391,8 @@ impl ConnectionManager {
     /// before releasing its start gate.
     fn spawn_actor(&self, row: HostRow, startup: bool) -> ActorHandle {
         let status = Arc::new(watch::Sender::new(ActorStatus {
+            setting_up_tunnels: Default::default(),
+            watchdog_retry: None,
             connection_failure: None,
             state: HostState::Connecting {
                 attempt: 0,
@@ -2339,6 +2433,7 @@ impl ConnectionManager {
             transport: Arc::clone(&self.transport),
             providers: self.providers.clone(),
             credential_delivery: self.credential_delivery.clone(),
+            host_tunnels: Arc::clone(&self.host_tunnels),
             cadence: self.cadence.clone(),
             status: Arc::clone(&status),
             #[cfg(test)]
@@ -2441,7 +2536,7 @@ impl ConnectionManager {
                 status.state = HostState::Retired {
                     reason: reason.to_string(),
                 };
-                withdrawn = status.client.take();
+                withdrawn = status.withdraw_connection();
                 status.live_sessions = None;
                 status.incarnation =
                     incarnations.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3526,7 +3621,7 @@ impl ConnectionManager {
                 stage: ConnectionStage::WaitingToConnect,
                 last_error: None,
             };
-            withdrawn = status.client.take();
+            withdrawn = status.withdraw_connection();
             status.live_sessions = None;
             status.incarnation = self
                 .incarnations
@@ -3857,7 +3952,7 @@ impl ConnectionManager {
             // task skips the retirement: withdraw it here, as `stop_actor`
             // does, and retire it once the map lock is released.
             previous.status.send_modify(|status| {
-                withdrawn = status.client.take();
+                withdrawn = status.withdraw_connection();
             });
             previous.task.abort();
         }
@@ -3909,7 +4004,7 @@ impl ConnectionManager {
                 Some(handle) => {
                     let mut withdrawn = None;
                     handle.status.send_modify(|status| {
-                        withdrawn = status.client.take();
+                        withdrawn = status.withdraw_connection();
                     });
                     handle.task.abort();
                     (true, withdrawn)
@@ -3989,7 +4084,7 @@ impl ConnectionManager {
         for (_, handle) in map.actors.drain() {
             handle
                 .status
-                .send_modify(|status| withdrawn.extend(status.client.take()));
+                .send_modify(|status| withdrawn.extend(status.withdraw_connection()));
             handle._abort_actor.0.abort();
             tasks.push(handle.task);
         }
@@ -4032,6 +4127,7 @@ struct HostActor {
     /// The manager's credential delivery service, for an ordinary SSH host's
     /// connected hook (see [`ConnectionManager`]'s field of the same name).
     credential_delivery: Option<Arc<crate::provisioning::credential_delivery::CredentialDelivery>>,
+    host_tunnels: Arc<crate::tensorlake::tunnels::Tunnels>,
     cadence: Cadence,
     status: Arc<watch::Sender<ActorStatus>>,
     /// This actor's manager's test gate; see [`DuplicateGateSlot`].
@@ -4333,6 +4429,7 @@ enum AttemptOutcome {
     /// Hello succeeded and the identity question was settled.
     Connected {
         client: Arc<SupervisorClient>,
+        watchdog_enabled: bool,
         identity: Option<String>,
         build_version: String,
     },
@@ -4946,19 +5043,40 @@ impl HostActor {
                     client,
                     identity,
                     build_version,
+                    watchdog_enabled,
                 } => {
                     stopped = StoppedEpisode::default();
+                    if row.kind.has_own_tunnels() {
+                        // Register before the first await. An earlier save is
+                        // visible to our read, a later one retires this client
+                        // even if serve hasn't published it yet.
+                        self.status.send_if_modified(|status| {
+                            if status.incarnation == incarnation && status.hold.is_none() {
+                                status.setting_up_tunnels = Arc::downgrade(&client);
+                            }
+                            false
+                        });
+                    }
                     // Drop the forwards before acknowledging a suspend or
                     // removal hold, including cancellation of this task.
-                    // Recipe loading can wait on storage. A hold must cancel
+                    // Tunnel loading can wait on storage. A hold must cancel
                     // that acquisition too, or a late read could claim ports
                     // after Suspend has already retired the connection.
-                    let _connected_resources = tokio::select! {
+                    let resources = tokio::select! {
+                        biased;
                         request = next_nudge(&mut nudge) => {
                             active |= request.fresh_window;
-                            continue;
+                            None
                         }
-                        resources = self.connected_resources(&row, Arc::clone(&client)) => resources,
+                        resources = self.connected_resources(&row, Arc::clone(&client), watchdog_enabled) => resources,
+                    };
+                    let Some(_connected_resources) = resources else {
+                        self.status.send_if_modified(|status| {
+                            status.setting_up_tunnels = Default::default();
+                            false
+                        });
+                        client.retire();
+                        continue;
                     };
                     self.serve(
                         client,
@@ -5642,6 +5760,7 @@ impl HostActor {
         client: Arc<SupervisorClient>,
         identity: Option<String>,
         build_version: String,
+        watchdog_enabled: bool,
         progress: &AttemptProgress,
     ) -> AttemptOutcome {
         let enabled = row.kind.is_remote();
@@ -5670,6 +5789,7 @@ impl HostActor {
             client,
             identity,
             build_version,
+            watchdog_enabled,
         }
     }
 
@@ -5836,8 +5956,8 @@ impl HostActor {
         }
     }
 
-    /// Acquire provider-owned leases inside the actor's cancellable hook.
-    /// Managers assembled without a provider own none.
+    /// Acquire connection-scoped leases inside the actor's cancellable hook.
+    /// None means the connection is obsolete and needs another dial.
     ///
     /// An ordinary host has no provider, but an ordinary SSH host's
     /// credentials are delivered over this very connection: the delivery
@@ -5854,27 +5974,73 @@ impl HostActor {
         &self,
         row: &HostRow,
         client: Arc<SupervisorClient>,
-    ) -> ConnectedResources {
+        watchdog_enabled: bool,
+    ) -> Option<ConnectedResources> {
         if let Some(delivery) = &self.credential_delivery {
             delivery.settle_take_over(row, &client, &self.events).await;
         }
         let Some(kind) = row.kind.environment_provider() else {
-            let Some(delivery) = &self.credential_delivery else {
-                return ConnectedResources::default();
-            };
-            return ConnectedResources {
-                _credentials: delivery.connect_supervisor(row, client, &self.events).await,
-                ..ConnectedResources::default()
-            };
+            let mut resources = ConnectedResources::default();
+            // A credential replacement must find this client even if the
+            // tunnel read stalls. Tunnel access is independent of delivery.
+            if let Some(delivery) = &self.credential_delivery {
+                resources._credentials = delivery
+                    .connect_supervisor(row, Arc::clone(&client), &self.events)
+                    .await;
+            }
+            if row.kind.has_own_tunnels() {
+                let mut definitions = self
+                    .store
+                    .tunnels_for_host(row.id)
+                    .await
+                    .map_err(|_| "Farhelm could not read this host's outbound tunnels");
+                // A save during dial can change the need for the watchdog
+                // in either direction. Only another dial can change stdio's
+                // argv. If even that dial disagrees, keep the host usable
+                // and fail the tunnels instead of spinning up SSH forever.
+                let needs_watchdog = definitions.as_ref().map(|list| !list.is_empty());
+                if let Ok(needed) = needs_watchdog
+                    && needed != watchdog_enabled
+                {
+                    let mut retry = false;
+                    self.status.send_if_modified(|status| {
+                        if status.setting_up_tunnels.ptr_eq(&Arc::downgrade(&client)) {
+                            retry = status.watchdog_retry.replace(needed) != Some(needed);
+                        }
+                        false
+                    });
+                    if retry {
+                        return None;
+                    }
+                    definitions = Err(
+                        "Farhelm couldn't set up outbound tunnels. Choose Retry from this host's menu to reconnect.",
+                    );
+                }
+                // Serialize starting the worker with a save withdrawing this
+                // client. A late read must never reauthorize an old mapping.
+                let status = self.status.borrow();
+                if status.hold.is_some()
+                    || !status.setting_up_tunnels.ptr_eq(&Arc::downgrade(&client))
+                {
+                    return None;
+                }
+                resources._tunnels = self.host_tunnels.start_host(
+                    row.id,
+                    definitions,
+                    client,
+                    Arc::clone(&self.events),
+                );
+            }
+            return Some(resources);
         };
-        match self.providers.get(kind) {
+        Some(match self.providers.get(kind) {
             Ok(provider) => {
                 provider
                     .connected(row, client, Arc::clone(&self.events))
                     .await
             }
             Err(_) => ConnectedResources::default(),
-        }
+        })
     }
 
     /// Clear precisely the approval this attempt settled without publishing
@@ -5897,6 +6063,7 @@ impl HostActor {
             io: (reader, writer),
             ssh,
             tailscale_peer,
+            watchdog_enabled,
         } = match self.transport.connect(row).await {
             Ok(connection) => connection,
             Err(error) => {
@@ -5966,7 +6133,7 @@ impl HostActor {
                     .as_ref()
                     .map(|approval| approval.owner_revision.clone()),
             },
-            row.kind.environment_provider().is_some(),
+            watchdog_enabled,
             tailscale_peer,
         );
         tokio::pin!(hello);
@@ -6182,7 +6349,7 @@ impl HostActor {
                 "the host's supervisor reported no identity; connecting without a session cache"
             );
             return self
-                .accepted_connection(row, client, None, build_version, progress)
+                .accepted_connection(row, client, None, build_version, watchdog_enabled, progress)
                 .await;
         };
 
@@ -6212,8 +6379,15 @@ impl HostActor {
                     destination = %self.destination(),
                     "host identity confirmed at hello"
                 );
-                self.accepted_connection(row, client, Some(identity), build_version, progress)
-                    .await
+                self.accepted_connection(
+                    row,
+                    client,
+                    Some(identity),
+                    build_version,
+                    watchdog_enabled,
+                    progress,
+                )
+                .await
             }
             Ok(FirstContactOutcome::Mismatch { recorded, reported }) => {
                 // Nothing was written — the store's API guarantees that,
@@ -7170,6 +7344,10 @@ impl HostActor {
                 status.connection_failure = diagnostic;
             }
             status.state = state;
+            status.setting_up_tunnels = Default::default();
+            if client.is_some() {
+                status.watchdog_retry = None;
+            }
             status.client = client;
             status.live_sessions = live_sessions;
             // Not part of `observable_change`: nothing outside the manager
@@ -8942,6 +9120,7 @@ mod tests {
         let baseline = Arc::strong_count(&client);
         let outcome = AttemptOutcome::Connected {
             client: Arc::clone(&client),
+            watchdog_enabled: false,
             identity: Some("identity-a".to_string()),
             build_version: "peer-build".to_string(),
         };
@@ -9209,6 +9388,9 @@ mod tests {
         /// The accepted peer receives placement but never acknowledges it. This must
         /// expire under the connection deadline before any usable client is published.
         silent_browser: bool,
+        /// Hold a dial after the proxy chose its watchdog but before the
+        /// actor can take the connection's snapshot of tunnel destinations.
+        browser_gate: Option<Arc<tokio::sync::Semaphore>>,
         /// Refuse placement explicitly, preserving the normal retry/failure contract.
         browser_error: Option<String>,
         /// The peer completes the handshake and then never answers a
@@ -9263,6 +9445,7 @@ mod tests {
                 list_error: None,
                 silent_hello: false,
                 silent_browser: false,
+                browser_gate: None,
                 browser_error: None,
                 silent_list: false,
                 close_on_list: false,
@@ -9512,12 +9695,16 @@ mod tests {
                     heartbeats: self.heartbeats.clone(),
                     id,
                 };
+                let watchdog_enabled =
+                    host.kind.environment_provider().is_some() || script.stdin_idle_limit.is_some();
                 tokio::spawn(run_peer(theirs, script, peer, kill));
                 let (r, w) = tokio::io::split(ours);
-                Ok(TransportConnection::plain((
+                let mut connection = TransportConnection::plain((
                     Box::new(r) as Box<dyn AsyncRead + Send + Unpin>,
                     Box::new(w) as Box<dyn AsyncWrite + Send + Unpin>,
-                )))
+                ));
+                connection.watchdog_enabled = watchdog_enabled;
+                Ok(connection)
             })
         }
 
@@ -9673,6 +9860,9 @@ mod tests {
                     .unwrap_or_default();
                 if current.silent_browser {
                     continue;
+                }
+                if let Some(gate) = &current.browser_gate {
+                    gate.acquire().await.unwrap().forget();
                 }
                 let reply = match current.browser_error {
                     Some(message) => ControlMsg::Error {
@@ -13414,6 +13604,215 @@ mod tests {
         );
     }
 
+    /// A save while the host waits for adoption must leave that decision
+    /// with the user. Observe the wake request itself, since a dial count
+    /// taken before the actor runs would also pass after a mistaken wake.
+    #[farhelm_testtrace::test]
+    async fn saving_tunnels_does_not_nudge_an_identity_mismatch() {
+        let fixture = fixture(Cadence::default(), |store, transport| async move {
+            let host = store
+                .add_ssh_host("changed.example", None, None)
+                .await
+                .unwrap();
+            record_contact(&store, host, "old").await;
+            transport.set_script(host, Script::default());
+        })
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        let manager = &fixture.manager;
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            manager.wait_for_state(host, |state| {
+                matches!(state, HostState::IdentityMismatch { .. })
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let before = manager.nudge_revision(host);
+        let tunnel = farhelm_proto::recipes::Tunnel {
+            sandbox_port: 8080,
+            host: "localhost".into(),
+            port: 8000,
+        };
+        assert!(
+            fixture
+                .store
+                .save_host_tunnels(host, vec![tunnel], Some("old".into()))
+                .await
+                .unwrap()
+        );
+        manager.host_tunnels_changed(host);
+        assert_eq!(manager.nudge_revision(host), before);
+    }
+
+    /// The scripted transport leaves the watchdog off even on a fresh
+    /// dial. Stop after one redial, report the failure with no listeners,
+    /// and let the next changed save replace this connection as usual.
+    #[farhelm_testtrace::test]
+    async fn a_repeated_watchdog_mismatch_fails_tunnels_without_a_dial_loop() {
+        use farhelm_proto::tensorlake::TunnelState;
+        let fixture = fixture(Cadence::default(), |store, transport| async move {
+            let host = store
+                .add_ssh_host("plain.example", None, None)
+                .await
+                .unwrap();
+            let tunnel = farhelm_proto::recipes::Tunnel {
+                sandbox_port: 8080,
+                host: "localhost".into(),
+                port: 8000,
+            };
+            assert!(
+                store
+                    .save_host_tunnels(host, vec![tunnel], None)
+                    .await
+                    .unwrap()
+            );
+            transport.set_script(host, Script::default());
+        })
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        let manager = &fixture.manager;
+        let bound = Duration::from_secs(10);
+        tokio::time::timeout(bound, manager.wait_for_state(host, HostState::is_connected))
+            .await
+            .expect("watchdog mismatch never settled")
+            .unwrap();
+        let mut view = manager.host_tunnels.subscribe(host).unwrap();
+        tokio::time::timeout(
+            bound,
+            view.wait_for(|view| matches!(view.state, TunnelState::Failed { .. })),
+        )
+        .await
+        .expect("the tunnel failure was not published")
+        .unwrap();
+        assert!(view.borrow().tunnels.is_empty());
+        assert_eq!(fixture.transport.attempts(host).len(), 2);
+        assert!(
+            fixture
+                .store
+                .save_host_tunnels(host, vec![], Some("identity-a".into()))
+                .await
+                .unwrap()
+        );
+        manager.host_tunnels_changed(host);
+        tokio::time::timeout(bound, manager.wait_for_state(host, HostState::is_connected))
+            .await
+            .expect("clearing the tunnels did not restore a plain connection")
+            .unwrap();
+        assert_eq!(fixture.transport.attempts(host).len(), 3);
+        assert!(manager.host_tunnel_view(host).is_none());
+    }
+
+    /// Save the first tunnel after stdio has started without its watchdog.
+    /// The dial must finish undisturbed and be replaced before claiming any
+    /// ports. Clear it on the replacement after acquiring the lease but
+    /// before publishing Connected. A save checking only the public client
+    /// would leave the revoked mapping active for the whole connection.
+    #[farhelm_testtrace::test]
+    async fn ssh_tunnel_saves_during_dial_and_before_publication_replace_obsolete_connections() {
+        let destination = "tunnel.example";
+        let browser = Arc::new(tokio::sync::Semaphore::new(0));
+        let gate = Arc::clone(&browser);
+        let (fixture, publication) = fixture_before_start(
+            Cadence::default(),
+            |store, transport| async move {
+                let host = store.add_ssh_host(destination, None, None).await.unwrap();
+                transport.set_script(
+                    host,
+                    Script {
+                        browser_gate: Some(gate),
+                        ..Script::default()
+                    },
+                );
+            },
+            |manager| install_gate(&manager.connect_gate, destination),
+        )
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        let manager = &fixture.manager;
+        let mut requests = fixture.transport.browser_requests.subscribe();
+        let bound = Duration::from_secs(10);
+        drop(
+            tokio::time::timeout(bound, requests.wait_for(|log| log.contains(&(host, true))))
+                .await
+                .expect("peer never reached final setup")
+                .unwrap(),
+        );
+        assert!(matches!(
+            manager.status(host).unwrap().state,
+            HostState::Connecting {
+                stage: ConnectionStage::SettingUp,
+                ..
+            }
+        ));
+        let tunnel = farhelm_proto::recipes::Tunnel {
+            sandbox_port: 8080,
+            host: "localhost".into(),
+            port: 8000,
+        };
+        let identity = Some("identity-a".to_string());
+        assert!(
+            fixture
+                .store
+                .save_host_tunnels(host, vec![tunnel.clone()], identity.clone())
+                .await
+                .unwrap()
+        );
+        manager.host_tunnels_changed(host);
+        assert_eq!(
+            manager.nudge_revision(host),
+            0,
+            "save interrupted a pending dial"
+        );
+        fixture.transport.edit(host, |script| {
+            script.browser_gate = None;
+            script.stdin_idle_limit = Some(Duration::from_secs(120));
+        });
+        browser.add_permits(1);
+        tokio::time::timeout(bound, publication.reached.notified())
+            .await
+            .expect("no connection reached publication");
+        assert_eq!(
+            fixture.transport.attempts(host).len(),
+            2,
+            "the first connection lacked a watchdog"
+        );
+        assert!(status_client(manager, host).is_none());
+        assert_eq!(
+            manager.host_tunnel_view(host).unwrap().tunnels,
+            vec![tunnel]
+        );
+        tokio::time::timeout(bound, fixture.transport.wait_for_closures(host, 1))
+            .await
+            .unwrap();
+
+        assert!(
+            fixture
+                .store
+                .save_host_tunnels(host, vec![], identity)
+                .await
+                .unwrap()
+        );
+        fixture
+            .transport
+            .edit(host, |script| script.stdin_idle_limit = None);
+        manager.host_tunnels_changed(host);
+        // The actor is still at the gate, so only the save can retire this
+        // client. Waiting until serve runs would miss a leaked connection.
+        tokio::time::timeout(bound, fixture.transport.wait_for_closures(host, 2))
+            .await
+            .expect("save left the unpublished transport alive");
+        *manager.connect_gate.lock().unwrap() = None;
+        publication.release.notify_one();
+        tokio::time::timeout(bound, manager.wait_for_state(host, HostState::is_connected))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fixture.transport.attempts(host).len(), 3);
+        assert!(manager.host_tunnel_view(host).is_none());
+    }
+
     /// `retry_now` against a connected host is a RECONNECT, not a nudged
     /// refresh.
     ///
@@ -16050,6 +16449,7 @@ mod tests {
             transport: ScriptedTransport::new(),
             providers: Providers::default(),
             credential_delivery: None,
+            host_tunnels: Default::default(),
             podman_places: Default::default(),
             cadence: Cadence::default(),
             duplicate_gate: DuplicateGateSlot::default(),

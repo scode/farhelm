@@ -34,3 +34,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-19 (R-9242Z): The maintainer extended the preceding decision to setup preflights. SSH error text after a
   question can appear in the local GUI and Copy where offered. It stays out of logs, including automatic Update
   failures, persistent state and agent replies. Source is decision 2 of the redaction-audit plan.
+- 2026-12-19 (R-6E396, R-37Z8X): The maintainer approved the watchdog for ordinary SSH supervisor connections with
+  outbound tunnels in the `ssh-host-outbound-tunnels` plan. Keeping it off other ordinary SSH connections lets an older
+  helper that rejects the option still reach the hello, in particular during Update discovery.

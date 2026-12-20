@@ -1,8 +1,8 @@
-//! Recipe tunnels share the supervisor connection's lifetime and transport.
+//! Outbound tunnels share the supervisor connection's lifetime and transport.
 //!
-//! Both providers use this same listener lease. The supervisor reports a
-//! claimed port, never a destination: every dial uses the recipe snapshot
-//! retained here, so a sandbox cannot redirect the helm to another service.
+//! The supervisor reports a claimed port. Every dial uses the helm's own
+//! snapshot of the recipe or SSH host settings for this connection, so the
+//! remote host cannot redirect the helm to another service.
 
 use super::Tensorlake;
 use crate::{
@@ -39,7 +39,7 @@ impl Tunnels {
     /// Lifecycle tests observe readiness and worker termination directly,
     /// without a poll that could outlive the resource being measured.
     #[cfg(test)]
-    pub(super) fn subscribe(&self, host: HostId) -> Option<watch::Receiver<TunnelView>> {
+    pub(crate) fn subscribe(&self, host: HostId) -> Option<watch::Receiver<TunnelView>> {
         self.views
             .lock()
             .expect("tunnel views poisoned")
@@ -91,14 +91,26 @@ impl Tunnels {
         client: Arc<SupervisorClient>,
         events: Arc<FleetEvents>,
     ) -> Option<TunnelLease> {
-        self.start_with_fake(store, host, recipe, client, events, String::new(), None)
+        self.start_with_fake(store, host, recipe, client, events, None)
             .await
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the tunnel fake (`super::e2e`) adds sandbox identity to the shared connection lease inputs"
-    )]
+    /// The actor reads ordinary SSH host settings itself so it can check
+    /// that the connection has a watchdog before authorizing any listeners.
+    /// A failed read or watchdog check carries a safe explanation for
+    /// Hosts. Only a successfully read empty list needs no tunnel status.
+    pub(crate) fn start_host(
+        &self,
+        host: HostId,
+        definitions: Result<Vec<Tunnel>, &'static str>,
+        client: Arc<SupervisorClient>,
+        events: Arc<FleetEvents>,
+    ) -> Option<TunnelLease> {
+        self.start_definitions(host, definitions, client, events, None)
+    }
+
+    /// The marked Tensorlake fake replaces only the claim and relay work.
+    /// It sees the same recipe read and lease lifetime as a real sandbox.
     async fn start_with_fake(
         &self,
         store: &crate::store::HelmStore,
@@ -106,24 +118,32 @@ impl Tunnels {
         recipe: &str,
         client: Arc<SupervisorClient>,
         events: Arc<FleetEvents>,
-        sandbox: String,
-        fake: Option<Arc<super::e2e::E2eTensorlake>>,
+        fake: Option<(Arc<super::e2e::E2eTensorlake>, String)>,
     ) -> Option<TunnelLease> {
-        let recipe = store.tensorlake_recipe_row(recipe).await;
-        let (definitions, failure) = match recipe {
-            Ok(Some((recipe, _))) => (recipe.tunnels, None),
-            Ok(None) => (
-                vec![],
-                Some("This host's recipe no longer exists".to_string()),
-            ),
-            Err(_) => (
-                vec![],
-                Some("Farhelm could not read this host's recipe".to_string()),
-            ),
+        let definitions = match store.tensorlake_recipe_row(recipe).await {
+            Ok(Some((recipe, _))) => Ok(recipe.tunnels),
+            Ok(None) => Err("This host's recipe no longer exists"),
+            Err(_) => Err("Farhelm could not read this host's recipe"),
         };
-        if definitions.is_empty() && failure.is_none() {
-            return None;
-        }
+        self.start_definitions(host, definitions, client, events, fake)
+    }
+
+    /// Bind retries and destination lookup to one connection's snapshot.
+    /// A failed read leaves a visible failure for the lifetime of the lease
+    /// without ever asking the supervisor to bind a port.
+    fn start_definitions(
+        &self,
+        host: HostId,
+        snapshot: Result<Vec<Tunnel>, &'static str>,
+        client: Arc<SupervisorClient>,
+        events: Arc<FleetEvents>,
+        fake: Option<(Arc<super::e2e::E2eTensorlake>, String)>,
+    ) -> Option<TunnelLease> {
+        let (definitions, failure) = match snapshot {
+            Ok(definitions) if definitions.is_empty() => return None,
+            Ok(definitions) => (definitions, None),
+            Err(reason) => (vec![], Some(reason.to_owned())),
+        };
         let (tx, rx) = watch::channel(TunnelView {
             tunnels: definitions.clone(),
             state: TunnelState::Retrying {
@@ -135,6 +155,7 @@ impl Tunnels {
             .lock()
             .expect("tunnel views poisoned")
             .insert(host, rx);
+        events.bump();
         let worker_events = events.clone();
         let worker_client = client.clone();
         let task = tokio::spawn(async move {
@@ -152,8 +173,8 @@ impl Tunnels {
                     biased;
                     () = worker_client.closed() => return,
                     result = async {
-                        if let Some(fake) = &fake {
-                            fake.run_tunnels(&sandbox, &tx, &worker_events).await
+                        if let Some((fake, sandbox)) = &fake {
+                            fake.run_tunnels(sandbox, &tx, &worker_events).await
                         } else {
                             run_relays(worker_client.clone(), &definitions, &tx, &worker_events).await
                         }
@@ -201,8 +222,10 @@ impl Tensorlake {
                 &binding.recipe,
                 client,
                 events,
-                binding.sandbox.clone(),
-                self.0.tunnel_fake.clone(),
+                self.0
+                    .tunnel_fake
+                    .clone()
+                    .map(|fake| (fake, binding.sandbox.clone())),
             )
             .await
     }
@@ -248,7 +271,7 @@ pub(super) async fn run_relays(
                     error.downcast_ref::<SupervisorTransportError>(),
                     Some(SupervisorTransportError::SentWrongReply { .. })
                 ) {
-                    tracing::warn!(%error, "recipe tunnel claim received a wrong reply; retiring the supervisor connection");
+                    tracing::warn!(%error, "outbound tunnel claim received a wrong reply; retiring the supervisor connection");
                 }
                 client.closed().await;
                 return Ok(());
@@ -260,7 +283,7 @@ pub(super) async fn run_relays(
             // can release ports the peer may already have bound. Explicit
             // retirement also covers a future that never received its first poll.
             tracing::warn!(
-                "recipe tunnel claim was not confirmed within 30 seconds; retiring the supervisor connection"
+                "outbound tunnel claim was not confirmed within 30 seconds; retiring the supervisor connection"
             );
             client.retire();
             client.closed().await;
@@ -276,7 +299,7 @@ pub(super) async fn run_relays(
             () = client.closed() => return Ok(()),
             result = connections.join_next(), if !connections.is_empty() => {
                 if let Some(Err(error)) = result {
-                    tracing::warn!(%error, "recipe tunnel task ended unexpectedly");
+                    tracing::warn!(%error, "outbound tunnel task ended unexpectedly");
                 }
                 continue;
             },
@@ -315,12 +338,12 @@ pub(super) async fn run_relays(
                     // Keep destination failures readable without logging a
                     // nested Result or introducing another cleanup task.
                     Ok(Err(error)) => Err(anyhow::anyhow!(
-                        "recipe tunnel destination {}:{} could not be reached: {error}",
+                        "outbound tunnel destination {}:{} could not be reached: {error}",
                         destination.host,
                         destination.port,
                     )),
                     Err(_) => Err(anyhow::anyhow!(
-                        "recipe tunnel destination {}:{} timed out after 10 seconds",
+                        "outbound tunnel destination {}:{} timed out after 10 seconds",
                         destination.host,
                         destination.port,
                     )),
@@ -331,13 +354,13 @@ pub(super) async fn run_relays(
                 result = work => result,
             };
             if let Err(error) = result {
-                tracing::debug!(%error, "recipe tunnel connection ended");
+                tracing::debug!(%error, "outbound tunnel connection ended");
             }
         });
     }
 }
 
-/// Recipe syntax keeps IPv6 brackets for display; socket address resolution
+/// Tunnel syntax keeps IPv6 brackets for display. Socket address resolution
 /// takes the literal itself. Host names and ordinary IPv4 pass through intact.
 fn destination_host(host: &str) -> &str {
     host.strip_prefix('[')
@@ -367,8 +390,8 @@ mod tests {
         }
     }
 
-    /// The marked vendor fake owns retry outcomes; this peer supplies only
-    /// the actor's real client lifetime and performs no network operation.
+    /// Neither a fake worker nor a failed settings read should send claims.
+    /// Waiting for EOF lets a test check that over the client's whole lifetime.
     async fn connected_client() -> (Arc<SupervisorClient>, PeerTask) {
         let (client, peer) = tokio::io::duplex(64 * 1024);
         let peer = PeerTask(tokio::spawn(async move {
@@ -378,7 +401,7 @@ mod tests {
             farhelm_proto::io::handshake(&mut reader, &mut writer, "supervisor")
                 .await
                 .unwrap();
-            std::future::pending::<()>().await;
+            assert!(reader.read_frame().await.unwrap().is_none());
         }));
         let (read, write) = tokio::io::split(client);
         let client =
@@ -387,6 +410,45 @@ mod tests {
                 .unwrap()
                 .unwrap();
         (client, peer)
+    }
+
+    /// A broken SSH host setting must fail visibly without claiming ports. A
+    /// deliberately empty list on the same live client needs no lease at all.
+    #[farhelm_testtrace::test]
+    async fn unreadable_host_tunnels_fail_without_claiming_ports() {
+        let events = Arc::new(FleetEvents::new());
+        let tunnels = Tunnels::default();
+        let (client, mut peer) = connected_client().await;
+        let host = 1;
+        assert!(
+            tunnels
+                .start_host(host, Ok(vec![]), client.clone(), events.clone())
+                .is_none()
+        );
+        assert!(tunnels.view(host).is_none());
+
+        let lease = tunnels
+            .start_host(host, Err("Unreadable settings"), client.clone(), events)
+            .unwrap();
+        let mut view = tunnels.subscribe(host).unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            view.wait_for(|view| matches!(view.state, TunnelState::Failed { .. })),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(tunnels.view(host).unwrap().tunnels.is_empty());
+        assert!(!peer.0.is_finished(), "the peer must still be connected");
+        drop(lease);
+        assert!(tunnels.view(host).is_none());
+        tokio::time::timeout(Duration::from_secs(5), client.closed())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), &mut peer.0)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     /// The marked fake pins retry status, the view's connection snapshot and

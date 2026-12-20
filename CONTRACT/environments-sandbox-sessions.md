@@ -73,7 +73,8 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   Tensorlake's 30-minute idle timeout.
 - R-G76VW: If the helm vanishes while the gateway keeps the connection open, the environment's remote helper exits so a
   leaked SSH session cannot keep the sandbox running.
-- R-D7275: Ordinary SSH hosts and connections from older helms have no input-silence deadline (known gap).
+- R-D7275: Ordinary SSH hosts without configured outbound tunnels have no input-silence deadline. Older helms that omit
+  the deadline also leave the helper waiting (known gap).
 - R-ZCW1J: Named sandboxes keep files on suspension, and snapshot storage still bills.
 - R-4TF9J: A helm restart reconnects a running sandbox and leaves a suspended one suspended; Farhelm never resumes one
   automatically.
@@ -412,7 +413,8 @@ enforced_by: test:crates/farhelm/tests/stdio_exit.rs::silent_open_stdin_exits_at
 
 ### R-D7275: Where the deadline does not apply
 
-Known gap: the input-silence deadline applies only to environment hosts reached by current helms.
+Current helms set the deadline on every environment supervisor connection and on ordinary SSH supervisor connections
+when the host has outbound tunnels configured (R-GFD8X). Older helms that omit the deadline leave the helper waiting.
 
 enforced_by: test:crates/farhelm-helm/src/ssh.rs::tensorlake_stdio_always_passes_the_idle_option, review
 

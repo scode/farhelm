@@ -355,7 +355,11 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                         .cloned()
                         .unwrap_or_default()
                 }),
-                tunnels: None,
+                tunnels: if snapshot.kind.has_own_tunnels() && snapshot.state.is_connected() {
+                    state.manager.host_tunnel_view(snapshot.id)
+                } else {
+                    None
+                },
                 // Every host with choices of its own shows them, an
                 // unconfigured one as all `None`, so a client can tell "this
                 // host selects nothing" from "this host has no such setting".
@@ -740,6 +744,84 @@ async fn set_browser_permission(
         .await
     {
         Ok(true) => state.manager.events().bump(),
+        Ok(false) => {}
+        Err(error) => return http_error(error),
+    }
+    drop(serialized);
+    match host_view(&state, host).await {
+        Ok(view) => axum::Json(view).into_response(),
+        Err(error) => http_error(error),
+    }
+}
+
+/// Bound the whole document before decoding, including fields a malformed
+/// request could add beyond the 32 allowed mappings.
+pub(crate) const TUNNELS_BODY_LIMIT: usize = 16 * 1024;
+
+/// Replace the outbound tunnels for the SSH installation the user edited.
+/// The reply confirms the save. Only the live host status can say whether
+/// the supervisor has since claimed the ports.
+///
+/// As with credential choices, adoption takes the same lock through reset
+/// and publication. A save either precedes that reset or has to match the
+/// new identity. Retire the old connection under the lock too, so a later
+/// edit cannot overtake this one between commit and retirement.
+pub(crate) async fn put_host_tunnels(
+    State(state): State<Arc<AppState>>,
+    AxPath(host): AxPath<HostId>,
+    body: Result<
+        axum::Json<farhelm_proto::ui_channel::SaveHostTunnels>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> axum::response::Response {
+    use axum::http::StatusCode;
+    // Both the decoder and the shared validator can quote input, including
+    // unknown field names and invalid destinations. Keep those out of replies.
+    let axum::Json(save) = match body {
+        Ok(save) => save,
+        Err(error) if error.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "The tunnel settings exceed 16 KiB.",
+            )
+                .into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                "Expected a host identity and a list of tunnels.",
+            )
+                .into_response();
+        }
+    };
+    if farhelm_proto::recipes::check_tunnels(&save.tunnels).is_err() {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Invalid tunnel settings. Check the host names and ports.",
+        )
+            .into_response();
+    }
+    let serialized = state.manager.host_write_lock(host).await;
+    if serialized.is_none() || state.manager.status(host).is_none() {
+        // Planning an SSH probe can create the lock before Add publishes
+        // the actor. Until then Add can still roll the registry row back.
+        // Environment rows can also predate their actors, but their tunnels
+        // always come from the recipe.
+        return http_error(match registry_row(&state, host).await {
+            Ok(row) if !row.kind.has_own_tunnels() => HostStoreError::TunnelsManaged.into(),
+            Ok(_) => HostStoreError::HostNotFound(host).into(),
+            Err(error) => error,
+        });
+    }
+    match state
+        .store
+        .save_host_tunnels(host, save.tunnels, save.expected_identity)
+        .await
+    {
+        Ok(true) => {
+            state.manager.host_tunnels_changed(host);
+            state.manager.events().bump();
+        }
         Ok(false) => {}
         Err(error) => return http_error(error),
     }
@@ -3787,6 +3869,132 @@ mod tests {
             .unwrap_or_else(|| panic!("host {host} is not listed"))
     }
 
+    /// A probe can reserve the route between Add's registry commit and its
+    /// first actor. A rejected save in that window must leave no listeners
+    /// for the actor to start when Add finishes.
+    #[farhelm_testtrace::test]
+    async fn an_ssh_route_lock_does_not_publish_a_host_for_tunnel_saves() {
+        let harness = lone_local_helm().await;
+        let host = harness
+            .store
+            .add_ssh_host("pending.example", None, None)
+            .await
+            .unwrap();
+        let _route = harness.manager.ssh_route_lock(host);
+        let body = serde_json::json!({
+            "expected_identity": null,
+            "tunnels": [{"sandbox_port": 9000, "host": "localhost", "port": 8000}]
+        });
+        let (status, _, text) = call(
+            &harness,
+            "PUT",
+            &format!("/api/hosts/{host}/tunnels"),
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
+        assert!(
+            harness
+                .store
+                .tunnels_for_host(host)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    /// An offline edit should appear in the host list without a dial. The
+    /// first connection will claim the ports, so there is no live status
+    /// yet. Only a changed list, including clearing it, invalidates the feed.
+    #[farhelm_testtrace::test]
+    async fn offline_tunnel_saves_invalidate_only_on_change() {
+        let harness = lone_local_helm().await;
+        harness.fleet.take_down_next_host();
+        let host = add_ssh_host(&harness, "user@offline").await;
+        harness
+            .await_state(host, |state| state.phase() == "unreachable-reprobing")
+            .await;
+        let row = listed_host(&harness, host).await;
+        assert_eq!(row["identity"], Value::Null);
+        assert_eq!(row["outbound_tunnels"], serde_json::json!([]));
+        let nudges = harness.manager.nudge_revision(host);
+        let path = format!("/api/hosts/{host}/tunnels");
+        let mappings =
+            serde_json::json!([{"sandbox_port": 9000, "host": "localhost", "port": 8000}]);
+        let events = harness.manager.events();
+        for (tunnels, changed) in [
+            (mappings.clone(), true),
+            (mappings, false),
+            (serde_json::json!([]), true),
+        ] {
+            let before = events.revision();
+            let body = serde_json::json!({"expected_identity": null, "tunnels": tunnels});
+            let (status, saved, text) = call(&harness, "PUT", &path, Some(body)).await;
+            assert_eq!(status, StatusCode::OK, "{text}");
+            assert_eq!(events.revision() > before, changed, "{text}");
+            assert_eq!(saved["outbound_tunnels"], tunnels);
+            assert_eq!(saved["tunnels"], Value::Null);
+            assert_eq!(saved["state"]["phase"], "unreachable-reprobing");
+            assert_eq!(
+                listed_host(&harness, host).await["outbound_tunnels"],
+                tunnels
+            );
+            assert_eq!(harness.manager.nudge_revision(host), nudges);
+        }
+    }
+
+    /// A malformed or stale draft cannot grant access. Keep the host
+    /// identity unknown so omission would succeed if treated as null.
+    #[farhelm_testtrace::test]
+    async fn host_tunnel_saves_require_valid_mappings_and_the_edited_installation() {
+        use serde_json::json;
+        let harness = lone_local_helm().await;
+        harness.fleet.take_down_next_host();
+        let host = add_ssh_host(&harness, "user@offline").await;
+        harness
+            .await_state(host, |state| state.phase() == "unreachable-reprobing")
+            .await;
+        let row = listed_host(&harness, host).await;
+        assert_eq!(row["identity"], Value::Null);
+        assert_eq!(row["outbound_tunnels"], json!([]));
+        let path = format!("/api/hosts/{host}/tunnels");
+        let tunnel = json!({"sandbox_port": 9000, "host": "localhost", "port": 8000});
+        for (body, expected) in [
+            (json!({"tunnels": [tunnel]}), StatusCode::BAD_REQUEST),
+            (
+                json!({"expected_identity": null, "tunnels": [tunnel], "private-marker": true}),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                json!({"expected_identity": null, "tunnels": [{"sandbox_port": 9000, "host": "private-marker/invalid", "port": 8000}]}),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                json!({"expected_identity": null, "tunnels": [tunnel, tunnel]}),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                json!({"expected_identity": "old", "tunnels": [tunnel]}),
+                StatusCode::CONFLICT,
+            ),
+            (
+                json!({"expected_identity": "x".repeat(16 * 1024), "tunnels": [tunnel]}),
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+        ] {
+            let (status, _, text) = call(&harness, "PUT", &path, Some(body)).await;
+            assert_eq!(status, expected, "{text}");
+            assert!(
+                !text.contains("private-marker"),
+                "refusal echoed input: {text}"
+            );
+            assert_eq!(
+                listed_host(&harness, host).await["outbound_tunnels"],
+                json!([])
+            );
+        }
+    }
+
     /// One catalog entry from `GET /api/credentials`.
     async fn listed_credential(harness: &Harness, name: &str) -> Value {
         let (status, rows, text) = call(harness, "GET", "/api/credentials", None).await;
@@ -4137,7 +4345,64 @@ mod tests {
     #[farhelm_testtrace::test]
     async fn environment_hosts_list_no_credential_choices() {
         let harness = lone_local_helm().await;
-        let place = add_ssh_host(&harness, "user@place").await;
+        let (place, sandbox, container) = listed_environments(&harness).await;
+        assert_eq!(
+            listed_host(&harness, place).await["credentials"],
+            no_credentials(),
+            "premise: the same listing carries an ordinary SSH host's choices"
+        );
+        for (host, kind) in [(sandbox, "tensorlake"), (container, "podman")] {
+            let row = listed_host(&harness, host).await;
+            assert_eq!(
+                row["kind"], kind,
+                "premise: host {host} is listed as {kind}"
+            );
+            assert!(
+                row.get("credentials").is_none(),
+                "the {kind} host must list no credential choices: {row}"
+            );
+        }
+    }
+
+    /// A container's SSH host keeps its own settings. The container and
+    /// sandbox use their recipes, and the local host has no remote ports.
+    #[farhelm_testtrace::test]
+    async fn only_ordinary_ssh_hosts_take_tunnels() {
+        let harness = lone_local_helm().await;
+        let (place, sandbox, container) = listed_environments(&harness).await;
+        let local = rest_harness::local_id(&harness.store).await;
+        assert_eq!(
+            listed_host(&harness, place).await["outbound_tunnels"],
+            serde_json::json!([])
+        );
+        for (host, kind) in [
+            (local, "local"),
+            (sandbox, "tensorlake"),
+            (container, "podman"),
+        ] {
+            let row = listed_host(&harness, host).await;
+            assert_eq!(row["kind"], kind);
+            assert!(row.get("outbound_tunnels").is_none(), "{row}");
+            assert!(row.get("tunnels").is_none(), "{row}");
+            let body = serde_json::json!({"expected_identity": row["identity"], "tunnels": []});
+            let (status, _, text) = call(
+                &harness,
+                "PUT",
+                &format!("/api/hosts/{host}/tunnels"),
+                Some(body),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CONFLICT, "{kind}: {text}");
+        }
+        let body = serde_json::json!({"expected_identity": null, "tunnels": []});
+        let (status, _, text) = call(&harness, "PUT", "/api/hosts/9999/tunnels", Some(body)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
+    }
+
+    /// Return a container's SSH host, a sandbox and the container, all
+    /// published so tests see the API's per-kind settings through GET.
+    async fn listed_environments(harness: &Harness) -> (i64, i64, i64) {
+        let place = add_ssh_host(harness, "user@place").await;
         let sandbox = harness
             .store
             .register_tensorlake_host(crate::store::NewTensorlakeHost {
@@ -4168,23 +4433,7 @@ mod tests {
         // The listing follows the manager's actors, not the registry alone;
         // rows written straight to the store need their actors started.
         harness.manager.sync_registry().await.unwrap();
-
-        assert_eq!(
-            listed_host(&harness, place).await["credentials"],
-            no_credentials(),
-            "premise: the same listing carries an ordinary SSH host's choices"
-        );
-        for (host, kind) in [(sandbox, "tensorlake"), (container, "podman")] {
-            let row = listed_host(&harness, host).await;
-            assert_eq!(
-                row["kind"], kind,
-                "premise: host {host} is listed as {kind}"
-            );
-            assert!(
-                row.get("credentials").is_none(),
-                "the {kind} host must list no credential choices: {row}"
-            );
-        }
+        (place, sandbox, container)
     }
 
     /// Spec: adopting a new identity for an ordinary SSH host through
@@ -5914,7 +6163,7 @@ pub(crate) async fn rebuild_recipe(
     }
 }
 
-/// Runtime tunnel engines are provider-owned; public projection only selects
+/// Environment tunnel engines are provider-owned. Public projection only selects
 /// the already-observed view. No read starts a new listener or provider request.
 impl HostKind {
     fn environment_tunnels(

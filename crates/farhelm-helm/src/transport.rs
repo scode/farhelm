@@ -38,6 +38,12 @@ pub type TransportPair = (
 pub struct TransportConnection {
     pub io: TransportPair,
     pub ssh: Option<SshDiagnostics>,
+    /// Whether this stream's proxy was started with the stdin deadline.
+    /// For ordinary SSH, derive it on every dial from the actor's store
+    /// (nonempty outbound tunnels). The actor uses this exact decision
+    /// for heartbeats and rechecks the list before claiming any ports.
+    /// A disagreement costs a redial, then a visible tunnel failure.
+    pub(crate) watchdog_enabled: bool,
     /// The peer and policy that opened this exact Tailscale byte stream.
     pub(crate) tailscale_peer: Option<Box<crate::ssh::tailscale::TailscaleSshAccess>>,
 }
@@ -48,6 +54,7 @@ impl TransportConnection {
         Self {
             io,
             ssh: None,
+            watchdog_enabled: false,
             tailscale_peer: None,
         }
     }
@@ -334,9 +341,20 @@ impl HostTransport for SystemTransport {
                     )))
                 }
                 HostAccess::Remote(route) => {
-                    let argv = access.stdio_argv(
+                    // An unreadable list must leave the host reachable. The actor
+                    // reads it again after identity checks to report failure or
+                    // redial if a save meanwhile made a watchdog necessary.
+                    let has_host_tunnels = match &self.store {
+                        Some(store) if host.kind.has_own_tunnels() => store
+                            .tunnels_for_host(host.id)
+                            .await
+                            .is_ok_and(|tunnels| !tunnels.is_empty()),
+                        _ => false,
+                    };
+                    let (argv, watchdog_enabled) = access.stdio_argv(
                         host.remote_farhelm.as_deref().unwrap_or("farhelm"),
                         host.remote_state_dir.as_deref(),
+                        has_host_tunnels,
                     );
                     // Keep the access used to open the bytes alongside the resulting connection.
                     // Looking it up later could describe a different peer still using this name.
@@ -402,6 +420,7 @@ impl HostTransport for SystemTransport {
                         route.destination().to_string(),
                         ProcessRoute::for_route(route),
                         Some(lowered),
+                        watchdog_enabled,
                     );
                     if let Some(crate::ssh::SshAccess::Tailscale(peer)) = prepared {
                         connection.tailscale_peer = Some(Box::new(peer));
@@ -1001,6 +1020,7 @@ fn process_connection(
     destination: String,
     process_route: ProcessRoute,
     command: Option<ProcessCommand>,
+    watchdog_enabled: bool,
 ) -> TransportConnection {
     let stdout = child.stdout.take().expect("piped stdout");
     let stdin = child.stdin.take().expect("piped stdin");
@@ -1038,6 +1058,7 @@ fn process_connection(
             command: command.map(Arc::new),
             output,
         }),
+        watchdog_enabled,
         tailscale_peer: None,
     }
 }
@@ -1490,8 +1511,14 @@ mod tests {
             .spawn()
             .unwrap();
         let pid = child.id().unwrap();
-        let connection =
-            process_connection(child, 1, "fixture".into(), ProcessRoute::DirectSsh, None);
+        let connection = process_connection(
+            child,
+            1,
+            "fixture".into(),
+            ProcessRoute::DirectSsh,
+            None,
+            false,
+        );
         let ((reader, writer), diagnostics) = (connection.io, connection.ssh.unwrap());
         tokio::time::timeout(Duration::from_secs(5), diagnostics.wait_connected())
             .await
@@ -1519,8 +1546,14 @@ mod tests {
             .kill_on_drop(true)
             .spawn()
             .unwrap();
-        let connection =
-            process_connection(child, 1, "fixture".into(), ProcessRoute::DirectSsh, None);
+        let connection = process_connection(
+            child,
+            1,
+            "fixture".into(),
+            ProcessRoute::DirectSsh,
+            None,
+            false,
+        );
         let diagnostics = connection.ssh.unwrap();
         let snapshot = diagnostics.settle().await;
         assert!(snapshot.stderr_eof);

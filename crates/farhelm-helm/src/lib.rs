@@ -790,6 +790,14 @@ fn api_router(state: Arc<AppState>) -> Router {
                 axum::extract::DefaultBodyLimit::max(hosts::CREDENTIALS_BODY_LIMIT),
             ),
         )
+        // A caller disconnecting after commit must not leave the old
+        // forwarding rules active. Keep this inside the ownership layer.
+        .route(
+            "/api/hosts/{id}/tunnels",
+            axum::routing::put(hosts::put_host_tunnels).layer(
+                axum::extract::DefaultBodyLimit::max(hosts::TUNNELS_BODY_LIMIT),
+            ),
+        )
         .route("/api/approvals", get(approvals::list_approvals))
         .route(
             "/api/approvals/{id}",

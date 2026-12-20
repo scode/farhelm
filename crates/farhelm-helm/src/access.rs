@@ -26,29 +26,34 @@ pub(crate) enum HostAccess {
 }
 
 impl HostAccess {
-    /// The helper's stdout is exclusively the framed supervisor protocol.
-    /// Environment expiry is part of the invocation contract, so no help
-    /// negotiation runs ahead of the helper.
-    pub(crate) fn stdio_argv(&self, farhelm: &str, state_dir: Option<&str>) -> Vec<String> {
+    /// Build the supervisor command and decide whether its writer owes a heartbeat.
+    /// A save can change the host's tunnels during the handshake, so both ends
+    /// must use this one decision for the lifetime of the connection.
+    pub(crate) fn stdio_argv(
+        &self,
+        farhelm: &str,
+        state_dir: Option<&str>,
+        has_host_tunnels: bool,
+    ) -> (Vec<String>, bool) {
         let mut argv = vec![farhelm.into(), "internal".into(), "stdio".into()];
         if let Some(state_dir) = state_dir {
             argv.extend(["--state-dir".into(), state_dir.into()]);
         }
-        if let Some(limit) = self.stdin_idle_limit_secs() {
+        let deadline = match self {
+            Self::Local => None,
+            Self::Remote(route) => route
+                .stdin_idle_limit_secs()
+                .or(has_host_tunnels.then_some(STDIN_IDLE_LIMIT_SECS)),
+        };
+        if let Some(limit) = deadline {
             argv.extend(["--stdin-idle-limit-secs".into(), limit.to_string()]);
         }
-        argv
-    }
-
-    /// Environment helpers must expire when their helm stops writing. Closing
-    /// a Podman client alone can leave its in-container process alive.
-    pub(crate) fn stdin_idle_limit_secs(&self) -> Option<u64> {
-        match self {
-            Self::Local => None,
-            Self::Remote(route) => route.stdin_idle_limit_secs(),
-        }
+        (argv, deadline.is_some())
     }
 }
+
+/// Bounds how long a silent helm can leave listeners or an environment helper alive.
+const STDIN_IDLE_LIMIT_SECS: u64 = 120;
 
 /// Only ordinary hosts can hold containers. Keeping this separate from
 /// `RemoteRoute` makes recursive container nesting unrepresentable.
@@ -236,8 +241,9 @@ impl RemoteRoute {
         ])
     }
 
-    /// Environments establish a writer-heartbeat contract with the helper.
-    /// Ordinary user SSH access keeps its existing unbounded stdin lifetime.
+    /// The deadline common to all invocations, including provisioning probes.
+    /// Ordinary SSH probes must reach older helpers that reject the option
+    /// before hello. Only their supervisor connection considers host tunnels.
     pub(crate) fn stdin_idle_limit_secs(&self) -> Option<u64> {
         match self {
             Self::Ssh {
@@ -248,7 +254,7 @@ impl RemoteRoute {
                 access: SshAccessKind::Tensorlake,
                 ..
             }
-            | Self::PodmanExec { .. } => Some(120),
+            | Self::PodmanExec { .. } => Some(STDIN_IDLE_LIMIT_SECS),
         }
     }
 
@@ -659,12 +665,13 @@ mod tests {
     }
 
     /// A container proxy must expire independently of the Podman client.
-    /// Ordinary SSH retains its invocation without the environment deadline.
+    /// Ordinary SSH without tunnels still works with a pre-watchdog helper.
     #[farhelm_testtrace::test]
     async fn environment_stdio_is_unconditional_and_inner_exec_is_quoted() {
         let route = container_route(BaseRoute::Local);
         let access = HostAccess::Remote(route.clone());
-        let argv = access.stdio_argv("/program's $bin", Some("/state's $dir"));
+        let (argv, heartbeat) = access.stdio_argv("/program's $bin", Some("/state's $dir"), false);
+        assert!(heartbeat);
         assert_eq!(&argv[argv.len() - 2..], ["--stdin-idle-limit-secs", "120"]);
         let process = route
             .command(
@@ -682,9 +689,8 @@ mod tests {
             destination: "host".into(),
             access: SshAccessKind::UserConfig,
         });
-        assert_eq!(
-            ordinary.stdio_argv("farhelm", None),
-            ["farhelm", "internal", "stdio"]
-        );
+        let (argv, heartbeat) = ordinary.stdio_argv("farhelm", None, false);
+        assert!(!heartbeat);
+        assert_eq!(argv, ["farhelm", "internal", "stdio"]);
     }
 }

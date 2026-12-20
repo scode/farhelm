@@ -460,6 +460,8 @@ enforced_by: review
 ### R-X654M: Outbound connection inventory
 
 - Provisioning's release downloads (part `hosts-provisioning`).
+- For user-configured outbound tunnels (environment recipes and ordinary SSH hosts), the helm opens raw TCP connections
+  only to destinations in its own snapshot for that connection (part `security`, R-DP4DG).
 - Feedback: when the user sends feedback, the helm posts that submission, and nothing else, to the project's feedback
   endpoint, only on explicit user action.
 - The installed desktop app's updater asks get.farhelm.io which stable release is the latest and reads the advisories

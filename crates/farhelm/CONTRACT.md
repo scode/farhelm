@@ -2,6 +2,7 @@
 summary = "The multi-call farhelm binary: CLI conventions, the hidden internal namespace (incl. internal stdio), supervisor run, licenses; and the whole-system e2e tests (isolation, real hosts, opt-in drift tests)."
 depends = ["crates/farhelm-common","crates/farhelm-helm","crates/farhelm-helm/src/launches","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-supervisor","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/farhelm-terminal-emulator","crates/farhelm/src/hook","crates/farhelm/src/uninstall","crates/agent-host","crates/terminal-host","vendor","website"]
 wire_depends = ["packaging/installer"]
+implements_rules = ["R-RXATZ"]
 implements = ["agent-cli-core","install-local","durability-and-upgrades","hosts-connection","harness-custom","checkouts","direct-agents","hosts-supported-setup","environments-sandbox-sessions","environments-containers","agent-integration","hosts-provisioning","app-updates"]
 mixed = ["crates/farhelm/src","crates/farhelm/tests/cli_support","crates/farhelm/tests/terminal_host_support"]
 
@@ -110,8 +111,9 @@ enforced_by: test:crates/farhelm/tests/stdio_exit.rs::stdio_exit_75_is_reserved_
 
 ### R-4KHFN: The input watchdog
 
-The watchdog enforces the input-silence limit of environment connections (R-GFD8X). Blocked supervisor writes or stdout
-backpressure cannot defeat expiry, which closes the socket even while the gateway retains its TCP peer.
+The watchdog enforces the input-silence limit on environment supervisor connections and on ordinary SSH supervisor
+connections with outbound tunnels configured (R-GFD8X, R-RXATZ). Blocked supervisor writes or stdout backpressure cannot
+defeat expiry, which closes the socket even while a gateway retains its TCP peer.
 
 enforced_by: test:crates/farhelm/tests/stdio_exit.rs::silent_open_stdin_exits_at_the_idle_limit,
 test:crates/farhelm/tests/stdio_exit.rs::helm_input_resets_the_stdio_idle_limit, review

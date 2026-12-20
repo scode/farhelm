@@ -97,8 +97,9 @@ starts "Beyond R-..." adds only what the client does past that product rule.
   supervisor's Unix socket, its connection doorway.
 - R-FY6S1: The protocol's innermost command is `farhelm internal stdio`; Podman argv is never put into the configured
   remote Farhelm program.
-- R-6E396: Every environment stdio route passes `--stdin-idle-limit-secs 120` and sends the 30-second heartbeat;
-  `internal stdio` has no input deadline by default, and ordinary SSH hosts get none.
+- R-6E396: Every environment stdio route passes `--stdin-idle-limit-secs 120`. Ordinary SSH routes pass it only on a
+  supervisor dial with outbound tunnels configured, never on provisioning probes. One decision per dial enables both the
+  deadline and the 30-second writer heartbeat. Never claim tunnels on a connection without the watchdog.
 
 **Shared masters**
 
@@ -182,8 +183,8 @@ starts "Beyond R-..." adds only what the client does past that product rule.
 
 **Tunnels**
 
-- R-37Z8X: The helm, never the supervisor, picks an accepted tunnel connection's destination (from its own recipe
-  snapshot) and its channel id, or refuses the acceptance.
+- R-37Z8X: The helm, never the supervisor, picks an accepted tunnel connection's destination (from its own snapshot of
+  the recipe or ordinary SSH host's tunnels) and its channel id, or refuses the acceptance.
 - R-8GDN4: Accepted tunnel connections are capped at 64 on each side: a supervisor-wide budget whose excess sockets
   close at once, and an independent helm permit pool held from event ingress.
 - R-FFT4P: Session-authenticated peers cannot claim tunnel ports or manage either kind of relay.
@@ -300,18 +301,21 @@ The configured remote Farhelm program setting is not a place for the Podman wrap
 
 enforced_by: review
 
-### R-6E396: The environment stdin deadline
+### R-6E396: The stdin deadline
 
-Beyond R-D7275 (ordinary SSH hosts have no input-silence deadline) and R-GFD8X (environment connections use a two-minute
-input-silence limit with a 30-second heartbeat): the remote `internal stdio` proxy has no input deadline by default.
-Every environment stdio route passes `--stdin-idle-limit-secs 120` unconditionally, using the common host-access
-decision, and emits the existing 30-second heartbeat; the supported environment helper has that option. Ordinary SSH
-argv keeps its default, with no input deadline.
+The remote `internal stdio` proxy has no input deadline by default (R-D7275). Every supported environment helper accepts
+the option. An older ordinary SSH host may reject it before hello, so discovery, Update and Uninstall probes on those
+hosts always keep the default, even with tunnels configured. The saved confirmation plan stays unchanged.
+
+The supervisor transport decides once per attempt whether to pass the option and carries that decision to the client
+writer (R-GFD8X). Reading the settings again for the heartbeat could leave a live connection with a deadline and no
+heartbeat. If tunnels now require a watchdog the dial omitted, reconnect before claiming any ports (R-4QT1V).
 
 Why: killing a Podman exec client does not reliably end its in-container process, so the helper's own stdin watchdog
 supplies the bound.
 
 enforced_by: test:/crates/farhelm-helm/src/ssh.rs::tensorlake_stdio_always_passes_the_idle_option,
+test:/crates/farhelm-helm/src/provisioning/backend.rs::saved_ssh_host_tunnels_never_enable_the_probe_watchdog,
 test:/crates/farhelm-helm/src/access.rs::environment_stdio_is_unconditional_and_inner_exec_is_quoted, review
 
 ### R-0NXFM: Two shared masters per host
@@ -612,10 +616,10 @@ enforced_by: test:/crates/farhelm-helm/src/client.rs::credential_file_sync_succe
 
 ### R-37Z8X: The helm picks every tunnel destination
 
-Beyond R-DP4DG (recipe tunnels reach only destinations in the helm's recipe snapshot): `TcpTunnelAccepted` names only
-the claimed port and a connection-local accepted id. The helm selects a destination from its own recipe snapshot, dials
-it with a bounded timeout, and either sends `BeginAcceptedTcpRelay` with its own fresh channel id or refuses that
-acceptance. The supervisor never chooses a destination or a channel.
+`TcpTunnelAccepted` names only the claimed port and a connection-local accepted id. The helm selects a destination from
+its own snapshot for that supervisor connection (R-DP4DG), dials it with a bounded timeout, and either sends
+`BeginAcceptedTcpRelay` with its own fresh channel id or refuses that acceptance. The supervisor never chooses a
+destination or a channel.
 
 enforced_by: review
 

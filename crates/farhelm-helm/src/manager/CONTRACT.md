@@ -1,7 +1,8 @@
 +++
-summary = "Hosts as the helm tracks them: the registry REST surface (add, retarget, remove, adopt, retry, alias, appearance words, the reserved local row, ensure-hosts, which build is newer) and the connection manager (one actor per registry row, connection states and remedies, retry ladder, deadlines, host identity recorded and verified, shutdown that joins actors)."
+summary = "Hosts as the helm tracks them: the registry REST surface (add, retarget, remove, adopt, retry, outbound tunnels, alias, appearance words, the reserved local row, ensure-hosts, which build is newer) and the connection manager (one actor per registry row, connection states and remedies, retry ladder, deadlines, host identity recorded and verified, shutdown that joins actors)."
 depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy"]
 wire_depends = ["crates/farhelm-supervisor/src/service"]
+implements_rules = ["R-MX8V1","R-DP4DG","R-D2FPQ","R-RXATZ"]
 implements = ["hosts-connection","hosts-ui","tensorlake-hosts","environments-sandbox-sessions","host-operation-waits","durability-and-upgrades","agent-cli-launch","session-identity","notifications-alerts","session-status-row","hosts-provisioning","environments-credentials","agent-cli-approvals","environments-containers","hosts-supported-setup","notifications-notices","open-url-and-tunnels","session-list"]
 
 [[owns]]
@@ -79,6 +80,10 @@ module promises on top of that product rule.
 
 **Host management verbs**
 
+- R-4QT1V: The owned `PUT /api/hosts/{id}/tunnels` replaces only an ordinary SSH host's tunnels (16 KiB cap, shape
+  checked before locking, identity and refusals in detail). Commit at FULL under the host write lock. Only a change
+  bumps the feed and immediately reconnects a connected host, preserving shared SSH and sessions (setup and dial races
+  in detail). Return the host view without waiting for listeners.
 - R-MBSGY: Host probe, Update plan, uninstall plan, destination or alias change and an ordinary SSH host's credentials
   save answer within the 20-second host reply bound, each saying where its late outcome shows (list in detail).
 - R-VW8VG: Host management commits its registry write first and converges the live connection actors after it.
@@ -236,6 +241,32 @@ Ordinary helm commits run in SQLite WAL mode with the NORMAL synchronous level.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::open_selects_durability_by_ownership_and_preserves_the_cli_exception
 
+### R-4QT1V: Saving an ordinary SSH host's outbound tunnels
+
+The router owns the request (R-97TAW). Refuse over 16 KiB with 413. Decode and validate the whole list before taking the
+host write lock. Malformed bodies, an omitted `expected_identity` and invalid mappings get 400. Under the lock, refuse a
+missing host (including an unpublished SSH entry, R-1A68K) with 404 and any other kind or a changed identity with 409.
+Explicit null requires the identity still to be absent. Refusals write nothing.
+
+Serialize the identity check and replacement with adoption (R-NQMYN). The write can revoke access, so commit at FULL
+(R-7D4YH). An unchanged list skips both feed invalidation and reconnect. Return the host view on success. Saving doesn't
+wait for the new connection or guarantee the listeners are up.
+
+A changed list, even an empty one, retires the connected supervisor client without closing its shared SSH master or
+stopping sessions. A save can land after the actor reads the tunnels but before it publishes its client. That client
+must also retire and reconnect immediately. If a successful dial omitted the watchdog and the host now has tunnels,
+reconnect with the watchdog before claiming any ports (R-6E396). The save itself never wakes a disconnected, frozen,
+sign-in-waiting or held host, including identity mismatch, duplicate and ownership refusals.
+
+enforced_by: test:/crates/farhelm-helm/src/hosts.rs::offline_tunnel_saves_invalidate_only_on_change,
+test:/crates/farhelm-helm/src/hosts.rs::an_ssh_route_lock_does_not_publish_a_host_for_tunnel_saves,
+test:/crates/farhelm-helm/src/manager.rs::ssh_tunnel_saves_during_dial_and_before_publication_replace_obsolete_connections,
+test:/crates/farhelm-helm/src/manager.rs::a_repeated_watchdog_mismatch_fails_tunnels_without_a_dial_loop,
+test:/crates/farhelm-helm/src/manager.rs::saving_tunnels_does_not_nudge_an_identity_mismatch,
+test:/crates/farhelm/tests/e2e/tcp_relays.rs::ssh_host_tunnels_follow_identity_and_the_live_connection,
+test:/crates/farhelm-helm/src/hosts.rs::host_tunnel_saves_require_valid_mappings_and_the_edited_installation,
+test:/crates/farhelm-helm/src/hosts.rs::only_ordinary_ssh_hosts_take_tunnels, review
+
 ### R-MBSGY: Host management answers within the bound
 
 These routes answer within the same 20-second `HOST_REPLY_BOUND` as session operations (R-JEEEJ), and each says where
@@ -260,8 +291,8 @@ review
 
 ### R-VW8VG: Registry first, then actors
 
-The verbs that write the registry are add, retarget, remove and adopt, and configuration import; retry writes nothing
-and only converges the actor (R-2K0SM).
+Add, retarget, remove, adopt, configuration import and outbound tunnel changes (R-4QT1V) commit before the manager
+updates the actors. Retry writes nothing and only converges the actor (R-2K0SM).
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::sync_registry_starts_and_stops_actors_to_match_the_registry,
 review

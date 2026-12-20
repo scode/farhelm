@@ -189,23 +189,24 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
 - R-ABRRK: Leftovers are found by Podman's label-filtered listing at usable cached places and at every place an
   environment row references.
 
-**Recipe tunnels**
+**Outbound tunnels**
 
-- R-PNGPJ: The connected-resource hook gets the actual `SupervisorClient`, snapshots the recipe once and takes a
-  `TunnelLease` that owns a claim worker on that connection.
+- R-PNGPJ: The connected-resource hook snapshots recipe or ordinary SSH host tunnels once for its `SupervisorClient`. A
+  `TunnelLease` owns the claim worker on that connection. Unreadable settings mean Failed with no claim. On ordinary SSH
+  hosts register the credential lease before awaiting the tunnel read, even though tunnels work independently.
 - R-6D95X: Leaving the connected phase, a hold, row removal or actor abort drops the tunnel lease, ending its worker,
   claiming connection and tunnel view; there is no release message.
-- R-53E23: The actor races tunnel hook acquisition against its nudge, so a hold cancels a pending recipe read instead of
-  starting listeners after teardown.
+- R-53E23: The actor races tunnel hook acquisition against its nudge, so a hold cancels a pending recipe or SSH host
+  tunnel read instead of starting listeners after teardown.
 - R-38PM3: Tunnel health invalidates the fleet feed independently of supervisor health.
 - R-59EJJ: The tunnel worker claims all configured ports and shows Up only after the correlated successful reply.
 - R-S6T33: A failed tunnel bind retries after 1, 2 and 4 seconds, doubling up to 30, while the same host connection
   stays live.
 - R-9BTSJ: An unanswered tunnel claim times out after 30 seconds and retires the connection.
-- R-6AJ10: A successful tunnel claim belongs to its connection until it ends; recipe edits apply on the next connection,
-  never midway through a retry.
-- R-J4A4R: Each accepted tunnel connection is resolved against the worker's recipe snapshot: an unknown port is refused
-  undialed, a known one dialed with a 10-second bound.
+- R-6AJ10: A claim lasts until its connection ends. Recipe edits wait for the next connection, even through retries.
+  Changing an ordinary SSH host's tunnels reconnects a connected host immediately and leaves disconnected hosts alone.
+- R-J4A4R: Resolve each accepted tunnel connection against the worker's recipe or SSH host snapshot. Refuse an unknown
+  port without dialing and bound a known port's dial at 10 seconds.
 - R-V21RX: An unreachable tunnel destination fails only that accepted connection.
 - R-EZG5K: Tunnel relays use the shared relay pump; pending dials and relays stay within the client's ingress bound and
   end together with the lease.
@@ -213,8 +214,8 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
   configuration, with no SSH forwarding or extra connection.
 - R-9WQ9W: Through Tensorlake's gateway a dead helm's stdin EOF ends its stdio session, and the supervisor drops that
   connection's listeners and sockets first.
-- R-V1376: A silent helm is handled by the 120-second stdio stdin watchdog, with no tunnel-specific heartbeat;
-  disconnecting leaves nothing to keep the sandbox awake.
+- R-V1376: The 120-second stdio stdin watchdog covers every environment connection and ordinary SSH supervisor
+  connections with outbound tunnels configured. No tunnel-specific heartbeat or watcher keeps a sandbox awake.
 
 ## Rules
 
@@ -753,7 +754,9 @@ enforced_by: review
 
 ### R-PNGPJ: The connected-resource hook
 
-The connection actor hands the hook its client. Recipe tunnels are shared by both providers.
+Both providers and ordinary SSH hosts use the same worker with the connection actor's client. On ordinary SSH hosts,
+credential delivery needs its route before the tunnel read can block (R-XVWGW). The tunnel read still runs when
+credential delivery is unavailable. An unreadable list never authorizes even a partial set of listeners.
 
 enforced_by: review
 
@@ -767,7 +770,8 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_holds_end_tunn
 
 ### R-53E23: A hold cancels hook acquisition
 
-The recipe read cancelled is one still waiting on storage.
+The read can still be waiting on storage when a hold arrives. Parking must not leave a read that can start listeners
+later, whichever settings supplied the mappings.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::actor_hold_cancels_the_real_hook_before_acknowledging_parking,
@@ -796,17 +800,16 @@ enforced_by: review
 
 ### R-6AJ10: A claim belongs to its connection
 
-Beyond R-JP9V3 (a failed credential delivery is retried by the next connection or credential replacement, with no
-periodic retry): tunnel claims follow the same per-connection lifetime.
+Every retry uses the same port list and destinations. Changing or clearing an ordinary SSH host's list ends the
+connection instead of replacing the mappings underneath a worker (R-4QT1V). A recipe edit leaves the worker alone.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/tunnel_relay_tests.rs::a_real_retry_keeps_the_original_ports_and_destination_after_a_recipe_edit,
 test:crates/farhelm-helm/src/tensorlake/tunnels.rs::retries_recover_with_the_original_recipe_until_the_next_connection
 
-### R-J4A4R: Dialing only the recipe snapshot
+### R-J4A4R: Dialing only the connection's snapshot
 
-Beyond R-DP4DG (the helm connects only to destinations in its own recipe snapshot): the helm removes IPv6 display
-brackets before resolution.
+For destinations in either snapshot (R-DP4DG), the helm removes IPv6 display brackets before resolution.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/tunnel_relay_tests.rs::an_unknown_accepted_port_is_refused_without_dialing_the_recipe_destination,
@@ -841,6 +844,7 @@ test:crates/farhelm-helm/src/tensorlake/tunnel_process_tests.rs::tunnel_and_list
 
 ### R-V1376: A silent helm
 
-The watchdog is the existing one; there is no tunnel-specific watcher either.
+The supervisor connection's heartbeat and watchdog cover the listeners too (R-6E396, R-RXATZ). Disconnecting leaves no
+separate connection to keep a sandbox awake.
 
 enforced_by: review

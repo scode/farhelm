@@ -572,7 +572,7 @@ pub(crate) fn ssh_stdio_args(
         destination: dest.into(),
         access: access.kind(),
     });
-    let argv = host.stdio_argv(remote_farhelm, remote_state_dir);
+    let (argv, _) = host.stdio_argv(remote_farhelm, remote_state_dir, false);
     crate::access::ssh_command_args(
         dest,
         control_dir,

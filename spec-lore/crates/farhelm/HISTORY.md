@@ -21,6 +21,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   environments carry a prepared helper, so every supported environment helper has the option; that is why passing it
   unconditionally on environment routes is safe; source: I0677.2.
 
+- 2026-12-19 (R-4KHFN, R-RXATZ): In the `ssh-host-outbound-tunnels` plan the maintainer approved using the same stdio
+  watchdog on ordinary SSH supervisor connections with outbound tunnels. Its expiry closes the claiming connection even
+  when the remote side sees no EOF.
+
 ## Drift tests and the real vendor configuration
 
 - 2026-12-13 (R-J8PDG): the summary said drift tests never write Farhelm's hook files into the user's real vendor

@@ -1880,9 +1880,9 @@ impl SystemBackend {
     /// from the standard installer as empty, and offered to install a second
     /// copy over it.
     ///
-    /// The route's stdin deadline applies even to a short probe. If the helm
-    /// stops executing while the transport still holds stdin, only the remote
-    /// helper can enforce that deadline.
+    /// Environment helpers must expire even during a short probe. Ordinary
+    /// SSH probes never claim tunnel ports and must work with old helpers
+    /// that reject the deadline flag before they can report protocol skew.
     pub(super) fn probe_script(farhelm: &str, state: Option<&str>, route: &RemoteRoute) -> String {
         let state_arg = state
             .map(|path| format!(" --state-dir {path}"))
@@ -4476,6 +4476,47 @@ readlink() {{ return 0; }}
 mod tests {
     use super::*;
     use crate::provisioning::ssh_stand_in::{LyingSsh, control_root};
+
+    /// A saved tunnel must not prevent discovery or Update of an old helper.
+    /// Use the same registered route for both commands so moving the deadline
+    /// into the route itself would break this test.
+    #[farhelm_testtrace::test]
+    async fn saved_ssh_host_tunnels_never_enable_the_probe_watchdog() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("helm.db");
+        let store = crate::store::HelmStore::open(&path).await.unwrap();
+        let host = store
+            .add_ssh_host("remote.example", None, None)
+            .await
+            .unwrap();
+        store
+            .save_host_tunnels(
+                host,
+                vec![farhelm_proto::recipes::Tunnel {
+                    sandbox_port: 8000,
+                    host: "localhost".into(),
+                    port: 9000,
+                }],
+                None,
+            )
+            .await
+            .unwrap();
+        let tunnels = store.tunnels_for_host(host).await.unwrap();
+        assert_eq!(tunnels.len(), 1);
+        let places = crate::environment::podman_probe::PodmanPlaces::new(directory.path());
+        let access = crate::access::resolve_host_access(&store, host, &places)
+            .await
+            .unwrap();
+        let (argv, heartbeat) = access.stdio_argv("farhelm", None, !tunnels.is_empty());
+        assert!(heartbeat);
+        assert_eq!(&argv[argv.len() - 2..], ["--stdin-idle-limit-secs", "120"]);
+        let crate::access::HostAccess::Remote(route) = access else {
+            panic!("expected SSH access");
+        };
+        let probe = SystemBackend::probe_script("farhelm", None, &route);
+        assert!(probe.contains("exec \"$resolved\" internal stdio;"));
+        assert!(!probe.contains("--stdin-idle-limit-secs"));
+    }
 
     /// Canonical path parsing must refuse ambiguous bytes before containment
     /// checks use them. A terminating newline in the path survives capture too.

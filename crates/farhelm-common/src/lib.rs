@@ -26,8 +26,8 @@ pub mod terminal_hosts;
 /// The 0700 mode is a security boundary, not tidiness: the supervisor's
 /// unix socket lives here, and connecting to it means creating sessions
 /// with an arbitrary command line — code execution as this user. The
-/// protocol has no authentication by design (R-MX8V1: no network port,
-/// reached via ssh), so filesystem permissions are the whole boundary,
+/// supervisor API has no authentication and is reachable only through
+/// that socket (R-MX8V1), so filesystem permissions are the whole boundary,
 /// and inheriting an ambient umask of 002 or 000 would silently open it
 /// to other local users. Same reasoning for the helm's directory, which
 /// holds ssh ControlMaster sockets.

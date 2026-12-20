@@ -72,10 +72,9 @@
 //!
 //! After the commit the removed hosts are torn down (actors stopped,
 //! per-host state forgotten) and automatic sign-ins cancelled while all of
-//! these are held. Admission is then released before any tunnel closes, as
-//! the preference writer releases it, and only then is every tunnel (the
-//! removed hosts' included) closed, with the gate and the locks after
-//! admission still held.
+//! these are held. Outbound tunnels retire with their host's connection.
+//! Release admission before closing the desktop's localhost tunnels, the
+//! removed hosts' included, with the gate and later locks still held.
 //!
 //! A new holder of any two of these must take them in this order. R-DRTZS
 //! states the same order for reviewers; change both together.
@@ -425,20 +424,19 @@ async fn import_bundle(
     );
     // Torn down while automatic-update admission is still closed, so no
     // automatic update can be admitted for a removed host whose actor has
-    // not stopped yet. Their tunnels are left to the close of every tunnel
-    // below, which would otherwise run under admission.
+    // not stopped yet. Its outbound tunnels retire with the actor.
     tear_down_removed_hosts(state, &applied).await;
     if applied.auto_update_remote_hosts_disabled {
         // Under the admission lock, as the preference writer does: an
         // automatic sign-in admitted before the commit must not go on.
         state.provisioning.cancel_automatic_sign_ins();
     }
-    // Released before the tunnels close, as the preference writer does:
+    // Release before closing desktop localhost tunnels, as the preference writer does:
     // admission must not wait behind a listener shutdown.
     drop(policy);
     // Tunnel consent was reset, so the next tunnel asks its warning again
     // (R-Z0J91); a listener left open would outlive the consent it had. This
-    // also closes every removed host's tunnels, still under the gate, as
+    // also closes removed hosts' localhost tunnels, still under the gate, as
     // host removal does for one host (`hosts::close_removed_host_locked`).
     state.tunnels.close_all_locked().await;
     if let Some(recipes) = &recipes {
@@ -481,8 +479,8 @@ async fn import_bundle(
 /// publication lock. Each actor is
 /// stopped by the committed ID, with no registry read that could fail and
 /// leave it dialing (R-74XK6); delivery state goes with it (R-GNCXH). Its
-/// tunnels are not closed here: the caller closes every tunnel once it has
-/// released automatic-update admission, still under the gate.
+/// outbound tunnels retire with the connection. The caller closes desktop
+/// localhost tunnels after releasing automatic-update admission, still under the gate.
 async fn tear_down_removed_hosts(state: &AppState, applied: &ConfigImportApplied) {
     for &removed in &applied.removed_ssh_hosts {
         let stopped = state
