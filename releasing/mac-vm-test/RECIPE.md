@@ -118,11 +118,11 @@ establishes only a prerequisite, not successful agent execution.
 3. **Installer upgrade.** On another new pair, install the previous stable with automatic updates disabled and provision
    Linux through that old app. Verify old app/local/remote versions (`old-fixture`). When P1 is in scope, start the old
    sessions it needs (`old-sessions`, P1's first step below), still on the old app; whether or not they start, continue
-   with the upgrade. In a stop-after-P0 run start none. Reobserve `/latest` at selection (in the assigned
-   `~/trial/upgrade` for Skydive), then run the verified candidate installer while the old app (and any old sessions)
-   run, with both `FARHELM_VERSION` and `FARHELM_INSTALL_SUMS_FILE` set as in the manual branch below. Require the old
-   app to offer **Restart to update**, use that action, and require a usable candidate app (`update-relaunch`): the
-   owned restart must show a new app process, and the final observation must be that app. This pair leaves the local
+   with the upgrade. In a stop-after-P0 run start none. Reobserve `/latest` at selection (in the assigned `upgrade`
+   helper for Skydive), then run the verified candidate installer while the old app (and any old sessions) run, with
+   both `FARHELM_VERSION` and `FARHELM_INSTALL_SUMS_FILE` set as in the manual branch below. Require the old app to
+   offer **Restart to update**, use that action, and require a usable candidate app (`update-relaunch`): the owned
+   restart must show a new app process, and the final observation must be that app. This pair leaves the local
    supervisor's version, and any local Update action, to step 4. Do not manually open the candidate to hide a failed
    relaunch. This proves installer upgrade, not updater discovery.
 4. **Both supervisors upgrade.** On the step 3 fixture, require the local supervisor to connect at the candidate version

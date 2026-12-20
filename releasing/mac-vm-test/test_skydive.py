@@ -49,7 +49,8 @@ class OperatorImport(unittest.TestCase):
         signed = dict(version='v0.25.0-rc.1', previous_trust_ring='v0.24.0', signature='verified',
                       trusted_comment='verified', installer_checksum='verified', sha256sums_sha256='a' * 64,
                       installer_sha256='b' * 64)
-        self.stage = dict(candidate=signed, clean=dict(format=1, clean=True, observations=clean))
+        self.stage = dict(homes=dict(local='/fixture/home', remote='/fixture/home'), candidate=signed,
+                          clean=dict(format=1, clean=True, observations=clean))
         self.actions = []
         self.reply = dict(stopped=True, report='Matched window and stopped after checking Local.',
                           checks={'app-start': dict(status='pass', detail='Candidate opened on the empty list.',
@@ -64,6 +65,7 @@ class OperatorImport(unittest.TestCase):
         body = dict(identity, action=action, ok=True)
         if action == 'stage':
             body.update(observations=self.stage)
+            self.entry['homes'] = self.stage['homes']
         else:
             self.assertEqual(action, 'export')
             version = '0.25.0-rc.1'
@@ -91,7 +93,7 @@ class OperatorImport(unittest.TestCase):
         message = self.call('ask')
         task_id = self.entry['pending_task']['id']
         self.assertIn(task_id, message)
-        self.assertIn('~/trial/install', message)
+        self.assertIn('/fixture/home/trial/install', message)
         self.assertEqual(self.actions, ['stage'])
         return task_id
 
@@ -146,7 +148,7 @@ class OperatorImport(unittest.TestCase):
                     message = skydive.transition(run, Namespace(command='ask', pass_id=pair))
                     task = entry['pending_task']
                     self.assertEqual('Press Send once' in message, index == 1)
-                    self.assertEqual('~/trial/seed' in message, pair.startswith('upgrade-') or
+                    self.assertEqual('/home/local/trial/seed' in message, pair.startswith('upgrade-') or
                                      (pair == INSTALLER and run.in_scope('P1') and not index))
                     if pair == 'fresh':
                         self.assertEqual(task['checks'][-3:], ['extra-command', 'extra-dialog', 'window-drag'])
@@ -154,7 +156,7 @@ class OperatorImport(unittest.TestCase):
                     for command in groups:
                         if command != 'stage':
                             alias = 'frame' if command.startswith('frame') else command
-                            self.assertIn(('~/p2/' if index else '~/trial/') + alias + '`', message)
+                            self.assertIn(('/home/local/p2/' if index else '/home/local/trial/') + alias + '`', message)
                             state = json.loads((self.root / 'sequence.json').read_text())
                             trial_commands.advance(self.root, state, alias)
                             self.assertTrue(state['steps'][-1]['ok'], state['steps'][-1])

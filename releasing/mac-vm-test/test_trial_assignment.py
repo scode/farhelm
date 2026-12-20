@@ -27,7 +27,8 @@ class Assignment(unittest.TestCase):
                                (INSTALLER, ['install', 'upgrade', 'pending', 'check', 'local', 'remote'])]:
             with self.subTest(pair=pair):
                 text = assignment(self.run, pair, 'current-task')
-                self.assertEqual(re.findall(r'~/trial/([a-z]+)', text), commands)
+                self.assertNotIn("~/", text)
+                self.assertEqual(re.findall(r'/Users/first/trial/([a-z]+)', text), commands)
                 for required in ('current-task', 'trial-window', 'https://get.farhelm.io/v1.2.3/install.sh',
                                  'signed SHA256SUMS', 'Reply once', 'Never repeat', 'authentication prompt'):
                     self.assertIn(required, text)
@@ -40,7 +41,7 @@ class Assignment(unittest.TestCase):
         """Keep the two questions on their own hosts and behind the readiness signals."""
         text = assignment(self.run, INSTALLER, 'upgrade-example')
         markers = ['trial-peer', 'INSTALLED WHILE RUNNING', 'READY TO RESTART', 'automatic return',
-                   'READY FOR AGENT TESTS', 'chosen-model', 'Initial prompt blank', '/Users/first',
+                   'READY FOR AGENT TESTS', 'chosen-model', 'Initial prompt blank', 'folder `/Users/first`',
                    '6 times 7', 'READY FOR REMOTE AGENT', '/home/second', '6 times 8', 'AGENTS VERIFIED']
         self.assertIn('4 minutes total', text)
         self.assertIn('visible terminal after a blank Initial prompt', text.split('Reply here')[-1])

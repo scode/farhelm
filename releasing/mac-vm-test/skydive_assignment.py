@@ -8,7 +8,7 @@ The only planned return to the same pair is for separately authorized P2 work.
 from brick_test import ORIGIN
 from checkpoint_contract import REMOTE_MAC_PASS
 from control import Refused
-from trial_assignment import p0_steps
+from trial_assignment import guest_home, p0_steps, shell_home
 from trial_guest import FRESH, INSTALLER, UPDATER
 
 
@@ -58,30 +58,29 @@ def states(pair, check_id):
 
 def launch(run, entry, remote=False):
     """Keep host, folder and model together so an answer on the wrong guest is detectable."""
-    home = entry['homes']['remote' if remote else 'local']
-    if not home.startswith('/') or not home.isprintable() or '`' in home:
-        raise Refused('cannot render guest home')
+    home = guest_home(entry, 'remote' if remote else 'local')
     host = entry['ssh']['alias'] if remote else 'Local'
     model = run.profile.values['guest_tester']['settings']['model']
     return (f'In Farhelm launch Codex on `{host}`, folder `{home}`, model `{model}` (custom if needed), '
             'low effort, Initial prompt blank. Verify host, folder and model, then ask in the visible terminal')
 
 
-def uninstall(alias, mac=False):
+def uninstall(alias, local, mac=False):
     """Sample the peer while still registered and again after the real menu action."""
     service = 'launchd job and plist' if mac else 'systemd user service and unit'
-    return (f'Close remote terminal tabs. Require all sessions on `{alias}` ended. Keep data. Run `~/trial/end`. '
+    return (f'Close remote terminal tabs. Require all sessions on `{alias}` ended. Keep data. Run `{local}/trial/end`. '
             f'Choose Uninstall from that host menu. Require the plan to remove the {service} and private lib '
             f'directory on `{alias}` and explicitly keep Farhelm data. Stop on mismatch. Confirm once. '
             'When the host and cached sessions disappear, look above the host rows at the top of the Hosts '
             'panel for “Removed from … · data kept”. Hover truncated text to verify the host and kept path. '
             'The Notifications bell does not carry this notice. Select Local and verify its list is usable. '
             'If removal clearly completed but the notice is missing, report the gap and still run the '
-            'read-only check. Never repeat Uninstall. Run `~/trial/gone`.')
+            f'read-only check. Never repeat Uninstall. Run `{local}/trial/gone`.')
 
 
 def installer_steps(run, entry):
     """Seed before upgrading. Never inspect an old terminal ahead of its survival sample."""
+    local = shell_home(entry)
     alias = entry['ssh']['alias']
     seed = [launch(run, entry, remote) + ' “Remember the word bluebird. What is 17 + 25? '
             'Answer in one short sentence.” Require a separate 42 reply, prompt back and Restart offered '
@@ -89,26 +88,26 @@ def installer_steps(run, entry):
     seed.insert(0, 'Still on the old version, start the two old sessions below. A definite inability to '
                 'start or capture one blocks old sessions only. Report it and go directly to the seed '
                 'command. A required permission or login, or uncertainty about the result, still stops everything.')
-    seed.append('A completed turn with a wrong or missing answer also blocks P1 only. Run `~/trial/seed`. '
+    seed.append(f'A completed turn with a wrong or missing answer also blocks P1 only. Run `{local}/trial/seed`. '
                 'On OLD SESSIONS UNAVAILABLE or either missing visual proof (even with OK), report blocked '
                 'old-sessions, continue through AGENTS VERIFIED but skip everything thereafter. Otherwise require OK.')
     steps, _ = p0_steps(run, INSTALLER, seed)
     steps += [
-        'Only with successful old sessions, run `~/trial/before` before touching either old session.',
+        f'Only with successful old sessions, run `{local}/trial/before` before touching either old session.',
         f'On old Local then old `{alias}` require the earlier screen with 42. Ask “What is 6 times 8? '
         'Answer with the number only.” Require a new 48. Use session Restart once, confirm only if asked. '
         'Ask “Which word did I ask you to remember in my first message? Answer with the word only.” '
-        'Require bluebird. Run `~/trial/resumed` after Local BEFORE touching the remote. '
-        'Run `~/trial/remove` after remote. Leave both remote sessions running.',
-        f'Choose Remove on `{alias}`. Require host and cached sessions gone. Run `~/trial/removed`. '
+        f'Require bluebird. Run `{local}/trial/resumed` after Local BEFORE touching the remote. '
+        f'Run `{local}/trial/remove` after remote. Leave both remote sessions running.',
+        f'Choose Remove on `{alias}`. Require host and cached sessions gone. Run `{local}/trial/removed`. '
         f'Re-add the same SSH destination `{alias}`. Require rediscovery without setup and both original '
-        'live sessions with conversations. Run `~/trial/readded`. Stop both remote sessions in Farhelm.',
-        uninstall(alias),
+        f'live sessions with conversations. Run `{local}/trial/readded`. Stop both remote sessions in Farhelm.',
+        uninstall(alias, local),
     ]
     return steps
 
 
-def p2_steps(candidate):
+def p2_steps(candidate, local):
     """The filled dialog and its closing are the evidence for a successful send."""
     return [
         f'In the running {candidate} desktop app open ? → send feedback. Enter exactly the following '
@@ -118,20 +117,20 @@ def p2_steps(candidate):
         'Clear contact. Verify the full reactive text, blank contact, candidate version and desktop surface. '
         'Press Send once. Require the dialog to close by itself without failure. Never resend or inspect '
         'the inbox. On explicit failure report it, dismiss safely and continue. Stop on uncertainty.',
-        'Run `~/p2/feed`. Quit Farhelm normally. Run `~/p2/bell`. Open the rail bell above Hosts. '
+        f'Run `{local}/p2/feed`. Quit Farhelm normally. Run `{local}/p2/bell`. Open the rail bell above Hosts. '
         'Allow 60 seconds for New announcement → Open Announcements. Choose it, require Farhelm brick test '
         'announcement, dismiss with Got it. Reopen the panel and verify the action is gone. A grey row is OK. '
         'Reopen the same entry in ? → Announcements. If no delivery, report blocked with elapsed time and panel '
-        'contents and skip dialog and history. In either case quit normally and run `~/p2/normal`. '
+        f'contents and skip dialog and history. In either case quit normally and run `{local}/p2/normal`. '
         'Require ordinary candidate return.',
     ]
 
 
-def window_steps():
+def window_steps(local):
     """Keep every geometry sample adjacent to the gesture it proves."""
     return [
         'Select the agent session in an ordinary unzoomed window with room to move. Measure now and after '
-        'EACH F-numbered action below via `~/trial/frame` in Terminal. Require OK and the frame number '
+        f'EACH F-numbered action below via `{local}/trial/frame` in Terminal. Require OK and the frame number '
         "(initial F1 prints 1). Refocus safely each time. Cancel incidental panels after drags before measuring. "
         "Never delete the session.",
         'F2 Drag empty sidebar top bar right and down. F3 Drag empty main top row left and up. Stay on screen, '
@@ -149,33 +148,35 @@ def window_steps():
 
 def bonus_steps(run, pair, entry, candidate, checks):
     """Historical pairs need a live workload throughout. Fresh gestures follow all extra checks."""
+    local = shell_home(entry)
     alias = entry['ssh']['alias']
     steps = [launch(run, entry) + ' “Remember the word bluebird and explain 17 + 25.” Require a meaningful '
              '42 answer, responsive prompt and captured conversation (Restart offered). Leave running.']
     if pair == 'fresh':
-        steps.insert(0, 'Run `~/trial/peer`.')
-        steps.append(f"Run `~/trial/local`. On `{alias}` launch /bin/sh (plain command, agent none). "
+        steps.insert(0, f'Run `{local}/trial/peer`.')
+        steps.append(f"Run `{local}/trial/local`. On `{alias}` launch /bin/sh (plain command, agent none). "
                      "Enter `printf 'brick-remote-ready\\n'; uname -s`. Require separate brick-remote-ready and "
-                     'Linux output, prompt back. Run `~/trial/terminal`.')
+                     f'Linux output, prompt back. Run `{local}/trial/terminal`.')
     else:
+        remote = shell_home(entry, 'remote')
         steps.extend([
             'Save a launch template brick-template and note its fields. Enable compact session list. '
             'Check the app still shows the old version and automatic updates off.',
             f'On `{alias}` launch plain command, agent none, '
-            f'`python3 ~/farhelm-brick-test/continuity.py run ~/farhelm-brick-test/counter-{run.data["run_id"]}`. '
-            'Leave running throughout. Run `~/trial/seed`.',
-            'Keep the app open and run `~/trial/upgrade`. INSTALLED WHILE RUNNING means manual install. '
+            f'`python3 {remote}/farhelm-brick-test/continuity.py run {remote}/farhelm-brick-test/counter-{run.data["run_id"]}`. '
+            f'Leave running throughout. Run `{local}/trial/seed`.',
+            f'Keep the app open and run `{local}/trial/upgrade`. INSTALLED WHILE RUNNING means manual install. '
             'On ORDINARY use Check for updates once. On QUIT FOR OVERRIDE first quit normally, run '
-            '`~/trial/override`, require OVERRIDE ACTIVE and old version, then Check for updates once.',
-            'Wait for Restart to update. Run `~/trial/pending` and require READY TO RESTART. '
+            f'`{local}/trial/override`, require OVERRIDE ACTIVE and old version, then Check for updates once.',
+            f'Wait for Restart to update. Run `{local}/trial/pending` and require READY TO RESTART. '
             f'Choose Restart to update once. Require automatic return at {candidate}, usable list and Local '
             'connected. Never launch manually or kill a supervisor. Only after override check again and '
-            'read exact latest from fresh tooltip or readout. Run `~/trial/check`, require RESTART VERIFIED.',
+            f'read exact latest from fresh tooltip or readout. Run `{local}/trial/check`, require RESTART VERIFIED.',
             'Verify original sessions, template fields and compact setting. Restart the original Codex session. '
             'Ask “Which word did I ask you to remember?” Require bluebird and prompt back. Require remote '
-            'connected automatically, no manual Update. Run `~/trial/resume`.',
-            f'Quit normally, run `~/trial/reopen`. Require {candidate}, both hosts connected, retained '
-            'sessions and responsive terminal. Run `~/trial/done`.',
+            f'connected automatically, no manual Update. Run `{local}/trial/resume`.',
+            f'Quit normally, run `{local}/trial/reopen`. Require {candidate}, both hosts connected, retained '
+            f'sessions and responsive terminal. Run `{local}/trial/done`.',
         ])
     addendum = entry['pending_task']['addendum']
     if not 0 < len(addendum.encode()) <= 32768:
@@ -184,15 +185,16 @@ def bonus_steps(run, pair, entry, candidate, checks):
     steps.append('Report coverage and gaps against this addendum. Perform only the listed extra checks '
                  f'for this pair ({extras or "none"}) in order. No other installs, sends, host actions or '
                  'permissions. Report each result and evidence separately.\n\n' + addendum +
-                 '\n\nRun `~/trial/extra`.')
+                 f'\n\nRun `{local}/trial/extra`.')
     if pair == 'fresh':
-        steps.extend(window_steps())
+        steps.extend(window_steps(local))
     return steps
 
 
 def assignment(run, pair, task_id, checks):
     """Render one verified batch. A P2 handoff always uses the still-running installer pair."""
     entry = run.selected(pair)
+    local = shell_home(entry)
     window = entry['guests']['mac']['name']
     candidate = run.data['plan']['candidate']
     old = entry['previous']
@@ -200,7 +202,7 @@ def assignment(run, pair, task_id, checks):
     if p2:
         if pair != INSTALLER or list(checks) != ['p2-feedback-send', 'p2-announcements']:
             raise Refused('feedback requires its own installer follow-up')
-        steps = p2_steps(candidate)
+        steps = p2_steps(candidate, local)
     elif pair == INSTALLER and 'old-sessions' in checks:
         steps = installer_steps(run, entry)
     elif pair in (FRESH, INSTALLER, UPDATER):
@@ -210,14 +212,14 @@ def assignment(run, pair, task_id, checks):
         platform = 'Mac' if pair == REMOTE_MAC_PASS else 'Linux'
         initial = old if pair.startswith('upgrade-') else candidate
         steps = [
-            f'Run `~/trial/install`. Require INSTALLED AND LAUNCHED and {initial.removeprefix("v")} in Farhelm. '
+            f'Run `{local}/trial/install`. Require INSTALLED AND LAUNCHED and {initial.removeprefix("v")} in Farhelm. '
             'Dismiss an older Welcome with Got it if present. Verify usable empty list and Local connected.',
             f'Below Local use + → Add host → SSH, Tailscale off, Alias blank. Enter exactly `{alias}`. '
             f'Verify {platform} destination, submit once, Set up once if offered. Require connected.',
         ]
         if pair == REMOTE_MAC_PASS:
-            steps += [f'Run `~/trial/peer`. Start one plain /bin/sh session on `{alias}`, agent none. '
-                      'Stop it through Farhelm.', uninstall(alias, mac=True)]
+            steps += [f'Run `{local}/trial/peer`. Start one plain /bin/sh session on `{alias}`, agent none. '
+                      'Stop it through Farhelm.', uninstall(alias, local, mac=True)]
         else:
             steps += bonus_steps(run, pair, entry, candidate, checks)
     else:
