@@ -138,7 +138,7 @@ pub(super) fn suspend(host: i64, mark: Mark, window: &mut Window, cx: &mut App) 
         return;
     }
     let handle = window.window_handle();
-    environment::read_activity(host, cx, move |activity_asks, cx| {
+    environment::read_activity(host, None, cx, move |activity_asks, cx| {
         if !activity_asks {
             send(host, Lifecycle::Suspend, mark, handle, cx);
             return;

@@ -1272,6 +1272,7 @@ fn draw_row(
         pin_drag, shared, weak, key, selected, row_active, window, cx,
     );
     let card = summary::SummaryCard::of(key, steps, window, cx);
+    let recovery = outcome::recovery(key, "session", window, cx);
     let collections = store.read(cx).collections();
     let Some(row) = collections.get::<SessionRow>(key) else {
         return div().into_any_element();
@@ -1290,6 +1291,7 @@ fn draw_row(
         focus,
         hover,
         weak,
+        recovery,
         cx,
     )
 }

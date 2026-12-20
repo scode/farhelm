@@ -4201,7 +4201,9 @@ fn tab_work_neither_creates_a_session_nor_changes_the_host_registry() {
 /// Stop is closing every tab. Specified: with the header's Stop question open, a press on New terminal sends nothing.
 #[gpui::test]
 fn new_terminal_is_refused_while_a_lifecycle_question_is_open(cx: &mut TestAppContext) {
-    let mut window = open(cx, snapshot(&["t1"]));
+    let mut state = snapshot(&["t1"]);
+    state.push(crate::session_list::menu_tests::plain_hosts());
+    let mut window = open(cx, state);
     tab_requests(&mut window.helm);
     click(window.cx, "session-header-stop");
     assert!(
@@ -4219,7 +4221,9 @@ fn new_terminal_is_refused_while_a_lifecycle_question_is_open(cx: &mut TestAppCo
 /// disabled state).
 #[gpui::test]
 fn new_terminal_is_refused_while_a_lifecycle_request_is_pending(cx: &mut TestAppContext) {
-    let mut window = open(cx, skipping(&["t1"]));
+    let mut state = skipping(&["t1"]);
+    state.push(crate::session_list::menu_tests::plain_hosts());
+    let mut window = open(cx, state);
     tab_requests(&mut window.helm);
     click(window.cx, "session-header-stop");
     let stops = window
@@ -4333,7 +4337,9 @@ fn the_new_terminal_tab_chord_opens_a_tab_from_a_focused_terminal(cx: &mut TestA
 /// the check still passed).
 #[gpui::test]
 fn the_new_terminal_tab_chord_is_refused_where_new_terminal_is(cx: &mut TestAppContext) {
-    let mut window = open(cx, snapshot(&["t1"]));
+    let mut state = snapshot(&["t1"]);
+    state.push(crate::session_list::menu_tests::plain_hosts());
+    let mut window = open(cx, state);
     tab_requests(&mut window.helm);
     click(window.cx, "session-header-stop");
     assert!(
@@ -4348,7 +4354,9 @@ fn the_new_terminal_tab_chord_is_refused_where_new_terminal_is(cx: &mut TestAppC
     );
 
     let mut app = cx.new_app();
-    let mut window = open(&mut app, skipping(&["t1"]));
+    let mut state = skipping(&["t1"]);
+    state.push(crate::session_list::menu_tests::plain_hosts());
+    let mut window = open(&mut app, state);
     tab_requests(&mut window.helm);
     click(window.cx, "session-header-stop");
     let stops = window

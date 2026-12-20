@@ -1,6 +1,6 @@
 +++
 summary = "The sidebar's session list and host rail: rows, status marks, selection, filters, marking and bulk actions, pins and groups, hold, quick switcher, attention list, the row operations (Stop, Restart, Replace, Delete, environment Delete, rename), and checkout trash (the header's Trash button and cue, archive reads, the Trash dialog)."
-depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/launcher/launch","crates/gui/farhelm-gui/src/launcher/recents","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/launcher/launch","crates/gui/farhelm-gui/src/launcher/recents","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
 wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/service/status"]
 implements = ["session-list","session-status-row","direct-agents","session-view","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","session-identity","checkouts-trash","hosts-ui","hosts-connection","desktop-chrome-and-ui","environments-sandbox-sessions","environments-containers","environments-credentials","environments-recipes","settings-and-preferences","keyboard-focus","templates-quick-launch","launch-agent-options","launcher-flow","harness-custom","notifications-alerts","notifications-notices","security","harness-cursor","harness-grok","helm-connection","tensorlake-hosts","durability-and-upgrades"]
 
@@ -137,6 +137,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 
 **Row operations**
 
+- R-M9ES0: Single-session Stop withholds plain Stop on unresolved hosts, explains why and rechecks the host at dispatch.
+- R-VFSWX: Stop and suspend uses typed helm markers to distinguish post-Stop recovery, the neutral deadline notice and
+  an ordinary Stop failure, even when all three could report a timeout.
 - R-5939G: Beyond R-9BG71, Stop and Stop-and-suspend guard no-tabs and ended-agent independently, non-ended direct
   Errors pin the snapshot's failed run across Stop/Delete/Replace (even with confirmations skipped), and a run or
   ended-state change requires a fresh action or bulk answer (detail).
@@ -392,6 +395,31 @@ session Delete reports that it archived a checkout, through ticker steps, and ne
 
 enforced_by: test:crates/gui/farhelm-gui/src/trash/cue/tests.rs::a_confirmed_archive_from_this_window_wiggles_the_can,
 test:crates/gui/farhelm-gui/src/trash/cue/tests.rs::reduced_motion_or_a_hidden_button_plays_nothing
+
+### R-M9ES0: When plain Stop is safe
+
+Plain Stop from the row menu or header requires a current host entry. A pending or failed lookup, a missing host or a
+session-owned host with no environment metadata cannot establish that plain Stop is safe. Disable the control and
+explain why. Recheck before sending, including after a question, without converting a plain Stop click into consent to
+suspend.
+
+enforced_by: test:environment_tests.rs::plain_stop_waits_for_the_host_registry,
+test:environment_tests.rs::a_failed_host_lookup_blocks_stop_but_recovery_still_checks_activity,
+test:environment_tests.rs::plain_stop_rechecks_the_host_after_confirmation, review
+
+### R-VFSWX: A failed Suspend can itself be a timeout
+
+Check `StopAndSuspendSuspendFailed` and `StopAndSuspendCleanupIncomplete` before interpreting a 504. Both suppress the
+Stop prefix and offer Suspend with a fresh activity check in the row and open-session header banner. The row menu
+already offers Suspend. Clear recovery on Suspended, Deleting or the next session action (R-CCZG5).
+
+Only a 504 with `StopAndSuspendReplyBound` means the outcome is uncertain (R-QNYE5). An unmarked timeout stays a Stop
+failure (R-J29DE). Neither gets a recovery button.
+
+enforced_by: test:environment_tests.rs::both_post_stop_markers_offer_only_checked_suspend,
+test:environment_tests.rs::suspension_retires_filtered_sessions_recovery,
+test:environment_tests.rs::a_marked_stop_and_suspend_timeout_shows_until_the_host_suspends,
+test:environment_tests.rs::an_unmarked_stop_and_suspend_timeout_is_a_stop_failure
 
 ### R-5939G: Stop derives its guards from the displayed snapshot
 

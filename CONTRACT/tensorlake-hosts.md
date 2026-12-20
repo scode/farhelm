@@ -52,7 +52,7 @@ the environments-sandbox-sessions part.
 - R-MQH4Q: Hosts offers **Suspend** for Tensorlake hosts unless suspended, suspending or resuming (even with the
   supervisor unreachable); **Resume** is in the menu and the suspended row.
 - R-0QQ0X: Suspend asks first unless the host is connected and a complete, fresh listing shows no session working or of
-  unknown status (conditions in detail).
+  unknown status (Stop and suspend exception in detail).
 - R-D008V: The Suspend confirmation is titled **Suspend <host>?** with Cancel and Suspend in the footer; close, Escape
   and Cancel dismiss without suspending.
 - R-HBM0E: Suspension preserves running processes and sessions; a session on a suspended host says it continues on
@@ -268,6 +268,9 @@ Suspend asks first when a session on that host is working, its status is unknown
 completely. Suspending without asking requires a connected host after the activity read and a complete listing with
 conclusive non-working statuses. A connected host with a pending or failed session refresh still asks. An offline or
 unknown host asks even when its cached listing is empty.
+
+Stop and suspend ends the clicked program first, so only that session's fresh Running status is exempt. Its own Unknown
+or stale status, every other session and the connection and listing checks still count (R-N0VYH).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::suspend_goes_at_once_when_every_session_there_is_idle,

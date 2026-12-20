@@ -96,7 +96,7 @@ fn deleted_here(cx: &mut VisualTestContext, key: &str) -> bool {
 }
 
 /// Push the hosts collection as a read that failed: its entries kept, its availability unavailable.
-fn push_failed_hosts_read(fake: &mut FakeHelm, cx: &mut VisualTestContext) {
+pub(super) fn push_failed_hosts_read(fake: &mut FakeHelm, cx: &mut VisualTestContext) {
     let mut failed = meta(&[HostView::key(1).as_str(), HostView::key(2).as_str()]);
     failed.availability = Availability::Unavailable {
         error: "the hosts read failed".into(),

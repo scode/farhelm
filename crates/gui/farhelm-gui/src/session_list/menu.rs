@@ -115,12 +115,12 @@
 //! the menu's first command as well as its last: a click, Down, Up, Home and End all land on it.
 //!
 //! **An environment session** ([`super::environment`]) gets the old menu's environment commands at the head of the
-//! Clone group: Suspend, or Resume while its environment is suspended or stopped, then Stop and suspend in the danger
-//! red while it is not. Choosing either closes the menu; Resume goes at once, and the others read the host's activity
-//! and ask beside the row's button when it says so, as any of the row's questions do. Both are unavailable while the
+//! Clone group. Suspend gives way to Resume while suspended or stopped. Where Stop and suspend replaces plain Stop,
+//! it stays visible but disabled beside Resume. Choosing an action closes the menu. Resume goes at once. The others
+//! check host activity and ask beside the row's button when needed. The controls are unavailable while the
 //! environment changes or something is pending for it, saying so in the row. While the environment is frozen
-//! (suspended, stopped, changing or being deleted), Replace and Stop are unavailable, as in the old menu, and Stop's
-//! description says what plain Stop leaves running in the environment. Replace with… stays available while the
+//! (suspended, stopped, changing or being deleted), Replace and Stop are unavailable. Where the provider allows
+//! plain Stop its description says what stays running. Replace with… stays available while the
 //! environment offers Resume, because the launcher resumes the host before it sends the request. Clone's description is the old
 //! item's "New session in a new environment, keep this one", for a sandbox and a container alike, since the launcher
 //! opens a Clone of an environment session on a fresh environment. While it is being deleted, every command is
@@ -151,7 +151,7 @@ use gpui::{
     Styled, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use super::environment::{self, Environment};
+use super::environment::{self, Environment, StopDisposition};
 use super::row_marks::HelpPlace;
 use super::{SessionList, delete, outcome, replace, seen, selection, status, stop};
 use crate::actions::{DELETE_SESSION_SHORTCUT_NAME, RENAME_SESSION_SHORTCUT_NAME};
@@ -160,7 +160,6 @@ use crate::components::{
     HoverHelp, IconButton, MenuHeader, MenuItem, MenuStart, Role, Tier, home_end_keys,
     menu_separator, submenu, toggle_arrow_keys,
 };
-use crate::environment_ui::StopTarget;
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
 use crate::launcher::{draft::harness_label, entry};
@@ -711,6 +710,7 @@ pub(crate) struct Actionable {
     /// with the guard of what the row showed (R-CR7XB).
     pub(crate) skips_questions: bool,
     pub(crate) environment: Option<environment::Shown>,
+    pub(crate) stop: StopDisposition<environment::Shown>,
     pub(crate) environment_delete: Option<super::environment_delete::Asked>,
 }
 
@@ -724,6 +724,7 @@ impl Actionable {
             key: key.to_owned(),
             skips_questions: skips_questions(collections),
             environment: environment::Environment::of(&row, collections).map(|env| env.shown()),
+            stop: environment::stop_disposition(row.host, collections).shown(),
             environment_delete: super::environment_delete::asked_in(&row, collections),
             row,
         })
@@ -1012,6 +1013,7 @@ impl RowMenu {
         // the header can ask for confirmation when the menu would delete at once.
         let delete_shortcut =
             open && !busy && delete::asks(&target, false) == delete::asks(&target, true);
+        let stop_offer = target.stop;
         let captured =
             self.action_frame
                 .capture(target, [busy, frozen, launch_wait.is_some()], window);
@@ -1022,7 +1024,14 @@ impl RowMenu {
             let captured = self.environment_frame.capture(target, unavailable, window);
             let launch_refusal =
                 crate::launcher::launch::host_lifecycle_refusal(environment.host.id, cx);
-            self.environment_items(environment, row, unavailable, launch_refusal, &captured)
+            self.environment_items(
+                environment,
+                row,
+                unavailable,
+                launch_refusal,
+                &captured,
+                stop_offer,
+            )
         } else {
             self.environment_frame.clear();
             Vec::new()
@@ -1173,22 +1182,28 @@ impl RowMenu {
             LifecycleCommand::Replace,
         )
         .disabled(busy || replace_wait.is_some() || frozen);
+        let unresolved = match stop_offer {
+            StopDisposition::Unresolved(reason) => Some(reason),
+            StopDisposition::Plain | StopDisposition::StopAndSuspend(_) => None,
+        };
         let stop = lifecycle(
             "session-menu-stop",
             Icon::Stop,
             "Stop",
-            stop::menu_help(row),
-            environment.map_or(
-                if row.info.launch.is_shell() {
-                    "Ends the shell and its processes, and closes terminal tabs"
-                } else {
-                    "Ends the agent and its processes, and closes terminal tabs"
-                },
-                |environment| environment.ui.stop_help(),
-            ),
+            unresolved.unwrap_or_else(|| stop::menu_help(row)),
+            unresolved.unwrap_or_else(|| {
+                environment.map_or(
+                    if row.info.launch.is_shell() {
+                        "Ends the shell and its processes, and closes terminal tabs"
+                    } else {
+                        "Ends the agent and its processes, and closes terminal tabs"
+                    },
+                    |environment| environment.ui.stop_help(),
+                )
+            }),
             LifecycleCommand::Stop,
         )
-        .disabled(busy || frozen);
+        .disabled(busy || frozen || unresolved.is_some());
         let delete = lifecycle(
             "session-menu-delete",
             Icon::Trash,
@@ -1258,8 +1273,10 @@ impl RowMenu {
                     .child(menu_separator(cx))
                     .child(replace)
                     .child(menu_separator(cx))
-                    .child(stop)
-                    .child(menu_separator(cx))
+                    .when(
+                        !matches!(stop_offer, StopDisposition::StopAndSuspend(_)),
+                        |items| items.child(stop).child(menu_separator(cx)),
+                    )
             })
             .child(delete);
         panel
@@ -1390,8 +1407,8 @@ impl RowMenu {
         )
     }
 
-    /// An environment session's own commands, at the head of the Clone group (the module docs): Suspend or Resume, as
-    /// the phase reads now, with the old items' words, then Stop and suspend unless the environment is to be resumed.
+    /// A provider that replaces plain Stop always has one Stop and suspend slot. Where plain Stop is available
+    /// too, the menu keeps the additional Stop and suspend choice only while the machine needs no Resume.
     /// Each closes the menu and uses its shown verb and guards in [`environment::begin_shown`].
     fn environment_items(
         &self,
@@ -1400,6 +1417,7 @@ impl RowMenu {
         unavailable: bool,
         launch_refusal: Option<&'static str>,
         captured: &crate::prompt::ShownAction<Actionable>,
+        stop_offer: StopDisposition<environment::Shown>,
     ) -> Vec<MenuItem> {
         let resume = environment.resumable();
         let stopped = environment.stopped();
@@ -1459,40 +1477,25 @@ impl RowMenu {
             .on_click(item(false))
         };
         let mut items = vec![toggle.disabled(unavailable)];
-        if !resume {
+        if matches!(stop_offer, StopDisposition::StopAndSuspend(_))
+            || (!resume && matches!(stop_offer, StopDisposition::Plain))
+        {
             let stops = environment::stop_target(row);
+            let help = launch_refusal.map_or_else(
+                || environment.ui.stop_and_suspend_help(stops),
+                str::to_owned,
+            );
             items.push(
                 MenuItem::new(
                     "session-menu-stop-and-suspend",
                     Icon::Stop,
                     "Stop and suspend",
-                    HoverHelp::tooltip(
-                        launch_refusal.map_or_else(
-                            || environment.ui.suspend_action(Some(stops)),
-                            str::to_owned,
-                        ),
-                    ),
+                    HoverHelp::tooltip(help.clone()),
                     Role::MenuItem,
                 )
-                .description(launch_refusal.map_or_else(
-                    || match stops {
-                        StopTarget::EndedWithoutTabs => {
-                            "Stop this session and suspend its sandbox or container".into()
-                        }
-                        StopTarget::Tabs => {
-                            "Close this session's terminal tabs and suspend its sandbox or container".into()
-                        }
-                        StopTarget::ProgramWithoutTabs(program) => {
-                            format!("End this session's {program} and suspend its sandbox or container")
-                        }
-                        StopTarget::ProgramWithTabs(program) => {
-                            format!("End this session's {program} and tabs, then suspend its sandbox or container")
-                        }
-                    },
-                    str::to_owned,
-                ))
+                .description(help)
                 .danger()
-                .disabled(unavailable)
+                .disabled(unavailable || environment.frozen())
                 .on_click(item(true)),
             );
         }

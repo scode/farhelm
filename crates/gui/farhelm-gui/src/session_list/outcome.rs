@@ -16,7 +16,9 @@
 //!   not close a tab), which the operation's completion records there with [`crate::operations::Operations::note`]. The
 //!   store keeps either until the key's next start or a reset, whoever starts that work, so an editor or a later header
 //!   needs no call here. A Stop and suspend deadline uses the same slot in neutral ink and clears once the host is
-//!   suspended or deleting, and carries no operation name in front of its words. Refusals and partial results are
+//!   suspended or deleting, and carries no operation name in front of its words. A failed Suspend or incomplete
+//!   cleanup after Stop has the same lifetime and no prefix, but keeps the failure ink. Its Suspend button belongs
+//!   on the row and header banner. The menu already has Suspend. Refusals and partial results are
 //!   drawn in the danger ink. A Stop,
 //!   Replace, Restart, seen-toggle, pin or move line carries its operation's name in front of the words, as that slot
 //!   did, and a Rename or Delete refusal shows the words alone, as before. The open session's header shows the same
@@ -49,7 +51,8 @@ use gpui::{
     Subscription, div, prelude::FluentBuilder as _, px,
 };
 
-use crate::components::spinner_icon;
+use super::{environment, menu};
+use crate::components::{Button, HoverHelp, spinner_icon};
 use crate::host_text::{HostSentence, HostText};
 use crate::operations::{Failure, OpKey, Tone, Work};
 use crate::theme::{self, metrics};
@@ -125,13 +128,104 @@ pub(crate) fn current_line(key: &str, cx: &App) -> Option<Failure> {
 // ---- The lines -------------------------------------------------------------------------------------------------------
 
 /// `key`'s operation outcome under its row. The selected row always uses the fill's ink for legibility.
-pub(super) fn row_line(key: &str, selected: bool, cx: &App) -> Option<Div> {
+pub(super) fn row_line(
+    key: &str,
+    selected: bool,
+    recovery: Option<Button>,
+    cx: &App,
+) -> Option<Div> {
     let line = current_line(key, cx)?;
-    Some(line_text(
-        SharedString::from(format!("session-outcome-{key}")),
-        &line,
-        outcome_ink(line.tone, selected, theme::palette(cx)),
+    Some(with_recovery(
+        line_text(
+            SharedString::from(format!("session-outcome-{key}")),
+            &line,
+            outcome_ink(line.tone, selected, theme::palette(cx)),
+        ),
+        recovery,
     ))
+}
+
+/// A recovery click is an ordinary Suspend. Reuse the shown-action and live checks, including the check
+/// for a launch that started after the button was painted. Never let the button turn into Resume.
+pub(crate) fn recovery(
+    key: &str,
+    surface: &str,
+    window: &mut gpui::Window,
+    cx: &mut App,
+) -> Option<Button> {
+    let Tone::RecoverSuspend { host } = current_line(key, cx)?.tone else {
+        return None;
+    };
+    let store = session::current_store(cx)?;
+    let collections = store.read(cx).collections();
+    let row = collections.get::<SessionRow>(key)?;
+    let env = environment::Environment::of(row, collections)?;
+    if env.host.id != host || env.suspended() || env.stopped() || env.deleting().is_some() {
+        return None;
+    }
+    let target = menu::Actionable::drawn(key, row.clone(), cx)?;
+    // A failed registry refresh withholds plain Stop, but this is Suspend. The retained host can
+    // still be suspended with consent. The activity read requires a fresh registry to skip asking.
+    let refusal = crate::launcher::launch::host_lifecycle_refusal(host, cx)
+        .or_else(|| environment::pending(key, env, cx).map(environment::Pending::label))
+        .or_else(|| {
+            menu::refused(key, cx)
+                .then_some("Wait for the current action on this session to finish.")
+        });
+    let help = HoverHelp::tooltip(refusal.unwrap_or_else(|| env.ui.suspend_help()));
+    let frame = window.use_keyed_state(
+        SharedString::from(format!("{surface}-recovery-frame-{key}")),
+        cx,
+        |_, _| crate::prompt::ActionFrame::<menu::Actionable, Option<&'static str>>::default(),
+    );
+    let captured = frame.update(cx, |frame, _| frame.capture(target, refusal, window));
+    Some(
+        Button::new(
+            format!("{surface}-recover-suspend-{key}"),
+            "Suspend",
+            help,
+            Role::Button,
+        )
+        .disabled(refusal.is_some())
+        .on_click(move |_, window, cx| {
+            let Some(target) = captured.shown() else {
+                return;
+            };
+            if current_line(&target.key, cx)
+                .is_none_or(|line| line.tone != (Tone::RecoverSuspend { host }))
+            {
+                return;
+            }
+            let mark = crate::focus::Mark::take(cx);
+            environment::begin_shown(
+                target,
+                false,
+                window.window_handle(),
+                cx,
+                move |asked, ui, window, cx| {
+                    let _ = crate::prompt::ask(
+                        environment::question(&asked, ui),
+                        crate::layers::Subject::session(&asked.key, cx),
+                        &mark,
+                        environment::confirm,
+                        window,
+                        cx,
+                    );
+                },
+            );
+        }),
+    )
+}
+
+/// Leave ordinary lines alone. On a recovery line the message wraps in the space left by the button.
+pub(crate) fn with_recovery(line: Div, recovery: Option<Button>) -> Div {
+    let Some(button) = recovery else { return line };
+    div()
+        .flex()
+        .items_center()
+        .pr(px(8.))
+        .child(line.flex_1().min_w_0())
+        .child(button)
 }
 
 /// `key`'s line inside its open menu, where the menu's own surface determines the ink.
@@ -170,7 +264,7 @@ fn outcome_ink(tone: Tone, selected: bool, palette: &theme::Palette) -> theme::T
         palette.on_fill
     } else {
         match tone {
-            Tone::Danger => palette.danger,
+            Tone::Danger | Tone::RecoverSuspend { .. } => palette.danger,
             Tone::Notice { .. } => palette.fg_1,
         }
     }

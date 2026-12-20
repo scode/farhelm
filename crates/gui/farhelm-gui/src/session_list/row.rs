@@ -270,7 +270,8 @@ impl Inks {
 /// while the hovered list holds a moved member in its former slot. `list` is the session list
 /// the row reports activation to: a plain click opens the session and clears the marks, Shift or Cmd or Ctrl marks
 /// instead (a Shift press can also begin a sweep, which the list decides), and the keyboard's Enter and Space carry no
-/// modifiers, so they always open.
+/// modifiers, so they always open. The list supplies `recovery` while it still has the window to capture the
+/// session and host shown with a post-Stop Suspend button.
 #[allow(
     clippy::too_many_arguments,
     reason = "one row's inputs, all drawn from by one function"
@@ -289,6 +290,7 @@ pub(crate) fn row(
     focus: &FocusHandle,
     hover: RowHover,
     list: &WeakEntity<SessionList>,
+    recovery: Option<crate::components::Button>,
     cx: &App,
 ) -> AnyElement {
     let palette = theme::palette(cx);
@@ -617,7 +619,8 @@ pub(crate) fn row(
                 .map(|line| inset_inline(line, indent)),
         )
         .children(
-            outcome::row_line(session.key, selected, cx).map(|line| inset_inline(line, indent)),
+            outcome::row_line(session.key, selected, recovery, cx)
+                .map(|line| inset_inline(line, indent)),
         )
         .children(
             replace_yolo::row_question(session.key, cx)

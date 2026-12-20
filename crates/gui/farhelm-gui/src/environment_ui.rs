@@ -28,6 +28,9 @@ use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity::display_name;
 use crate::local_time::{self, Zone};
 
+/// Until the registry identifies the provider, even a tabless Stop might leave a billed machine running.
+pub(crate) const STOP_UNRESOLVED: &str = "Farhelm can't tell whether this session runs in a billed sandbox. Check Hosts before stopping the session.";
+
 /// One provider, seen through the GUI's vocabulary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ProviderUi(pub(crate) ProviderKind);
@@ -650,8 +653,7 @@ impl ProviderUi {
         }
     }
 
-    /// What plain Stop leaves running, for an environment session's Stop help and its Stop question (R-5Y41Z: "Plain
-    /// Stop ends the agent and tabs but keeps the sandbox running and billing").
+    /// What plain Stop leaves running, where the provider offers it.
     pub(crate) fn stop_help(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
@@ -946,6 +948,14 @@ impl ProviderUi {
                 format!("Keep the {} running", self.noun())
             }
         }
+    }
+
+    /// On a quiet host there may be no question. The control itself has to disclose the effect on other sessions.
+    pub(crate) fn stop_and_suspend_help(self, stops: StopTarget) -> String {
+        format!(
+            "{}. Other sessions freeze until Resume.",
+            self.suspend_action(Some(stops))
+        )
     }
 
     /// The Suspend question's answer help, and Stop and suspend's: the scope includes every other session in the

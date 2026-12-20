@@ -394,8 +394,9 @@ review
 
 ### R-ETMN8: Suspend and Resume wait for the launch on their host
 
-From Hosts, or from a sandbox session's row, top bar or Stop question (Stop and suspend), the window disables and
-refuses Suspend and Resume while its pending launcher submission targets or is waking that same host.
+While a pending launcher submission targets or is waking a host, the window disables and refuses Suspend, Resume and
+Stop and suspend there. This applies in Hosts, in an environment session's row menu and top bar, on the post-Stop
+Suspend recovery button and in a container's Stop question.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::a_launch_holds_its_hosts_stop_and_suspend_answer,

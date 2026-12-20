@@ -894,12 +894,19 @@ pub struct Failure {
     pub tone: Tone,
 }
 
-/// A refusal or incomplete result needs attention. A Stop and suspend notice records an unknown outcome and belongs
-/// to its host even if the session row leaves the current query.
+/// A refusal or incomplete result needs attention. Both the deadline notice and post-Stop recovery belong to
+/// their host even if the session leaves the query. `forget_settled_notices` clears them when the host becomes
+/// Suspended or Deleting. Starting the next operation on the session also clears them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Danger,
-    Notice { host: i64 },
+    /// Stop succeeded but cleanup or suspension failed. The remedy acts on the host alone.
+    RecoverSuspend {
+        host: i64,
+    },
+    Notice {
+        host: i64,
+    },
 }
 
 /// Why [`Operations::start`] sent nothing.
@@ -1169,7 +1176,24 @@ impl Operations {
         );
     }
 
-    /// Both kinds of completion replace the same slot and are discarded with the UI session.
+    /// A post-Stop failure shares the notice's lifetime, but stays a failure and offers Suspend.
+    pub(crate) fn recover_suspend(
+        &mut self,
+        key: &OpKey,
+        host: i64,
+        message: HostText,
+        cx: &mut Context<Operations>,
+    ) {
+        self.record_line(
+            key,
+            Work::StopAndSuspend,
+            message,
+            Tone::RecoverSuspend { host },
+            cx,
+        );
+    }
+
+    /// All completions replace the same slot and are discarded with the UI session.
     fn record_line(
         &mut self,
         key: &OpKey,
@@ -1192,13 +1216,12 @@ impl Operations {
         cx.notify();
     }
 
-    /// The outstanding notices and the hosts whose pushed state can clear them. A newer failure on the same key
-    /// replaces its notice, so it is outside this view.
+    /// Deadline notices and post-Stop recovery offers, paired with the host whose pushed state can clear them.
     pub(crate) fn host_notices(&self) -> impl Iterator<Item = (&OpKey, i64)> {
         self.failures
             .iter()
             .filter_map(|(key, line)| match line.tone {
-                Tone::Notice { host } => Some((key, host)),
+                Tone::Notice { host } | Tone::RecoverSuspend { host } => Some((key, host)),
                 Tone::Danger => None,
             })
     }

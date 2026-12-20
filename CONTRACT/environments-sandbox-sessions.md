@@ -171,12 +171,14 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 
 **Suspend and Resume from a session**
 
-- R-WK9P2: A sandbox session's toolbar offers Suspend immediately left of Stop, with a pause glyph.
+- R-WK9P2: A sandbox session's toolbar offers Suspend with a pause glyph immediately left of Stop and suspend, which
+  condenses to Stop & suspend to fit beside a tunnel pill at 650 pixels (R-57121).
 - R-W3T7H: Suspend freezes processes without stopping them and Resume continues them; both act on the whole sandbox,
   including leftover sessions.
-- R-N0VYH: Session Suspend reuses the ordinary host Suspend activity check and confirmation.
-- R-HE14H: While suspended, Resume is the filled primary control with a play glyph; Stop, Restart and Replace are
-  disabled; Clone and Delete stay available.
+- R-N0VYH: Session Suspend uses the host Suspend activity check and confirmation. Stop and suspend excludes only the
+  clicked session's own Running status from that check.
+- R-HE14H: While suspended, Resume is the filled primary control with a play glyph. Stop and suspend, Restart and
+  Replace are disabled. Clone and Delete stay available.
 - R-N6RSX: The suspended unavailable card says "Session suspended", explains preserved processes and snapshot-storage
   billing, and offers Resume.
 - R-VX6TW: Existing host wording covers suspend transitions and when suspension was noticed, without inventing who
@@ -186,12 +188,13 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 
 **Stop and suspend**
 
-- R-5Y41Z: On a session-owned sandbox the helm refuses plain UI Stop and directs the user to Stop and suspend.
-  Standalone sandboxes and approved agent Stop keep plain Stop.
-- R-JNWNQ: The sandbox row menu always offers Stop and suspend, so it stays reachable when ordinary confirmations are
-  skipped.
-- R-CCZG5: Stop and suspend completes ordinary Stop before requesting host Suspend; a failed or incomplete Stop means
-  the sandbox is not suspended.
+- R-5Y41Z: Session-owned sandboxes replace plain UI Stop with Stop and suspend even without tabs. If ownership or
+  provider is unresolved, withhold plain Stop and explain why. The helm refuses plain UI Stop on session-owned
+  sandboxes. Standalone sandboxes and single-session agent Stop keep plain Stop.
+- R-JNWNQ: Stop and suspend is the only stop control in the sandbox row menu and open-session header, even with session
+  confirmations skipped. Its description and hover help warn that other sessions freeze until Resume.
+- R-CCZG5: Stop and suspend requests host Suspend only after a clean Stop. Incomplete cleanup skips suspension and, like
+  a failed Suspend after a clean Stop, offers an activity-checked Suspend recovery button.
 - R-KND66: If Stop and suspend has not finished within 20 seconds, the answer says it may still be running and that
   suspension requires a clean Stop.
 - R-QNYE5: The desktop shows the helm's Stop-and-suspend deadline as a neutral notice in the row, menu and header until
@@ -748,7 +751,8 @@ enforced_by: review
 ### R-WK9P2: Suspend in the toolbar
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_header_suspends_and_resumes_beside_stop
+test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_header_suspends_and_resumes_beside_stop,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_pill_at_650_pixels_condenses_the_actions_beside_it
 
 ### R-W3T7H: Suspend and Resume act on the whole sandbox
 
@@ -758,14 +762,21 @@ review
 
 ### R-N0VYH: The same activity check as Hosts
 
-There is no separate session-level confirmation design.
+Stop ends the clicked program first. Its fresh Running status alone need not trigger a question. Unknown or stale status
+still does, even on that session. Every other session and the connected host and complete, fresh listing requirements of
+R-0QQ0X still count. Open terminal tabs still prompt unless the user skips confirmations (R-HXPNJ).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_headers_suspend_asks_after_its_read,
+test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::tabless_stop_and_suspend_ignores_only_its_own_work,
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::suspend_reads_its_hosts_own_listing_before_going_ahead
 
 ### R-HE14H: Controls while suspended
 
+The row menu keeps Stop and suspend disabled too (R-KJ5VF). The narrow header still reads Stop & suspend.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::the_menu_offers_the_environment_commands_by_phase,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_pill_at_650_pixels_condenses_the_actions_beside_it,
 test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_header_suspends_and_resumes_beside_stop, review
 
 ### R-N6RSX: The suspended card
@@ -787,15 +798,20 @@ test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::a_suspended_r
 
 enforced_by: review
 
-### R-5Y41Z: Plain Stop on a sandbox
+### R-5Y41Z: Stop on a session-owned sandbox
+
+Plain Stop would leave the sandbox running and billing. Withhold it with an explanation whenever the host's ownership or
+provider is unresolved. Single-session agent Stop (R-CH25D) keeps its existing scope.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::plain_http_stop_refuses_only_the_session_owned_sandbox,
-test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::an_environment_sessions_stop_question_offers_stop_and_suspend,
-test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_stop_of_an_environment_session_says_what_keeps_running
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::plain_stop_waits_for_the_host_registry,
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::the_menu_offers_the_environment_commands_by_phase,
+review
 
-### R-JNWNQ: Stop and suspend is always reachable
+### R-JNWNQ: Stop and suspend is the only stop control
 
-With session confirmations skipped, Stop's inline question, which also offers it, is not shown.
+The description and hover help say that other sessions freeze until Resume. A quiet host can proceed without a question,
+so the control itself must explain the scope.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::stop_and_suspend_from_the_menu_describes_only_the_remaining_tabs,
@@ -803,7 +819,14 @@ review
 
 ### R-CCZG5: Suspend only after a clean Stop
 
+The helm marks incomplete cleanup with `StopAndSuspendCleanupIncomplete` and a failed Suspend after a clean Stop with
+`StopAndSuspendSuspendFailed`. Both show the helm's explanation without a Stop prefix. The row and the banner below the
+open session's header offer Suspend alongside it. The menu already has Suspend. Recovery checks host activity afresh,
+including the clicked session, and never retries Stop. It clears when the host is suspended or deleting, or when the
+user starts another action on the session.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::both_post_stop_markers_offer_only_checked_suspend,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_never_suspends_before_its_stop_finishes
 
 ### R-KND66: A slow Stop and suspend

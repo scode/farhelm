@@ -125,8 +125,9 @@ credentials in the environments-credentials part.
 
 - R-DJ308: Container Suspend uses Podman pause, preserving processes and memory, with the exec connection closed first;
   Resume unpauses a suspended container or starts a stopped one.
-- R-BNK7N: Container suspend controls, card, rows and Stop and suspend follow the sandbox pattern, saying freezing frees
-  CPU while memory stays in use on the host.
+- R-BNK7N: Container suspend controls, card, rows and Stop and suspend outcomes follow the sandbox pattern, saying
+  freezing frees CPU while memory stays in use on the host. Containers keep plain Stop alongside Stop and suspend
+  (R-D683N).
 - R-D683N: Plain Stop ends the selected agent and tabs and leaves the container running; Stop and suspend finishes
   ordinary Stop before pausing the whole container.
 - R-H5CYA: Container Suspend and Resume affect any leftover sessions in the container too.
@@ -569,6 +570,7 @@ Plain Stop and Stop and suspend keep their ordinary chosen-session meaning; Stop
 container.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::an_environment_sessions_stop_question_offers_stop_and_suspend,
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::stop_and_suspend_asks_after_its_read_and_sends_the_clicked_guards,
 review
 

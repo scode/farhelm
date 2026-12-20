@@ -3,6 +3,7 @@ summary = "Client state and the helm connection: the UI session (one reset path 
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/terminal"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","desktop-chrome-and-ui","settings-and-preferences","sessions-lifecycle","destructive-consent","keyboard-focus","terminal-core","launcher-flow","session-list","sessions-delete","direct-agents","checkouts-trash","session-view"]
+implements_rules = ["R-QNYE5","R-CCZG5"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/cache.rs"
@@ -386,7 +387,9 @@ test:crates/gui/farhelm-gui/src/operations_tests.rs::an_accepted_reply_ends_the_
 ### R-4NHYT: Refusals carry status and markers
 
 Features that answer a refusal include the YOLO question, a wait for a busy host, and a launch whose host timed out
-while the work goes on. The key keeps only the words.
+while the work goes on. The key keeps the words and any typed presentation or recovery metadata the completion attaches,
+such as the host for a Stop and suspend deadline notice or a post-Stop Suspend button. Never infer the outcome by
+parsing error text.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::a_refused_operation_keeps_its_status_and_markers_beside_its_words,
