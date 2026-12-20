@@ -231,6 +231,8 @@ pub enum Icon {
     Sessions,
     /// Three boxes joined as a tree: the Settings dialog's Hosts section (the old app's Hosts glyph).
     Hosts,
+    /// The metered-hosts count needs a gauge of its own. Host marks can also appear as avatars on the same rail.
+    Metered,
     /// A circle with its right half filled: the Settings dialog's Appearance section (the old app's Appearance glyph).
     Appearance,
     /// A prompt in a window: the Settings dialog's Terminal section (the old app's Terminal glyph).
@@ -440,6 +442,7 @@ impl Icon {
         Icon::Settings,
         Icon::Sessions,
         Icon::Hosts,
+        Icon::Metered,
         Icon::Appearance,
         Icon::Terminal,
         Icon::Restart,
@@ -552,6 +555,7 @@ impl Icon {
             Icon::Settings => "icons/settings.svg",
             Icon::Sessions => "icons/sessions.svg",
             Icon::Hosts => "icons/hosts.svg",
+            Icon::Metered => "icons/metered.svg",
             Icon::Appearance => "icons/appearance.svg",
             Icon::Terminal => "icons/terminal.svg",
             Icon::Restart => "icons/restart.svg",
@@ -679,6 +683,7 @@ impl Assets {
             "icons/settings.svg" => Some(include_bytes!("../assets/icons/settings.svg")),
             "icons/sessions.svg" => Some(include_bytes!("../assets/icons/sessions.svg")),
             "icons/hosts.svg" => Some(include_bytes!("../assets/icons/hosts.svg")),
+            "icons/metered.svg" => Some(include_bytes!("../assets/icons/metered.svg")),
             "icons/appearance.svg" => Some(include_bytes!("../assets/icons/appearance.svg")),
             "icons/terminal.svg" => Some(include_bytes!("../assets/icons/terminal.svg")),
             "icons/agent-trust.svg" => Some(include_bytes!("../assets/icons/agent-trust.svg")),

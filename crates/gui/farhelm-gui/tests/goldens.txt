@@ -44,8 +44,8 @@ linux/dialog-list-tooltip--dark.png d147018ebcf809a6e22d4770ed0e69d62a7dccba
 linux/dialog-list-tooltip--light.png 5a870ea905db4a2d4ddc3b26e0f726639dfbc6d1
 linux/dialog-notices-stop--dark.png 41861823a20dd31f8fdf5b1db9faa82309f361f8
 linux/dialog-notices-stop--light.png 04c6f9ccf5a01ecafd005352cb763477f1ee2309
-linux/environment-delete-confirmation--dark.png 994561d2b4dfaa118fc43316f3d2078f8112a6ef
-linux/environment-delete-confirmation--light.png 987d5bfdac0534f759545d8520214b8da7f7a4ff
+linux/environment-delete-confirmation--dark.png 80a111b6ab5df8c3790bd7517d0af72407f10da0
+linux/environment-delete-confirmation--light.png 47607eadb6d007fb698ee4733dbf01cee3b53422
 linux/environment-tab-only-stop-confirmation--dark.png d39f389b20c795456e078b97624ef9b341f194d6
 linux/environment-tab-only-stop-confirmation--light.png cbf4101029e6f12fd5de6d7cffb6ec646b13a0e7
 linux/feedback-dialog--dark.png 4daf75b976b4c9fb7ce57df72b239d334655d550
@@ -496,8 +496,8 @@ linux/ssh-sign-in-needed--dark.png f263272e954d9f64c6b0f33628f53cabbca903e9
 linux/ssh-sign-in-needed--light.png 36dad419aa919802b082a35e59423d6b64a27059
 linux/ssh-sign-in-notice--dark.png 43dcf5bafa68f8d5c07f42654159245784965b3b
 linux/ssh-sign-in-notice--light.png 1e32ab3609df8aff3fc8706554e6827866a81338
-linux/stop-and-suspend-outcomes--dark.png cfb322e48934a3d9e9cad8b357c13ff475591f51
-linux/stop-and-suspend-outcomes--light.png 2a9b37b190d3811c5af34074c9ab3346718328de
+linux/stop-and-suspend-outcomes--dark.png 567bc30d384ac1dd4f710a6a3a27cf618aa14435
+linux/stop-and-suspend-outcomes--light.png eba8cd7e3226a9fc0f11f41f1f6aaf9bf9d0b6ac
 linux/stop-while-launching-confirmation--dark.png 86d79ea70f05f6099c6d91d2bf931ccb4b3958d0
 linux/stop-while-launching-confirmation--light.png 50712f4e441646cc2c522710f406733c762ca592
 linux/switch--dark.png 7b2651bfe584447fd4daea73e59508a1dac0cd54

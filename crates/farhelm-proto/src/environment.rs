@@ -124,6 +124,16 @@ impl Place {
     }
 }
 
+/// Compute charges for running one environment. Storage can still cost
+/// money after suspension and isn't part of this policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunningCost {
+    /// The provider charges for compute while the environment runs (rail use in R-K8ZS0).
+    BilledWhileRunning,
+    /// Keeping the environment running incurs no compute charge from this provider.
+    Unbilled,
+}
+
 /// The desktop's Stop choice on a session-owned host. A standalone host
 /// keeps plain Stop even when it uses the same provider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,6 +160,16 @@ pub enum WhenStatusUnanswered {
 
 #[warn(clippy::wildcard_enum_match_arm)]
 impl ProviderKind {
+    /// Whether the provider charges for keeping an environment running.
+    /// The same policy applies to standalone and session-owned hosts,
+    /// even when there are no sessions left.
+    pub fn running_cost(self) -> RunningCost {
+        match self {
+            Self::Tensorlake => RunningCost::BilledWhileRunning,
+            Self::Podman => RunningCost::Unbilled,
+        }
+    }
+
     /// The desktop and its HTTP route must agree on whether stopping just
     /// the session is an option. Agent-requested Stop has its own contract.
     pub fn session_owned_stop(self) -> SessionOwnedStop {

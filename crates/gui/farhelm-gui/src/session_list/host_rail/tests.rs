@@ -1617,6 +1617,171 @@ fn push_hosts(fake: &mut FakeHelm, listed: &[HostView], cx: &mut VisualTestConte
     test_support::settle(cx);
 }
 
+// ---- Metered environments -----------------------------------------------------------------------------------------
+
+/// Put the helm's compute evidence on the shared environment fixture independently
+/// of connectivity. Even a host that failed to connect can still be running.
+fn metered_host(
+    id: i64,
+    state: HostStateView,
+    running: super::EnvironmentRunningState,
+) -> HostView {
+    use crate::session_list::environment_tests::{Provider, environment_host};
+    let mut host = environment_host(Provider::Sandbox, state);
+    host.id = id;
+    host.environment.as_mut().unwrap().running_state = running;
+    host
+}
+
+/// The footer is the only rail reminder for a session-owned machine. Include
+/// it even with no session rows, alongside standalone hosts. When it appears
+/// the bell and the scrolling boundary must both move up by exactly one row.
+/// Opening Hosts at the first match must preserve a filter on a different host.
+#[gpui::test]
+fn metered_hosts_count_the_whole_registry_and_reveal_the_first_match(cx: &mut TestAppContext) {
+    use super::EnvironmentRunningState::{NotRunning, Running, Uncertain};
+    use crate::rail_notices::BELL_ID;
+    use crate::session_list::environment_tests::{Provider, environment_host, suspended_at};
+    const BUTTON: &str = "rail-metered-hosts";
+    let mut container = environment_host(Provider::Container, connected());
+    container.environment.as_mut().unwrap().running_state = Running;
+    let mut listed = vec![
+        status_host(1, "local", connected()),
+        container,
+        metered_host(3, suspended_at(1000), NotRunning),
+    ];
+    let (mut fake, cx) = status_rail(cx, &listed, &[]);
+    assert!(!drawn(cx, BUTTON));
+    let bottom = test_support::bounds(cx, "host-rail").bottom();
+    let bell = test_support::bounds(cx, BELL_ID);
+    listed.push(metered_host(4, connecting(2, None), Uncertain));
+    let mut standalone = metered_host(5, connected(), Running);
+    standalone.is_session_owned = false;
+    listed.push(standalone);
+    push_hosts(&mut fake, &listed, cx);
+    assert!(!drawn(cx, "host-rail-host-4"));
+    assert!(drawn(cx, "host-rail-host-5"));
+    let button = test_support::bounds(cx, BUTTON);
+    assert_eq!(
+        test_support::bounds(cx, "host-rail").bottom(),
+        bottom - button.size.height
+    );
+    assert_eq!(button.top(), bell.top());
+    assert!(test_support::bounds(cx, BELL_ID).bottom() <= button.top());
+    assert!(button.bottom() <= test_support::bounds(cx, HOSTS).top());
+    assert!(
+        texts_within(&frame(cx), BUTTON)
+            .iter()
+            .any(|text| text.text.as_ref() == "2")
+    );
+    let words = label(&frame(cx), BUTTON);
+    let breakdown = "Metered hosts (2) — 1 running, 1 may still be running.";
+    assert!(words.starts_with(breakdown), "{words}");
+    assert_eq!(hover_help(cx, BUTTON), Some(words));
+
+    let mut failed = status_hosts(&listed);
+    failed.meta.availability = Availability::Unavailable {
+        error: "read failed".into(),
+    };
+    fake.push(CollectionChanges {
+        collection: Collection::Hosts,
+        meta: failed.meta,
+        upsert: Vec::new(),
+        remove: Vec::new(),
+    });
+    test_support::settle(cx);
+    let words = label(&frame(cx), BUTTON);
+    assert!(
+        words.starts_with(breakdown) && words.contains("last known status (host refresh failed)"),
+        "{words}"
+    );
+    push_hosts(&mut fake, &listed, cx);
+    test_support::click(cx, "host-rail-host-5");
+    assert_eq!(sent_queries(&mut fake), [json!({ "host": 5 })]);
+    test_support::settle(cx);
+    test_support::click(cx, super::TOGGLE_ID);
+    test_support::settle(cx);
+    assert!(
+        texts_within(&frame(cx), BUTTON)
+            .iter()
+            .any(|text| text.text.as_ref() == "Metered hosts")
+    );
+    assert!(!drawn(cx, "hosts-panel"));
+    assert!(pressed(&frame(cx), "host-rail-host-5"));
+    test_support::click(cx, BUTTON);
+    test_support::settle(cx);
+    assert!(drawn(cx, "hosts-panel"));
+    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-4"));
+    assert!(pressed(&frame(cx), "host-rail-host-5"));
+    assert!(sent_queries(&mut fake).is_empty());
+}
+
+/// Session counts on a connected host are evidence only after a successful
+/// refresh. An unknown count mustn't produce the empty-machine warning.
+/// Deletion failure adds a reason to the warning without counting twice.
+/// When all hosts fall in one group, the breakdown names only that group.
+#[gpui::test]
+fn metered_host_warnings_explain_the_risk(cx: &mut TestAppContext) {
+    use super::EnvironmentRunningState::{Running, Uncertain};
+    use crate::session_list::environment_tests::deleting;
+    use crate::theme::DARK;
+    let (mut fake, cx) = status_rail(cx, &[metered_host(2, connected(), Running)], &[]);
+    let reading = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let store = crate::session::current_store(cx).unwrap();
+            super::Billing::read(store.read(cx).collections())
+        })
+    };
+    assert_eq!(reading(cx).ink(&DARK), DARK.fg_1);
+    for refresh in [
+        RefreshView::Pending,
+        RefreshView::Failed {
+            error: "no reply".into(),
+        },
+        RefreshView::Ok { sessions: 0 },
+    ] {
+        let mut host = metered_host(2, connected(), Running);
+        let HostStateView::Connected { refresh: value, .. } = &mut host.state else {
+            unreachable!()
+        };
+        let empty = matches!(refresh, RefreshView::Ok { sessions: 0 });
+        *value = refresh;
+        push_hosts(&mut fake, &[host], cx);
+        let billing = reading(cx);
+        assert_eq!(
+            billing.ink(&DARK),
+            if empty { DARK.warn } else { DARK.fg_1 }
+        );
+        let words = billing.words();
+        assert!(
+            words.starts_with("Metered hosts (1) — 1 running."),
+            "{words}"
+        );
+        assert_eq!(words.contains("1 has no sessions."), empty, "{words}");
+    }
+    push_hosts(
+        &mut fake,
+        &[metered_host(2, connecting(1, None), Uncertain)],
+        cx,
+    );
+    assert_eq!(reading(cx).ink(&DARK), DARK.warn);
+    push_hosts(
+        &mut fake,
+        &[metered_host(2, deleting(Some("delete failed")), Uncertain)],
+        cx,
+    );
+    let billing = reading(cx);
+    assert_eq!(billing.ink(&DARK), DARK.warn);
+    assert_eq!((billing.running, billing.uncertain), (0, 1));
+    let words = billing.words();
+    assert!(
+        words.starts_with(
+            "Metered hosts (1) — 1 may still be running. Farhelm couldn't delete 1 host."
+        ),
+        "{words}"
+    );
+}
+
 /// Why this matters: R-8E8QE: "Each host's connection state is always visible on its rail avatar, with its name and
 /// connection phase on hover and to screen readers", and R-X5SGW: "an unreachable host's identity mark is dimmed". The
 /// dot is a picture; the phase's words in the avatar's name are what a screen reader hears. Specified: over a connected

@@ -20,8 +20,8 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   host.
 - R-E8CPJ: A sandbox's host has no permanent rail icon, is not an ordinary launch destination and is hidden from outside
   agents' host listings.
-- R-PKRT6: Hosts lists a sandbox with ordinary diagnostics and controls; sidebar attention and updates include it; no
-  separate management surface is needed.
+- R-PKRT6: Hosts lists a sandbox with ordinary diagnostics and controls. Sidebar attention and updates include it. The
+  main window counts sandboxes that may be billing and links to Hosts, with no controls of its own.
 - R-9V9W1: A sandbox session's host label is `<recipe> sandbox`, with the cube mark in session metadata.
 
 **Launching in a new sandbox**
@@ -225,7 +225,8 @@ review
 
 Opening Hosts lists the sandbox with its ordinary diagnostics and applicable controls; updates, problems and progress
 also appear in the existing sidebar attention area. Update all and automatic updates include it under their ordinary
-rules.
+rules. The aggregate count (R-K8ZS0) includes the sandbox while running or uncertain, even without a session. The count
+links to Hosts and has no management controls of its own.
 
 enforced_by: review
 

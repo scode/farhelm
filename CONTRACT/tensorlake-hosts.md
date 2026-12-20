@@ -228,8 +228,8 @@ enforced_by: test:crates/farhelm-helm/src/manager.rs::a_running_sandbox_is_diale
 ### R-EGQGR: Suspended sandboxes are not dialed
 
 When Tensorlake reports a suspension in progress, Hosts shows **Suspending…** (R-6HA0W). The transition alone needs no
-attention row (R-9Z36J). Whether the sandbox is still running remains uncertain (R-JKZVP). Farhelm keeps checking and
-reconnects if the sandbox returns to Running.
+attention row (R-9Z36J). Whether the sandbox is still running remains uncertain (R-JKZVP), so the rail counts it as
+possibly billing (R-K8ZS0). Farhelm keeps checking and reconnects if the sandbox returns to Running.
 
 Once Tensorlake confirms suspension or reports a failed resume, the host shows grey **Suspended**. This holds whether
 Tensorlake's idle timeout or anything else suspended the sandbox. Details show the recorded completion time when Farhelm
