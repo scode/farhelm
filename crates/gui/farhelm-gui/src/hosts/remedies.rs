@@ -71,6 +71,7 @@ impl TakeoverTarget {
         let HostStateView::OwnedElsewhere {
             host_identity,
             owner,
+            ..
         } = state
         else {
             return None;

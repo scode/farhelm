@@ -7,8 +7,8 @@
 //! only knowable from Tensorlake:
 //!
 //! - Whether it is running. A suspended sandbox refuses new ssh connections
-//!   and hangs new sessions on an old one, so the actor asks first and shows
-//!   the host as Suspended instead of dialing ([`Tensorlake::check_sandbox`]).
+//!   and hangs new sessions on an old one. Keep Suspending and Suspended
+//!   distinct in [`Tensorlake::check_sandbox`] for R-7KD19 and R-EGQGR.
 //! - How to make it stop billing. Removing the host terminates the sandbox and
 //!   deletes the snapshots it left behind before the row is forgotten
 //!   ([`EnvironmentProvider::destroy`]); the store refuses to forget the row
@@ -89,7 +89,8 @@ pub(crate) fn environment_status(
 ) -> EnvironmentStatus {
     match status {
         SandboxStatus::Running => EnvironmentStatus::Running,
-        SandboxStatus::Suspended | SandboxStatus::Suspending => EnvironmentStatus::Suspended {
+        SandboxStatus::Suspending => EnvironmentStatus::Suspending,
+        SandboxStatus::Suspended => EnvironmentStatus::Suspended {
             resume_failed: None,
         },
         SandboxStatus::ResumeFailed => EnvironmentStatus::Suspended {
@@ -464,6 +465,7 @@ impl Tensorlake {
                         .await?
                 };
                 anyhow::ensure!(saved, "the host disappeared before create");
+                progress.binding_changed();
                 match self.api().create_sandbox(&key, &request).await {
                     Ok(created) => (created.sandbox_id, true),
                     Err(error) if super::build::create_was_refused(&error) => {
@@ -471,6 +473,7 @@ impl Tensorlake {
                             .store
                             .set_tensorlake_pending_create(binding.host, None)
                             .await?;
+                        progress.binding_changed();
                         return Err(error.into());
                     }
                     Err(error) => match self.api().get_sandbox(&key, &current.sandbox).await {
@@ -494,7 +497,12 @@ impl Tensorlake {
                 match info.status {
                     SandboxStatus::Running => return Ok::<_, anyhow::Error>(()),
                     SandboxStatus::Terminated => anyhow::bail!("Tensorlake terminated this sandbox: {}. Delete this host and add a new one", info.termination_reason.or(info.error_details).unwrap_or_else(|| "no reason given".into())),
-                    SandboxStatus::Suspended | SandboxStatus::Suspending | SandboxStatus::ResumeFailed => anyhow::bail!("the sandbox is suspended; resume it and run setup again"),
+                    SandboxStatus::Suspended | SandboxStatus::ResumeFailed => anyhow::bail!("the sandbox is suspended; resume it and run setup again"),
+                    // A failed launch tries to delete the sandbox before showing
+                    // this error. Only standalone setup keeps it for Resume and
+                    // appends its own instruction to run setup again.
+                    SandboxStatus::Suspending if row.is_session_owned() => anyhow::bail!("The sandbox was suspending during launch"),
+                    SandboxStatus::Suspending => anyhow::bail!("The sandbox is suspending. Wait for it to finish, then resume it"),
                     SandboxStatus::Pending | SandboxStatus::Snapshotting | SandboxStatus::Unknown => {}
                 }
                 if let Some(reason) = info.pending_reason { progress.step(super::shell::shown(&reason)).await; }

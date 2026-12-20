@@ -173,12 +173,47 @@ impl ProviderHandle {
         }
     }
 
+    /// Hosts and Clone recover the original recipe and place from the
+    /// binding without contacting the source (R-QFTN1, R-AZ03K).
+    pub(crate) fn launch_target(&self) -> farhelm_proto::LaunchTarget {
+        farhelm_proto::LaunchTarget::Environment {
+            recipe: self.recipe().to_owned(),
+            place: match self {
+                Self::Tensorlake(_) => Place::TensorlakeAccount,
+                Self::Podman(binding) => Place::PodmanHost(binding.place_host),
+            },
+        }
+    }
+
     /// A bounded display name and reserved lookup coordinate, never authority
     /// to delete a resource without the provider's ownership confirmation.
     pub(crate) fn name(&self) -> &str {
         match self {
             Self::Tensorlake(binding) => &binding.sandbox,
             Self::Podman(binding) => &binding.name,
+        }
+    }
+
+    /// Registration reserves a name before the provider can charge for the
+    /// machine. Once create may have been sent, a lost reply leaves the
+    /// machine outstanding even without an ID.
+    pub(crate) fn has_created_or_pending_resource(&self) -> bool {
+        match self {
+            Self::Tensorlake(binding) => {
+                binding.sandbox_id.is_some() || binding.pending_create_at.is_some()
+            }
+            Self::Podman(binding) => {
+                binding.container_id.is_some() || binding.pending_create_at.is_some()
+            }
+        }
+    }
+
+    /// The size recorded for this machine at registration. Editing its
+    /// recipe later only changes the size of future machines.
+    pub(crate) fn allocated_size(&self) -> Option<farhelm_proto::recipes::RecipeSize> {
+        match self {
+            Self::Tensorlake(binding) => binding.resources,
+            Self::Podman(_) => None,
         }
     }
 
@@ -469,6 +504,9 @@ pub(crate) enum EnvironmentStatus {
     Stopped,
     /// The provider is changing state. The provider supplies the retry wording.
     Changing(String),
+    /// The provider has begun suspending. Dialing is unsafe already, but
+    /// the resource might still be running and charging for compute.
+    Suspending,
     /// Suspended resources require explicit Resume. The provider retains any
     /// diagnosis of a failed resume, including its fallback when none was given.
     Suspended {
@@ -506,6 +544,11 @@ pub(crate) enum PreparedArtifact {
 /// Named text is bounded by the provider before reaching the operation view.
 #[async_trait::async_trait]
 pub(crate) trait PreparationProgress: Send + Sync {
+    /// Invalidate Hosts when a create becomes outstanding or is refused.
+    /// Waiting for the next progress step can hide a long-running create.
+    /// Preparation alone never has a host binding to publish.
+    fn binding_changed(&self) {}
+
     async fn needed(&self);
     async fn step(&self, text: String);
 }

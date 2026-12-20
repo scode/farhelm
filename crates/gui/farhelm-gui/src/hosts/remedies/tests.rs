@@ -116,6 +116,7 @@ fn retry_sends_one_attempt_under_the_hosts_key(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_frozen_row_sends_the_owner_the_user_saw(cx: &mut TestAppContext) {
     let state = HostStateView::OwnedElsewhere {
+        suspending_observed_at: None,
         host_identity: "installation-1".into(),
         owner: farhelm_proto::HelmOwnerRefusal {
             tag: "cd34".into(),
@@ -139,6 +140,7 @@ fn a_frozen_row_sends_the_owner_the_user_saw(cx: &mut TestAppContext) {
     assert_eq!(label(cx, "host-menu-update"), None);
     assert_eq!(label(cx, "host-menu-uninstall"), None);
     let changed = listed_with(HostStateView::OwnedElsewhere {
+        suspending_observed_at: None,
         host_identity: "installation-1".into(),
         owner: farhelm_proto::HelmOwnerRefusal {
             tag: "ef56".into(),

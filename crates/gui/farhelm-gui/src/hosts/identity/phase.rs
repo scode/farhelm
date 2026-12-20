@@ -83,11 +83,15 @@ pub(crate) fn changing_words(direction: LifecycleDirection) -> &'static str {
     }
 }
 
-/// Elapsed time since Farhelm asked the provider (R-6HA0W), e.g. "asked Tensorlake 12 s ago".
-/// A viewer clock behind the helm's reads 0 s. The row redraws on the one-second ticker
-/// while changing and omits this text outside that phase or without a provider.
+/// Only a request made by Farhelm has an elapsed time (R-6HA0W, R-8AHAF).
+/// A provider observation tells us when the helm saw the change, not who
+/// asked or how long it has been in progress. Clamp clock skew to zero.
 pub(crate) fn asked_ago(host: &HostView, now: SystemTime) -> Option<String> {
-    let HostStateView::EnvironmentChanging { requested_at, .. } = host.state else {
+    let HostStateView::EnvironmentChanging {
+        requested_at: Some(requested_at),
+        ..
+    } = host.state
+    else {
         return None;
     };
     let provider = HostKind::of(host).provider()?;
@@ -154,42 +158,19 @@ pub(crate) fn tone(state: &HostStateView) -> Tone {
 }
 
 /// The tone of `host`'s phase as its row and its rail avatar show it: [`tone`], except that a host whose credentials
-/// were not delivered ([`credential_warning`]), or a connected host whose forwards failed ([`tunnel_warning`]), reads
-/// [`Tone::Advisory`], as the old row and rail turned such a host amber. A phase that is already
+/// were not delivered ([`HostView::credential_warning`]), or a connected host whose forwards failed
+/// ([`tunnel_warning`]), reads [`Tone::Advisory`]. A phase that is already
 /// [`Tone::Attention`] keeps it: the host stays unusable until someone acts, and an amber dot would understate that
 /// (R-X5SGW, the dot keeps the phase's meaning). The words stay the phase's either way: delivery and forwarding are
 /// independent of the supervisor's connection, and the details say what failed.
 pub(crate) fn host_tone(host: &HostView) -> Tone {
     let phase = tone(&host.state);
     if phase != Tone::Attention
-        && (credential_warning(host).is_some() || tunnel_warning(host).is_some())
+        && (host.credential_warning.is_some() || tunnel_warning(host).is_some())
     {
         return Tone::Advisory;
     }
     phase
-}
-
-/// Why the helm could not deliver a host's Farhelm-managed credentials, when it could not (the old
-/// `credential_delivery_failed`, whose reason the details show): an ordinary SSH host's own choices or a sandbox's or a
-/// container's recipe credentials. An agent there may run without the keys it needs, and delivery can fail during setup
-/// too, so this does not wait for a connection.
-///
-/// Where the helm reports it is R-KRECB's: the top-level [`HostView::credential_warning`] is read first, and an
-/// environment's or a sandbox's nested copy when it is absent, so an environment host still warns if only a copy
-/// carries it.
-pub(crate) fn credential_warning(host: &HostView) -> Option<&str> {
-    host.credential_warning
-        .as_deref()
-        .or_else(|| {
-            host.environment
-                .as_ref()
-                .and_then(|environment| environment.credential_warning.as_deref())
-        })
-        .or_else(|| {
-            host.tensorlake
-                .as_ref()
-                .and_then(|sandbox| sandbox.credential_warning.as_deref())
-        })
 }
 
 /// The helm reports live mappings and health on the SSH host entry or the nested environment view.
@@ -198,7 +179,6 @@ fn tunnels(host: &HostView) -> Option<&TunnelView> {
     host.tunnels
         .as_ref()
         .or_else(|| host.environment.as_ref()?.tunnels.as_ref())
-        .or_else(|| host.tensorlake.as_ref()?.tunnels.as_ref())
 }
 
 /// A connected host's agents may work even while their inference endpoint is unreachable. Warn on all
@@ -313,7 +293,7 @@ pub(crate) fn detail_lines(
             .extend(tunnel_lines(view, |n| numbered(first + n)).map(|line| (Kind::Evidence, line)));
     }
     // The helm's reason, which may quote the provider or the machine, so host text.
-    if let Some(reason) = credential_warning(host) {
+    if let Some(reason) = host.credential_warning.as_deref() {
         let line = numbered(lines.len())
             .text("Credentials not delivered: ")
             .host(&pushed(reason));
@@ -361,24 +341,16 @@ pub(crate) fn connection_line(
 /// does not know.
 fn machine_line(line: HostSentence, host: &HostView) -> Option<HostSentence> {
     let provider = HostKind::of(host).provider()?;
-    let (name, recipe, place) = match (&host.environment, &host.tensorlake) {
-        (Some(environment), _) => (
-            environment.name.as_str(),
-            environment.target.recipe(),
-            environment.place_name.as_deref(),
-        ),
-        (None, Some(sandbox)) => (sandbox.sandbox.as_str(), sandbox.recipe.as_str(), None),
-        (None, None) => return None,
-    };
+    let environment = host.environment.as_ref()?;
     let mut line = line
         .text(format!("{}: ", ProviderUi(provider).locality_label()))
-        .host(&pushed(name))
+        .host(&pushed(&environment.name))
         .text(" · Recipe: ")
-        .host(&pushed(recipe));
-    if let Some(place) = place {
+        .host(&pushed(environment.target.recipe()));
+    if let Some(place) = environment.place_name.as_deref() {
         line = line.text(" · Container host: ").host(&pushed(place));
     }
-    if let Some(size) = host.tensorlake.as_ref().and_then(|sandbox| sandbox.size) {
+    if let Some(size) = environment.size {
         line = line.text(format!(
             " · {} CPUs · {} GB memory",
             size.cpus, size.memory_gb
@@ -442,7 +414,8 @@ pub(crate) fn host_evidence(
             HostStateView::EnvironmentChanging {
                 starting,
                 direction,
-                requested_at,
+                requested_at: Some(requested_at),
+                ..
             },
             Some(provider),
         ) => line.text(format!(
@@ -574,12 +547,22 @@ pub(crate) fn evidence(
             .text(", but this address now reports ")
             .host(&install_id(reported))
             .text(". Farhelm won't connect until you adopt the new host or fix the address."),
-        HostStateView::OwnedElsewhere { owner, .. } => {
+        HostStateView::OwnedElsewhere { owner, suspending_observed_at, .. } => {
             let line = line.text("Helm ").mono(&pushed(&owner.tag));
-            if owner.connected {
+            let line = if owner.connected {
                 line.text(", connected now")
             } else {
                 line.text(format!(", last connected {}", local_time::stamp(owner.last_connected_at, zone)))
+            };
+            // The ownership refusal stops automatic checks. Give the user the
+            // observation and the action that can refresh it (R-Y54PP).
+            match suspending_observed_at {
+                Some(at) => line.text(format!(
+                    ". {} (noticed at {}). Choose Retry in Hosts to check again.",
+                    changing_words(LifecycleDirection::Suspending),
+                    local_time::stamp(at / 1000, zone),
+                )),
+                None => line,
             }
         }
         HostStateView::IdentityUnverified { recorded } => line
@@ -639,13 +622,23 @@ pub(crate) fn evidence(
         }
         HostStateView::EnvironmentChanging {
             direction,
-            requested_at,
+            requested_at: Some(requested_at),
             ..
         } => line.text(format!(
             "Requested {} at {}. Waiting for confirmation.",
             lifecycle_infinitive(direction, false),
             local_time::stamp(requested_at / 1000, zone)
         )),
+        // A change first seen at the provider has no request to attribute to Farhelm.
+        HostStateView::EnvironmentChanging {
+            direction: LifecycleDirection::Suspending,
+            observed_at: Some(observed_at),
+            ..
+        } => line.text(format!(
+            "Found suspending at {}. Waiting for confirmation.",
+            local_time::stamp(observed_at / 1000, zone)
+        )),
+        HostStateView::EnvironmentChanging { .. } => line.text("Waiting for confirmation."),
         HostStateView::Stopped {
             start_failed,
             waiting_for_place,

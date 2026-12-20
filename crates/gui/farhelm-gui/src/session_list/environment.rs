@@ -19,20 +19,20 @@
 //!   and not waiting for its place ([`Environment::resumable`]). An edited launch can wake it in that phase.
 //!   Only Suspended draws the badge. A stopped container is never labelled Suspended.
 //! - **Being deleted refuses everything** ([`Environment::deleting`]). While the helm pushes the host as Deleting (its
-//!   Farhelm sealed it and the helm is destroying it, or a whole-environment Delete runs), or as Deleting failed until
+//!   Farhelm sealed it and the helm is destroying it, or a whole-environment Delete runs), or as Delete failed until
 //!   a Retry in Hosts, every command of each of its sessions is refused, Delete and Clone included: nothing can reach a
 //!   sealed supervisor, and the destruction under way is the only way forward (R-4S0RT: "its
 //!   sessions show as being deleted with their actions unavailable"). The refusal goes through [`held`], so the row
 //!   menu, the header, the Delete shortcut and bulk admission all refuse through `super::menu::refused` as for any
 //!   other hold. In place of the stale cause the row and the details bar show the host's phase words ("Deleting…" or
-//!   "Deleting failed", the Hosts panel's) with the provider's reason as their help, and the row menu's Clone and
+//!   "Delete failed", the Hosts panel's) with the provider's reason as their help, and the row menu's Clone and
 //!   Delete and the header's Stop, Clone and Delete give that reason ([`Environment::deleting`]), as does the line a
 //!   bulk action leaves on such a session, which it leaves out of its question and its batch ([`deleting_reason`]):
 //!   the old `being_deleted` and `deleting_reason`.
 //! - **The verb is frozen at the click** ([`Asked`]): Suspend, Resume or Stop and suspend, and Stop's preconditions
 //!   as the clicked row showed them. The activity read and the question can outlast the click, and an answer given
 //!   after the phase changed (another viewer resumed it, say) still sends the captured verb, never a toggle of the new
-//!   phase.
+//!   phase. A transition still in progress vetoes even the captured verb.
 //! - **Resume never asks. Suspend asks unless the activity is known** ([`activity_asks`]), the ordinary host Suspend
 //!   activity check (R-0QQ0X). Its contract, which a caller must not loosen: the listing is a fresh
 //!   `GET /api/sessions?host=<id>`, never the pushed list, which the window's query filters and the listing cap cuts
@@ -91,6 +91,7 @@ use super::{menu, outcome};
 use crate::components::{HoverHelp, Tier};
 use crate::environment_ui::{ProviderUi, StopTarget, target_label};
 use crate::hosts::identity::phase;
+use crate::hosts::offers::{HostKind, lifecycle_change, lifecycle_changing};
 use crate::launcher::launch::host_lifecycle_refusal;
 use crate::operations::{self, Command, NotStarted, OpKey, Outcome, Settled, Work};
 use crate::prompt::{Answer, Question};
@@ -204,15 +205,16 @@ impl<'a> Environment<'a> {
         match self.host.state {
             HostStateView::Suspended { .. }
             | HostStateView::Stopped { .. }
-            | HostStateView::EnvironmentChanging { .. }
             | HostStateView::Deleting { .. } => true,
+            HostStateView::EnvironmentChanging { .. } | HostStateView::OwnedElsewhere { .. } => {
+                lifecycle_changing(&self.host.state)
+            }
             HostStateView::Connecting { .. }
             | HostStateView::Connected { .. }
             | HostStateView::Unreachable { .. }
             | HostStateView::SignInNeeded
             | HostStateView::VersionSkew { .. }
             | HostStateView::IdentityMismatch { .. }
-            | HostStateView::OwnedElsewhere { .. }
             | HostStateView::IdentityUnverified { .. }
             | HostStateView::Duplicate { .. }
             | HostStateView::Retired { .. } => false,
@@ -246,15 +248,14 @@ impl<'a> Environment<'a> {
     /// (R-Y79SG: mid-transition there is "no competing lifecycle action"), it is stopped and waiting for its place, or
     /// it is being deleted.
     pub(super) fn changing(self) -> bool {
-        matches!(
-            self.host.state,
-            HostStateView::EnvironmentChanging { .. }
-                | HostStateView::Stopped {
+        lifecycle_changing(&self.host.state)
+            || matches!(
+                self.host.state,
+                HostStateView::Stopped {
                     waiting_for_place: true,
                     ..
-                }
-                | HostStateView::Deleting { .. }
-        )
+                } | HostStateView::Deleting { .. }
+            )
     }
 
     /// What its sessions show while the environment is being deleted (the module docs' "Being deleted" rule), `None`
@@ -273,7 +274,7 @@ impl<'a> Environment<'a> {
 /// What a session shows in place of its stale cause while its environment is being deleted ([`Environment::deleting`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Deleting {
-    /// The host's phase words, "Deleting…" or "Deleting failed": the Hosts panel's (`hosts::identity::phase::words`),
+    /// The host's phase words, "Deleting…" or "Delete failed": the Hosts panel's (`hosts::identity::phase::words`),
     /// so the row and the panel never name the phase differently, as the old badge took the panel's label.
     pub(crate) label: &'static str,
     /// Why every action of the session is unavailable, in the provider's words
@@ -338,7 +339,8 @@ impl Pending {
 
 /// What `key`'s row and header show as pending for its environment `environment`: this window's request while it is in
 /// flight on the session's key, then the pushed phase while the provider changes the environment, which is what a 504
-/// at the bound leaves to show (the module docs). `None` while nothing is under way.
+/// at the bound leaves to show (the module docs). For a suspension behind an ownership refusal (R-Y54PP),
+/// hold commands but leave the ownership problem visible without a spinner.
 pub(crate) fn pending(key: &str, environment: Environment, cx: &App) -> Option<Pending> {
     match outcome::in_flight(key, cx) {
         Some(Work::Suspend) => return Some(Pending::Suspending),
@@ -397,10 +399,8 @@ pub(super) fn held(key: &str, cx: &App) -> bool {
         return true;
     }
     of_key(key, cx).is_some_and(|environment| {
-        matches!(
-            environment.host.state,
-            HostStateView::EnvironmentChanging { .. } | HostStateView::Deleting { .. }
-        )
+        lifecycle_changing(&environment.host.state)
+            || matches!(environment.host.state, HostStateView::Deleting { .. })
     })
 }
 
@@ -513,7 +513,7 @@ pub(crate) fn begin_shown(
             // Nothing else may redraw if the question does not open (the user moved on), and the control must not
             // stay drawn as reading.
             window.refresh();
-            if host_lifecycle_refusal(asked.host, cx).is_some() {
+            if lifecycle_refusal(asked.host, cx).is_some() {
                 return;
             }
             if asks {
@@ -586,6 +586,21 @@ fn activity_asks(
         })
 }
 
+/// A transition can start during the activity read or while the question is open.
+/// Check the captured host directly, even if its session has left the listing.
+pub(crate) fn lifecycle_refusal(host: i64, cx: &App) -> Option<&'static str> {
+    host_lifecycle_refusal(host, cx).or_else(|| {
+        let collections = session::current_store(cx)?.read(cx).collections();
+        let view = collections.get::<HostView>(&HostView::key(host))?;
+        let (direction, starting) = lifecycle_change(&view.state)?;
+        Some(ProviderUi::changing_help(
+            HostKind::of(view).provider(),
+            direction,
+            starting,
+        ))
+    })
+}
+
 /// The Suspend or Stop and suspend question for `asked`, in `ui`'s words: titled "Suspend sandbox?" or "Stop and
 /// suspend sandbox?", its line the question and the provider's Suspend help, its answer in the danger tier, and Cancel
 /// saying what it keeps running (the old `Controls`' question).
@@ -599,7 +614,7 @@ pub(crate) fn question(asked: &Asked, ui: ProviderUi) -> Question<Asked> {
             HoverHelp::tooltip(ui.suspend_action(asked.stops)),
             Tier::Danger,
         )
-        .disabled_while(move |cx| host_lifecycle_refusal(host, cx)),
+        .disabled_while(move |cx| lifecycle_refusal(host, cx)),
         asked.clone(),
     )
     .line(format!(
@@ -645,7 +660,7 @@ pub(super) fn stop_and_suspend_answer(program: Option<&str>, host: i64) -> Answe
         HoverHelp::tooltip(format!("{action}, then suspend the whole environment")),
         Tier::Danger,
     )
-    .disabled_while(move |cx| host_lifecycle_refusal(host, cx))
+    .disabled_while(move |cx| lifecycle_refusal(host, cx))
 }
 
 /// Send `key`'s Stop and suspend of its environment on host `host` with `guard`, the preconditions its Stop question
@@ -725,7 +740,7 @@ pub(crate) fn resume_command(host: i64) -> Result<Command, PathError> {
 
 /// Send `asked` through the operation store on its session's key. A session with a request in flight sends nothing.
 fn send(asked: Asked, cx: &mut App) {
-    if host_lifecycle_refusal(asked.host, cx).is_some() {
+    if lifecycle_refusal(asked.host, cx).is_some() {
         return;
     }
     let command = command(&asked);

@@ -672,6 +672,11 @@ retired: R-976QA
 
 ## Hosts and host entries
 
+- 2026-12-20 (R-EGQGR, R-6HA0W, R-JKZVP) The maintainer confirmed that a sandbox found suspending is still possibly
+  billing. Hosts shows **Suspending…** with the observation time, without attributing the request or raising an
+  attention problem. A confirmed missing or terminated sandbox is no longer running even though its host still needs
+  Delete.
+
 - 2026-09-28 (R-EMX7P, R-F39XV): the maintainer confirmed that session-management operations on one host may wait for
   one another, and that editing a host's registration may wait for an install or update on that host; source: P0594.1,
   P0594.2

@@ -82,7 +82,23 @@ pub(crate) fn changing(direction: LifecycleDirection) -> HostStateView {
     HostStateView::EnvironmentChanging {
         starting: false,
         direction,
-        requested_at: 0,
+        requested_at: Some(0),
+        observed_at: None,
+    }
+}
+
+/// An ownership refusal stays visible when Retry finds the machine suspending.
+/// With no observation the refusal alone still allows Suspend on a remote machine.
+pub(crate) fn owned_elsewhere(suspending_observed_at: Option<i64>) -> HostStateView {
+    HostStateView::OwnedElsewhere {
+        host_identity: "id-env".into(),
+        owner: farhelm_proto::HelmOwnerRefusal {
+            tag: "cd34".into(),
+            owner_revision: "owner-1".into(),
+            connected: true,
+            last_connected_at: 42,
+        },
+        suspending_observed_at,
     }
 }
 
@@ -111,7 +127,8 @@ pub(crate) fn environment_host(provider: Provider, state: HostStateView) -> Host
             place,
         },
         tunnels: None,
-        credential_warning: None,
+        running_state: crate::hosts::tests::running_state(&host.state),
+        size: None,
     });
     host
 }
@@ -703,6 +720,70 @@ fn a_tab_only_stop_question_helps_with_the_remaining_tabs(cx: &mut TestAppContex
     assert_eq!(
         hover_help(cx, "prompt-alternative-0").as_deref(),
         Some("Close this session's terminal tabs, then suspend the whole environment")
+    );
+}
+
+/// Retry can discover a suspension during the session's activity check. A
+/// refusal alone permits Suspend, but the new observation must veto the old
+/// click and hold subsequent commands until the host reports a new state.
+#[gpui::test]
+fn a_suspension_behind_an_ownership_refusal_holds_session_commands(cx: &mut TestAppContext) {
+    use super::environment;
+    let host = environment_host(Provider::Sandbox, owned_elsewhere(None));
+    let (mut fake, cx) = open(cx, &[(idle("a"), 0)], false, &host);
+    pending(&mut fake);
+    choose(cx, "session-menu-a", "session-menu-suspend");
+    let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+    let changing = environment_host(Provider::Sandbox, owned_elsewhere(Some(1)));
+    push_host(&mut fake, &changing, cx);
+    fake.reply(read, 200, Some(listing(&[idle("a")], false)));
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    cx.update(|_, cx| {
+        let env = environment::of_key("a", cx).unwrap();
+        assert!(env.frozen());
+        assert!(env.changing());
+        assert!(environment::held("a", cx));
+        assert_eq!(
+            environment::lifecycle_refusal(2, cx),
+            Some("This sandbox is already suspending. Check its status in Hosts.")
+        );
+        assert!(!env.resumable());
+        environment::resume("a", 2, cx);
+    });
+    test_support::settle(cx);
+    assert!(pending(&mut fake).is_empty());
+    push_host(&mut fake, &host, cx);
+    cx.update(|_, cx| assert!(!environment::held("a", cx)));
+}
+
+/// Both operations use the Resume endpoint, but a stopped container has no
+/// processes to continue. A disabled confirmation should explain which one
+/// is holding it, even if the host changes while the question is open.
+#[gpui::test]
+fn a_container_refusal_distinguishes_start_from_resume(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Container, changing(LifecycleDirection::Resuming));
+    let (mut fake, cx) = open(cx, &[(idle("a"), 0)], false, &host);
+    let reason = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| super::environment::lifecycle_refusal(2, cx))
+    };
+    assert_eq!(
+        reason(cx),
+        Some("This container is already resuming. Check its status in Hosts.")
+    );
+    let starting = environment_host(
+        Provider::Container,
+        HostStateView::EnvironmentChanging {
+            direction: LifecycleDirection::Resuming,
+            starting: true,
+            requested_at: Some(1),
+            observed_at: None,
+        },
+    );
+    push_host(&mut fake, &starting, cx);
+    assert_eq!(
+        reason(cx),
+        Some("This container is already starting. Check its status in Hosts.")
     );
 }
 
@@ -1539,6 +1620,12 @@ fn a_resume_past_the_bound_stays_pending_and_a_refusal_shows(cx: &mut TestAppCon
         label_of(cx, "session-environment-progress-a").as_deref(),
         Some("Resuming…")
     );
+    cx.update(|_, cx| {
+        assert_eq!(
+            super::environment::lifecycle_refusal(2, cx),
+            Some("This sandbox is already resuming. Check its status in Hosts.")
+        )
+    });
     push_host(
         &mut fake,
         &environment_host(Provider::Sandbox, connected()),
@@ -1626,7 +1713,7 @@ const SANDBOX_DELETING: &str =
 /// actions unavailable". The generic stale cause ("Host being deleted") says nothing about the actions, so the old row
 /// put the host's phase in its place with why as its help. Specified: a stale session on a sandbox being deleted draws,
 /// in place of its cause, a mark named "Deleting…" helped by "This session's sandbox is being deleted, so its actions
-/// are unavailable"; with the host a container whose deletion failed, the mark is named "Deleting failed" and helped by
+/// are unavailable"; with the host a container whose deletion failed, the mark is named "Delete failed" and helped by
 /// "Deleting this session's container failed, so its actions are unavailable. Retry in Hosts finishes the deletion";
 /// with the host connected again, no mark is drawn and the cause ("Refreshing session") is back.
 #[gpui::test]

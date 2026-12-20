@@ -398,6 +398,29 @@ impl Lifecycle {
     }
 }
 
+/// The change that blocks lifecycle commands, retaining the distinction
+/// between starting a stopped machine and resuming one. Retry can observe
+/// suspension while the ownership refusal still takes precedence.
+pub(crate) fn lifecycle_change(state: &HostStateView) -> Option<(LifecycleDirection, bool)> {
+    match state {
+        HostStateView::EnvironmentChanging {
+            direction,
+            starting,
+            ..
+        } => Some((*direction, *starting)),
+        HostStateView::OwnedElsewhere {
+            suspending_observed_at: Some(_),
+            ..
+        } => Some((LifecycleDirection::Suspending, false)),
+        _ => None,
+    }
+}
+
+/// Both kinds of observation in [`lifecycle_change`] block competing commands.
+pub(crate) fn lifecycle_changing(state: &HostStateView) -> bool {
+    lifecycle_change(state).is_some()
+}
+
 /// The provider lifecycle command `host` offers in its phase, whatever is in flight on it: Resume where it is
 /// [`resumable`] or between states, and Suspend on the other provider phases that allow it. A stopped container whose
 /// container host is unavailable has no lifecycle action, just as on the session list. The Hosts panel checks the offer
@@ -412,8 +435,7 @@ pub(super) fn lifecycle_of(host: &HostView) -> Option<Lifecycle> {
             waiting_for_place: true,
             ..
         } => None,
-        HostStateView::EnvironmentChanging { .. } => Some(Lifecycle::Resume),
-        state if resumable(state) => Some(Lifecycle::Resume),
+        state if lifecycle_changing(state) || resumable(state) => Some(Lifecycle::Resume),
         _ => Some(Lifecycle::Suspend),
     }
 }
@@ -542,13 +564,13 @@ pub(crate) fn offers(
 ) -> Offers {
     let kind = HostKind::of(host);
     let owned_elsewhere = matches!(host.state, HostStateView::OwnedElsewhere { .. });
+    let changing = lifecycle_changing(&host.state);
     let provisioning_allowed = kind.offers_provisioning_actions()
         && !owned_elsewhere
+        && !changing
         && !matches!(
             host.state,
-            HostStateView::Suspended { .. }
-                | HostStateView::Stopped { .. }
-                | HostStateView::EnvironmentChanging { .. }
+            HostStateView::Suspended { .. } | HostStateView::Stopped { .. }
         );
     let too_new = runs_newer_version(&host.state);
     let running = run_active(progress);
@@ -556,8 +578,6 @@ pub(crate) fn offers(
     // A deletion under way offers nothing that touches the machine: Retry, Delete sandbox and the like come back if it
     // fails, which the helm reports as a deletion with a failure.
     let deleting = matches!(host.state, HostStateView::Deleting { failure: None });
-    // The provider's change is under way: Resume shows, unavailable, until it settles.
-    let changing = matches!(host.state, HostStateView::EnvironmentChanging { .. });
     // A machine being deleted, or whose deletion failed, is on its way out: its sessions are being deleted with it
     // (their actions are unavailable) and Retry finishes the deletion, so installing Farhelm on it again (Update, or a
     // rerun of its setup or Update) only spends time on a machine the user chose to delete. The old menu offered Update

@@ -228,8 +228,8 @@ enforced_by: test:row_marks_tests.rs::an_unplaced_row_draws_no_host_mark_and_kee
 
 ### R-VBSGD: The attention list and the host rail read one source
 
-The attention list (`attention.rs`) reads every fact per frame from `crates/gui/farhelm-gui/src/hosts/status.rs`, which
-the host rail reads too.
+Each frame the attention list and the host rail read the same pushed `HostView` entries. Both use `host_status` in
+`crates/gui/farhelm-gui/src/hosts/status.rs` for derived operation status.
 
 enforced_by: review
 
@@ -243,13 +243,14 @@ enforced_by: test:attention/tests.rs::always_update_asks_for_the_displayed_hosts
 ### R-EQYJ5: Environment problems, undelivered credentials and failed tunnels in the attention list
 
 Beyond R-JPHQX and R-4S0RT: `classify` and `problem` in `attention.rs` classify a sandbox or container host's own
-trouble. "Resume failed", "Stopped" and "Deleting failed" are problem rows; an environment being destroyed is a working
+trouble. "Resume failed", "Stopped" and "Delete failed" are problem rows; an environment being destroyed is a working
 "Deleting" row with an empty bar and no button. A sandbox's deletion that R-4S0RT has the sidebar show is therefore a
-"Deleting" row, and its failure a "Deleting failed" row.
+"Deleting" row, and its failure a "Delete failed" row.
 
-"Credentials not delivered" and "Tunnels failed" also apply to ordinary SSH hosts. The host phase reads the host's own
-warning and tunnel status before the environment's. A failed tunnel counts only while connected. On any of these hosts,
-a protocol skew with a required Update on offer is a required Update row instead (R-2CZJV, R-JPHQX, R-X9NQB).
+"Credentials not delivered" and "Tunnels failed" also apply to ordinary SSH hosts. The host phase reads the host's
+credential warning. For tunnels it checks the host's status before the environment's. A failed tunnel counts only while
+connected. On any of these hosts, a protocol skew with a required Update on offer is a required Update row instead
+(R-2CZJV, R-JPHQX, R-X9NQB).
 
 enforced_by: test:attention/tests.rs::environment_phases_have_their_rows_and_routine_ones_none,
 test:attention/tests.rs::an_ssh_hosts_undelivered_credentials_are_a_problem_row,

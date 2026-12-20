@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-20 (R-JKZVP) The maintainer confirmed that Missing, including a terminated sandbox, counts as `NotRunning`.
+  The host still needs Delete. An unanswered status check leaves the resource's state uncertain.
+
 - 2026-12-20 (R-43KJ4): The lifecycle phase moved here from the Tensorlake contract because it also covers Podman,
   including starting a stopped container. The maintainer approved changing `tensorlake-changing` to
   `environment-changing` on the UI channel, in diagnostics and in `farhelm agent hosts`.

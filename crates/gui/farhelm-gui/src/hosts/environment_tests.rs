@@ -14,7 +14,7 @@ use farhelm_proto::provisioning::{ProvisioningOperation, RunStatus};
 use farhelm_proto::recipes::RecipeSize;
 use farhelm_proto::ui_channel::{
     Collection, CollectionState, HostStateView, HostView, KeyedEntry, PREFERENCES_KEY, RefreshView,
-    SessionList, TensorlakeHostView,
+    SessionList,
 };
 use gpui::{TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
@@ -42,16 +42,20 @@ fn sandbox(state: HostStateView) -> HostView {
     view.name = "gpubox".into();
     view.alias = Some("gpubox".into());
     view.destination = Some("farhelm-host-k7q2@farhelm-host-k7q2.sandbox.invalid".into());
-    view.tensorlake = Some(TensorlakeHostView {
-        sandbox: "farhelm-host-k7q2".into(),
-        recipe: "rust-dev".into(),
+    view.environment = Some(farhelm_proto::EnvironmentHostView {
+        name: "farhelm-host-k7q2".into(),
+        place_name: None,
+        target: farhelm_proto::LaunchTarget::Environment {
+            recipe: "rust-dev".into(),
+            place: farhelm_proto::Place::TensorlakeAccount,
+        },
+        running_state: crate::hosts::tests::running_state(&view.state),
         size: Some(RecipeSize {
             cpus: 2,
             memory_gb: 4,
             disk_gb: 20,
         }),
         tunnels: None,
-        credential_warning: None,
     });
     view
 }
@@ -200,7 +204,7 @@ fn account(skips: bool) -> Value {
 fn failed_forwards_paint_the_rows_status_amber(cx: &mut TestAppContext) {
     use farhelm_proto::{TunnelState, TunnelView};
     let mut gpubox = sandbox(connected());
-    if let Some(binding) = gpubox.tensorlake.as_mut() {
+    if let Some(binding) = gpubox.environment.as_mut() {
         binding.tunnels = Some(TunnelView {
             tunnels: Vec::new(),
             state: TunnelState::Failed {
@@ -416,7 +420,7 @@ fn delete_sandbox_refuses_during_a_launch(cx: &mut TestAppContext) {
 /// delete it again", so the menu's Retry must delete again rather than reconnect to a sealed Farhelm; the helm answers
 /// it within its reply bound, so a deletion still running then is an ordinary refusal of this attempt.
 ///
-/// Specified: on `gpubox` shown "Deleting failed", the row's details say Farhelm could not finish deleting the sandbox
+/// Specified: on `gpubox` shown "Delete failed", the row's details say Farhelm could not finish deleting the sandbox
 /// and its snapshots with the provider's reason; Retry is described "Finish the deletion" and sends
 /// `POST /api/hosts/4/retry-delete` under the host's key; a 504 opens "Retry host · gpubox" with the helm's words.
 #[gpui::test]
@@ -594,7 +598,8 @@ fn resuming() -> HostStateView {
     HostStateView::EnvironmentChanging {
         starting: false,
         direction: farhelm_proto::LifecycleDirection::Resuming,
-        requested_at: 0,
+        requested_at: Some(0),
+        observed_at: None,
     }
 }
 
@@ -679,7 +684,8 @@ fn a_changing_row_counts_the_seconds_since_farhelm_asked(cx: &mut TestAppContext
         HostStateView::EnvironmentChanging {
             starting: false,
             direction: farhelm_proto::LifecycleDirection::Resuming,
-            requested_at: now_ms - 12_000,
+            requested_at: Some(now_ms - 12_000),
+            observed_at: None,
         },
     );
     settle(cx);
@@ -709,9 +715,8 @@ fn a_changing_row_counts_the_seconds_since_farhelm_asked(cx: &mut TestAppContext
 /// confirms, which here is the shared pulse on the row's dot; the ticker's rule is that a view holds the pulse only
 /// while it draws a pulsing mark, and never under reduced motion, where the dot stays still.
 ///
-/// Specified: with suspended `gpubox` and nothing else running, half a second delivers no tick; pushed resuming, half
-/// a second delivers ticks; pushed connected again, half a second delivers none; under reduced motion, pushed resuming
-/// again, half a second delivers none.
+/// An externally initiated suspension still pulses even though the helm has no request time.
+/// A connected or suspended host needs no pulse, and reduced motion suppresses it during Resume too.
 #[gpui::test]
 fn a_changing_rows_dot_pulses_while_the_change_lasts(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx, suspended(), Vec::new());
@@ -721,6 +726,19 @@ fn a_changing_rows_dot_pulses_while_the_change_lasts(cx: &mut TestAppContext) {
         cx.update(|_, cx| crate::ticker::ticks(cx)) - before
     };
     assert_eq!(ticks_in_half_a_second(cx), 0, "the premise: nothing pulses");
+    push_sandbox(
+        &mut helm,
+        HostStateView::EnvironmentChanging {
+            starting: false,
+            direction: farhelm_proto::LifecycleDirection::Suspending,
+            requested_at: None,
+            observed_at: Some(1),
+        },
+    );
+    settle(cx);
+    assert_eq!(label(cx, "host-status-4").as_deref(), Some("Suspending…"));
+    assert!(!painted(cx).contains("asked Tensorlake"));
+    assert!(ticks_in_half_a_second(cx) > 0, "an observed change pulses");
     push_sandbox(&mut helm, resuming());
     settle(cx);
     assert!(ticks_in_half_a_second(cx) > 0, "the changing dot pulses");
@@ -731,6 +749,44 @@ fn a_changing_rows_dot_pulses_while_the_change_lasts(cx: &mut TestAppContext) {
     push_sandbox(&mut helm, resuming());
     settle(cx);
     assert_eq!(ticks_in_half_a_second(cx), 0, "still under reduced motion");
+}
+
+/// In the frozen ownership case (R-Y54PP), keep Retry, Take over and
+/// Delete available, while even a Resume press from an older frame must
+/// respect the suspension seen on the latest Retry.
+#[gpui::test]
+fn a_suspending_host_keeps_its_ownership_remedies(cx: &mut TestAppContext) {
+    let state = crate::session_list::environment_tests::owned_elsewhere(Some(1_700_000_000_000));
+    let (_helm, cx) = panel(cx, state, Vec::new());
+    assert_eq!(
+        label(cx, "host-status-4").as_deref(),
+        Some("Managed by another Farhelm")
+    );
+    assert_eq!(work(cx, "4"), None);
+    cx.update(|window, cx| super::lifecycle::resume(4, crate::focus::Mark::take(cx), window, cx));
+    assert_eq!(work(cx, "4"), None);
+    click(cx, "host-menu-toggle-4");
+    for id in ["host-menu-retry", "host-menu-take-over", "host-menu-delete"] {
+        assert!(
+            frame(cx)
+                .iter()
+                .any(|node| node.element_id.as_deref() == Some(id) && node.flags.click),
+            "{id}"
+        );
+    }
+    for id in [
+        "host-menu-suspend",
+        "host-menu-resume",
+        "host-menu-update",
+        "host-menu-rerun",
+    ] {
+        assert!(
+            !frame(cx)
+                .iter()
+                .any(|node| node.element_id.as_deref() == Some(id) && node.flags.click),
+            "{id}"
+        );
+    }
 }
 
 /// Why this matters: every control carries its help, and Resume's is the provider's, which says what continues; the
@@ -939,7 +995,8 @@ fn suspend_goes_at_once_when_every_session_there_is_idle(cx: &mut TestAppContext
         HostStateView::EnvironmentChanging {
             starting: false,
             direction: farhelm_proto::LifecycleDirection::Suspending,
-            requested_at: 0,
+            requested_at: Some(0),
+            observed_at: None,
         },
     );
     settle(cx);

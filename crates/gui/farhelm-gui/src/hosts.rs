@@ -91,7 +91,7 @@
 //! run, and whether the user folded it). A running setup or uninstall opens its row; a running Update leaves it
 //! folded, and its failure opens it like any failure. A Suspend's or Resume's request, and the provider's change after
 //! it, also put the status on a line of its own, "Suspending…" or "Resuming…" with how long ago Farhelm asked, while an
-//! inline Resume stays on the name's line.
+//! inline Resume stays on the name's line. A suspension first seen at the provider has no request time.
 //!
 //! While any row shows a run's elapsed time (a setup, an Update or an uninstall) or how long ago Farhelm asked a
 //! provider to suspend or resume a machine ([`phase::asked_ago`]), the panel holds the ticker's shared one-second clock
@@ -508,7 +508,7 @@ struct RowInput<'a> {
     /// The viewer's time zone for this frame, for the times the row's details give.
     zone: Zone,
     /// How long ago Farhelm asked the provider to change the host's machine, which its status gives after the changing
-    /// phase's words ([`phase::asked_ago`]); `None` unless it is changing.
+    /// phase's words ([`phase::asked_ago`]); `None` unless it is changing at Farhelm's request.
     asked_ago: Option<String>,
 }
 
@@ -592,7 +592,8 @@ impl Render for HostsPanel {
                         any_updatable |= available;
                         let asked_ago = phase::asked_ago(host, now);
                         // A changing machine's dot is its spinner, for as long as the pushed phase says it changes.
-                        pulsing |= status.is_some() || asked_ago.is_some();
+                        pulsing |= status.is_some()
+                            || matches!(host.state, HostStateView::EnvironmentChanging { .. });
                         counting |= matches!(status, Some(progress::Status::Running { .. }))
                             || asked_ago.is_some();
                         let input = RowInput {
@@ -936,7 +937,7 @@ impl HostsPanel {
                         .child(progress::status_mark(id, &name, status, pulse, palette)),
                 )
             }
-            (None, None) if input.asked_ago.is_some() => {
+            (None, None) if matches!(host.state, HostStateView::EnvironmentChanging { .. }) => {
                 let opener = self.toggles.get(&id).map(|(_, focus)| focus.clone());
                 main.child(
                     line.children(lifecycle::button(
@@ -977,12 +978,7 @@ impl HostsPanel {
                         opener.clone(),
                         input.lifecycle_refusal,
                     ))
-                    .child(phase_status(
-                        host,
-                        input.asked_ago.as_deref(),
-                        pulse,
-                        palette,
-                    ))
+                    .child(phase_status(host, None, 1., palette))
                     .children(update::button(host, input.updatable, opener))
                     .children(toggle),
                 )
@@ -1344,11 +1340,9 @@ fn identity_mark(host: &HostView, locality: Locality, palette: &Palette) -> AnyE
 
 /// A host's phase (`.host-status`): the dot and the words in the phase's tone, the words cut short before the toggle's
 /// place leaves the row. Named by its words; its hover is the words, or for a host running a newer Farhelm both
-/// versions and the remedy, which is then also its description, as the old status described only Too new. A changing
-/// sandbox or container adds `asked_ago` after its words ("asked Tensorlake 12 s ago"), outside its name, as the old
-/// elapsed was hidden from assistive technology, wrapping under the words where the line is too narrow; and its dot
-/// pulses at `pulse`, the old row's spinner (R-6HA0W: "with a spinner"), still under reduced motion, where
-/// the pulse stays full.
+/// versions and the remedy, which is then also its description, as the old status described only Too new.
+/// Every changing machine gets a pulsing dot (steady under reduced motion). Only requests Farhelm made add
+/// elapsed time after the words, outside the accessible name, wrapping where the line is too narrow.
 fn phase_status(
     host: &HostView,
     asked_ago: Option<&str>,
@@ -1373,24 +1367,19 @@ fn phase_status(
             .ink(ink)
             .described(offers::runs_newer_version(&host.state))
             .content(
-                phase_dot_and_words(
-                    &host.state,
-                    tone,
-                    if asked_ago.is_some() { pulse } else { 1. },
-                    palette,
-                )
-                // The count wraps under the words where the line is too narrow for both, as the old
-                // `.host-lifecycle-progress` wrapped, and is cut short only when it alone does not fit.
-                .when(asked_ago.is_some(), |line| line.flex_wrap())
-                // `.host-lifecycle-elapsed`: subdued and a size smaller than the words.
-                .children(asked_ago.map(|ago| {
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(11.))
-                        .text_color(theme::color(palette.fg_2))
-                        .child(ago.to_owned())
-                })),
+                phase_dot_and_words(&host.state, tone, pulse, palette)
+                    // The count wraps under the words where the line is too narrow for both, as the old
+                    // `.host-lifecycle-progress` wrapped, and is cut short only when it alone does not fit.
+                    .when(asked_ago.is_some(), |line| line.flex_wrap())
+                    // `.host-lifecycle-elapsed`: subdued and a size smaller than the words.
+                    .children(asked_ago.map(|ago| {
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(11.))
+                            .text_color(theme::color(palette.fg_2))
+                            .child(ago.to_owned())
+                    })),
             ),
         )
         .into_any_element()

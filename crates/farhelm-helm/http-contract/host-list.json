@@ -320,7 +320,12 @@
           "place": { "kind": "tensorlake_account" }
         },
         "tunnels": null,
-        "credential_warning": null
+        "running_state": "running",
+        "size": {
+          "cpus": 2,
+          "memory_gb": 4,
+          "disk_gb": 20
+        }
       },
       "id": 11,
       "tailscale": false,
@@ -328,15 +333,6 @@
       "incarnation": 4,
       "trash_epoch": 0,
       "kind": "tensorlake",
-      "tensorlake": {
-        "sandbox": "farhelm-host-k7q2-host11-m3x9",
-        "recipe": "rust-dev",
-        "size": {
-          "cpus": 2,
-          "memory_gb": 4,
-          "disk_gb": 20
-        }
-      },
       "name": "host11",
       "remote_farhelm": "~/.local/bin/farhelm",
       "remote_state_dir": "~/.local/state/farhelm",
@@ -363,21 +359,28 @@
     {
       "alias": "alias12",
       "destination": "user@host12",
-      "id": 12,
-      "tailscale": false,
-      "identity": "identity12",
-      "incarnation": 4,
-      "trash_epoch": 0,
-      "kind": "tensorlake",
-      "tensorlake": {
-        "sandbox": "farhelm-host-k7q2-host12-m3x9",
-        "recipe": "rust-dev",
+      "environment": {
+        "name": "farhelm-host-k7q2-host12-m3x9",
+        "place_name": null,
+        "target": {
+          "kind": "environment",
+          "recipe": "rust-dev",
+          "place": { "kind": "tensorlake_account" }
+        },
+        "tunnels": null,
+        "running_state": "not_running",
         "size": {
           "cpus": 2,
           "memory_gb": 4,
           "disk_gb": 20
         }
       },
+      "id": 12,
+      "tailscale": false,
+      "identity": "identity12",
+      "incarnation": 4,
+      "trash_epoch": 0,
+      "kind": "tensorlake",
       "name": "host12",
       "remote_farhelm": "~/.local/bin/farhelm",
       "remote_state_dir": "~/.local/state/farhelm",

@@ -72,8 +72,9 @@ use serde::{Deserialize, Serialize};
 
 pub mod environment;
 pub use environment::{
-    ContainerLeftoverView, EnvironmentHostView, LaunchTarget, LifecycleDirection, Place,
-    ProviderKind, RecipePlaceView, SessionOwnedStop, TunnelState, TunnelView, WhenStatusUnanswered,
+    ContainerLeftoverView, EnvironmentHostView, EnvironmentRunningState, LaunchTarget,
+    LifecycleDirection, Place, ProviderKind, RecipePlaceView, SessionOwnedStop, TunnelState,
+    TunnelView, WhenStatusUnanswered,
 };
 
 pub mod tcp_relay;

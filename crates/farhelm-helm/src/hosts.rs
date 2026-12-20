@@ -30,30 +30,53 @@
 //! (`crate::ensure`) a floor rather than a probe.
 
 use crate::aggregate::host_display_name;
+use crate::environment::EnvironmentStatus;
 use crate::manager::{HostState, RefreshHealth, UnreachableCause};
 use crate::store::{HostId, HostKind, HostRow, HostStoreError};
 use crate::{AppState, http_error};
 use anyhow::Context as _;
 use axum::extract::{Path as AxPath, State};
 use axum::response::IntoResponse;
+use farhelm_proto::EnvironmentRunningState;
 use serde::Deserialize;
 use std::sync::Arc;
 
-impl From<&crate::store::TensorlakeBinding> for TensorlakeHostView {
-    fn from(binding: &crate::store::TensorlakeBinding) -> Self {
-        Self {
-            sandbox: binding.sandbox.clone(),
-            recipe: binding.recipe.clone(),
-            size: binding.resources,
-            tunnels: None,
-            credential_warning: None,
-        }
+/// A connection proves the machine runs even if the provider couldn't answer.
+/// A failed dial proves nothing about compute. In particular, version skew and
+/// an unanswered status check can each leave the host disconnected.
+///
+/// Lifecycle and deletion can invalidate the previous observation. Keep
+/// counting that resource until we have confirmation or forget the row.
+fn running_state(
+    state: &HostState,
+    observation: Option<&EnvironmentStatus>,
+    create_or_install_recorded: bool,
+) -> EnvironmentRunningState {
+    use EnvironmentRunningState::{NotRunning, Running, Uncertain};
+    match state {
+        HostState::Connected { .. } => Running,
+        _ if !create_or_install_recorded && observation.is_none() => NotRunning,
+        HostState::EnvironmentChanging { .. } | HostState::Deleting { .. } => Uncertain,
+        // A re-probe can keep showing Suspended or Stopped while dialing.
+        // Only the latest observation can tell us whether that still holds.
+        _ => match observation {
+            Some(EnvironmentStatus::Running) => Running,
+            Some(
+                EnvironmentStatus::Suspended { .. }
+                | EnvironmentStatus::Stopped
+                | EnvironmentStatus::Missing(_),
+            ) => NotRunning,
+            Some(
+                EnvironmentStatus::Changing(_)
+                | EnvironmentStatus::Suspending
+                | EnvironmentStatus::Unknown(_),
+            )
+            | None => Uncertain,
+        },
     }
 }
 
-pub(crate) use farhelm_proto::ui_channel::{
-    HostStateView, HostView, RefreshView, TensorlakeHostView,
-};
+pub(crate) use farhelm_proto::ui_channel::{HostStateView, HostView, RefreshView};
 
 impl From<&RefreshHealth> for RefreshView {
     fn from(health: &RefreshHealth) -> RefreshView {
@@ -129,9 +152,11 @@ impl From<&HostState> for HostStateView {
             HostState::OwnedElsewhere {
                 host_identity,
                 owner,
+                suspending_observed_at,
             } => HostStateView::OwnedElsewhere {
                 host_identity: host_identity.clone(),
                 owner: owner.clone(),
+                suspending_observed_at: *suspending_observed_at,
             },
             HostState::IdentityUnverified { recorded } => HostStateView::IdentityUnverified {
                 recorded: recorded.clone(),
@@ -144,10 +169,12 @@ impl From<&HostState> for HostStateView {
                 starting,
                 direction,
                 requested_at,
+                observed_at,
             } => HostStateView::EnvironmentChanging {
                 starting: *starting,
                 direction: *direction,
                 requested_at: *requested_at,
+                observed_at: *observed_at,
             },
             HostState::Suspended {
                 observed_at,
@@ -281,10 +308,16 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                 .to_string(),
                 tailscale: registry.is_some_and(|row| row.tailscale),
                 is_session_owned: snapshot.is_session_owned,
-                environment: registry.and_then(|row| row.kind.environment_view(row)).map(
-                    |mut view| {
-                        view.place_name = view
-                            .target
+                environment: registry.and_then(|row| {
+                    let handle = row.environment_binding()?.handle;
+                    // Older installations can lack both create records (R-SQ526).
+                    // The actor requires both paths before it checks status, so
+                    // even an unanswered check leaves evidence of setup. These
+                    // paths confer no authority to delete a resource.
+                    let installed = row.remote_farhelm.is_some() && row.remote_state_dir.is_some();
+                    let target = handle.launch_target();
+                    let place_name =
+                        target
                             .place()
                             .host()
                             .and_then(|id| rows.get(&id))
@@ -295,25 +328,23 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                                     place.alias.as_deref(),
                                 )
                             });
-                        view.credential_warning =
-                            state.tensorlake.credential_delivery().warning(snapshot.id);
-                        if snapshot.state.is_connected() {
-                            view.tunnels = snapshot.kind.environment_tunnels(state, snapshot.id);
-                        }
-                        view
-                    },
-                ),
-                tensorlake: registry
-                    .and_then(|row| row.tensorlake.as_ref())
-                    .map(|binding| {
-                        let mut view = TensorlakeHostView::from(binding);
-                        view.credential_warning =
-                            state.tensorlake.credential_delivery().warning(snapshot.id);
-                        if snapshot.state.is_connected() {
-                            view.tunnels = state.tensorlake.tunnel_view(snapshot.id);
-                        }
-                        view
-                    }),
+                    Some(farhelm_proto::EnvironmentHostView {
+                        name: handle.name().to_owned(),
+                        place_name,
+                        target,
+                        size: handle.allocated_size(),
+                        running_state: running_state(
+                            &snapshot.state,
+                            snapshot.environment_status.as_ref(),
+                            handle.has_created_or_pending_resource() || installed,
+                        ),
+                        tunnels: if snapshot.state.is_connected() {
+                            snapshot.kind.environment_tunnels(state, snapshot.id)
+                        } else {
+                            None
+                        },
+                    })
+                }),
                 // Only a host that can hold containers has a check to show, and
                 // every such host has one: `view` fails only for an SSH row with
                 // no destination, which the store's schema refuses. `.ok()` is a
@@ -370,9 +401,8 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                         .unwrap_or_default()
                 }),
                 // Any host Farhelm delivers credentials to: an ordinary SSH
-                // host's own choices or an environment's recipe (the latter
-                // also keeps its nested copies above). The local host never
-                // has a delivery, so never a warning.
+                // host's own choices or an environment's recipe. This can
+                // fail during setup, before a connection exists.
                 credential_warning: state
                     .provisioning
                     .credential_delivery()
@@ -2036,6 +2066,7 @@ mod tests {
             HostStateView::SignInNeeded,
             HostStateView::OwnedElsewhere {
                 host_identity: "a".into(),
+                suspending_observed_at: None,
                 owner: farhelm_proto::HelmOwnerRefusal {
                     tag: "ab12".into(),
                     owner_revision: "owner-1".into(),
@@ -2053,12 +2084,14 @@ mod tests {
             HostStateView::EnvironmentChanging {
                 starting: false,
                 direction: farhelm_proto::LifecycleDirection::Suspending,
-                requested_at: 1,
+                requested_at: Some(1),
+                observed_at: None,
             },
             HostStateView::EnvironmentChanging {
                 starting: false,
                 direction: farhelm_proto::LifecycleDirection::Resuming,
-                requested_at: 2,
+                requested_at: Some(2),
+                observed_at: None,
             },
             HostStateView::Suspended {
                 observed_at: 1,
@@ -2083,6 +2116,123 @@ mod tests {
         }
     }
 
+    /// A failed dial must neither hide a billable machine nor keep counting
+    /// one the provider says is gone. A transition invalidates either answer.
+    #[farhelm_testtrace::test]
+    fn running_state_distinguishes_connection_evidence_from_provider_status() {
+        use super::{EnvironmentStatus as Status, HostState, RefreshHealth, running_state};
+        use farhelm_proto::EnvironmentRunningState::{NotRunning, Running, Uncertain};
+
+        let refused = HostState::IdentityMismatch {
+            recorded: "old".into(),
+            reported: "new".into(),
+        };
+        assert_eq!(running_state(&refused, None, false), NotRunning);
+        assert_eq!(running_state(&refused, None, true), Uncertain);
+        // The previous phase stays visible while a re-probe dials.
+        let previous = HostState::Suspended {
+            observed_at: 1,
+            suspended_by_farhelm_at: None,
+            resume_failed: None,
+        };
+        assert_eq!(running_state(&previous, None, true), Uncertain);
+        assert_eq!(
+            running_state(&previous, Some(&Status::Running), true),
+            Running
+        );
+        for (status, expected) in [
+            (Status::Running, Running),
+            (Status::Unknown("unrecognized".into()), Uncertain),
+            (Status::Changing("starting".into()), Uncertain),
+            (Status::Suspending, Uncertain),
+            (
+                Status::Suspended {
+                    resume_failed: Some("failed".into()),
+                },
+                NotRunning,
+            ),
+            (Status::Stopped, NotRunning),
+            (Status::Missing("gone".into()), NotRunning),
+        ] {
+            // Even if the registry read lacks evidence of a create, it
+            // cannot overrule a provider answer in the actor snapshot.
+            for recorded in [false, true] {
+                assert_eq!(
+                    running_state(&refused, Some(&status), recorded),
+                    expected,
+                    "{status:?}, recorded={recorded}"
+                );
+            }
+        }
+        let connected = HostState::Connected {
+            identity: None,
+            build_version: "test".into(),
+            last_refresh: RefreshHealth::Ok { sessions: 0 },
+        };
+        assert_eq!(running_state(&connected, None, true), Running);
+        let deleting = HostState::Deleting {
+            failure: Some("failed".into()),
+        };
+        assert_eq!(
+            running_state(&deleting, Some(&Status::Running), true),
+            Uncertain
+        );
+    }
+
+    /// When the provider reports a suspension in progress, the UI needs the time
+    /// we noticed it. The provider need not tell us who initiated the change.
+    #[farhelm_testtrace::test]
+    fn observed_suspension_projects_with_no_request_time() {
+        let state = super::HostState::EnvironmentChanging {
+            starting: false,
+            direction: farhelm_proto::LifecycleDirection::Suspending,
+            requested_at: None,
+            observed_at: Some(42),
+        };
+        assert_eq!(
+            super::running_state(&state, Some(&super::EnvironmentStatus::Running), true),
+            farhelm_proto::EnvironmentRunningState::Uncertain
+        );
+        assert_eq!(
+            serde_json::to_value(HostStateView::from(&state)).unwrap(),
+            serde_json::json!({
+                "phase": "environment-changing",
+                "starting": false,
+                "direction": "suspending",
+                "requested_at": null,
+                "observed_at": 42,
+            })
+        );
+    }
+
+    /// Retry can discover a suspension without reaching the supervisor.
+    /// Keep the observation alongside the refusal so the UI can withhold
+    /// lifecycle actions and still identify the supervisor and owner
+    /// revision for Take over.
+    #[farhelm_testtrace::test]
+    fn observed_suspension_preserves_the_ownership_refusal() {
+        let owner = farhelm_proto::HelmOwnerRefusal {
+            tag: "ab12".into(),
+            owner_revision: "owner-1".into(),
+            connected: true,
+            last_connected_at: 1,
+        };
+        let state = super::HostState::OwnedElsewhere {
+            host_identity: "a".into(),
+            owner: owner.clone(),
+            suspending_observed_at: Some(42),
+        };
+        assert_eq!(
+            serde_json::to_value(HostStateView::from(&state)).unwrap(),
+            serde_json::json!({
+                "phase": "owned-elsewhere",
+                "host_identity": "a",
+                "owner": owner,
+                "suspending_observed_at": 42,
+            })
+        );
+    }
+
     /// Explicit lifecycle intent must survive projection without suspension
     /// metadata: clients may only claim Suspended after vendor confirmation.
     /// Pin the Unix-ms request time and both directions. Starting a stopped
@@ -2099,7 +2249,8 @@ mod tests {
             let state = HostState::EnvironmentChanging {
                 starting,
                 direction,
-                requested_at: 1_700_000_000_000,
+                requested_at: Some(1_700_000_000_000),
+                observed_at: None,
             };
             let view = HostStateView::from(&state);
             assert_eq!(state.phase(), view.phase());
@@ -2110,6 +2261,7 @@ mod tests {
                     "starting": starting,
                     "direction": word,
                     "requested_at": 1_700_000_000_000_i64,
+                    "observed_at": null,
                 })
             );
             assert_eq!(
@@ -2268,6 +2420,8 @@ mod tests {
     /// Ownership must remain available offline without hiding the resource
     /// from Hosts. Exercise the ordinary manager and authenticated HTTP route,
     /// retaining both the owned sandbox and the local row through suspension.
+    /// A legacy install without create records can still be billing until
+    /// the provider confirms suspension.
     #[farhelm_testtrace::test]
     async fn session_owned_hosts_stay_listed_with_offline_manager_metadata() {
         let harness = lone_local_helm().await;
@@ -2293,6 +2447,29 @@ mod tests {
             pending.client.is_none(),
             "premise: no sandbox has been provisioned or dialed"
         );
+        // Park the actor without an observation so no status check can
+        // mask the difference between a registration and an installation.
+        let offline = crate::manager::HostState::IdentityMismatch {
+            recorded: "old".into(),
+            reported: "new".into(),
+        };
+        assert!(harness.manager.hold_connection(host, offline).await);
+        let assert_running_state = async |expected: &str| {
+            let (status, body, text) = call(&harness, "GET", "/api/hosts", None).await;
+            assert_eq!(status, StatusCode::OK, "{text}");
+            let hosts = body["hosts"].as_array().unwrap();
+            let owned = hosts.iter().find(|row| row["id"] == host).unwrap();
+            assert_eq!(owned["environment"]["running_state"], expected, "{text}");
+        };
+        assert_running_state("not_running").await;
+        assert!(
+            harness
+                .store
+                .admit_tensorlake_install(host, "/fixture/farhelm", "/fixture/state")
+                .await
+                .unwrap()
+        );
+        assert_running_state("uncertain").await;
         let suspended = crate::manager::HostState::Suspended {
             observed_at: 100,
             suspended_by_farhelm_at: None,
@@ -2326,7 +2503,10 @@ mod tests {
         let owned = hosts.iter().find(|row| row["id"] == host).unwrap();
         assert_eq!(owned["is_session_owned"], true);
         assert_eq!(owned["kind"], "tensorlake");
-        assert_eq!(owned["tensorlake"]["sandbox"], "owned");
+        assert!(owned.get("tensorlake").is_none());
+        assert_eq!(owned["environment"]["name"], "owned");
+        assert_eq!(owned["environment"]["size"]["disk_gb"], 10);
+        assert_eq!(owned["environment"]["running_state"], "not_running");
         assert_eq!(owned["state"]["phase"], "suspended");
         assert_eq!(
             hosts.iter().find(|row| row["id"] == local).unwrap()["is_session_owned"],
@@ -6038,39 +6218,6 @@ mod tests {
             super::registry_row(state, host).await.is_err(),
             "the host was removed"
         );
-    }
-}
-/// Public environment projection belongs to the exhaustive host-kind decision.
-/// Ordinary rows never acquire resource metadata from a destination spelling.
-impl HostKind {
-    pub(crate) fn environment_view(
-        self,
-        row: &HostRow,
-    ) -> Option<farhelm_proto::EnvironmentHostView> {
-        use farhelm_proto::{EnvironmentHostView, LaunchTarget, Place};
-        match self {
-            Self::Local | Self::Ssh => None,
-            Self::Tensorlake => row.tensorlake.as_ref().map(|binding| EnvironmentHostView {
-                name: binding.sandbox.clone(),
-                place_name: None,
-                tunnels: None,
-                credential_warning: None,
-                target: LaunchTarget::Environment {
-                    recipe: binding.recipe.clone(),
-                    place: Place::TensorlakeAccount,
-                },
-            }),
-            Self::Podman => row.podman.as_ref().map(|binding| EnvironmentHostView {
-                name: binding.name.clone(),
-                place_name: None,
-                tunnels: None,
-                credential_warning: None,
-                target: LaunchTarget::Environment {
-                    recipe: binding.recipe.clone(),
-                    place: Place::PodmanHost(binding.place_host),
-                },
-            }),
-        }
     }
 }
 

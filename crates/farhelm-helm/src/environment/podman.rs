@@ -971,7 +971,8 @@ impl Podman {
             } else {
                 farhelm_proto::LifecycleDirection::Suspending
             },
-            requested_at: now_ms(),
+            requested_at: Some(now_ms()),
+            observed_at: None,
         };
         super::lifecycle::perform(
             manager,
@@ -1441,7 +1442,7 @@ impl EnvironmentProvider for Podman {
         &self,
         binding: &EnvironmentBinding,
         prepared: Option<PreparedArtifact>,
-        _progress: &dyn PreparationProgress,
+        progress: &dyn PreparationProgress,
     ) -> anyhow::Result<CreatedEnvironment> {
         let ProviderHandle::Podman(expected) = &binding.handle else {
             anyhow::bail!("the registry binding belongs to another provider")
@@ -1531,6 +1532,7 @@ impl EnvironmentProvider for Podman {
                     .await?,
                 "the container binding changed before create"
             );
+            progress.binding_changed();
             let result = self
                 .run(
                     place,
@@ -1570,6 +1572,7 @@ impl EnvironmentProvider for Podman {
                                 .await?,
                             "the refused container create's ownership changed before it could be settled"
                         );
+                        progress.binding_changed();
                     }
                     return Err(error);
                 }

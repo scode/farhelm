@@ -38,8 +38,9 @@ the environments-sandbox-sessions part.
 
 - R-5BZGG: Before each connection attempt a Tensorlake host asks Tensorlake whether its sandbox is running, never while
   connected.
-- R-EGQGR: A suspended sandbox shows its host as grey **Suspended** and Farhelm does not dial it; details show when it
-  was suspended (detail).
+- R-EGQGR: Farhelm skips connection attempts while a sandbox is suspending or suspended. A suspending sandbox may still
+  incur running charges. Only confirmed suspension or a failed resume shows grey **Suspended**. An existing ownership
+  refusal takes precedence (detail).
 - R-JGN2F: Farhelm re-checks a suspended sandbox each re-probe interval and reconnects when it runs again, but never
   resumes a sandbox on its own.
 - R-BPR6W: A sandbox Tensorlake no longer has makes the host unreachable with the advice to delete it.
@@ -58,8 +59,9 @@ the environments-sandbox-sessions part.
 - R-HBM0E: Suspension preserves running processes and sessions; a session on a suspended host says it continues on
   resume and offers **Resume host**.
 - R-655AB: Farhelm does not suspend a sandbox automatically.
-- R-6HA0W: Suspend shows **Suspending…** with a spinner and elapsed time until Tensorlake confirms, then **Suspended**;
-  an early failure shows its error and reconnects.
+- R-6HA0W: Farhelm's own Suspend shows **Suspending…** with a spinner and elapsed time until confirmation. An early
+  failure shows its error and reconnects. For a suspension already underway, Farhelm shows when it noticed it without
+  attributing the request.
 - R-8AHAF: Resume shows **Resuming…**, with a spinner and elapsed time, during the Tensorlake call, then **Connecting…**
   while a fresh connection is established.
 - R-XZHA5: A Suspend or Resume unfinished after 20 seconds answers that it carries on; the host keeps its transitional
@@ -225,13 +227,22 @@ enforced_by: test:crates/farhelm-helm/src/manager.rs::a_running_sandbox_is_diale
 
 ### R-EGQGR: Suspended sandboxes are not dialed
 
-This holds whether Tensorlake's idle timeout or anything else suspended the sandbox. Its details show the recorded
-completion time when Farhelm attributes the pause to its own Suspend action; otherwise they show when Farhelm noticed
-the suspension.
+When Tensorlake reports a suspension in progress, Hosts shows **Suspending…** (R-6HA0W). The transition alone needs no
+attention row (R-9Z36J). Whether the sandbox is still running remains uncertain (R-JKZVP). Farhelm keeps checking and
+reconnects if the sandbox returns to Running.
+
+Once Tensorlake confirms suspension or reports a failed resume, the host shows grey **Suspended**. This holds whether
+Tensorlake's idle timeout or anything else suspended the sandbox. Details show the recorded completion time when Farhelm
+attributes the pause to its own Suspend action. Otherwise they show when Farhelm noticed the suspension.
+
+An existing ownership refusal stays visible through both stages, with **Take over** still available (R-QPEP8). It stops
+automatic checks (R-Y54PP). If **Retry** finds the sandbox suspending, Hosts also shows **Suspending…** and withholds
+competing actions (R-Y79SG). Another **Retry** checks again.
 
 Why: a new ssh connection to a suspended sandbox is refused, and a new request on an old one hangs.
 
-enforced_by: test:crates/farhelm-helm/src/manager.rs::a_suspended_sandbox_is_never_dialed_and_resumes_by_itself, review
+enforced_by: test:crates/farhelm-helm/src/manager.rs::a_suspended_sandbox_is_never_dialed_and_resumes_by_itself,
+test:crates/farhelm-helm/src/manager.rs::a_suspending_sandbox_waits_for_confirmation_or_running, review
 
 ### R-JGN2F: No automatic resume
 
@@ -295,12 +306,19 @@ enforced_by: review
 
 ### R-6HA0W: Suspend's progress
 
-The elapsed time is how long ago Tensorlake was asked. **Suspended** then shows Farhelm's own completion time. A request
-that fails before it answers does not claim the sandbox is suspended.
+During Farhelm's own Suspend, **Suspending…** shows a spinner and how long ago Farhelm asked Tensorlake. On
+confirmation, **Suspended** shows Farhelm's own completion time. An early failure shows its error and reconnects without
+claiming the sandbox is suspended.
+
+When Farhelm finds a sandbox already suspending, **Suspending…** says
+`Found suspending at <time>. Waiting for confirmation.` With an ownership refusal (R-EGQGR), Hosts shows when Farhelm
+noticed the transition without implying that automatic checks continue. Neither case gives a request time or claims to
+know who asked (R-VX6TW).
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_outcomes_before_and_after_the_reply_bound_in_each_direction,
-review
+test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::an_observed_suspension_has_no_request_time,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_changing_rows_dot_pulses_while_the_change_lasts, review
 
 ### R-8AHAF: Resume's progress
 

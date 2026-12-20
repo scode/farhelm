@@ -82,7 +82,7 @@
 //! environment ("dev sandbox", "dev container on Build machine"). While its environment is suspended the pause-marked
 //! Suspended badge stands where a stale row's cause would ("Host suspended"), on the ended line or, compact, after the
 //! title; a stopped one keeps its cause ("Environment stopped"). While its environment is being deleted, the host's
-//! phase words ("Deleting…" or "Deleting failed") stand in the cause's place on the ended line, helped by why every
+//! phase words ("Deleting…" or "Delete failed") stand in the cause's place on the ended line, helped by why every
 //! action is unavailable ([`row_marks::deleting_mark`]); a compact row keeps its stale clock and cause there, as the old
 //! compact row did, since it had no being-deleted mark. A pending Suspend, Resume or Stop and suspend, or the
 //! provider's change it asked for, shows its spinner and words before the title, as a pending Stop does.

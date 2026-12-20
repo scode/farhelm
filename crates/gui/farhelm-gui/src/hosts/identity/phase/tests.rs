@@ -101,7 +101,8 @@ fn every_phase_has_its_words_and_tone() {
             HostStateView::EnvironmentChanging {
                 starting: true,
                 direction: LifecycleDirection::Resuming,
-                requested_at: 0,
+                requested_at: Some(0),
+                observed_at: None,
             },
             "Starting…",
             Tone::Pending,
@@ -110,7 +111,8 @@ fn every_phase_has_its_words_and_tone() {
             HostStateView::EnvironmentChanging {
                 starting: false,
                 direction: LifecycleDirection::Suspending,
-                requested_at: 0,
+                requested_at: Some(0),
+                observed_at: None,
             },
             "Suspending…",
             Tone::Pending,
@@ -119,7 +121,8 @@ fn every_phase_has_its_words_and_tone() {
             HostStateView::EnvironmentChanging {
                 starting: false,
                 direction: LifecycleDirection::Resuming,
-                requested_at: 0,
+                requested_at: Some(0),
+                observed_at: None,
             },
             "Resuming…",
             Tone::Pending,
@@ -492,7 +495,8 @@ fn environment_times_read_in_the_viewers_zone() {
     let asked = HostStateView::EnvironmentChanging {
         starting: false,
         direction: LifecycleDirection::Suspending,
-        requested_at: 1_700_000_000_000,
+        requested_at: Some(1_700_000_000_000),
+        observed_at: None,
     };
     assert_eq!(
         lines_in(asked, west)[0].1,
@@ -561,16 +565,20 @@ fn lines_for(host: &farhelm_proto::ui_channel::HostView) -> Vec<(Kind, String)> 
 /// A Tensorlake sandbox host `farhelm-host-k7q2` from `rust-dev` at 2 CPUs and 4 GB, connected, with `tunnels`.
 fn sandbox(tunnels: Option<TunnelView>) -> farhelm_proto::ui_channel::HostView {
     let mut view = host(4, "tensorlake", connected());
-    view.tensorlake = Some(farhelm_proto::ui_channel::TensorlakeHostView {
-        sandbox: "farhelm-host-k7q2".into(),
-        recipe: "rust-dev".into(),
+    view.environment = Some(farhelm_proto::EnvironmentHostView {
+        name: "farhelm-host-k7q2".into(),
+        place_name: None,
+        target: farhelm_proto::LaunchTarget::Environment {
+            recipe: "rust-dev".into(),
+            place: farhelm_proto::Place::TensorlakeAccount,
+        },
+        running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: Some(RecipeSize {
             cpus: 2,
             memory_gb: 4,
             disk_gb: 20,
         }),
         tunnels,
-        credential_warning: None,
     });
     view
 }
@@ -676,7 +684,8 @@ fn a_machines_details_name_it_and_its_forwards() {
             place: farhelm_proto::Place::PodmanHost(2),
         },
         tunnels: None,
-        credential_warning: None,
+        running_state: farhelm_proto::EnvironmentRunningState::Running,
+        size: None,
     });
     assert_eq!(
         lines_for(&container)[0].1,
@@ -781,9 +790,7 @@ fn failed_forwards_make_a_connected_host_advisory() {
 #[test]
 fn credentials_not_delivered_are_said_and_turn_the_host_amber() {
     let mut undelivered = sandbox(None);
-    if let Some(binding) = undelivered.tensorlake.as_mut() {
-        binding.credential_warning = Some("the vault refused".into());
-    }
+    undelivered.credential_warning = Some("the vault refused".into());
     assert_eq!(
         lines_for(&undelivered)[1],
         (
@@ -797,11 +804,8 @@ fn credentials_not_delivered_are_said_and_turn_the_host_amber() {
     assert_eq!(tone(&undelivered.state), Tone::Pending);
 }
 
-/// Why this matters: an ordinary SSH host's own credential choices are delivered too, and a failed delivery must show
-/// in its details and turn its row and rail avatar amber as an environment's does; the helm reports it only on the host
-/// itself, since an SSH host has no environment view to carry a copy. Specified: an SSH host whose top-level credential
-/// warning is set has the details line "Credentials not delivered: <reason>", its reason escaped as host text, and an
-/// advisory host tone while its phase keeps its own; the top-level warning is read before an environment's copy.
+/// An SSH host has no environment. A failed delivery must still turn it amber
+/// and show the escaped reason, just as for a recipe's credentials.
 #[test]
 fn an_ssh_hosts_top_level_credential_warning_is_said_and_turns_it_amber() {
     let mut ssh = host(2, "ssh", connected());
@@ -816,22 +820,13 @@ fn an_ssh_hosts_top_level_credential_warning_is_said_and_turns_it_amber() {
     );
     assert_eq!(host_tone(&ssh), Tone::Advisory);
     assert_eq!(tone(&ssh.state), Tone::Connected);
-
-    let mut both = sandbox(None);
-    both.credential_warning = Some("from the host".into());
-    if let Some(binding) = both.tensorlake.as_mut() {
-        binding.credential_warning = Some("from the sandbox".into());
-    }
-    assert_eq!(super::credential_warning(&both), Some("from the host"));
 }
 
 /// Why this matters: a red phase (a skew, an identity or ownership refusal, a duplicate, a retired entry, a stopped
 /// environment, a failed delete) stays as it is until someone acts. Undelivered credentials used to turn every host
 /// amber, so such a host's rail dot and Hosts row read as merely worth knowing about while it could not be used at all
 /// (R-X5SGW: the dot keeps the phase's meaning). Specified: an SSH host in each red phase, the premise checked for each,
-/// keeps the red tone with a top-level credential warning, and a sandbox whose delete failed keeps it with only its
-/// sandbox's copy of the warning; connected and connecting hosts with a warning still read amber, which the two tests
-/// above cover.
+/// keeps its red tone beside a credential warning. The same holds for a sandbox whose deletion failed.
 #[test]
 fn a_red_phase_stays_red_beside_undelivered_credentials() {
     let red = [
@@ -845,6 +840,7 @@ fn a_red_phase_stays_red_beside_undelivered_credentials() {
             recorded: "a".into(),
         },
         HostStateView::OwnedElsewhere {
+            suspending_observed_at: None,
             host_identity: "a".into(),
             owner: farhelm_proto::HelmOwnerRefusal {
                 tag: "cd34".into(),
@@ -884,14 +880,48 @@ fn a_red_phase_stays_red_beside_undelivered_credentials() {
     deleting.state = HostStateView::Deleting {
         failure: Some("quota".into()),
     };
-    if let Some(binding) = deleting.tensorlake.as_mut() {
-        binding.credential_warning = Some("the vault refused".into());
-    }
-    assert!(
-        super::credential_warning(&deleting).is_some(),
-        "the premise: the sandbox's copy warns"
-    );
+    deleting.credential_warning = Some("the vault refused".into());
     assert_eq!(host_tone(&deleting), Tone::Attention);
+}
+
+/// An external suspension has no request clock. Show when the helm saw it
+/// without attributing the request to Farhelm or claiming it has completed.
+#[test]
+fn an_observed_suspension_has_no_request_time() {
+    let mut view = sandbox(None);
+    view.state = HostStateView::EnvironmentChanging {
+        starting: false,
+        direction: LifecycleDirection::Suspending,
+        requested_at: None,
+        observed_at: Some(1_700_000_000_000),
+    };
+    view.environment.as_mut().unwrap().running_state =
+        farhelm_proto::EnvironmentRunningState::Uncertain;
+    assert_eq!(words(&view.state), "Suspending…");
+    assert_eq!(super::asked_ago(&view, std::time::UNIX_EPOCH), None);
+    let lines = lines_for(&view);
+    assert!(
+        lines.iter().any(|(_, line)| line
+            == "Found suspending at 2023-11-14 22:13:20. Waiting for confirmation."),
+        "{lines:?}"
+    );
+}
+
+/// In the frozen ownership case (R-Y54PP), show the owner and observation
+/// together so the detail explains both Take over and Retry.
+#[test]
+fn an_ownership_refusal_shows_when_retry_found_a_suspension() {
+    let mut view = sandbox(None);
+    view.state = crate::session_list::environment_tests::owned_elsewhere(Some(1_700_000_000_000));
+    view.environment.as_mut().unwrap().running_state =
+        farhelm_proto::EnvironmentRunningState::Uncertain;
+    let lines = lines_for(&view);
+    assert!(
+        lines.iter().any(|(_, line)| line.contains("cd34") && line.ends_with(
+            "connected now. Suspending… (noticed at 2023-11-14 22:13:20). Choose Retry in Hosts to check again."
+        )),
+        "{lines:?}"
+    );
 }
 
 /// Why this matters: while a sandbox or container changes, its details say whom Farhelm asked and when, so a change
@@ -906,7 +936,8 @@ fn a_change_names_whom_farhelm_asked() {
     sandbox.state = HostStateView::EnvironmentChanging {
         starting: false,
         direction: LifecycleDirection::Resuming,
-        requested_at: 1_700_000_000_000,
+        requested_at: Some(1_700_000_000_000),
+        observed_at: None,
     };
     assert!(
         lines_for(&sandbox).iter().any(|(_, line)| line
@@ -925,7 +956,8 @@ fn a_change_names_whom_farhelm_asked() {
             HostStateView::EnvironmentChanging {
                 starting,
                 direction,
-                requested_at: 1_700_000_000_000,
+                requested_at: Some(1_700_000_000_000),
+                observed_at: None,
             },
         );
         let lines = lines_for(&container);
@@ -1002,7 +1034,8 @@ fn the_count_since_farhelm_asked_clamps_and_names_whom_it_asked() {
             HostStateView::EnvironmentChanging {
                 starting: false,
                 direction: LifecycleDirection::Suspending,
-                requested_at: at,
+                requested_at: Some(at),
+                observed_at: None,
             },
         )
     };

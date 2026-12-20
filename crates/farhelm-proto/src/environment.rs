@@ -252,6 +252,20 @@ impl RecipePlaceView {
     }
 }
 
+/// Evidence about compute on this registered machine. A stopped machine
+/// can still have associated costs, e.g. for stored snapshots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvironmentRunningState {
+    /// The supervisor is connected or the provider reports Running.
+    Running,
+    /// The machine could be running, including during creation or deletion.
+    Uncertain,
+    /// No evidence of creation or setup, or the provider confirmed the machine is
+    /// suspended, stopped or gone.
+    NotRunning,
+}
+
 /// Owned-resource presentation and fresh Clone intent share one target.
 /// Connection hooks project their health independently of reachability.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,10 +274,12 @@ pub struct EnvironmentHostView {
     #[serde(default)]
     pub place_name: Option<String>,
     pub target: LaunchTarget,
+    pub running_state: EnvironmentRunningState,
+    /// Size recorded at creation. Later recipe edits apply to new hosts only.
+    pub size: Option<crate::recipes::RecipeSize>,
+    /// Recipe forwards for the current connection, absent without a lease.
     #[serde(default)]
     pub tunnels: Option<TunnelView>,
-    #[serde(default)]
-    pub credential_warning: Option<String>,
 }
 
 /// Cleanup identifies confirmed owned resources separately from their names.
