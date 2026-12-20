@@ -63,3 +63,72 @@ the specific reason a command was refused. The whole stack was reviewed against 
 corrected locally. Four comments now describe OMP and Goose more precisely. The final revisions `1505121b9b22` and
 `921a62320b72` differ from their reviewed revisions only in those comments, so the runtime and Clippy results still
 apply. No in-app text changed, so the user-facing text review was skipped.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since the stack's base, main gained only process documentation and queue
+bookkeeping. The default TODO planning flow now also offers unplanned TODO entries linked to an effort (#5792). The TODO
+entry this plan removes is not linked to an effort, so that change would not have offered it differently. Separately, a
+planning PR queued the disposable-billing-safe-stop plan and linked its TODO entry to it (#5795); it merged after this
+stack was tested. Neither changed code, specs or tests, and the landing monitor and an independent reviewer each found
+no interaction with this plan. The rebase applied cleanly and left the plan's changes exactly as delivered.
+
+#### The landing's spec review
+
+It ran, because main had gained changes to the planning and effort instructions, not just the plan queue's own files. A
+fresh review of the rebased stack, which also checked what main gained, came back clean. The stack changes no rule, and
+the tests agree with every rule they rely on.
+
+Observations from the review that need no change:
+
+- The new wrapper test cites the Restart rule that most agents work with a shell staying alive above them, while OMP can
+  lose conversation capture in one such layout (an accepted gap). That gap is why the OMP case uses a wrapper that
+  replaces itself. The spec tooling flags the citation because test code cannot implement a product rule. That is
+  expected: the drift tests' existing citations get the same flag.
+- An older finding in the review-feedback queue says the Grok drift cases skip the check Farhelm runs before launch and
+  Restart to confirm the installed Grok is Build 2.x. Any wrapper turns that check off, and the test setup always passes
+  Grok's home through one. So a Grok release whose version output Farhelm would reject could still pass every drift
+  case. This plan keeps that setup, so the finding also covers the new Grok cases. It stays with the review-feedback
+  triage.
+
+#### Fixes the landing made
+
+- **Drift test guide wording.** The wrapper section said the wrapper must pass Codex's home probe through "without
+  writing to its output or requiring a session token or supervisor socket". The probe tolerates other output, and the
+  test goes further: its wrapper fails the probe if the probe receives a session token or supervisor socket at all. It
+  now says the wrapper must pass the probe through, and that the test's wrapper writes nothing to the probe's output and
+  fails the probe if it receives a session token or supervisor socket. This was a reviewer's optional suggestion,
+  corrected in #5793 and checked with the spec tooling (no errors, and the edit brings no new spec rule into scope).
+
+#### Checks
+
+Checks run now, on the stack rebased onto the latest main at the time. The landed tree differs from it only in the
+bookkeeping described after this list. These passed:
+
+- `python3 -B scripts/spec-for check` (0 errors)
+- `rustfmt --edition 2024 --check` on the five changed drift test files
+- `python3 -B scripts/todo-picker.py check`
+- `python3 scripts/check-agents-md.py`
+- `python -B scripts/check-test-sleeps.py` (no unexplained delays)
+- `git diff --check` on the stack's changes
+
+`dprint check` on the four changed Markdown files reported two files, `.agents/run-all-tests.md` and
+`.agents/validation.md`, as not formatted. In both, the lines it would rewrap are in sections this plan does not touch
+(the brick-test helper entries). Main's own copies of the two files fail the same way, so this predates the plan. The
+plan's own lines are formatted, and the other two files passed. A `dprint fmt` of those two files would fix main.
+
+After the merges, the landing confirmed that main matches the tested tree apart from the plan queue's own files and one
+TODO.md line, where the planning PR that merged during the landing (#5795) linked an unrelated entry to the plan it
+queued.
+
+Reused: the executor's runs, listed in the report above. They are one run of each of the 16 real-agent drift cases; four
+recorder runs of `cargo nextest run -p farhelm --test e2e -E 'test(/^real_agent_capture::drift::/)'` (a draft and a
+reviewed revision of the first PR, then of the whole stack); and `cargo clippy -p farhelm --test e2e -- -D warnings`.
+They still apply: the rebase left the plan's changes exactly as delivered, the landing's one fix changed a sentence in
+the drift test guide, and main gained no code since the stack's base.
+
+Skipped: the rest of the end-to-end suite and every other test, since the plan changes only the opt-in drift tests and
+documentation. Also skipped: a fresh run of the real-agent drift cases, which spends vendor turns and runs only when
+asked; and on-demand CI, which landing does not require and which leaves the opt-in drift cases out.
