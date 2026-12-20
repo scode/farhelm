@@ -1544,6 +1544,14 @@ impl SessionCleanup {
 }
 
 impl DriftEnv<'_> {
+    /// A launch that sets its environment after shell startup must point at the same private files
+    /// the supervisor installed. Get the path from the mirror, even if the caller has this variable set.
+    fn mirror(&self, name: &str) -> Option<&Path> {
+        self.private?
+            .redirects()
+            .find_map(|(key, path)| (key == name).then_some(path))
+    }
+
     /// The same supervisor, cleanup accounting and private configuration, with sessions created in `work` instead of
     /// the fixture's own workspace. For a case that needs several fresh workspaces in one supervisor; `work` must
     /// outlive the sessions, which the fixture's workspace guarantees for a directory inside it.
@@ -1843,8 +1851,36 @@ async fn with_drift_supervisor_core(
     update_override: Option<UpdateOverride>,
     selection: LaunchSelection,
     extra_config: Option<ExtraPrivateConfig>,
-    mut seams: SupervisorSeams,
+    seams: SupervisorSeams,
     run: impl AsyncFnOnce(DriftEnv<'_>, farhelm_proto::SessionLaunch) -> DriftResult,
+) -> DriftResult {
+    with_drift_fixture(
+        binary,
+        selection.harness,
+        extra_config,
+        seams,
+        async |env| {
+            let launch = compile_drift_launch(
+                selection,
+                update_override,
+                env.state,
+                env.mirror("GROK_HOME"),
+            )?;
+            run(env, launch).await
+        },
+    )
+    .await
+}
+
+/// Both launch kinds need the same private vendor configuration, supervisor and teardown. Build the launch
+/// inside the fixture so even a hand-written command can name the mirror and the temporary update overlay.
+/// A panic still goes through terminal-host shutdown before any vendor writes can be copied back.
+async fn with_drift_fixture(
+    binary: &str,
+    harness: LaunchHarness,
+    extra_config: Option<ExtraPrivateConfig>,
+    mut seams: SupervisorSeams,
+    run: impl AsyncFnOnce(DriftEnv<'_>) -> DriftResult,
 ) -> DriftResult {
     if which_binary(binary).is_none() {
         return Err(DriftError::CouldNotRun(format!(
@@ -1855,7 +1891,6 @@ async fn with_drift_supervisor_core(
     // The private vendor configuration must outlive the agent reading it.
     let config = farhelm_teststate::tempdir().map_err(anyhow::Error::from)?;
     let work = farhelm_teststate::tempdir().map_err(anyhow::Error::from)?;
-    let harness = selection.harness;
     let kind = harness.agent_kind();
     let private = if kind.offers_persistent_hooks() {
         private_config::PrivateConfig::prepare(kind, config.path()).await?
@@ -1870,28 +1905,19 @@ async fn with_drift_supervisor_core(
     }
     // State reaps the terminal or agent host if startup fails, and drops before the workspace and configuration.
     let state = farhelm_teststate::tempdir().map_err(anyhow::Error::from)?;
-    let launch = compile_drift_launch(
-        selection,
-        update_override,
-        state.path(),
-        seams.grok_home.as_deref(),
-    )?;
     let (sup, client, accepting) = serving_supervisor(state.path(), seams).await;
     let session_cleanup = SessionCleanup::default();
     let result = AssertUnwindSafe(async {
-        run(
-            DriftEnv {
-                harness,
-                sup: &sup,
-                client: &client,
-                work: work.path(),
-                state: state.path(),
-                private: private.as_ref(),
-                session_cleanup: &session_cleanup,
-                installs_hooks,
-            },
-            launch,
-        )
+        run(DriftEnv {
+            harness,
+            sup: &sup,
+            client: &client,
+            work: work.path(),
+            state: state.path(),
+            private: private.as_ref(),
+            session_cleanup: &session_cleanup,
+            installs_hooks,
+        })
         .await
     })
     .catch_unwind()
@@ -2009,6 +2035,7 @@ mod browser_opener;
 mod capture_timing_hooks;
 mod conversation_rotation;
 mod credential_delivery;
+mod declared_command;
 mod initial_prompt;
 mod instructions_delivery;
 mod model_selection;

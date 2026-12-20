@@ -179,13 +179,6 @@ links the current step to its larger objective and goes before any assignment (`
     Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
     cells also warrant multi-row reconstruction. Printed URLs already stop at box-drawing and block characters.
 
-### Drift test feature coverage
-
-- **Drift tests: wrapper prefixes and declared command launches.** Verify shell (`bash -c`) and `env` wrapper prefixes
-  and declared command launches (`{farhelm_args}`, `{cwd}`, `{codex:trusted-cwd}`) end to end across agents,
-  specifically proving conversation capture and Restart survive `exec`-based wrappers on Grok and OMP and resident
-  wrappers on Claude, Codex, Muse, and Antigravity. Plan: `plans/queue/drift-wrapper-and-command-launches.md`.
-
 ## Linux support
 
 - **Tunnels from remote sessions on Linux.** The desktop app opens Cmd/Ctrl-click tunnels (and approval cards' Tunnel

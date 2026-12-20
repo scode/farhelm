@@ -22,6 +22,7 @@ python3 -B scripts/run-harness-drift.py --no-upgrade --category subagent_rejecti
 python3 -B scripts/run-harness-drift.py --no-upgrade --category prompt_delivery
 python3 -B scripts/run-harness-drift.py --no-upgrade --category browser_opener
 python3 -B scripts/run-harness-drift.py --no-upgrade --category wrapper_prefix
+python3 -B scripts/run-harness-drift.py --no-upgrade --category declared_command
 python3 -B scripts/run-harness-drift.py --no-upgrade --category acp_base --category acp_mid_turn_prompt
 python3 -B scripts/run-harness-drift.py --upgrade-only
 ```
@@ -55,12 +56,12 @@ them. It lists all categories by default and accepts the same filters. These cas
 the release gate and the deflake sweep. The Rust entry points live in the category modules under
 `crates/farhelm/tests/e2e/real_agent_capture/drift/`.
 
-Each terminal case starts the shipped launch command in its own supervisor, terminal host and empty working directory. A
-tracked base case asks the agent to remember a random code word and waits for its reply and an accepted conversation
-report. It then stops the session, records how many hook reports were accepted, and uses Restart with the saved resume
-arguments. The resumed agent must recall the code word in a second reply. Farhelm must also accept a new hook report
-that leaves the original resume arguments intact. The Codex, Antigravity and Grok checks require a committed report for
-the resumed generation and its conversation ID.
+Each terminal case starts in its own supervisor, terminal host and empty working directory. A tracked base case asks the
+agent to remember a random code word and waits for its reply and an accepted conversation report. It then stops the
+session, records how many hook reports were accepted, and uses Restart with the saved resume arguments. The resumed
+agent must recall the code word in a second reply. Farhelm must also accept a new hook report that leaves the original
+resume arguments intact. The Codex, Antigravity and Grok checks require a committed report for the resumed generation
+and its conversation ID.
 
 `wrapper_prefix` repeats that two-turn check for all eight tracked terminal agents. It puts `env` and `bash -c` in front
 of the agent and checks that the agent inherits a test variable on both launches. For Claude, Codex, Muse and
@@ -68,6 +69,12 @@ Antigravity the shell stays alive as the agent's parent. For Grok Build, OMP, Go
 with the agent using `exec`. Codex also runs a separate probe to find its home directory, and the same wrapper must pass
 that probe through. The case's wrapper writes nothing to the probe's output and fails the probe if it receives a session
 token or supervisor socket.
+
+`declared_command` runs the same two turns with explicit start and resume commands for each of those agents. Farhelm
+fills in `{farhelm_args}` on both launches and `{conversation}` on Restart. Separate files record what `{cwd}` expanded
+to in a directory with a space and an apostrophe. OMP skips the files because Farhelm needs to recognize `omp` as the
+first program after the environment assignments. The Codex case also checks that `-c {codex:trusted-cwd}` reaches Codex
+and that it never asks whether to trust the workspace.
 
 OpenCode has no conversation tracking. Its base case launches with its YOLO flag, answers a workspace trust question if
 one appears, sends a short prompt and waits for its reply on screen. When an OpenCode case leaves Model blank, its
@@ -362,11 +369,12 @@ Codex's conversation hooks are not such files. They ride in the temporary per-se
 launch ([the Codex page](../website/src/content/docs/docs/agents/codex.md#the-profile-farhelm-writes) describes it), so
 the cases that run your logged-in Codex, `workspace_trust` among them, get that profile in your real Codex configuration
 directory while their session runs. Delete removes it; a run cut short can leave a
-`farhelm-<session>-<generation>.config.toml` behind, which is safe to delete. Before writing it, each such launch runs
-the installed `codex` once more as `codex app-server --listen stdio://` to ask where its configuration directory is,
-which spends no turn but lets Codex start its own network requests, as any Codex start does. The cases that use a
-private `CODEX_HOME` pass it through the session's launch environment rather than a wrapper prefix, so both the question
-and Codex itself see the private home; a launch whose question goes unanswered fails to start. A `CODEX_HOME` your shell
+`farhelm-<session>-<generation>.config.toml` behind, which is safe to delete. The `declared_command` case uses the login
+shell's Codex home and leaves `CODEX_HOME` alone. For a structured launch, before writing the profile Farhelm runs the
+installed `codex` once more as `codex app-server --listen stdio://` to ask where its configuration directory is, which
+spends no turn but lets Codex start its own network requests, as any Codex start does. The cases that use a private
+`CODEX_HOME` pass it through the session's launch environment rather than a wrapper prefix, so both the question and
+Codex itself see the private home; a launch whose question goes unanswered fails to start. A `CODEX_HOME` your shell
 startup files export wins over it and sends those cases to that directory instead, except in `credential_delivery`,
 which skips those files.
 
