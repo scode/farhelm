@@ -54,3 +54,50 @@ clicks the old Stop control after a disconnect. Both spec reviewers checked the 
 the clarified rules, screenshot fixture and capture readiness through f992f129. Gemini 4 Neon high reviewed the UI
 wording. The offline message now asks the user to wait for reconnection, and Resume describes starting a stopped
 environment without implying that startup has already begun.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since the stack's base, main gained only queue bookkeeping: this plan's own queue
+line and delivered report, and another executor's claim on the disposable-visibility-and-vocab plan. None of it changed
+code, specs or tests, so nothing could interact with this plan, and the separate cross-plan review had nothing to
+examine and did not run. The rebase applied cleanly and left the plan's changes exactly as delivered.
+
+#### The landing's spec review
+
+It was skipped, as the landing rules allow when all four of these hold: (1) the executor's spec review of the whole plan
+was complete and its last delta review, at the delivered revision, was clean; (2) this was the only plan in the round;
+(3) main gained only queue bookkeeping since the stack's base; (4) the rebase changed nothing in the plan's diff.
+
+#### Fixes the landing made
+
+- **Line wrapping in three spec files.** The formatter check found that summary lines the plan edited in the sandbox
+  sessions, session status row and session list specs were wrapped at the wrong place. The landing rewrapped them in
+  #5814. Because the fix only moved line breaks and changed no wording, the review rules let the landing accept it
+  without another spec review; the spec checker still reported no errors afterwards.
+
+#### Checks
+
+Checks run now, on the stack rebased onto the latest main with the landing's wrapping fix. These passed:
+
+- `python3 -B scripts/spec-for check` (0 errors)
+- `cargo fmt --all -- --check`
+- `dprint check` on the nine added or changed Markdown files (it failed on three spec files before the wrapping fix)
+- `python3 releasing/check-changelog.py format`
+- `python3 -B scripts/todo-picker.py check`
+- `python3 scripts/check-agents-md.py` (no errors; its one warning is about an archived triage record this plan does not
+  touch)
+- `python -B scripts/check-test-sleeps.py` (no unexplained delays)
+- `git diff --check` on the stack's changes
+
+After the merge, the landing confirmed that main matches the tested tree outside the plan queue's own files.
+
+Reused: the executor's runs at `f992f129`, listed in the report above: all 908 session list and session pane tests
+(`6dffb4f3-f635-460e-9261-adc9b8a9da46`), the full Linux GUI screenshot comparison
+(`c5ae8665-f419-46bf-a902-b0c9bbcb1780`), and GUI `cargo clippy` with warnings denied (not run through the recorder).
+They still apply: the rebase left the plan's changes exactly as delivered, the landing's fix only rewrapped lines in
+spec files, and main gained no code since the stack's base.
+
+Skipped: wider suites, since the change is confined to the desktop app's session controls and main gained no code; and
+on-demand CI, which landing does not require.
