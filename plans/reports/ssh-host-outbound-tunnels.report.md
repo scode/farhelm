@@ -73,3 +73,124 @@ Opus 5.5 high reviewed each PR. The per-PR spec reviews and follow-up reviews co
 summary locally to match the existing rule for save errors. Four independent whole-stack reviews were clean at
 `f2f521ee`. Gemini 4 Neon at high effort identified 11 wording issues across the stack. I addressed all 11 and verified
 the final text, assertions and screenshots locally. No behavior or rule changed after the whole-stack review.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since the stack's base, main gained these code changes:
+
+- the Muse model catalog update (#5776);
+- the placeholder token for Claude Code API endpoints without a token (#5777);
+- the Settings waiting-alert wording and search (#5779);
+- the Antigravity live agent tests (#5780, #5781).
+
+It also gained three documentation and TODO changes (#5783, #5784, #5786).
+
+Three of them interacted with this plan:
+
+- **The tokenless-endpoint change (#5777) also added a database upgrade, numbered the same as this plan's.** The landing
+  put this plan's upgrade after main's. An upgraded helm first runs main's one-time cleanup of Claude endpoints without
+  a token, then gives every ordinary SSH host an empty tunnel list. Both upgrades apply whichever earlier version the
+  database is on, and the migration and import tests passed on the result (run 6e0aa1f1, below). After the cleanup, each
+  SSH host gets the placeholder token on its next connection, before its tunnels are set up. Nothing else in the two
+  changes touches the same state.
+- **The waiting-alert change (#5779) rebuilt how Settings search matches extra search terms.** The new **Include SSH
+  host outbound tunnels** export option is found by its label and help text and needs none of those terms, so it works
+  the same. Both changes had also added the same entries to the Settings search spec's list of modules it depends on,
+  and the landing kept main's version.
+- **The TODO change (#5783) added an entry to refresh the five SSH sign-in scenes (ten images, light and dark).** This
+  plan's settings PR had already refreshed them, so the landing removed the entry.
+
+The landing monitor and an independent reviewer each read every change against this plan and found no other interaction.
+Main's Antigravity test additions and this plan's tunnel tests use the shared test setup without affecting each other.
+
+#### The landing's spec review
+
+It ran, because main had gained code changes since the stack's base. A fresh review of the rebased stack also checked
+what main gained. It was split in four by topic and came back with two small fixes:
+
+- The security spec's summary line for configuration export no longer said that saved secrets (such as the ntfy topic
+  and token, or the Tensorlake API key) stay out of an export unless you opt in. Its detail and the approved planned
+  text both say so. The landing restored that in the summary line.
+- One of the plan's records of a maintainer approval (the connection watchdog for SSH hosts with tunnels) had been filed
+  in the environment code's history under retired designs. The landing moved it under decisions.
+
+Both were corrected locally. Every rule change the plan makes, including those to the security, destructive-action and
+product-wide rules, matches an approval in the plan's decisions. The reviewers agreed that ordinary SSH hosts now get
+the same messages to the supervisor that environment hosts already used, with no protocol version change. They also
+noted that once an SSH host has tunnels saved, connecting to it while it runs Farhelm older than v0.37.1 fails with an
+error rather than showing that it needs an update. Setup still finds such a host and can update it. The plan's decisions
+accept this, and such versions are already older than the oldest one the app updates from.
+
+Notes the review left unchanged, none of which changes what the plan promises:
+
+- The public docs pages for security, Settings and managing hosts do not describe SSH host tunnels or the new export
+  option yet, which the report already notes. They are left for the next docs refresh.
+- One reviewer suggested also checking the host-storage code against the rule that supervisors never listen on the local
+  host, since that code decides which hosts can have tunnels. The rest of the review found that code is already checked
+  against the hosts rule making the same promise, so the landing left it. No follow-up is needed.
+- One reviewer noted that the architecture rule listing what may reach beyond a supervisor's own host does not name
+  outbound tunnels in its detail, though its summary covers them. That gap predates this plan. A one-line wording
+  follow-up would close it, but the rule is one a landing does not edit.
+
+#### Fixes the landing made
+
+- **Database upgrade order.** It moved this plan's upgrade after the one main added, in both the upgrade path and the
+  setup of a new database, plus their test.
+- **Spec dependency list.** It kept main's version of the Settings search list, as above.
+- **TODO entry.** It removed the "Refresh the ten out-of-date SSH sign-in desktop golden images" TODO entry, as above.
+  The screenshot comparisons below pass on those images.
+- **The two spec review fixes above.**
+- **Test references.** It added existing tests to the lists of tests that check five rules this plan changed, covering
+  four behaviors: SSH host tunnels following the live connection (two rules), only ordinary SSH hosts taking tunnels,
+  tunnels travelling in an export only when you opt in, and an invalid tunnel list refusing the whole import. The same
+  live-connection test was left off the security rule that forwarded ports close when the helm stops or disconnects,
+  because it would push that spec file over its size budget. Nothing needs to follow from that: the rule stays checked
+  by review.
+
+The executor's report asked for migration and import tests after the overlap in upgrade numbers was resolved. Both
+upgrades are kept, and those tests passed (below).
+
+#### Checks
+
+Checks run now, on the stack rebased onto the latest main, which is the tree that landed. These all passed:
+
+- `python3 -B scripts/spec-for check` (0 errors)
+- `cargo fmt -- --check` for every touched crate
+- `dprint check` on the changed Markdown
+- `python3 releasing/check-changelog.py format`
+- `python3 -B scripts/todo-picker.py check`
+- `python3 scripts/check-agents-md.py`
+- `python -B scripts/check-test-sleeps.py` (no unexplained delays)
+- `python3 -B scripts/test-gui-screenshot-batch.py` (47 passed)
+- `git diff --check` on the stack's changes
+
+After the merges, the landing confirmed that main matches the tested tree apart from the plan queue's own files and the
+review-feedback entries a trailing review recorded meanwhile (#5787).
+
+These ran on an arm64 Linux test machine before the landing's last fixes, which changed only spec text and TODO.md. Both
+passed:
+
+- `cargo clippy --all-targets -- -D warnings` for every touched crate (the protocol, helm, helm client, supervisor,
+  common, desktop, farhelm and GUI crates).
+- The recorder run of
+  `cargo nextest run --lib -E 'package(farhelm-helm) | package(farhelm-proto) | package(farhelm-helm-client) | (package(farhelm-gui) & (test(/^settings::/) | test(/host/)))'`
+  (run 6e0aa1f1-bdd1-4974-8d01-8a5524890811, 3,767 passed). It covered the whole helm library, including both new schema
+  steps, the migration and configuration-bundle import tests and credential delivery to SSH hosts. It also covered the
+  protocol and helm client libraries and the GUI's Settings and host tests, including Settings search. The skipped tests
+  are the other GUI tests and two ignored real-macOS provisioning tests.
+
+Run locally (screenshots compare on this machine only): the recorder run of
+`python3 scripts/check-gui-goldens.py --scene 'settings*' --scene 'host-settings*' --scene 'hosts-panel*' --scene 'ssh-sign-in*'`
+(run ca5fa31f-8b22-4e72-9318-4ce40c97c1da) passed. It compared every Settings scene, including main's new waiting-alert
+ones and this plan's export and import ones, the host settings and hosts panel scenes, and the ten SSH sign-in images.
+
+Reused: the executor's recorded run that included the tunnel relay suite with real local SSH
+(3234a652-fe58-487c-b6a9-e791a2962882) and its full screenshot comparison (b0ceaa34-16fa-445c-843c-e57a5bb9f3bf).
+Nothing main gained touches the tunnel relay. Its only supervisor and end-to-end harness changes are test-only additions
+for the Antigravity tests, which the tunnel tests do not use. No screenshot scene is changed by both main and this plan.
+
+Skipped: the rest of the end-to-end suite and the tests of the supervisor, common, desktop and farhelm crates. This plan
+changes only comments and a test fixture there, the landing's fixes touched none of them, main's only changes there are
+the test-only Antigravity additions above, and clippy compiled every test target. Also skipped: on-demand CI.
