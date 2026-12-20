@@ -1303,7 +1303,8 @@ systemd or SSH substrate ran.
   files copied back only over an unchanged original, unconfirmed teardown skips write-back, and a failed replacement
   leaves later copies eligible but fails the case) and guard that every agent with global hook files has a drift profile
   and hook paths that copy can hold. The `browser_opener` tests check harness coverage, URL matching and independence
-  from an inherited `BROWSER`. Run them with
+  from an inherited `BROWSER`. The `credential_delivery` tests check endpoint coverage, clean-shell isolation and the
+  local HTTP capture stub. Run them with
   `cargo nextest run -p farhelm --test e2e -E 'test(/^real_agent_capture::drift::/)'` when the drift test or persistent
   hook setup changes.
 - `python3 -B scripts/run-harness-drift.py` — manual, opt-in Linux checks. The default `base` category checks agent
@@ -1323,6 +1324,9 @@ systemd or SSH substrate ran.
 - `python3 -B scripts/run-harness-drift.py --no-upgrade --category browser_opener` — check how the installed Codex and
   Claude Code pass their login URLs to the remote browser opener. The cases use private homes and stop before sign-in.
   No vendor turns.
+- `python3 -B scripts/run-harness-drift.py --no-upgrade --category credential_delivery` — check that the installed
+  Claude Code and Codex CLIs send custom-endpoint requests to a local HTTP server with the expected `Authorization`
+  header (tokenized and tokenless). The cases use fresh private homes and need no login or vendor turns.
 - `python3 -B scripts/run-harness-drift.py --category model_selection` — verify the agents' model selection against the
   current launcher catalog, after the same upgrade as the base category (`--no-upgrade` only to reproduce a result on
   the installed versions). Goose, Pi and OMP also check that an active model is shown when they start without a model or
