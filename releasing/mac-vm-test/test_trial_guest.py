@@ -50,7 +50,7 @@ class TrialGuestTests(unittest.TestCase):
         (self.ops.work / 'fixture-clean.json').write_text('{}')
         with patch('fixture_probe.require_clean_pair') as verify:
             command = observe(self.ops, 'stage', {})
-        verify.assert_called_once_with({})
+        verify.assert_called_once_with({}, 'linux')
         self.assertEqual([call.args[0] for call in self.ops.perform.call_args_list], ['fixture_clean', 'verify_candidate'])
         self.assertIn('FARHELM_VERSION=v1.1.0', command)
         self.assertIn('-u FARHELM_INSTALL_SUMS_FILE', command)

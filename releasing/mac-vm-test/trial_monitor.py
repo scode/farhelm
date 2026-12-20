@@ -1,4 +1,4 @@
-"""Observe a P0 pair from its Mac while the operator owns the desktop.
+"""Observe the assigned pair from its Mac while the operator owns the desktop.
 
 These samples explain what happened between synchronous checks. Even a
 gap-free trace can miss a short-lived state. Never use it in place of a gate.
@@ -191,7 +191,7 @@ def watch(root, identity, alias):
                     if remote and remote.done():
                         history.sample('linux', remote.result, now)
                         remote = None
-                    if not remote and now >= next_remote:
+                    if not remote and now >= next_remote and identity['pass_id'] != 'p1-remote-mac':
                         remote = worker.submit(service, alias)
                         next_remote = now + REMOTE_PERIOD
                     if 'mac' in history.last and not (root / 'ready').exists():
@@ -208,7 +208,10 @@ def watch(root, identity, alias):
 
 def identity(ops):
     """A run can retain several pairs, each with its own event sequence."""
-    return {name: ops.task[name] for name in ('run_id', 'pass_id')}
+    result = {name: ops.task[name] for name in ('run_id', 'pass_id')}
+    if 'skydive' in ops.task.get('context', {}):
+        result['task_id'] = ops.task['task_id']
+    return result
 
 
 def start(ops):

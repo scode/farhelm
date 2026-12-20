@@ -1,7 +1,7 @@
-"""Stage one operator assignment and collect its independently observed P0 evidence.
+"""Stage one operator assignment and collect its independently observed evidence.
 
 The host owns guest identity and transfer. Only a staged Terminal command
-can run an installer. None of these receipts goes to the release tester.
+can run an installer. Each run keeps its own acceptance and retention rules.
 """
 
 import hashlib
@@ -17,7 +17,9 @@ ACTIONS = ('stage', 'inspect', 'export')
 STAGED_FILES = ('trial_guest.py', 'guest_operations.py', 'guest_ui.py', 'checkpoint_contract.py',
                 'window_geometry.py', 'fixture_probe.py', 'verify_release.py',
                 'trial_commands.py', 'trial_monitor.py', 'update_path.py')
+FORMAL_FILES = STAGED_FILES + ('skydive_commands.py', 'continuity.py', 'window_geometry.swift')
 FRESH = 'p0-fresh'
+FRESH_PAIRS = (FRESH, 'fresh', 'p1-remote-mac')
 INSTALLER = 'p0-installer-upgrade'
 UPDATER = 'p0-updater-upgrade'
 
@@ -62,21 +64,24 @@ guest sequence owns ordering and assigns a fresh evidence file to each observati
     ctx = ops.context
     candidate, previous = ctx['candidate'], ctx['previous']
     pair = ops.task['pass_id']
-    fresh = pair == FRESH
+    fresh = pair in FRESH_PAIRS
+    historical = pair.startswith('upgrade-')
+    manual = pair == INSTALLER or (historical and ctx['update_path'] == 'manual')
     initial = candidate if fresh else previous
     state = ops.home / '.local/state/farhelm'
     settings = state / 'desktop-client.json'
     signed = Path(ctx['signed_inputs'])
     first = signed if fresh else ops.pass_dir / 'old-signed-inputs'
     if action == 'stage':
-        # Only the installer pair receives agent logins. The Linux check in
-        # prerequisites requires an injected login, even before agent launch.
+        # The trial only uses agents on the installer pair. Full runs also
+        # need them on the historical and bonus fresh pairs.
+        agents = pair in (INSTALLER, 'fresh') or historical
         if pair == INSTALLER:
             ops.perform('prerequisites')
         ops.perform('fixture_clean')
         facts['clean'] = json.loads((ops.work / 'fixture-clean.json').read_text())
-        require_clean_pair(facts['clean'])
-        if pair == INSTALLER:
+        require_clean_pair(facts['clean'], 'remote-mac' if pair == 'p1-remote-mac' else 'linux')
+        if agents:
             homes = {row['role']: row['home'] for row in facts['clean']['observations']}
             if homes['mac'] != str(ops.home) or not homes['linux'].isprintable():
                 raise RuntimeError('invalid guest home')
@@ -92,7 +97,7 @@ guest sequence owns ordering and assigns a fresh evidence file to each observati
 
     versions = facts['versions'] = ops.version()
     pids = versions['desktop_pids']
-    if action == 'installed' or (action == 'pending' and pair == INSTALLER):
+    if action == 'installed' or (action == 'pending' and manual):
         log = (first if action == 'installed' else signed) / 'install.log'
         if log.is_symlink() or log.stat().st_size > 131072:
             raise RuntimeError('installer output redirected or too large')
@@ -117,7 +122,7 @@ guest sequence owns ordering and assigns a fresh evidence file to each observati
 
     if action in ('launch', 'override'):
         require_versions(versions, initial)
-        if action == 'override' and (pair != UPDATER or ctx['update_path'] != 'override'):
+        if action == 'override' and ((pair != UPDATER and not historical) or ctx['update_path'] != 'override'):
             raise RuntimeError('only staged stable discovery can launch the override')
         facts['launch'] = ops.perform('launch_override' if action == 'override' else 'launch')
         running = facts['launch']['running']
@@ -145,7 +150,7 @@ guest sequence owns ordering and assigns a fresh evidence file to each observati
         require_versions(versions, previous, previous)
         facts['remote'] = ops.perform('remote_version')
         if action == 'upgrade':
-            if pair != INSTALLER or ctx['update_path'] != 'manual':
+            if not manual or ctx['update_path'] != 'manual':
                 raise RuntimeError('manual installation cannot substitute for discovery')
             return install_command(signed, candidate, True, ctx['digest'])
         return
@@ -153,7 +158,7 @@ guest sequence owns ordering and assigns a fresh evidence file to each observati
     if action == 'pending':
         require_versions(versions, candidate, previous)
         facts['logs'] = ops.perform('update_logs')
-        if pair == UPDATER:
+        if pair == UPDATER or (historical and not manual):
             # Launch alone logs "updater: active". Require the installation itself.
             targets = (candidate, candidate.removeprefix('v'))
             facts['updater_installed'] = any(
@@ -179,6 +184,10 @@ guest sequence owns ordering and assigns a fresh evidence file to each observati
         # sample_sessions treats an absent DB as empty. The baseline needs
         # a working database before it can establish absence of sessions.
         rows = facts['sessions'] = state['supervisor.db']['sessions']
+        if 'old-sessions' in ctx.get('skydive', ()):
+            # Even an unsuccessful P1 setup may have left a terminal.
+            # Compare prelaunch and postlaunch identities in the formal gate.
+            return
         if action.endswith('-agent'):
             if len(rows) != 1 or not rows[0].get('id'):
                 raise RuntimeError('expected one new session on the selected host')
@@ -203,12 +212,14 @@ def guest(payload):
 
 
 # The controller journals argv. Transfer source and private task data on stdin.
-# Stage exactly once in a new directory, then reuse that code for this pair.
+# Stage once per assignment. P2 must not overwrite the first batch's evidence.
 BOOTSTRAP = """import json, os, sys
 from pathlib import Path
 os.umask(0o077)
 p = json.load(sys.stdin)
 root = Path.home() / ('trial-' + p['task']['run_id'][:12])
+if 'skydive' in p['task']['context']:
+    root = Path.home() / ('skydive-' + p['task']['task_id'])
 if p['action'] == 'stage':
     root.mkdir()
     for name, source in p['files'].items():
@@ -221,51 +232,64 @@ print(json.dumps(guest(p)))
 
 
 def execute(run, pass_id, action):
-    """Called under the trial lock after the coordinator checks action order.
+    """Called under the workflow lock after the coordinator checks action order.
 
-The guest chooses no host filenames. Send only the known trial modules and
+The guest chooses no host filenames. Send only the runner's fixed modules and
 require a matching task on return before accepting the observation.
 """
-    from brick_test import Source
+    from brick_test import Source, pass_roles
     from control import Refused
     from guest_workflow import source_url
 
     entry = run.selected(pass_id)
-    if run.data.get('kind') != 'operator-trial' or entry['phase'] != 'ready' or action not in ACTIONS:
-        raise Refused('guest action requires a prepared trial pair')
+    formal = run.skydive
+    if ((not formal and run.data.get('kind') != 'operator-trial')
+            or entry['phase'] != 'ready' or action not in ACTIONS):
+        raise Refused('guest action requires a prepared operator pair')
     plan = run.data['plan']
     settings = run.profile.values['guest_tester']['settings']
     attempt = str(uuid.uuid4())
-    name = Path(pass_id) / f'trial-{action}-{attempt}.json'
-    context = dict(candidate=plan['candidate'], previous=entry['previous'], previous_commit=entry['previous_commit'],
-                   old_supports_override=entry['old_supports_override'], digest=plan['sha256sums_sha256'],
+    label = 'skydive' if formal else 'trial'
+    name = Path(pass_id) / f'{label}-{action}-{attempt}.json'
+    # Bonus fresh shares the trust anchor with P0 fresh but has no upgrade settings.
+    anchor = run.selected(FRESH) if pass_id == 'fresh' else entry
+    context = dict(candidate=plan['candidate'], previous=entry['previous'], previous_commit=anchor['previous_commit'],
+                   old_supports_override=anchor['old_supports_override'], digest=plan['sha256sums_sha256'],
                    update_path=entry['update_path'],
                    latest_at_selection=entry.get('latest_at_selection'))
+    if formal:
+        pending = entry['pending_task']
+        context['skydive'] = pending['checks']
+        if 'p2-feedback-send' in pending['checks']:
+            context['desktop'] = entry['trial_desktop']
+        if 'addendum' in pending['checks']:
+            context['addendum'] = pending['addendum']
     task = dict(context=context, settings=settings, pass_id=pass_id, run_id=run.data['run_id'],
                 task_id=entry['pending_task']['id'], issued='assignment' in entry['pending_task'])
     payload = dict(task=task, action=action)
     if action == 'stage':
         context['source_url'] = source_url(Source())
-        payload['files'] = {file: Path(__file__).with_name(file).read_text() for file in STAGED_FILES}
+        files = FORMAL_FILES if formal else STAGED_FILES
+        payload['files'] = {file: Path(__file__).with_name(file).read_text() for file in files}
     control = run.pair(pass_id)
     with control.locked():
-        if any(control.state(role)['State'] != 'running' for role in ('mac', 'linux')):
-            raise Refused('both trial guests must still be running')
+        if any(control.state(role)['State'] != 'running' for role in pass_roles(pass_id)):
+            raise Refused('both operator guests must still be running')
         context['ssh'] = control.data['ssh']
         if context['ssh'] != entry['ssh']:
-            raise Refused('trial SSH binding changed')
+            raise Refused('operator SSH binding changed')
         result = control.mutate(['exec', '-i', control.owned('mac'), settings['python'], '-B', '-c', BOOTSTRAP],
-                                f'Trial guest action {action}.', timeout=900 if action == 'stage' else 180,
+                                f'{label} guest action {action}.', timeout=900 if action == 'stage' else 180,
                                 capture_output=True, input=json.dumps(payload).encode())
     if len(result.stdout) > 512 * 1024:
-        raise Refused('oversized trial observation')
+        raise Refused('oversized guest observation')
     record = json.loads(result.stdout)
     if any(record.get(field) != task[field] for field in ('run_id', 'pass_id', 'task_id')):
         raise Refused('guest evidence belongs to another task')
     write_json(run.directory / name, record)
     if record.get('action') != action or (action != 'stage' and record.get('ok') is not True):
         raise Refused(f'guest check failed, inspect {name}')
-    if action == 'stage' and record.get('ok') and pass_id == INSTALLER:
+    if action == 'stage' and record.get('ok') and 'homes' in record['observations']:
         entry['homes'] = record['observations']['homes']
     return {'evidence': str(name)}
 

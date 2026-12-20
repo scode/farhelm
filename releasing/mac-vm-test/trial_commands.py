@@ -1,4 +1,4 @@
-"""Execute one staged P0 scenario, with no host round trips between commands.
+"""Execute one staged operator assignment without host round trips between commands.
 
 The foreground helper and collection share the lock on the sequence.
 The independent sampler never writes the sequence or any managed receipt.
@@ -16,7 +16,7 @@ import uuid
 
 from guest_operations import Operations, write_json
 from guest_ui import wait_running
-from trial_guest import FRESH, INSTALLER, UPDATER, install_command, observe, track_desktop
+from trial_guest import FRESH, FRESH_PAIRS, INSTALLER, UPDATER, install_command, observe, track_desktop
 
 
 def groups(pair, path):
@@ -44,7 +44,7 @@ def actions(pair, path):
 
 def operations(task, action):
     """Use the native probe's check IDs so remote_version verifies the right release."""
-    check = {'stage': 'old-fixture', 'launch': 'app-start' if task['pass_id'] == FRESH else 'old-fixture',
+    check = {'stage': 'old-fixture', 'launch': 'app-start' if task['pass_id'] in FRESH_PAIRS else 'old-fixture',
              'old-remote': 'old-fixture', 'upgrade': 'old-fixture', 'override': 'update-discovery',
              'remote': 'remote-supervisor-upgrade', 'remote-agent': 'remote-supervisor-agent'}.get(action, action)
     output = Path(task['context']['pass_directory']) / str(uuid.uuid4()) / 'output'
@@ -98,7 +98,8 @@ AGENT = """from pathlib import Path
 import json, sqlite3
 db = Path.home() / '.local/state/farhelm/supervisor.db'
 with sqlite3.connect(db.as_uri() + '?mode=ro', uri=True) as conn:
-    (row,) = conn.execute('SELECT id, cwd, session_launch FROM sessions LIMIT 2')
+    query = 'SELECT id, cwd, session_launch FROM sessions'
+    (row,) = conn.execute(query + ' WHERE id=?', (selected,)) if selected else conn.execute(query + ' LIMIT 2')
     launch = json.loads(row[2])
     selection = launch.get('selection', {})
     print(json.dumps([row[0], row[1] == str(Path.home()), launch.get('kind'),
@@ -109,8 +110,9 @@ with sqlite3.connect(db.as_uri() + '?mode=ro', uri=True) as conn:
 def agent(ops, side, facts):
     """Match the sole new session to a live terminal and its configured Codex launch."""
     row, = facts['sessions']
-    result = (ops.ssh(AGENT) if side == 'remote' else
-              ops.command([sys.executable, '-B', '-'], data=AGENT.encode()))
+    script = 'selected = None\n' + AGENT
+    result = (ops.ssh(script) if side == 'remote' else
+              ops.command([sys.executable, '-B', '-'], data=script.encode()))
     model = ops.task['settings']['model']
     if (json.loads(result['stdout']) != [row['id'], True, 'agent', 'codex', model]
             or type(row.get('generation')) is not int):
@@ -147,7 +149,7 @@ def retained(facts):
 
 def install(ops, state, update):
     """Recheck both inputs against the original verification immediately before execution."""
-    candidate = update or ops.task['pass_id'] == FRESH
+    candidate = update or ops.task['pass_id'] in FRESH_PAIRS
     report = state['steps'][0]['facts']['candidate' if candidate else 'previous']
     directory = ops.pass_dir / ('signed-inputs' if candidate else 'old-signed-inputs')
     if json.loads((directory / 'verification.json').read_text()) != report:
@@ -197,7 +199,7 @@ def gate(ops, state, action, facts):
         ctx.update(update_path=facts['update_path'], latest_at_selection=facts['latest'])
     if action == 'upgrade':
         install(ops, state, True)
-    if action.endswith('-agent'):
+    if action.endswith('-agent') and 'old-sessions' not in ctx.get('skydive', ()):
         agent(ops, action.split('-')[0], facts)
         if action == 'local-agent' and ops.perform('remote_inspect_state')['supervisor.db']['sessions']:
             raise RuntimeError('remote agent launched before local check')
@@ -227,9 +229,11 @@ def advance(root, state, command):
     """Persist intent first. Ctrl-C or a lost Terminal cannot enable a second installation."""
     task = state['task']
     ctx = task['context']
-    plan = groups(task['pass_id'], ctx['update_path'])
-    ordered = actions(task['pass_id'], ctx['update_path'])
+    plan = command_plan(task, ctx['update_path'])
+    ordered = [step for steps in plan.values() for step in steps]
     completed = [row['action'] for row in state['steps']]
+    if 'skydive' in ctx and command == 'frame':
+        command = f'frame{1 + sum(name.startswith("frame") for name in completed)}'
     if (state.get('in_flight') or (root / 'closed').exists() or any(not row['ok'] for row in state['steps'])
             or command not in plan or completed != ordered[:len(completed)]
             or len(completed) >= len(ordered)
@@ -242,7 +246,11 @@ def advance(root, state, command):
         step = dict(action=action, ok=False, started=time.time())
         try:
             ops = operations(task, action)
-            gate(ops, state, action, facts)
+            if 'skydive' in ctx:
+                import skydive_commands
+                skydive_commands.probe(ops, state, action, facts)
+            else:
+                gate(ops, state, action, facts)
             if action == 'stage':
                 import trial_monitor
 
@@ -251,12 +259,23 @@ def advance(root, state, command):
             step['ok'] = True
         except Exception as error:
             step['error'] = failure(action, error)
-        step.update(facts=retained(facts), at=time.time(), wait_seconds=facts.get('wait_seconds', 0))
+        exported = retained(facts)
+        if 'skydive' in ctx:
+            exported.update(facts.get('proof', {}))
+        step.update(facts=exported, at=time.time(), wait_seconds=facts.get('wait_seconds', 0))
         state['steps'].append(step)
         del state['in_flight']
         write_json(root / 'sequence.json', state, replace=True)
         if not step['ok']:
             break
+
+
+def command_plan(task, path):
+    """A rehearsal never gets commands for release-only actions."""
+    if 'skydive' in task['context']:
+        import skydive_commands
+        return skydive_commands.groups(task['pass_id'], path, task['context']['skydive'])
+    return groups(task['pass_id'], path)
 
 
 def wrappers(ops):
@@ -265,11 +284,15 @@ def wrappers(ops):
     Refuse to replace any previous directory. The command names bind to the
     private run directory and an immutable assignment ID, never shell input.
     """
-    directory = ops.home / 'trial'
+    directory = ops.home / ('p2' if 'p2-announcements' in ops.context.get('skydive', ()) else 'trial')
     directory.mkdir(mode=0o700)
-    for command in groups(ops.task['pass_id'], 'override'):
+    for command in command_plan(ops.task, 'override'):
         if command == 'stage':
             continue
+        if command.startswith('frame'):
+            if command != 'frame1':
+                continue
+            command = 'frame'
         argv = [sys.executable, '-B', str(ops.pass_dir / 'trial_commands.py'), ops.task['task_id'], command]
         path = directory / command
         path.write_text('#!/bin/sh\nexec ' + shlex.join(argv) + ' "$@"\n')
@@ -301,6 +324,8 @@ def transfer(task, action):
         if task.get('issued', True) and not state['steps']:
             raise RuntimeError('empty guest action history')
         saved = state['task']
+        if any(task['context'].get(k) != saved['context'].get(k) for k in ('skydive', 'addendum')):
+            raise RuntimeError('assignment scope changed')
         if (any(task[k] != saved[k] for k in ('run_id', 'pass_id', 'task_id', 'settings'))
                 or any(task['context'][k] != saved['context'][k] for k in (
                     'candidate', 'previous', 'previous_commit', 'digest', 'ssh', 'old_supports_override'))):
@@ -324,14 +349,16 @@ def message(command, task):
     """Make branch selection visible before the next UI action."""
     pair, path = task['pass_id'], task['context']['update_path']
     if command == 'upgrade':
-        if pair == INSTALLER:
+        if pair == INSTALLER or (pair.startswith('upgrade-') and path == 'manual'):
             return 'INSTALLED WHILE RUNNING'
         return {'ordinary': 'ORDINARY', 'override': 'QUIT FOR OVERRIDE',
                 'manual': 'STOP - stable discovery unavailable'}[path]
     if command == 'check':
         return 'READY FOR AGENT TESTS' if pair == INSTALLER else 'RESTART VERIFIED'
+    if pair == 'fresh' and command == 'local':
+        return 'OK'
     return {'install': 'INSTALLED AND LAUNCHED', 'override': 'OVERRIDE ACTIVE', 'pending': 'READY TO RESTART',
-            'local': 'READY FOR REMOTE AGENT', 'remote': 'AGENTS VERIFIED'}[command]
+            'local': 'READY FOR REMOTE AGENT', 'remote': 'AGENTS VERIFIED'}.get(command, 'OK')
 
 
 def main():
@@ -351,6 +378,10 @@ def main():
                 print('STOP -', last['error'])
                 return 1
             reply = message(command, state['task'])
+            if command == 'frame':
+                reply += ' ' + last['action'].removeprefix('frame')
+            if last['facts'].get('unavailable'):
+                reply = 'OLD SESSIONS UNAVAILABLE'
             print(reply)
             return int(reply.startswith('STOP'))
     except Exception:

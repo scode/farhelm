@@ -1,8 +1,8 @@
-"""Bind native window measurements to actual CUA images, rather than guessing motion.
+"""Verify window movement independently of the runner's visual observations.
 
 The provider crops images to the app and may use a different pixel scale from
 the window server. Frame identity and image calibration therefore accompany
-every observation; display pixel counts alone cannot supply that calibration.
+each native observation. Skydive uses the same frame checks without images.
 """
 
 import base64
@@ -94,6 +94,10 @@ frame-only observations after control gestures must also remain stationary.
 The native event stream separately proves the gestures and image provenance.
 """
     owned = [row['observation'] for row in history if row['target'] == 'farhelm']
+    # Even an intermediate sample without an image must refer to the
+    # pinned window. Selecting just gesture endpoints loses that evidence.
+    if len({(row['frame']['window_id'], row['frame']['pid']) for row in owned}) > 1:
+        raise RuntimeError('window trace changed its owned process/window identity')
     rows = [row for row in owned if row['image'] is not None]
     images = {}
     for row in rows:
@@ -101,7 +105,20 @@ The native event stream separately proves the gestures and image provenance.
     if len(images) != 10:
         raise RuntimeError('window trace needs all ten native acceptance image states')
     states = [row['frame'] for row in images.values()]
-    identity = {(row['frame']['window_id'], row['frame']['pid']) for row in owned}
+    control_sequence = list(images)[6]
+    control_start = next(index for index, row in enumerate(owned)
+                         if row['image'] is not None and row['image']['sequence'] == control_sequence)
+    require_frame_changes(states[:6] + [row['frame'] for row in owned[control_start:]])
+
+
+def require_frame_changes(states):
+    """Check window-server facts common to operator and native evidence.
+
+    Callers establish their own provenance and ordering. The first seven
+    frames span two drags and two zoom cycles. Every subsequent sample
+    must retain the restored frame, even during a control interaction.
+    """
+    identity = {(row['window_id'], row['pid']) for row in states}
     if len(identity) != 1:
         raise RuntimeError('window trace changed its owned process/window identity')
     def same(left, right, keys):
@@ -115,8 +132,5 @@ The native event stream separately proves the gestures and image provenance.
         if zoomed['width'] * zoomed['height'] <= before['width'] * before['height'] or not same(before, restored, rectangle):
             raise RuntimeError('title-bar zoom did not enlarge and restore the prior frame')
     baseline = states[6]
-    control_sequence = list(images)[6]
-    control_start = next(index for index, row in enumerate(owned)
-                         if row['image'] is not None and row['image']['sequence'] == control_sequence)
-    if any(not same(row['frame'], baseline, rectangle) for row in owned[control_start:]):
+    if any(not same(row, baseline, rectangle) for row in states[6:]):
         raise RuntimeError('a control interaction moved or resized the window')
