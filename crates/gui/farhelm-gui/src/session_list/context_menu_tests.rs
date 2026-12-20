@@ -209,6 +209,35 @@ fn a_right_press_on_a_group_header_opens_the_groups_menu(cx: &mut TestAppContext
 
 // ---- Marked rows ---------------------------------------------------------------------------------------------------
 
+/// A right press must not bypass the bar's disabled Stop. With no host registry yet, both controls explain
+/// the missing evidence and the menu refuses to open a question about the two sessions with tabs.
+#[gpui::test]
+fn unresolved_hosts_disable_both_marked_stop_controls(cx: &mut TestAppContext) {
+    use super::host_rail::tests::hover_help;
+    use crate::environment_ui::BULK_STOP_UNRESOLVED;
+
+    let (mut fake, _, cx) = open_list(cx, snapshot(&[(session("a"), 1), (session("b"), 1)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"));
+    assert_eq!(
+        hover_help(cx, super::bulk::STOP_ID).as_deref(),
+        Some(BULK_STOP_UNRESOLVED)
+    );
+    let at = on_row(cx, "b");
+    right_press(cx, at);
+    assert!(drawn(cx, MENU_ID));
+    assert_eq!(
+        hover_help(cx, MENU_STOP_ID).as_deref(),
+        Some(BULK_STOP_UNRESOLVED)
+    );
+    test_support::click(cx, MENU_STOP_ID);
+    test_support::settle(cx);
+    assert!(drawn(cx, MENU_ID));
+    assert!(!drawn(cx, "prompt"));
+    assert!(fake.commands().is_empty());
+}
+
 /// R-3VDST: "With two or more marked rows displayed, a right press or Shift+F10 on a marked row opens the combined
 /// bulk menu (at the pointer or beside the row, respectively)"; this test covers the right press (Shift+F10's is
 /// `shift_f10_on_a_marked_row_opens_the_marked_menu_beside_it`). The combined menu holds "the bar's applicable
@@ -540,7 +569,7 @@ fn two_marked_asking(
     click_focuses: bool,
 ) -> (FakeHelm, &mut VisualTestContext, Option<String>) {
     let (mut fake, _list, cx) =
-        open_list(cx, snapshot(&[(session("a"), 1), (session("b"), 0)], false));
+        super::bulk_tests::open_list(cx, snapshot(&[(session("a"), 1), (session("b"), 0)], false));
     requests(&mut fake);
     let resting = focused_id(cx);
     cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
@@ -637,7 +666,7 @@ fn a_right_press_question_whose_opener_went_recovers_focus(
     cx: &mut TestAppContext,
     click_focuses: bool,
 ) {
-    let (mut fake, _list, cx) = open_list(
+    let (mut fake, _list, cx) = super::bulk_tests::open_list(
         cx,
         snapshot(
             &[(session("a"), 1), (session("b"), 0), (session("c"), 0)],

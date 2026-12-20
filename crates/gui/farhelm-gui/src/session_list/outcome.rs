@@ -26,7 +26,9 @@
 //! - **A bulk action's not-started line is one of them.** A marked row a bulk action skipped because its commands were
 //!   refused says so ("Pin: not started, …", "Delete: not started, …"), and [`super::bulk`] records that line in the
 //!   same slot with [`crate::operations::Operations::note`], so it lasts until the session's next operation starts and a
-//!   refusal the busy request settles with replaces it, as the old app's one error slot did.
+//!   refusal the busy request settles with replaces it, as the old app's one error slot did. When bulk Stop
+//!   excludes a session with a Stop and suspend notice or recovery offer, its explanation shares that line
+//!   and its lifetime. The earlier outcome still determines the ink and the action offered.
 //! - **The wait clock is the ticker's, never a timer of its own.** One clock serves Replace and Restart, the two
 //!   requests R-4WWSV and R-N3XXK give this line, and a session has at most one, since it has at most one request in
 //!   flight. A [`ticker::after`] deadline shows the line two seconds after the request; from then the line counts the
@@ -282,8 +284,7 @@ fn line_text(id: SharedString, line: &Failure, ink: theme::Token) -> Div {
         .child(sentence(id, line))
 }
 
-/// `line`'s words as one sentence named `id`: the operation's name, where it has one, as the app's words, then the
-/// host's words as their own element.
+/// Keep the host's words isolated from both the operation prefix and any explanation of a later skip.
 fn sentence(id: SharedString, line: &Failure) -> HostSentence {
     let mut sentence = HostSentence::new(id);
     if line.tone == Tone::Danger
@@ -291,7 +292,11 @@ fn sentence(id: SharedString, line: &Failure) -> HostSentence {
     {
         sentence = sentence.text(prefix);
     }
-    sentence.host(&line.message)
+    sentence = sentence.host(&line.message);
+    if let Some(reason) = line.bulk_stop_skip {
+        sentence = sentence.text(" · ").text(reason);
+    }
+    sentence
 }
 
 // ---- The long wait's line --------------------------------------------------------------------------------------------

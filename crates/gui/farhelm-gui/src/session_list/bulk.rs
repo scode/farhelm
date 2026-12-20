@@ -48,7 +48,8 @@
 //!   progress independently, and a second batch has queues of its own. Filtering, a failed listing, Clear and new marks
 //!   change nothing a batch does. A refusal stays on its own row and the next row goes on. The queues belong to the UI
 //!   session, and a reset drops them with the store and its holds.
-//! - **A finished batch clears its own targets** (refused ones included), only if no marking choice was made since it
+//! - **A finished batch clears its own targets**, including busy refusals. A host change that rules out plain Stop
+//!   takes the row out of that set, so it keeps its mark. Clearing happens only if no marking choice was made since it
 //!   was accepted ([`super::marking::Marks::revision`]: a gesture, Clear, the marked menu or a bulk question opening);
 //!   otherwise it leaves every mark alone. When a focused control disappears with the bar, the focus coordinator
 //!   recovers to the open session's terminal or the window's other resting place.
@@ -90,7 +91,7 @@
 //!   session lists as running, and a Replace counts "moved on" from the press however late its turn comes. The batch clears its own
 //!   targets' marks when it finishes, as Stop's and Delete's do; a row it left out keeps its mark.
 //!
-//! **The not-started line.** A bulk action that skips a row leaves "<action>: not started, " and the operation store's
+//! **The not-started line.** A bulk action that skips a busy row leaves "<action>: not started, " and the operation store's
 //! shared reason on the row ([`not_started`]), in the store's slot for the session, so the row, its menu, and the open
 //! session's header and card draw it as any other line of the session's ([`super::outcome`]), and the session's next
 //! operation clears it.
@@ -122,13 +123,16 @@
 //!   the old app waited up to nine minutes for each reply instead). R-V1F7P states this outcome.
 //! - **Being deleted.** A session whose environment is being deleted is left out of the question and the batch, with
 //!   the reason on its row ([`not_started`]), and the bar's Stop and Delete are drawn unavailable while every mark each
-//!   would act on is such a session ([`DrawnAction::all_being_deleted`]).
+//!   would act on is such a session ([`DrawnAction::unavailable`]).
+//! - **Bulk Stop never suspends.** A session that needs Stop and suspend, or whose host can't be checked, stays
+//!   marked with an explanation. If the row already shows a deadline notice or a Suspend remedy, the explanation
+//!   shares its line and lifetime. A registry change can narrow an offer, question or queue, never widen it.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use farhelm_helm_client::Collections;
-use farhelm_proto::ui_channel::SessionRow;
+use farhelm_proto::ui_channel::{HostView, SessionRow};
 use farhelm_proto::{DeleteGuard, SessionStopRequest};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, ElementId, EntityId, FontWeight,
@@ -136,12 +140,13 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
-use super::environment::Environment;
+use super::environment::{Environment, StopDisposition, stop_disposition};
 use super::environment_delete::{self, Lane};
 use super::row_marks::{self, Locality};
 use super::status::{self, EndedWords, Live};
 use super::{SessionList, delete, menu, outcome, replace, restart, retired, stop};
 use crate::components::{HoverHelp, Tier};
+use crate::environment_ui::{BULK_STOP_UNRESOLVED, ProviderUi};
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::identity;
@@ -657,7 +662,7 @@ pub(super) struct Bulk {
 struct Batch {
     /// [`super::marking::Marks::revision`] when the batch was accepted: a later choice keeps the batch from clearing.
     revision: u64,
-    /// Every target the batch was accepted with, refused ones included: what it clears when it finishes.
+    /// The marks to clear on completion. Busy rows count, but a late host exclusion still keeps its mark.
     targets: Vec<String>,
     /// Each host still busy with the batch, with its rows not sent yet, each held in the operation store. A host stays
     /// while its last request is in flight, with nothing left queued, and goes when that request settles.
@@ -675,6 +680,26 @@ enum Queued {
 }
 
 impl Queued {
+    /// Confirmation can beat a deferred reword. A later host push can also arrive while this row waits for
+    /// the preceding reply. Each check may veto a Stop, never change the action or relax its guards.
+    /// A veto leaves its explanation on the row unless a reset has already discarded the store.
+    fn exclude_stop(&self, cx: &mut App) -> bool {
+        let Self::Lifecycle(target) = self else {
+            return false;
+        };
+        if !matches!(target.guard, Guard::Stop(_)) {
+            return false;
+        }
+        let Some(store) = session::current_store(cx) else {
+            return true;
+        };
+        if let Some(reason) = target.stop_exclusion(store.read(cx).collections()) {
+            reason.explain(target, cx);
+            return true;
+        }
+        false
+    }
+
     /// The session's key.
     fn key(&self) -> &str {
         match self {
@@ -794,25 +819,34 @@ struct Asked {
     window: AnyWindowHandle,
 }
 
-/// What `asked`'s targets are after a listing that `collections` now holds: each one the store holds, frozen afresh
-/// from its row with the environment Delete it was asked with ([`Target::frozen_as`]); each one a listing proves gone,
-/// left out; and each one only missing (a filtered, cut or failed listing), kept as drawn. Never one more.
-fn reconciled(asked: &Asked, collections: &Collections) -> Vec<Target> {
-    asked
+/// Refresh the original targets without widening consent. A filtered, cut or failed session listing
+/// can't remove one, but a change to the host registry can rule out plain Stop independently.
+/// Only the actual reword reports those exclusions. The observer just checks whether to schedule one.
+fn reconciled(asked: &Asked, collections: &Collections) -> (Vec<Target>, Vec<(Target, Exclusion)>) {
+    let mut excluded = Vec::new();
+    let targets = asked
         .targets
         .iter()
-        .filter_map(|drawn| match collections.get::<SessionRow>(&drawn.key) {
-            Some(row) => Some(Target::frozen_as(
-                asked.action,
-                &drawn.key,
-                row,
-                collections,
-                drawn.environment.clone(),
-            )),
-            None if session::listing_proves_gone(collections, &drawn.key) => None,
-            None => Some(drawn.clone()),
+        .filter_map(|drawn| {
+            let target = match collections.get::<SessionRow>(&drawn.key) {
+                Some(row) => Target::frozen_as(
+                    asked.action,
+                    &drawn.key,
+                    row,
+                    collections,
+                    drawn.environment.clone(),
+                ),
+                None if session::listing_proves_gone(collections, &drawn.key) => return None,
+                None => drawn.clone(),
+            };
+            if let Some(reason) = target.stop_exclusion(collections) {
+                excluded.push((target, reason));
+                return None;
+            }
+            Some(target)
         })
-        .collect()
+        .collect();
+    (targets, excluded)
 }
 
 // ---- Starting ------------------------------------------------------------------------------------------------------
@@ -821,8 +855,7 @@ fn reconciled(asked: &Asked, collections: &Collections) -> Vec<Target> {
 pub(super) const STOP_ID: &str = "session-marked-stop";
 
 /// The marked bar's Stop's help, and its item's in a right press's marked menu.
-pub(super) const STOP_HELP: &str =
-    "Stop the marked sessions currently shown and close their terminal tabs";
+pub(super) const STOP_HELP: &str = "Stop the marked sessions shown and close their terminal tabs. Skip sessions that need Stop and suspend.";
 
 /// The marked bar's Delete's help, and its item's in a right press's marked menu.
 pub(super) const DELETE_HELP: &str = "Delete the marked sessions currently shown";
@@ -830,10 +863,12 @@ pub(super) const DELETE_HELP: &str = "Delete the marked sessions currently shown
 /// The marked bar's Delete's element id.
 pub(super) const DELETE_ID: &str = "session-marked-delete";
 
-/// The marked bar's Stop's or Delete's hover help while it is drawn unavailable ([`DrawnAction::all_being_deleted`]): the old
-/// `ALL_BEING_DELETED`, word for word.
+/// Shared help when deletion rules out every target, even across different providers.
 pub(super) const ALL_BEING_DELETED: &str =
     "The marked sessions' environments are being deleted, so their actions are unavailable";
+
+/// No single remedy covers all marked sessions. A disabled button can't leave advice on each row.
+pub(super) const MIXED_STOP_EXCLUSIONS: &str = "Each marked session needs Stop and suspend, is being deleted, or runs on a host Farhelm can't verify.";
 
 /// The marked bar's authority for one Stop or Delete. A store reset invalidates the whole snapshot even if the same
 /// session keys appear in the next connection.
@@ -848,7 +883,68 @@ pub(super) struct DrawnAction {
 #[derive(PartialEq)]
 struct DrawnTarget {
     target: Target,
-    deletion_refusal: Option<&'static str>,
+    exclusion: Option<Exclusion>,
+}
+
+/// Why a bulk action skips a row. Deletion rules out both actions. An unresolved host or a requirement
+/// to suspend rules out plain Stop alone. Keep enough information for both row and collective advice.
+#[derive(Clone, Copy, PartialEq)]
+enum Exclusion {
+    Deleting(&'static str),
+    RequiresSuspend(ProviderUi),
+    Unresolved(&'static str),
+}
+
+impl Exclusion {
+    /// A previous Stop and suspend might still be running or have stopped the agent already. Beside
+    /// that outcome explain the exclusion without suggesting a second Stop.
+    fn explain(self, target: &Target, cx: &mut App) {
+        let (reason, beside_outcome) = match self {
+            Self::Deleting(why) => {
+                return leave_line(&target.key, target.work(), target.label(), why, cx);
+            }
+            Self::RequiresSuspend(ui) => (
+                ui.bulk_stop_skipped().to_owned(),
+                "Bulk Stop skips sessions that require Stop and suspend.",
+            ),
+            Self::Unresolved(why) => (
+                format!("skipped — {why}"),
+                "Bulk Stop skipped this session because Farhelm can't verify its host.",
+            ),
+        };
+        if let Some(operations) = session::current_operations(cx) {
+            operations.update(cx, |operations, cx| {
+                operations.skipped_stop(
+                    &OpKey::session(&target.key),
+                    HostText::from_host(reason),
+                    beside_outcome,
+                    cx,
+                )
+            });
+        }
+    }
+}
+
+impl Target {
+    /// Check the registry by captured host id. A filter can hide a queued session without cancelling its Stop,
+    /// but a missing host leaves us unable to tell whether plain Stop is safe.
+    fn stop_exclusion(&self, collections: &Collections) -> Option<Exclusion> {
+        if !matches!(self.guard, Guard::Stop(_)) {
+            return None;
+        }
+        if let Some(deleting) = collections
+            .get::<HostView>(&HostView::key(self.host))
+            .and_then(Environment::of_host)
+            .and_then(Environment::deleting)
+        {
+            return Some(Exclusion::Deleting(deleting.help));
+        }
+        match stop_disposition(self.host, collections) {
+            StopDisposition::Plain => None,
+            StopDisposition::StopAndSuspend(env) => Some(Exclusion::RequiresSuspend(env.ui)),
+            StopDisposition::Unresolved(reason) => Some(Exclusion::Unresolved(reason)),
+        }
+    }
 }
 
 impl DrawnAction {
@@ -864,11 +960,15 @@ impl DrawnAction {
             .filter_map(|key| {
                 let row = collections.get::<SessionRow>(key)?;
                 // Retired sessions offer Delete only and keep their marks when a Stop finishes.
-                (action == Lifecycle::Delete || !retired::is(row)).then(|| DrawnTarget {
-                    target: Target::of(action, key, row, collections),
-                    deletion_refusal: Environment::of(row, collections)
-                        .and_then(|environment| environment.deleting())
-                        .map(|deleting| deleting.help),
+                (action == Lifecycle::Delete || !retired::is(row)).then(|| {
+                    let target = Target::of(action, key, row, collections);
+                    let exclusion = match action {
+                        Lifecycle::Stop => target.stop_exclusion(collections),
+                        Lifecycle::Delete => Environment::of(row, collections)
+                            .and_then(Environment::deleting)
+                            .map(|deleting| Exclusion::Deleting(deleting.help)),
+                    };
+                    DrawnTarget { target, exclusion }
                 })
             })
             .collect();
@@ -879,13 +979,22 @@ impl DrawnAction {
         }
     }
 
-    /// Disable the button only when every target's environment is already being deleted.
-    pub(super) fn all_being_deleted(&self) -> bool {
-        !self.targets.is_empty()
-            && self
-                .targets
-                .iter()
-                .all(|row| row.deletion_refusal.is_some())
+    /// Both controls stay enabled for one eligible target. When no press is possible, the help has to
+    /// explain the exclusions without relying on the lines a press would leave.
+    pub(super) fn unavailable(&self) -> Option<&'static str> {
+        let mut reason = None;
+        for target in &self.targets {
+            let why = match target.exclusion? {
+                Exclusion::Deleting(_) => ALL_BEING_DELETED,
+                Exclusion::RequiresSuspend(ui) => ui.bulk_stop_exclusion(),
+                Exclusion::Unresolved(_) => BULK_STOP_UNRESOLVED,
+            };
+            reason = Some(match reason {
+                Some(previous) if previous != why => MIXED_STOP_EXCLUSIONS,
+                _ => why,
+            });
+        }
+        reason
     }
 }
 
@@ -902,21 +1011,24 @@ impl SessionList {
         cx: &mut Context<Self>,
     ) {
         let mark = Mark::take(cx);
-        if self.bulk_question_open(window, cx)
-            || session::current_store(cx).is_none_or(|store| store.entity_id() != drawn.store)
-        {
+        let Some(store) = session::current_store(cx) else {
+            return;
+        };
+        if self.bulk_question_open(window, cx) || store.entity_id() != drawn.store {
             return;
         }
-        // A live refusal can only shrink the drawn offer. A skipped row keeps its mark, and gets the same reason
-        // whether its environment was already being deleted when the bar drew or began before the press.
+        // Prefer current advice but never add a row the presented frame excluded.
         let mut targets = Vec::with_capacity(drawn.targets.len());
         for row in &drawn.targets {
             let target = &row.target;
-            let refusal = row
-                .deletion_refusal
-                .or_else(|| super::environment::deleting_reason(&target.key, cx));
-            if let Some(reason) = refusal {
-                leave_line(&target.key, target.work(), target.label(), reason, cx);
+            let refusal = match action {
+                Lifecycle::Stop => target.stop_exclusion(store.read(cx).collections()),
+                Lifecycle::Delete => {
+                    super::environment::deleting_reason(&target.key, cx).map(Exclusion::Deleting)
+                }
+            };
+            if let Some(reason) = refusal.or(row.exclusion) {
+                reason.explain(target, cx);
             } else {
                 targets.push(target.clone());
             }
@@ -1020,11 +1132,12 @@ impl SessionList {
         let mut hosts: Vec<i64> = Vec::new();
         let mut queues: HashMap<i64, VecDeque<Queued>> = HashMap::new();
         let mut wholes: HashSet<i64> = HashSet::new();
-        let keys = targets
-            .iter()
-            .map(|target| target.key().to_owned())
-            .collect();
+        let mut keys = Vec::with_capacity(targets.len());
         for target in targets {
+            if target.exclude_stop(cx) {
+                continue;
+            }
+            keys.push(target.key().to_owned());
             let host = target.host();
             if target.whole() && wholes.contains(&host) {
                 continue;
@@ -1083,6 +1196,12 @@ impl SessionList {
             // The release and the start below (or the not-started line) happen in this one update, which no frame
             // and no observer runs inside, so nothing ever sees the row free between its hold and its request.
             release(target.key(), cx);
+            if target.exclude_stop(cx) {
+                if let Some(batch) = self.current.current(cx).bulk.batches.get_mut(&id) {
+                    batch.targets.retain(|key| key != target.key());
+                }
+                continue;
+            }
             // The hold refused everything else on the row, so this finds the row as admission left it; checked all the
             // same, since a refusal here must leave a line rather than a request.
             if menu::refused(target.key(), cx) {
@@ -1257,7 +1376,8 @@ impl SessionList {
         let Some(asked) = &self.current.current(cx).bulk.question else {
             return;
         };
-        if *asked.targets == *reconciled(asked, store.read(cx).collections()) {
+        let (targets, _) = reconciled(asked, store.read(cx).collections());
+        if *asked.targets == *targets {
             return;
         }
         let (list, window) = (cx.weak_entity(), asked.window);
@@ -1286,7 +1406,10 @@ impl SessionList {
         let Some(asked) = self.current.current(cx).bulk.question.take() else {
             return;
         };
-        let targets = reconciled(&asked, store.read(cx).collections());
+        let (targets, excluded) = reconciled(&asked, store.read(cx).collections());
+        for (target, reason) in excluded {
+            reason.explain(&target, cx);
+        }
         if *asked.targets == *targets {
             self.current.current(cx).bulk.question = Some(asked);
             return;

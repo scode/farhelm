@@ -479,6 +479,7 @@ fn a_partial_result_shows_where_a_refusal_does_until_the_next_start(cx: &mut Tes
             work: Work::Save,
             message: HostText::from_host("the host kept one tab"),
             tone: Tone::Danger,
+            bulk_stop_skip: None,
         }),
         "the later note is what the row shows"
     );

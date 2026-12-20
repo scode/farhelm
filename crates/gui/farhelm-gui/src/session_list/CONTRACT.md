@@ -137,7 +137,8 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 
 **Row operations**
 
-- R-M9ES0: Single-session Stop withholds plain Stop on unresolved hosts, explains why and rechecks the host at dispatch.
+- R-M9ES0: Withhold plain Stop on unresolved hosts, with an explanation. Single-session and bulk Stop recheck the host
+  at dispatch.
 - R-VFSWX: Stop and suspend uses typed helm markers to distinguish post-Stop recovery, the neutral deadline notice and
   an ordinary Stop failure, even when all three could report a timeout.
 - R-5939G: Beyond R-9BG71, Stop and Stop-and-suspend guard no-tabs and ended-agent independently, non-ended direct
@@ -398,14 +399,17 @@ test:crates/gui/farhelm-gui/src/trash/cue/tests.rs::reduced_motion_or_a_hidden_b
 
 ### R-M9ES0: When plain Stop is safe
 
-Plain Stop from the row menu or header requires a current host entry. A pending or failed lookup, a missing host or a
-session-owned host with no environment metadata cannot establish that plain Stop is safe. Disable the control and
-explain why. Recheck before sending, including after a question, without converting a plain Stop click into consent to
-suspend.
+Plain Stop requires a current host entry. A pending or failed lookup, a missing host or a session-owned host with no
+environment metadata cannot establish that plain Stop is safe. Disable the single-session control and explain why.
+Recheck before sending, including after a question, without converting a plain Stop click into consent to suspend.
+
+Bulk Stop excludes these rows (R-RY01J). Recheck each queued target by its captured host id at dispatch, even if a
+filter has hidden the session since acceptance (R-7VQSH).
 
 enforced_by: test:environment_tests.rs::plain_stop_waits_for_the_host_registry,
 test:environment_tests.rs::a_failed_host_lookup_blocks_stop_but_recovery_still_checks_activity,
-test:environment_tests.rs::plain_stop_rechecks_the_host_after_confirmation, review
+test:environment_tests.rs::plain_stop_rechecks_the_host_after_confirmation,
+test:bulk_tests.rs::queued_stop_checks_the_registry_at_dispatch, review
 
 ### R-VFSWX: A failed Suspend can itself be a timeout
 

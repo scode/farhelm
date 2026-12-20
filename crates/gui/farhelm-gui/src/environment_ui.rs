@@ -35,6 +35,9 @@ pub(crate) const STOP_UNRESOLVED: &str = "Farhelm can't tell whether this sessio
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ProviderUi(pub(crate) ProviderKind);
 
+/// Disabled bulk Stop must explain why even an ordinary host is ineligible while the registry is unavailable.
+pub(crate) const BULK_STOP_UNRESOLVED: &str = "Farhelm can't tell which marked sessions run in billed sandboxes. Check Hosts before stopping them.";
+
 /// What Stop and suspend closes before freezing the environment, as shown by the session row. Every wording built from
 /// it names only what the row shows: a terminal tab is mentioned only when the row lists one, as plain Stop's question
 /// does (R-T55JR), while the request's own guard refuses if a tab opens after the click.
@@ -663,6 +666,27 @@ impl ProviderUi {
                 "The container keeps running until you suspend or delete it. Suspending freezes its processes; its \
                  memory stays in use on its host."
             }
+        }
+    }
+
+    /// Where to stop an individual session when its provider requires suspension too.
+    /// The Stop policy decides whether to show this advice. Containers allow plain Stop today.
+    pub(crate) fn bulk_stop_exclusion(self) -> &'static str {
+        match self.0 {
+            ProviderKind::Tensorlake => {
+                "Use Stop and suspend on each sandbox session so the sandbox doesn't keep billing."
+            }
+            ProviderKind::Podman => "Use Stop and suspend on each container session.",
+        }
+    }
+
+    /// The skipped row names only its own remedy. Other marked rows may have stopped successfully.
+    pub(crate) fn bulk_stop_skipped(self) -> &'static str {
+        match self.0 {
+            ProviderKind::Tensorlake => {
+                "skipped — use Stop and suspend on this sandbox session so it doesn't keep billing."
+            }
+            ProviderKind::Podman => "skipped — use Stop and suspend on this container session.",
         }
     }
 

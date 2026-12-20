@@ -58,8 +58,10 @@ bulk bar and marks in the session-list part.
   including Delete's conditional managed-checkout consequence.
 - R-FMMJV: Environment rows in bulk Delete say which Delete they get and its consequences; a whole-resource Delete runs
   once per resource (details).
-- R-X4PSX: Bulk Stop rows name the agent and tabs ended (sandbox rows also continued billing); a target shown with no
-  tabs carries a separate no-tabs precondition.
+- R-X4PSX: Bulk Stop never suspends. It excludes session-owned billed environments and unresolved hosts at draw, press,
+  confirmation and each dispatch. Skipped rows stay marked and explain why even with confirmations off. Rows name the
+  agent and tabs ended and any container left running. Each target shown with no tabs carries a separate no-tabs
+  precondition.
 - R-G7ACS: A bulk answer authorizes only the listed identities and drawn consequences; a changed target rewords the
   question and nothing dispatches by itself (details).
 - R-WDCMN: Cancel, Close and Escape dismiss the bulk question without clearing marks; after confirmation, focus returns
@@ -293,23 +295,31 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::an_unconnected_envir
 ### R-X4PSX: Bulk Stop rows
 
 Stop names the agent and terminal tabs it ends, with a separate no-tabs precondition for every target whose displayed
-state showed no tabs. Sandbox rows also name continued billing.
+state showed no tabs. A container row says that the container keeps running.
+
+Bulk Stop never suspends a host. Sessions that require Stop and suspend and those whose host ownership or provider
+Farhelm can't verify stay out of the question and the batch (R-RY01J). Check at draw, press, confirmation and each
+dispatch. A host change can remove a target from the open question but never add one. A skipped row keeps its mark and
+explains why it was skipped, even with confirmations off.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_stop_asks_about_tabs_and_freezes_each_rows_preconditions,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::marked_stop_sends_the_drawn_no_tabs_guard,
-test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_stop_of_an_environment_session_says_what_keeps_running
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_stop_of_an_environment_session_says_what_keeps_running,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_host_change_narrows_the_bulk_stop_question
 
 ### R-G7ACS: A bulk answer authorizes only what it listed
 
 The answer authorizes only the listed identities and drawn consequences. An accepted changed target rewords the question
 and replaces its opening; authoritative disappearance can remove a target, while a filtered, partial, failed or
-non-authoritative omission cannot. An old answer cannot authorize a replacement question, and answer-time admission may
-only remove targets that have stopped being displayed or marked. Changed facts or confirmation preferences never
-dispatch a destructive action by themselves.
+non-authoritative omission cannot. An old answer cannot authorize a replacement question. At the answer, the only
+targets dropped are those that have stopped being displayed or marked and, for bulk Stop, those the host check excludes
+(R-X4PSX). That check also applies when rewording the question and before dispatch. It can never add a target. Changed
+facts or confirmation preferences never dispatch a destructive action by themselves.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_changed_target_rewords_the_question_which_never_gains_one,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_confirmation_rechecks_the_host_before_reword,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_answer_after_a_reword_acts_on_the_new_value_once_it_is_shown, review
 

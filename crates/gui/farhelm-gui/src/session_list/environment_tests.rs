@@ -1111,8 +1111,9 @@ fn stop_and_suspend_keeps_the_failed_run_across_the_activity_read(cx: &mut TestA
 pub(crate) const STOP_AND_SUSPEND_NOTICE: &str = "Stop and suspend did not finish within 20 seconds and may or may not still be running. \
      The environment suspends only if Stop finishes cleanly. Check the session list for the result.";
 
-/// Start at the common send path to isolate reply handling. Separate tests drive the actual buttons and questions.
-fn send_stop_and_suspend(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
+/// Send Stop and suspend for session a on host 2 to isolate reply handling. Separate tests drive the buttons
+/// and questions that lead to this request.
+pub(super) fn send_stop_and_suspend(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
     cx.update(|_, cx| {
         super::environment::stop_and_suspend("a", 2, Default::default(), cx);
     });
