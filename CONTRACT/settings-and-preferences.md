@@ -63,8 +63,10 @@ error rule and its full list of best-effort exceptions are in the global part.
 
 **Search**
 
-- R-JTDBW: Settings **Search** finds settings by section, label or help text; while active, the list shows matching
-  sections under group headings with counts.
+- R-JTDBW: Settings **Search** finds settings by section, label, help text or synonyms, excluding dynamically listed
+  built-in agent names outside Agents. The waiting switch's prompt synonyms follow built-in capabilities and match only
+  at word starts, including after a hyphen. While active, the list shows matching sections under group headings with
+  counts.
 - R-BD379: Cmd+F (Mac) or Ctrl+F (Linux) moves focus to Settings search, except where a Linux text field uses Ctrl+F to
   move its caret.
 - R-2KR14: A click or Enter on a search result opens it and reveals its control, or the top of its section for a choice
@@ -310,10 +312,22 @@ review
 
 ### R-JTDBW: Settings search
 
-The **Search** field sits above the section list.
+The **Search** field sits above the section list. Outside **Agents**, search skips built-in agent names in lists
+generated for settings such as the waiting alert and Blocked agents under **Notifications**. Those lists can't put
+Notifications ahead of an agent's own page in a name search. Ordinary substring matches still count ("Pi" in "Topic").
+
+The waiting switch indexes synonyms for the prompts Farhelm can detect across the built-in agents (questions, approvals,
+folder-trust prompts). For these synonyms alone, a match must start a word, including after a hyphen. "folder-tr" and
+"trust" match "folder-trust", but "omp" doesn't match "prompts". Results follow section order, so a search for "trust"
+or "folder trust" finds the waiting alert under **Notifications** before the trust settings under **Agents**.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/settings/search/tests.rs::settings_search_narrows_sections_and_reports_their_match_counts
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::settings_search_narrows_sections_and_reports_their_match_counts,
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::waiting_search_finds_the_supported_prompts,
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::waiting_prompt_prefixes_keep_omp_out_of_the_waiting_results,
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::folder_trust_finds_the_waiting_alert_before_agent_settings,
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::agent_names_find_the_agents_own_settings_first,
+test:crates/gui/farhelm-gui/src/settings/ntfy.rs::waiting_terms_follow_the_available_capabilities
 
 ### R-BD379: The search shortcut
 
