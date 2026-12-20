@@ -649,6 +649,44 @@ fn credentials_and_tunnels_join_a_rows_words() {
     );
 }
 
+/// An SSH connection can be healthy while the service a session needs is unreachable. A failure gets
+/// one problem row, even alongside a credential warning. A stale failure can't hide a required Update.
+#[test]
+fn an_ssh_hosts_failed_tunnels_are_a_problem_only_while_connected() {
+    let failed = |id, state| {
+        let mut ssh = remote(id, "build", state);
+        ssh.tunnels = Some(TunnelView {
+            tunnels: Vec::new(),
+            state: tunnels_down(),
+        });
+        ssh
+    };
+    let mut both = failed(3, connected());
+    both.credential_warning = Some("delivery failed".into());
+    let listed = [
+        (failed(2, connected()), idle()),
+        (both, idle()),
+        (failed(4, skew(28, 29)), behind(Urgency::Required)),
+    ];
+    let rows = classify(listed.iter().map(|(host, status)| (host, status)), false);
+    let shape: Vec<_> = rows
+        .iter()
+        .map(|row| (row.host.id, row.kind, row.words.as_str()))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            (2, Kind::Problem, "Tunnels failed"),
+            (
+                3,
+                Kind::Problem,
+                "Credentials not delivered; Tunnels failed"
+            ),
+            (4, Kind::Update { required: true }, "Update required"),
+        ]
+    );
+}
+
 /// Why this matters: an ordinary SSH host's own credential choices can fail to reach it too, and then its agents may
 /// run without the endpoint or token the user chose while the connection looks fine; the attention list is where the
 /// user finds such a host (R-JPHQX, R-EQYJ5), from the same warning its Hosts row and rail avatar read. The helm

@@ -9,7 +9,7 @@ use farhelm_proto::tensorlake::recipes::Tunnel;
 use farhelm_proto::tensorlake::{LifecycleDirection, TunnelState, TunnelView};
 use farhelm_proto::ui_channel::{ConnectionStage, HostStateView, RefreshView};
 
-use super::{Kind, Tone, detail_lines, host_tone, hover, tone, tunnels_failed, words};
+use super::{Kind, Tone, detail_lines, host_tone, hover, tone, tunnel_warning, words};
 use crate::host_text::HostText;
 use crate::hosts::tests::{LOCAL_DIAL_FAILURE, connected, connecting, host, local_down, skew};
 use crate::local_time::Zone;
@@ -372,7 +372,7 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
             (
                 Kind::Remedy,
                 "Choose Adopt from this host's menu, or fix its SSH destination in Host settings. Adopting resets \
-                 this host's permissions to ask and clears its saved credentials."
+                 this host's permissions to ask and clears its saved credentials and configured outbound tunnels."
                     .to_owned()
             ),
         ]
@@ -587,6 +587,40 @@ fn forwards(state: TunnelState) -> TunnelView {
     }
 }
 
+/// Saving an SSH host's mappings can precede the reconnect that installs them. Details show only the
+/// live snapshot, including the failed mapping and reason, and a blocking phase keeps its red dot.
+#[test]
+fn ssh_host_details_follow_live_tunnels_only() {
+    let mut ssh = host(2, "ssh", connected());
+    let live = forwards(TunnelState::Up);
+    ssh.outbound_tunnels = Some(live.tunnels.clone());
+    let saved_only = lines_for(&ssh);
+    assert_eq!(host_tone(&ssh), Tone::Connected);
+    ssh.tunnels = Some(live);
+    let up = lines_for(&ssh);
+    assert_eq!(up[2..], saved_only);
+    assert_eq!(
+        up[..2],
+        [
+            (Kind::Evidence, "Tunnels up".to_owned()),
+            (Kind::Evidence, "127.0.0.1:8080 → 127.0.0.1:9090".to_owned()),
+        ]
+    );
+    ssh.tunnels = Some(forwards(TunnelState::Failed {
+        reason: "port taken".into(),
+    }));
+    let failed = lines_for(&ssh);
+    assert_eq!(
+        failed[0],
+        (Kind::Evidence, "Tunnels failed: port taken".into())
+    );
+    assert_eq!(failed[1], up[1]);
+    assert_eq!(host_tone(&ssh), Tone::Advisory);
+    ssh.state = skew(28, 29);
+    assert_eq!(host_tone(&ssh), Tone::Attention);
+    assert_eq!(tunnel_warning(&ssh), None);
+}
+
 /// Why this matters: the details are where a sandbox's or container's row says which machine it is, what it runs and
 /// how its forwards are doing (the old `host-tensorlake-detail`, `host-environment-detail` and `TunnelDetails`), since
 /// its destination is Farhelm's own and says nothing to the user.
@@ -693,7 +727,7 @@ fn a_deletion_is_worded_for_the_hosts_provider() {
 /// amber"), while forwards still starting claim nothing and a host that is not connected keeps its own phase's color.
 ///
 /// Specified: connected with failed forwards, or retrying after a failure, the host's tone is advisory and
-/// `tunnels_failed` is true, while the phase's own tone stays connected; with forwards up or connecting it is
+/// `tunnel_warning` is present, while the phase's own tone stays connected; with forwards up or connecting it is
 /// connected; an unreachable host with failed forwards keeps its phase's tone and does not count as failed forwards.
 #[test]
 fn failed_forwards_make_a_connected_host_advisory() {
@@ -707,7 +741,7 @@ fn failed_forwards_make_a_connected_host_advisory() {
         },
     ] {
         let failed = sandbox(Some(forwards(state)));
-        assert!(tunnels_failed(&failed));
+        assert!(tunnel_warning(&failed).is_some());
         assert_eq!(host_tone(&failed), Tone::Advisory);
         assert_eq!(
             tone(&failed.state),
@@ -723,7 +757,7 @@ fn failed_forwards_make_a_connected_host_advisory() {
         },
     ] {
         let fine = sandbox(Some(forwards(state)));
-        assert!(!tunnels_failed(&fine));
+        assert_eq!(tunnel_warning(&fine), None);
         assert_eq!(host_tone(&fine), Tone::Connected);
     }
     let mut away = sandbox(Some(forwards(TunnelState::Failed {
@@ -733,7 +767,7 @@ fn failed_forwards_make_a_connected_host_advisory() {
         cause: "transport-failure".into(),
         last_error: "socket closed".into(),
     };
-    assert!(!tunnels_failed(&away));
+    assert_eq!(tunnel_warning(&away), None);
     assert_eq!(host_tone(&away), tone(&away.state));
 }
 

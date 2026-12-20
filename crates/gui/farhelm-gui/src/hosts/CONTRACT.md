@@ -47,8 +47,8 @@ setup, Update, sign-in, Tensorlake hosts) are the root parts this module impleme
   describes the host's locality whatever icon and color the host chose.
 - R-D7K2G: An SSH sign-in answer form lives for one question ID and is dropped when that ID leaves the pending list; an
   automatic open is decided and placed with the window's input marks and layer stack.
-- R-9XYC5: A host's destination save refuses while a launch is in flight, but launches do not refuse during it, so it is
-  not in the host-registry set.
+- R-9XYC5: A host's reconnecting settings saves (destination, Tailscale and outbound tunnels) refuse while a launch is
+  in flight, but launches do not refuse during them, so they are outside the host-registry set.
 
 ## Rules
 
@@ -94,8 +94,9 @@ The form is shared by the attention popover and Add host (`crates/gui/farhelm-gu
 
 enforced_by: review
 
-### R-9XYC5: The destination save is one-sided
+### R-9XYC5: Reconnecting settings saves are one-sided
 
 This is the one-sided case of the launch and host-registry exclusion (R-XTSRJ).
 
-enforced_by: test:settings/tests.rs::the_destination_waits_for_a_launch_and_the_alias_does_not, review
+enforced_by: test:settings/tests.rs::the_destination_waits_for_a_launch_and_the_alias_does_not,
+test:settings/tests.rs::saving_tunnels_holds_close_and_waits_for_a_launch, review

@@ -100,8 +100,9 @@ error rule and its full list of best-effort exceptions are in the global part.
 **Export & import**
 
 - R-5YFKT: Settings → Export & import saves this helm's configuration to a file and replaces it from one, to move to
-  another machine; credentials go in only behind an unencrypted opt-in, only same-version imports are guaranteed, and an
-  import whose outcome is unknown is reported as one that may have replaced the configuration.
+  another machine. Credentials require an unencrypted opt-in and ordinary SSH host outbound tunnels a separate opt-in
+  (defaults and warnings in detail). Only same-version imports are guaranteed, and an import whose outcome is unknown is
+  reported as one that may have replaced the configuration.
 - R-818J3: An import is refused while a Settings save, Test, Clear or Delete a close waits for, a leftover list's Delete
   question or Delete, a launch or a host-registry change is in flight, a launch is refused while an import is out, a
   path that is not valid UTF-8 is refused before sending, and a blocker only a deletion clears withholds the confirming
@@ -455,13 +456,18 @@ enforced_by: review
 danger banner says the file is not encrypted, what it holds, and to delete it after the move. The page warns that only
 same-version imports are guaranteed.
 
+Beside the credentials choice, **Include SSH host outbound tunnels** starts unchecked each time Settings opens. Explain
+that once the imported SSH hosts connect, they can reach those local services on the new machine. The explanation is
+accessible (R-R6TZG) and Settings search finds the option (R-JTDBW). Export uses both choices as shown when clicked
+(R-DT3YT).
+
 **Import configuration…** has the helm inspect a file from the Open panel and asks first (R-D49ES), starting on Cancel
-(R-4PAGG). Its confirming answer is **Replace configuration**, or, when another version wrote the file, **Try to import
-it anyway** under a blunt warning. A confirmed import replaces the configuration as R-CC2S1 says (blockers and Take over
-included) and resets tunnel consent, closing open tunnels (R-Z0J91). Once an import may have replaced it, the question
-closes and other pages read it again, dropping the drafts it named; when the helm's answer leaves it unknown whether the
-import committed (a lost connection, a server error), the page says the configuration may have been replaced, never that
-nothing was imported.
+(R-4PAGG). Its confirming answer is **Replace configuration**, or, when another version wrote the file, **Import
+anyway** under a blunt warning. A confirmed import replaces the configuration as R-CC2S1 says (blockers and Take over
+included) and resets desktop localhost tunnel consent, closing those tunnels (R-Z0J91). Once an import may have replaced
+it, the question closes and other pages read it again, dropping the drafts it named; when the helm's answer leaves it
+unknown whether the import committed (a lost connection, a server error), the page says the configuration may have been
+replaced, never that nothing was imported.
 
 Why: moving to a new laptop otherwise means redoing every host, template, recipe and agent by hand.
 
@@ -471,6 +477,8 @@ test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_same_version_impor
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_version_mismatch_warns_bluntly_and_only_its_answer_accepts_the_mismatch,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_that_may_have_replaced_the_configuration_says_so_and_closes_the_question,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_credentials_checkbox_starts_unchecked_each_time_settings_opens,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::ssh_tunnel_export_requires_a_presented_opt_in,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_tunnel_checkbox_starts_unchecked_each_time_settings_opens,
 review
 
 ### R-818J3: What refuses a configuration import

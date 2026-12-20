@@ -249,7 +249,9 @@ test:crates/farhelm-helm/src/store/config_bundle.rs::refusals_never_echo_bundle_
 test:crates/farhelm-helm/src/store/config_bundle.rs::newer_and_zero_schemas_are_refused_before_confirmation,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_older_bundle_is_migrated_on_a_temporary_copy,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_refuses_a_bundle_other_than_the_confirmed_one,
-test:crates/farhelm-helm/src/store/config_bundle.rs::template_name_kinds_are_checked_as_writers_check_them, review
+test:crates/farhelm-helm/src/store/config_bundle.rs::template_name_kinds_are_checked_as_writers_check_them,
+test:crates/farhelm-helm/src/store/config_bundle.rs::invalid_ssh_host_tunnels_refuse_the_bundle_without_echoing_values,
+review
 
 ### R-YQD2C: Importing replaces the configuration
 

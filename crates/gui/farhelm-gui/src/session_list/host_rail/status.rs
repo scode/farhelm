@@ -61,7 +61,7 @@ const ICON_BOX: f32 = 40.;
 /// What the avatar adds to its identity, in the old rail's order: the phase's words; then the work going on, or else
 /// "update available" when the badge shows; "credentials not delivered" for any host whose Farhelm-managed
 /// credentials were not delivered, an ordinary SSH host's own or an environment's ([`phase::credential_warning`]),
-/// and "tunnels failed, retrying" for a connected environment host whose forwards failed ([`phase::tunnels_failed`]),
+/// and "tunnels failed" (with "retrying" during backoff) for a connected host's forwards ([`phase::tunnel_warning`]),
 /// both of which also turn its dot amber unless its phase is already red ([`phase::host_tone`], R-X5SGW); the too-new
 /// explanation for a host running a newer Farhelm; the last-read wording after a failed registry refresh
 /// (`last_read`); and the warning's explanation. The rail joins it to the host's identity as "<identity>: <words>".
@@ -84,8 +84,9 @@ pub(super) fn state_words(host: &HostView, status: &HostStatus, last_read: bool)
     if phase::credential_warning(host).is_some() {
         words.push_str("; credentials not delivered");
     }
-    if phase::tunnels_failed(host) {
-        words.push_str("; tunnels failed, retrying");
+    if let Some(warning) = phase::tunnel_warning(host) {
+        words.push_str("; ");
+        words.push_str(warning);
     }
     if runs_newer_version(&host.state) {
         words.push_str("; ");

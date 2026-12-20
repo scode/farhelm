@@ -91,10 +91,10 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-VBSGD: The attention list and the host rail read every host fact from the same source, per frame.
 - R-J2DFA: Always update requests the displayed Update rows, then saves the same automatic-update preference the
   Settings switch saves.
-- R-EQYJ5: For a sandbox and a container alike, a failed resume, a stopped or failed-to-delete environment and failed
-  tunnels are problem rows, and an environment being destroyed is a working "Deleting" row; undelivered credentials are
-  a problem row on a sandbox, a container or an ordinary SSH host unless a required protocol-skew Update takes
-  precedence (R-2CZJV, R-JPHQX).
+- R-EQYJ5: A failed resume and a stopped or failed-to-delete sandbox or container are problem rows. Destruction in
+  progress is a working "Deleting" row. Failed tunnels (while connected) and undelivered credentials are problem rows on
+  a sandbox, container or ordinary SSH host, with a required protocol-skew Update taking precedence over undelivered
+  credentials (R-2CZJV, R-JPHQX).
 - R-936S3: Dismissing the attention list hides only optional Update rows, until a host outside the dismissed set gains
   an update or a reset shows them again; no helm-build condition applies.
 - R-DKCFE: The attention list's rows scroll within at most 280 px or 45% of the column height, keeping its heading and
@@ -230,20 +230,20 @@ under the preference row's key as the Settings switch saves it, so a later choic
 
 enforced_by: test:attention/tests.rs::always_update_asks_for_the_displayed_hosts_and_the_preference
 
-### R-EQYJ5: Environment hosts' own problems, and undelivered credentials, in the attention list
+### R-EQYJ5: Environment problems, undelivered credentials and failed tunnels in the attention list
 
-Beyond R-JPHQX and R-4S0RT: `classify` and `problem_words` in `attention.rs` classify a sandbox or container host's own
-trouble. "Resume failed", "Stopped", "Deleting failed", "Credentials not delivered" and "Tunnels failed" are problem
-rows; an environment being destroyed is a working "Deleting" row with an empty bar and no button. A sandbox's deletion
-that R-4S0RT has the sidebar show is therefore a "Deleting" row, and its failure a "Deleting failed" row.
+Beyond R-JPHQX and R-4S0RT: `classify` and `problem` in `attention.rs` classify a sandbox or container host's own
+trouble. "Resume failed", "Stopped" and "Deleting failed" are problem rows; an environment being destroyed is a working
+"Deleting" row with an empty bar and no button. A sandbox's deletion that R-4S0RT has the sidebar show is therefore a
+"Deleting" row, and its failure a "Deleting failed" row.
 
-"Credentials not delivered" is not environment-only: an ordinary SSH host whose last credential delivery failed (the
-host's own credential warning, which the host phase reads before the environment's) is the same problem row. On any of
-these hosts, a protocol skew with a required Update on offer is a required Update row instead (R-2CZJV, R-JPHQX,
-R-X9NQB).
+"Credentials not delivered" and "Tunnels failed" also apply to ordinary SSH hosts. The host phase reads the host's own
+warning and tunnel status before the environment's. A failed tunnel counts only while connected. On any of these hosts,
+a protocol skew with a required Update on offer is a required Update row instead (R-2CZJV, R-JPHQX, R-X9NQB).
 
 enforced_by: test:attention/tests.rs::environment_phases_have_their_rows_and_routine_ones_none,
 test:attention/tests.rs::an_ssh_hosts_undelivered_credentials_are_a_problem_row,
+test:attention/tests.rs::failed_tunnels_show_only_while_the_host_reads_connected,
 test:attention/tests.rs::a_required_update_stays_an_update_row_beside_undelivered_credentials_or_a_warning, review
 
 ### R-936S3: Dismissal hides only optional Update rows

@@ -301,7 +301,7 @@ fn adopt_sends_the_identity_the_menu_showed_not_one_read_at_the_press(cx: &mut T
 
 /// R-NEN0F: instead of adopting, the user may "fix the destination", and the remedy line says so; the old
 /// remedy pointed at the destination editor, which here is the host settings dialog. Specified: a mismatched
-/// `build-box`'s details name both remedies, the five permissions adopting resets and the credential choices it clears
+/// `build-box`'s details name both remedies, the permissions adopting resets and the credentials and tunnels it clears
 /// (R-NQMYN); its menu's Settings is available and opens the host settings dialog with its destination field.
 #[gpui::test]
 fn fixing_the_destination_instead_is_the_host_settings_dialog(cx: &mut TestAppContext) {
@@ -314,7 +314,7 @@ fn fixing_the_destination_instead_is_the_host_settings_dialog(cx: &mut TestAppCo
     assert!(
         remedy.contains("fix its SSH destination")
             && remedy.contains("resets this host's permissions to ask")
-            && remedy.contains("clears its saved credentials"),
+            && remedy.contains("clears its saved credentials and configured outbound tunnels"),
         "{remedy}"
     );
     click(cx, "host-menu-toggle-2");

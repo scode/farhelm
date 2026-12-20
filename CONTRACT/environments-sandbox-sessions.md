@@ -416,7 +416,8 @@ enforced_by: test:crates/farhelm/tests/stdio_exit.rs::silent_open_stdin_exits_at
 Current helms set the deadline on every environment supervisor connection and on ordinary SSH supervisor connections
 when the host has outbound tunnels configured (R-GFD8X). Older helms that omit the deadline leave the helper waiting.
 
-enforced_by: test:crates/farhelm-helm/src/ssh.rs::tensorlake_stdio_always_passes_the_idle_option, review
+enforced_by: test:crates/farhelm-helm/src/ssh.rs::tensorlake_stdio_always_passes_the_idle_option,
+test:crates/farhelm/tests/e2e/tcp_relays.rs::ssh_host_tunnels_follow_identity_and_the_live_connection, review
 
 ### R-ZCW1J: Suspension keeps files
 

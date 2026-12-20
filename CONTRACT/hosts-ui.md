@@ -126,9 +126,9 @@ itself in the session-list part.
 - R-S21X7: Hovering a working row or focusing its identity button opens the shared progress card; before step data, the
   row shares the button's plain tooltip.
 - R-AYWDD: A connection interruption during setup, update or uninstall does not replace its progress row with a problem.
-- R-JPHQX: Problem rows offer Details for a fixed set of host conditions, an environment host's own trouble included
-  (list in detail); a protocol skew with a required Update stays an Update row even alongside a credential or
-  setup/Update warning, and an environment being destroyed is a working Deleting row.
+- R-JPHQX: Problem rows offer Details for a fixed set of conditions, including failed outbound tunnels on connected SSH
+  and environment hosts (list in detail). A protocol skew with a required Update stays an Update row even alongside a
+  credential or setup/Update warning, and an environment being destroyed is a working Deleting row.
 - R-9Z36J: Connecting, connected current, usable newer-build and ordinarily suspended environment hosts need no row
   absent other warnings; a host leaves when it clears.
 - R-QSNZS: Details, or a press on a row outside its button, shows Hosts with that host's row in view and its menu toggle
@@ -635,16 +635,16 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::rows_group_prob
 Problem rows offer **Details**. The problem conditions are: Unreachable (worded **Unreachable, retrying**), Identity
 mismatch, Identity unverified, Duplicate, Retired, Unrecognized, a protocol skew without an available Update or with the
 host's higher protocol, **Credentials not delivered** on any host Farhelm delivers credentials to (an ordinary SSH host
-or an environment host), an environment host's own trouble (**Resume failed**, **Stopped**, **Deleting failed**,
-**Tunnels failed**), and an unacknowledged setup or Update warning, which reads **Setup or update needs attention**. A
-protocol skew whose required Update is on offer is an Update row (R-X9NQB), not a problem, even if **Credentials not
-delivered** or an unacknowledged setup or Update warning is also present; those warnings stay visible in Hosts details
-(and an unacknowledged setup or Update warning still keeps the row's amber edge and accessible status). An environment
-being destroyed is a working **Deleting** row, with no button (R-EQYJ5).
+or an environment host), **Tunnels failed** on a connected ordinary SSH or environment host, an environment host's own
+trouble (**Resume failed**, **Stopped**, **Deleting failed**), and an unacknowledged setup or Update warning, which
+reads **Setup or update needs attention**. A protocol skew whose required Update is on offer is an Update row (R-X9NQB),
+not a problem, even if **Credentials not delivered** or an unacknowledged setup or Update warning is also present; those
+warnings stay visible in Hosts details (and an unacknowledged setup or Update warning still keeps the row's amber edge
+and accessible status). An environment being destroyed is a working **Deleting** row, with no button (R-EQYJ5).
 
 Why: a sandbox or container a session owns has no avatar in the host rail, so the attention list is the main place its
-own trouble shows. Undelivered credentials are listed for ordinary SSH hosts too, because a host can stay connected
-while the token or endpoint its sessions need never reached it.
+own trouble shows. An ordinary SSH host can also stay connected while its sessions lack the credentials or tunnels they
+need.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::each_problem_has_its_words_and_healthy_hosts_have_none,

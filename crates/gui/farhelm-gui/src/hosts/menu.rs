@@ -371,7 +371,8 @@ impl Render for HostMenu {
                     Icon::Adopt,
                     "Adopt",
                     HoverHelp::tooltip(
-                        "Accept this host's new ID. Resets its permissions to ask and clears its saved credentials.",
+                        "Accept this host's new ID. This resets its permissions to ask and clears its saved \
+                         credentials and configured outbound tunnels.",
                     ),
                     Role::MenuItem,
                 )

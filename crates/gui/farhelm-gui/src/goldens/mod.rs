@@ -1858,6 +1858,12 @@ static SCENES: &[Scene] = &[
         setup: settings_import_question_setup,
     },
     Scene {
+        name: "settings-import-clears-tunnels",
+        size: (800., 830.),
+        draw: empty,
+        setup: settings_import_clears_tunnels_setup,
+    },
+    Scene {
         name: "settings-credentials-key-conflict",
         size: (800., 830.),
         draw: settings_edited,
@@ -2075,6 +2081,12 @@ static SCENES: &[Scene] = &[
         setup: hosts_panel_details_setup,
     },
     Scene {
+        name: "hosts-panel-ssh-tunnels",
+        size: (364., 620.),
+        draw: hosts_panels,
+        setup: hosts_panel_ssh_tunnels_setup,
+    },
+    Scene {
         name: "hosts-panel-host-unreachable",
         size: (364., 418.),
         draw: hosts_panels,
@@ -2120,6 +2132,12 @@ static SCENES: &[Scene] = &[
         name: "host-settings-dialog-end",
         size: (800., 700.),
         draw: host_settings_dialog_end,
+        setup: host_settings_dialog_end_setup,
+    },
+    Scene {
+        name: "host-settings-tunnels",
+        size: (800., 700.),
+        draw: host_settings_tunnels,
         setup: host_settings_dialog_end_setup,
     },
     Scene {

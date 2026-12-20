@@ -82,8 +82,8 @@ struct SettingsFixture {
     custom_agent_delete_question: bool,
     /// Check Export & import's Include credentials (unencrypted), so its not-encrypted banner shows.
     transfer_credentials: bool,
-    /// Open the configuration import question over Export & import, as the helm's inspection of a file would.
-    import_question: bool,
+    /// When set, show the import question for a bundle with or without SSH host tunnels.
+    import_with_tunnels: Option<bool>,
 }
 
 /// `entries` as a pushed collection's first snapshot, each filed under the key `key` gives it, in their order.
@@ -130,7 +130,7 @@ fn settings_scene_with(
         custom_agent_dirty_add,
         custom_agent_delete_question,
         transfer_credentials,
-        import_question,
+        import_with_tunnels,
     } = fixture;
     let (mut helm, handle, events) = FakeHelm::new();
     let connection = session::start(handle, events, None, cx);
@@ -196,8 +196,8 @@ fn settings_scene_with(
             if transfer_credentials {
                 crate::settings::check_transfer_credentials_for_golden(cx);
             }
-            if import_question {
-                crate::settings::ask_import_for_golden(window, cx);
+            if let Some(with_tunnels) = import_with_tunnels {
+                crate::settings::ask_import_for_golden(with_tunnels, window, cx);
             }
         });
         if let Some(platform) = tunnels {
@@ -861,8 +861,8 @@ pub(super) fn settings_credentials_setup(state: &SceneState, window: &mut Window
     settings_scene(state, crate::settings::Section::Credentials, window, cx);
 }
 
-/// Settings at Export & import with Include credentials (unencrypted) checked, so the page shows the same-version
-/// warning, the not-encrypted danger banner with its list, and both buttons. The page reads nothing from the helm.
+/// Checking Include credentials should leave SSH host tunnels unchecked and their explanation readable alongside
+/// the unencrypted file warning. The page reads nothing from the helm.
 /// The same-version warning carries this build's own version (`0.0.0-unreleased` on main), so a version bump redraws
 /// this scene.
 pub(super) fn settings_transfer_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
@@ -878,9 +878,8 @@ pub(super) fn settings_transfer_setup(state: &SceneState, window: &mut Window, c
     );
 }
 
-/// The configuration import question over Export & import for a file another version wrote, with credentials and a
-/// sandbox to delete first: the unsupported-version banner, the blockers group with its withheld answer, the
-/// replace-everything banner, and focus on Cancel.
+/// Even with the version warning and a sandbox blocking import, the question should say how many SSH hosts
+/// gain access to local services and how many tunnels the file carries.
 pub(super) fn settings_import_question_setup(
     state: &SceneState,
     window: &mut Window,
@@ -890,7 +889,26 @@ pub(super) fn settings_import_question_setup(
         state,
         crate::settings::Section::Transfer,
         SettingsFixture {
-            import_question: true,
+            import_with_tunnels: Some(true),
+            ..SettingsFixture::default()
+        },
+        window,
+        cx,
+    );
+}
+
+/// An export can carry credentials but omit SSH host tunnels. The question must warn that importing it will
+/// clear existing tunnels on ordinary SSH hosts.
+pub(super) fn settings_import_clears_tunnels_setup(
+    state: &SceneState,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    settings_scene_with(
+        state,
+        crate::settings::Section::Transfer,
+        SettingsFixture {
+            import_with_tunnels: Some(false),
             ..SettingsFixture::default()
         },
         window,
