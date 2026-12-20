@@ -24,6 +24,10 @@ terms, per `AGENTS.md`, "Talking to the user", state:
   routine summary-to-detail wording alignments that already match approved behavior as open questions for the
   maintainer.
 
+Keep "open questions and possible follow-ups" and landing notes for real decisions, genuine follow-up work, and caveats
+the maintainer needs to know — not small, unambiguous details that belong in the PRs (`plans/AGENTS.md`, "Trivial fixes
+go in the work, not the report").
+
 A PR number may follow as a pointer, never in place of that context. Spec rule IDs (`R-XXXXX`) follow the same rule:
 they are opaque search handles, never meaningful prose to a human reader. Never open a sentence or bullet with a rule ID
 or phrase a question as if the maintainer knows what an ID stands for; state the product behavior, constraint or
