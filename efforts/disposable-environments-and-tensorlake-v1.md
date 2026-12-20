@@ -15,9 +15,12 @@ credentials; login and shared-card screens predate subsequent changes) is at
 hiding unavailable places on shared recipe cards ([#4934](https://github.com/scode/farhelm/pull/4934/changes)), global
 Managed checkout history across hosts ([#4938](https://github.com/scode/farhelm/pull/4938/changes)), skipping Claude
 Code's first-run setup on recipe hosts ([#4943](https://github.com/scode/farhelm/pull/4943/changes)), and auto workspace
-trust in disposable sessions ([#4955](https://github.com/scode/farhelm/pull/4955/changes)). Separately,
-[#5221](https://github.com/scode/farhelm/pull/5221/changes) stopped storing and delivering OAuth and subscription
-logins, narrowing the final credentials wave to API forwarding and recipe tunnels, and
+trust in disposable sessions ([#4955](https://github.com/scode/farhelm/pull/4955/changes)). Wave 1's first slice
+(billing-safe `Stop and suspend` for session-owned sandboxes and foundational `ProviderKind` Stop/auto-start policies)
+landed in
+[#5796](https://github.com/scode/farhelm/pull/5796/changes)–[#5799](https://github.com/scode/farhelm/pull/5799/changes).
+Separately, [#5221](https://github.com/scode/farhelm/pull/5221/changes) stopped storing and delivering OAuth and
+subscription logins, narrowing the final credentials wave to API forwarding and recipe tunnels, and
 [#5778](https://github.com/scode/farhelm/pull/5778/changes) /
 [#5782](https://github.com/scode/farhelm/pull/5782/changes) brought outbound tunnels to ordinary SSH hosts.
 
@@ -86,50 +89,61 @@ Every increment follows the provider-exhaustiveness rules (`AGENTS.md`, "Code ru
 
 ## Direction and reassessment
 
-These are candidate directions, not a fixed contract; reassess after each independently useful step before scheduling
-the next.
+These are candidate directions, not a fixed contract. Size each planning sitting by confidence rather than taking one
+TODO per sitting: capture and plan together everything whose design is clear enough to stay current — keeping distinct
+pieces as separate focused plans rather than squishing them into large multi-PR plans — and pause to reassess at wave
+boundaries where later UI or architecture depends on what earlier waves actually land.
 
 ### Wave 1 — Running, stopping, and billing safety
 
-Split into small, independently reviewable steps so high-risk safety decisions (auto-suspend) do not hold up safer Stop
-controls:
+Step 1a (`disposable-billing-safe-stop`,
+[#5796](https://github.com/scode/farhelm/pull/5796/changes)–[#5799](https://github.com/scode/farhelm/pull/5799/changes))
+landed billing-safe `Stop and suspend` across individual session surfaces, helm refusal of plain UI `Stop`, typed
+failure/uncertainty markers, bulk `Stop` exclusion for billed/unresolved hosts, and `ProviderKind` policies for
+session-owned `Stop` and automatic start from `Stopped` (fixing `waiting_for_place`, `hosts/offers.rs`, and `Stopped`
+wording). Two Step 1a decisions are settled for later bulk/lifecycle work: the clicked agent's own `Running` status is
+excluded from `Stop and suspend`'s host activity check (other activity, unknown/stale status, and incomplete info still
+prompt), and incomplete cleanup (R-CCZG5) skips suspension while offering one-click `Suspend` recovery with a fresh
+activity check (matching confirmed clean Stop + failed Suspend, never repeating Stop). As agreed during Step 1a
+planning, adding the `ProviderKind` running-cost policy was deferred to Step 1b where it first has a display consumer.
 
-- **Step 1a — Billing-safe Stop and foundational lifecycle policies.** Add explicit exhaustive `ProviderKind` policies
-  (running cost, session-owned Stop behavior, and automatic start when `Stopped` — publishing `waiting_for_place` from
-  place availability alone so manual start never hides `Resume` in the GUI). Fix `hosts/offers.rs` to suppress
-  `Update`/`Rerun` on `Stopped` hosts and move helm `Stopped` text into `environment/mod.rs` and GUI `Stopped` text into
-  `environment_ui.rs`. Keep the current wire and agent phase vocabulary (`tensorlake-changing`) out of this step. On
-  session-owned environments whose Stop policy replaces plain `Stop`, offer `Stop and suspend` across the row, menu, and
-  open-session header even when no extra terminal tabs are open, using the same clicked-session Stop guards and fresh
-  host activity check on every surface (saying that other sessions freeze even when the quiet-host rule permits
-  proceeding without a question, per R-W3T7H, R-N0VYH, R-HXPNJ, and R-8WQ9G). Decide with the maintainer during planning
-  whether the clicked session's own `Running` status counts in that activity check (today it does, so stopping a working
-  agent always asks even with session confirmations skipped; update R-N0VYH/R-0QQ0X or R-CR7XB/R-0CP42 accordingly). If
-  ownership or provider is unresolved (missing or pending host view), withhold plain `Stop` and explain why rather than
-  falling back to the ordinary path; recheck at dispatch and refuse an ineligible plain UI `Stop` at the helm while
-  keeping shared `do_stop_session`, Podman, standalone sandboxes, and single-session agent `Stop` (R-CH25D / R-1K60C)
-  unchanged. Exclude affected rows from plain bulk `Stop` with an explicit explanation until Step 1d lands (narrowing
-  R-RY01J's Stop half). Distinguish the Stop-and-suspend outcomes with typed helm markers rather than error strings:
-  confirmed clean Stop + failed Suspend (offer `Suspend` alone with fresh activity consent), incomplete cleanup
-  (suspension deliberately skipped per R-CCZG5 — decide during planning whether to offer one-click Suspend or leave to
-  ordinary Suspend), marked 20-second reply-bound timeout (R-KND66 / R-QNYE5 — both stages uncertain, show uncertainty
-  until settled and never infer clean Stop or auto-retry), and unmarked supervisor timeout (R-J29DE, Stop failure).
-  Updates R-5Y41Z, R-JNWNQ, R-WK9P2, R-HE14H, R-RY01J, R-JXX48, R-3B3G0, and `environment/mod.rs` module docs (plus
-  R-CCZG5, R-KND66, R-QNYE5, R-J29DE, R-N0VYH/R-0QQ0X or R-CR7XB/R-0CP42 as decided). Order the stack so the billed-Stop
-  change does not wait on unrelated cleanup.
+**Recommended next horizon (finish Wave 1 in one planning sitting):** Now that Step 1a has validated the `ProviderKind`
+policy pattern and single-session `Stop and suspend` mechanics, all three remaining Wave 1 pieces (**1b**, **1c**, and
+**1d**) are well-understood and high-confidence. Waiting for separate sequential sittings between 1b, 1c, and 1d would
+add two extra synchronous human planning/review cycles without teaching us much that we do not already know —
+auto-suspend's open product calls (idle signals, default duration, standalone coverage) are ordinary up-front planning
+questions, not unknowns that require observing 1b on `main` first.
+
+Capture **1b, 1c, and 1d** together and plan them in **one sitting** (one questions page covering all of Wave 1) as
+**three separate focused plans** rather than squishing them into one larger multi-PR plan:
+
+- Queue **1b** first, since retiring `HostView.tensorlake`, moving shared lifecycle/tunnel types, and adding the
+  running-cost policy touch shared proto/helm/GUI types.
+- Queue **1d** ahead of **1c** (ordered `(after 1b)` if 1b's shared type renames would cause rebase churn, or
+  unconstrained if file overlap is minimal). Grouping bulk `Stop and suspend` shares the underlying suspension path with
+  auto-suspend: today `Stop and suspend` invokes the same boolean suspension operation with no cause, and an idle timer
+  could observe the first stopped agent during a multi-session bulk `Stop and suspend` before the group finishes and
+  freeze a host whose next Stop fails.
+- Order **1c** `(after 1b)` and `(after 1d)` (or agree on the shared inhibition/cause contract up front in the same
+  sitting) so auto-suspend builds directly on 1b's running-cost policy and cleaned-up `HostView` and covers both single
+  and grouped Stop-and-suspend paths cleanly, while keeping auto-suspend's safety review self-contained so a block in 1c
+  cannot stall 1b or 1d.
+
+Remaining Wave 1 scope:
+
 - **Step 1b — Main-window running/billing visibility, Hosts panel polish, and lifecycle vocabulary.** Per-session
   sandboxes are omitted from the host rail today (R-E8CPJ), leaving no quick count or indicator in the main window of
   running or possibly-billing sandboxes (including failed/zero-session launches, outstanding creates, unconfirmed
-  transitions such as `Suspending`, unknown provider observations, and disconnected hosts). Add main-window visibility
-  driven by the running-cost policy and observed provider state (distinct from connectivity and without claiming billing
-  ended from a blocked dial alone). Polish Hosts panel entries: friendlier display labels derived from
-  `ProviderHandle::name()` + recipe/session while retaining exact resource names for diagnosis and deletion, clean up
-  the generic `Settings` menu wording (`Connection, appearance, and permissions` / `Edit this host's connection…`) where
-  appropriate, add optional allocated size (sourced from the binding, not today's edited recipe) to
-  `EnvironmentHostView`, retire `HostView.tensorlake` and its duplicate `credential_warning`/`tunnels` fields (retaining
-  ordinary SSH tunnel fields and exact deletion targets), fix the hardcoded `"Container host:"` label in
-  `hosts/identity/phase.rs`, and clean up shared lifecycle/tunnel vocabulary: move `LifecycleDirection`, `TunnelView`,
-  and `TunnelState` out of `farhelm_proto::tensorlake`, rename the Rust `TensorlakeChanging` variants to a
+  transitions such as `Suspending`, unknown provider observations, and disconnected hosts). Add the explicit
+  `ProviderKind` running-cost policy and main-window visibility driven by it and observed provider state (distinct from
+  connectivity and without claiming billing ended from a blocked dial alone). Polish Hosts panel entries: friendlier
+  display labels derived from `ProviderHandle::name()` + recipe/session while retaining exact resource names for
+  diagnosis and deletion, clean up the generic `Settings` menu wording (`Connection, appearance, and permissions` /
+  `Edit this host's connection…`) where appropriate, add optional allocated size (sourced from the binding, not today's
+  edited recipe) to `EnvironmentHostView`, retire `HostView.tensorlake` and its duplicate `credential_warning`/`tunnels`
+  fields (retaining ordinary SSH tunnel fields and exact deletion targets), fix the hardcoded `"Container host:"` label
+  in `hosts/identity/phase.rs`, and clean up shared lifecycle/tunnel vocabulary: move `LifecycleDirection`,
+  `TunnelView`, and `TunnelState` out of `farhelm_proto::tensorlake`, rename the Rust `TensorlakeChanging` variants to a
   provider-neutral name that also covers Podman's `starting: true`, re-home R-43KJ4 in `environment/CONTRACT.md`, and
   preserve `"tensorlake-changing"` in serialization, diagnostics, and `farhelm agent hosts` discovery unless an explicit
   compatibility change is decided.
@@ -137,7 +151,7 @@ controls:
   never fires because the connection counts as activity, so forgotten sandboxes bill indefinitely (accepted for the
   first version on 2026-11-08, wanted for v1, e.g., after the agent has been idle for a while). Reverses R-AM9XZ,
   reconciles R-655AB for covered hosts, and interacts with R-4TF9J (no automatic resume) and R-0AT2H (activity consent),
-  so settle these decisions before planning: what host-wide activity signals block auto-suspend (running agent,
+  so settle these decisions during planning: what host-wide activity signals block auto-suspend (running agent,
   foreground shell processes, extra tabs, pending user or agent-initiated work, zero-session launch leftovers), default
   duration, whether standalone sandboxes are covered, provider-neutral preference storage (not `tensorlake::Settings`),
   and helm-owned timer + recheck + cancel semantics. Persist suspension timestamp and cause (user, Stop and suspend,
@@ -154,6 +168,14 @@ controls:
   R-X4PSX, R-G7ACS, R-RY01J, and R-YRP81, and route shared bulk and collective wording through `environment_ui.rs`.
 
 ### Wave 2 — Recipes, creation consent, and host-vs-session unification
+
+**Horizon:** Wait until Wave 1 lands before planning Wave 2. Wave 2's host-creation unification and consent projection
+build directly on the cleaned-up `HostView`, `ProviderKind` policies, and `hosts/` shapes that 1b and 1c establish, and
+Wave 2 brings substantial UX decisions of its own that would bloat the Wave 1 planning sitting. Once Wave 1 lands, aim
+to plan Wave 2 in **one sitting** as **separate focused plans** (with `(after ...)` ordering where later pieces build on
+earlier ones): creation consent projection and the per-place recipe model / `RecipeBuilds` foundation first, then
+`Add host` vs. `New sandbox` unification, unbuilt recipes / Prepare visibility, recipe maintenance, and — if settled
+enough, otherwise split to a later sitting — recipe-aligned agent selection.
 
 - **Provider-neutral creation consent and proposed-work projection first.** Move billed-create consent and proposed-work
   projection ahead of Wave 2 UX changes (not Wave 3), because unifying `Add host` and `New sandbox` and making recipe
@@ -188,6 +210,11 @@ controls:
 
 ### Wave 3 — Session launcher polish
 
+**Horizon:** Wait until Wave 2 lands because Wave 2 reshapes the launcher's recipe, Prepare, and agent-selection flow.
+Once Wave 2 lands, all of Wave 3 is small and high-confidence enough to plan in **one sitting** as separate focused
+plans (launcher UI polish vs. template/CLI/latent placement cleanup); reassess then whether Wave 4's Settings/wizard
+work is also settled enough to plan in the same sitting.
+
 - Remove the permanent `tl sbx ssh keys add` registration command block from the session launcher (which currently
   pushes the Agent section below the fold when Managed checkout is selected); move SSH key registration exclusively into
   Settings / setup wizard with an easy jump from the launcher, preserving the registration-failure remedy.
@@ -203,6 +230,10 @@ controls:
 
 ### Wave 4 — Holistic Settings tabs, setup wizard, and exiting Experimental
 
+**Horizon:** Wait until Waves 1–3 simplify the underlying flows (or plan in the same sitting as Wave 3 if Wave 2 leaves
+the launcher and recipe flows settled). Plan as one sitting, splitting into separate plans if distinct parts can land
+cleanly on their own.
+
 - Rework onboarding and Settings together once Waves 1–3 simplify the underlying flows: consider top-level Settings tabs
   (`General` and `Tensorlake`) and/or a Tensorlake setup wizard covering the six-stop first-time flow (Settings →
   Tensorlake → external `tl sbx ssh keys add` → Credentials → Recipes → Build snapshot → New session), starter recipe
@@ -215,6 +246,9 @@ controls:
 
 ### Wave 5 — Credentials (completes v1)
 
+**Horizon:** Wait until Wave 4's Settings and recipe-editor structure is settled (or plan in the same sitting as Wave 4
+if the recipe editor layout is already clear).
+
 - Farhelm no longer ships OAuth or subscription credentials onto hosts, so the only automatic agent authentication it
   sets up is a recipe API endpoint, typically reaching a proxy or load balancer on the helm's side through a recipe
   tunnel. Today the user wires up the agent's base URL, a named endpoint token from Credentials if required (R-M2496),
@@ -224,13 +258,19 @@ controls:
   configurations usable, keeping secrets out of build/preparation, templates, and progress, and verifying concurrent
   tunnel isolation and cleanup.
 
-### Reassessment after Step 1a
+### Reassessment checkpoints
 
-After Step 1a lands, reassess: is every cost- and Stop-dependent decision answered by the new `ProviderKind` policies
-with no new `place_host()`, host-kind, or `state.tensorlake` reads in shared code? After a tabless Stop, a failed
-Suspend, and a 20-second timeout, can the user tell from the row, header, and Hosts panel which machines may still bill
-and recover without stopping or silently freezing another session (main-window visibility is Step 1b)? Did dropping
-plain Stop leave any path (row, menu, header, bulk, or unresolved host metadata) where a session-owned billed
-environment stops its agent and keeps running without warning? If any gap remains, fix that first; otherwise confirm
-whether Step 1b (main-window visibility and Hosts polish) or Step 1c (auto-suspend, once its decisions are settled) is
-the right next step.
+- **Now (after Step 1a, `#5796`–`#5799`):** Step 1a closed plain-Stop billing leaks on individual sessions and validated
+  the `ProviderKind` policy pattern (deferring the running-cost policy to 1b as agreed). Recommended next horizon:
+  capture **1b, 1c, and 1d** together and plan them in one sitting as three separate focused plans (1b first, 1d ahead
+  of 1c so auto-suspend inhibits in-flight grouped Stop and suspend and records cause across both Stop paths) to finish
+  Wave 1, rather than spending three separate sittings on well-understood Wave 1 work. Leave Wave 2 until Wave 1 lands.
+- **After Wave 1 lands (before Wave 2):** Verify that `HostView.tensorlake` is gone, `ProviderKind` policies cleanly
+  cover running cost, Stop, auto-start, and auto-suspend with no new `place_host()`, host-kind, or `state.tensorlake`
+  reads in shared code, and main-window visibility + auto-suspend + bulk lifecycle hold together cleanly. Fix any gap
+  first; otherwise capture and plan Wave 2 in one sitting as separate focused plans, checking whether recipe-dependent
+  agent installation is settled enough to include or should wait for a later sitting.
+- **After Wave 2 lands (before Wave 3/4):** Verify the unified creation flow, per-place recipe model, and launcher
+  Prepare/agent behavior. Capture Wave 3 in one sitting as separate focused plans and decide whether Wave 4's
+  Settings/wizard work is ready to plan in the same sitting or right after, followed by Wave 5 once the recipe-editor
+  layout is settled.
