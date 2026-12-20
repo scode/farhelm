@@ -192,3 +192,6 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   additive. The ids live only in the supervisor process: a checkpoint does not keep them and a restored queue gets fresh
   ones, so the agent host's protocol and the supervisor's checkpoint formats are unchanged; source: PR 1 of the
   `acp-supervisor-prompt-queue` plan
+- 2026-12-19 (R-GFD8X): The maintainer approved extending the environment heartbeat to ordinary SSH supervisor
+  connections with outbound tunnels in the `ssh-host-outbound-tunnels` plan. Both the heartbeat frame and the tunnel
+  claim already exist on the wire, so this needs no new protocol version.

@@ -8,11 +8,8 @@
 //! HELM things — what hosts exist, what sessions exist — because the helm
 //! is the thing that knows the fleet and the thing the user is actually
 //! looking at. The session cannot ask it directly, and not for want of a
-//! nicer API: the host it runs on has no route to the machine the helm
-//! runs on, no address for it, and no credential it could present. The
-//! arrows all point the other way, by design (R-MX8V1: the supervisor
-//! listens on no network port beyond a Tensorlake host's claimed recipe
-//! tunnel ports; the helm always dials out).
+//! nicer API. The helm dials the supervisor (R-MX8V1). A remote session
+//! has neither a helm API address nor a credential for it.
 //!
 //! What the session DOES have is its own supervisor's unix socket and the
 //! per-session credential already injected for `farhelm spawn`. So the

@@ -186,11 +186,11 @@ supervisor use the protocol; they live here because both ends must agree on them
   captured prefix, even if removal wins after the reply.
 - R-8R7K7: Parent filters compare the host/session pair, alongside any independently supplied host filter.
 
-**Environment-host connections**
+**Supervisor connection heartbeat**
 
-- R-GFD8X: Environment supervisor connections from current helms have a two-minute input-silence limit; for them the
-  client writer sends an empty channel-zero data frame every 30 s as heartbeat, without a new control variant or
-  protocol bump.
+- R-GFD8X: Current helms set a two-minute input-silence limit on every environment supervisor connection and on ordinary
+  SSH supervisor connections only with outbound tunnels configured. On those connections the client writer sends an
+  empty channel-zero data frame every 30 s as heartbeat, without a new control variant or protocol bump.
 - R-EPJJZ: The heartbeat timer belongs to the writer, independent of refresh, cache or database completion.
 
 **Browser forwarding**
@@ -650,11 +650,11 @@ A parent filter never matches on the bare ID alone.
 
 enforced_by: review
 
-### R-GFD8X: The environment-host heartbeat
+### R-GFD8X: The supervisor connection heartbeat
 
-Beyond R-D7275 (only environment hosts reached by current helms have the input-silence deadline): the limit is two
-minutes, and the client's writer emits the heartbeat between queued frames, giving a due heartbeat priority. No channel
-can be allocated at zero, so the supervisor's data router ignores the frame, older supervisors included.
+The input deadline and heartbeat go together (R-D7275, R-6E396). The client's writer emits the heartbeat between queued
+frames, giving a due heartbeat priority. No channel can be allocated at zero, so the supervisor's data router ignores
+the frame, older supervisors included.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::tensorlake_heartbeats_survive_cache_work_beyond_the_proxy_budget,
 review

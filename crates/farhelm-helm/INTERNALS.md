@@ -165,12 +165,13 @@ provisioning runs found in flight under those locks become blockers.
 
 After the store commits, under those locks: each removed SSH host is torn down with host removal's teardown (actor
 stopped by ID, delivery and wake state forgotten; R-74XK6, R-GNCXH), and automatic sign-ins are cancelled when automatic
-updates are now off. Admission is then released before any tunnel closes, and every tunnel, the removed hosts' included,
-is closed under the gate because tunnel consent was reset (R-Z0J91); failed recipe place checks are cleared (R-88QNM).
-The removed hosts' Tailscale routes are then retired with only the provisioning locks and the removed hosts' destination
-locks still held, since that waits on their ssh masters to exit. Once every lock is released, the registry is synced so
-imported hosts get actors (R-VW8VG), and the fleet feed is bumped. A sync that fails after the commit answers 500 saying
-the configuration was imported and that restarting Farhelm connects the imported hosts.
+updates are now off. Stopping a removed host's actor retires its outbound tunnels with its supervisor connection
+(R-6D95X). Release automatic-update admission before closing the desktop's localhost tunnels. Close all of those under
+the gate because tunnel consent was reset (R-Z0J91), and clear failed recipe place checks (R-88QNM). The removed hosts'
+Tailscale routes are then retired with only the provisioning locks and the removed hosts' destination locks still held,
+since that waits on their ssh masters to exit. Once every lock is released, the registry is synced so imported hosts get
+actors (R-VW8VG), and the fleet feed is bumped. A sync that fails after the commit answers 500 saying the configuration
+was imported and that restarting Farhelm connects the imported hosts.
 
 enforced_by: test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_is_refused_while_a_host_is_being_set_up,
 test:crates/farhelm-helm/src/config_routes_tests.rs::a_second_import_is_refused_as_another_import,

@@ -341,3 +341,240 @@ async fn cancelled_tcp_channel_cannot_become_a_file_or_terminal_stream() {
         ControlMsg::SessionList { req_id: 6, .. }
     ));
 }
+
+// Outbound tunnels on an ordinary SSH host.
+
+/// Give the helm a recorded identity that the real supervisor won't report.
+/// This puts adoption on the real SSH path without having to kill a supervisor
+/// and replace its database under a running helm.
+async fn register_old_install(state: &std::path::Path, remote: &std::path::Path) -> i64 {
+    use farhelm_helm::store::{DialedAs, HelmStore};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    // Record the actual watchdog arguments before handing the connection
+    // to the built binary. A symlink keeps the build path out of shell code.
+    let proxy = state.join("proxy");
+    symlink(farhelm_bin(), state.join("proxy.bin")).unwrap();
+    std::fs::write(
+        &proxy,
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> "$0.log" || exit 1
+exec "$0.bin" "$@"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&proxy, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let store = HelmStore::open(&state.join("helm.db")).await.unwrap();
+    let id = store
+        .add_ssh_host(
+            "localhost",
+            Some(proxy.to_str().unwrap()),
+            Some(remote.to_str().unwrap()),
+        )
+        .await
+        .unwrap();
+    let row = store
+        .list_hosts()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == id)
+        .unwrap();
+    store
+        .record_first_contact(id, &DialedAs::of(&row), "old-install")
+        .await
+        .unwrap();
+    id
+}
+
+/// Wait for the host and its live lease together. The saved list alone can
+/// already reflect a new configuration while the old connection retires.
+async fn wait_for_ssh_host(
+    helm: &EmbeddedHelm,
+    id: i64,
+    what: &str,
+    ready: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    let client = helm.client();
+    let url = format!("{}/api/hosts", helm.base);
+    wait_for_listing_with(
+        || async {
+            let listing = get_json(&client, &url).await;
+            Ok(listing["hosts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == id)
+                .expect("registered SSH host")
+                .clone())
+        },
+        REAL_STACK_SETTLE.as_secs(),
+        what,
+        ready,
+    )
+    .await
+}
+
+/// Send the identity the editor opened on, which can be stale after adoption.
+async fn save_tunnels(
+    helm: &EmbeddedHelm,
+    id: i64,
+    identity: &str,
+    tunnels: &[farhelm_proto::recipes::Tunnel],
+    expected: reqwest::StatusCode,
+) {
+    use farhelm_proto::ui_channel::{ApiPath, SaveHostTunnels};
+    let path = ApiPath::api(&["hosts", &id.to_string(), "tunnels"]).unwrap();
+    let response = helm
+        .client()
+        .put(format!("{}{}", helm.base, path.as_str()))
+        .timeout(REAL_STACK_SETTLE)
+        .json(&SaveHostTunnels {
+            expected_identity: Some(identity.into()),
+            tunnels: tunnels.to_vec(),
+        })
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        expected,
+        "{}",
+        response.text().await.unwrap()
+    );
+}
+
+/// A new install must never inherit access to local services. Once granted
+/// afresh, that access belongs to the watchdog-protected supervisor connection.
+/// A no-op save keeps even an accepted stream alive, and clearing the list
+/// closes both the stream and listener. The stdio process tests exercise
+/// expiry itself with a shorter budget. Here the production dial must
+/// select 120 seconds only while there are mappings.
+#[farhelm_testtrace::test]
+async fn ssh_host_tunnels_follow_identity_and_the_live_connection() {
+    use reqwest::StatusCode;
+    use serde_json::json;
+
+    if !crate::host_connection::self_ssh_available().await {
+        eprintln!(
+            "SKIPPED ssh_host_tunnels_follow_identity_and_the_live_connection: passwordless ssh localhost unavailable"
+        );
+        return;
+    }
+    let _slot = SLOTS.acquire().await.unwrap();
+    let state = farhelm_teststate::tempdir().unwrap();
+    let remote = supervisor_process().await;
+    wait_for_supervisor_ready(remote.state.path()).await;
+    let id = register_old_install(state.path(), remote.state.path()).await;
+    let helm = start_helm(state.path()).await;
+    let dials = || std::fs::read_to_string(state.path().join("proxy.log")).unwrap();
+    let plain = format!(
+        "internal stdio --state-dir {}\n",
+        remote.state.path().display()
+    );
+    let mismatch = wait_for_ssh_host(&helm, id, "install mismatch", |row| {
+        row["state"]["phase"] == "identity-mismatch"
+    })
+    .await;
+    assert_eq!(mismatch["identity"], "old-install");
+    let identity = mismatch["state"]["reported"].as_str().unwrap();
+    assert_ne!(identity, "old-install");
+    let initial = dials();
+    assert!(initial.ends_with(&plain), "{initial}");
+
+    // Keep the port reserved through adoption. Only the fresh grant is
+    // supposed to need it, and an early claim would show up as a failure.
+    let service = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let reservation = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = reservation.local_addr().unwrap();
+    let mappings = [farhelm_proto::recipes::Tunnel {
+        sandbox_port: address.port(),
+        host: Ipv4Addr::LOCALHOST.to_string(),
+        port: service.local_addr().unwrap().port(),
+    }];
+    save_tunnels(&helm, id, "old-install", &mappings, StatusCode::OK).await;
+    let frozen = wait_for_ssh_host(&helm, id, "saved while frozen", |row| {
+        row["outbound_tunnels"] == json!(mappings)
+    })
+    .await;
+    assert_eq!(frozen["state"]["phase"], "identity-mismatch");
+    assert!(frozen["tunnels"].is_null());
+
+    let (status, body) = timeout(
+        REAL_STACK_SETTLE,
+        post(
+            &helm.client(),
+            &format!("{}/api/hosts/{id}/adopt", helm.base),
+            json!({"reported": identity}),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let adopted = wait_for_ssh_host(&helm, id, "connected after adoption", |row| {
+        row["state"]["phase"] == "connected" && row["identity"] == identity
+    })
+    .await;
+    assert_eq!(adopted["outbound_tunnels"], json!([]));
+    assert!(adopted["tunnels"].is_null());
+    assert!(dials().ends_with(&plain));
+    save_tunnels(&helm, id, "old-install", &mappings, StatusCode::CONFLICT).await;
+    let unchanged = wait_for_ssh_host(&helm, id, "host after refused save", |_| true).await;
+    assert_eq!(unchanged["outbound_tunnels"], json!([]));
+
+    drop(reservation);
+    save_tunnels(&helm, id, identity, &mappings, StatusCode::OK).await;
+    let active = wait_for_ssh_host(&helm, id, "outbound tunnel up", |row| {
+        row["state"]["phase"] == "connected" && row["tunnels"]["state"]["phase"] == "up"
+    })
+    .await;
+    assert_eq!(active["outbound_tunnels"], json!(mappings));
+    assert_eq!(active["tunnels"]["tunnels"], json!(mappings));
+    let protected = dials();
+    assert!(
+        protected.ends_with("--stdin-idle-limit-secs 120\n"),
+        "{protected}"
+    );
+
+    // A fresh connect after the second save could hide a reconnect. Use
+    // the same pair of sockets for both halves of the exchange.
+    let (mut caller, mut target) = timeout(Duration::from_secs(10), async {
+        let mut caller = TcpStream::connect(address).await.unwrap();
+        let (mut target, _) = service.accept().await.unwrap();
+        caller.write_all(b"ping").await.unwrap();
+        let mut bytes = [0; 4];
+        target.read_exact(&mut bytes).await.unwrap();
+        assert_eq!(&bytes, b"ping");
+        (caller, target)
+    })
+    .await
+    .expect("remote listener did not relay to the local service");
+    save_tunnels(&helm, id, identity, &mappings, StatusCode::OK).await;
+    timeout(Duration::from_secs(10), async {
+        target.write_all(b"pong").await.unwrap();
+        let mut bytes = [0; 4];
+        caller.read_exact(&mut bytes).await.unwrap();
+        assert_eq!(&bytes, b"pong");
+    })
+    .await
+    .expect("accepted stream stalled after a no-op save");
+    assert_eq!(dials(), protected);
+
+    save_tunnels(&helm, id, identity, &[], StatusCode::OK).await;
+    let cleared = wait_for_ssh_host(&helm, id, "reconnected without watchdog", |row| {
+        row["state"]["phase"] == "connected" && dials().ends_with(&plain)
+    })
+    .await;
+    assert_eq!(cleared["outbound_tunnels"], json!([]));
+    assert!(cleared["tunnels"].is_null());
+    timeout(Duration::from_secs(10), async {
+        assert_eq!(caller.read(&mut [0]).await.unwrap(), 0);
+        assert_eq!(target.read(&mut [0]).await.unwrap(), 0);
+        assert_eq!(
+            TcpStream::connect(address).await.unwrap_err().kind(),
+            io::ErrorKind::ConnectionRefused
+        );
+    })
+    .await
+    .expect("clearing tunnels left an accepted relay open");
+}

@@ -22,8 +22,9 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-FN54D: There is no supervisor-to-supervisor connection or transitive aggregation; a container host's supervisor does
   not relay the container's protocol.
 - R-QMF7T: The supervisor's protocol is transport-independent and does not know the provider or host kind it runs on.
-- R-V1HRE: Supervisors listen on no network port except IPv4 loopback ports a helm claims for an environment host's
-  recipe tunnels, which belong to the claiming connection and close with it.
+- R-V1HRE: Supervisors listen on no network port except IPv4 loopback ports a helm claims for configured outbound
+  tunnels on an environment host (from its recipe) or an ordinary SSH host, never on the local host. The ports belong to
+  the claiming connection and close with it.
 - R-2CT9W: The helm's own machine is a host without registration, reached locally (no SSH to self) and managed through
   discovery; the panel never touches the unit file that runs its supervisor.
 - R-8E43S: The panel never installs a supervisor on the helm's own machine (and remote host Update never installs one
@@ -234,11 +235,10 @@ or provider the supervisor runs on.
 
 enforced_by: review
 
-### R-V1HRE: No network listeners but recipe tunnels
+### R-V1HRE: No network listeners but outbound tunnels
 
-Only a full-authority helm connection can claim those ports, and the helm limits claims to environment hosts. They are
-not protocol doorways: the supervisor's only connection doorway is its Unix socket. The supervisor knows neither the
-environment provider nor the recipe's destinations.
+Only a full-authority helm connection can claim those ports. The supervisor accepts protocol connections only on its
+Unix socket. It knows neither the environment provider nor the tunnel destinations.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/tcp_relays.rs::dropping_claims_closes_pending_sockets_and_releases_listeners,
@@ -446,6 +446,7 @@ test:crates/farhelm-helm/src/store.rs::adoption_resets_the_host_to_asking_before
 test:crates/farhelm-helm/src/store.rs::browser_permissions_are_identity_bound_and_reset_on_adoption,
 test:crates/farhelm-helm/src/store.rs::adoption_clears_host_credential_choices_and_delivery_records,
 test:crates/farhelm-helm/src/store.rs::host_tunnels_are_bound_to_the_recorded_identity,
+test:crates/farhelm/tests/e2e/tcp_relays.rs::ssh_host_tunnels_follow_identity_and_the_live_connection,
 test:crates/farhelm-helm/src/hosts.rs::adopting_a_new_identity_resets_the_hosts_credential_choices, review
 
 ### R-MXNY1: One logical host

@@ -386,6 +386,14 @@ retired: R-CVE73
   ordinary operational errors. Cross-session and agent CLI restrictions still apply. Source is decision 1 of the
   redaction-audit plan.
 
+- 2026-12-19 (R-MX8V1, R-V1HRE, R-DP4DG, R-X654M): The maintainer approved extending recipe-style outbound tunnels to
+  ordinary SSH hosts in the `ssh-host-outbound-tunnels` plan. Any account on the host can use the loopback listeners.
+  The helm alone decides which services those ports reach, from its own settings for that connection.
+- 2026-12-19 (R-D2FPQ, R-RXATZ, R-D7275, R-NQMYN): In the same plan the maintainer chose an immediate reconnect on a
+  connected SSH host when its list changes and withdrawal on identity adoption. To close listeners even when the helm's
+  machine goes silent, ordinary SSH supervisor connections with tunnels get the same two-minute deadline as environment
+  connections.
+
 ## Destructive consent
 
 - 2026-10-01 (R-MSEN9, R-9BG71, R-SBZ3E, R-7KJS4): the maintainer confirmed that a destructive confirmation authorizes

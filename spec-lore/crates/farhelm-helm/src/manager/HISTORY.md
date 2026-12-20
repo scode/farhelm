@@ -45,3 +45,9 @@ nothing here is a current rule.
 - undated (R-57E84, R-BZN5Z): the host's destination used to be a span field fixed when the actor was created, so every
   line about a retargeted host named the address it no longer used; the old text still said the span carried the
   destination after that changed; source: I0699.1.
+
+## Outbound tunnels
+
+- 2026-12-19 (R-4QT1V, R-D2FPQ): A successful claim has no release message. The maintainer chose to reconnect a
+  connected SSH host on a changed save, keeping the shared SSH master and running sessions, in the
+  `ssh-host-outbound-tunnels` plan. Saving on a disconnected host leaves its retry and sign-in state alone.

@@ -1,6 +1,6 @@
 +++
 kind = "area"
-scope = "Transports and network detail: loopback window-helm edge and credential, helm-supervisor transports, spawn IPC credential, SSH policy and recipe tunnels, per-item network fetch rules, reserved names, display escaping, file permissions, copyable commands, client hardening"
+scope = "Transports and network detail: loopback window-helm edge and credential, helm-supervisor transports, spawn IPC credential, SSH policy and outbound tunnels, per-item network fetch rules, reserved names, display escaping, file permissions, copyable commands, client hardening"
 +++
 
 # Security
@@ -39,8 +39,9 @@ own local configuration (shell setup, custom command flags, agent settings files
   helm's own machine through local IPC, all carrying one supervisor protocol.
 - R-Q11V7: SSH to supervisors authenticates with the user's own configuration and can ask for sign-in in the desktop
   app; Tensorlake sandboxes use Farhelm's separate key.
-- R-MX8V1: Supervisors listen on no network port, except IPv4 loopback listeners claimed for configured environment
-  recipe tunnels, which the helm allows only on environment hosts.
+- R-MX8V1: Supervisors listen on no network port except IPv4 loopback ports claimed for configured outbound tunnels. The
+  helm claims recipe tunnels on environment hosts and per-host tunnels on ordinary SSH hosts, never on the local host or
+  an unrecognized host kind. Any account on the listening host can use them.
 - R-PHRDP: A supervisor does not know its provider or host kind, and there is no supervisor token to manage.
 - R-RXWXY: The spawn CLI inside a session reaches its own supervisor over local IPC only, never the network.
 - R-QH4C2: The per-session spawn credential identifies the asking session and dies with it; it neither limits operations
@@ -61,12 +62,14 @@ own local configuration (shell setup, custom command flags, agent settings files
 - R-ZRGPV: Explicit localhost tunnels are a separate, consented raw-TCP relay inside Farhelm's protocol, from the Mac to
   the session host's loopback only, not SSH forwarding.
 
-**Environment recipe tunnels**
+**Outbound tunnels**
 
-- R-DP4DG: Recipe tunnels relay raw TCP from environment loopback ports over the supervisor connection to destinations
-  in the helm's recipe snapshot only.
-- R-D2FPQ: Recipe tunnels stop on disconnect, suspend or removal, retry with backoff while connected, show status per
-  mapping, and turn the host's dot amber on failure.
+- R-DP4DG: Outbound tunnels relay raw TCP from configured IPv4 loopback ports on environment and ordinary SSH hosts over
+  the supervisor connection to destinations in the helm's own snapshot for that connection only.
+- R-D2FPQ: Outbound tunnels stop on disconnect, suspend, adoption or removal. Changing an ordinary SSH host's tunnels
+  reconnects it immediately if connected and leaves it alone otherwise. Recipe edits wait for the next connection. A
+  failed bind retries with backoff while connected. Hosts shows each mapping and its status, with an amber dot on
+  failure unless a blocking red phase takes precedence (R-X5SGW).
 - R-RXATZ: Tunnel listeners close within seconds if the helm process dies and within about two minutes if its machine
   goes silent; disconnecting leaves no separate tunnel connection that could keep a sandbox awake.
 
@@ -202,7 +205,8 @@ enforced_by: review
 
 ### R-MX8V1: Supervisors listen on no network port
 
-Recipe tunnel listeners are owned by the full-authority (helm) connection that claimed them (R-DP4DG).
+The claiming full-authority helm connection owns the listener (R-DP4DG). On shared SSH hosts any local account can
+connect.
 
 enforced_by: review
 
@@ -279,28 +283,30 @@ enforced_by: review
 enforced_by: test:crates/farhelm/tests/e2e/tcp_relays.rs::supervisor_refuses_non_loopback_zero_port_and_missing_session,
 review
 
-### R-DP4DG: Recipe tunnels
+### R-DP4DG: Outbound tunnels
 
-They run in the other direction from localhost tunnels. The supervisor listens on the configured environment IPv4
-loopback ports, and the helm connects only to destinations in its own recipe snapshot, as reached from the helm's
-machine. Anything in the environment, agents included, can use them.
+Unlike desktop localhost tunnels, these start on the remote host. Agents and other users can reach `127.0.0.1` there.
+The helm looks up the port in its snapshot and dials from its own machine. The supervisor never supplies a destination.
+Containers use their recipe even when the SSH host running them has tunnels of its own.
 
 enforced_by: review
 
-### R-D2FPQ: Recipe tunnel lifecycle
+### R-D2FPQ: Outbound tunnel lifecycle
 
-The host details show the tunnels' status and each mapping; a failure makes the host's dot amber and shows the reason.
-Recipe edits take effect on the next connection.
+Host details show each mapping and any failure reason. Claims last until disconnect. Recipe edits wait for the next
+connection. Changing or clearing a connected ordinary SSH host's list immediately replaces its supervisor connection,
+preserving shared SSH and running sessions. Disconnected hosts use the list on their next connection. Unchanged saves
+leave connections alone.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/tunnels.rs::retries_recover_with_the_original_recipe_until_the_next_connection,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::failed_forwards_paint_the_rows_status_amber,
 test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::failed_forwards_paint_the_rail_dot_amber, review
 
-### R-RXATZ: Recipe tunnels die with the helm
+### R-RXATZ: Outbound tunnels die with the helm
 
-A helm machine that goes silent is caught by the supervisor connection's existing stdin watchdog. Held connections close
-with the listeners.
+The two-minute stdin watchdog covers environments and ordinary SSH hosts with outbound tunnels (R-GFD8X, R-6E396). Held
+connections close with the listeners.
 
 enforced_by: review
 
@@ -437,9 +443,8 @@ enforced_by: review
 
 ### R-GTD84: Configuration bundles
 
-The export, inspection and import routes are helm routes behind the desktop app's device session and the browser-request
-guard (R-HPHZ9, R-PDQWA), like every other Settings route. No supervisor relays them, and the agent CLI has no verb for
-them: moving a configuration is something the person at the desktop app does.
+Only the person at the desktop moves configurations. Export, inspection and import require the desktop device session
+and browser-request guard (R-HPHZ9, R-PDQWA). No supervisor relays them and no agent verb exposes them.
 
 Export leaves out what identifies this installation (its registry namespace, its own host's identity), its sessions and
 their state, its launch, folder and environment history, and any file outside `helm.db`, such as Farhelm's Tensorlake
@@ -449,18 +454,16 @@ them unencrypted, the desktop app says so before exporting, and the file is writ
 database is a copy made with `VACUUM INTO`, scrubbed under `secure_delete` and compacted with `VACUUM` again, so nothing
 the scrub removed survives in a free page.
 
-Export excludes ordinary SSH host outbound tunnels by default. The separate opt-in in **Settings → Export & import**
-explains that once connected, those SSH hosts can reach the configured services on the new machine.
+The separate outbound tunnel opt-in in **Settings → Export & import** starts off. It explains that once connected,
+imported ordinary SSH hosts can reach the configured services on the new machine.
 
-A bundle being inspected or imported is untrusted input from another machine. The request body is capped at 64 MiB, the
-manifest at 256 KiB and the unpacked database at 128 MiB. The archive must hold exactly two regular files, the manifest
-and the database, with no links and no path other than their bare names. The database is opened in a private `0700`
-temporary directory, which is removed when the load ends however it ends, with SQLite's defensive mode on and schema
-trust off, and is migrated there if it is older. Refusals are fixed sentences that carry no stored value and no decoder
-or SQLite diagnostic (R-TD045). Inspection and import strictly decode each ordinary SSH host's outbound tunnel list and
-check it with `check_tunnels` (R-MV2BV). Both operations refuse the entire bundle for an invalid list or any non-NULL
-value on another kind of host, even an empty list. Nothing in live state changes until the whole bundle has been
-checked.
+Inspection and import treat bundles as untrusted. Cap the body at 64 MiB, manifest at 256 KiB and unpacked database at
+128 MiB. Accept only those two regular files under bare names, no links. Open and if needed migrate the database in a
+private `0700` temporary directory with SQLite defensive mode on and schema trust off. Always remove the directory after
+loading, even on failure. Refuse with fixed sentences omitting stored values and decoder or SQLite diagnostics
+(R-TD045). Strictly decode ordinary SSH host tunnel lists and apply `check_tunnels` (R-MV2BV). Reject the whole bundle
+for any invalid list or non-NULL tunnel data (even an empty list) on another host kind. Validate everything before
+changing live state.
 
 enforced_by:
 test:crates/farhelm-helm/src/config_routes_tests.rs::the_configuration_routes_need_the_desktop_apps_session,

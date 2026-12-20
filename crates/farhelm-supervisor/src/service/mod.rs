@@ -3,10 +3,9 @@
 //! This is the only doorway to sessions — the helm (local or via the ssh
 //! stdio proxy) and every future caller speak the same protocol to the
 //! same handlers, which is what keeps "CLI flags bypass the creation UI,
-//! never the creation API" true. The supervisor listens on no network
-//! port (R-MX8V1) beyond the loopback ports a helm claims for a Tensorlake
-//! host's recipe tunnels: the unix socket plus ssh exec is the entire
-//! surface reachable from outside the host.
+//! never the creation API" true. The loopback ports claimed for outbound
+//! tunnels carry application bytes. They never accept supervisor requests
+//! (R-MX8V1).
 //!
 //! State model: SQLite (`crate::store`) is the truth that a session exists
 //! and what its metadata is, written at creation and reloaded at startup
