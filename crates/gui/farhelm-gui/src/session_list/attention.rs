@@ -593,10 +593,10 @@ impl SessionList {
         self.close_marked_menu(window, cx);
     }
 
-    /// Details on `host`'s row, or a press on the row outside its button, at `mark`: show Hosts the one way it is shown
-    /// ([`SessionList::show_hosts`], which acknowledges every warning), then have the panel bring the host's row into
-    /// view with its menu toggle focused. The session filter, the sort and the open session stay as they are.
-    pub(super) fn show_attention_host(
+    /// Open Hosts at the row requested by an attention row, its Details button or the rail's metered-hosts count.
+    /// All three acknowledge warnings through [`SessionList::show_hosts`] and focus the row's menu toggle.
+    /// The session filter, the sort and the open session stay as they are.
+    pub(super) fn reveal_host(
         &mut self,
         host: i64,
         mark: Mark,
@@ -876,9 +876,7 @@ fn row_element(
         let list = list.clone();
         move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
             let mark = Mark::take(cx);
-            let _ = list.update(cx, |list, cx| {
-                list.show_attention_host(id, mark, window, cx)
-            });
+            let _ = list.update(cx, |list, cx| list.reveal_host(id, mark, window, cx));
         }
     };
     let mut control = ListRow::new(
@@ -911,9 +909,7 @@ fn row_element(
                 .compact()
                 .on_click(move |_, window, cx| {
                     let mark = Mark::take(cx);
-                    let _ = list.update(cx, |list, cx| {
-                        list.show_attention_host(id, mark, window, cx)
-                    });
+                    let _ = list.update(cx, |list, cx| list.reveal_host(id, mark, window, cx));
                 }),
             )
         }

@@ -39,23 +39,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Step 1b: main-window running/billing visibility, Hosts panel polish, and shared lifecycle vocabulary.** Part of
-  finishing Wave 1 of disposable environments and Tensorlake v1 in one planning sitting (queue first, ahead of 1d and
-  1c). Add the explicit exhaustive `ProviderKind::running_cost` policy (deferred from Step 1a) and main-window
-  visibility of running or possibly-billing environments (including failed/zero-session launches, outstanding creates,
-  unconfirmed transitions such as `Suspending`, unknown provider observations, and disconnected hosts — distinct from
-  connectivity and without claiming billing ended from a blocked dial alone). Polish Hosts panel entries (friendlier
-  display labels from `ProviderHandle::name()` + recipe/session while retaining exact resource names for diagnosis and
-  deletion, cleaner `Settings` menu wording where appropriate, optional allocated size sourced from the binding on
-  `EnvironmentHostView`, fixing hardcoded `"Container host:"` in `hosts/identity/phase.rs`), retire
-  `HostView.tensorlake` and its duplicate `credential_warning`/`tunnels` fields (retaining ordinary SSH tunnel fields
-  and exact deletion targets), and clean up shared lifecycle/tunnel vocabulary (move `LifecycleDirection`, `TunnelView`,
-  and `TunnelState` out of `farhelm_proto::tensorlake`, rename Rust `TensorlakeChanging` variants to a provider-neutral
-  name that also covers Podman's `starting: true`, re-home R-43KJ4 in `environment/CONTRACT.md`, and preserve
-  `"tensorlake-changing"` in serialization, diagnostics, and `farhelm agent hosts` unless an explicit compatibility
-  change is decided). Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan:
-  `plans/queue/disposable-visibility-and-vocab.md`.
-
 - **Step 1d: grouped bulk Suspend, Resume, and Stop and suspend.** Part of finishing Wave 1 in one planning sitting
   (queue ahead of 1c; order `(after 1b)` if 1b's shared type renames would cause rebase churn). Support bulk lifecycle
   actions in the session list (updating R-KCWCF's bulk half while keeping its template half until Wave 3) and offer

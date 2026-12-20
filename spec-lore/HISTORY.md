@@ -9,6 +9,9 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-20 (R-PKRT6, R-K8ZS0): The maintainer chose a count below the notices bell and above Hosts for all registered
+  billed environments running or possibly billing, including standalone hosts. A press goes to Hosts. There is no
+  separate popover or second set of controls. Source: `disposable-visibility-and-vocab`.
 - 2026-12-20 (R-3YMM2): confirmed with the maintainer that Hosts and attention show an unaliased session-owned
   environment by recipe, provider and short resource suffix. A session rename leaves this label alone.
 - 2026-09-07 (R-4DGJ9, R-F64VS, R-SMCM7, R-Y07XH): the old product spec's maintainer-confirmed decisions section, its

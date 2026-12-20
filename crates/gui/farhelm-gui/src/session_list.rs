@@ -1056,12 +1056,15 @@ impl Render for SessionList {
             .child(crate::layers::beside_edge("rail-help-edge", window, cx));
         let collections = store.read(cx).collections();
         let palette = theme::palette(cx);
+        // One reading sizes both the pinned footer and the space left for it by the scrolling rail.
+        let billing = host_rail::Billing::read(collections);
         let body_row = body_row.child(rail_edge).child(host_rail::rail(
             collections,
             &weak,
             &self.all_focus,
             &self.rail,
             host_rail::Look {
+                billing,
                 chosen: choice.chosen().host,
                 quiet: hosts_shown,
                 expanded,
@@ -1073,6 +1076,7 @@ impl Render for SessionList {
         let foot = host_rail::foot(
             &weak,
             host_rail::FootParts {
+                billing,
                 hosts_focus: &self.hosts_focus,
                 settings_focus: &self.settings_focus,
                 notices: &self.notices,

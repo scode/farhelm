@@ -3,7 +3,7 @@ summary = "Disposable environments across providers: the EnvironmentProvider sea
 depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["environments-sandbox-sessions","environments-recipes","environments-containers","environments-credentials","agent-cli-environments","agent-cli-approvals","sessions-lifecycle","sessions-delete","destructive-consent","tensorlake-hosts","launcher-flow","security","hosts-connection","host-operation-waits","harness-cursor","harness-grok"]
-implements_rules = ["R-CC2S1"]
+implements_rules = ["R-CC2S1","R-K8ZS0"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/sessions/sandbox.rs"
@@ -95,6 +95,7 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   provider state (Tensorlake mapping in detail).
 - R-JKZVP: `EnvironmentHostView.running_state` reports Running, Uncertain or NotRunning from the binding, actor state
   and latest provider observation. A blocked dial alone never proves an environment stopped.
+  `ProviderKind::running_cost` decides whether running it incurs charges.
 - R-BJG4Y: An unknown vendor state is not usable and is never dialed.
 - R-3RFY3: An unanswered status lookup dials anyway for Tensorlake, showing the API error only if that dial fails, and
   retries later for Podman.
@@ -352,9 +353,14 @@ For a disconnected host with evidence of a resource, use the actor's latest obse
 Changes in this evidence that change the projection wake the fleet feed (R-3FF5Q). The same view's optional `size` comes
 from the binding (Tensorlake's recorded resources, absent for Podman). Editing the recipe cannot change it (R-W34RE).
 
+`ProviderKind::running_cost` decides exhaustively which providers count toward the rail's metered hosts (R-K8ZS0).
+Tensorlake is `BilledWhileRunning` and Podman is `Unbilled`, independent of ownership or session count.
+
 enforced_by:
 test:crates/farhelm-helm/src/hosts.rs::running_state_distinguishes_connection_evidence_from_provider_status,
-test:crates/farhelm-helm/src/hosts.rs::session_owned_hosts_stay_listed_with_offline_manager_metadata, review
+test:crates/farhelm-helm/src/hosts.rs::session_owned_hosts_stay_listed_with_offline_manager_metadata,
+test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::metered_hosts_count_the_whole_registry_and_reveal_the_first_match,
+review
 
 ### R-BJG4Y: Unknown vendor states
 

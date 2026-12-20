@@ -38,6 +38,10 @@ itself in the session-list part.
 - R-7M61P: A failed registry refresh keeps the avatars, naming their state as last-read; a failed first read invents no
   hosts.
 - R-RAXFJ: The rail scrolls independently while Hosts, Settings and Help stay reachable at its foot.
+- R-K8ZS0: Between the notices bell and Hosts the rail counts registered metered environments running or possibly
+  billing. It hides zero and warns in amber for uncertain state, failed deletion or a connected host reporting zero
+  sessions on a successful refresh. Hover and the accessible name explain the count and flag a failed registry refresh.
+  A press opens Hosts at the first counted host in registry order without changing the filter.
 - R-8NRSF: The rail's Hosts control shows ↑ when any avatar has an update badge: red if any update is required, else
   amber; its help gives the host count.
 - R-JNBM8: A keyboard-reachable button below Hosts, Settings and Help expands the whole rail to 220px (» / « with named
@@ -274,6 +278,22 @@ test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::a_host_list_nev
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::a_long_host_list_scrolls_above_the_foot_which_stays_put
+
+### R-K8ZS0: Environments that may be billing
+
+Count each registered environment whose provider charges for running it and whose compute is running or uncertain,
+including both session-owned and standalone hosts. A failed connection alone never establishes that billing stopped.
+This count is separate from the avatars' connection dots. It says nothing about resources outside this helm's registry
+or snapshot storage charges (R-D3VYB, R-ZCW1J).
+
+The button has a label when expanded (R-S9E1X). It turns amber if any counted host's running state is uncertain,
+deletion failed or a connected host's successful refresh showed no sessions. Hover help and the accessible name give the
+breakdown, including the reasons for amber, and disclose a failed registry refresh (R-7M61P). A press opens Hosts at the
+first counted host in registry order without changing the session filter.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::metered_hosts_count_the_whole_registry_and_reveal_the_first_match,
+test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::metered_host_warnings_explain_the_risk
 
 ### R-8NRSF: The Hosts control's arrow
 

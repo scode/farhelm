@@ -33,8 +33,8 @@
 //! whose focus handle is the list's for that reason.
 //!
 //! The rail's foot ([`foot`]) is pinned under its entries, which scroll above it, and holds the notices bell at its top
-//! ([`crate::rail_notices`]), Hosts under it above the Settings gear, the `?` Help button below the gear
-//! ([`crate::help_menu`]), and the Expand control last, in the old foot's order. Hosts swaps the list's column for the
+//! ([`crate::rail_notices`]), the optional count of environments that may be billing, Hosts, the Settings gear, Help
+//! ([`crate::help_menu`]), and the Expand control last. Hosts swaps the list's column for the
 //! Hosts panel ([`crate::hosts::HostsPanel`]) and back, keeping focus on itself; choosing All or a host returns to
 //! Sessions (R-84SW3: "All or a host avatar returns to Sessions"), and while the panel shows, the rail's chosen entry
 //! wears a quieter look so the filled Hosts control marks the view on screen. Whether the panel shows belongs to the UI
@@ -46,7 +46,7 @@
 //! `.host-rail-footer` after the sidebar's content: GPUI's Tab order follows the order controls are drawn in, and the
 //! old app kept "host choices before Settings" with the list's controls between them, so Tab goes from the rail
 //! through the list (or the Hosts panel) to the foot. The rail leaves the foot's height free at its bottom
-//! ([`FOOT_HEIGHT`]), and the foot is drawn over that room.
+//! ([`Billing::foot_height`]), and the foot is drawn over that room.
 //!
 //! Each avatar also shows its host's status: the connection dot, the update badge, the ring while work runs, the
 //! warning mark and dimming, with the state's words in its name and hover help; Hosts carries an `↑` while any avatar
@@ -60,8 +60,8 @@
 //! collapsed square, so nothing a user aims at moves: All reads "All hosts", an avatar shows its host's display name with
 //! its destination smaller under it when the two differ (both cut short, the full identity staying in the avatar's
 //! name and hover help) in place of its caption, Add host reads "Add host", and the foot's controls show Notifications,
-//! Hosts, Settings, Help and Collapse beside their glyphs. Choosing, badges, rings, menus and actions work the same in
-//! both widths: they are the same controls, and an avatar's status marks are anchored to its icon box rather than to
+//! Metered hosts (when present), Hosts, Settings, Help and Collapse beside their glyphs. Choosing, badges, rings,
+//! menus and actions work the same in both widths. An avatar's status marks are anchored to its icon box rather than to
 //! the button ([`status::icon_box`]). Whether the rail is expanded is the helm's `host_rail_open` preference, and
 //! [`expansion`] has how it is read and saved; the sidebar adds the expanded rail's extra 164 pixels to its shown width
 //! (`crate::sidebar`), so the list beside the rail keeps its width when the window has room.
@@ -89,7 +89,8 @@ mod avatar_menu_tests;
 use std::collections::HashMap;
 
 use farhelm_helm_client::Collections;
-use farhelm_proto::ui_channel::{Availability, Collection, HostView};
+use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostView, RefreshView};
+use farhelm_proto::{EnvironmentRunningState, RunningCost};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement,
@@ -137,9 +138,8 @@ const RAIL_BUTTON: f32 = 40.;
 const FOOT_PAD_BOTTOM: f32 = 8.;
 const FOOT_PAD_X: f32 = 7.5;
 
-/// The foot's height: the old foot's 208 pixels, its five controls (the notices bell, Hosts, the gear, Help and the
-/// Expand control) and the bottom padding.
-pub(super) const FOOT_HEIGHT: f32 = 5. * RAIL_BUTTON + FOOT_PAD_BOTTOM;
+/// The five permanent controls and bottom padding. The billing button takes one more row when present.
+const BASE_FOOT_HEIGHT: f32 = 5. * RAIL_BUTTON + FOOT_PAD_BOTTOM;
 
 /// `.host-rail-expanded`'s place and size in an expanded entry: 48 pixels from the button's left edge (8 past the icon
 /// box), as wide as the rail less 72 pixels, its name over the destination 2 pixels apart.
@@ -208,7 +208,7 @@ impl SessionList {
 
     /// Show the Hosts panel in place of the list's column, if it does not show, without a focus move. The one path
     /// that shows it, because the panel must hear of it ([`HostsPanel::shown`], which acknowledges the hosts' warnings):
-    /// Hosts pressed, and a golden scene, which has no focus handle of the foot to hand a mark to.
+    /// the Hosts button, a link to an individual host, or a golden scene.
     ///
     /// [`HostsPanel::shown`]: crate::hosts::HostsPanel::shown
     pub(crate) fn show_hosts(&mut self, cx: &mut Context<Self>) {
@@ -357,6 +357,159 @@ fn updates(cx: &App) -> status::Updates {
     updates
 }
 
+/// Registered environments that may be incurring compute charges (R-K8ZS0).
+/// Running and uncertain partition the count. The two warnings can overlap
+/// those totals, e.g. a failed Delete also leaves the running state uncertain.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Billing {
+    running: usize,
+    uncertain: usize,
+    empty: usize,
+    failed_deletes: usize,
+    first: Option<i64>,
+    stale: bool,
+}
+
+impl Billing {
+    /// Use the whole registry in display order. The avatar list omits session-owned
+    /// hosts and even an unfiltered session list misses failed launches with no session.
+    pub(super) fn read(collections: &Collections) -> Self {
+        let mut billing = Self {
+            stale: last_read(collections),
+            ..Self::default()
+        };
+        for host in collections.ordered::<HostView>() {
+            let Some(environment) = &host.environment else {
+                continue;
+            };
+            match environment.target.provider().running_cost() {
+                RunningCost::Unbilled => continue,
+                RunningCost::BilledWhileRunning => {}
+            }
+            match environment.running_state {
+                EnvironmentRunningState::NotRunning => continue,
+                EnvironmentRunningState::Running => billing.running += 1,
+                EnvironmentRunningState::Uncertain => billing.uncertain += 1,
+            }
+            billing.first.get_or_insert(host.id);
+            // Pending or failed refreshes say nothing about how many sessions are left.
+            match &host.state {
+                HostStateView::Connected {
+                    refresh: RefreshView::Ok { sessions: 0 },
+                    ..
+                } => billing.empty += 1,
+                HostStateView::Deleting { failure: Some(_) } => billing.failed_deletes += 1,
+                _ => {}
+            }
+        }
+        billing
+    }
+
+    /// Both branches of the rail layout must reserve the same space even
+    /// on the frame where the last billed host stops.
+    fn foot_height(self) -> f32 {
+        BASE_FOOT_HEIGHT
+            + if self.first.is_some() {
+                RAIL_BUTTON
+            } else {
+                0.
+            }
+    }
+
+    /// Count each host once. An empty host or a failed deletion already figures in one of these two groups.
+    fn total(self) -> usize {
+        self.running + self.uncertain
+    }
+
+    /// Explain the count and any amber warning in the same words on hover
+    /// and to assistive technology. Only this helm's hosts contribute.
+    /// The button is hidden at zero, so there's always a group to name.
+    fn words(self) -> String {
+        let breakdown = match (self.running, self.uncertain) {
+            (running, 0) => format!("{running} running"),
+            (0, uncertain) => format!("{uncertain} may still be running"),
+            (running, uncertain) => format!("{running} running, {uncertain} may still be running"),
+        };
+        let mut words = format!("Metered hosts ({}) — {breakdown}.", self.total());
+        match self.empty {
+            0 => {}
+            1 => words.push_str(" 1 has no sessions."),
+            n => words.push_str(&format!(" {n} have no sessions.")),
+        }
+        match self.failed_deletes {
+            0 => {}
+            1 => words.push_str(" Farhelm couldn't delete 1 host."),
+            n => words.push_str(&format!(" Farhelm couldn't delete {n} hosts.")),
+        }
+        if self.stale {
+            words.push_str(" Showing last known status (host refresh failed).");
+        }
+        words.push_str(" Compute charges may apply. Open Hosts to check.");
+        words
+    }
+
+    /// Warn about unconfirmed charges and resources that may have been left behind.
+    fn ink(self, palette: &Palette) -> theme::Token {
+        if self.uncertain > 0 || self.empty > 0 || self.failed_deletes > 0 {
+            palette.warn
+        } else {
+            palette.fg_1
+        }
+    }
+
+    /// A shortcut into Hosts, including for a host without an avatar. Use
+    /// the same reveal and focus handoff as an attention row's Details.
+    fn button(
+        self,
+        list: &WeakEntity<SessionList>,
+        expanded: bool,
+        palette: &Palette,
+    ) -> Option<Button> {
+        let host = self.first?;
+        let list = list.clone();
+        let ink = theme::color(self.ink(palette));
+        let words = self.words();
+        let glyph = div()
+            .flex()
+            .gap(px(2.))
+            .items_center()
+            .text_color(ink)
+            .text_size(px(CAPTION_SIZE))
+            .line_height(px(CAPTION_LINE))
+            .child(
+                svg()
+                    .path(Icon::Metered.path())
+                    .size(px(ACTION_GLYPH))
+                    .flex_none()
+                    .text_color(ink),
+            )
+            .child(self.total().to_string());
+        Some(
+            Button::new(
+                "rail-metered-hosts",
+                words.clone(),
+                HoverHelp::tooltip(words),
+                Role::Button,
+            )
+            .tier(Tier::Rail)
+            .when(expanded, Button::rail_row)
+            .content(rail_entry(
+                glyph,
+                expanded.then(|| {
+                    div()
+                        .text_color(ink)
+                        .child("Metered hosts")
+                        .into_any_element()
+                }),
+            ))
+            .on_click(move |_, window, cx| {
+                let mark = Mark::take(cx);
+                let _ = list.update(cx, |list, cx| list.reveal_host(host, mark, window, cx));
+            }),
+        )
+    }
+}
+
 /// The registered host `id`, if the registry lists it.
 pub(super) fn registered(collections: &Collections, id: i64) -> Option<&HostView> {
     collections.get::<HostView>(&HostView::key(id))
@@ -438,6 +591,8 @@ impl AvatarParts {
 
 /// How the rail draws this frame, beside the hosts it lists.
 pub(super) struct Look {
+    /// Reserve exactly the space [`foot`] draws by giving both the same reading for this frame.
+    pub(super) billing: Billing,
     /// The chosen host, `None` for All.
     pub(super) chosen: Option<i64>,
     /// Whether the chosen entry wears the quieter pressed look, while the Hosts panel shows.
@@ -457,7 +612,7 @@ pub(super) struct Look {
 ///
 /// It scrolls on its own when its entries overflow it, beside the list, which scrolls separately (`overflow: hidden
 /// auto`); its padding and gaps are inside the scrolling element, so a wheel over them scrolls the rail. The scrolling
-/// part stops [`FOOT_HEIGHT`] above the sidebar's bottom (the old rail's `bottom: 208px`), leaving room the list draws
+/// part stops [`Billing::foot_height`] above the sidebar's bottom, leaving room the list draws
 /// the [`foot`] over, so no entry ever scrolls under the foot. It is a scroll region of the focus coordinator, so the
 /// keyboard reaching an entry outside its visible part scrolls that entry into view.
 pub(super) fn rail(
@@ -470,6 +625,7 @@ pub(super) fn rail(
 ) -> impl IntoElement {
     let palette = theme::palette(cx);
     let Look {
+        billing,
         chosen,
         quiet,
         expanded,
@@ -581,7 +737,7 @@ pub(super) fn rail(
         .child(focus::scroll_region(scrolling, &kept.scroll))
         // The foot's room: empty here, since the list draws the foot over it after its own column (see the module
         // docs for why the foot is not this element's child).
-        .child(div().flex_none().h(px(FOOT_HEIGHT)))
+        .child(div().flex_none().h(px(billing.foot_height())))
 }
 
 /// What an entry shows: `glyph` in the rail's icon box, then, in the expanded rail, `names` beside it at the old
@@ -797,10 +953,11 @@ fn add_host(handle: &FocusHandle, expanded: bool, palette: &Palette) -> AnyEleme
     .into_any_element()
 }
 
-/// The foot's controls the list keeps for the window's life: Hosts' and the gear's focus handles (Hosts keeps focus
-/// when it toggles, and Settings can give focus back to the gear when it closes), and the notices bell and the `?` Help
-/// button, views of their own areas.
+/// The list supplies this frame's billing count alongside the controls it keeps for the window's life.
+/// Hosts and Settings keep their focus handles across frames so Hosts can keep focus when toggled and
+/// Settings can return it on close. The notices bell and Help each have their own view.
 pub(super) struct FootParts<'a> {
+    pub(super) billing: Billing,
     pub(super) hosts_focus: &'a FocusHandle,
     pub(super) settings_focus: &'a FocusHandle,
     pub(super) notices: &'a Entity<NoticesButton>,
@@ -808,8 +965,8 @@ pub(super) struct FootParts<'a> {
 }
 
 /// The rail's foot (`.host-rail-footer`), for the list to draw after its own column, as its last child, over the room
-/// [`rail`] leaves at its bottom: the notices bell, Hosts, the Settings gear, the `?` button and the Expand control
-/// ([`FootParts`] and `kept`'s), in the old foot's order, pinned there while the rail's entries scroll above them, at
+/// [`rail`] leaves at its bottom: the notices bell, optional metered hosts count, Hosts, Settings, Help and Expand
+/// ([`FootParts`] and `kept`'s), pinned there while the rail's entries scroll above them, at
 /// the rail's width and, when `expanded`, each a row with its label. Hosts is pressed and expanded while `hosts_shown`,
 /// toggles the Hosts panel through `list`, and carries the avatars' update badges ([`updates`], read through `cx` like
 /// the palette) as its `↑` and in its name and help. The Expand control toggles the rail's expansion through `list`.
@@ -834,7 +991,7 @@ pub(super) fn foot(
         .left_0()
         .bottom_0()
         .w(expansion::width(expanded))
-        .h(px(FOOT_HEIGHT))
+        .h(px(parts.billing.foot_height()))
         .flex()
         .flex_col()
         .items_start()
@@ -845,6 +1002,7 @@ pub(super) fn foot(
         .bg(theme::color(palette.bg_1))
         // The notices bell first, above Hosts (R-MQG5A: "at the top of the navigation rail's footer, above Hosts").
         .child(parts.notices.clone())
+        .children(parts.billing.button(list, expanded, palette))
         // The glyph at the old `ActionIcon`'s 14 pixels in the button's ink, which its pressed look turns to the
         // inverse. R-Q4HRN: Hosts "exposes its pressed and expanded state". GPUI's driver record has no expanded field,
         // so no in-process test reads the expanded state back; the pressed state is tested, and the button's own
