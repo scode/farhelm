@@ -33,6 +33,30 @@ class OperatorRun(unittest.TestCase):
                         disk_usage=f.run.disk_usage)
         self.flow.create(self.release, runner='skydive')
 
+    def test_restored_desktop_is_closed_only_in_the_owned_gui_guest(self):
+        """A restored sign-in window can obscure Terminal before the first handoff.
+
+        Match only the desktop executable. Helpers and lookalikes must
+        survive, as must every process on the peer.
+        """
+        model = self.f.model
+        runner = model.runner
+
+        def restored(argv, **kwargs):
+            """Expose a restored app alongside a helper and a same-name process elsewhere."""
+            result = runner(argv, **kwargs)
+            if argv[3:4] == ['/bin/ps']:
+                result.stdout = (b'  27 /Applications/ChatGPT.app/Contents/MacOS/ChatGPT\n'
+                                 b'  28 /Applications/ChatGPT.app/Contents/MacOS/ChatGPT Helper\n'
+                                 b'  29 /other/ChatGPT\n')
+            return result
+
+        with self.flow.locked(), patch.object(model, 'runner', restored):
+            self.flow.prepare(FRESH, [])
+            guest = self.flow.selected(FRESH)['guests']['mac']['name']
+            signals = [call for call in model.calls if '/bin/kill' in call]
+            self.assertEqual(signals, [['tart', 'exec', guest, '/bin/kill', '-TERM', '27']])
+
     def test_pending_work_excludes_another_operator_manual_evidence_and_discard(self):
         """Even emergency cleanup must wait for the operator to relinquish the visible desktop."""
         run = self.flow

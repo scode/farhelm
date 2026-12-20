@@ -50,6 +50,11 @@ The provider can reject the requested model on an older client even when the sam
 model inference and native tool use, including the package's companion executables. Adopt replacement bases after
 fresh-clone validation and retain the earlier profile and stopped bases for historical runs.
 
+Before freezing the Mac image, quit setup apps and disable reopening windows at login. Boot a disposable clone to check
+the desktop after login. In particular, a restored ChatGPT sign-in window can obscure Terminal even though Skydive needs
+only the Codex CLI. Skydive setup requests that app's exit in the disposable primary Mac. Leave any remaining unrelated
+windows to the operator under BRICK-TEST's focus rules.
+
 ## Create and supervise a pass
 
 Run from the source checkout. Set `test_run` to a **new** private directory outside repositories, `journal` to the

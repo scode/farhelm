@@ -47,6 +47,43 @@ ORIGIN = 'https://get.farhelm.io'
 # test_upgrade_floor_agrees_with_the_installer_and_helm catches a one-sided raise.
 UPGRADE_FLOOR = 'v0.39.0'
 PROVIDER_BACKOFF = (60, 120, 240)
+
+
+def close_restored_chatgpt(control):
+    """Keep the guest desktop login out of a supervised operator assignment.
+
+    The Mac image can reopen ChatGPT at login. Its sign-in window can
+    obscure Terminal. The command-line agent needs no desktop
+    app, so close only this known executable during disposable setup,
+    before copying any login. Leave the native tester's desktop alone.
+    """
+    executable = b'/Applications/ChatGPT.app/Contents/MacOS/ChatGPT'
+
+    def instances():
+        """Match the executable path, excluding helpers and command arguments."""
+        output = control.command('exec', control.owned('mac'), '/bin/ps', '-axo', 'pid=,comm=',
+                                 capture_output=True).stdout
+        matches = []
+        for line in output.splitlines():
+            fields = line.split(None, 1)
+            if len(fields) == 2 and fields[1] == executable:
+                matches.append(int(fields[0]))
+        return matches
+
+    pids = instances()
+    # An unrelated window can always be moved aside by the operator.
+    # Never escalate to a broader match or a forced quit.
+    if len(pids) != 1 or pids[0] <= 1:
+        return
+    try:
+        control.mutate(['exec', control.owned('mac'), '/bin/kill', '-TERM', str(pids[0])],
+                       'Request ChatGPT desktop exit in the Skydive guest before copying credentials.')
+    except subprocess.CalledProcessError:
+        # The app can exit between ps and the signal. The journal retains
+        # the failed attempt. The operator handles any remaining window.
+        print('Could not close the guest desktop app. Check for unrelated windows.')
+
+
 # Bonus upgrade pairs start from at most this many of the newest eligible
 # stables, whatever the upgrade floor still admits. The maintainer set this cap;
 # each older source would cost another whole pair of guests.
@@ -696,6 +733,7 @@ P0 scheduling and scope are checked before budget probes or clone mutations.
                              'Stage the portable continuity workload only inside the owned Linux guest.',
                              input=(HERE / 'continuity.py').read_bytes())
                 if self.skydive:
+                    close_restored_chatgpt(c)
                     # The operator sees only the public window name and pinned alias.
                     # Only pairs launching real agents need a copy of the login.
                     if pass_id == 'p0-installer-upgrade' or entry['priority'] == 'bonus':
