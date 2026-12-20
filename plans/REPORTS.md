@@ -2,5 +2,4 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`wrapped-link-underline`](reports/wrapped-link-underline.report.md) landed 2026-12-19 in #5767, #5769: Unify multi-row terminal link extent, underline full wrapped links, and fix wrapped-link false warnings
 - [`drift-credential-delivery`](reports/drift-credential-delivery.report.md) landed 2026-12-19 in #5764: Add zero-cost loopback drift tests for Claude and Codex endpoint credential delivery
