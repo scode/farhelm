@@ -166,6 +166,10 @@ Remaining Wave 1 scope:
   Stop and suspend have the helm complete every selected Stop on a host cleanly before suspending once (withholding
   Suspend on any host with a refused, incomplete, or unresolved Stop while keeping other hosts independent). Reconcile
   R-X4PSX, R-G7ACS, R-RY01J, and R-YRP81, and route shared bulk and collective wording through `environment_ui.rs`.
+- **Failed-delete error visibility in sidebar attention (added during Step 1b review, 2026-12-20).** When deleting a
+  disposable environment fails, the sidebar attention row currently shows only **Delete failed** and leaves the
+  provider's error reason in Hosts despite `R-4S0RT`. Surface the actual failure reason directly in sidebar attention
+  without redaction or hiding, keeping Hosts (**Details**) for retry.
 
 ### Wave 2 — Recipes, creation consent, and host-vs-session unification
 
