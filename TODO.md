@@ -45,7 +45,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   session action (Stop, Restart, Replace, Clone, Delete, environment Suspend/Resume, and bulk equivalents) duplicates
   rules across the row menu, open-session header, interrupted card, and bulk controls, and establishing a mandatory
   shared-logic pattern so multiple UI elements controlling the same action cannot drift apart. From plan
-  `disposable-billing-safe-stop`.
+  `disposable-billing-safe-stop`. Plan: `plans/queue/unify-session-action-availability.md`.
 
 ## Plan follow-ups
 
@@ -63,7 +63,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   and `TunnelState` out of `farhelm_proto::tensorlake`, rename Rust `TensorlakeChanging` variants to a provider-neutral
   name that also covers Podman's `starting: true`, re-home R-43KJ4 in `environment/CONTRACT.md`, and preserve
   `"tensorlake-changing"` in serialization, diagnostics, and `farhelm agent hosts` unless an explicit compatibility
-  change is decided). Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+  change is decided). Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan:
+  `plans/queue/disposable-visibility-and-vocab.md`.
 
 - **Step 1d: grouped bulk Suspend, Resume, and Stop and suspend.** Part of finishing Wave 1 in one planning sitting
   (queue ahead of 1c; order `(after 1b)` if 1b's shared type renames would cause rebase churn). Support bulk lifecycle
@@ -74,7 +75,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   once per host, and for grouped Stop and suspend have the helm complete every selected Stop on a host cleanly before
   suspending once (withholding Suspend on any host with a refused, incomplete, or unresolved Stop while keeping other
   hosts independent). Reconcile R-X4PSX, R-G7ACS, R-RY01J, and R-YRP81, and route shared bulk and collective wording
-  through `environment_ui.rs`. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+  through `environment_ui.rs`. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan:
+  `plans/queue/disposable-bulk-lifecycle.md`.
 
 - **Step 1c: auto-suspend idle billed environments.** Part of finishing Wave 1 in one planning sitting (order
   `(after 1b)` and `(after 1d)` so it builds directly on 1b's running-cost policy and cleaned-up `HostView` and covers
