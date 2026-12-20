@@ -287,11 +287,12 @@ Each entry: trigger phrases, the file to read in full before the first action, a
 
 - **P0 trial vX.Y.Z** → `releasing/mac-vm-test/TRIAL.md`. Trial only. Keep disks.
 - **Release brick test** ("brick test release vX.Y.Z", "stop after P0/P1/P2 checks", "did P0/P1/P2 checks succeed?"):
-  `releasing/mac-vm-test/BRICK-TEST.md`. Fence: no publication or promotion. Repair safe harness/setup issues and
-  continue ("Repair and continue" there). OS/CUA/authentication blocks end that attempt. Keep the evidence and repair
-  authorized setup separately, without manual approval or host UI rescue. Delete owned working clones after use,
-  including on failure or early stop. Keep the bases and exported evidence. Never interrupt an operator, force-stop a
-  guest or touch unrelated VMs. `/latest` naming the preceding stable is expected.
+  `releasing/mac-vm-test/BRICK-TEST.md`. Default to user-supervised Skydive. Guest-native on request. Fence: no
+  publication or promotion. Repair safe harness/setup issues and continue ("Repair and continue" there).
+  OS/CUA/authentication blocks end that attempt. Keep the evidence and repair authorized setup separately, without
+  manual approval or host UI rescue. Delete owned working clones after use, including on failure or early stop. Keep the
+  bases and exported evidence. Never interrupt an operator, force-stop a guest or touch unrelated VMs. `/latest` naming
+  the preceding stable is expected.
 - **Releases** (stable, RC or dev releases, fixing forward, advisories, changelog curation): `releasing/AGENTS.md`.
   Fence: no release tag before its base and version are settled with the maintainer, which happens when the release is
   requested, never by stopping later; never reuse or delete a tag; agents never author, run or replace the signing and

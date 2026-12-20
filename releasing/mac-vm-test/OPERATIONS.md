@@ -4,6 +4,11 @@ For the standard **`brick test release vX.Y.Z`** request, start with [BRICK-TEST
 discovers private machine bindings and supplies the handles used below. These lower-level helpers also remain useful for
 bring-up and reconciliation; they do not by themselves produce a release verdict.
 
+By default follow [Supervised Skydive](BRICK-TEST.md#supervised-skydive). The operator binds the exact Tart window
+throughout. Use the staged commands and import the stopped reply with the coordinator. Explicit visual observations
+replace native captures only for Skydive. Keep independent guest measurements. Native preflight, native receipt, native
+retry and CUA instructions below apply only to the explicit guest-native runner.
+
 Safe harness problems are repaired under BRICK-TEST.md's "Repair and continue" rather than ending the whole task. An
 early read-only terminal-host sample returns `status: not-ready`, with no acceptance receipt; establish the named
 prerequisite and sample again. Three deferrals are allowed per attempt. Real command/native failures still close the
@@ -20,11 +25,10 @@ On a two-Mac pair, use the coordinator's guest setup and retain the failed attem
 Record the missing route and actual restored connectivity.
 
 These stdlib Python helpers run on the macOS host and operate only the fresh clones recorded in one private manifest.
-The guest-native tester performs GUI checks; the operator judges its retained evidence. Use Python 3.13+ for the guest
-tester and Python 3.11+ for these host helpers, installed Tart with guest execution support, two stopped private bases
-and an append-only external journal. Bring-up exercised Tart 2.32.1, Python 3.14 on macOS and Python 3.12 inside Linux.
-Install guest prerequisites inside the guests; host installation or network changes require the maintainer's
-authorization.
+The coordinator judges retained evidence for the chosen runner. Use Python 3.13+ for the guest tester and Python 3.11+
+for these host helpers, installed Tart with guest execution support, two stopped private bases and an append-only
+external journal. Bring-up exercised Tart 2.32.1, Python 3.14 on macOS and Python 3.12 inside Linux. Install guest
+prerequisites inside the guests; host installation or network changes require the maintainer's authorization.
 
 ## Prepare the bases
 
@@ -34,7 +38,7 @@ CLIs on its login-shell PATH, and Python and minisign for verification. Neither 
 upgrade floor on runs without it. The Linux base needs key-based SSH, a working systemd user manager, lingering and
 guest privileges for persistent user services.
 
-Install Codex in Linux too. Prepare the official native Mac CUA helper and guest permissions during setup, then prove
+Install Codex in Linux too. For guest-native prepare the official Mac CUA helper and guest permissions, then prove
 native use and genuine agents in disposable validation clones. Keep both bases credential-free; authorized injection
 happens before each test in its working clones. Never collect authentication stores as evidence. Prove Linux's user
 manager through both the command channel and an SSH login. Stop the bases with guest shutdown; verify stopped Tart state
@@ -125,7 +129,7 @@ runnable P0 check must pass before feedback or bonus work, and cleanup rechecks 
 remains incomplete. An observed failure, missing prerequisite or damaged receipt still stops dependent checks. A stable
 release requires discovery.
 
-Actual release checks use `brick_test.py test`, which stages an independent guest executor and checkpoint envelope
+Guest-native release checks use `brick_test.py test`, which stages an independent guest executor and checkpoint envelope
 through this journaled channel. Signature verification, fixture cleanliness and fresh installation use fixed
 command-only children, retaining operation receipts and explicit fixed-execution events without model or native-provider
 calls. GUI checkpoints start a fresh Codex process with shell tools disabled and explicit approval for the guest test
@@ -325,8 +329,9 @@ nor removal of a staged-candidate override.
 
 ## Computer use and continuity
 
-The Tart input workarounds below are for **fixture setup and historical diagnostics only**. During product tests, native
-CUA binds apps directly inside the guest. Keep shared clipboard disabled in either mode.
+Use the Tart binding and focus checks for Skydive. The input workarounds below describe fixture setup and prior
+diagnostics. Never add unassigned commands to a running sequence. Guest-native binds apps directly inside the guest.
+Keep shared clipboard disabled in either mode.
 
 Bind computer use to Tart's **specific Mac clone window**, checking its title before every interaction. Its
 accessibility tree describes the host window, not guest controls. Use screenshots for guest controls and verify each

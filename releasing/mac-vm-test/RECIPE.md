@@ -3,14 +3,17 @@
 For the standard **`brick test release vX.Y.Z`** request, use [BRICK-TEST.md](BRICK-TEST.md) to discover the private
 machine profile, plan all required version pairs and record the checks below.
 
-The host coordinates disposable Tart guests; an independent Codex tester **inside the Mac guest** executes this recipe
-through genuine native CUA. It requires the two prepared base images, command and GUI access to the guests, readiness
-checks, a way to launch the app and capture logs, and lifecycle scripts established by [BRING-UP.md](BRING-UP.md) and
-documented in [OPERATIONS.md](OPERATIONS.md). If any prerequisite is missing, resolve it before testing. The script
-mechanics were exercised on real guests; this procedure still requires evidence for every check and every candidate.
+The host coordinates disposable Tart guests. Use [Supervised Skydive](BRICK-TEST.md#supervised-skydive) by default. For
+this runner, replace every native CUA action below with the corresponding supervised guest action and every required
+image with an explicit observation of that state. Preserve the fixed command evidence. Report results after each reply.
+Native CUA and image instructions apply in full to the explicit guest-native runner. Both require the two prepared base
+images, command and GUI access to the guests, readiness checks, a way to launch the app and capture logs, and lifecycle
+scripts established by [BRING-UP.md](BRING-UP.md) and documented in [OPERATIONS.md](OPERATIONS.md). If any prerequisite
+is missing, resolve it before testing. The script mechanics for supervised full coverage still need a live run. Every
+candidate needs its own evidence.
 
-Each pass gets a fresh macOS clone and a fresh Linux clone. Install and update Farhelm only in the guests. Leave the
-host's live installation and prepared bases untouched. Working clones contain real credentials and must never be
+Each pass gets a fresh Mac and a fresh Linux peer (a second Mac for remote Mac Uninstall). Work only in guests. Leave
+the host's live installation and prepared bases untouched. Working clones contain real credentials and must never be
 published. Store private evidence on the host outside repositories; redact any report you share.
 
 ## Inputs and readiness
@@ -46,10 +49,11 @@ the addendum, and report the versions actually covered.
 Record the genuine agent CLIs selected with the maintainer in the addendum; Codex is the bring-up baseline. Additional
 agents expand coverage and need their own authentication and conversation checks. Name omitted agents in the result.
 
-Before each pass, use BRICK-TEST's supervised `serve` sequence, or OPERATIONS.md's lower-level `control.py init`,
-`clone`, supervised `run`, `ready`, and `network.py` sequence. Establish Mac desktop and SSH readiness and verify the
-Linux systemd user manager. Record guest OS/image versions privately. Confirm no Farhelm binaries or state exist in
-either fresh clone. A broken fixture is “could not run,” not a product pass.
+Before each pass use BRICK-TEST's supervised `serve` sequence. Skydive requires its foreground owner. Only for separate
+fixture setup use OPERATIONS.md's lower-level `control.py init`, `clone`, supervised `run`, `ready`, and `network.py`
+sequence. Establish Mac desktop and SSH readiness and verify the Linux systemd user manager. Record guest OS/image
+versions privately. Confirm no Farhelm binaries or state exist in either fresh clone. A broken fixture is “could not
+run,” not a product pass.
 
 Fixture setup resolves OS/CUA permissions, tester installation and credential-copy consent before a release run. During
 actual checks, a permission, login or tool refusal is a harness bug: stop and retain the failed attempt. Never grant
@@ -114,13 +118,13 @@ establishes only a prerequisite, not successful agent execution.
 3. **Installer upgrade.** On another new pair, install the previous stable with automatic updates disabled and provision
    Linux through that old app. Verify old app/local/remote versions (`old-fixture`). When P1 is in scope, start the old
    sessions it needs (`old-sessions`, P1's first step below), still on the old app; whether or not they start, continue
-   with the upgrade. In a stop-after-P0 run start none. Reobserve `/latest` with `select-update`, then run the verified
-   candidate installer while the old app (and any old sessions) run, with both `FARHELM_VERSION` and
-   `FARHELM_INSTALL_SUMS_FILE` set as in the manual branch below. Require the old app to offer **Restart to update**,
-   use that action, and require a usable candidate app (`update-relaunch`): the owned restart must show a new app
-   process, and the final observation must be that app. This pair leaves the local supervisor's version, and any local
-   Update action, to step 4. Do not manually open the candidate to hide a failed relaunch. This proves installer
-   upgrade, not updater discovery.
+   with the upgrade. In a stop-after-P0 run start none. Reobserve `/latest` at selection (in the assigned
+   `~/trial/upgrade` for Skydive), then run the verified candidate installer while the old app (and any old sessions)
+   run, with both `FARHELM_VERSION` and `FARHELM_INSTALL_SUMS_FILE` set as in the manual branch below. Require the old
+   app to offer **Restart to update**, use that action, and require a usable candidate app (`update-relaunch`): the
+   owned restart must show a new app process, and the final observation must be that app. This pair leaves the local
+   supervisor's version, and any local Update action, to step 4. Do not manually open the candidate to hide a failed
+   relaunch. This proves installer upgrade, not updater discovery.
 4. **Both supervisors upgrade.** On the step 3 fixture, require the local supervisor to connect at the candidate version
    (`local-supervisor-upgrade`). The Mac app normally upgrades its managed local supervisor when it relaunches; observe
    that transition rather than requiring an extra Update click. If the product offers a local Update action, exercise it
@@ -420,10 +424,11 @@ Required permission scopes and approvals (no credential contents):
 
 ## Evidence and report
 
-Send the cumulative status table after each check as described in BRICK-TEST.md, "Record evidence and finish".
+Send the cumulative status table after each import as described in BRICK-TEST.md, "Record evidence and finish".
 
-Collect one screenshot per GUI check, the first launch's app log and any relaunch logs the bring-up capture can actually
-retain, the local supervisor's `supervisor.log` from the state directory when the release writes one, guest
+For Skydive retain the stopped report, machine receipts and bounded diagnostic summaries in the assignment export. For
+guest-native collect one screenshot per GUI check, the first launch's app log and any relaunch logs the bring-up capture
+can actually retain, the local supervisor's `supervisor.log` from the state directory when the release writes one, guest
 `farhelm --version` output, remote supervisor version and command continuity evidence, and diagnostics for failures.
 Copy them to private host storage before teardown. An unavailable relaunch log is a diagnostic coverage gap, not by
 itself a failed functional check. Screenshots and logs can reveal account names, credentials, conversations and
