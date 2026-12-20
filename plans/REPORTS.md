@@ -4,4 +4,3 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`wrapped-link-underline`](reports/wrapped-link-underline.report.md) landed 2026-12-19 in #5767, #5769: Unify multi-row terminal link extent, underline full wrapped links, and fix wrapped-link false warnings
 - [`drift-credential-delivery`](reports/drift-credential-delivery.report.md) landed 2026-12-19 in #5764: Add zero-cost loopback drift tests for Claude and Codex endpoint credential delivery
-- [`acp-drift-tests`](reports/acp-drift-tests.report.md) landed 2026-12-20 in #5780, #5781: Add opt-in drift tests for directly integrated (ACP) agents starting with Antigravity (ACP)
