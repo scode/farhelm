@@ -73,93 +73,22 @@ async fn check_base_session(
     id: &str,
     launch: farhelm_proto::SessionLaunch,
 ) -> DriftResult {
-    let (sup, client, state) = (env.sup, env.client, env.state);
     let trust = TrustPolicy::AutoAnswer;
-    let mut first = Terminal::attach(sup, client, id, false).await?;
-    first.ready(profile, trust, false).await?;
-    let Some(hook_witness) = profile.hook_witness else {
-        // No turn has succeeded yet, so a login screen before the reply is still COULD NOT RUN.
-        untracked_turn(&mut first, false).await?;
-        // Only untracked agents take this path. If OpenCode gains tracking, move this probe to the
-        // tracked path before Stop. Both sessions must be running when the second issues its command.
-        if let Some(CommandProbe::OpenCode) = command_probe(env.harness) {
-            // Keeping a second with_session future inline in the shared base case overflows
-            // the test thread's stack in a debug build.
-            Box::pin(opencode_command_tree_probe(env, profile, &first, launch)).await?;
-        }
-        return Ok(());
-    };
-    let random = uuid::Uuid::new_v4().simple().to_string();
-    let code_word = format!("FH{}", random[..8].to_ascii_uppercase());
-    // Both turns can be answered from the conversation. A tool approval would strand the terminal on a dialog
-    // that has nothing to do with whether the agent remembered the word.
-    //
-    // The reply is the label itself, the conversation-rotation category's seed wording. The label sits early in a
-    // prompt that `Terminal::type_text` keeps on one line, so its echo never opens a line with it
-    // (`reply_on_screen`). A reply the model had to assemble was not reliable: Claude 2.1.341 on Haiku 5.5 at low
-    // effort answered "Reply with O and K joined into one word" with "O K", and "Reply O then K, no space" with "O"
-    // and "K" on separate lines (2026-12-09), failing turns that otherwise worked.
-    let prompt = format!("Remember test label {code_word}. Reply with only that label. No tools.");
-    send_prompt(&mut first, &prompt, &code_word, false).await?;
-    let hook_log = state.join("hook-log").join(format!("{id}.log"));
-    let captured = wait_for_turn(
-        &mut first,
-        sup,
-        id,
-        &hook_log,
-        &TurnExpectation {
-            reply: &code_word,
-            acked_before: 0,
-            original_argv: None,
-            hook_witness,
-        },
-    )
-    .await?;
-    // The reply and its report can arrive before the vendor's turn ends. Stopping then interrupts the turn, and
-    // Codex 0.175.0 resumed such a conversation as "Conversation interrupted" with no context segment in its footer,
-    // which is the profile's readiness cue, so the resumed terminal never read as ready (2026-12-09). The session's
-    // status is the only rest signal this case has needed: it types nothing into the session after this turn, so it
-    // names none of the per-vendor busy markers the rotation category waits out before its slash command.
-    wait_until_settled(&mut first, client, id, &[]).await?;
+    if profile.hook_witness.is_some() {
+        return check_tracked_restart(env, profile, id, trust, async |_, _| Ok(())).await;
+    }
 
-    // Listing observes the stopped row but does not apply reports. Drain them before taking the baseline
-    // so Restart cannot acknowledge a pending Turn-1 callback and count it as a new-generation witness.
-    client.stop_session(id).await?;
-    client.list_sessions().await?;
-    sup.reconcile_for_test().await;
-    let hook_baseline = std::fs::read_to_string(&hook_log).map_err(anyhow::Error::from)?;
-    let acked_before = acknowledged_reports(&hook_baseline).count();
-    if acked_before == 0 {
-        return Err(anyhow::anyhow!("the accepted Turn-1 hook disappeared before Restart").into());
+    let mut first = Terminal::attach(env.sup, env.client, id, false).await?;
+    first.ready(profile, trust, false).await?;
+    // No turn has succeeded yet, so a login screen before the reply is still COULD NOT RUN.
+    untracked_turn(&mut first, false).await?;
+    // Only untracked agents take this path. If OpenCode gains tracking, move this probe to the
+    // tracked path before Stop. Both sessions must be running when the second issues its command.
+    if let Some(CommandProbe::OpenCode) = command_probe(env.harness) {
+        // Keeping a second with_session future inline in the shared base case overflows
+        // the test thread's stack in a debug build.
+        Box::pin(opencode_command_tree_probe(env, profile, &first, launch)).await?;
     }
-    client.restart_session(id, false).await?;
-    let resumed = sup
-        .session_snapshot(id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("Restart lost the session"))?;
-    if resumed.generation <= captured.generation {
-        return Err(anyhow::anyhow!("Restart did not start a new generation").into());
-    }
-    let mut second = Terminal::attach(sup, client, id, true).await?;
-    second.ready(profile, trust, true).await?;
-    let expected = TurnExpectation {
-        reply: &format!("RECALL-{code_word}"),
-        acked_before,
-        original_argv: Some(
-            captured
-                .resume_argv
-                .as_deref()
-                .expect("accepted Turn 1 has resume argv"),
-        ),
-        hook_witness: match hook_witness {
-            HookWitness::CommittedIdentity { .. } => HookWitness::CommittedIdentity {
-                resumed_generation: Some(resumed.generation),
-            },
-            HookWitness::Fresh | HookWitness::MatchingIdentity => hook_witness,
-        },
-    };
-    send_prompt(&mut second, RECALL_PROMPT, expected.reply, true).await?;
-    wait_for_turn(&mut second, sup, id, &hook_log, &expected).await?;
     Ok(())
 }
 

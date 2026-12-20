@@ -21,6 +21,7 @@ python3 -B scripts/run-harness-drift.py --no-upgrade --category screen_status
 python3 -B scripts/run-harness-drift.py --no-upgrade --category subagent_rejection
 python3 -B scripts/run-harness-drift.py --no-upgrade --category prompt_delivery
 python3 -B scripts/run-harness-drift.py --no-upgrade --category browser_opener
+python3 -B scripts/run-harness-drift.py --no-upgrade --category wrapper_prefix
 python3 -B scripts/run-harness-drift.py --no-upgrade --category acp_base --category acp_mid_turn_prompt
 python3 -B scripts/run-harness-drift.py --upgrade-only
 ```
@@ -46,7 +47,7 @@ before the first successful turn gives COULD NOT RUN. After a successful turn, a
   turn and checks that the same command process exits before the test deletes the session.
 
 Use `--harness grok` for Grok Build 2.x. This is the drift runner's name. Farhelm's launch choice is
-`--agent grok-build`. To check all eight Grok cases on the installed version, run
+`--agent grok-build`. To check all Grok cases on the installed version, run
 `python3 -B scripts/run-harness-drift.py --no-upgrade --harness grok --category all`.
 
 `--list` builds the e2e binary and prints the discovered `category/harness` pairs without starting agents or upgrading
@@ -60,6 +61,13 @@ report. It then stops the session, records how many hook reports were accepted, 
 arguments. The resumed agent must recall the code word in a second reply. Farhelm must also accept a new hook report
 that leaves the original resume arguments intact. The Codex, Antigravity and Grok checks require a committed report for
 the resumed generation and its conversation ID.
+
+`wrapper_prefix` repeats that two-turn check for all eight tracked terminal agents. It puts `env` and `bash -c` in front
+of the agent and checks that the agent inherits a test variable on both launches. For Claude, Codex, Muse and
+Antigravity the shell stays alive as the agent's parent. For Grok Build, OMP, Goose and Pi the shell replaces itself
+with the agent using `exec`. Codex also runs a separate probe to find its home directory, and the same wrapper must pass
+that probe through. The case's wrapper writes nothing to the probe's output and fails the probe if it receives a session
+token or supervisor socket.
 
 OpenCode has no conversation tracking. Its base case launches with its YOLO flag, answers a workspace trust question if
 one appears, sends a short prompt and waits for its reply on screen. When an OpenCode case leaves Model blank, its

@@ -1386,9 +1386,101 @@ async fn wait_for_turn_matching(
     }
 }
 
+/// Restart must recall the label from the first turn and accept a new report for the resumed session.
+/// Run each category's launch checks as soon as the composer is ready, before spending a turn. The second
+/// argument to `after_ready` is false on Start and true on Restart. The caller owns cleanup via `with_session`.
+async fn check_tracked_restart(
+    env: &DriftEnv<'_>,
+    profile: &Harness,
+    id: &str,
+    trust: TrustPolicy<'_>,
+    mut after_ready: impl AsyncFnMut(&mut Terminal<'_>, bool) -> DriftResult,
+) -> DriftResult {
+    let hook_witness = profile
+        .hook_witness
+        .expect("Restart requires a tracked agent");
+    let (sup, client, state) = (env.sup, env.client, env.state);
+    let mut first = Terminal::attach(sup, client, id, false).await?;
+    first.ready(profile, trust, false).await?;
+    after_ready(&mut first, false).await?;
+    let random = uuid::Uuid::new_v4().simple().to_string();
+    let code_word = format!("FH{}", random[..8].to_ascii_uppercase());
+    // Both turns can be answered from the conversation. A tool approval would strand the terminal on a dialog
+    // that has nothing to do with whether the agent remembered the word.
+    //
+    // The reply is the label itself, the conversation-rotation category's seed wording. The label sits early in a
+    // prompt that `Terminal::type_text` keeps on one line, so its echo never opens a line with it
+    // (`reply_on_screen`). A reply the model had to assemble was not reliable: Claude 2.1.341 on Haiku 5.5 at low
+    // effort answered "Reply with O and K joined into one word" with "O K", and "Reply O then K, no space" with "O"
+    // and "K" on separate lines (2026-12-09), failing turns that otherwise worked.
+    let prompt = format!("Remember test label {code_word}. Reply with only that label. No tools.");
+    send_prompt(&mut first, &prompt, &code_word, false).await?;
+    let hook_log = state.join("hook-log").join(format!("{id}.log"));
+    let captured = wait_for_turn(
+        &mut first,
+        sup,
+        id,
+        &hook_log,
+        &TurnExpectation {
+            reply: &code_word,
+            acked_before: 0,
+            original_argv: None,
+            hook_witness,
+        },
+    )
+    .await?;
+    // The reply and its report can arrive before the vendor's turn ends. Stopping then interrupts the turn, and
+    // Codex 0.175.0 resumed such a conversation as "Conversation interrupted" with no context segment in its footer,
+    // which is the profile's readiness cue, so the resumed terminal never read as ready (2026-12-09). The session's
+    // status is the only rest signal this case has needed: it types nothing into the session after this turn, so it
+    // names none of the per-vendor busy markers the rotation category waits out before its slash command.
+    wait_until_settled(&mut first, client, id, &[]).await?;
+
+    // Listing observes the stopped row but does not apply reports. Drain them before taking the baseline
+    // so Restart cannot acknowledge a pending Turn-1 callback and count it as a new-generation witness.
+    client.stop_session(id).await?;
+    client.list_sessions().await?;
+    sup.reconcile_for_test().await;
+    let hook_baseline = std::fs::read_to_string(&hook_log).map_err(anyhow::Error::from)?;
+    let acked_before = acknowledged_reports(&hook_baseline).count();
+    if acked_before == 0 {
+        return Err(anyhow::anyhow!("the accepted Turn-1 hook disappeared before Restart").into());
+    }
+    client.restart_session(id, false).await?;
+    let resumed = sup
+        .session_snapshot(id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Restart lost the session"))?;
+    if resumed.generation <= captured.generation {
+        return Err(anyhow::anyhow!("Restart did not start a new generation").into());
+    }
+    let mut second = Terminal::attach(sup, client, id, true).await?;
+    second.ready(profile, trust, true).await?;
+    after_ready(&mut second, true).await?;
+    let expected = TurnExpectation {
+        reply: &format!("RECALL-{code_word}"),
+        acked_before,
+        original_argv: Some(
+            captured
+                .resume_argv
+                .as_deref()
+                .expect("accepted Turn 1 has resume argv"),
+        ),
+        hook_witness: match hook_witness {
+            HookWitness::CommittedIdentity { .. } => HookWitness::CommittedIdentity {
+                resumed_generation: Some(resumed.generation),
+            },
+            HookWitness::Fresh | HookWitness::MatchingIdentity => hook_witness,
+        },
+    };
+    send_prompt(&mut second, RECALL_PROMPT, expected.reply, true).await?;
+    wait_for_turn(&mut second, sup, id, &hook_log, &expected).await?;
+    Ok(())
+}
+
 /// Disable OMP's automatic install for both start and resume without editing its saved settings.
 /// Preserve the caller's config overlays and append only this launch's update override.
-fn omp_update_override(state: &Path) -> anyhow::Result<Vec<String>> {
+fn omp_update_override(state: &Path) -> anyhow::Result<String> {
     let overlay = state.join("drift-omp.yml");
     std::fs::write(&overlay, "update:\n  auto: false\n")?;
     let mut overlays: Vec<_> = std::env::var_os("PI_CONFIG_FILES")
@@ -1401,7 +1493,7 @@ fn omp_update_override(state: &Path) -> anyhow::Result<Vec<String>> {
         .to_str()
         .ok_or_else(|| anyhow::anyhow!("OMP config paths are not UTF-8"))?;
     let word = format!("PI_CONFIG_FILES={paths}");
-    Ok(vec!["env".into(), shell_words::quote(&word).into_owned()])
+    Ok(shell_words::quote(&word).into_owned())
 }
 
 /// The private supervisor and workspace a category borrows for its sessions. A named start can reuse the same
@@ -1619,15 +1711,15 @@ fn update_override_prefix(
     update_override: Option<UpdateOverride>,
     state: &Path,
 ) -> anyhow::Result<Option<Vec<String>>> {
-    match update_override {
+    // All overrides are assignments. Keep the one leading env here so the fixture can append more assignments.
+    let assignment = match update_override {
         // Documented at https://code.claude.com/docs/en/env-vars; it leaves the user's own settings alone.
-        Some(UpdateOverride::Claude) => {
-            Ok(Some(vec!["env".into(), "DISABLE_AUTOUPDATER=1".into()]))
-        }
-        Some(UpdateOverride::Muse) => Ok(Some(vec!["env".into(), "MUSE_NO_AUTO_UPDATE=1".into()])),
-        Some(UpdateOverride::Omp) => omp_update_override(state).map(Some),
-        None => Ok(None),
-    }
+        Some(UpdateOverride::Claude) => "DISABLE_AUTOUPDATER=1".into(),
+        Some(UpdateOverride::Muse) => "MUSE_NO_AUTO_UPDATE=1".into(),
+        Some(UpdateOverride::Omp) => omp_update_override(state)?,
+        None => return Ok(None),
+    };
+    Ok(Some(vec!["env".into(), assignment]))
 }
 
 /// The latest OpenAI Luna on OpenRouter, through OpenRouter's own alias for it: a very cheap model that the
@@ -1713,12 +1805,43 @@ async fn with_drift_supervisor_using(
     .await
 }
 
+/// Apply the fixture's environment after the login shell has read its startup files. In particular, both
+/// Grok launches must read the same mirror that received the hooks. The fixture contributes only flagless
+/// `env` assignments, so a category starting with another such `env` can share the same invocation.
+fn compile_drift_launch(
+    mut selection: LaunchSelection,
+    update_override: Option<UpdateOverride>,
+    state: &Path,
+    grok_home: Option<&Path>,
+) -> anyhow::Result<farhelm_proto::SessionLaunch> {
+    let mut prefix = update_override_prefix(update_override, state)?.unwrap_or_default();
+    let mut entries = drift_launch_env(selection.harness, selection.model.as_deref());
+    if let Some(home) = grok_home {
+        let path = home
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("Grok home is not UTF-8: {}", home.display()))?;
+        entries.push(shell_words::quote(&format!("GROK_HOME={path}")).into_owned());
+    }
+    if !entries.is_empty() && prefix.is_empty() {
+        prefix.push("env".into());
+    }
+    prefix.extend(entries);
+    if !prefix.is_empty() {
+        let wrapper = selection.wrapper_prefix.take().unwrap_or_default();
+        let combined = wrapper.first().is_some_and(|word| word == "env")
+            && farhelm_proto::yolo::effective_program_index(&wrapper).is_some();
+        prefix.extend(wrapper.into_iter().skip(usize::from(combined)));
+        selection.wrapper_prefix = Some(prefix);
+    }
+    farhelm_helm::compile_agent_launch(selection).map_err(anyhow::Error::msg)
+}
+
 /// Direct agents need the same private configuration and teardown as terminal agents. Taking just the
 /// executable and update policy here lets them use that setup without inventing a screen profile.
 async fn with_drift_supervisor_core(
     binary: &str,
     update_override: Option<UpdateOverride>,
-    mut selection: LaunchSelection,
+    selection: LaunchSelection,
     extra_config: Option<ExtraPrivateConfig>,
     mut seams: SupervisorSeams,
     run: impl AsyncFnOnce(DriftEnv<'_>, farhelm_proto::SessionLaunch) -> DriftResult,
@@ -1747,22 +1870,12 @@ async fn with_drift_supervisor_core(
     }
     // State reaps the terminal or agent host if startup fails, and drops before the workspace and configuration.
     let state = farhelm_teststate::tempdir().map_err(anyhow::Error::from)?;
-    let mut prefix = update_override_prefix(update_override, state.path())?.unwrap_or_default();
-    if let Some(home) = &seams.grok_home {
-        // Set GROK_HOME in the launch wrapper after the login shell has loaded its startup files. Start and Restart
-        // must read the same mirror where the test installed its hooks.
-        prefix.extend(["env".into(), format!("GROK_HOME={}", home.display())]);
-    }
-    let launch_env = drift_launch_env(harness, selection.model.as_deref());
-    if !launch_env.is_empty() {
-        prefix.push("env".into());
-        prefix.extend(launch_env);
-    }
-    if !prefix.is_empty() {
-        prefix.extend(selection.wrapper_prefix.take().unwrap_or_default());
-        selection.wrapper_prefix = Some(prefix);
-    }
-    let launch = farhelm_helm::compile_agent_launch(selection).map_err(anyhow::Error::msg)?;
+    let launch = compile_drift_launch(
+        selection,
+        update_override,
+        state.path(),
+        seams.grok_home.as_deref(),
+    )?;
     let (sup, client, accepting) = serving_supervisor(state.path(), seams).await;
     let session_cleanup = SessionCleanup::default();
     let result = AssertUnwindSafe(async {
@@ -1907,6 +2020,7 @@ mod reasoning_effort;
 mod screen_status;
 mod subagent_rejection;
 mod workspace_trust;
+mod wrapper_prefix;
 
 #[cfg(test)]
 mod tests {
