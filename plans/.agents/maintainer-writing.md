@@ -51,6 +51,7 @@ In a later round, a "since the last review" section comes first and names which 
 dropped.
 
 For a plan with a `## Effort` section, use the open questions and possible follow-ups section to answer the plan's
-reassessment question. Say what the evidence changed, including any reason to abandon the proposed direction. Recommend
-stopping or describe one independently useful next step and what it would tell us. Leave the decision to the maintainer
-at review.
+reassessment questions. Say what the evidence changed, including any reason to abandon the proposed direction. Recommend
+stopping or suggest how far ahead to plan in the next sitting based on what is now clear versus still uncertain (several
+separate TODOs/plans when multiple pieces are clear, or a single step if uncertainty is still high) and what that work
+would cover. Leave the decision to the maintainer at review.

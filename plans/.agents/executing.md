@@ -214,8 +214,8 @@ a usage error (exit 2) is a bad command line to fix and rerun, as that file says
     any affected hardcoded-string unit tests (and GUI goldens if rendered scenes changed), verify affected tests pass
     and check `.agents/spec-compliance-review.md`, "Repeating a review" (pure UI-copy fixes close locally under Tier 0;
     run Tier 1b `--since` only if a spec rule's scope changed). For a plan with a `## Effort` section, confirm the
-    completed TODO is gone, leave the brief alone and include the reassessment in the report. Never take the next step
-    on the strength of the brief or create a TODO for it. Before writing the report, fold any small, obvious,
+    completed TODO(s) are gone, leave the brief alone and include the reassessment in the report. Never take later steps
+    on the strength of the brief or create TODOs for them. Before writing the report, fold any small, obvious,
     unambiguous detail you or a reviewer noticed into the owning PR instead of leaving it as a report leftover
     (`plans/AGENTS.md`, "Trivial fixes go in the work, not the report"). Then write the report
     (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"), saying what the spec-compliance review

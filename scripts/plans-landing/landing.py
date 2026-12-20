@@ -799,11 +799,16 @@ def cmd_land_docs_prs(ctx: Ctx, args) -> None:
 
 
 def review_efforts(ctx: Ctx, slugs: list[str]) -> dict[str, tuple[str, str]]:
-    """Use the board's plan parser even after the last code PR has removed the source TODO."""
+    """Map every requested plan awaiting review to its `(effort_slug, title)` pair.
+
+    Reads the board's own plan parser rather than TODO.md, because the last code PR has normally removed the source TODO
+    by the time the report reaches review. Reads `review_plans` directly so an effort with multiple plans awaiting
+    review (or another plan still queued) maps every one of them.
+    """
     result = ctx.run([sys.executable, "-B", str(SCRIPT_CHECKOUT / "scripts/todo-picker.py"),
                       "--todo", str(ctx.checkout / "TODO.md"), "efforts", "--review", *slugs])
-    return {row["plan"]: (slug, row["title"]) for slug, row in json.loads(result.stdout).items()
-            if row["state"] == "review"}
+    return {plan: (slug, row["title"]) for slug, row in json.loads(result.stdout).items()
+            for plan in row["review_plans"]}
 
 
 def require_review_record(ctx: Ctx, plan: str) -> None:
@@ -854,9 +859,9 @@ def effort_picker(repo: str, plan: dict, effort: str, title: str) -> str:
         f'<h3>What next for <a href="{url}">{e(title)}</a>?</h3>'
         f'<p>{e(recommendation)}</p>'
         '<p>Approve above to close this plan. Leave blank to keep an earlier decision or decide later. '
-        'Continue puts the agreed next step on the TODO list after approval.</p>'
+        'Continue captures any agreed next TODO(s) or keeps existing work moving.</p>'
         f'<div data-pick="effort:{e(plan["slug"])}" data-label="{e(title)}" '
-        'data-placeholder="Next step, change of direction or question">'
+        'data-placeholder="Next steps, change of direction or question">'
         '<span data-value="continue">Continue</span>'
         '<span data-value="reconsider">Reconsider</span>'
         '<span data-value="pause">Pause</span>'

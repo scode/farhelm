@@ -2,7 +2,8 @@
 """Extract unplanned TODO entries and show efforts across planning, landing and review.
 
 `check` validates references. `efforts` prints the same board's effort summaries, including open efforts with
-no current step. The latter need a decision even if there is no report left to review. See efforts/AGENTS.md.
+no active TODO, queued plan or unapproved report. The latter need a decision even if there is no report left to
+review. See efforts/AGENTS.md.
 Only a final Plan assignment after all nested bullets takes an item out of selection. "From plan" records
 history. With a queue next to TODO.md, discovery warns about stale assignments and still skips those items.
 For standalone --todo copies only the syntax is available. Run check in the checkout to verify the links.
@@ -61,7 +62,7 @@ import importlib.util
 import json
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_BUCKET = "Near term"
@@ -197,18 +198,19 @@ def parse_bucket(todo_text: str, bucket: str, *, require_keys: bool = True) -> l
 
 @dataclass
 class Effort:
-    """The brief owns the disposition. The board derives todo, queued, review or check source from links.
+    """The brief owns the disposition. The board derives active TODOs, plans, reports and stale sources from links.
 
-    Without a link an open effort needs reassessment. Paused and finished efforts keep their disposition.
-    Review takes precedence while a pause or finish has been recorded but approval has yet to land.
+    An effort may have multiple linked TODOs and plans in flight at once. Without any linked TODO, queued plan or
+    unapproved report, an open effort needs reassessment. Paused and finished efforts keep their disposition, though
+    any plan still awaiting review takes precedence in `state` until approval.
     """
 
     title: str
     disposition: str
-    todo: str | None = None
-    bucket: str | None = None
-    plan: str | None = None
-    queue_state: str | None = None
+    unplanned_todos: list[dict[str, str]] = field(default_factory=list)
+    plans: list[dict[str, str]] = field(default_factory=list)
+    review_plans: list[str] = field(default_factory=list)
+    stale_todos: list[dict[str, str]] = field(default_factory=list)
     state: str = "reassess"
 
 
@@ -255,11 +257,17 @@ def plan_links(queue: Path, selected: set[str] | None) -> dict[str, str]:
 
 def check_board(root: Path, todo_text: str, *, strict: bool = True,
                 review: set[str] | None = None) -> dict[str, Effort]:
-    """A stale assignment hides work indefinitely. Check the queue before trusting a skip.
+    """Validate TODO assignments and effort links against the plans queue and reports, returning every effort's state.
 
-    A landed plan still has a file until review. Only INDEX membership means it can still address this TODO.
-    Between abandonment and the source PR an assignment can legitimately dangle. Discovery warns and
-    keeps the source out of the picker. The explicit check fails so the problem stays visible.
+    A landed plan still has a file until review, so only INDEX membership means it can still address a TODO. Between
+    abandonment and the source PR an assignment can legitimately dangle: discovery (`strict=False`) warns and keeps the
+    source out of selection, while `check` (`strict=True`) fails so the problem stays visible.
+
+    An effort may hold multiple linked TODOs, queued plans and unapproved reports at once, as long as its brief is open
+    for active work and every TODO assigned to a plan agrees with that plan's `## Effort` link. `state` summarizes the
+    highest-attention condition (`check source` > `review` > paused/finished disposition > `queued` > `todo` >
+    `reassess`); callers that need all unplanned TODOs or review plans read those lists directly rather than filtering
+    by `state`.
     """
     queue = root / "plans/queue"
     index = (queue / "INDEX.md").read_text(encoding="utf-8")
@@ -273,15 +281,14 @@ def check_board(root: Path, todo_text: str, *, strict: bool = True,
         if slug not in efforts:
             raise PickerError(f"{plan}: missing effort {slug}")
         effort = efforts[slug]
-        if effort.plan:
-            raise PickerError(f"{slug}: multiple plans ({effort.plan}, {plan})")
         if plan not in active and plan not in landed:
             raise PickerError(f"{plan}: missing queue or report entry")
         if plan in active and effort.disposition != "open":
             raise PickerError(f"{plan}: queued plan needs an open effort")
-        effort.plan = plan
-        effort.queue_state = active.get(plan)
-        effort.state = "queued" if plan in active else "review"
+        if plan in active:
+            effort.plans.append({"slug": plan, "queue_state": active[plan]})
+        else:
+            effort.review_plans.append(plan)
 
     stale = []
     for bucket in bucket_names(todo_text):
@@ -295,18 +302,33 @@ def check_board(root: Path, todo_text: str, *, strict: bool = True,
                 if entry.effort not in efforts:
                     raise PickerError(f"{entry.key}: missing effort {entry.effort}")
                 effort = efforts[entry.effort]
-                if effort.todo:
-                    raise PickerError(f"{entry.effort}: multiple TODOs ({effort.todo}, {entry.key})")
                 if effort.disposition != "open":
                     raise PickerError(f"{entry.key}: {entry.effort} is {effort.disposition}")
-                if entry.plan != effort.plan and not (dangling and not effort.plan):
-                    raise PickerError(f"{entry.key}: {entry.effort} needs a matching plan ({effort.plan})")
-                effort.todo = entry.key
-                effort.bucket = bucket
+                if entry.plan and not dangling:
+                    plan_effort = linked_plans.get(entry.plan)
+                    if plan_effort != entry.effort:
+                        raise PickerError(
+                            f"{entry.key}: plan {entry.plan} does not link to effort {entry.effort} ({plan_effort})"
+                        )
                 if dangling:
-                    effort.state = "check source"
+                    effort.stale_todos.append({"bucket": bucket, "key": entry.key, "plan": entry.plan})
                 elif not entry.plan:
-                    effort.state = "todo"
+                    effort.unplanned_todos.append({"bucket": bucket, "key": entry.key})
+
+    for effort in efforts.values():
+        if effort.stale_todos:
+            effort.state = "check source"
+        elif effort.review_plans:
+            effort.state = "review"
+        elif effort.disposition != "open":
+            effort.state = effort.disposition
+        elif effort.plans:
+            effort.state = "queued"
+        elif effort.unplanned_todos:
+            effort.state = "todo"
+        else:
+            effort.state = "reassess"
+
     if stale and strict:
         raise PickerError("\n".join(stale))
     for warning in stale:
@@ -628,7 +650,7 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     check_board(args.todo.parent, todo_text, strict=False)
                 except PickerError as err:
-                    # A malformed link in another bucket may be a duplicate of one here. Don't guess
+                    # A malformed brief or link elsewhere makes effort discovery untrustworthy. Don't guess
                     # which effort is safe. The requested bucket itself passed syntax checks above.
                     print(f"skipping effort steps until the board is repaired: {err}", file=sys.stderr)
                     doc["entries"] = [entry for entry in doc["entries"] if "effort" not in entry]
