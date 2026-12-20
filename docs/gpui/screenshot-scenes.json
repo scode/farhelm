@@ -3184,7 +3184,12 @@
     },
     {
       "golden": "settings-import-question",
-      "title": "The configuration import question for another version's file, with a sandbox to delete first",
+      "title": "Importing three outbound tunnels across two SSH hosts from another version's file, with a sandbox to delete first",
+      "reference": null
+    },
+    {
+      "golden": "settings-import-clears-tunnels",
+      "title": "The import warning when the file contains no SSH host tunnels and importing would clear the saved ones",
       "reference": null
     },
     {
@@ -3308,6 +3313,11 @@
       "reference": "hosts-panel-details"
     },
     {
+      "golden": "hosts-panel-ssh-tunnels",
+      "title": "Two connected SSH hosts with outbound tunnels, one forwarding and one with a port already in use",
+      "reference": null
+    },
+    {
       "golden": "hosts-panel-host-unreachable",
       "title": "The Hosts panel with Details on and one host failing to connect: its phase, attempt and SSH error",
       "reference": "hosts-panel-host-unreachable"
@@ -3344,8 +3354,13 @@
     },
     {
       "golden": "host-settings-dialog-end",
-      "title": "The host settings dialog's last page, Credentials, with nothing chosen",
+      "title": "The Credentials page of Host settings with nothing chosen",
       "reference": "host-settings-dialog-end"
+    },
+    {
+      "golden": "host-settings-tunnels",
+      "title": "An unsaved outbound tunnel in Host settings with the shared host warning and Save and Discard controls",
+      "reference": null
     },
     {
       "golden": "host-add-dialog",

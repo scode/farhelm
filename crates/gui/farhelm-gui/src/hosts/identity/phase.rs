@@ -157,14 +157,16 @@ pub(crate) fn tone(state: &HostStateView) -> Tone {
 }
 
 /// The tone of `host`'s phase as its row and its rail avatar show it: [`tone`], except that a host whose credentials
-/// were not delivered ([`credential_warning`]), or a connected host whose forwards failed ([`tunnels_failed`]), reads
+/// were not delivered ([`credential_warning`]), or a connected host whose forwards failed ([`tunnel_warning`]), reads
 /// [`Tone::Advisory`], as the old row and rail turned such a host amber. A phase that is already
 /// [`Tone::Attention`] keeps it: the host stays unusable until someone acts, and an amber dot would understate that
 /// (R-X5SGW, the dot keeps the phase's meaning). The words stay the phase's either way: delivery and forwarding are
 /// independent of the supervisor's connection, and the details say what failed.
 pub(crate) fn host_tone(host: &HostView) -> Tone {
     let phase = tone(&host.state);
-    if phase != Tone::Attention && (credential_warning(host).is_some() || tunnels_failed(host)) {
+    if phase != Tone::Attention
+        && (credential_warning(host).is_some() || tunnel_warning(host).is_some())
+    {
         return Tone::Advisory;
     }
     phase
@@ -193,34 +195,29 @@ pub(crate) fn credential_warning(host: &HostView) -> Option<&str> {
         })
 }
 
-/// The forwards a sandbox or an environment keeps for its recipe's tunnels, with their health, where the helm reports
-/// any: the environment's when the host is one, else the sandbox's.
+/// The helm reports live mappings and health on the SSH host entry or the nested environment view.
+/// A saved list can already have changed while the helm reconnects, so it can't tell us what's listening.
 fn tunnels(host: &HostView) -> Option<&TunnelView> {
-    host.environment
+    host.tunnels
         .as_ref()
-        .and_then(|environment| environment.tunnels.as_ref())
-        .or_else(|| {
-            host.tensorlake
-                .as_ref()
-                .and_then(|sandbox| sandbox.tunnels.as_ref())
-        })
+        .or_else(|| host.environment.as_ref()?.tunnels.as_ref())
+        .or_else(|| host.tensorlake.as_ref()?.tunnels.as_ref())
 }
 
-/// Whether a connected host's forwards failed or are retrying after a failure (the old `tunnels::failed`): agents may
-/// work while their inference endpoint is unreachable, so the row and the rail show it beside a connection that is
-/// fine. Forwards still starting up, with no failure yet, claim nothing.
-pub(crate) fn tunnels_failed(host: &HostView) -> bool {
-    matches!(host.state, HostStateView::Connected { .. })
-        && tunnels(host).is_some_and(|view| {
-            matches!(
-                view.state,
-                TunnelState::Failed { .. }
-                    | TunnelState::Retrying {
-                        reason: Some(_),
-                        ..
-                    }
-            )
-        })
+/// A connected host's agents may work even while their inference endpoint is unreachable. Warn on all
+/// three surfaces, but only promise a retry on the rail when the helm reports one. An unreadable saved
+/// list, for instance, fails without a retry. The initial connection attempt has no failure yet.
+pub(crate) fn tunnel_warning(host: &HostView) -> Option<&'static str> {
+    if !matches!(host.state, HostStateView::Connected { .. }) {
+        return None;
+    }
+    match &tunnels(host)?.state {
+        TunnelState::Failed { .. } => Some("tunnels failed"),
+        TunnelState::Retrying {
+            reason: Some(_), ..
+        } => Some("tunnels failed, retrying"),
+        TunnelState::Up | TunnelState::Retrying { reason: None, .. } => None,
+    }
 }
 
 /// The hover on a phase's words: for a host running a newer Farhelm, both builds (and both protocols for a skew) and
@@ -294,10 +291,9 @@ pub(crate) enum Kind {
     Remedy,
 }
 
-/// The lines a row shows when its details are open, in the old order: for a sandbox or an environment, the machine
-/// behind it (its name, recipe, container host and size) and its forwards' health with one line per forward; for any
-/// host with Farhelm-managed credentials (an ordinary SSH host's own or an environment's), why they were not delivered;
-/// the destination behind an alias; the evidence for the phase; and the remedy where
+/// An environment's details open with its name, recipe, container host and size. On both environment
+/// and ordinary SSH hosts, live tunnel health and one line per mapping precede any credential delivery
+/// warning. Then come the destination behind an alias, the evidence for the phase and the remedy where
 /// waiting will not help. `twin` names another host by id, as the duplicate lines mention the entry that holds the
 /// same machine, or `None` when the registry does not list it. `zone` is the viewer's time zone, for the times the
 /// evidence gives.
@@ -688,7 +684,7 @@ pub(crate) fn remedy(
         }
         HostStateView::IdentityMismatch { .. } => Some(line.text(
             "Choose Adopt from this host's menu, or fix its SSH destination in Host settings. Adopting resets \
-             this host's permissions to ask and clears its saved credentials.",
+             this host's permissions to ask and clears its saved credentials and configured outbound tunnels.",
         )),
         HostStateView::OwnedElsewhere { .. } => Some(line.text(
             "Use Take over in Hosts to manage this host and its sessions from this Farhelm.",

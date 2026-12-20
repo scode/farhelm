@@ -1,5 +1,5 @@
 //! The host settings dialog: one host's connection, identity mark, checkout folder, permissions and, on an ordinary SSH
-//! host, its credentials, opened from its actions menu.
+//! host, its credentials and outbound tunnels. Open it from the host's actions menu.
 //!
 //! R-G8CKR and R-MQYRV (every host's settings dialog, its destination, alias, identity appearance and Checkouts
 //! section), `CONTRACT/checkouts.md` (a host's own checkout folder), `CONTRACT/agent-cli-approvals.md` (the
@@ -11,11 +11,11 @@
 //! - **The frame.** 720 by 600 pixels, capped by the window, split like Settings: a pinned header (the host's mark in
 //!   its tile, its name, its phase and the build it reports, and the "Close host settings" control), a section sidebar
 //!   on the left, the shown section's page on the right with its heading pinned above its own scrolling body, and a
-//!   pinned footer. The sections keep the old order: Connection, Appearance (where the host's kind supports it),
-//!   Checkouts, Permissions, then Credentials where the host offers it. One page shows at a time ([`Page`]); the
+//!   pinned footer. The sections are Connection, Appearance (where the host's kind supports it),
+//!   Checkouts, Permissions, then Credentials and Tunnels on ordinary SSH hosts. One page shows at a time. The
 //!   sidebar and the page body scroll on their own, and Settings' card, tile, page pane and unsaved-dot helpers draw
 //!   them, so the two dialogs look alike.
-//! - **Switching sections** keeps everything the dialog made at opening (the folder field, the Credentials section,
+//! - **Switching sections** keeps everything the dialog made at opening (the folder field, Credentials, Tunnels,
 //!   every draft, save out and outcome line), so a page shows them again on return. The one exception is an idle open
 //!   Connection field: switching away cancels it, so Escape on another page never closes a field nobody can see. An
 //!   open field whose save is out stays open, hidden, until that save settles. The page body starts at its top.
@@ -27,7 +27,7 @@
 //!   helm's answer that the change waits for a setup or Update running on the host. Escape closes an open field rather
 //!   than the dialog, and does nothing while its save is in flight.
 //!   SSH hosts also have a Tailscale switch, which saves on its own route and reconnects the host on success.
-//! - **During a launch.** Destination and Tailscale edits wait while a session launch is in flight.
+//! - **During a launch.** Destination, Tailscale and tunnel saves wait while a session launch is in flight.
 //!   A destination's Save sends nothing while a session launch is in flight
 //!   ([`super::launch_in_flight`]), and its row says "Destination: not started, a session launch is in progress;
 //!   try again when it finishes", the draft kept as typed. The Tailscale switch keeps the pushed value in that case.
@@ -45,11 +45,13 @@
 //!   Permissions so Checkouts stays between Appearance and Permissions: the host's own GitHub token and Claude Code and
 //!   Codex None or API endpoint, saved together with the footer's Save ([`credentials`], whose module docs hold its
 //!   rules), a view of its own made with the dialog, which reads the credential catalog as the dialog opens.
-//! - **The footer.** On Checkouts or Credentials with unsaved or saving changes, the footer offers that page's Discard
+//! - **Tunnels.** An ordinary SSH host owns one list of remote ports and destinations. The warning, identity
+//!   guard and rules for replacing the list live in [`tunnels`].
+//! - **The footer.** On a page with an explicit footer Save, unsaved or saving changes bring up that page's Discard
 //!   and Save beside "<page> has unsaved changes", as Settings' does, and the sidebar marks the page with Settings'
 //!   unsaved dot. The buttons' ids are the page's own and each press acts only on the draft its frame showed
 //!   (R-G9KB0), so a press held across a page switch, or beaten by an edit, does nothing. Otherwise the footer shows
-//!   the note that the checkout folder, and on an ordinary SSH host its credentials, need Save while everything else
+//!   the note that the checkout folder and an SSH host's credentials and tunnels need Save while everything else
 //!   saves as you make it.
 //! - **Saving.** Everything saves through the operation store under the host's key ([`OpKey::host`]), the checkout
 //!   folder included, which admits one request at a time: a press while another save on this host is in flight sends
@@ -64,11 +66,11 @@
 //!   close control and Close close it, and focus returns to where it was before the dialog opened (R-DK175), which is
 //!   the control it was opened from (the menu's toggle) only when that control held focus; a press outside does
 //!   nothing. It closes by itself when the registry no longer lists the host. A save in flight goes on after it closed,
-//!   except that Escape and both close controls leave the dialog open while an open field's save, the folder's save or
-//!   the credentials' save is out (R-DBKX9, R-KB711): the close controls go through the dialog's dismissal hook
+//!   except that Escape and both close controls leave the dialog open while a field, folder, credentials or
+//!   tunnel save is out (R-DBKX9, R-KB711): the close controls go through the dialog's dismissal hook
 //!   ([`dismissed`]), which holds the dialog for any of them. Escape with a field open on Connection closes only the
 //!   field, as its Cancel does. Unsaved changes hold every other dismissal: typing in an open Destination or Alias
-//!   field that differs from what the host stores, an unsaved checkout folder, or unsaved credential choices. The
+//!   field that differs from what the host stores, a changed checkout folder, credential choice or tunnel list. The
 //!   dialog asks once whether to discard them, naming those sections (Keep editing or Discard), and its Discard closes
 //!   the dialog only while that list still covers everything unsaved and no save is out. A save that starts under the
 //!   question anyway (a press that reached Save before the question was drawn) closes the question, as Keep editing
@@ -87,6 +89,7 @@ mod appearance;
 mod credentials;
 #[cfg(test)]
 mod tests;
+mod tunnels;
 
 use std::rc::Rc;
 
@@ -143,9 +146,9 @@ const TILE_MARK: f32 = 24.;
 /// The footer's note, the old dialog's words: the checkout folder is the one setting here that waits for its Save.
 const FOOTER_NOTE: &str =
     "Most changes save immediately. Click Save to apply a new checkout folder.";
-/// The footer's note on a host whose settings offer Credentials, which wait for their own Save too.
+/// Ordinary SSH hosts also have two explicit saves for granting access to the host.
 const FOOTER_NOTE_WITH_CREDENTIALS: &str =
-    "Most changes save immediately. Click Save to apply checkout folder or credential changes.";
+    "Most changes save immediately. Click Save for the checkout folder, credentials and tunnels.";
 /// The note under the checkout folder field, the old dialog's words. The field's own words (its label, hover help, Save
 /// and Use default) are the shared field's ([`CheckoutField`]).
 const FOLDER_NOTE: &str = "Leave blank to use the default from Settings → Checkouts. ~ expands to this host's home \
@@ -227,6 +230,20 @@ pub(crate) fn show_credentials_for_golden(cx: &mut App) {
     dialog.update(cx, |dialog, cx| dialog.show(Page::Credentials, cx));
 }
 
+/// The golden shows the remaining mapping and the footer after removing a second one.
+#[cfg(test)]
+pub(crate) fn show_tunnels_for_golden(cx: &mut App) {
+    let dialog = layers::last_opened::<HostSettingsDialog>(cx).expect("host settings opened");
+    dialog.update(cx, |dialog, cx| {
+        dialog.show(Page::Tunnels, cx);
+        dialog
+            .tunnels
+            .as_ref()
+            .expect("SSH host")
+            .update(cx, |section, cx| section.remove(2, cx));
+    });
+}
+
 /// Whether the registry proves host `key` gone: a hosts list read whole that no longer lists it. A failed refresh keeps
 /// the hosts it had and proves nothing.
 pub(super) fn gone(store: &HelmStore, key: &str) -> bool {
@@ -240,14 +257,14 @@ pub(super) fn gone(store: &HelmStore, key: &str) -> bool {
 /// The dialog's dismissal hook, for Escape and, through [`HostSettingsDialog::close`], its two close controls
 /// (R-KB711). R-DBKX9 decides, in this order:
 ///
-/// 1. While an open field's save, the checkout folder's save or the credentials' save is out the dialog stays,
+/// 1. While a field, folder, credentials or tunnel save is out the dialog stays,
 ///    whichever was pressed (an editor whose save is in flight stays, shown or not).
 /// 2. Escape with a field open on the shown Connection page closes the field rather than the dialog (the old dialog's
 ///    Escape followed its field's Cancel), dropping what was typed there as Cancel does. A close control goes on past
 ///    an open field to the next step, as does Escape on another page past a field left open there (its save was
 ///    refused after the user switched away): that field is not Escape's to close where nobody can see it.
 /// 3. With unsaved changes in Connection (an open field's typing, [`HostSettingsDialog::connection_unsaved`]),
-///    Checkouts or Credentials, the dialog stays and asks once whether to discard them, naming those sections
+///    Checkouts, Credentials or Tunnels, the dialog stays and asks once whether to discard them, naming those sections
 ///    ([`HostSettingsDialog::ask_discard`]).
 /// 4. Otherwise the dialog closes.
 fn dismissed(
@@ -295,12 +312,14 @@ struct Unsaved {
     checkouts: bool,
     /// The Credentials section holds changed choices that are not saved.
     credentials: bool,
+    /// A changed list includes an incomplete row and clearing the last mapping.
+    tunnels: bool,
 }
 
 impl Unsaved {
     /// Whether a dismissal has a draft to ask about at all.
     fn any(self) -> bool {
-        self.connection || self.checkouts || self.credentials
+        self.connection || self.checkouts || self.credentials || self.tunnels
     }
 
     /// Whether every section `now` names, this one named too: whether a Discard that answered a question about this one
@@ -309,6 +328,7 @@ impl Unsaved {
         (self.connection || !now.connection)
             && (self.checkouts || !now.checkouts)
             && (self.credentials || !now.credentials)
+            && (self.tunnels || !now.tunnels)
     }
 
     /// The unsaved sections by their sidebar names, in the sidebar's order, as English lists them: "Connection",
@@ -319,6 +339,7 @@ impl Unsaved {
             (self.connection, Page::Connection),
             (self.checkouts, Page::Checkouts),
             (self.credentials, Page::Credentials),
+            (self.tunnels, Page::Tunnels),
         ]
         .into_iter()
         .filter(|(unsaved, _)| *unsaved)
@@ -629,17 +650,19 @@ enum Page {
     Checkouts,
     Permissions,
     Credentials,
+    Tunnels,
 }
 
 impl Page {
     /// Every page, in the old dialog's section order, which the sidebar keeps (R-MQYRV puts Checkouts between
-    /// Appearance and Permissions; R-G8CKR puts Credentials after Permissions).
-    const ALL: [Page; 5] = [
+    /// Appearance and Permissions; R-G8CKR puts Credentials and Tunnels after Permissions).
+    const ALL: [Page; 6] = [
         Page::Connection,
         Page::Appearance,
         Page::Checkouts,
         Page::Permissions,
         Page::Credentials,
+        Page::Tunnels,
     ];
 
     /// Its stable key, which its sidebar button's and its content's element ids are built from.
@@ -650,6 +673,7 @@ impl Page {
             Page::Checkouts => "checkouts",
             Page::Permissions => "permissions",
             Page::Credentials => "credentials",
+            Page::Tunnels => "tunnels",
         }
     }
 
@@ -661,6 +685,7 @@ impl Page {
             Page::Checkouts => "Checkouts",
             Page::Permissions => "Permissions",
             Page::Credentials => "Credentials",
+            Page::Tunnels => "Tunnels",
         }
     }
 
@@ -672,6 +697,7 @@ impl Page {
             Page::Checkouts => Icon::Branch,
             Page::Permissions => Icon::AgentTrust,
             Page::Credentials => Icon::Lock,
+            Page::Tunnels => Icon::Tunnel,
         }
     }
 
@@ -679,18 +705,18 @@ impl Page {
     /// checkouts, agents for what agents may do, general for the rest.
     fn hue(self, palette: &Palette) -> theme::Token {
         match self {
-            Page::Connection | Page::Checkouts => palette.settings_placement(),
+            Page::Connection | Page::Checkouts | Page::Tunnels => palette.settings_placement(),
             Page::Permissions => palette.settings_agents(),
             Page::Appearance | Page::Credentials => palette.settings_general(),
         }
     }
 
-    /// Whether a host of `kind` has this section: Appearance where the kind supports it (R-G6A1Q), Credentials where it
-    /// offers them, every other section everywhere.
+    /// Appearance needs a known host kind (R-G6A1Q). Credentials and Tunnels need an ordinary SSH host.
     fn offered(self, kind: HostKind) -> bool {
         match self {
             Page::Appearance => kind.supports_appearance(),
             Page::Credentials => kind.offers_credentials(),
+            Page::Tunnels => kind.offers_tunnels(),
             Page::Connection | Page::Checkouts | Page::Permissions => true,
         }
     }
@@ -745,6 +771,8 @@ pub(crate) struct HostSettingsDialog {
     /// The Credentials section, made with the dialog on a host whose kind offers it ([`HostKind::offers_credentials`]);
     /// a host's kind never changes, so it is there for the dialog's whole life or never, whichever page is shown.
     credentials: Option<Entity<credentials::HostCredentialsSection>>,
+    /// Kept across page switches so the opened identity, draft and save stay together.
+    tunnels: Option<Entity<tunnels::HostTunnelsSection>>,
     /// Set by a close control just before it asks the layer manager to dismiss the dialog, so the dismissal hook can
     /// tell it from Escape ([`dismissed`]); the hook clears it. A cell, because the hook only reads the dialog: it runs
     /// outside the dialog's own update, and a close control's handler must not be inside one when it dismisses.
@@ -756,8 +784,8 @@ pub(crate) struct HostSettingsDialog {
     discard_question: Option<LayerId>,
     /// The store's pushes, which an open field follows while untouched.
     _pushes: Subscription,
-    /// The folder field's and the Credentials section's changes, which the sidebar's unsaved dots and the footer read:
-    /// both are views of their own, so their redraws alone would not redraw the dialog. A change that starts a save
+    /// Observe the folder, credentials and tunnels for the sidebar dots and footer. Each has its own view, so
+    /// its redraws alone would not redraw the dialog. A change that starts a save
     /// also takes an open discard question away ([`HostSettingsDialog::retire_question_under_a_save`]).
     _children: Vec<Subscription>,
 }
@@ -787,11 +815,20 @@ impl HostSettingsDialog {
         let credentials = HostKind::of(view).offers_credentials().then(|| {
             cx.new(|cx| credentials::HostCredentialsSection::new(view, store, window, cx))
         });
+        let tunnels = HostKind::of(view)
+            .offers_tunnels()
+            .then(|| cx.new(|cx| tunnels::HostTunnelsSection::new(view, store, window, cx)));
         let mut children = vec![cx.observe_in(&checkout, window, |dialog, _, window, cx| {
             dialog.retire_question_under_a_save(window, cx);
             cx.notify();
         })];
         children.extend(credentials.iter().map(|section| {
+            cx.observe_in(section, window, |dialog, _, window, cx| {
+                dialog.retire_question_under_a_save(window, cx);
+                cx.notify();
+            })
+        }));
+        children.extend(tunnels.iter().map(|section| {
             cx.observe_in(section, window, |dialog, _, window, cx| {
                 dialog.retire_question_under_a_save(window, cx);
                 cx.notify();
@@ -828,6 +865,7 @@ impl HostSettingsDialog {
             checkout,
             layer: None,
             credentials,
+            tunnels,
             closing: std::cell::Cell::new(false),
             discard_question: None,
             refused: Refused::default(),
@@ -1083,21 +1121,24 @@ impl HostSettingsDialog {
     }
 
     /// What a dismissal reads now (R-DBKX9): whether a save the dialog waits for is out (an open field's, shown or not,
-    /// the checkout folder's or the credentials'), and which sections hold unsaved changes.
+    /// the checkout folder's, credentials' or tunnels'), and which sections hold unsaved changes.
     fn close_state(&self, cx: &App) -> (bool, Unsaved) {
         let field_saving = self
             .editing
             .is_some_and(|field| self.input(field).draft().is_saving());
         let section = self.credentials.as_ref().map(|section| section.read(cx));
+        let tunnels = self.tunnels.as_ref().map(|section| section.read(cx));
         let folder = self.checkout.read(cx).edit_state();
         (
             field_saving
                 || folder == EditState::Saving
-                || section.is_some_and(|section| section.saving()),
+                || section.is_some_and(|section| section.saving())
+                || tunnels.is_some_and(|section| section.saving()),
             Unsaved {
                 connection: self.connection_unsaved(cx),
                 checkouts: folder == EditState::Dirty,
                 credentials: section.is_some_and(|section| section.unsaved(cx)),
+                tunnels: tunnels.is_some_and(|section| section.unsaved(cx)),
             },
         )
     }
@@ -1192,7 +1233,7 @@ impl HostSettingsDialog {
     /// before the question was drawn can still start one (R-CYFE7). Its Discard was consent to drop drafts with nothing
     /// sent, and a Discard pressed after that save settled would close the dialog over its outcome, a refusal included;
     /// with the question gone, the outcome stays on its page and the next close asks afresh. Called wherever such a
-    /// save starts: the inline field's Save, and any change of the folder field or the Credentials section, which
+    /// save starts: the inline field's Save, and any change on Checkouts, Credentials or Tunnels, which
     /// covers their Save and Use default. Deferred, because the observers run inside updates the layer manager must not
     /// re-enter.
     ///
@@ -1263,8 +1304,8 @@ impl HostSettingsDialog {
         });
     }
 
-    /// The footer's offer for the shown page: the page's name and its Discard and Save, while Checkouts or Credentials
-    /// is shown and holds unsaved or saving changes; `None` otherwise. A page not shown drops its snapshot, so a return
+    /// The footer's offer for the shown page: the page's name and its Discard and Save, while that page
+    /// holds unsaved or saving changes and offers a footer Save. `None` otherwise. A page not shown drops its snapshot, so a return
     /// to it never reuses one the window presented before the user left.
     fn page_answers(
         &mut self,
@@ -1283,21 +1324,27 @@ impl HostSettingsDialog {
         let still_shown = move |cx: &App| {
             dialog
                 .upgrade()
-                .is_some_and(|dialog| dialog.read(cx).page == Page::Credentials)
+                .is_some_and(|dialog| dialog.read(cx).page == page)
         };
         let credentials = self.credentials.as_ref().and_then(|section| {
             section.update(cx, |section, cx| {
                 if page == Page::Credentials {
-                    section.footer_answers(still_shown, window, cx)
+                    section.footer_answers(still_shown.clone(), window, cx)
                 } else {
                     section.clear_footer();
                     None
                 }
             })
         });
+        let tunnels = self.tunnels.as_ref().and_then(|section| {
+            section.update(cx, |section, cx| {
+                section.footer_answers(page == Page::Tunnels, still_shown, window, cx)
+            })
+        });
         checkouts
             .map(|answers| (Page::Checkouts.label(), answers))
             .or(credentials.map(|answers| (Page::Credentials.label(), answers)))
+            .or(tunnels.map(|answers| (Page::Tunnels.label(), answers)))
     }
 
     /// The Checkouts footer's Discard and Save, mirroring Settings' page footer: Discard while the folder is unsaved,
@@ -1470,21 +1517,32 @@ impl Render for HostSettingsDialog {
                 FOOTER_NOTE
             }),
         };
-        // What the Credentials page's Save said (a refusal, the delivery result) is pinned above the footer's answers
+        // What a credential or tunnel save reported is pinned above the footer's answers
         // while that page is shown, so it is seen beside the Save that caused it however far the page is scrolled.
         let outcome = self
             .credentials
             .as_ref()
             .filter(|_| self.page == Page::Credentials)
             .map(|section| section.read(cx).outcome_lines(cx))
+            .or_else(|| {
+                self.tunnels
+                    .as_ref()
+                    .filter(|_| self.page == Page::Tunnels)
+                    .map(|section| section.read(cx).outcome_lines(cx))
+            })
             .filter(|lines| !lines.is_empty());
         if let Some(lines) = outcome {
             // A stop of its own, since the lines hold no control: a long delivery warning beside the instruction to
             // reopen can outgrow the region's share of a small window, and the keyboard must still reach its end
             // (R-W4PPP).
-            frame = frame.notices_stop("Credential save result").notices(
+            let (label, id) = if self.page == Page::Tunnels {
+                ("Tunnel save result", "host-tunnels-outcome")
+            } else {
+                ("Credential save result", "host-credentials-outcome")
+            };
+            frame = frame.notices_stop(label).notices(
                 div()
-                    .id("host-credentials-outcome")
+                    .id(id)
                     .flex()
                     .flex_col()
                     .gap(px(GROUP_GAP))
@@ -1605,12 +1663,16 @@ impl HostSettingsDialog {
     }
 
     /// Whether `page` holds changes the user has not saved, or a save still out: the folder field's draft on Checkouts
-    /// and the credential choices on Credentials. The other pages save as you make each change, so they never do.
+    /// or the selection on Credentials or Tunnels. Other pages have no footer save.
     fn page_edited(&self, page: Page, cx: &App) -> bool {
         match page {
             Page::Checkouts => self.checkout.read(cx).edit_state() != EditState::Clean,
             Page::Credentials => self
                 .credentials
+                .as_ref()
+                .is_some_and(|section| section.read(cx).edited(cx)),
+            Page::Tunnels => self
+                .tunnels
                 .as_ref()
                 .is_some_and(|section| section.read(cx).edited(cx)),
             Page::Connection | Page::Appearance | Page::Permissions => false,
@@ -1666,6 +1728,11 @@ impl HostSettingsDialog {
             Page::Appearance => vec![self.appearance_section(view, palette, cx)],
             Page::Checkouts => vec![self.checkouts(cx)],
             Page::Permissions => vec![self.permissions(view, palette, cx)],
+            Page::Tunnels => self
+                .tunnels
+                .iter()
+                .map(|tunnels| section(Page::Tunnels, vec![tunnels.clone().into_any_element()]))
+                .collect(),
             // The section draws its own cards and outcome lines (its module docs).
             Page::Credentials => self
                 .credentials

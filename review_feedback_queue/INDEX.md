@@ -898,13 +898,9 @@ consequences.
   unconditionally sets the header Close (×) tooltip to "Close without sending" even in `Phase::Sent` (unlike the footer
   button at line 757).
 
-- [`trailing-r-nfhe1-summary-mismatch-and-history-word.md`](trailing-r-nfhe1-summary-mismatch-and-history-word.md) —
-  Spec text: `store/CONTRACT.md:133-134` (`R-NFHE1` summary) still requires porting "old app" wording, contradicting its
-  edited detail (`:419-424`) and triggering a `spec-for` history-word warning.
-
 - [`trailing-spec-rules-stale-after-5669-wording.md`](trailing-spec-rules-stale-after-5669-wording.md) — Spec text:
-  `R-B54V2`, `R-RGF7Y`, `R-5YFKT`, and `R-VCW6N` still cite pre-`#5669` UI labels and idle-readout hover text
-  (`welcome/content.rs:126`, `settings/transfer.rs:786`, `update_readout.rs:272`).
+  `R-B54V2`, `R-RGF7Y`, and `R-VCW6N` still cite pre-`#5669` UI labels and idle-readout hover text
+  (`welcome/content.rs:126`, `update_readout.rs:272`).
 
 - [`trailing-shortcuts-dialog-launch-sequence-digits.md`](trailing-shortcuts-dialog-launch-sequence-digits.md) —
   `shortcuts.rs:223-231` lists "Letters / digits" right above "1–9, 0" for launch sequences without explaining when

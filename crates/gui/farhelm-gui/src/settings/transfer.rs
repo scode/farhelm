@@ -5,8 +5,8 @@
 //! rule), `CONTRACT/destructive-consent.md` the import question's (R-D49ES), and the helm's routes behind it are in
 //! `crates/farhelm-helm/CONTRACT.md`. Here's the TLDR:
 //!
-//! - **Export.** The **Include credentials (unencrypted)** checkbox (off whenever Settings opens) and **Export
-//!   configuration…**, which asks for a destination in the system's Save panel and then has the helm client write the
+//! - **Export.** Credentials and SSH host tunnels each require a separate opt-in whenever Settings opens. **Export
+//!   configuration…** asks for a destination in the system's Save panel and then has the helm client write the
 //!   helm's bundle there. The file is written only once the helm's whole answer has arrived; nothing is left behind on
 //!   a failure (R-BX66A). A danger banner says what the file then holds in the clear, and the line under the button
 //!   says where the file went, or why it was not written.
@@ -43,7 +43,7 @@ use std::rc::Rc;
 use farhelm_helm_client::{TransferError, Transfers};
 use farhelm_proto::gui_api::config_bundle::{
     ConfigBundleCounts, ConfigBundleInspection, ConfigImportBlocker, ConfigImportResult,
-    MAX_BUNDLE_BYTES,
+    ExportConfigRequest, MAX_BUNDLE_BYTES,
 };
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, FocusHandle, FontWeight,
@@ -83,6 +83,11 @@ pub(super) const CREDENTIALS_INCLUDED: [&str; 3] = [
 pub(super) const CREDENTIALS_DELETE: &str =
     "Delete the exported file once you have finished moving it to your new machine.";
 const CREDENTIALS_WARNING_ID: &str = "settings-transfer-credentials-warning";
+
+/// Keep the consequence visible even before opting in. The same words serve as hover help and search terms.
+pub(super) const TUNNELS_HELP: &str = "After import, SSH hosts with tunnels can reach the configured local services on your new machine while connected.";
+pub(super) const TUNNELS_ID: &str = "settings-transfer-tunnels";
+pub(super) const TUNNELS_LABEL: &str = "Include SSH host outbound tunnels";
 
 /// The export button's element id, which settings search lands on.
 pub(super) const EXPORT_ID: &str = "settings-transfer-export";
@@ -135,6 +140,7 @@ pub(super) fn version_warning() -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Control {
     Credentials,
+    Tunnels,
     Export,
     Import,
 }
@@ -172,9 +178,11 @@ pub(super) struct Transfer {
     dialog: WeakEntity<SettingsDialog>,
     /// The window Settings is drawn in, for the import question, which opens from a completion with no window at hand.
     window: AnyWindowHandle,
-    /// Whether the next export includes credentials. Off whenever Settings opens; the user opts in each time.
-    include_credentials: bool,
+    /// Both opt-ins live only for this opening of Settings.
+    options: ExportConfigRequest,
+    export_frame: prompt::ActionFrame<ExportConfigRequest, bool>,
     credentials_focus: FocusHandle,
+    tunnels_focus: FocusHandle,
     export_focus: FocusHandle,
     import_focus: FocusHandle,
     phase: Phase,
@@ -204,8 +212,10 @@ impl Transfer {
         Transfer {
             dialog,
             window,
-            include_credentials: false,
+            options: ExportConfigRequest::default(),
+            export_frame: prompt::ActionFrame::default(),
             credentials_focus: cx.focus_handle().tab_stop(true),
+            tunnels_focus: cx.focus_handle().tab_stop(true),
             export_focus: cx.focus_handle().tab_stop(true),
             import_focus: cx.focus_handle().tab_stop(true),
             phase: Phase::Idle,
@@ -218,6 +228,7 @@ impl Transfer {
     pub(super) fn focus(&self, control: Control) -> FocusHandle {
         match control {
             Control::Credentials => self.credentials_focus.clone(),
+            Control::Tunnels => self.tunnels_focus.clone(),
             Control::Export => self.export_focus.clone(),
             Control::Import => self.import_focus.clone(),
         }
@@ -264,9 +275,13 @@ impl Transfer {
 
     /// **Export configuration…**: ask where to save, then have the helm write the bundle there.
     ///
-    /// `include_credentials` is the checkbox as the button's frame drew it, not as it is now (R-DT3YT): secrets go
-    /// into the file only when the danger banner that says so was on screen.
-    fn export(&mut self, include_credentials: bool, cx: &mut Context<Self>) {
+    /// Carry both choices from the frame that offered Export through the native panel. Changes while picking a
+    /// destination apply to the next export (R-DT3YT).
+    fn export(&mut self, options: ExportConfigRequest, cx: &mut Context<Self>) {
+        let ExportConfigRequest {
+            include_credentials,
+            include_ssh_host_tunnels,
+        } = options;
         if self.busy() {
             return;
         }
@@ -320,7 +335,11 @@ impl Transfer {
                 return;
             }
             let result = transfers
-                .export_config(include_credentials, false, destination.clone())
+                .export_config(
+                    include_credentials,
+                    include_ssh_host_tunnels,
+                    destination.clone(),
+                )
                 .await;
             cx.update(|cx| {
                 this.update(cx, |page, cx| {
@@ -939,6 +958,20 @@ impl Render for ImportSummary {
              and ntfy topic on this Farhelm."
                 .to_owned()
         };
+        // Give zero its own warning so the user sees what replacing the list will remove (R-D49ES, R-CC2S1).
+        let tunnels = if counted.ssh_host_tunnels == 0 {
+            "SSH host outbound tunnels: not included. Importing will clear all outbound tunnels configured on \
+             SSH hosts on this Farhelm.".to_owned()
+        } else {
+            format!(
+                "SSH host outbound tunnels: included ({} {} across {} {}). While connected, these imported SSH \
+                 hosts can reach the configured local services on this machine.",
+                counted.ssh_host_tunnels,
+                plural(counted.ssh_host_tunnels, "tunnel", "tunnels"),
+                counted.ssh_hosts_with_tunnels,
+                plural(counted.ssh_hosts_with_tunnels, "host", "hosts"),
+            )
+        };
         let holds = format!(
             "Contains {} remote SSH {}, {} launch {}, {} {}, and {} custom {}.",
             counted.ssh_hosts,
@@ -983,6 +1016,7 @@ impl Render for ImportSummary {
             .children(mismatch_banner)
             .child(text_line("settings-import-holds", holds))
             .child(text_line("settings-import-credentials", credentials))
+            .child(text_line("settings-import-tunnels", tunnels))
             .children(blockers)
             .child(banner(
                 "settings-import-replaces",
@@ -1088,9 +1122,8 @@ fn banner(id: &'static str, lead: &'static str, sentence: HostSentence, cx: &App
 // ---- Drawing the page ----------------------------------------------------------------------------------------------
 
 impl Transfer {
-    /// The export card: what the file holds, the same-version warning, the credentials checkbox with its banner, and
-    /// the export button.
-    fn export_card(&self, cx: &Context<Self>) -> Div {
+    /// Each opt-in explains its own consequence. The credentials banner applies only to the secrets in the file.
+    fn export_card(&mut self, window: &Window, cx: &Context<Self>) -> Div {
         let palette = theme::palette(cx);
         let weak = cx.weak_entity();
         let checkbox = Checkbox::new(
@@ -1100,15 +1133,15 @@ impl Transfer {
             Role::CheckBox,
         )
         .focus(&self.credentials_focus)
-        .checked(self.include_credentials)
+        .checked(self.options.include_credentials)
         .on_toggle(move |on, _, cx| {
             let _ = weak.update(cx, |page, cx| {
-                page.include_credentials = on;
+                page.options.include_credentials = on;
                 cx.notify();
             });
         });
         let warning =
-            self.include_credentials.then(|| {
+            self.options.include_credentials.then(|| {
                 div()
                 .id(CREDENTIALS_WARNING_ID)
                 .role(Role::Alert)
@@ -1145,6 +1178,23 @@ impl Transfer {
                 .child(div().font_weight(FontWeight::BOLD).child(CREDENTIALS_DELETE))
             });
         let weak = cx.weak_entity();
+        let tunnels = Checkbox::new(
+            TUNNELS_ID,
+            TUNNELS_LABEL,
+            HoverHelp::tooltip(TUNNELS_HELP),
+            Role::CheckBox,
+        )
+        .focus(&self.tunnels_focus)
+        .checked(self.options.include_ssh_host_tunnels)
+        .on_toggle(move |on, _, cx| {
+            let _ = weak.update(cx, |page, cx| {
+                page.options.include_ssh_host_tunnels = on;
+                cx.notify();
+            });
+        });
+        let weak = cx.weak_entity();
+        // A redraw can install new handlers before the window presents the changed checkboxes.
+        let action = self.export_frame.capture(self.options, self.busy(), window);
         let button = Button::new(
             EXPORT_ID,
             EXPORT_LABEL,
@@ -1154,10 +1204,9 @@ impl Transfer {
         .tier(Tier::Primary)
         .focus(&self.export_focus)
         .busy(self.busy())
-        .on_click({
-            let include_credentials = self.include_credentials;
-            move |_, _, cx| {
-                let _ = weak.update(cx, |page, cx| page.export(include_credentials, cx));
+        .on_click(move |_, _, cx| {
+            if let Some(&options) = action.shown() {
+                let _ = weak.update(cx, |page, cx| page.export(options, cx));
             }
         });
         let version = div()
@@ -1188,6 +1237,12 @@ impl Transfer {
             .child(version)
             .child(checkbox)
             .children(warning)
+            .child(tunnels)
+            .child(card::help(
+                "settings-transfer-tunnels-help",
+                TUNNELS_HELP,
+                cx,
+            ))
             .child(div().flex().child(button));
         div()
             .flex()
@@ -1257,7 +1312,7 @@ impl Transfer {
 }
 
 impl Render for Transfer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("settings-transfer")
             .role(Role::Region)
@@ -1267,7 +1322,7 @@ impl Render for Transfer {
             .gap(px(super::SECTION_GAP))
             .w_full()
             .min_w_0()
-            .child(self.export_card(cx))
+            .child(self.export_card(window, cx))
             .child(self.import_card(cx))
             .children(self.status_line(cx))
     }
@@ -1287,16 +1342,16 @@ fn page_for_golden(cx: &App) -> gpui::Entity<Transfer> {
 #[cfg(test)]
 pub(crate) fn check_transfer_credentials_for_golden(cx: &mut App) {
     page_for_golden(cx).update(cx, |page, cx| {
-        page.include_credentials = true;
+        page.options.include_credentials = true;
         cx.notify();
     });
 }
 
 /// Open the import question as an inspection by the helm would, for the golden: a file another version wrote, with
 /// credentials, holding a blocker the user must delete, so the picture shows the mismatch banner, the blockers group
-/// and the withheld confirming answer together.
+/// and the withheld confirming answer together. Vary only the tunnel counts to show both access and clearing.
 #[cfg(test)]
-pub(crate) fn ask_import_for_golden(window: &mut Window, cx: &mut App) {
+pub(crate) fn ask_import_for_golden(with_tunnels: bool, window: &mut Window, cx: &mut App) {
     use farhelm_proto::gui_api::config_bundle::ConfigBundleCounts;
     let page = page_for_golden(cx);
     let inspection = ConfigBundleInspection {
@@ -1307,8 +1362,8 @@ pub(crate) fn ask_import_for_golden(window: &mut Window, cx: &mut App) {
         includes_credentials: true,
         counts: ConfigBundleCounts {
             ssh_hosts: 3,
-            ssh_host_tunnels: 0,
-            ssh_hosts_with_tunnels: 0,
+            ssh_host_tunnels: if with_tunnels { 3 } else { 0 },
+            ssh_hosts_with_tunnels: if with_tunnels { 2 } else { 0 },
             launch_templates: 4,
             recipes: 2,
             custom_agents: 1,

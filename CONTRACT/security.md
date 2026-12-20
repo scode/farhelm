@@ -127,10 +127,10 @@ own local configuration (shell setup, custom command flags, agent settings files
 **Configuration export and import**
 
 - R-GTD84: Configuration export and import run only through the desktop UI over loopback, never through supervisors or
-  the agent CLI. Export excludes installation identity and requires separate opt-ins for unencrypted credentials
-  (warning and mode 0600) and ordinary SSH host outbound tunnels (explaining local service access). Import validates and
-  migrates untrusted bundles, including checking host tunnels, in a bounded, defensive private temporary directory
-  before touching live state.
+  the agent CLI. Export excludes installation identity, includes saved secrets only behind an unencrypted opt-in
+  (warning and mode 0600) and ordinary SSH host outbound tunnels only behind a separate opt-in (explaining local service
+  access). Import validates and migrates untrusted bundles, including checking host tunnels, in a bounded, defensive
+  private temporary directory before touching live state.
 
 ## Rules
 

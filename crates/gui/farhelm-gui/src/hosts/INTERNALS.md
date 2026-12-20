@@ -54,13 +54,11 @@ these rules add to.
 **Host settings**
 
 - R-G409B: In host settings, saving an untouched alias closes its editor without writing.
-- R-VJ0D4: Beyond R-WTKZZ, the Credentials section (`HostKind::offers_credentials`, after Permissions) and the checkout
-  folder field live for the whole dialog, each with Discard and Save in the pinned footer acting only on the draft shown
-  and an unsaved dot on its sidebar button; both save under the host key and hold close while saving, and a dismissal
-  (other than Escape closing a field open on Connection) with unsaved changes (a typed Destination or Alias, a folder,
-  credential choices) asks once naming those sections, and its Discard closes only while no field, folder or credentials
-  save is out and nothing unnamed became unsaved; Credentials binds saves to the opened host identity, updates only
-  untouched choices on push, and reports committed save separately from confirmed delivery.
+- R-VJ0D4: Checkouts, Credentials and Tunnels keep drafts for the dialog's lifetime, mark unsaved sections and offer
+  pinned Discard and Save for the shown draft only. They save under the host key and hold close while saving. Dismissal
+  asks once about all unsaved sections including Connection (Escape exception and Discard guards in detail). Credentials
+  and Tunnels follow pushes only for untouched drafts and freeze saves on identity change. Distinguish saving from
+  delivery or live status, and warn about shared-host access (R-WTKZZ, R-35CEX).
 
 **The local host without a supervisor**
 
@@ -200,54 +198,61 @@ still be waiting for the host's locks at that moment; the code's doc on `save_fi
 
 enforced_by: test:settings/tests.rs::saving_an_untouched_alias_closes_it_without_writing
 
-### R-VJ0D4: The Credentials section and the checkout folder
+### R-VJ0D4: Host settings drafts and dismissal
 
-Beyond R-WTKZZ (the product promise) and R-G8CKR (its place in Host settings): which kinds offer the section is answered
-by `HostKind::offers_credentials`, exhaustively per kind (R-48XTJ), even though the helm sends `HostView.credentials`
-only for ordinary SSH hosts.
+After Permissions, `HostKind::offers_credentials` and `HostKind::offers_tunnels` decide exhaustively which hosts offer
+Credentials and Tunnels, in that order (R-48XTJ, R-G8CKR). The Tunnels warning about other accounts on the remote host
+is accessible even when the list is empty (R-35CEX, R-R6TZG).
 
-The section and the checkout folder field are made once as the dialog opens and kept across section switches (R-48RSY),
-so the catalog read, the opened identity, the drafts, a save that is out and the outcome lines survive a switch. Their
-**Discard** and **Save** sit in the pinned footer, offered only while the shown page holds unsaved or saving changes, as
-Settings' pages do. Each button carries its page's own id and acts only on what the presented frame showed (R-G9KB0,
-R-2JC9M): the whole credential selection (the section's `ActionFrame<HostCredentialsView, bool>`), or the folder's typed
-value and load revision, so a press held across a page switch or beaten by an edit does nothing. Discard puts only the
-shown page's in-memory draft back as stored, sends nothing, and is not offered while that page's save is out. The
-sidebar marks both pages with Settings' unsaved dot while they hold unsaved or saving changes. **Use default** sits on
-the Checkouts card heading while the host has a folder of its own, keeping the field's read guard (R-ZHDR3).
+Both sections and the checkout folder field are made once as the dialog opens and kept across section switches
+(R-48RSY), so the catalog read, the opened identity, the drafts, a save that is out and the outcome lines survive a
+switch. Their **Discard** and **Save** sit in the pinned footer, offered only while the shown page holds unsaved or
+saving changes, as Settings' pages do. Each button carries its page's own id and acts only on what the presented frame
+showed (R-G9KB0, R-2JC9M). The `ActionFrame` guards the whole credential selection, the raw tunnel rows or the folder's
+typed value and load revision, so a press held across a page switch or beaten by an edit does nothing. Discard puts only
+the shown page's in-memory draft back as stored, sends nothing, and is not offered while that page's save is out. The
+sidebar marks each page with Settings' unsaved dot while it holds unsaved or saving changes. **Use default** sits on the
+Checkouts card heading while the host has a folder of its own, keeping the field's read guard (R-ZHDR3).
 
-**Save** runs as `Work::Save` under the host's operation key and draws busy, not disabled, while it is out. While it
-runs, both of the dialog's close controls and Escape leave Host settings open: they go through the same dismissal hook
-as Escape (R-KB711, R-DBKX9) instead of removing the layer directly; the folder's save out, and a Destination or Alias
-save out, hold them the same way. With no save out, Escape while a Destination or Alias field is open on the shown
-Connection section closes only that field. Any other dismissal while something is unsaved stays and asks once (R-DBKX9).
-Unsaved means a Destination or Alias field the user has typed into whose text differs from the stored value, choices
-changed so that they differ from the stored ones, or a checkout folder typed and not saved. An open field the user has
-not typed into, or whose text matches the stored value, is not unsaved and closes with the dialog. A field that stayed
-open on Connection because its save was refused after the user switched away (R-48RSY) still holds what was typed, so
-Escape on another section asks about it like a close control does. The question names Connection, Checkouts and
-Credentials, whichever were unsaved when it opened, in sidebar order through one pattern for every combination
-(R-CYFE7), and says that discarding closes Host settings and drops those changes but does not cancel a save already
-sent: a Destination save that timed out can still be applied by the helm afterwards (R-MBSGY), so the question never
-promises that the host keeps its current value. Keep editing keeps the dialog, the section shown and the drafts. Discard
-closes the dialog only while no Destination, Alias, folder or credentials save is out and nothing it did not name has
-become unsaved; otherwise the dialog stays open and the next dismissal asks again. A switch's save is not one the dialog
-waits for, as it never held a close. One of those saves that starts while the question is open (a press that reached a
-Save before the question was drawn) closes the question, leaving the dialog, the section shown and the drafts as Keep
-editing does, so its outcome, a refusal included, stays readable on its page. The question offers no Save, so what a
-save says (delivery, or why a folder or field was refused) is read on its page. Each choice is its own draft, so a host
-push replaces the choices the user has not touched and keeps the ones they have (R-67WK1). While a save is out the
-drafts stay the ones being sent and its reply reloads them. The section sends as `expected_identity` the
-`HostView.identity` it opened with, never a later push's (R-KRECB). Once a push shows a different identity, Save sends
-nothing for the rest of that opening, even if the first identity returns, and the outcome line says to reopen Host
-settings; a save already out still reports its own result (R-97RYH).
+**Save** runs as `Work::Save` under `OpKey::host` and draws busy, not disabled, while it is out. While it runs, both of
+the dialog's close controls and Escape leave Host settings open: they go through the same dismissal hook as Escape
+(R-KB711, R-DBKX9) instead of removing the layer directly; the folder's save out, and a Destination or Alias save out,
+hold them the same way. With no save out, Escape while a Destination or Alias field is open on the shown Connection
+section closes only that field. Any other dismissal while something is unsaved stays and asks once (R-DBKX9). Unsaved
+means a Destination or Alias field the user has typed into whose text differs from the stored value, choices changed so
+that they differ from the stored ones, changed tunnel rows (even incomplete ones), or a checkout folder typed and not
+saved. An open field the user has not typed into, or whose text matches the stored value, is not unsaved and closes with
+the dialog. A field that stayed open on Connection because its save was refused after the user switched away (R-48RSY)
+still holds what was typed, so Escape on another section asks about it like a close control does. The question names
+Connection, Checkouts, Credentials and Tunnels, whichever were unsaved when it opened, in sidebar order for all 15
+nonempty combinations (R-CYFE7), and says that discarding closes Host settings and drops those changes but does not
+cancel a save already sent: a Destination save that timed out can still be applied by the helm afterwards (R-MBSGY), so
+the question never promises that the host keeps its current value. Keep editing keeps the dialog, the section shown and
+the drafts. Discard closes the dialog only while no Destination, Alias, folder, credentials or tunnels save is out and
+nothing it did not name has become unsaved. Otherwise the dialog stays open and the next dismissal asks again. Switches
+save without holding the dialog open. If a field, folder, credentials or tunnels save starts while the question is open
+(a press that reached Save before the question was drawn), it closes the question, leaving the dialog, the section shown
+and the drafts as Keep editing does, so its outcome, a refusal included, stays readable on its page. The question offers
+no Save, so what a save says (delivery, or why a folder or field was refused) is read on its page.
 
-Report a committed save separately from its delivery result (R-KRECB). Say sent only on confirmed delivery, show the
-reason when an attempt fails and leave pending or unconfirmed delivery explicit regardless of the current connection
-state. A successful reply with an unreadable body confirms only the save.
+Each credential choice is its own draft. The tunnel list is one draft because rows have no stable identity across edits.
+Adding, removing or editing a row touches the list. Pushes replace only untouched drafts (R-67WK1). While a save is out
+the drafts stay the ones being sent. A successful reply reloads them. A tunnel refusal keeps the draft for correction.
+Both sections send as `expected_identity` the `HostView.identity` they opened with, never a later push's (R-KRECB,
+R-1Z8ZE). Once a push shows a different identity, Save sends nothing for the rest of that opening, even if the first
+identity returns, and the outcome line says to reopen Host settings; a save already out still reports its own result
+(R-97RYH).
+
+A tunnel save confirms only the saved list. The helm reports live status separately (R-1Z8ZE). Report a committed
+credentials save separately from its delivery result (R-KRECB). Say sent only on confirmed delivery, show the reason
+when an attempt fails and leave pending or unconfirmed delivery explicit regardless of the current connection state. A
+successful reply with an unreadable body confirms only the save.
 
 enforced_by: test:offers/tests.rs::each_kind_decides_its_own_offers,
 test:settings/tests.rs::credentials_follow_permissions_on_an_ssh_host_only,
+test:settings/tests.rs::saving_tunnels_holds_close_and_waits_for_a_launch,
+test:settings/tests.rs::tunnels_follow_pushes_until_edited_and_freeze_on_identity_change,
+test:settings/tests.rs::tunnel_discard_waits_for_presentation_after_an_identity_refusal,
 test:settings/tests.rs::save_credentials_sends_the_selection_and_holds_the_dialog_while_out,
 test:settings/tests.rs::the_close_controls_pass_an_open_field_but_not_its_save,
 test:settings/tests.rs::unsaved_credential_choices_ask_before_a_close_discards_them,

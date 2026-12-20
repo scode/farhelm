@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-19 (R-V1376, R-PNGPJ, R-6AJ10): The maintainer approved the supervisor connection's watchdog for ordinary SSH
+  hosts with outbound tunnels in the `ssh-host-outbound-tunnels` plan. The claim lifetime stays the same for both
+  sources of mappings. An SSH host edit can revoke access immediately by retiring that connection.
 - 2026-12-19 (R-Q0BDK): the maintainer confirmed that Podman failures should show the command's diagnosis and the proxy
   host it tried. Keep raw manager output private and mask proxy credentials, accepting that exact-string masking misses
   credentials a tool transforms.
@@ -22,10 +25,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   forwarded channel open after the gateway's sandbox session ended; carrying the bytes inside the existing supervisor
   protocol avoids that extra channel lifetime; source: I0682.4.
 - undated (R-JXS9S): the provider trait replaced a Tensorlake-only status source; source: I0593.1.
-
-- 2026-12-19 (R-V1376, R-PNGPJ, R-6AJ10): The maintainer approved the supervisor connection's watchdog for ordinary SSH
-  hosts with outbound tunnels in the `ssh-host-outbound-tunnels` plan. The claim lifetime stays the same for both
-  sources of mappings. An SSH host edit can revoke access immediately by retiring that connection.
 
 ## Schema
 

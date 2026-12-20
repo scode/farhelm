@@ -441,6 +441,11 @@ retired: R-CVE73
   planning answers for the `delete-leftover-agent-runs` plan (TODO "Let Delete stop leftover earlier agent runs instead
   of refusing or telling the user to Restart first.").
 
+- 2026-12-20 (R-D49ES, R-5YFKT): the maintainer confirmed that import must disclose how many SSH host tunnels the
+  inspected file carries, across how many hosts, and the access to local services that grants once connected. With none,
+  importing clears existing SSH host tunnels and the question must say so. The separate export opt-in starts unchecked.
+  Source: `ssh-host-outbound-tunnels`, decision 4.
+
 ## Keyboard focus rulebook
 
 - 2026-11-10 (R-S0XCJ, R-1AA63, R-2805S, R-RBT5F, R-8E0C9, R-6V6DF, R-V4P1S, R-JEQ5E, R-DJG9G, R-P7CB7, R-GF2M4,
@@ -728,6 +733,11 @@ retired: R-976QA
 - 2026-12-19 (R-JP9V3): The maintainer approved showing bounded, escaped stderr and exit status for non-secret delivery
   commands and the kind and location of settings parse errors. Secret values and file contents stay out of the warning.
   Source is decision 3 of the redaction-audit plan.
+
+- 2026-12-19 (R-G8CKR, R-FDMZZ, R-48RSY, R-MQYRV, R-35CEX, R-JPHQX): the maintainer added Tunnels after Credentials for
+  ordinary SSH hosts, with the same explicit Save, unsaved dot and pinned actions. Loopback on a shared host admits
+  other accounts too, so the section warns about that access. A tunnel failure on a connected SSH host now warrants the
+  same attention row as on an environment host. Source: `ssh-host-outbound-tunnels`, decisions 1, 5 and 6.
 
 ## Host setup and provisioning
 

@@ -21,9 +21,10 @@
 //!   nothing the user did not touch, the credential choices included.
 
 use farhelm_proto::recipes::{
-    RecipeBase, RecipeSave, RecipeSize, RecipeView, Tunnel, check_recipe, parse_packages,
+    RecipeBase, RecipeSave, RecipeSize, RecipeView, check_recipe, parse_packages,
 };
 
+use crate::components::tunnel::TunnelDraft;
 // An agent's endpoint draft and mode live with the other shared credential pieces, since an ordinary SSH host's
 // credential choices in Host settings choose the same way; other users import them from there.
 use crate::settings::named_credentials::{AgentMode, EndpointDraft};
@@ -37,14 +38,6 @@ pub(in crate::settings) enum Base {
     Snapshot,
     /// An existing OCI image and the login account prepared inside it.
     ContainerImage,
-}
-
-/// One tunnel row as typed. Ports stay text until save so a half-typed row does not fight the input.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(in crate::settings) struct TunnelDraft {
-    pub(in crate::settings) sandbox_port: String,
-    pub(in crate::settings) host: String,
-    pub(in crate::settings) port: String,
 }
 
 /// The editor's whole form state (see the module docs for what equality with the baseline means).
@@ -124,15 +117,7 @@ impl Draft {
         draft.claude_mode = AgentMode::of(view.claude.is_some());
         draft.codex_mode = AgentMode::of(view.codex.is_some());
         draft.github_token_credential = view.github_token_credential.clone().unwrap_or_default();
-        draft.tunnels = view
-            .tunnels
-            .iter()
-            .map(|tunnel| TunnelDraft {
-                sandbox_port: tunnel.sandbox_port.to_string(),
-                host: tunnel.host.clone(),
-                port: tunnel.port.to_string(),
-            })
-            .collect();
+        draft.tunnels = view.tunnels.iter().map(TunnelDraft::from).collect();
         draft
     }
 
@@ -147,11 +132,6 @@ impl Draft {
                 .parse::<u32>()
                 .map_err(|_| format!("{what} must be a whole number"))
         };
-        let port = |text: &str| {
-            text.trim()
-                .parse::<u16>()
-                .map_err(|_| "tunnel ports must be from 1 to 65535".to_string())
-        };
         let size = RecipeSize {
             cpus: number(&self.cpus, "CPUs")?,
             memory_gb: number(&self.memory_gb, "memory")?,
@@ -161,14 +141,8 @@ impl Draft {
         let tunnels = self
             .tunnels
             .iter()
-            .map(|row| {
-                Ok(Tunnel {
-                    sandbox_port: port(&row.sandbox_port)?,
-                    host: row.host.trim().to_string(),
-                    port: port(&row.port)?,
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+            .map(TunnelDraft::parse)
+            .collect::<Result<Vec<_>, _>>()?;
         let claude = if self.claude_mode == AgentMode::Endpoint {
             Some(
                 self.claude

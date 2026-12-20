@@ -134,7 +134,7 @@ code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/sto
   the same refusal wording.
 - R-KEJ14: A reset drops the wait of a read or a keyless send like any other.
 - R-NFHE1: A busy refusal gives an area's own lead-in ("Not saved:", "Not started:") and the shared busy reason, unless
-  the line ports the old app's wording (exceptions in detail).
+  the line uses domain-specific wording (exceptions in detail).
 - R-V608W: Whether work creates a session or changes the host registry is answered only by the kind of work's two
   exhaustive methods; areas ask them instead of matching kinds of work.
 - R-JT80P: Other questions about work (per-kind wording, the session list's Delete-in-flight check) are not those two
@@ -444,7 +444,8 @@ enforced_by: review
 ### R-XTSRJ: Launches and registry changes exclude each other
 
 Beyond R-0762X (launches and host-registry changes exclude each other), each side reads the other side's set from the
-two classifications (R-V608W). A host's destination save is one-sided and not in the host-registry set (R-9XYC5).
+two classifications (R-V608W). Reconnecting settings saves (destination, Tailscale and outbound tunnels) are one-sided
+and outside the host-registry set (R-9XYC5).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::add_refuses_while_a_session_launch_restart_or_replace_is_in_flight,

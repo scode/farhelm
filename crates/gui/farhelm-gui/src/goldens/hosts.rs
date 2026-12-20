@@ -354,6 +354,46 @@ pub(super) fn hosts_panel_details_setup(state: &SceneState, _: &mut Window, cx: 
     hosts_panel_scene(state, &crate::hosts::tests::reference_hosts(), true, cx);
 }
 
+/// Both SSH hosts are connected. Only the second failed to bind its remote ports. Keep the saved mappings and
+/// the connection snapshot in sync so the editor and Details show the same endpoints before any edits.
+fn hosts_with_tunnels() -> Vec<HostView> {
+    use farhelm_proto::recipes::Tunnel;
+    use farhelm_proto::tensorlake::{TunnelState, TunnelView};
+
+    let mut listed = crate::hosts::tests::reference_hosts();
+    let mappings = vec![
+        Tunnel {
+            sandbox_port: 8080,
+            host: "127.0.0.1".into(),
+            port: 3000,
+        },
+        Tunnel {
+            sandbox_port: 9000,
+            host: "api.example.org".into(),
+            port: 443,
+        },
+    ];
+    for (host, state) in listed[1..].iter_mut().zip([
+        TunnelState::Up,
+        TunnelState::Failed {
+            reason: "Port 8080 is already in use.".into(),
+        },
+    ]) {
+        host.outbound_tunnels = Some(mappings.clone());
+        host.tunnels = Some(TunnelView {
+            tunnels: mappings.clone(),
+            state,
+        });
+    }
+    listed
+}
+
+/// Compare green and amber dots alongside both sets of mappings. A tunnel failure should leave the host's
+/// Connected label intact and give its own reason under Details.
+pub(super) fn hosts_panel_ssh_tunnels_setup(state: &SceneState, _: &mut Window, cx: &mut App) {
+    hosts_panel_scene(state, &hosts_with_tunnels(), true, cx);
+}
+
 /// Details on with `build-box` failing to connect (reference `hosts-panel-host-unreachable`): its grey
 /// "Connecting", and its attempt and the long SSH error wrapping under it.
 pub(super) fn hosts_panel_host_unreachable_setup(state: &SceneState, _: &mut Window, cx: &mut App) {
@@ -1205,9 +1245,8 @@ pub(super) fn host_menu_scene(state: &SceneState, window: &mut Window, cx: &mut 
 
 /// The reference screens' hosts, with `build-box`'s settings open as its menu opens them (reference
 /// `host-settings-dialog`, redrawn for the split dialog): the header with its mark, name, phase and build, the sidebar
-/// listing Connection, Appearance, Checkouts, Permissions and Credentials, and the Connection page shown, focus on the
-/// destination's Edit. The dialog opens once the connection has a UI session, whose store the snapshot made, as
-/// [`settings_scene`] opens Settings, and the checkout folder's read, sent as it opens, is answered at once as the
+/// listing Connection, Appearance, Checkouts, Permissions, Credentials and Tunnels. The Connection page opens with
+/// focus on the destination's Edit. Open once the UI session has the host snapshot. Answer the checkout read as the
 /// reference stack had it: no folder of the host's own and no default, so the field shows "No default set". The
 /// credential catalog's read, sent as it opens for `build-box`'s Credentials section, is answered at once with one
 /// GitHub token and one endpoint token, so the section's pickers are ready rather than loading. The fake, the
@@ -1235,7 +1274,7 @@ fn host_settings_scene(
     let (helm, handle, events) = FakeHelm::new();
     let connection = session::start(handle, events, None, cx);
     let helm = Rc::new(RefCell::new(helm));
-    let mut listed = crate::hosts::tests::reference_hosts();
+    let mut listed = hosts_with_tunnels();
     if invalid_tailscale_address {
         listed[1].destination = Some("dev_box".into());
     }
@@ -1282,9 +1321,8 @@ fn host_settings_scene(
     });
 }
 
-/// The host settings dialog, then (reference `host-settings-dialog-end`, the last section of the old single column)
-/// its last page, Credentials: `build-box`'s choices with nothing chosen and the footer's note for a host with
-/// credentials, since nothing is unsaved.
+/// Let the dialog draw Connection once before the Credentials or Tunnels scene switches pages. Both exercise
+/// the same sidebar transition that a user makes after opening Host settings.
 pub(super) fn host_settings_dialog_end_setup(
     state: &SceneState,
     window: &mut Window,
@@ -1297,7 +1335,8 @@ pub(super) fn host_settings_dialog_end_setup(
         .push(Box::new(Pending(Cell::new(true))));
 }
 
-/// Once the dialog is open, show its Credentials page, after that frame, as a press on its sidebar button would.
+/// Keep Credentials in `host-settings-dialog-end` even though Tunnels now follows it. With no edits the footer
+/// shows its note about which pages need Save.
 pub(super) fn host_settings_dialog_end(
     state: &SceneState,
     window: &mut Window,
@@ -1305,6 +1344,19 @@ pub(super) fn host_settings_dialog_end(
 ) -> AnyElement {
     if layers::any_open(window, cx) && take_pending(state) {
         window.defer(cx, |_, cx| crate::hosts::show_credentials_for_golden(cx));
+    }
+    div().into_any_element()
+}
+
+/// Removing the second mapping should leave the first row, the shared-host warning, the unsaved dot and the
+/// pinned Save and Discard buttons visible together.
+pub(super) fn host_settings_tunnels(
+    state: &SceneState,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    if layers::any_open(window, cx) && take_pending(state) {
+        window.defer(cx, |_, cx| crate::hosts::show_tunnels_for_golden(cx));
     }
     div().into_any_element()
 }

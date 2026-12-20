@@ -69,8 +69,9 @@ bulk bar and marks in the session-list part.
 **Configuration import**
 
 - R-D49ES: Configuration import always asks for confirmation (never skipped by Skip session confirmations), summarizes
-  the inspected bundle and any version mismatch or discarded Settings drafts, warns that importing replaces active
-  configuration, and authorizes only that exact inspected bundle SHA-256 digest.
+  the inspected bundle (including SSH host tunnel access or clearing) and any version mismatch or discarded Settings
+  drafts, warns that importing replaces active configuration, and authorizes only that exact inspected bundle SHA-256
+  digest.
 
 ## Rules
 
@@ -331,6 +332,10 @@ whether it includes credentials, and the Farhelm version it was exported from), 
 one, says which unsaved Settings drafts the import would discard, and warns that the import replaces the active
 configuration.
 
+If the bundle includes outbound tunnels for ordinary SSH hosts, the question gives the tunnel and host counts and
+explains that the imported hosts can reach those local services once connected. If it includes none, the question warns
+that importing clears any outbound tunnels configured on this Farhelm's ordinary SSH hosts.
+
 The answer authorizes only the file that was inspected: the import request carries that file's SHA-256 digest as
 `expected_sha256`, and the helm refuses a request whose bundle has a different digest before it takes any lock or
 changes anything. A version mismatch is imported only when the request sets `allow_version_mismatch`, which the desktop
@@ -341,4 +346,6 @@ leaves it unknown whether the import committed closes the question instead (R-5Y
 
 enforced_by:
 test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_of_a_file_other_than_the_inspected_one_is_refused_before_any_lock,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_import_question_counts_ssh_tunnels_and_warns_about_local_access,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_import_question_warns_when_ssh_tunnels_will_be_cleared,
 test:crates/farhelm-helm/src/config_routes_tests.rs::a_version_mismatch_imports_only_when_the_request_accepts_it, review

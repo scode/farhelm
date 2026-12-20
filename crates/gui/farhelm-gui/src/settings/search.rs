@@ -598,6 +598,12 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                     Target::Transfer(transfer::Control::Credentials),
                 ),
                 add(
+                    transfer::TUNNELS_ID,
+                    transfer::TUNNELS_LABEL,
+                    &[transfer::TUNNELS_HELP],
+                    Target::Transfer(transfer::Control::Tunnels),
+                ),
+                add(
                     transfer::EXPORT_ID,
                     transfer::EXPORT_LABEL,
                     &[transfer::EXPORT_HELP, transfer::VERSION_WARNING_TITLE],

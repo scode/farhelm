@@ -1,8 +1,8 @@
 //! Tests of the host settings dialog over the helm client's fake: where focus starts and returns, what each permission
 //! switch, the destination and alias editors, the appearance picker, the checkout folder and an SSH host's Credentials
-//! section send, what a refusal leaves on screen, the destination's wait for a session launch, where the keyboard can
+//! and Tunnels sections send, what a refusal leaves on screen, the destination's wait for a session launch, where the keyboard can
 //! go while a save is out, and when a close is held or asks first (a save out, an open field, unsaved credential
-//! choices).
+//! choices or tunnels).
 //!
 //! The dialog is opened the way the user opens it: a click on a Hosts panel row's toggle, then on the menu's Settings.
 //! The hosts are the reference screens' three (the local host as 1, `build-box` at `dev@build-box` as 2, `gpu-1` as
@@ -130,6 +130,7 @@ fn page_button(page: Page) -> &'static str {
         Page::Checkouts => "host-settings-section-checkouts",
         Page::Permissions => "host-settings-section-permissions",
         Page::Credentials => "host-settings-section-credentials",
+        Page::Tunnels => "host-settings-section-tunnels",
     }
 }
 
@@ -1030,7 +1031,7 @@ fn an_appearance_choice_saves_icon_and_color_together(cx: &mut TestAppContext) {
 /// Why this matters: `CONTRACT/keyboard-focus.md`: every choice must be reachable
 /// and usable without a pointer, and the old picker's choices were buttons Tab reached one by one (not a radio group
 /// the arrows walk, which would save at every step). From the Appearance sidebar button, Tab passes the sidebar buttons
-/// below it (Checkouts, Permissions and Credentials) to reach Cloud, the page's first control. One more Tab reaches
+/// below it (Checkouts, Permissions, Credentials and Tunnels) to reach Cloud, the page's first control. One more Tab reaches
 /// House. Enter there sends House with the current color; fifteen more Tabs reach the Default color and one more
 /// Lavender, where Space sends Lavender with the current icon.
 #[gpui::test]
@@ -1042,7 +1043,7 @@ fn the_picker_is_reached_and_used_by_keyboard(cx: &mut TestAppContext) {
         Some("host-settings-section-appearance"),
         "the premise: the click focused the sidebar button"
     );
-    keys(cx, "tab tab tab tab");
+    keys(cx, "tab tab tab tab tab");
     assert_eq!(focused_id(cx).as_deref(), Some("host-icon-cloud"));
     keys(cx, "tab enter");
     assert_eq!(focused_id(cx).as_deref(), Some("host-icon-house"));
@@ -1733,8 +1734,8 @@ fn save_credentials(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> (u64, Va
 /// Why this matters: R-G8CKR and R-MQYRV place an ordinary SSH host's Credentials after Permissions, so Checkouts stays
 /// between Appearance and Permissions, and the footer must say that these choices, like the folder, wait for their
 /// Save; the local host has no credentials of its own, so its dialog draws no such section and keeps the old note.
-/// Specified: `build-box`'s sidebar lists Credentials last, below Permissions, its page draws a group named
-/// "Credentials", and the footer notes that checkout folder and credential changes wait for Save; the local host's
+/// Specified: `build-box`'s sidebar lists Credentials below Permissions, its page draws a group named
+/// "Credentials", and the footer notes that checkout folder, credential and tunnel changes wait for Save; the local host's
 /// sidebar lists no Credentials, it reads no catalog (the open helper checks), and its note names the checkout folder
 /// alone.
 #[gpui::test]
@@ -1759,7 +1760,7 @@ fn credentials_follow_permissions_on_an_ssh_host_only(cx: &mut TestAppContext) {
     let text = painted(cx);
     assert!(
         text.contains(
-            "Most changes save immediately. Click Save to apply checkout folder or credential changes."
+            "Most changes save immediately. Click Save for the checkout folder, credentials and tunnels."
         ),
         "{text}"
     );
@@ -1767,6 +1768,7 @@ fn credentials_follow_permissions_on_an_ssh_host_only(cx: &mut TestAppContext) {
 
     open_from_menu(&mut helm, cx, "host-menu-toggle-1");
     assert!(!drawn(cx, page_button(Page::Credentials)));
+    assert!(!drawn(cx, page_button(Page::Tunnels)));
     assert!(
         painted(cx)
             .contains("Most changes save immediately. Click Save to apply a new checkout folder."),
@@ -2608,12 +2610,13 @@ fn an_open_field_takes_escape_before_unsaved_choices_ask(cx: &mut TestAppContext
 // ---- Pages, the pinned footer and the close question ---------------------------------------------------------------
 
 /// Every page, in the sidebar's order.
-const PAGES: [Page; 5] = [
+const PAGES: [Page; 6] = [
     Page::Connection,
     Page::Appearance,
     Page::Checkouts,
     Page::Permissions,
     Page::Credentials,
+    Page::Tunnels,
 ];
 
 /// Move focus to the control drawn under `id` with Tab alone, as a keyboard user does while the pointer is held
@@ -2643,7 +2646,7 @@ fn nudge_held_pointer(
 /// Why this matters: the redesign shows one section at a time beside a sidebar, Settings' way, and keeps the old
 /// section order (R-MQYRV, R-G8CKR); a sidebar that drew sections out of order, or a page that drew another page's
 /// controls, would move settings away from where users know them. Specified: `build-box`'s dialog opens on Connection,
-/// its sidebar lists Connection, Appearance, Checkouts, Permissions and Credentials top to bottom, each button named
+/// its sidebar lists Connection, Appearance, Checkouts, Permissions, Credentials and Tunnels top to bottom, each button named
 /// after its section; a click on each button shows that page alone: its button pressed, the pinned heading naming it,
 /// its section group drawn and every other page's group not drawn.
 #[gpui::test]
@@ -2723,7 +2726,7 @@ fn switching_pages_keeps_drafts_and_marks_unsaved_pages(cx: &mut TestAppContext)
     );
     assert!(
         painted(cx).contains(
-            "Most changes save immediately. Click Save to apply checkout folder or credential changes."
+            "Most changes save immediately. Click Save for the checkout folder, credentials and tunnels."
         ),
         "the note is back"
     );
@@ -3135,7 +3138,7 @@ fn a_close_control_asks_before_dropping_a_typed_connection_field(cx: &mut TestAp
 /// Why this matters: the close question names sections from one wording pattern instead of a sentence per combination,
 /// and its Discard trusts the list it showed (R-CYFE7); a pattern that dropped a section, got its grammar wrong, or
 /// promised the host keeps its old values (a timed-out save may still apply after a Discard) would mislead on exactly
-/// the combinations nobody looks at. Specified, for all eight combinations of Connection, Checkouts and Credentials:
+/// the combinations nobody looks at. Specified, for all sixteen combinations of Connection, Checkouts, Credentials and Tunnels:
 /// none asks nothing; otherwise the title is "Discard unsaved changes in <names>?" with the names in sidebar order
 /// joined as English joins them, the line says "You have unsaved changes in <names>.", that Discarding closes Host
 /// settings and drops them, and that it does not cancel a save already sent, and promises
@@ -3143,11 +3146,12 @@ fn a_close_control_asks_before_dropping_a_typed_connection_field(cx: &mut TestAp
 /// combinations whose sections it named.
 #[test]
 fn the_close_question_names_every_combination_of_unsaved_sections() {
-    let all: Vec<Unsaved> = (0..8)
+    let all: Vec<Unsaved> = (0..16)
         .map(|bits| Unsaved {
             connection: bits & 1 != 0,
             checkouts: bits & 2 != 0,
             credentials: bits & 4 != 0,
+            tunnels: bits & 8 != 0,
         })
         .collect();
     let expected = [
@@ -3159,6 +3163,14 @@ fn the_close_question_names_every_combination_of_unsaved_sections() {
         "Connection and Credentials",
         "Checkouts and Credentials",
         "Connection, Checkouts and Credentials",
+        "Tunnels",
+        "Connection and Tunnels",
+        "Checkouts and Tunnels",
+        "Connection, Checkouts and Tunnels",
+        "Credentials and Tunnels",
+        "Connection, Credentials and Tunnels",
+        "Checkouts, Credentials and Tunnels",
+        "Connection, Checkouts, Credentials and Tunnels",
     ];
     for (unsaved, names) in all.iter().zip(expected) {
         assert_eq!(unsaved.any(), !names.is_empty(), "{unsaved:?}");
@@ -3187,7 +3199,8 @@ fn the_close_question_names_every_combination_of_unsaved_sections() {
         for now in &all {
             let inside = (!now.connection || unsaved.connection)
                 && (!now.checkouts || unsaved.checkouts)
-                && (!now.credentials || unsaved.credentials);
+                && (!now.credentials || unsaved.credentials)
+                && (!now.tunnels || unsaved.tunnels);
             assert_eq!(unsaved.covers(*now), inside, "{unsaved:?} covers {now:?}");
         }
     }
@@ -3196,14 +3209,14 @@ fn the_close_question_names_every_combination_of_unsaved_sections() {
 /// Why this matters: the wording pattern is only as good as the dialog's reading of which sections are unsaved, and
 /// each section answers that differently (a typed field, a typed folder, changed choices); a section missing from the
 /// question, or one named that is not unsaved, would be the same bug the question exists to stop. Specified: for each
-/// of the eight combinations, `build-box`'s dialog with exactly those sections changed (an alias typed on Connection, a
-/// folder typed on Checkouts, a GitHub token chosen on Credentials) closes on the footer's Close at once when none are,
+/// of the sixteen combinations, `build-box`'s dialog with exactly those sections changed (an alias typed on Connection, a
+/// folder typed on Checkouts, a GitHub token chosen on Credentials, a row added on Tunnels) closes on the footer's Close at once when none are,
 /// and otherwise asks "Discard unsaved changes in <names>?" naming exactly those, and its Discard closes the dialog;
 /// nothing is sent.
 #[gpui::test]
 fn every_combination_of_unsaved_sections_asks_about_exactly_those(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
-    for bits in 0..8u8 {
+    for bits in 0..16u8 {
         if bits > 0 {
             open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
         }
@@ -3211,6 +3224,7 @@ fn every_combination_of_unsaved_sections_asks_about_exactly_those(cx: &mut TestA
             connection: bits & 1 != 0,
             checkouts: bits & 2 != 0,
             credentials: bits & 4 != 0,
+            tunnels: bits & 8 != 0,
         };
         if unsaved.checkouts {
             show(cx, Page::Checkouts);
@@ -3223,6 +3237,10 @@ fn every_combination_of_unsaved_sections_asks_about_exactly_those(cx: &mut TestA
                 "host-credentials-github",
                 "host-credentials-github-option-ci-token",
             );
+        }
+        if unsaved.tunnels {
+            show(cx, Page::Tunnels);
+            click_shown(cx, "host-tunnel-add");
         }
         // Last, since leaving Connection cancels an idle open field.
         show(cx, Page::Connection);
@@ -3606,4 +3624,252 @@ fn a_credentials_refusal_is_pinned_above_the_footers_save(cx: &mut TestAppContex
     );
     let stop = node(&frame(cx), "host-settings-notices-stop").expect("the notices' stop is drawn");
     assert!(stop.flags.focusable, "the notices are a stop of their own");
+}
+
+// ---- SSH host tunnels ---------------------------------------------------------------------------------------------
+
+/// Start with one stored mapping so tests distinguish editing the loaded port from adding a draft row.
+fn open_tunnels(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    push_build_box(
+        &mut helm,
+        |view| {
+            view.outbound_tunnels = Some(vec![farhelm_proto::recipes::Tunnel {
+                sandbox_port: 8080,
+                host: "localhost".into(),
+                port: 3000,
+            }])
+        },
+        cx,
+    );
+    show(cx, Page::Tunnels);
+    assert_eq!(
+        tunnel_port(cx),
+        "8080",
+        "the untouched page followed the push"
+    );
+    (helm, cx)
+}
+
+/// Read the editor itself, so a test can tell a retained draft from a changed registry value.
+fn tunnel_port(cx: &mut VisualTestContext) -> String {
+    let editor = dialog(cx);
+    cx.update(|_, cx| {
+        editor
+            .read(cx)
+            .tunnels
+            .as_ref()
+            .expect("SSH host")
+            .read(cx)
+            .draft(cx)[0]
+            .sandbox_port
+            .clone()
+    })
+}
+
+/// Replace the first field through the input handler. Check focus before sending text, since the page scrolls.
+fn type_remote_port(cx: &mut VisualTestContext, port: &str) {
+    click_shown(cx, "host-tunnel-1-remote-port");
+    let editor = dialog(cx);
+    assert!(cx.update(|window, cx| {
+        editor
+            .read(cx)
+            .tunnels
+            .as_ref()
+            .expect("SSH host")
+            .read(cx)
+            .remote_input()
+            .focus_handle(cx)
+            .is_focused(window)
+    }));
+    select_all_text(cx);
+    cx.simulate_input(port);
+    settle(cx);
+    assert_eq!(tunnel_port(cx), port);
+}
+
+/// Adoption can change which machine gets access. Once the installation changes, even a return to the opening
+/// identity must not let this draft grant access. The warning applies even when the list is empty.
+#[gpui::test]
+fn tunnels_follow_pushes_until_edited_and_freeze_on_identity_change(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_tunnels(cx);
+    type_remote_port(cx, "8081");
+    show(cx, Page::Appearance);
+    assert_eq!(
+        label(cx, page_button(Page::Tunnels)).as_deref(),
+        Some("Tunnels (unsaved changes)")
+    );
+    push_build_box(
+        &mut helm,
+        |view| view.identity = Some("new-installation".into()),
+        cx,
+    );
+    push_build_box(&mut helm, |_| {}, cx);
+    show(cx, Page::Tunnels);
+    assert_eq!(tunnel_port(cx), "8081");
+    assert!(
+        label(cx, "host-tunnels-reopen")
+            .is_some_and(|words| words.contains("Reopen Host settings"))
+    );
+    click(cx, "host-tunnels-save");
+    click(cx, "host-tunnels-discard");
+    assert!(!drawn(cx, "host-tunnels-save"));
+    assert!(!drawn(cx, "host-tunnel-1-remove"));
+    let warning = label(cx, "host-tunnels-warning").expect("accessible warning on the empty page");
+    assert!(
+        warning.contains("127.0.0.1")
+            && warning.contains("other users")
+            && warning.contains("connected"),
+        "{warning}"
+    );
+    assert!(helm.commands().is_empty());
+}
+
+/// Reconnecting during a launch can interrupt it. Refuse until the launch settles, then send the entire list
+/// under the host key and hold every dismissal until the reply, even if the push has already made it clean.
+#[gpui::test]
+fn saving_tunnels_holds_close_and_waits_for_a_launch(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_tunnels(cx);
+    type_remote_port(cx, "8081");
+    let launch = start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    click(cx, "host-tunnels-save");
+    assert!(helm.commands().is_empty());
+    assert_eq!(
+        label(cx, "host-tunnels-error"),
+        Some(format!("Tunnels: {}", crate::hosts::LAUNCH_IN_FLIGHT))
+    );
+    helm.reply(launch, 200, None);
+    settle(cx);
+    assert!(nothing_in_flight(cx));
+    click(cx, "host-tunnels-save");
+    let sent = helm.commands();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        (sent[0].method, sent[0].path.as_str()),
+        (Method::Put, "/api/hosts/2/tunnels")
+    );
+    assert_eq!(
+        sent[0].body,
+        Some(
+            json!({"expected_identity":null,"tunnels":[{"sandbox_port":8081,"host":"localhost","port":3000}]})
+        )
+    );
+    assert_eq!(host_work(cx), Some(Work::Save));
+    assert_eq!(focused_id(cx).as_deref(), Some("host-tunnels-save"));
+    let saved = vec![farhelm_proto::recipes::Tunnel {
+        sandbox_port: 8081,
+        host: "localhost".into(),
+        port: 3000,
+    }];
+    push_build_box(
+        &mut helm,
+        |view| view.outbound_tunnels = Some(saved.clone()),
+        cx,
+    );
+    assert!(!drawn(cx, "host-tunnels-discard"));
+    keys(cx, "escape");
+    assert!(any_open(cx));
+    show(cx, Page::Connection);
+    for close in ["host-settings-close", "host-settings-footer-close"] {
+        click(cx, close);
+        assert!(any_open(cx));
+        assert!(!drawn(cx, "prompt"));
+    }
+    let mut host = reference_hosts().remove(1);
+    host.outbound_tunnels = Some(saved);
+    helm.reply(sent[0].id, 200, Some(json!(host)));
+    settle(cx);
+    show(cx, Page::Tunnels);
+    assert!(drawn(cx, "host-tunnels-saved"));
+    assert!(!drawn(cx, "host-tunnels-save"));
+    keys(cx, "escape");
+    assert!(!any_open(cx));
+}
+
+/// Port 22 is reserved before dispatch. Clearing the last row still needs a real save, and a refused clear
+/// must leave the empty draft intact until the user discards it.
+#[gpui::test]
+fn a_refused_clear_keeps_the_empty_tunnel_draft(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_tunnels(cx);
+    type_remote_port(cx, "22");
+    click(cx, "host-tunnels-save");
+    assert!(helm.commands().is_empty());
+    assert_eq!(
+        label(cx, "host-tunnels-error").as_deref(),
+        Some("Choose a different listening port because 22 is reserved for SSH")
+    );
+    click_shown(cx, "host-tunnel-1-remove");
+    assert!(!drawn(cx, "host-tunnels-error"));
+    click(cx, "host-tunnels-save");
+    let sent = helm.commands();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].body,
+        Some(json!({"expected_identity":null,"tunnels":[]}))
+    );
+    helm.reply(sent[0].id, 409, Some(json!("fixture refusal")));
+    settle(cx);
+    assert_eq!(
+        label(cx, "host-tunnels-error").as_deref(),
+        Some("fixture refusal")
+    );
+    assert!(!drawn(cx, "host-tunnel-1-remove"));
+    click(cx, "host-tunnels-discard");
+    assert_eq!(tunnel_port(cx), "8080");
+    assert!(!drawn(cx, "host-tunnels-save"));
+    assert!(helm.commands().is_empty());
+}
+
+/// First contact during a save can leave Save disabled on both sides of a refusal.
+/// Discard appears only after the refusal. A press before that frame reaches the
+/// screen must keep the edits, even though the new handler already has the click.
+#[gpui::test]
+fn tunnel_discard_waits_for_presentation_after_an_identity_refusal(cx: &mut TestAppContext) {
+    use crate::test_support::{center, click_before_redraw, show_next_frame};
+    let (mut helm, cx) = open_tunnels(cx);
+    type_remote_port(cx, "8081");
+    click(cx, "host-tunnels-save");
+    let sent = helm.commands();
+    assert_eq!(sent.len(), 1);
+    push_build_box(
+        &mut helm,
+        |view| view.identity = Some("first-contact".into()),
+        cx,
+    );
+    show_next_frame(cx);
+    assert!(!drawn(cx, "host-tunnels-discard"));
+    helm.reply(sent[0].id, 409, Some(json!("installation changed")));
+    settle(cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let at = center(cx, "host-tunnels-discard");
+    cx.update(|window, cx| click_before_redraw(at, window, cx));
+    settle(cx);
+    assert_eq!(tunnel_port(cx), "8081");
+    show_next_frame(cx);
+    assert_eq!(center(cx, "host-tunnels-discard"), at);
+    click(cx, "host-tunnels-discard");
+    assert!(!drawn(cx, "host-tunnels-discard"));
+    assert!(!drawn(cx, "host-tunnel-1-remove"));
+}
+
+/// A keyboard page change can beat the next draw. Neither button left on the screen may apply to the
+/// now-hidden tunnel list, even though the draft still lives in the dialog.
+#[gpui::test]
+fn tunnel_footer_ignores_a_press_after_switching_pages(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_tunnels(cx);
+    type_remote_port(cx, "8081");
+    let dialog = dialog(cx);
+    for button in ["host-tunnels-save", "host-tunnels-discard"] {
+        crate::test_support::show_next_frame(cx);
+        let at = crate::test_support::center(cx, button);
+        cx.update(|window, cx| {
+            dialog.update(cx, |dialog, cx| dialog.show(Page::Credentials, cx));
+            crate::test_support::click_before_redraw(at, window, cx);
+        });
+        settle(cx);
+        assert_eq!(shown_page(cx), Page::Credentials);
+        assert!(helm.commands().is_empty());
+        assert_eq!(tunnel_port(cx), "8081");
+        show(cx, Page::Tunnels);
+    }
 }

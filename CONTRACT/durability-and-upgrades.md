@@ -455,7 +455,8 @@ enforced_by: test:crates/farhelm-helm/src/store/config_bundle.rs::an_older_bundl
 test:crates/farhelm-helm/src/store/config_bundle.rs::newer_and_zero_schemas_are_refused_before_confirmation,
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_this_machine_and_replaces_its_remote_hosts,
 test:crates/farhelm-helm/src/config_routes_tests.rs::a_version_mismatch_imports_only_when_the_request_accepts_it,
-test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_replaces_the_hosts_the_running_helm_connects_to, review
+test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_replaces_the_hosts_the_running_helm_connects_to,
+test:crates/farhelm-helm/src/store/config_bundle.rs::ssh_host_tunnels_travel_only_on_their_own_opt_in, review
 
 ### R-Q1FGJ: Every release has an upgrade floor
 

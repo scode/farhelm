@@ -17,3 +17,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   dropping local changes (a timed-out Destination save can still apply after Discard), and Discard declines to close
   when a save started or a section it did not name became unsaved; source: maintainer follow-up decision 2026-12-18 on
   `redesign-host-settings-dialog` after reviewing its first report
+- 2026-12-19 (R-VJ0D4, R-35CEX, R-9XYC5): the maintainer added Tunnels to ordinary SSH hosts after Credentials. The
+  draft joins the same close question and keeps the identity seen at open. Since a changed list can reconnect the host,
+  Save refuses during a launch like a destination change. Source: `ssh-host-outbound-tunnels`, decisions 2 and 5.

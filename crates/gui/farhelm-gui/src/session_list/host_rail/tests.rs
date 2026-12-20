@@ -2056,8 +2056,9 @@ fn troubled_sandbox(id: i64, tunnels_failed: bool, credentials_failed: bool) -> 
         tunnels: Some(TunnelView {
             tunnels: Vec::new(),
             state: if tunnels_failed {
-                TunnelState::Failed {
-                    reason: "listen port taken".into(),
+                TunnelState::Retrying {
+                    reason: Some("listen port taken".into()),
+                    delay_secs: 4,
                 }
             } else {
                 TunnelState::Up
@@ -2103,10 +2104,19 @@ fn failing_credentials_and_forwards_join_the_avatars_words_after_its_phase() {
 /// Why this matters: the old spec checked the rail's state class turn amber for failed forwards ("tunnel failures make
 /// a connected host amber"); the dot is the only thing that shows it at a glance, so the ink actually painted is what
 /// is tested, not the function that picks it. Specified: the dot of a connected sandbox whose forwards failed paints
-/// the palette's amber (`warn`) and not its green (`ok`); with its forwards up it paints green.
+/// the palette's amber (`warn`) and not its green (`ok`); with its forwards up it paints green. An SSH host
+/// with an unreadable list paints amber too, without promising a retry the helm won't make.
 #[gpui::test]
 fn failed_forwards_paint_the_rail_dot_amber(cx: &mut TestAppContext) {
-    let listed = [troubled_sandbox(4, true, false), {
+    use farhelm_proto::tensorlake::{TunnelState, TunnelView};
+    let mut ssh = status_host(2, "ssh", connected());
+    ssh.tunnels = Some(TunnelView {
+        tunnels: Vec::new(),
+        state: TunnelState::Failed {
+            reason: "invalid tunnel settings".into(),
+        },
+    });
+    let listed = [ssh, troubled_sandbox(4, true, false), {
         let mut fine = troubled_sandbox(5, false, false);
         fine.name = "fine".into();
         fine
@@ -2132,6 +2142,9 @@ fn failed_forwards_paint_the_rail_dot_amber(cx: &mut TestAppContext) {
         gpui::Background::from(crate::theme::color(palette.warn)),
         gpui::Background::from(crate::theme::color(palette.ok)),
     );
+    let ssh = inks(cx, "host-rail-dot-2");
+    assert!(ssh.contains(&amber) && !ssh.contains(&green));
+    assert!(label(&frame(cx), "host-rail-host-2").ends_with("Connected; tunnels failed"));
     let failed = inks(cx, "host-rail-dot-4");
     assert!(
         failed.contains(&amber) && !failed.contains(&green),

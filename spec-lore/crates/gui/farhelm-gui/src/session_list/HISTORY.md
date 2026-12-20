@@ -52,6 +52,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   "Credentials not delivered" and an unacknowledged setup or Update warning, amending the 2026-12-08 decision above that
   made undelivered credentials a problem row on any host; source: maintainer decision 2026-12-13, planning of
   host-provisioning-and-creds-ui
+- 2026-12-19 (R-EQYJ5, R-JPHQX): the maintainer extended the Tunnels failed problem row to connected ordinary SSH hosts.
+  A blocking connection phase still takes precedence. Source: `ssh-host-outbound-tunnels`, decision 6.
 
 ## Rule moves
 

@@ -63,6 +63,7 @@ mod submenu;
 mod tab_strip;
 mod text_input;
 mod transition;
+pub(crate) mod tunnel;
 mod warn_badge;
 
 #[cfg(test)]

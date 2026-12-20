@@ -25,7 +25,7 @@ use super::tests::{
     DIALOG_BODY, click_section, heading, label_of, open_rail_serving, open_settings, sent,
     shows_whole,
 };
-use super::transfer::{CREDENTIALS_ID, EXPORT_ID, IMPORT_ID, OUTCOME_ID};
+use super::transfer::{CREDENTIALS_ID, EXPORT_ID, IMPORT_ID, OUTCOME_ID, TUNNELS_ID};
 use crate::actions::THIS_PLATFORM;
 use crate::operations::{OpKey, Work};
 use crate::session;
@@ -222,6 +222,8 @@ fn export_asks_where_to_save_and_sends_the_credentials_choice(cx: &mut TestAppCo
     let warning = label_of(cx, "settings-transfer-credentials-warning")
         .expect("checking the box draws the not-encrypted banner");
     assert!(warning.starts_with("Not encrypted."), "{warning}");
+    // The credentials warning and tunnel opt-in can push Export below the fold.
+    super::tests::into_view(cx, EXPORT_ID);
     click(cx, EXPORT_ID);
     settle(cx);
     let FakeTransfer::ExportConfig {
@@ -239,6 +241,58 @@ fn export_asks_where_to_save_and_sends_the_credentials_choice(cx: &mut TestAppCo
     settle(cx);
     let line = label_of(cx, OUTCOME_ID).expect("the second export's line");
     assert!(line.contains("delete it"), "{line}");
+}
+
+/// A redraw can install the Export handler before the checked box is visible. That handler must wait for
+/// presentation. Once shown, the same button exports tunnels without also exporting credentials.
+#[gpui::test]
+fn ssh_tunnel_export_requires_a_presented_opt_in(cx: &mut TestAppContext) {
+    use crate::test_support::{center, click_before_redraw, show_next_frame};
+    let (mut fake, cx) = open_transfer(cx);
+    let asked = answer_panels(cx, Some(bundle_file()));
+    assert_eq!(super::tests::switch_on(cx, TUNNELS_ID), Some(false));
+    let help = frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some("settings-transfer-tunnels-help"))
+        .and_then(|node| node.value)
+        .expect("the local access warning is accessible before opting in");
+    assert!(help.contains("local services on your new machine while connected"));
+    show_next_frame(cx);
+    let toggle = center(cx, TUNNELS_ID);
+    let export = center(cx, EXPORT_ID);
+    cx.update(|window, cx| {
+        click_before_redraw(toggle, window, cx);
+        window.draw(cx).clear(cx);
+        click_before_redraw(export, window, cx);
+    });
+    settle(cx);
+    assert!(
+        asked.borrow().is_empty(),
+        "no Save panel before presentation"
+    );
+    assert_eq!(super::tests::switch_on(cx, TUNNELS_ID), Some(true));
+    assert_eq!(
+        center(cx, EXPORT_ID),
+        export,
+        "Export stayed under the pointer"
+    );
+    click(cx, EXPORT_ID);
+    settle(cx);
+    let mut started = fake.take();
+    assert_eq!(started.len(), 1, "one export: {started:?}");
+    let FakeTransfer::ExportConfig {
+        include_credentials,
+        include_ssh_host_tunnels,
+        answer,
+        ..
+    } = started.remove(0)
+    else {
+        panic!("expected an export");
+    };
+    assert!(include_ssh_host_tunnels);
+    assert!(!include_credentials);
+    answer.answer(Ok(()));
+    settle(cx);
 }
 
 /// R-4EZSC and R-NR1D5: a close asked while the export is out must wait for it, or closing would drop the request and
@@ -275,13 +329,13 @@ fn a_failed_export_that_stops_a_close_is_scrolled_into_view(cx: &mut TestAppCont
     click(cx, CREDENTIALS_ID);
     settle(cx);
     answer_panels(cx, Some(PathBuf::from("/fixture/out/config.tar.gz")));
+    super::tests::into_view(cx, EXPORT_ID);
     click(cx, EXPORT_ID);
     settle(cx);
     let FakeTransfer::ExportConfig { answer, .. } = fake.take().remove(0) else {
         panic!("expected an export");
     };
-    // Shrunk only now: `click` aims at the center of a control's last drawn bounds, and in the short window the Export
-    // button sits below the body's visible part, where that click reaches nothing and no export starts.
+    // A short window forces the close refusal to reveal the outcome after switching back.
     cx.simulate_resize(size(px(720.), px(560.)));
     settle(cx);
     click_section(cx, Section::Sessions);
@@ -323,6 +377,41 @@ fn a_path_that_is_not_utf8_is_refused_before_anything_is_sent(cx: &mut TestAppCo
 }
 
 // ---- The import question ---------------------------------------------------------------------------------------------
+
+/// Import grants remote access even when credentials were left out. Count just the hosts with mappings so the
+/// user can tell how many of the imported SSH hosts gain that access.
+#[gpui::test]
+fn the_import_question_counts_ssh_tunnels_and_warns_about_local_access(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    let mut inspected = inspection("1", "1");
+    inspected.counts.ssh_host_tunnels = 3;
+    inspected.counts.ssh_hosts_with_tunnels = 1;
+    import_and_inspect(&mut fake, cx, inspected);
+    let line = label_of(cx, "settings-import-tunnels").expect("accessible tunnel summary");
+    assert!(
+        line.contains("included (3 tunnels across 1 host)"),
+        "{line}"
+    );
+    assert!(
+        line.contains("While connected") && line.contains("local services on this machine"),
+        "{line}"
+    );
+}
+
+/// Replacement also drops any mappings the file omits. A zero count must tell the user about that loss.
+#[gpui::test]
+fn the_import_question_warns_when_ssh_tunnels_will_be_cleared(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    let inspected = inspection("1", "1");
+    assert_eq!(inspected.counts.ssh_host_tunnels, 0);
+    import_and_inspect(&mut fake, cx, inspected);
+    let line = label_of(cx, "settings-import-tunnels").expect("accessible clearing warning");
+    assert!(
+        line.contains("not included")
+            && line.contains("clear all outbound tunnels configured on SSH hosts"),
+        "{line}"
+    );
+}
 
 /// R-D49ES and R-4PAGG: the answer must authorize exactly the file the helm inspected, and a stray Enter must keep the
 /// configuration, because the import cannot be undone. Specified: Import configuration… asks the Open panel; once the
@@ -616,7 +705,7 @@ fn a_successful_import_makes_other_sections_read_again(cx: &mut TestAppContext) 
 // ---- Search and the Sessions help ------------------------------------------------------------------------------------
 
 /// R-JTDBW and R-2KR14: someone moving to a new laptop searches for what they want to do, not for the page's name.
-/// Specified: searching "migrate" lists the page's three controls (the credentials checkbox, Export configuration… and
+/// Specified: searching "migrate" lists the page's four controls (both opt-ins, Export configuration… and
 /// Import configuration…) and nothing else, in the order the page draws them; Enter opens Export & import with focus on
 /// the first of them; and searching "migrate replaces" lists only the import button, whose help says what an import replaces.
 #[gpui::test]
@@ -633,7 +722,8 @@ fn search_finds_export_and_import_by_what_it_is_for(cx: &mut TestAppContext) {
     };
     assert_eq!(
         results(cx),
-        [CREDENTIALS_ID, EXPORT_ID, IMPORT_ID].map(|id| format!("settings-result-transfer-{id}"))
+        [CREDENTIALS_ID, TUNNELS_ID, EXPORT_ID, IMPORT_ID]
+            .map(|id| format!("settings-result-transfer-{id}"))
     );
     keys(cx, "enter");
     settle(cx);
@@ -647,6 +737,18 @@ fn search_finds_export_and_import_by_what_it_is_for(cx: &mut TestAppContext) {
         results(cx),
         [format!("settings-result-transfer-{IMPORT_ID}")]
     );
+}
+
+/// A user searching for the access the export grants should reach the opt-in directly without changing it.
+#[gpui::test]
+fn search_finds_the_tunnel_checkbox_by_label_and_help(cx: &mut TestAppContext) {
+    let (_fake, cx) = open_transfer(cx);
+    click_section(cx, Section::Sessions);
+    search(cx, "outbound tunnels local services");
+    keys(cx, "enter");
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some(TUNNELS_ID));
+    assert_eq!(super::tests::switch_on(cx, TUNNELS_ID), Some(false));
 }
 
 /// R-0CP42 and R-HXPNJ: Skip session confirmations never skips the configuration import question, and its help must
@@ -958,6 +1060,20 @@ fn the_inspected_files_name_is_escaped_and_a_refused_inspection_says_why(cx: &mu
             assert!(summary.contains("conf<U+202E>zg.rat.tar.gz"), "{summary}");
         }
     }
+}
+
+/// Consent to carry SSH access for one move must expire when Settings closes, even if no export took place.
+#[gpui::test]
+fn the_tunnel_checkbox_starts_unchecked_each_time_settings_opens(cx: &mut TestAppContext) {
+    let (_fake, cx) = open_transfer(cx);
+    click(cx, TUNNELS_ID);
+    assert_eq!(super::tests::switch_on(cx, TUNNELS_ID), Some(true));
+    keys(cx, "escape");
+    settle(cx);
+    assert!(!any_open(cx), "Settings closed");
+    open_settings(cx);
+    click_section(cx, Section::Transfer);
+    assert_eq!(super::tests::switch_on(cx, TUNNELS_ID), Some(false));
 }
 
 /// R-5YFKT: the credentials opt-in must be given afresh for each opening of Settings, so a box checked for one move is

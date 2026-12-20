@@ -53,7 +53,8 @@ use gpui::{
 };
 
 use super::Recipes;
-use super::draft::{Base, Draft, TunnelDraft};
+use super::draft::{Base, Draft};
+use crate::components::tunnel::{Location, TunnelDraft, TunnelRow};
 use crate::components::{
     Button, HoverHelp, RadioGroup, RadioOption, TextInput, TextInputState, Tier,
     capitalize_validation,
@@ -80,9 +81,6 @@ const CAPTION_TEXT: f32 = 14.;
 /// `.recipe-size`: the three size fields' columns and their gap.
 const SIZE_COLUMNS: u16 = 3;
 const SIZE_GAP: f32 = 8.;
-/// `.recipe-tunnel`: a port field's width (`minmax(0, 6rem)`) and the gap between a row's parts.
-const PORT_WIDTH: f32 = 96.;
-const TUNNEL_GAP: f32 = 6.;
 /// The packages box starts four rows high, as the old `<textarea rows="4">` did.
 const PACKAGE_ROWS: usize = 4;
 /// The Save button's element id, which [`Refused`] names its busy line after (`recipe-save-busy`).
@@ -180,8 +178,7 @@ impl Input {
         Input::new(TextInputState::new(window, cx), text, window, cx)
     }
 
-    /// A single-line field holding `text`, showing `placeholder` while empty: a tunnel row's, whose fields have no
-    /// label above them, as the old row's had none, and an agent endpoint's base URL, with the old example URL.
+    /// An agent endpoint shows its example URL only while the field is empty.
     fn placeholder(
         text: &str,
         placeholder: &'static str,
@@ -195,34 +192,6 @@ impl Input {
 
     fn text(&self, cx: &App) -> String {
         self.state.text(cx).to_string()
-    }
-}
-
-/// One tunnel row's three fields, under a number of its own that keys its element ids, so they follow the row and not
-/// its position when an earlier row is removed.
-struct TunnelRow {
-    key: u64,
-    sandbox_port: Input,
-    host: Input,
-    port: Input,
-}
-
-impl TunnelRow {
-    fn new(key: u64, tunnel: &TunnelDraft, window: &mut Window, cx: &mut Context<Editor>) -> Self {
-        TunnelRow {
-            key,
-            sandbox_port: Input::placeholder(&tunnel.sandbox_port, "Inside port", window, cx),
-            host: Input::placeholder(&tunnel.host, "Host", window, cx),
-            port: Input::placeholder(&tunnel.port, "Port", window, cx),
-        }
-    }
-
-    fn draft(&self, cx: &App) -> TunnelDraft {
-        TunnelDraft {
-            sandbox_port: self.sandbox_port.text(cx),
-            host: self.host.text(cx),
-            port: self.port.text(cx),
-        }
     }
 }
 
@@ -329,7 +298,11 @@ impl Editor {
             .tunnels
             .iter()
             .zip(0..)
-            .map(|(tunnel, key)| TunnelRow::new(key, tunnel, window, cx))
+            .map(|(tunnel, key)| {
+                TunnelRow::new(key, Location::Recipe, tunnel, window, cx, |_, cx| {
+                    cx.notify()
+                })
+            })
             .collect();
         let mut editor = Editor {
             host,
@@ -468,7 +441,7 @@ impl Editor {
     }
 
     /// Every text field, for locking them all while a save is out.
-    fn inputs(&self) -> impl Iterator<Item = &Input> {
+    fn inputs(&self) -> impl Iterator<Item = &TextInputState> {
         [
             &self.name,
             &self.cpus,
@@ -481,12 +454,9 @@ impl Editor {
             &self.packages,
         ]
         .into_iter()
-        .chain(
-            self.tunnels
-                .iter()
-                .flat_map(|row| [&row.sandbox_port, &row.host, &row.port]),
-        )
         .chain(self.choices.inputs())
+        .map(|input| &input.state)
+        .chain(self.tunnels.iter().flat_map(TunnelRow::inputs))
     }
 
     /// Mark the save out or settled, locking the form while it is out ([`Editor::lock`]).
@@ -500,7 +470,7 @@ impl Editor {
     fn lock(&self, cx: &mut App) {
         let busy = self.busy();
         for input in self.inputs() {
-            input.state.set_read_only(busy, cx);
+            input.set_read_only(busy, cx);
         }
         self.name
             .state
@@ -622,7 +592,14 @@ impl Editor {
         if self.busy() {
             return;
         }
-        let row = TunnelRow::new(self.next_tunnel, &TunnelDraft::default(), window, cx);
+        let row = TunnelRow::new(
+            self.next_tunnel,
+            Location::Recipe,
+            &TunnelDraft::default(),
+            window,
+            cx,
+            |_, cx| cx.notify(),
+        );
         self.next_tunnel += 1;
         self.tunnels.push(row);
         cx.notify();
@@ -1083,72 +1060,11 @@ impl Render for Editor {
             );
 
         let tunnels = self.tunnels.iter().enumerate().map(|(index, row)| {
-            let number = index + 1;
             let key = row.key;
             let weak = weak.clone();
-            let port = |id: String, label: &'static str, input: &Input| {
-                div().w(px(PORT_WIDTH)).flex_none().child(
-                    TextInput::new(
-                        id,
-                        &input.state,
-                        label,
-                        HoverHelp::tooltip("A port from 1 to 65535"),
-                    )
-                    .height(px(FIELD_HEIGHT))
-                    .monospace(),
-                )
-            };
-            let arrow = |text: &'static str| {
-                div()
-                    .flex_none()
-                    .text_color(theme::color(palette.fg_1))
-                    .child(text)
-            };
-            div()
-                .id(SharedString::from(format!("recipe-tunnel-{key}")))
-                .role(Role::Group)
-                .aria_label(SharedString::from(format!("Tunnel {number}")))
-                .flex()
-                .items_center()
-                .gap(px(TUNNEL_GAP))
-                .w_full()
-                .min_w_0()
-                .child(port(
-                    format!("recipe-tunnel-{key}-sandbox-port"),
-                    "Inside port",
-                    &row.sandbox_port,
-                ))
-                .child(arrow("→"))
-                .child(
-                    div().flex_1().min_w_0().child(
-                        TextInput::new(
-                            format!("recipe-tunnel-{key}-host"),
-                            &row.host.state,
-                            "Host",
-                            HoverHelp::tooltip(
-                                "Hostname or IP to reach from the machine running the helm",
-                            ),
-                        )
-                        .height(px(FIELD_HEIGHT))
-                        .monospace(),
-                    ),
-                )
-                .child(arrow(":"))
-                .child(port(format!("recipe-tunnel-{key}-port"), "Port", &row.port))
-                .child(
-                    Button::new(
-                        format!("recipe-tunnel-{key}-remove"),
-                        "Remove",
-                        HoverHelp::tooltip("Remove this tunnel from the recipe"),
-                        Role::Button,
-                    )
-                    .accessible_name(format!("Remove tunnel {number}"))
-                    .tier(Tier::Neutral)
-                    .disabled(busy)
-                    .on_click(move |_, _, cx| {
-                        let _ = weak.update(cx, |editor, cx| editor.remove_tunnel(key, cx));
-                    }),
-                )
+            row.render(index, busy, cx, move |_, _, cx| {
+                let _ = weak.update(cx, |editor, cx| editor.remove_tunnel(key, cx));
+            })
         });
         let add_tunnel = Button::new(
             "recipe-add-tunnel",

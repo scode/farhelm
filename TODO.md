@@ -46,13 +46,6 @@ links the current step to its larger objective and goes before any assignment (`
 
 ## Immediate
 
-- **Refresh the ten out-of-date SSH sign-in desktop golden images.** The light and dark reference images for the five
-  SSH sign-in scenes (`ssh-sign-in-code`, `ssh-sign-in-duo`, `ssh-sign-in-host-key`, `ssh-sign-in-needed`, and
-  `ssh-sign-in-notice`) still show the older wording from before `host-connection-diagnostics` (#5735) changed the
-  sign-in card text (for example, "SSH sign-in ended before you answered the host's prompt" became "SSH sign-in did not
-  finish"). Until those references are refreshed in the golden store, every full `python3 scripts/check-gui-goldens.py`
-  run fails on them, which can hide real changes to the sign-in screens. From plan `wrapped-link-underline`.
-
 ## Plan follow-ups
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
@@ -136,10 +129,6 @@ links the current step to its larger objective and goes before any assignment (`
   2026-11-08 while planning remote macOS hosts: once that plan has landed and remote Macs are validated as stable, move
   the local Mac's supervisor from being started detached by the desktop app to the same per-user launchd job, so every
   Mac uses one consistent mechanism. Related: "Let the Mac's supervisor outlive the desktop app" under Maybe later.
-
-- **Outbound tunnels for ordinary SSH hosts.** Extend recipe outbound tunnels so ordinary SSH hosts can expose local
-  services into remote sessions too. Asked for by the maintainer while planning `ssh-host-credentials` (which scopes
-  ordinary SSH host settings to credentials only). Plan: `plans/queue/ssh-host-outbound-tunnels.md`.
 
 - **Cut the new desktop app's idle CPU with a large running fleet.** The helm's part is done (#5111 to #5120): a running
   fleet used to make the embedded helm refresh a host and recompute everything the window shows about once a second, and

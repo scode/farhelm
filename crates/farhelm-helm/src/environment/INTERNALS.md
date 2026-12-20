@@ -805,7 +805,9 @@ connection instead of replacing the mappings underneath a worker (R-4QT1V). A re
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/tunnel_relay_tests.rs::a_real_retry_keeps_the_original_ports_and_destination_after_a_recipe_edit,
-test:crates/farhelm-helm/src/tensorlake/tunnels.rs::retries_recover_with_the_original_recipe_until_the_next_connection
+test:crates/farhelm-helm/src/tensorlake/tunnels.rs::retries_recover_with_the_original_recipe_until_the_next_connection,
+test:crates/farhelm/tests/e2e/tcp_relays.rs::ssh_host_tunnels_follow_identity_and_the_live_connection,
+test:crates/farhelm-helm/src/manager.rs::ssh_tunnel_saves_during_dial_and_before_publication_replace_obsolete_connections
 
 ### R-J4A4R: Dialing only the connection's snapshot
 

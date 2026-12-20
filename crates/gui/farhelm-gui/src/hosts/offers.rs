@@ -205,6 +205,16 @@ impl HostKind {
         }
     }
 
+    /// Whether to show a separate tunnel editor in Host settings (R-35CEX).
+    pub(crate) fn offers_tunnels(self) -> bool {
+        match self {
+            HostKind::Ssh => true,
+            HostKind::Local | HostKind::Tensorlake | HostKind::Podman | HostKind::Unrecognized => {
+                false
+            }
+        }
+    }
+
     /// Whether the host has an identity mark the user can choose (its icon and color): every kind this build knows.
     /// A kind it does not know draws no mark, so its settings offer none to choose.
     pub(crate) fn supports_appearance(self) -> bool {

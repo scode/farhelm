@@ -71,10 +71,9 @@
 //!   words ([`phase::words`]), and a suspended one whose resume failed reads "Resume failed". An environment that is
 //!   merely suspended, suspending, resuming or starting has no row: that is routine, and R-9Z36J lists it among the
 //!   hosts that need none.
-//! - "Credentials not delivered" ([`phase::credential_warning`]) and "Tunnels failed" ([`phase::tunnels_failed`],
-//!   which counts only while the host reads connected, so stale forwarding health of a host that is away claims
-//!   nothing) follow the phase's words on any problem row, before the setup warning, joined by "; " as the old line
-//!   was. They are the same tests the Hosts row and the rail read, so the three cannot disagree about one host.
+//! - On ordinary SSH hosts too, "Credentials not delivered" ([`phase::credential_warning`]) and "Tunnels failed"
+//!   ([`phase::tunnel_warning`]) follow the phase's words before the setup warning. The Hosts row, the rail
+//!   and this list all ignore stale tunnel failures once the host disconnects.
 //!
 //! These rows offer Details like every problem row, and nothing else: the old list never had an inline Retry or Resume.
 //! Hosts offers Retry for a failed deletion, in the host's menu (`hosts/remedies.rs`).
@@ -281,7 +280,7 @@ const SETUP_WARNING: &str = "Setup or update needs attention";
 /// protocol skew where the host is the newer side ("Too new; update the helm") or has no Update on offer to fix it,
 /// an environment's trouble ("Stopped", "Deleting failed", "Resume failed"), then "Credentials not delivered" for any
 /// host whose Farhelm-managed credentials were not delivered (an ordinary SSH host's own or an environment's) and
-/// "Tunnels failed" for an environment host whose forwards failed, and last "Setup or update needs attention" for an
+/// "Tunnels failed" for a connected host whose forwards failed, and last "Setup or update needs attention" for an
 /// unacknowledged warning, every part that applies joined by "; ". Connecting, a connected host (also one on a newer
 /// build, which is usable), a skew whose required Update is on offer (an update row says it), and an environment
 /// suspended, changing or being deleted without a failure are not problems in themselves.
@@ -290,7 +289,7 @@ fn problem(host: &HostView, status: &HostStatus) -> Option<(String, Option<CueRe
     // Delivery and forwarding fail independently of the phase, so they are added to its words rather than replacing
     // them, as the old line kept a connection failure beside them.
     let credentials = phase::credential_warning(host).map(|_| "Credentials not delivered");
-    let tunnels = phase::tunnels_failed(host).then_some("Tunnels failed");
+    let tunnels = phase::tunnel_warning(host).map(|_| "Tunnels failed");
     let warning = status.warned.then_some(SETUP_WARNING);
     let words: Vec<&str> = phase
         .into_iter()
