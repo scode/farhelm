@@ -103,6 +103,20 @@ pub const RECIPE_CAPTURE_CONFIRMATION_REQUIRED: &str = "confirmation-required";
 pub const STOP_AND_SUSPEND_TIMEOUT_HEADER: &str = "x-farhelm-stop-and-suspend-timeout";
 /// The only value of [`STOP_AND_SUSPEND_TIMEOUT_HEADER`].
 pub const STOP_AND_SUSPEND_REPLY_BOUND: &str = "helm-reply-bound";
+
+/// Stop finished cleanly and the subsequent Suspend failed. The status
+/// belongs to Suspend and can itself be a timeout.
+pub const STOP_AND_SUSPEND_SUSPEND_FAILED_HEADER: &str =
+    "x-farhelm-stop-and-suspend-suspend-failed";
+/// The only value of [`STOP_AND_SUSPEND_SUSPEND_FAILED_HEADER`].
+pub const STOP_AND_SUSPEND_SUSPEND_FAILED: &str = "stop-complete";
+
+/// Stop returned a cleanup notice, so the helm never asked for Suspend.
+pub const STOP_AND_SUSPEND_CLEANUP_INCOMPLETE_HEADER: &str =
+    "x-farhelm-stop-and-suspend-cleanup-incomplete";
+/// The only value of [`STOP_AND_SUSPEND_CLEANUP_INCOMPLETE_HEADER`].
+pub const STOP_AND_SUSPEND_CLEANUP_INCOMPLETE: &str = "suspension-skipped";
+
 /// The host-list `cause` for a local row whose supervisor is not running.
 ///
 /// The one unreachable cause a user can fix with a command on the machine they

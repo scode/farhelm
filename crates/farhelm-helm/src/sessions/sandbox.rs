@@ -520,7 +520,9 @@ pub(super) async fn delete_whole_environment(
 /// environment session, then its host's Suspend, as one helm-owned user
 /// operation. A dropped client must not abandon the second half after the
 /// first has already stopped the user's agent, and a Stop that fails or leaves
-/// cleanup undone never suspends.
+/// cleanup undone never suspends. Incomplete cleanup and failed Suspend
+/// after a clean Stop carry distinct markers (R-8SEYK). A failed Stop
+/// carries neither, even if its error text or status matches.
 ///
 /// ## Answering within the host reply bound
 ///
@@ -546,7 +548,18 @@ pub(crate) async fn stop_and_suspend(
         async move {
             match stop_then_suspend(&state, &id, request).await {
                 Ok(()) => axum::Json(farhelm_proto::SessionStopOutcome::default()).into_response(),
-                Err(error) => http_error(error),
+                Err(failure) => {
+                    // Keep Suspend's own status and any other markers (e.g.
+                    // HostBusy). The stage is independent of both.
+                    let mut response = http_error(failure.error);
+                    if let Some(marker) = failure.marker {
+                        let (name, value) = marker.header();
+                        response
+                            .headers_mut()
+                            .insert(name, HeaderValue::from_static(value));
+                    }
+                    response
+                }
             }
         },
         stop_and_suspend_timeout_message(),
@@ -565,14 +578,33 @@ fn stop_and_suspend_timeout_message() -> String {
     )
 }
 
+/// Only the helm knows which stage failed. A supervisor can send any
+/// error text, including the same words the helm uses after Stop.
+struct StopAndSuspendFailure {
+    error: anyhow::Error,
+    marker: Option<HelmMarker>,
+}
+
+/// Admission and Stop failures pass through without a recovery marker.
+/// Only the two outcomes after a successful Stop reply opt in below.
+impl From<anyhow::Error> for StopAndSuspendFailure {
+    fn from(error: anyhow::Error) -> Self {
+        Self {
+            error,
+            marker: None,
+        }
+    }
+}
+
 /// The body of [`stop_and_suspend`], unbounded: refuse a session outside a
 /// disposable environment, Stop it, and Suspend its host only after a Stop
-/// with nothing left over.
+/// with nothing left over. The failure records which stage the helm
+/// reached before replying so the desktop can offer recovery.
 async fn stop_then_suspend(
     state: &AppState,
     id: &str,
     request: farhelm_proto::SessionStopRequest,
-) -> anyhow::Result<()> {
+) -> Result<(), StopAndSuspendFailure> {
     let key = resolve_session_ref(state, id).await?;
     if !crate::hosts::registry_row(state, key.host)
         .await?
@@ -580,19 +612,27 @@ async fn stop_then_suspend(
     {
         return Err(invalid_request(
             "Stop and suspend is available only for environment sessions".into(),
-        ));
+        )
+        .into());
     }
     let outcome = do_stop_session(state, &key, request, None).await?;
     if let Some(notice) = outcome.notice {
-        return Err(anyhow::Error::new(SupervisorError::helm(
-            ErrorKind::Conflict,
-            format!(
-                "The session stopped. Cleanup was incomplete, so Farhelm skipped suspension: \
-                 {notice}"
-            ),
-        )));
+        return Err(StopAndSuspendFailure {
+            marker: Some(HelmMarker::StopAndSuspendCleanupIncomplete),
+            error: anyhow::Error::new(SupervisorError::helm(
+                ErrorKind::Conflict,
+                format!(
+                    "The session stopped. Cleanup was incomplete, so Farhelm skipped suspension: \
+                     {notice}"
+                ),
+            )),
+        });
     }
     crate::environment::lifecycle::change(state, key.host, false)
         .await
         .context("The session stopped. Farhelm could not suspend the environment")
+        .map_err(|error| StopAndSuspendFailure {
+            error,
+            marker: Some(HelmMarker::StopAndSuspendSuspendFailed),
+        })
 }

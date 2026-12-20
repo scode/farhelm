@@ -91,9 +91,9 @@ The merged list and the viewer marks are the session list module's.
   and the supervisor uses only the session's own kind's.
 - R-F2SRF: An agent-requested fresh checkout keeps the trust choice shown on its approval card through dispatch and any
   environment startup.
-- R-B2QVC: HTTP Stop defaults omitted tab guard to true and agent guard to allow-stop; desktop sends both explicitly
-  (pinning failed run on non-ended direct Errors), Stop-and-suspend shares the request, and helm refuses ended-agent
-  plus failed-run together (detail).
+- R-B2QVC: Plain HTTP Stop refuses ineligible session-owned hosts with 409 after routing checks (R-WC0FH). Both Stop
+  routes default to protecting tabs and allowing agent stop, and reject ended-agent plus failed-run together. Desktop
+  sends both guards explicitly and pins failed runs on non-ended direct Errors.
 - R-CJASV: The session Delete reply includes `archived: true` only when its last-reference teardown moved a checkout;
   other replies keep their JSON shapes.
 - R-P28Q5: The helm routes each trash request to one connected supervisor after checking host incarnation, and keeps no
@@ -309,14 +309,21 @@ enforced_by: review
 
 ### R-B2QVC: Stop's guards at the HTTP edge
 
-An old browser's bodyless or empty-object Stop can still stop the agent but cannot newly close tabs it never warned
-about. The desktop app always sends both liveness flags explicitly. A direct Error whose listing does not show
+The plain Stop route checks the registered host against R-WC0FH. Routing refusals take precedence, including 404 for an
+unknown session and the state-specific 409 for a disconnected host (R-85V5V). Ordinary hosts, standalone sandboxes and
+Podman containers keep plain Stop. The check leaves `do_stop_session` and `farhelm agent stop` unchanged.
+
+On an eligible host, a bodyless or empty-object Stop can still stop the agent but cannot newly close tabs it never
+warned about. The desktop app always sends both liveness flags explicitly. A direct Error whose listing does not show
 `agent_ended` also sends `failed_run` (R-399SH); one whose listing shows it sends `refuse_if_agent_running: true` and no
 `failed_run`, as for any ended agent. Stop and suspend uses the same request. The helm refuses a request requiring both
 an ended agent and a failed run. `SessionStopOutcome` is an optional notice, and an empty object when cleanup was
 complete.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_happy_path_returns_200_with_empty_object_body,
+test:crates/farhelm-helm/src/sessions_tests.rs::plain_http_stop_refuses_only_the_session_owned_sandbox,
+test:crates/farhelm-helm/src/sessions_tests.rs::plain_stop_routing_refusals_precede_the_sandbox_policy,
+test:crates/farhelm-helm/src/sessions_tests.rs::plain_stop_requires_a_known_provider_on_a_session_owned_host,
 test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_forwards_tab_guard_and_cleanup_notice,
 test:crates/farhelm-helm/src/sessions_tests.rs::stop_forwards_the_failed_run_and_the_tab_guard_together
 

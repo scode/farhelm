@@ -7,7 +7,8 @@
 //! choice to the compiler.
 //!
 //! - [`farhelm_proto::ProviderKind`] owns durable identity and static facts,
-//!   including the policy for a status channel that could not answer.
+//!   including [`farhelm_proto::SessionOwnedStop`] and the policy for a
+//!   status channel that could not answer.
 //! - [`ProviderHandle`] owns the provider-specific binding. The store decodes
 //!   it through [`HostRow::environment_binding`], preserving existing columns.
 //! - [`recipes::Recipe`] is the shared catalog definition. Its wire base decides
@@ -56,7 +57,7 @@
 //! registration/admission methods preserve each provider's durable facts.
 //! Public wording and marks remain the UI's exhaustive provider home. Text the
 //! helm writes itself is decided here instead, per provider: refusals over the
-//! handle, the refusal of work on a suspended host ([`suspended_refusal`]), and
+//! handle, [`plain_stop_refusal`], [`suspended_refusal`], and
 //! the launch's progress step names over the place ([`LaunchStepNames`]).
 
 pub(crate) mod lifecycle;
@@ -333,6 +334,31 @@ impl ProviderHandle {
             }
             Self::Podman(_) => "initial container setup has not passed the supervisor state check",
         }
+    }
+}
+
+/// Plain UI Stop may leave a billable machine running. Only session-owned
+/// hosts need the policy check, and a missing binding there cannot authorize
+/// plain Stop. A standalone host stays under its user's separate control.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn plain_stop_refusal(row: &HostRow) -> Option<&'static str> {
+    use farhelm_proto::SessionOwnedStop;
+    if !row.is_session_owned() {
+        return None;
+    }
+    let Some(binding) = row.environment_binding() else {
+        return Some(
+            "Farhelm can't tell whether this session runs in a billed sandbox. Check the host in Hosts before stopping the session.",
+        );
+    };
+    match binding.provider().session_owned_stop() {
+        SessionOwnedStop::AllowPlainStop => None,
+        SessionOwnedStop::ReplaceWithStopAndSuspend => Some(match binding.provider() {
+            ProviderKind::Tensorlake => {
+                "Use Stop and suspend so this session's sandbox doesn't keep billing."
+            }
+            ProviderKind::Podman => "Use Stop and suspend to pause this session's container.",
+        }),
     }
 }
 
