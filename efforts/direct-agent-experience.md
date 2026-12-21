@@ -1,6 +1,6 @@
 # Make a direct agent turn easy to follow
 
-Status: open
+Status: paused
 
 When I return to a session, I want to see what the agent is doing, who needs me and how long I've been waiting. Start
 with Antigravity (ACP). Once the basic experience works there, add direct Codex support to the same surface. Keep the
@@ -497,3 +497,19 @@ to the maintainer before planning it.
   verify real-world event cadence, pacing, and mode confirmation, then plan direct Codex support in one sitting as
   separate plans (core launch/interaction/recovery first, then richer Codex-specific activity/subagents). Keep pinned
   subagent rows deferred as previously decided.
+
+## Review of antigravity-acp-mode-config
+
+- **Landed PRs:** [#5860](https://github.com/scode/farhelm/pull/5860/changes).
+- **What was learned:** Antigravity (ACP) permission modes now read and switch exclusively through ACP's `configOptions`
+  (`id: "mode"`) across new sessions, Restart, reopened conversations, and `/clear`, with strict Guarded confirmation
+  (`auto` or `default`) and best-effort keyword YOLO latching, while keeping formats 1–5 checkpoint adoption intact.
+  Live verification against `agy acp` 1.6.1 during review confirmed no drift: the full Farhelm supervisor `acp_base`
+  drift test passed (Guarded `session/new`, turn 1, Restart via `session/resume`, and recall turn; recorded run
+  `8a0df925-9e62-4c95-96a5-dcae2db6ed79`), and a direct wire probe (Guarded and YOLO) confirmed `agy acp` 1.6.1 returns
+  full `configOptions` with `id: "mode"` and `currentValue` on `session/new`, `session/resume`, `session/load`, and
+  `session/set_config_option` replies (offering `default`, `accept-edits`, and `plan`; `auto` was unavailable on the
+  test host without the OS sandbox, so Guarded confirmed `default`).
+- **Decision (2026-12-21):** **Pause** (`Status: paused`) with no new TODOs. Every planned Antigravity piece of this
+  effort is now on `main`; pause here so the maintainer can try the finished Antigravity (ACP) experience in real use
+  and see what issues come up before moving on to direct Codex support.
