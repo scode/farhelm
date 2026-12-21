@@ -1708,7 +1708,7 @@ async fn a_first_rebuild_refused_at_admission_shows_its_reason_without_a_recipe_
         refusal.contains("could not verify this container host's machine and account"),
         "{refusal}"
     );
-    let (_, saved) = store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
+    let (recipe, saved) = store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
     assert!(
         !saved.podman.contains_key(&place),
         "a refused admission must not create a recipe entry: {:?}",
@@ -1720,6 +1720,7 @@ async fn a_first_rebuild_refused_at_admission_shows_its_reason_without_a_recipe_
     );
     let view = builds.place_view(
         "dev",
+        &recipe.base,
         &saved,
         Place::PodmanHost(place),
         Some("this host needs a Podman check".into()),
@@ -1740,7 +1741,7 @@ async fn a_first_rebuild_refused_at_admission_shows_its_reason_without_a_recipe_
         Some(failure.as_str()),
         "a failure after the first ownership write is stored as before"
     );
-    let view = builds.place_view("dev", &saved, Place::PodmanHost(place), None);
+    let view = builds.place_view("dev", &recipe.base, &saved, Place::PodmanHost(place), None);
     assert_eq!(view.reason.as_deref(), Some(failure.as_str()));
 }
 

@@ -889,6 +889,9 @@ retired: R-976QA
   and Retry) as the ones a container base does not offer, so that the 2026-12-08 decision above is not read as
   withdrawing the per-place container image Rebuild that R-7Y32C and R-S3PE0 govern; source: the maintainer's planning
   answers of 2026-12-13 for the `spec-text-accuracy` plan (triage outcome `trailing-spec-text-product-parts.md`).
+- 2026-12-21 (R-7Y32C, R-T3ZJC): In the planning answers for `recipe-place-readiness`, the maintainer chose separate
+  rows under each recipe for the Tensorlake account and each eligible container host. Each row shows readiness, the
+  reason when unavailable and the action for that destination.
 
 ## Local install and uninstall
 

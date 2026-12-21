@@ -21,7 +21,8 @@ use serde_json::{Value, json};
 
 use super::Section;
 use super::recipe_tests::{
-    account, answer_account, building, catalog, entry, idle, pressable, push, ticks, view, words,
+    account, answer_account, building, catalog, details, entry, idle, pressable, push,
+    push_catalog, ticks, view, words,
 };
 use super::recipes::Tone;
 use super::recipes::prepared::{age, prepared_status, shows_age};
@@ -53,7 +54,7 @@ fn prepared_recipe() -> RecipeView {
 
 /// The line `recipe` shows at `now`, its times five hours west of UTC: its tone, its words and whether it runs.
 fn prepared(recipe: &RecipeView, now: Option<i64>) -> (Tone, String, bool) {
-    let line = prepared_status(recipe, now, Zone::fixed(-5 * 3_600));
+    let line = prepared_status(recipe, &details(recipe), now, Zone::fixed(-5 * 3_600));
     (line.tone, line.text(), line.running)
 }
 
@@ -123,11 +124,11 @@ fn a_recipe_the_place_cannot_run_is_never_promised_a_preparation() {
         prepared.stale_reason = Some(PreparedStaleReason::Expired);
     }
     assert!(
-        shows_age(&prepared_recipe()),
+        shows_age(&prepared_recipe(), &details(&prepared_recipe())),
         "premise: a ready managed Ubuntu recipe shows its age"
     );
     assert!(
-        !shows_age(&ready),
+        !shows_age(&ready, &details(&ready)),
         "no age to show, so the clock is not held for it"
     );
     for recipe in [view(base.clone(), 0), stale, ready] {
@@ -270,6 +271,7 @@ fn prepared_status_reports_all_phases_and_lazy_recovery() {
 fn place(recipe: &str, host: Option<i64>, fields: Value) -> Value {
     let mut place = json!({
         "recipe": recipe,
+        "details": { "provider": "podman" },
         "place": match host {
             Some(host) => json!({ "kind": "podman_host", "host": host }),
             None => json!({ "kind": "tensorlake_account" }),
@@ -281,6 +283,28 @@ fn place(recipe: &str, host: Option<i64>, fields: Value) -> Value {
         place.extend(fields.clone());
     }
     place
+}
+
+/// Give the account its own key. Only fixtures construct both collections
+/// from a catalog entry. The UI must follow even a place-only update.
+pub(crate) fn account_place(recipe: &Value) -> Value {
+    place(
+        recipe["name"].as_str().expect("recipe name"),
+        None,
+        json!({
+            "details": {
+                "provider": "tensorlake",
+                "snapshot": recipe["snapshot"],
+                "build": recipe["build"],
+                "prepared": recipe["prepared"],
+                "preparation": recipe["preparation"],
+            },
+            "built_at": recipe["snapshot"]["built_at"],
+            "prepared_at": recipe["prepared"]["prepared_at"],
+            "building": recipe["build"]["state"] == "building" || recipe["preparation"]["state"] == "preparing",
+            "cleanup_pending": recipe["cleanup_pending"],
+        }),
+    )
 }
 
 /// `places` keyed as the helm files them (`RecipePlaceView::key`), with that order.
@@ -311,7 +335,7 @@ pub(super) fn places_state(places: Vec<Value>) -> CollectionState {
 }
 
 /// Push `places` as every recipe's places, each entry replaced whole and nothing removed.
-fn push_places(helm: &mut FakeHelm, places: Vec<Value>) {
+pub(super) fn push_places(helm: &mut FakeHelm, places: Vec<Value>) {
     let (meta, upsert) = keyed_places(places);
     helm.push(CollectionChanges {
         collection: Collection::RecipePlaces,
@@ -367,20 +391,16 @@ fn one_rebuild(helm: &mut FakeHelm, name: &str, host: i64) -> FakeCommand {
     rebuild
 }
 
-/// R-7Y32C: "The list shows each recipe's … build status per place, with Rebuild per place". The places are pushed, so
-/// the lines come from the store with nothing read, and the account place is the row's built-snapshot line's, so
-/// drawing it here too would say the same thing twice. Specified: showing Recipes reads only the account; the row has
-/// one line per container place from the pushed places, none for the Tensorlake account: a registered host by its name
-/// ("build-box · Ready · Built <time>" with a pending cleanup, the time in the app's zone, pinned two hours east of UTC
-/// here), and a host the registry no longer lists as "Unavailable place", building with the helm's step and its Rebuild
-/// unavailable; a push that moves the second place's step draws the new step with nothing sent.
+/// A single recipe can have an account and several hosts (R-7Y32C).
+/// Each gets its own status. A removed host keeps its running step,
+/// and a push advances it without a read.
 #[gpui::test]
 fn the_pushed_places_draw_a_line_per_container_place_with_its_hosts_name(cx: &mut TestAppContext) {
     let (mut helm, cx) = show_recipes_with_places(
         cx,
         vec![entry("rust-dev", idle(), Value::Null)],
         vec![
-            place("rust-dev", None, json!({ "ready": true })),
+            account_place(&entry("rust-dev", building(), Value::Null)),
             place(
                 "rust-dev",
                 Some(7),
@@ -397,8 +417,9 @@ fn the_pushed_places_draw_a_line_per_container_place_with_its_hosts_name(cx: &mu
     crate::test_support::redraw(cx);
     assert!(!drawn(cx, "recipe-rust-dev-places-reading"));
     assert!(
-        !drawn(cx, "recipe-rust-dev-place-account"),
-        "the account is the snapshot line's"
+        label_of(cx, "recipe-rust-dev-snapshot")
+            .is_some_and(|name| name.contains("Tensorlake · Building snapshot")),
+        "the account status comes from its place even when the catalog still says idle"
     );
     assert_eq!(
         label_of(cx, "recipe-rust-dev-place-7").as_deref(),
@@ -436,6 +457,67 @@ fn the_pushed_places_draw_a_line_per_container_place_with_its_hosts_name(cx: &mu
         Some("Removed host · Preparing… · building the image")
     );
     assert_eq!(sent(&mut helm), [], "a push is not answered with a read");
+}
+
+/// An account can retain failed work while unavailable. The failure
+/// decides which action to offer and availability decides whether it can
+/// run. A base change must still explain why no action remains, even
+/// after the helm stops listing the account.
+#[gpui::test]
+fn account_actions_follow_the_pushed_place(cx: &mut TestAppContext) {
+    const BUILD: &str = "recipe-build-rust-dev";
+    let recipe = entry("rust-dev", idle(), Value::Null);
+    let mut failed = account_place(&entry(
+        "rust-dev",
+        json!({
+            "state": "failed", "step": "connecting", "at": 1, "message": "connection failed"
+        }),
+        Value::Null,
+    ));
+    failed["unavailable_reason"] = json!("Account unavailable");
+    failed["cleanup_pending"] = json!(true);
+    let (mut helm, cx) = show_recipes_with_places(cx, vec![recipe.clone()], vec![failed.clone()]);
+    let status = label_of(cx, "recipe-rust-dev-snapshot").expect("account status");
+    for expected in [
+        "connection failed",
+        "Account unavailable",
+        "Couldn't delete",
+    ] {
+        assert!(status.contains(expected), "{status}");
+    }
+    assert_eq!(label_of(cx, BUILD).as_deref(), Some("Retry for rust-dev"));
+    assert_eq!(available(cx, BUILD), Some(false));
+    click(cx, BUILD);
+    assert_eq!(sent(&mut helm), []);
+
+    failed["unavailable_reason"] = Value::Null;
+    push_places(&mut helm, vec![failed]);
+    settle(cx);
+    assert_eq!(available(cx, BUILD), Some(true));
+    assert_eq!(label_of(cx, BUILD).as_deref(), Some("Retry for rust-dev"));
+
+    helm.push(CollectionChanges {
+        collection: Collection::RecipePlaces,
+        meta: meta(&[]),
+        remove: vec![RecipePlaceView::key(
+            "rust-dev",
+            farhelm_proto::Place::TensorlakeAccount,
+        )],
+        upsert: Vec::new(),
+    });
+    settle(cx);
+    assert_eq!(available(cx, BUILD), Some(false));
+    assert!(words(cx).contains("The Tensorlake account is unavailable."));
+
+    let mut unsupported = recipe;
+    unsupported["base"] =
+        json!({"kind":"container_image","reference":"example.test/team/base:latest","user":"dev"});
+    push_catalog(&mut helm, vec![unsupported]);
+    settle(cx);
+    assert!(!drawn(cx, BUILD));
+    assert!(!words(cx).contains("connection failed"));
+    assert!(words(cx).contains("This recipe's base cannot run on Tensorlake"));
+    assert_eq!(sent(&mut helm), []);
 }
 
 /// A previous build failure stays on the line while the place's current
@@ -477,7 +559,7 @@ fn an_unavailable_place_explains_its_disabled_rebuild(cx: &mut TestAppContext) {
     // historical error still has a row, and the current base blocks Rebuild.
     let mut recipe = entry("rust-dev", idle(), Value::Null);
     recipe["base"] = json!({"kind": "image", "image": "ubuntu:24.04"});
-    push(&mut helm, vec![recipe]);
+    push_catalog(&mut helm, vec![recipe]);
     push_places(
         &mut helm,
         vec![place(
@@ -512,7 +594,22 @@ fn an_unavailable_place_explains_its_disabled_rebuild(cx: &mut TestAppContext) {
     click(cx, REBUILD);
     assert_eq!(sent(&mut helm), []);
 
-    push(&mut helm, vec![entry("rust-dev", idle(), Value::Null)]);
+    // A retained image can be fresh without being usable by the new base.
+    // Neither freshness nor an absent image should promise a launch here.
+    for ready in [true, false] {
+        push_places(
+            &mut helm,
+            vec![place("rust-dev", Some(7), json!({"ready": ready}))],
+        );
+        settle(cx);
+        assert_eq!(
+            label_of(cx, "recipe-rust-dev-place-7").as_deref(),
+            Some("build-box · This recipe's base cannot run in a container")
+        );
+        assert_eq!(available(cx, REBUILD), Some(false));
+    }
+
+    push_catalog(&mut helm, vec![entry("rust-dev", idle(), Value::Null)]);
     settle(cx);
     assert_eq!(available(cx, REBUILD), Some(true));
     click(cx, REBUILD);
@@ -521,7 +618,7 @@ fn an_unavailable_place_explains_its_disabled_rebuild(cx: &mut TestAppContext) {
 
 /// Until the store has the places there is nothing to draw, and drawing no line would claim the recipe has no places.
 /// The helm pushes them with its first snapshot, so this shows only against a snapshot without them. Specified: with
-/// a catalog but no places in the snapshot, the row says "Reading per-place builds…".
+/// a catalog but no places in the snapshot, the row says "Checking recipe builds…".
 #[gpui::test]
 fn places_not_pushed_yet_read_as_reading(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail_with(
@@ -534,22 +631,25 @@ fn places_not_pushed_yet_read_as_reading(cx: &mut TestAppContext) {
     answer_account(&mut helm, cx, true);
     assert_eq!(
         label_of(cx, "recipe-rust-dev-places-reading").as_deref(),
-        Some("Checking container host builds…")
+        Some("Checking recipe builds…")
     );
 }
 
 /// Places the helm could not read must not look like a recipe with no places. Specified: once the helm pushes that it
-/// could not read the places, the row shows its words as an alert, as the old rows did for a failed read, and draws no
-/// place line.
+/// could not read the places, replace host lines with the error, retain the account's cleanup warning and offer
+/// Retry loading even when the catalog is readable.
 #[gpui::test]
 fn unreadable_places_show_their_reason_in_the_row(cx: &mut TestAppContext) {
-    let (mut helm, cx) = show_recipes_with_places(
-        cx,
-        vec![entry("rust-dev", idle(), Value::Null)],
-        vec![place("rust-dev", Some(7), json!({ "ready": true }))],
-    );
+    let recipe = entry("rust-dev", idle(), Value::Null);
+    let mut account = account_place(&recipe);
+    account["cleanup_pending"] = json!(true);
+    let places = vec![
+        place("rust-dev", Some(7), json!({ "ready": true })),
+        account,
+    ];
+    let (mut helm, cx) = show_recipes_with_places(cx, vec![recipe], places.clone());
     assert!(drawn(cx, "recipe-rust-dev-place-7"), "the premise");
-    let (kept, _) = keyed_places(vec![place("rust-dev", Some(7), json!({ "ready": true }))]);
+    let (kept, _) = keyed_places(places);
     helm.push(CollectionChanges {
         collection: Collection::RecipePlaces,
         meta: CollectionMeta {
@@ -567,6 +667,16 @@ fn unreadable_places_show_their_reason_in_the_row(cx: &mut TestAppContext) {
         Some("could not read recipe places")
     );
     assert!(!drawn(cx, "recipe-rust-dev-place-7"));
+    assert!(words(cx).contains("may be out of date"));
+    assert!(words(cx).contains("Couldn't delete"));
+    click(cx, "recipes-retry");
+    answer_account(&mut helm, cx, true);
+    push_places(
+        &mut helm,
+        vec![place("rust-dev", Some(7), json!({ "ready": true }))],
+    );
+    settle(cx);
+    assert!(drawn(cx, "recipe-rust-dev-place-7"));
 }
 
 /// A place's Rebuild starts or joins work that can take minutes, so the helm accepts it (202) and pushes the place
@@ -581,7 +691,15 @@ fn a_places_rebuild_is_accepted_under_the_recipes_key_and_the_push_shows_it_buil
     let (mut helm, cx) = show_recipes_with_places(
         cx,
         vec![entry("rust-dev", idle(), Value::Null)],
-        vec![place("rust-dev", Some(7), json!({ "ready": true }))],
+        vec![
+            account_place(&entry("rust-dev", idle(), Value::Null)),
+            place("rust-dev", Some(7), json!({ "ready": true })),
+        ],
+    );
+    assert_eq!(
+        pressable(cx, "recipe-build-rust-dev"),
+        Some(true),
+        "the snapshot action initially accepts a press"
     );
     click(cx, "recipe-rebuild-rust-dev-7");
     let rebuild = one_rebuild(&mut helm, "rust-dev", 7);
@@ -604,11 +722,14 @@ fn a_places_rebuild_is_accepted_under_the_recipes_key_and_the_push_shows_it_buil
     // The helm pushes what a command changed before its reply.
     push_places(
         &mut helm,
-        vec![place(
-            "rust-dev",
-            Some(7),
-            json!({ "building": true, "step": "building the image" }),
-        )],
+        vec![
+            account_place(&entry("rust-dev", idle(), Value::Null)),
+            place(
+                "rust-dev",
+                Some(7),
+                json!({ "building": true, "step": "building the image" }),
+            ),
+        ],
     );
     helm.reply(rebuild.id, 202, None);
     settle(cx);
@@ -651,13 +772,11 @@ fn a_refused_rebuild_shows_under_the_row_until_a_push_shows_it_building(cx: &mut
     );
 }
 
-/// Only a place that has a line can settle a refusal. The Tensorlake account's place has none, and the helm reports it
-/// building while a preparation runs, which a launch elsewhere starts and which says nothing about a refused Rebuild or
-/// Build snapshot; settling from it would drop a refusal the user never acted on. Specified: after a refused Rebuild, a
-/// push of the places holding the Tensorlake account's place building (and the container place ready) keeps the
-/// refusal's line.
+/// A launch can start preparation while a refusal is showing. Both
+/// build and preparation set the shared busy flag, but only an explicit
+/// snapshot build supersedes the refused request.
 #[gpui::test]
-fn a_place_without_a_line_building_keeps_a_refusal(cx: &mut TestAppContext) {
+fn account_preparation_keeps_a_refusal(cx: &mut TestAppContext) {
     let (mut helm, cx) = show_recipes_with_places(
         cx,
         vec![entry("rust-dev", idle(), Value::Null)],
@@ -675,14 +794,24 @@ fn a_place_without_a_line_building_keeps_a_refusal(cx: &mut TestAppContext) {
     push_places(
         &mut helm,
         vec![
-            place("rust-dev", None, json!({ "building": true })),
+            {
+                let mut recipe = entry("rust-dev", idle(), Value::Null);
+                recipe["preparation"] =
+                    json!({"state": "preparing", "step": "installing", "started_at": 1});
+                account_place(&recipe)
+            },
             place("rust-dev", Some(7), json!({ "ready": true })),
         ],
     );
     settle(cx);
     assert!(
+        label_of(cx, "recipe-rust-dev-prepared")
+            .is_some_and(|label| label.contains("Preparing for new hosts and sessions")),
+        "the push advanced the account while the catalog stayed idle"
+    );
+    assert!(
         drawn(cx, "recipe-rust-dev-build-error"),
-        "the account's place building, which draws no line, keeps it"
+        "the account's preparation keeps it"
     );
 }
 
@@ -707,7 +836,7 @@ fn a_refusal_stays_while_another_place_of_its_recipe_already_builds(cx: &mut Tes
     );
     refuse_rebuild_at_7(&mut helm, cx);
 
-    push(
+    push_catalog(
         &mut helm,
         vec![
             entry("rust-dev", idle(), Value::Null),
@@ -758,7 +887,14 @@ fn a_snapshot_starting_while_a_place_builds_drops_the_refusal(cx: &mut TestAppCo
     assert!(place_9_builds(cx), "the premise: place 9 builds");
     refuse_rebuild_at_7(&mut helm, cx);
 
-    push(&mut helm, vec![entry("rust-dev", building(), Value::Null)]);
+    push_places(
+        &mut helm,
+        vec![
+            account_place(&entry("rust-dev", building(), Value::Null)),
+            place("rust-dev", Some(7), json!({ "ready": true })),
+            place("rust-dev", Some(9), json!({ "building": true })),
+        ],
+    );
     settle(cx);
     assert!(
         !drawn(cx, "recipe-rust-dev-build-error"),

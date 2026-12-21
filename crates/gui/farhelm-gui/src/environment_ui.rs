@@ -201,16 +201,19 @@ impl ProviderUi {
         }
     }
 
-    /// The words of a recipe's per-place line in Settings → Recipes for a place of this provider: what the line says
-    /// while the place builds, once it is ready, before anything is built there, while an older artifact still awaits
-    /// cleanup, and its Rebuild's hover help; `None` for a provider whose places get no such line. This is where the row
-    /// decides which places it lists one by one. Podman's words are the old app's (`RecipePlaces` in
-    /// `containers_settings.rs` at the reference commit). The Tensorlake account gets no line: the row's built-snapshot
-    /// and prepared-snapshot lines already report that place.
-    pub(crate) fn recipe_place(self) -> Option<RecipePlaceWords> {
-        match self.0 {
-            ProviderKind::Tensorlake => None,
-            ProviderKind::Podman => Some(RecipePlaceWords {
+    /// Snapshot support is needed even when the account is absent from the
+    /// pushed places. A shared base can lack a key and a container-only base
+    /// needs its own explanation for the missing action.
+    pub(crate) const SNAPSHOTS: Self = Self(ProviderKind::Tensorlake);
+
+    /// Settings keeps the account's snapshot actions separate from each
+    /// host's image Rebuild. A new detail type must choose its own presentation.
+    pub(crate) fn recipe_place(details: &farhelm_proto::RecipePlaceDetails) -> RecipePlaceUi<'_> {
+        match details {
+            farhelm_proto::RecipePlaceDetails::Tensorlake(details) => {
+                RecipePlaceUi::Snapshots(details)
+            }
+            farhelm_proto::RecipePlaceDetails::Podman => RecipePlaceUi::Image(RecipePlaceWords {
                 building: "Preparing…",
                 ready: "Ready",
                 not_built: "Not built; builds on first launch",
@@ -1336,6 +1339,13 @@ pub(crate) struct CreationQuestion {
     /// The confirming answer's label and hover help.
     pub(crate) confirm_label: &'static str,
     pub(crate) confirm_help: &'static str,
+}
+
+/// The two layouts in Settings share the recipe's operation key. Only
+/// image rows need a host to supply the place name.
+pub(crate) enum RecipePlaceUi<'a> {
+    Snapshots(&'a farhelm_proto::TensorlakeRecipeDetails),
+    Image(RecipePlaceWords),
 }
 
 /// A provider's words for a recipe's per-place line, as [`ProviderUi::recipe_place`] chooses them.

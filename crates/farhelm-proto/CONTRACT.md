@@ -235,7 +235,11 @@ supervisor use the protocol; they live here because both ends must agree on them
 - R-H8X3D: Recipe write bodies are capped at 64 KiB.
 - R-W991D: An undecodable recipe request is refused 400 with its JSON decode diagnostic, and an undecodable stored row
   fails the listing with its decode diagnostic (recipes store credential names, never secret values).
-- R-5S7YT: Successful recipe writes bump the invalidation feed, and the Settings list re-reads on each notice.
+- R-5S7YT: Successful recipe writes bump the invalidation feed. Settings reads the updated catalog and place state from
+  the UI channel's pushed collections.
+- R-WVPRC: The helm publishes readiness by immutable recipe name and place, including places without a host. Typed
+  provider details drive status and actions wherever shown. Catalog build and preparation fields derive from the same
+  projection.
 
 ## Rules
 
@@ -817,4 +821,15 @@ test:crates/farhelm-helm/src/environment/recipes_tests.rs::recipe_writes_report_
 
 ### R-5S7YT: Recipe writes notify
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-helm/src/ui_channel_tests.rs::a_recipe_edit_reaches_the_connected_ui_and_the_reads_start_nothing,
+review
+
+### R-WVPRC: Recipe readiness by place
+
+The Tensorlake account is one place in its own right. Its snapshot build and preparation can each fail or be
+interrupted. A single busy flag would lose which operation needs a retry. Each Podman host has its own image state, so
+even two hosts building the same recipe need distinct entries.
+
+enforced_by: test:crates/farhelm-helm/src/ui_channel_tests.rs::account_place_and_catalog_share_snapshot_and_job_state,
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::account_actions_follow_the_pushed_place, review

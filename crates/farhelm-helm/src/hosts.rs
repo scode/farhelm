@@ -6314,7 +6314,8 @@ pub(crate) async fn recipe_places(State(state): State<Arc<AppState>>) -> axum::r
                     Some(current) => current.reason.clone(),
                     None => Some("This place is no longer available.".into()),
                 };
-                let view = builds.place_view(&name, &build, place, unavailable_reason);
+                let view =
+                    builds.place_view(&name, &recipe.base, &build, place, unavailable_reason);
                 if view.building
                     || match listed {
                         Some(_) => {

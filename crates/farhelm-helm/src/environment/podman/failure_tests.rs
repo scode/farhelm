@@ -1082,8 +1082,9 @@ async fn launch_joins_rebuild_and_only_success_replaces_the_working_pair() {
                 "the replacement software and its bootstrap layer were captured and cleaned up"
             );
 
-            let (_, saved) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
-            let view = builds.place_view("dev", &saved, Place::PodmanHost(place), None);
+            let (recipe, saved) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
+            let view =
+                builds.place_view("dev", &recipe.base, &saved, Place::PodmanHost(place), None);
             assert!(view.ready);
             assert_eq!(
                 view.reason.as_deref(),
@@ -1094,11 +1095,21 @@ async fn launch_joins_rebuild_and_only_success_replaces_the_working_pair() {
             );
             let unavailable = builds.place_view(
                 "dev",
+                &recipe.base,
                 &saved,
                 Place::PodmanHost(place),
                 Some("the host is unavailable".into()),
             );
             assert_eq!(unavailable.reason.as_deref(), Some(outcome.as_str()));
+            // Switching bases leaves both images intact. Their freshness alone
+            // no longer warrants promising a fallback to the previous image.
+            let changed = farhelm_proto::recipes::RecipeBase::TensorlakeImage {
+                image: "team-base".into(),
+            };
+            let retained =
+                builds.place_view("dev", &changed, &saved, Place::PodmanHost(place), None);
+            assert!(retained.ready);
+            assert_eq!(retained.reason.as_deref(), Some(outcome.as_str()));
             let runs = f.commands.run_count();
             let retry = f.prepare(&Progress::default()).await.unwrap();
             let PreparedArtifact::Podman(retry) = retry else {
@@ -1176,9 +1187,9 @@ async fn rebuild_keeps_the_status_and_escaped_log_tail() {
         .err()
         .expect("the launch joins the failed Rebuild");
     assert_eq!(f.commands.failed().as_deref(), Some("packages"));
-    let (_, saved) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
+    let (recipe, saved) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
     let reason = builds
-        .place_view("dev", &saved, place, None)
+        .place_view("dev", &recipe.base, &saved, place, None)
         .reason
         .unwrap();
     assert_eq!(saved.podman[&f.place].last_failure.as_ref(), Some(&reason));

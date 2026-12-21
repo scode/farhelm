@@ -897,4 +897,4 @@ pub fn check_tunnels(tunnels: &[Tunnel]) -> Result<(), String> {
 mod tests;
 
 /// Public per-place status uses the shared environment placement vocabulary.
-pub use crate::environment::RecipePlaceView;
+pub use crate::environment::{RecipePlaceDetails, RecipePlaceView, TensorlakeRecipeDetails};

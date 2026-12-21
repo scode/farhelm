@@ -17,8 +17,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use farhelm_proto::recipes::{
-    BuildView, CreateRecipe, EndpointSave, EndpointView, PrepareView, RecipeBase, RecipeSave,
-    RecipeSize, RecipeView, RecipesView, Tunnel, check_recipe, check_recipe_name,
+    CreateRecipe, EndpointSave, EndpointView, RecipeBase, RecipeSave, RecipeSize, RecipeView,
+    RecipesView, Tunnel, check_recipe, check_recipe_name,
 };
 use rusqlite::{Connection, OptionalExtension as _};
 use serde::{Deserialize, Serialize};
@@ -189,8 +189,14 @@ impl Recipe {
         })
     }
 
-    /// The secret-free read shape of this recipe.
-    pub(crate) fn view(&self, name: &str) -> RecipeView {
+    /// Only credential names travel with the recipe. The catalog retains its
+    /// original flat fields for the account's snapshot jobs.
+    pub(crate) fn view(
+        &self,
+        name: &str,
+        account: farhelm_proto::TensorlakeRecipeDetails,
+        cleanup_pending: bool,
+    ) -> RecipeView {
         let endpoint = |endpoint: &Option<StoredEndpoint>| {
             endpoint.as_ref().map(|endpoint| EndpointView {
                 base_url: endpoint.base_url.clone(),
@@ -206,11 +212,11 @@ impl Recipe {
             codex: endpoint(&self.codex),
             github_token_credential: self.github_token_credential.clone(),
             tunnels: self.tunnels.clone(),
-            snapshot: None,
-            build: BuildView::Idle,
-            prepared: None,
-            preparation: PrepareView::Idle,
-            cleanup_pending: false,
+            snapshot: account.snapshot,
+            build: account.build,
+            prepared: account.prepared,
+            preparation: account.preparation,
+            cleanup_pending,
         }
     }
 }
@@ -985,18 +991,10 @@ fn malformed_body(error: JsonRejection) -> Response {
         .into_response()
 }
 
-/// Project both snapshot layers without changing the user's recipe definition.
+/// The catalog keeps snapshot details even when Settings has no account row.
 fn full_view(state: &AppState, name: &str, spec: &Recipe, build: &RecipeState) -> RecipeView {
-    let (prepared, preparation) = state.recipe_builds().preparation_view(name, build);
-    let (snapshot, build, cleanup_pending) = state.recipe_builds().view(name, build);
-    RecipeView {
-        snapshot,
-        build,
-        cleanup_pending,
-        prepared,
-        preparation,
-        ..spec.view(name)
-    }
+    let (details, cleanup_pending) = state.recipe_builds().account_view(name, build);
+    spec.view(name, details, cleanup_pending)
 }
 
 /// The current full view of recipe `name`, answered as JSON, or the refusal
@@ -1052,7 +1050,7 @@ pub(crate) async fn create_recipe(
     {
         Ok(Ok(spec)) => {
             state.manager.events().bump();
-            Json(spec.view(&name)).into_response()
+            Json(full_view(&state, &name, &spec, &RecipeState::default())).into_response()
         }
         Ok(Err(refusal)) => refusal_response(&name, refusal),
         Err(error) => storage_failure("save the Tensorlake recipe", error),

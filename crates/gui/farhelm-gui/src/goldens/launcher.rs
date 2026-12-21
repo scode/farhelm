@@ -1019,6 +1019,7 @@ fn ready_container_place() -> [CollectionState; 2] {
         reason: None,
     });
     let build = RecipePlaceView {
+        details: farhelm_proto::RecipePlaceDetails::Podman,
         recipe: "Development".into(),
         place: Place::PodmanHost(HOST),
         ready: true,

@@ -964,7 +964,7 @@ async fn the_status_check_tells_answers_from_unavailability() {
     let calls = api.calls().len();
     assert!(matches!(
         tensorlake.check_sandbox("farhelm-host-a").await,
-        Err(StatusUnanswered(reason, _)) if reason.contains("no Tensorlake API key")
+        Err(StatusUnanswered(reason, _)) if reason.contains("No Tensorlake API key")
     ));
     assert_eq!(api.calls().len(), calls, "no key, no call");
 }

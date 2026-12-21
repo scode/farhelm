@@ -14,6 +14,7 @@
 //! clock moves on, never a staleness of its own reckoning. The age is display only, which is why the row qualifies
 //! readiness as "when last checked".
 
+use farhelm_proto::TensorlakeRecipeDetails;
 use farhelm_proto::recipes::{PrepareStep, PrepareView, PreparedStaleReason, RecipeView};
 
 use super::{Line, Tone, Words, snapshot_place_runs};
@@ -53,6 +54,7 @@ fn step_of(step: PrepareStep) -> String {
 /// recipe.
 pub(in crate::settings) fn prepared_status(
     view: &RecipeView,
+    details: &TensorlakeRecipeDetails,
     now: Option<i64>,
     zone: Zone,
 ) -> Line {
@@ -62,7 +64,7 @@ pub(in crate::settings) fn prepared_status(
     } else {
         ""
     };
-    match &view.preparation {
+    match &details.preparation {
         PrepareView::Preparing { step, started_at } => {
             let elapsed = now
                 .map(|now| format!(" · {}", age(now, *started_at)))
@@ -70,6 +72,7 @@ pub(in crate::settings) fn prepared_status(
             Line {
                 running: true,
                 ..Line::app(
+                    "prepared",
                     Tone::Plain,
                     format!(
                         "Preparing for new hosts and sessions: {} ({}){elapsed}",
@@ -80,6 +83,7 @@ pub(in crate::settings) fn prepared_status(
             }
         }
         PrepareView::Failed { step, message, .. } => Line {
+            key: "prepared",
             tone: Tone::Error,
             words: vec![
                 Words::App(format!(
@@ -94,12 +98,14 @@ pub(in crate::settings) fn prepared_status(
             running: false,
         },
         PrepareView::Interrupted { .. } => Line::app(
+            "prepared",
             Tone::Warning,
             format!("Preparation stopped when the helm stopped.{tries_again}"),
         ),
-        PrepareView::Idle if !runs => Line::app(Tone::Muted, "Not prepared"),
-        PrepareView::Idle => match &view.prepared {
+        PrepareView::Idle if !runs => Line::app("prepared", Tone::Muted, "Not prepared"),
+        PrepareView::Idle => match &details.prepared {
             None => Line::app(
+                "prepared",
                 Tone::Muted,
                 "Not prepared yet. The first new host or session will prepare it (takes about a minute).",
             ),
@@ -111,6 +117,7 @@ pub(in crate::settings) fn prepared_status(
                         PreparedStaleReason::SnapshotRebuilt => "snapshot rebuilt",
                     };
                     Line::app(
+                        "prepared",
                         Tone::Warning,
                         format!(
                             "Needs preparing again ({reason}). The next new host or session will prepare it (takes about a minute)."
@@ -122,6 +129,7 @@ pub(in crate::settings) fn prepared_status(
                         .map(|now| format!("{} ago", age(now, prepared.prepared_at)))
                         .unwrap_or_else(|| local_time::minute(prepared.prepared_at, zone));
                     Line::app(
+                        "prepared",
                         Tone::Positive,
                         format!(
                             "Ready for new hosts and sessions (last checked) · prepared {when} for Farhelm {} · \
@@ -137,14 +145,14 @@ pub(in crate::settings) fn prepared_status(
 
 /// Whether `view`'s prepared-snapshot line shows an age that the clock moves on (a running preparation's elapsed time,
 /// or a ready snapshot's age), so the section holds the ticker's 30-second clock only while one does.
-pub(in crate::settings) fn shows_age(view: &RecipeView) -> bool {
-    match &view.preparation {
+pub(in crate::settings) fn shows_age(view: &RecipeView, details: &TensorlakeRecipeDetails) -> bool {
+    match &details.preparation {
         PrepareView::Preparing { .. } => true,
         PrepareView::Failed { .. } | PrepareView::Interrupted { .. } => false,
         // A place that cannot run the base draws "Not prepared" for any idle state, which shows no age.
         PrepareView::Idle => {
             snapshot_place_runs(view)
-                && view
+                && details
                     .prepared
                     .as_ref()
                     .is_some_and(|prepared| prepared.stale_reason.is_none())

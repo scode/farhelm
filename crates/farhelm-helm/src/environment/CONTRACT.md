@@ -251,7 +251,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 - R-GR406: A recipe cleanup refusal names every provider with unresolved resources, including at the final deletion
   check. Late failures follow R-KF51V.
 - R-Y8CT1: The recipe-place projection qualifies provider availability with recipe state and active jobs, keeping a
-  refusal apart from build failure and freshness.
+  refusal apart from build failure and freshness. The helm pushes typed details keyed by immutable recipe name and
+  place, including places without a host. Catalog replies derive the same facts from that projection.
 - R-XG86S: A Podman Rebuild refuses as busy while a preparation-only job holds that recipe and place.
 - R-88QNM: A failed place check is kept in an existing recipe entry for that place, or else only in the build registry's
   memory, from which Settings shows it; it never creates an empty build record.
@@ -1045,11 +1046,13 @@ test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_that_fails_afte
 
 ### R-Y8CT1: The recipe-place projection
 
-The projection is computed in the helm and pushed to the GUI. Keeping the refusal separate lets an unavailable row still
-explain both its build failure and its artifact freshness.
+Keeping the refusal separate lets an unavailable row still explain both its build failure and its artifact freshness.
+The catalog can report the account's snapshot state even when the place list omits the account. The two reads share the
+projection (R-WVPRC) but can observe different moments in a running job.
 
 enforced_by:
-test:crates/farhelm-helm/src/ui_channel_tests.rs::recipe_places_keep_usable_history_and_single_provider_places, review
+test:crates/farhelm-helm/src/ui_channel_tests.rs::recipe_places_keep_usable_history_and_single_provider_places,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::account_place_and_catalog_share_snapshot_and_job_state, review
 
 ### R-XG86S: Rebuild refuses over a preparation
 

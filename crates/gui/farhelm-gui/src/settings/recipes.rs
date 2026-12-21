@@ -1,6 +1,6 @@
-//! Settings → Recipes: the helm's one shared catalog of recipes, one row per recipe with its summary and its snapshot
-//! build, the build action (Build snapshot, Rebuild snapshot, Retry), and New recipe and each row's Edit, which open the
-//! recipe editor in place of the list.
+//! Settings → Recipes. Each catalog row shows a recipe definition and the
+//! places where it can run or has history. New recipe and Edit replace
+//! the list with the recipe editor.
 //!
 //! R-7Y32C, R-VBYPY and R-S2K5X (the recipe list: "The list shows each recipe's name, supported providers, base,
 //! package count, tunnel count and build status", "Saving a recipe never builds one, because a build bills", "A list
@@ -10,24 +10,17 @@
 //! `RecipesSettings` (`tensorlake_settings.rs`), with their words and the `.recipe-*` rules in `app.css`, all at
 //! reference commit `24bc0580`. Here's the TLDR of its rules:
 //!
-//! - **The rows are the pushed catalog.** The helm pushes the recipe catalog as the `recipes` collection, the entries
-//!   `GET /api/tensorlake/recipes` serves, and re-reads it after every change it announces (each build step among them)
-//!   and after each of this app's commands. The rows draw it straight from the store, so a running build's step moves
-//!   on screen and its end shows while the section stays shown, as in the old list, which read the catalog again on
-//!   every change the helm announced. Until the helm pushed the catalog (decided by the migration's orchestrator on
-//!   2026-11-15), this section read it each time it was shown and after an accepted build, and a row kept the step it
-//!   last read; nothing reads it now. A collection the store has not installed is "Loading recipes…". A collection the
-//!   helm could not read (`Availability::Unavailable`) keeps the rows it last pushed, says they may be out of date, and
-//!   offers Retry loading; with no rows it shows the helm's reason alone, never "No recipes yet.".
+//! - **Two pushed collections.** The catalog supplies the recipe definitions and their order. Its compatibility
+//!   fields duplicate snapshot status for other clients. The place rows, their actions, and even the decision to
+//!   clear an earlier refusal all use the pushed places instead ([`places`]). Until the first catalog push the list
+//!   says "Loading recipes…". A failed refresh keeps the previous rows with a warning that they may be out of
+//!   date and offers Retry loading. With no previous rows it shows the reason alone.
+//! - **A saved key is a separate prerequisite.** Credentials and Tensorlake share the opening's account
+//!   ([`super::tensorlake_key::TensorlakeAccount`]). Build waits for the first successful read. A failed refresh
+//!   shows its error but keeps the last key status. A pushed refusal can independently disable Build.
 //! - **Retry loading is any command.** The GUI has no read of its own left to repeat, but the helm re-runs every pushed
 //!   read after each command it answers, so Retry loading reads the Tensorlake account again, and the re-read after it
 //!   either brings the catalog back or leaves it unavailable with the new reason.
-//! - **Whether a key is saved comes from the shared account.** Whether a Tensorlake API key is saved gates Build and is
-//!   not pushed. Settings reads it once per opening into the account Credentials and Tensorlake share
-//!   ([`super::tensorlake_key::TensorlakeAccount`]), and Recipes reads that account as it draws, so a key saved or
-//!   cleared in either form shows here at once. Until the account's read answers, Build is unavailable without the
-//!   no-key note, so the rows, which draw from the store at once, never claim for a frame that no key is saved; a
-//!   failed read counts as no key, as the old list treated a key it could not read.
 //! - **What a row says.** The name, a one-line summary (size, base, package count, tunnel count), and the recipe's
 //!   built snapshot: when it was built and with which agents, warnings when the base, the packages or a smaller disk
 //!   have moved on since, a running build's step ("step 5 of 9") with the running pulse, a failed build's step and
@@ -47,9 +40,6 @@
 //!   superseded), and a kind of its own would need an arm in other areas' exhaustive matches over work for no
 //!   difference in behavior. The key is shared with the recipe's editor, whose own refusals it clears
 //!   ([`OpKey::recipe`]).
-//! - **Preparation and places.** Under the built snapshot, a row says whether the snapshot new hosts and sessions start
-//!   from is ready ([`prepared`]), and above it, how the recipe stands at each container place, with a Rebuild per place
-//!   ([`places`]), from the second pushed collection, `recipe_places`.
 //! - **One editor in place.** New recipe and a row's Edit replace the list with an [`Editor`] (its own module docs
 //!   have its rules), with focus on its Back; Back, Cancel or a done save close it and put focus on New recipe. A
 //!   created or changed recipe needs no read: the helm pushes the catalog's change before it answers the save. A reply
@@ -61,13 +51,7 @@
 //!   while another section shows, and tells it to let both go then ([`Recipes::hidden`]), since a held handle keeps the
 //!   ticker waking for nothing.
 //!
-//! NOTE: The push does not follow the clock. A prepared snapshot reads stale once it passes its 24-hour freshness
-//! window only when the helm next re-reads the catalog, on its next announced change or command, not when the window
-//! passes; until then the prepared line says it was ready "when last checked", with an age the clock moves on. Nothing
-//! here re-reads for it: the old list did not either (it re-read on the helm's change notices, which ageing does not
-//! send, and qualified readiness as last checked for that reason), and the helm decides freshness again whenever a
-//! launch uses the snapshot. Decided by the migration's settings-and-hosts area on 2026-11-15, porting the old app's
-//! behavior as the migration's orchestrator asked.
+//! The clock advances the displayed age only. Keep "when last checked" until a places push changes readiness.
 
 pub(super) mod draft;
 mod editor;
@@ -80,9 +64,9 @@ pub(crate) use editor::{Departed, Departure, Editor};
 use std::collections::HashSet;
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
-use farhelm_proto::Place;
-use farhelm_proto::recipes::{BuildStep, BuildView, PrepareView, RecipeBase, RecipeView};
+use farhelm_proto::recipes::{BuildStep, BuildView, RecipeBase, RecipeView};
 use farhelm_proto::ui_channel::{Availability, Collection};
+use farhelm_proto::{Place, TensorlakeRecipeDetails};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity, EntityId,
     FocusHandle, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -129,16 +113,10 @@ pub(super) const HELP: &str = "A recipe defines the software, credentials, and t
 /// "Deviations").
 const NO_KEY: &str = "Save a Tensorlake API key in Settings → Credentials to build snapshots.";
 
-/// The place whose artifacts a [`RecipeView`]'s `snapshot`, `build` and `prepared` fields describe: the helm reports
-/// the Tensorlake account's built snapshot there, and every other place's artifacts in `GET /api/recipe-places`. Named
-/// once so the row asks this place's provider whether the base can run there, and takes its words from the provider
-/// wording module, rather than naming a provider itself (AGENTS.md, "Code rules").
-const SNAPSHOT_PLACE: Place = Place::TensorlakeAccount;
-
-/// Whether [`SNAPSHOT_PLACE`]'s provider can run `view`'s base: the one test behind the row's "cannot run" warning and
-/// the prepared line's refusal to promise a preparation there ([`prepared::prepared_status`]).
+/// A base change can leave an old snapshot on a recipe the provider can no
+/// longer build. The history stays visible but no preparation is promised.
 fn snapshot_place_runs(view: &RecipeView) -> bool {
-    view.base.supports(SNAPSHOT_PLACE.provider())
+    view.base.supports(ProviderUi::SNAPSHOTS.0)
 }
 
 /// `POST /api/tensorlake/recipes/<name>/build`: start the recipe's snapshot build or join the one running, what Build,
@@ -222,6 +200,9 @@ pub(super) enum Words {
 /// which carries the running pulse's dot before its words.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Line {
+    /// A warning can appear or disappear independently of its neighbors.
+    /// Give each line a stable identity within its recipe.
+    key: &'static str,
     pub(super) tone: Tone,
     pub(super) words: Vec<Words>,
     pub(super) running: bool,
@@ -229,8 +210,9 @@ pub(super) struct Line {
 
 impl Line {
     /// A line of the app's own words only.
-    fn app(tone: Tone, text: impl Into<String>) -> Line {
+    fn app(key: &'static str, tone: Tone, text: impl Into<String>) -> Line {
         Line {
+            key,
             tone,
             words: vec![Words::App(text.into())],
             running: false,
@@ -311,18 +293,6 @@ impl SnapshotStatus {
     }
 }
 
-/// Whether the helm reports `view`'s snapshot build running: the one test for it, which the row's status, the pulse and
-/// the settling of a refusal ([`settle_refusals`]) all ask.
-fn building(view: &RecipeView) -> bool {
-    matches!(view.build, BuildView::Building { .. })
-}
-
-/// Whether the helm reports a preparation of `view`'s snapshot running: the test the pulse asks, the same state that
-/// makes the prepared line the running one ([`prepared::prepared_status`]).
-fn preparing(view: &RecipeView) -> bool {
-    matches!(view.preparation, PrepareView::Preparing { .. })
-}
-
 /// One status line of a row, `line` drawn as `sentence` in its tone's ink at the rows' 12 pixels, with the running
 /// pulse's dot at opacity `pulse` before its words when it is a running build's or preparation's line.
 fn status_line(line: &Line, sentence: HostSentence, pulse: f32, cx: &App) -> Div {
@@ -345,12 +315,12 @@ fn status_line(line: &Line, sentence: HostSentence, pulse: f32, cx: &App) -> Div
         .child(sentence)
 }
 
-/// Start `line` with the name of the place its words report ([`SNAPSHOT_PLACE`], "Tensorlake · No snapshot yet"), as
+/// Start `line` with the name of the place its words report ("Tensorlake · No snapshot yet"), as
 /// every container place's line starts with its host's name. Applied as the row draws, to the first line of the
 /// built-snapshot status and to the prepared line, each the start of its own status region; the lines' own rules
 /// ([`snapshot_status`], [`prepared::prepared_status`]) stay the old ones, and their tests read them without it.
 fn at_snapshot_place(line: &mut Line) {
-    if let Some(place) = ProviderUi(SNAPSHOT_PLACE.provider()).account_place() {
+    if let Some(place) = ProviderUi::SNAPSHOTS.account_place() {
         line.words.insert(0, Words::App(format!("{place} · ")));
     }
 }
@@ -360,7 +330,7 @@ fn step_of(step: BuildStep) -> String {
     format!("step {} of {}", step.number(), BuildStep::COUNT)
 }
 
-/// The status of a recipe's built snapshot, from its view alone: the old `snapshot_status`, line for line.
+/// The status of a recipe's built snapshot, from this place's history and the current recipe definition.
 ///
 /// A built snapshot stays listed while a rebuild runs or after one failed, because hosts keep starting from it until a
 /// new one replaces it. A running or interrupted build, and anything that still awaits deletion, show even after a base
@@ -368,9 +338,14 @@ fn step_of(step: BuildStep) -> String {
 /// records it; packages count as unchanged in any order. A base the snapshot's provider cannot run says so and offers
 /// no build, since the helm would refuse it. When the snapshot was built is written to the minute in `zone`, the
 /// viewer's local time, as the old row wrote it in UTC.
-pub(super) fn snapshot_status(view: &RecipeView, zone: Zone) -> SnapshotStatus {
+pub(super) fn snapshot_status(
+    view: &RecipeView,
+    details: &TensorlakeRecipeDetails,
+    cleanup_pending: bool,
+    zone: Zone,
+) -> SnapshotStatus {
     let mut lines = Vec::new();
-    if let Some(snapshot) = &view.snapshot {
+    if let Some(snapshot) = &details.snapshot {
         let mut built = vec![Words::App(format!(
             "Snapshot built {}",
             local_time::minute(snapshot.built_at, zone)
@@ -383,12 +358,14 @@ pub(super) fn snapshot_status(view: &RecipeView, zone: Zone) -> SnapshotStatus {
             built.push(Words::Host(HostText::from_host(version.clone())));
         }
         lines.push(Line {
+            key: "built",
             tone: Tone::Plain,
             words: built,
             running: false,
         });
         if view.base != snapshot.base {
             lines.push(Line::app(
+                "base",
                 Tone::Warning,
                 "Base changed since this snapshot was built; rebuild it to apply the change",
             ));
@@ -399,12 +376,13 @@ pub(super) fn snapshot_status(view: &RecipeView, zone: Zone) -> SnapshotStatus {
         had.sort();
         if wanted != had {
             lines.push(Line::app(
+                "packages",
                 Tone::Warning,
                 "Packages changed since this snapshot was built; rebuild it to apply them",
             ));
         }
         if view.size.disk_gb < snapshot.disk_gb {
-            lines.push(Line::app(
+            lines.push(Line::app("disk",
                 Tone::Warning,
                 format!(
                     "Disk size is now smaller than this snapshot's {} GB. Rebuild before starting new sandboxes.",
@@ -413,11 +391,12 @@ pub(super) fn snapshot_status(view: &RecipeView, zone: Zone) -> SnapshotStatus {
             ));
         }
     }
-    let mut action = match &view.build {
+    let mut action = match &details.build {
         BuildView::Building { step, .. } => {
             lines.push(Line {
                 running: true,
                 ..Line::app(
+                    "build",
                     Tone::Plain,
                     format!("Building snapshot: {} ({})", step.label(), step_of(*step)),
                 )
@@ -426,6 +405,7 @@ pub(super) fn snapshot_status(view: &RecipeView, zone: Zone) -> SnapshotStatus {
         }
         BuildView::Failed { step, message, .. } => {
             lines.push(Line {
+                key: "build",
                 tone: Tone::Error,
                 words: vec![
                     Words::App(format!(
@@ -441,19 +421,20 @@ pub(super) fn snapshot_status(view: &RecipeView, zone: Zone) -> SnapshotStatus {
         }
         BuildView::Interrupted { .. } => {
             lines.push(Line::app(
+                "build",
                 Tone::Warning,
                 "The last snapshot build stopped when the helm stopped",
             ));
             Some(BuildAction::Retry)
         }
-        BuildView::Idle if view.snapshot.is_some() => Some(BuildAction::Rebuild),
+        BuildView::Idle if details.snapshot.is_some() => Some(BuildAction::Rebuild),
         BuildView::Idle => {
-            lines.push(Line::app(Tone::Plain, "No snapshot yet"));
+            lines.push(Line::app("build", Tone::Plain, "No snapshot yet"));
             Some(BuildAction::Build)
         }
     };
-    if view.cleanup_pending {
-        lines.push(Line::app(
+    if cleanup_pending {
+        lines.push(Line::app("cleanup",
             Tone::Muted,
             "Couldn't delete an old temporary sandbox or snapshot yet. Farhelm will try again on the next build or \
              when you delete the recipe.",
@@ -461,8 +442,9 @@ pub(super) fn snapshot_status(view: &RecipeView, zone: Zone) -> SnapshotStatus {
     }
     if !snapshot_place_runs(view) {
         lines.push(Line::app(
+            "unsupported",
             Tone::Warning,
-            ProviderUi(SNAPSHOT_PLACE.provider()).recipe_base_unsupported(),
+            ProviderUi::SNAPSHOTS.recipe_base_unsupported(),
         ));
         action = None;
     }
@@ -471,7 +453,7 @@ pub(super) fn snapshot_status(view: &RecipeView, zone: Zone) -> SnapshotStatus {
 
 // ---- The pushed catalog --------------------------------------------------------------------------------------------
 
-/// The recipe catalog as the store holds it now, which the section draws and its refusals are settled against.
+/// The recipe catalog as the store holds it now, including rows kept across a failed refresh.
 struct Catalog {
     /// The recipes in the helm's order: the last ones pushed, kept while the helm cannot read the catalog.
     rows: Vec<RecipeView>,
@@ -497,25 +479,12 @@ fn catalog(cx: &App) -> Option<Catalog> {
     })
 }
 
-/// Forget the last refused build or rebuild of every recipe one of whose sources the pushed state newly shows building:
-/// its snapshot in the catalog, or one of its places that has a line ([`places::building_places`]). `seen` holds the
-/// sources shown building last time, which this replaces; a source is the recipe and the place's host id, or `None`
-/// for the snapshot. The build the refusal was about has been asked for since, here or elsewhere, so its words would
-/// only come back stale once that build ends (the old row's rule: a refusal stays "until the next click or a re-read
-/// shows the build running"). A recipe shown idle keeps its refusal, and so does one whose sources were shown building
-/// all along, except at an opening's first settling, which counts every source shown building as started.
-///
-/// It settles on a source starting to build, not on its being shown building, because it runs on every push of
-/// anything, and a build announces each of its steps. The key is the recipe's, shared by its snapshot build and every
-/// place's Rebuild, so it cannot tell places apart: a Rebuild refused at one place while another place of the recipe
-/// already builds lands after the push that shows that build, and settling on the build being shown would drop the
-/// refusal at the next unrelated push, within a second, before anyone could read it. Each source counts on its own, so
-/// the snapshot or another place starting while one place builds still settles; and a source that starts settles a
-/// refused Rebuild at another place, or a refused Build snapshot. That is accepted: the row shows one refusal per
-/// recipe, as the old row did, and the user's next press of any of them clears it anyway. A container place's
-/// preparation counts as building too, since the pushed place does not tell it from a build. While the places are not
-/// known (unreadable, say), the places last seen building are carried forward, so the push that makes them readable
-/// again does not count a place that kept building as starting.
+/// Forget a refusal when any place starts a new build of the same recipe.
+/// A refusal on one place can arrive while another is building. A progress
+/// update from that other place must leave the refusal on screen, so track
+/// starts by place even though requests share one operation key. An
+/// unreadable push leaves the last set intact, or the next successful read
+/// could mistake ongoing work for a start.
 ///
 /// The section calls it whenever the pushed state changes, and once as it is made with nothing seen yet
 /// ([`session::observe_current`]), so reopening Settings drops a refusal whose recipe started building while the
@@ -525,23 +494,11 @@ fn catalog(cx: &App) -> Option<Catalog> {
 /// arrives first, and a refusal it settles with lands after that push and stays until the recipe next starts to build.
 /// A reset retires the old store with its records, and the observation moves to the new store.
 fn settle_refusals(seen: &mut HashSet<Source>, cx: &mut App) {
-    let (Some(catalog), Some(operations)) = (catalog(cx), session::current_operations(cx)) else {
+    let (Some(building), Some(operations)) =
+        (places::building_places(cx), session::current_operations(cx))
+    else {
         return;
     };
-    let mut building: HashSet<Source> = catalog
-        .rows
-        .iter()
-        .filter(|recipe| building(recipe))
-        .map(|recipe| (recipe.name.clone(), None))
-        .collect();
-    match places::building_places(cx) {
-        Some(places) => building.extend(
-            places
-                .into_iter()
-                .map(|(recipe, host)| (recipe, Some(host))),
-        ),
-        None => building.extend(seen.iter().filter(|(_, host)| host.is_some()).cloned()),
-    }
     let started: HashSet<OpKey> = building
         .difference(seen)
         .map(|(name, _)| OpKey::recipe(name))
@@ -556,9 +513,8 @@ fn settle_refusals(seen: &mut HashSet<Source>, cx: &mut App) {
 
 // ---- The section ---------------------------------------------------------------------------------------------------
 
-/// What can build for a recipe, as [`settle_refusals`] tells starts apart: the recipe's name, and the host id of its
-/// container place, or `None` for its snapshot.
-type Source = (String, Option<i64>);
+/// Track starts independently even when several builds share one recipe key.
+type Source = (String, Place);
 
 /// The Recipes section, a view of its own that Settings makes the first time the section shows in an opening and keeps
 /// until the dialog closes (see the module docs).
@@ -618,11 +574,9 @@ impl Recipes {
         recipes
     }
 
-    /// Whether the helm has a Tensorlake API key saved, as the opening's account says: `None` until its read answers,
-    /// and `Some(false)` while the read has failed (the module docs).
+    /// Only a successful account read establishes whether the key is missing.
     fn api_key_set(&self, cx: &App) -> Option<bool> {
-        let account = self.account.read(cx);
-        account.key_set().or(account.unreadable().map(|_| false))
+        self.account.read(cx).key_set()
     }
 
     /// Another section is shown in its place: let the running pulse and the clock go. The dialog keeps this view,
@@ -744,10 +698,6 @@ impl Recipes {
     ) -> Stateful<Div> {
         let palette = theme::palette(cx);
         let name = view.name.clone();
-        let mut status = snapshot_status(view, zone);
-        if let Some(first) = status.lines.first_mut() {
-            at_snapshot_place(first);
-        }
         let key = OpKey::recipe(&name);
         let (in_flight, refusal) = session::current_operations(cx)
             .map(|operations| {
@@ -760,82 +710,6 @@ impl Recipes {
                 )
             })
             .unwrap_or_default();
-        // Each line's sentence is made once: drawn in its line, and named in the region's label below.
-        let sentences: Vec<HostSentence> = status
-            .lines
-            .iter()
-            .enumerate()
-            .map(|(index, line)| line.sentence(format!("recipe-{name}-snapshot-{index}")))
-            .collect();
-        let accessible: Vec<String> = sentences
-            .iter()
-            .map(|sentence| sentence.accessible_name().to_string())
-            .collect();
-        let lines = status
-            .lines
-            .iter()
-            .zip(sentences)
-            .map(|(line, sentence)| status_line(line, sentence, pulse, cx));
-        // `.recipe-row-snapshot`: one status region per recipe, named for it, so assistive technology reads the whole
-        // status as one.
-        let snapshot = div()
-            .id(ElementId::Name(format!("recipe-{name}-snapshot").into()))
-            .role(Role::Status)
-            .aria_label(SharedString::from(format!(
-                "Snapshot of {name}: {}",
-                accessible.join(". ")
-            )))
-            .flex()
-            .flex_col()
-            .gap(px(LINE_GAP))
-            .min_w_0()
-            .children(lines);
-        // `.recipe-row-prepared`: preparation is a status region of its own, apart from the build, as in the old row.
-        let mut prepared = prepared::prepared_status(view, now, zone);
-        at_snapshot_place(&mut prepared);
-        let prepared_sentence = prepared.sentence(format!("recipe-{name}-prepared-line"));
-        let prepared = div()
-            .id(ElementId::Name(format!("recipe-{name}-prepared").into()))
-            .role(Role::Status)
-            .aria_label(SharedString::from(format!(
-                "Preparation of {name}: {}",
-                prepared_sentence.accessible_name()
-            )))
-            .min_w_0()
-            .child(status_line(&prepared, prepared_sentence, pulse, cx));
-        let key_set = self.api_key_set(cx);
-        let actions = status.action.map(|action| {
-            let weak = cx.weak_entity();
-            let label = format!("{} for {name}", action.label());
-            let building = name.clone();
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(ACTIONS_GAP))
-                .mt(px(ACTIONS_MARGIN))
-                .child(
-                    Button::new(
-                        format!("recipe-build-{name}"),
-                        action.label(),
-                        HoverHelp::tooltip(action.help()).beside_list(false),
-                        Role::Button,
-                    )
-                    .accessible_name(label)
-                    .tier(Tier::Neutral)
-                    .disabled(key_set != Some(true))
-                    .busy(in_flight)
-                    .on_click(move |_, _, cx| {
-                        let _ = weak.update(cx, |section, cx| section.build(&building, cx));
-                    }),
-                )
-                .children((key_set == Some(false)).then(|| {
-                    div()
-                        .text_size(metrics::TEXT_SM)
-                        .text_color(theme::color(palette.fg_2))
-                        .child(NO_KEY)
-                }))
-        });
         // The refusal of the last build or rebuild of this recipe, until its next one starts or the pushed state shows
         // it start building ([`settle_refusals`]); also a refusal of its save or delete that the editor did not show
         // itself, such as a delete whose cleanup carries on past the helm's bound (the editor's `leaving` module).
@@ -886,10 +760,13 @@ impl Recipes {
                             .text_color(theme::color(palette.fg_1))
                             .child(summary(view)),
                     )
-                    .children(self.place_lines(view, places, in_flight, zone, cx))
-                    .child(snapshot)
-                    .child(prepared)
-                    .children(actions)
+                    .children(self.place_lines(
+                        view,
+                        places,
+                        in_flight,
+                        places::RowTime { pulse, now, zone },
+                        cx,
+                    ))
                     .children(refused),
             )
             .child(edit)
@@ -941,12 +818,47 @@ impl Recipes {
         }
     }
 
-    /// Why the helm could not read the catalog, worded for whether rows are still shown, and Retry loading under it.
-    fn read_failure(&self, catalog: Option<&Catalog>, cx: &Context<Self>) -> Vec<AnyElement> {
+    /// One retry refreshes the account and both collections. The separate
+    /// account read can fail even when every pushed place is available.
+    fn read_failure(
+        &self,
+        catalog: Option<&Catalog>,
+        places: &places::Places,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut messages = Vec::new();
+        if let Some(reason) = self.account.read(cx).unreadable() {
+            messages.push(
+                choices::failure_outcome("recipes-account-error".to_string(), reason, cx)
+                    .into_any_element(),
+            );
+        }
+        let account = self.account.clone();
+        let retry = || {
+            choices::retry_loading(
+                "recipes-retry",
+                "Retry loading",
+                "Try loading recipes again",
+                move |cx| account.update(cx, |account, cx| account.read_again(cx)),
+            )
+        };
         let Some((reason, kept)) = catalog
             .and_then(|catalog| Some((catalog.unavailable.as_ref()?, !catalog.rows.is_empty())))
         else {
-            return Vec::new();
+            if matches!(places, places::Places::Unreadable(..))
+                && catalog.is_some_and(|catalog| !catalog.rows.is_empty())
+            {
+                let warning = choices::failure_line(
+                    "recipes-places-stale".into(),
+                    "Recipe status may be out of date.",
+                    cx,
+                );
+                messages.push(warning.into_any_element());
+            }
+            if !messages.is_empty() {
+                messages.push(div().flex().child(retry()).into_any_element());
+            }
+            return messages;
         };
         let sentence = HostSentence::new("recipes-load-error");
         let sentence = if kept {
@@ -963,14 +875,8 @@ impl Recipes {
         )
         .aria_label(sentence.accessible_name())
         .child(sentence);
-        let account = self.account.clone();
-        let retry = choices::retry_loading(
-            "recipes-retry",
-            "Retry loading",
-            "Try loading recipes again",
-            move |cx| account.update(cx, |account, cx| account.read_again(cx)),
-        );
-        choices::failure_with_retry(line, retry).into()
+        messages.extend(choices::failure_with_retry(line, retry()));
+        messages
     }
 }
 
@@ -992,12 +898,11 @@ impl Render for Recipes {
         } else {
             &[]
         };
-        let running = shown.iter().any(|view| building(view) || preparing(view));
+        let (running, ages) = places.timing(shown);
         let pulses = running && ticker::is_active(window, cx);
         if pulses != self.pulse.is_some() {
             self.pulse = pulses.then(|| ticker::pulse(window, cx));
         }
-        let ages = shown.iter().any(prepared::shows_age);
         if ages != self.clock.is_some() {
             self.clock = ages.then(|| ticker::clock(cx));
         }
@@ -1043,7 +948,7 @@ impl Render for Recipes {
                 cx,
             ))
             .children(self.listing(catalog.as_ref(), &places, pulse, now, zone, cx))
-            .children(self.read_failure(catalog.as_ref(), cx))
+            .children(self.read_failure(catalog.as_ref(), &places, cx))
     }
 }
 
