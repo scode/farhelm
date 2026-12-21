@@ -395,6 +395,11 @@ consequences.
   transitions silent on macOS VoiceOver, `R-EF4P7`), and `voice-elapsed` (`Role::Label`, `voice/overlay.rs:234`) omits
   `.aria_value` (borderline `high`/`other`, elevated from reviewer's `other`).
 
+- [`trailing-voice-notice-banner-static-label.md`](trailing-voice-notice-banner-static-label.md) —
+  `Notice::VoiceInputFailed` (`main_view.rs:598`) renders via `gpui::Text::new` (`Role::Label`, static text) inside
+  `Role::Region` instead of a live `Role::Status`/`Role::Alert`, leaving async voice discards and mic-shutdown warnings
+  unannounced by screen readers on arrival (borderline `high`/`other`, elevated from reviewer's `other`).
+
 ## Other: correctness, diagnostics, cleanup, or convenience
 
 - [`trailing-r-pryfd-summary-omits-warning-fields.md`](trailing-r-pryfd-summary-omits-warning-fields.md) — Spec text:
@@ -1235,3 +1240,13 @@ consequences.
 - [`trailing-acp-drift-test-requires-deprecated-modes.md`](trailing-acp-drift-test-requires-deprecated-modes.md) —
   Maintainer drift test: `Wire::record` (`crates/farhelm/tests/e2e/real_agent_capture/drift/acp_base.rs:119`) still
   requires deprecated `session/new` `modes.availableModes` instead of `configOptions` entry `mode` (`R-3CZP5`).
+
+- [`trailing-brick-pool-serve-catches-exception.md`](trailing-brick-pool-serve-catches-exception.md) — Maintainer
+  tooling: `brick_pool.serve` (`releasing/mac-vm-test/brick_pool.py:253`) catches `Exception` instead of
+  `BaseException`, leaving `workflow.json` reporting `pool: "running"` without a journal decision or stderr notice when
+  interrupted.
+
+- [`trailing-dead-warmed-peer-boots-mac-guest.md`](trailing-dead-warmed-peer-boots-mac-guest.md) — Maintainer tooling:
+  `control.py:start_pair` (`releasing/mac-vm-test/control.py:306-314`) checks warmed peer liveness inside `_parallel`
+  alongside `start('mac')`, while `brick_pool.serve` ignores exited children, spawning and booting a doomed graphical
+  Mac VM before refusing activation.
