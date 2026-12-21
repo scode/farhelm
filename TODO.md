@@ -48,29 +48,33 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   (prerequisites, needed build or prepare, billing, applicable resources, confirmation), keep account reads and skip
   authorization with the provider rather than passing `tensorlake::Settings` through shared signatures, bind consent to
   the disclosed work at admission, and preserve the launcher's stale-skip guard and separate agent approvals. Effort:
-  `efforts/disposable-environments-and-tensorlake-v1.md`.
+  `efforts/disposable-environments-and-tensorlake-v1.md`. Plan: `plans/queue/environment-create-consent.md`.
 
 - **Wave 2: unified per-place recipe read model and registry cleanup.** Key recipe readiness by `(recipe, Place)` with
   typed provider details so non-host-backed places render alongside host-backed places in recipe settings, remove the
   `Place::TensorlakeAccount` special case in recipe settings, move `RecipeBuilds` and shared recipe/build helpers out of
   `src/tensorlake/` (fixing Podman deletion misattribution), make recipe sizing optional/provider-scoped, and verify
-  port-22 bind constraints before relaxing them. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+  port-22 bind constraints before relaxing them. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan:
+  `plans/queue/recipe-place-readiness.md`.
 
 - **Wave 2: unify standalone (`Add host`) and per-session (`New sandbox`) creation flows.** Order after creation consent
   projection and the per-place recipe read model. Reconcile auto-build vs. refuse-if-unbuilt, disconnected timeouts,
   rail presence, and creation-plan vs. inline confirmation while preserving intentional ownership differences (cleanup,
   trust, agent access, last-session deletion), and decouple `AddHostDialog` and `hosts/setup.rs` from hardcoded
-  `SSH | Tensorlake`. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+  `SSH | Tensorlake`. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan:
+  `plans/queue/sandbox-create-flows.md`.
 
 - **Wave 2: handle unbuilt recipes and surface Prepare progress in the session launcher.** Stop disabling newly saved
   unbuilt recipes in the session launcher with no inline Build action or link to Recipes, and eliminate or surface the
   two-stage Build plus hidden ~1-minute Prepare stall (on first launch, after >24 h, or after a Farhelm update) while
   keeping Prepare provider-internal in the shared model. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+  Plan: `plans/queue/launcher-recipe-build.md`.
 
 - **Wave 2: reduce recipe maintenance friction.** Address immutable recipe names (display label or explicit retirement
   before changing keys referenced by hosts/templates/credentials), deletion blocked by referencing or suspended
   sandboxes (preserving transactional credential safety on Resume), and disk shrinks below an existing snapshot size
-  failing until a manual snapshot rebuild. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+  failing until a manual snapshot rebuild. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan:
+  `plans/queue/recipe-maintenance.md`.
 
 - **Wave 2: base idle auto-suspend on the agent, not extra shell-tab child processes.** Stop treating running child
   processes in extra shell tabs as an idle auto-suspend inhibitor so a background loop in a shell tab does not keep a
@@ -78,7 +82,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   and host operations). Remove the supervisor shell-tab child-process sampling (`TabInfo.has_running_children`,
   `procs::tab_snapshot`, `tab_children_accounted_for`, `shell_idle`) and its Linux `CONFIG_PROC_CHILDREN` dependency,
   and update `R-AM9XZ`, `R-0AT2H`, `R-655AB`, and in-app wording to match. Independent of the other Wave 2 plans. From
-  plan `disposable-auto-suspend`. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+  plan `disposable-auto-suspend`. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan:
+  `plans/queue/sandbox-idle-shells.md`.
 
 - **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated
   on Antigravity advertising standard `sessionCapabilities.systemPrompt` append support. Keep sending
