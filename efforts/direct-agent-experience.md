@@ -96,3 +96,195 @@ reconnect. Check that a reader can tell what is current and what needs attention
 Resolve material gaps with the maintainer before calling the experience ready. Then plan direct Codex launch,
 interaction and recovery against the documented app-server interface, followed by the richer activity it can supply.
 Revisit the split once the shared surface exists. Do not require Antigravity to match Codex.
+
+## Interface audit findings
+
+**Keep command results expanded.** A successful tool call leaves the command's exit status unknown. Sending another
+prompt while Antigravity is working steers the same turn according to Google. Farhelm ends one turn and starts another.
+Don't use that boundary to measure how long the agent worked.
+
+This audit covers local `agy acp` in Guarded and YOLO over ACP v1, targeting Antigravity CLI 1.6.1 and checking the
+assumptions behind the 1.5.28 adapter observation and the 1.5.30 notes in TODO.md.
+[Google's ACP guide](https://antigravity.google/docs/ide/extensions/acp/) covers third-party clients. It's a rolling
+reference. The [release history](https://antigravity.google/docs/changelog/) snapshots available during review differed
+on whether they included 1.6.1. The findings describe the published interface. Coverage of individual builds across
+Farhelm's two-week support window remains unverified (R-J5SR4). Trials can't establish support (R-K9N6P).
+
+The implementation references below are to the supervisor's `direct_agent/antigravity.rs` and `direct_agent/acp.rs`
+unless otherwise stated. The rules describe what Farhelm intends. The findings leave them and the running adapter
+unchanged.
+
+### What the transcript can show
+
+[ACP v1 tool calls](https://agentclientprotocol.com/protocol/v1/tool-calls) identify a call by `toolCallId`. A
+`tool_call_update` can change individual fields. Supplied `content` replaces the array. Google describes commands, paths
+and streamed edits. Neither reference promises a complete command line or a live stdout stream for every call.
+
+- `start_tool` reads the title, `locations` (path and line) and bounded text and diff content (path, old and new text).
+  `tool_kind` recognizes read, edit, delete, move, search, execute, think and fetch. Anything else becomes Other.
+  `update_tool` drops updates for forgotten calls, ignores kind changes and sends only the outcome and optional body
+  with a finishing update. A missing detail can also mean Farhelm dropped it.
+- `completed` and `failed` report tool success and failure. Other statuses leave a new call open. `execute` includes
+  running code. Neither Google nor ACP v1 says a completed execution implies exit zero or specifies a reliable exit
+  field here. `rawOutput` is arbitrary JSON and the driver doesn't read it.
+  [ACP client terminals](https://agentclientprotocol.com/protocol/v1/terminals) have a nullable `exitCode`, but Farhelm
+  disables that capability. For `antigravity-acp-turn-transcript`, keep even completed commands expanded by default
+  (R-F20D9). Never infer success from the title or output.
+- [Content blocks](https://agentclientprotocol.com/protocol/v1/content) support text and resource links. A file URI
+  doesn't establish access. Farhelm shows assistant and thought text as it arrives, and treats each replayed user text
+  chunk as a prompt during load. It ignores message IDs. A chunk needn't be a whole message. Replay arrival gives no
+  original timestamp.
+- Farhelm replaces its bounded [plan](https://agentclientprotocol.com/protocol/v1/agent-plan) checklist on update, keeps
+  content and status, ignores priority and treats unknown states as pending. It takes names and descriptions from
+  [command updates](https://agentclientprotocol.com/protocol/v1/slash-commands) and sends agent commands as ordinary
+  prompts. Its own `/clear` is separate. It ignores usage updates, limits notices for unknown updates and stray output
+  and refuses unknown requests (R-GB1W8). Silence gives no evidence of idle time.
+
+### Steering and cancellation
+
+**Turn boundary contradicted.** Google's [Work with the agent](https://antigravity.google/docs/ide/extensions/acp/)
+describes same-turn steering. [ACP v1 turns](https://agentclientprotocol.com/protocol/v1/prompt-turn) describe another
+prompt after the response. Neither explains which overlapping reply ends the work, in what order replies arrive, or
+whether background commands survive steering.
+[ACP v2's preview](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle) separates prompt insertion from
+foreground state. Farhelm speaks v1.
+
+`takes_prompt_mid_turn` always returns true. Once ready, Farhelm sends immediately unless it knows of a pending
+permission request or has sent a cancel on the turn. It synthesizes `end_turn`, ignores the earlier prompt's eventual
+reply and carries running calls into a new turn (R-ATSYP, R-7SXR6, R-S4ME6). That can hide a stop or error. Even for a
+single prompt, Farhelm assumes normal completion if the required `stopReason` is missing or unknown. Only `end_turn`
+explicitly reports that. It recognizes token and request limits, refusal and cancellation separately.
+
+ACP uses `session/cancel`, cancelled answers to outstanding permission requests and a cancelled prompt response. Updates
+can still arrive in between. Google says cancellation ends open calls and abandons permission requests. Farhelm also
+marks unfinished calls Cancelled locally at ordinary turn end and when clearing replayed calls after load. Neither a
+local label nor a closed tool call establishes that every background process exited.
+
+### Launch and permissions
+
+**Documented launch.** The helm's `launches.rs` uses Google's `agy acp` over standard input and output. YOLO adds
+`--dangerously-skip-permissions` for automatic tool approval. Google's
+[CLI permission rules](https://antigravity.google/docs/permissions/) give explicit deny and ask rules priority even over
+that preset. Google limits its recommendation to sandboxed or disposable environments. The supervisor skips the initial
+mode switch for YOLO. Offering just Guarded and YOLO, defaulting to Guarded without a flag and borrowing the terminal
+agent's model catalog are Farhelm choices in `farhelm-proto/src/launch.rs` (R-GXK7M, R-X38P6).
+
+**Documented Guarded IDs.** Farhelm prefers `auto`, which can approve edits and safe commands and asks before
+irreversible actions. Availability depends on account and OS sandbox support. The fallback `default` asks about edits
+and commands subject to [permission settings](https://antigravity.google/docs/permissions/). Guarded doesn't promise a
+question for every action.
+
+**Optional mode reports.** The deprecated [session modes](https://agentclientprotocol.com/protocol/v1/session-modes)
+interface supports `session/set_mode` and `current_mode_update`. The
+[v1 schema](https://agentclientprotocol.com/protocol/v1/schema) allows missing or null `modes` on new, resume and load.
+Google doesn't promise them on every opening. Unless already in a mode Farhelm accepts, a failed or unavailable switch
+fails Guarded setup before a prompt, including on Restart and after a successful conversation switch with `/clear`
+(R-3CZP5).
+
+Google also exposes the `mode` config option.
+[ACP recommends](https://agentclientprotocol.com/protocol/v1/session-config-options) clients supporting config options
+use those exclusively. Agents should keep both interfaces in sync, but needn't. Farhelm treats the mode option and the
+`switch_mode` tool as Other. Guarded and the observed YOLO flag can miss a change reported only through configuration.
+
+**Unverified bypass detection.** Farhelm accepts IDs ignoring ASCII case, even an unlisted current ID, but excludes
+listed modes whose ID or name contains `yolo`, `bypass`, `skip` or `dangerous` ignoring case. Google documents neither
+matching rule nor a full bypass among its four listed modes. A label can wrongly prevent launch or misstate whether a
+switch enabled YOLO. Opening alone never sets the observed YOLO flag. A switch classified as unrestricted sets it even
+if its answer was lost. It survives switching back and clearing, but a supervisor restart can clear it without a listed
+unrestricted current mode.
+
+**Questions and approvals.** Only a pending `session/request_permission` puts the session in Waiting at the supervisor
+(R-CGZ9J). Google describes [elicitation](https://agentclientprotocol.com/protocol/v1/elicitation) forms for questions.
+Farhelm doesn't advertise that capability, so the agent asks in chat without triggering Waiting.
+
+The [tool permission protocol](https://agentclientprotocol.com/protocol/v1/tool-calls) supplies a session ID, a tool
+update and choices. Farhelm answers with the selected option ID or cancellation. The option name gives the scope. The
+allow/reject and once/always kinds are presentation hints. Farhelm maps unknown kinds to AllowOnce. For a restored
+request missing its action, it trusts rejection kinds as safe refusals and won't send an approval. Farhelm fixes the
+displayed action and choices at arrival, filling omitted fields from the running call. It cancels unshowable, oversized,
+wrong-session or replay requests and withdraws uncertain requests after output loss. Its reconnect and stale-answer
+safeguards are local (R-N40W8, R-2G0T3).
+
+### Opening and continuing conversations
+
+**Unchecked negotiation.** [Initialization](https://agentclientprotocol.com/protocol/v1/initialization) requires
+compatible versions. Farhelm identifies itself as `farhelm`, requests version 1, disables client file and terminal
+operations, but doesn't check the returned version. Google documents reuse of CLI credentials. A client needing
+interactive sign-in can fail here.
+
+**Documented continuation.** [Session setup](https://agentclientprotocol.com/protocol/v1/session-setup) covers an
+absolute working directory, an empty MCP server list and independent sessions on one connection. The initial prompt
+follows setup over ACP. For a named start or Restart, Farhelm prefers `session/resume` without history
+(`agentCapabilities.sessionCapabilities.resume`, an object). It accepts any non-null advertisement, even malformed
+`false`. When unavailable or refused it tries `session/load` if `agentCapabilities.loadSession` is true. Load replays
+updates before success. Failure to continue leaves the carried transcript, sends no initial prompt and never substitutes
+a fresh chat (R-JE2Q9, R-A6JEC). Google supports CLI conversations and imports conversations from earlier ACP extension
+releases under the same ID. Reopening App and IDE conversations fails with `-32002`.
+
+**Local ID restrictions.** The v1 schema requires a unique string `sessionId` on new. Neither reopen response defines a
+replacement ID. Farhelm keeps the requested ID by default but accepts a returned one, which could redirect later prompts
+and capture. Neither reference guarantees Farhelm's ID restrictions.
+
+- Opening needs a nonempty ID without controls, at most 128 bytes (`MAX_SENT_CONVERSATION_ID`). An overlong requested ID
+  fails before sending it.
+- Named starts and capture also require graphic ASCII without quotes or backslash, no leading dash, no reserved
+  placeholder and no `pi:`, `omp:`, `codex:`, `grok:` or `claude:` prefix (supervisor `agent_kind/mod.rs`,
+  `accepts_reported_conversation`, and `farhelm-proto/src/conversation.rs`). Farhelm reports an ID for capture only with
+  a continuation capability. A usable live ID can thus fail capture for Restart.
+- Farhelm's `/clear` discards held prompts on a ready run and asks for `session/new` only when idle and otherwise clear
+  to switch. It requires a different, capture-compatible ID even without continuation. An invalid ID leaves the old
+  conversation but doesn't restore discarded prompts. It never repeats the initial prompt (R-QHC43, R-BWGME).
+
+### Settings and instructions
+
+**Documented IDs, unreliable categories.** Google documents `model` and `thought_level` as option IDs. The account
+determines the models and the model determines the available thinking levels. There's no guarantee the terminal catalog
+matches. Farhelm identifies them by optional `category`, which
+[v1 configuration options](https://agentclientprotocol.com/protocol/v1/session-config-options) reserve for presentation.
+ACP explicitly forbids requiring categories for correctness. Farhelm relies on them to apply launch choices, so a
+missing category can prevent setting the requested model or effort. Farhelm flattens groups recursively and ignores
+option type. The documented select shapes are flat or grouped one level deep.
+
+**Unconfirmed settings.** Farhelm matches launch choices by value ID then label ignoring ASCII case, and carried choices
+by exact ID. It applies model before effort because the options can change. `session/set_config_option` takes a session
+ID, config ID and offered value and returns the complete configuration. A `config_option_update` can replace it too.
+Neither document promises request-order replies. Farhelm assumes that order. A select requires `currentValue`. Farhelm
+can infer the first choice when omitted, fill in a requested value still offered on success or trust a bare
+acknowledgment. That can show or save a wrong model or effort across Restart and `/clear`. ACP also defines ordered
+initial `configOptions` on new, load and resume when `sessionCapabilities.options` is advertised. Google support for
+that capability is unverified.
+
+**Unverified instruction delivery.** Unless instructions are off, Farhelm sends `_meta.antigravity.systemPrompt.append`
+on new (including clear), load and resume without negotiation (R-C30Z4).
+[ACP extensibility](https://agentclientprotocol.com/protocol/v1/extensibility) allows custom metadata. That page gives
+no blanket requirement to ignore unknown keys and Google's guide doesn't document this key. A successful opening doesn't
+establish delivery. The standard session setup above defines a different, top-level `systemPrompt` with text blocks and
+mode `append` when advertised through `sessionCapabilities.systemPrompt`. Google support is unverified. On reopen the
+agent may retain earlier instructions when omitted or defer a change.
+
+### Decisions for review
+
+These are the audit's recommendations for the maintainer to consider before changing behavior.
+
+- How should Guarded handle unknown modes? Read and set the documented `mode` option by exact ID and stop sending
+  prompts when approval behavior is unknown, even if that limits mode switching.
+- Should questions outside approvals get their own indicator? Consider elicitation separately and keep Waiting specific
+  to permissions.
+- Should prompts queue until the reply? Give up immediate steering until there's a documented way to track overlapping
+  replies within one turn. Defer timing that depends on this boundary.
+- When should opening fail? Reject incompatible negotiation and conflicting reopen IDs to avoid misdirecting prompts.
+  Allow a usable new session with a visible warning if Restart can't recover it.
+- Which settings should carry over? Use Google's IDs and leave incomplete answers unconfirmed even if that loses a
+  selection.
+- When can Farhelm send instructions? Require advertised standard append and otherwise omit them, with no hooks, trust
+  setup or checkout changes.
+
+### What transfers
+
+Keep unknown outcomes visible and let each integration say what it can report (R-48XTJ).
+[Codex app-server](https://learn.chatgpt.com/docs/app-server) steers the active turn with `turn/steer` and a matching
+`expectedTurnId` and documents an optional `commandExecution.exitCode`. The
+[Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) can combine queued inputs into one turn after
+an interrupt and report elapsed seconds in `tool_progress` independently of assistant text. Progress alone says nothing
+about exit status. Each provider needs its own evidence for permissions, identity, replay, settings, instructions, turn
+boundaries and command results.

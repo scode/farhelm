@@ -91,9 +91,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Near term
 
-- **Audit Antigravity (ACP) against its documented interfaces.** Check the existing adapter, including permission modes
-  and prompts during a turn. Bring unsupported assumptions to the maintainer before changing behavior. Effort:
-  `efforts/direct-agent-experience.md`. Plan: `plans/queue/antigravity-acp-interface-audit.md`.
 - **Make an Antigravity (ACP) turn easy to follow.** Give the running operation one line, group routine exploration,
   show edits and command results compactly and leave failures visible. Preserve the reader's place and manual folds.
   Keep approvals and the draft visible together. Change the voice layout only after voice dictation lands. Effort:
