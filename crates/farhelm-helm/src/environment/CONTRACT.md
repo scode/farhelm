@@ -1,5 +1,5 @@
 +++
-summary = "Disposable environments across providers: the EnvironmentProvider seam and exhaustive decision homes, rows and bindings, status policy, ownership and the seal, environment Delete, environment sessions, shared recipes and prepared artifacts, outbound tunnels shared with ordinary SSH hosts; and the rootless Podman provider (probe requirements, place claims, per-command identity checks, scoped containers, managed images and Rebuild, leftovers, Suspend/Resume)."
+summary = "Disposable environments across providers: the EnvironmentProvider seam and exhaustive decision homes, rows and bindings, status policy, ownership and the seal, environment Delete, environment sessions, shared recipe catalog, build registry and prepared artifacts, outbound tunnels shared with ordinary SSH hosts; and the rootless Podman provider (probe requirements, place claims, per-command identity checks, scoped containers, managed images and Rebuild, leftovers, Suspend/Resume)."
 depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["environments-sandbox-sessions","environments-recipes","environments-containers","environments-credentials","agent-cli-environments","agent-cli-approvals","sessions-lifecycle","sessions-delete","destructive-consent","tensorlake-hosts","launcher-flow","security","hosts-connection","host-operation-waits","harness-cursor","harness-grok"]
@@ -19,16 +19,6 @@ reason = "reusable environment history table; persistence stays under store/"
 path = "crates/farhelm-helm/src/store/podman.rs"
 tag = "permanent"
 reason = "(from podman) Podman place and binding tables; persistence stays under store/"
-
-[[owns]]
-path = "crates/farhelm-helm/src/tensorlake/recipes_tests.rs"
-tag = "move"
-reason = "shared recipe storage tests"
-
-[[owns]]
-path = "crates/farhelm-helm/src/tensorlake/recipes.rs"
-tag = "move"
-reason = "shared recipe storage behind the compatibility /api/tensorlake/recipes routes"
 
 [[owns]]
 path = "crates/farhelm-helm/src/tensorlake/tunnel_process_tests.rs"
@@ -258,6 +248,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 - R-469ZQ: The recipe Delete route refuses an unknown or used recipe from local state before admission and answers
   within the host reply bound while its cleanup carries on.
 - R-ST7V9: A recipe whose Tensorlake state needs no cleanup can be deleted without a Tensorlake API key.
+- R-GR406: A recipe cleanup refusal names every provider with unresolved resources, including at the final deletion
+  check. Late failures follow R-KF51V.
 - R-Y8CT1: The recipe-place projection qualifies provider availability with recipe state and active jobs, keeping a
   refusal apart from build failure and freshness.
 - R-XG86S: A Podman Rebuild refuses as busy while a preparation-only job holds that recipe and place.
@@ -1018,8 +1010,8 @@ templates' last-write-wins "PUT creates or replaces".
 Why: separate writers protect the records of billed resources (R-ZQ3JT).
 
 enforced_by:
-test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::create_refuses_an_existing_name_and_invalid_input,
-test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::routes_create_update_and_delete_with_distinct_refusals
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::create_refuses_an_existing_name_and_invalid_input,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::routes_create_update_and_delete_with_distinct_refusals
 
 ### R-5ZPB9: A used recipe cannot be deleted
 
@@ -1041,6 +1033,15 @@ test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_waiting_for_a_c
 Tensorlake's cleanup checks only Tensorlake state before it requires its key.
 
 enforced_by: review
+
+### R-GR406: Unfinished recipe cleanup
+
+The current base can exclude a provider that still owns resources from an earlier build. Use the cleanup failures and,
+at the final store check, the ownership records to identify the providers (R-KHSX4, R-CXHEN).
+
+enforced_by: test:podman/failure_tests.rs::recipe_delete_names_each_failed_provider,
+test:recipes_tests.rs::final_recipe_delete_names_remaining_providers,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_that_fails_after_its_reply_keeps_the_recipe_and_logs_why
 
 ### R-Y8CT1: The recipe-place projection
 

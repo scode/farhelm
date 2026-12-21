@@ -17536,7 +17536,7 @@ mod tests {
         async fn clean_recipe(
             &self,
             _: &str,
-            _: &crate::tensorlake::build::DeleteGuard,
+            _: &crate::environment::build::DeleteGuard,
         ) -> anyhow::Result<()> {
             unreachable!("observation fixture")
         }

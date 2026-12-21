@@ -151,7 +151,7 @@ mod credentials;
 mod custom_agents;
 /// `/api/tensorlake` and the Tensorlake API client: the account side of
 /// Tensorlake sandbox hosts (the API key, Farhelm's own ssh key for
-/// sandboxes, and the helm tag their names carry), plus the recipes under
+/// sandboxes, and the helm tag their names carry), plus the snapshot build route under
 /// `/api/tensorlake/recipes`.
 mod tensorlake;
 
@@ -484,8 +484,8 @@ struct AppState {
 
 impl AppState {
     /// Both providers' artifact tasks and Settings projections use this one
-    /// registry; its legacy Tensorlake owner does not create another engine.
-    pub(crate) fn recipe_builds(&self) -> &Arc<tensorlake::build::RecipeBuilds> {
+    /// registry. Tensorlake assembles it with the account handles for snapshots.
+    pub(crate) fn recipe_builds(&self) -> &Arc<environment::build::RecipeBuilds> {
         self.tensorlake.builds()
     }
     /// The shared state as production builds it: the two halves of the
@@ -907,25 +907,25 @@ fn api_router(state: Arc<AppState>) -> Router {
         // up to 500 package names, hence the explicit limit.
         .route(
             "/api/tensorlake/recipes",
-            get(tensorlake::recipes::list_recipes)
-                .post(tensorlake::recipes::create_recipe)
+            get(environment::recipes::list_recipes)
+                .post(environment::recipes::create_recipe)
                 .layer(axum::extract::DefaultBodyLimit::max(
-                    tensorlake::recipes::BODY_LIMIT,
+                    environment::recipes::BODY_LIMIT,
                 )),
         )
         .route(
             "/api/tensorlake/recipes/{name}",
-            axum::routing::put(tensorlake::recipes::update_recipe)
-                .delete(tensorlake::recipes::delete_recipe)
+            axum::routing::put(environment::recipes::update_recipe)
+                .delete(environment::recipes::delete_recipe)
                 .layer(axum::extract::DefaultBodyLimit::max(
-                    tensorlake::recipes::BODY_LIMIT,
+                    environment::recipes::BODY_LIMIT,
                 )),
         )
         // Build, Rebuild and Retry of a recipe's snapshot. Starts (or joins)
         // a build that runs on its own task; the reply does not wait for it.
         .route(
             "/api/tensorlake/recipes/{name}/build",
-            axum::routing::post(tensorlake::recipes::build_recipe),
+            axum::routing::post(tensorlake::build::build_recipe),
         )
         // Configuration import replaces this helm's whole portable
         // configuration and then reconciles the running helm with it, so it

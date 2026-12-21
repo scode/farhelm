@@ -3925,7 +3925,7 @@ pub(crate) async fn rename_session(
 /// So is a recipe's Delete, whose cleanup waits on Tensorlake and on container
 /// hosts: once its cleanup has started, it replies that the deletion carries
 /// on, and the recipe leaves the recipe list once it is deleted
-/// (`crate::tensorlake::recipes::delete_recipe`).
+/// (`crate::environment::recipes::delete_recipe`).
 ///
 /// So is Settings' Create SSH key, which waits on a local `ssh-keygen` rather
 /// than on a host: a generation still running at the bound carries on, and

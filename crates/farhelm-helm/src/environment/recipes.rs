@@ -1,19 +1,33 @@
-//! Shared recipe definitions preserve the catalog's existing stored shape.
+//! One catalog and one set of routes serve every environment provider.
+//! The historical table and URL prefix retain their Tensorlake names.
+//! Only the explicit snapshot build route belongs to the Tensorlake adapter.
 //!
-//! User choices and credential names live in spec_json. Build engines own
-//! state_json independently, so a concurrent save cannot discard resources.
-//! Tensorlake's routes keep their compatibility names while both providers
-//! consume the same Recipe definition.
+//! Names are immutable because hosts refer to their recipe by name. Create
+//! refuses duplicates and update refuses a missing row. Both write only
+//! `spec_json`, which holds choices and credential names. Build engines
+//! write `state_json` independently, so a concurrent save cannot discard
+//! ownership records. Delete keeps the row until every provider has cleaned up.
 
-use farhelm_proto::recipes::{
-    BuildView, EndpointSave, EndpointView, PrepareView, RecipeBase, RecipeSave, RecipeSize,
-    RecipeView, Tunnel, check_recipe,
+use super::build::DeleteAdmissionRefusal;
+use anyhow::Context as _;
+use axum::{
+    Json,
+    extract::{Path, Query, State, rejection::JsonRejection},
+    http::StatusCode,
+    response::{IntoResponse, Response},
 };
+use farhelm_proto::recipes::{
+    BuildView, CreateRecipe, EndpointSave, EndpointView, PrepareView, RecipeBase, RecipeSave,
+    RecipeSize, RecipeView, RecipesView, Tunnel, check_recipe, check_recipe_name,
+};
+use rusqlite::{Connection, OptionalExtension as _};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::{
-    store::HostId,
+    AppState,
+    store::{HelmStore, HostId, HostRow},
     tensorlake::{
         build::{BuiltSnapshot, FailureRecord, PrepareFailureRecord},
         prepared::PreparedSnapshot,
@@ -33,7 +47,7 @@ pub(crate) struct PreparedInstallFacts {
 /// An image provider needs explicit consent to forget an unanswered capture
 /// after observing an absent tag. The observation does not settle ownership.
 #[derive(Debug, thiserror::Error)]
-#[error("an unanswered image capture has no confirmed outcome; its ownership tag was retained")]
+#[error("couldn't confirm whether a container image finished saving, so Farhelm kept its record")]
 pub(crate) struct UnconfirmedImageCapture;
 
 /// One place host's owned Podman artifacts, stored in the recipe's state_json.
@@ -256,7 +270,7 @@ pub(crate) struct RecipeState {
     /// yet: written before the request goes out, cleared when the builder's
     /// ID is recorded, when Tensorlake refused the create outright, or when
     /// a lookup of the builder's name finds nothing at least
-    /// [`crate::tensorlake::build::CREATE_SETTLE_SECS`] after the create was sent. While set, the next
+    /// [`crate::environment::build::CREATE_SETTLE_SECS`] after the create was sent. While set, the next
     /// build and the recipe's deletion must look the name up.
     pub(crate) pending_create_at: Option<i64>,
     /// Set when a build starts and cleared when it ends either way; set with
@@ -354,13 +368,12 @@ impl RecipeState {
                 .is_some_and(PodmanRecipeState::needs_cleanup),
         }
     }
-    /// Whether billed resources or an interrupted build still need settling
-    /// before the recipe can be forgotten. A build start keeps deletion on
-    /// the cleanup path, but does not authorize adopting a sandbox by name;
-    /// that needs the pending-create marker written before the request.
+    /// An import must respect the same ownership as Delete's final check
+    /// in [`Self::recorded_places`]. A build start keeps deletion on the
+    /// cleanup path, but does not authorize adopting a sandbox by name.
+    /// That needs the pending-create marker written before the request.
     pub(crate) fn needs_cleanup(&self) -> bool {
-        self.tensorlake_needs_cleanup()
-            || self.podman.values().any(PodmanRecipeState::needs_cleanup)
+        self.state_places().any(|place| self.has_resources(place))
     }
 }
 
@@ -383,6 +396,890 @@ pub(crate) fn prepared_stale_reason(
         Some(PreparedStaleReason::Expired)
     } else {
         None
+    }
+}
+
+/// The request body cap for recipe writes. 500 typical package names, a few
+/// tunnels and two endpoints fit with room to spare. This also bounds literal
+/// container image references and login users, whose syntax belongs to Podman
+/// and image inspection. Other field caps are checked in `check_recipe`.
+pub(crate) const BODY_LIMIT: usize = 64 * 1024;
+
+// Catalog storage. Only the build engines write state_json.
+
+/// Decode a stored state. A state that does not decode is an error rather
+/// than the default: the default would forget recorded IDs of billed
+/// resources.
+fn decode_state(name: &str, json: &str) -> anyhow::Result<RecipeState> {
+    serde_json::from_str(json).map_err(|diagnostic| {
+        UnreadableRecipe {
+            name: name.into(),
+            part: "build state",
+            diagnostic,
+        }
+        .into()
+    })
+}
+
+impl HelmStore {
+    /// Every recipe with its build state, ordered by name.
+    pub(crate) async fn tensorlake_recipe_rows(
+        &self,
+    ) -> anyhow::Result<Vec<(String, Recipe, RecipeState)>> {
+        self.conn()
+            .call("Tensorlake recipe state read task panicked", |conn| {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT name, spec_json, state_json FROM tensorlake_recipes ORDER BY name",
+                    )
+                    .context("preparing the Tensorlake recipe read")?;
+                let rows = stmt
+                    .query_map([], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                        ))
+                    })
+                    .context("reading Tensorlake recipes")?
+                    .collect::<Result<Vec<_>, _>>()
+                    .context("reading Tensorlake recipes")?;
+                rows.into_iter()
+                    .map(|(name, spec, state)| {
+                        let spec = decode_spec(&name, &spec)?;
+                        let state = decode_state(&name, &state)?;
+                        Ok((name, spec, state))
+                    })
+                    .collect()
+            })
+            .await
+    }
+
+    /// One recipe with its build state, `None` when no recipe has the name.
+    pub(crate) async fn tensorlake_recipe_row(
+        &self,
+        name: &str,
+    ) -> anyhow::Result<Option<(Recipe, RecipeState)>> {
+        let name = name.to_string();
+        self.conn()
+            .call("Tensorlake recipe state read task panicked", move |conn| {
+                let row: Option<(String, String)> = conn
+                    .query_row(
+                        "SELECT spec_json, state_json FROM tensorlake_recipes WHERE name = ?1",
+                        [&name],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()
+                    .context("reading a Tensorlake recipe")?;
+                row.map(|(spec, state)| {
+                    Ok((decode_spec(&name, &spec)?, decode_state(&name, &state)?))
+                })
+                .transpose()
+            })
+            .await
+    }
+
+    /// Read-modify-write one recipe's `state_json` in an immediate
+    /// transaction, with its current spec for decisions that depend on it.
+    /// `None` when no recipe has the name. Never writes `spec_json`.
+    pub(crate) async fn update_tensorlake_recipe_state<T: Send + 'static>(
+        &self,
+        name: &str,
+        change: impl FnOnce(&Recipe, &mut RecipeState) -> T + Send + 'static,
+    ) -> anyhow::Result<Option<T>> {
+        self.write_recipe_state(name, None, change).await
+    }
+
+    /// A place-backed engine records helper intent before run. Validate its
+    /// current place in that same write transaction, so place removal cannot
+    /// leave newly recorded ownership at an already forgotten endpoint. Entry
+    /// UUID, kind, destination and SSH mode bind the row paired with its
+    /// probe and commands. Aliases and supervisor install paths can change
+    /// independently of the Podman connection.
+    /// New helpers pass the exact identity they need to own. The same write
+    /// records a reference, after which another entry cannot take the claim.
+    pub(crate) async fn update_recipe_place_state<T: Send + 'static>(
+        &self,
+        name: &str,
+        place: &HostRow,
+        claim: Option<&crate::store::PodmanPlaceIdentity>,
+        change: impl FnOnce(&Recipe, &mut RecipeState) -> T + Send + 'static,
+    ) -> anyhow::Result<Option<T>> {
+        self.write_recipe_state(name, Some((place.clone(), claim.cloned())), change)
+            .await
+    }
+
+    /// Read the definition and update only provider state in one transaction.
+    /// Even legacy cleanup without a claim is bound to its observed destination
+    /// and SSH mode.
+    async fn write_recipe_state<T: Send + 'static>(
+        &self,
+        name: &str,
+        place: Option<(HostRow, Option<crate::store::PodmanPlaceIdentity>)>,
+        change: impl FnOnce(&Recipe, &mut RecipeState) -> T + Send + 'static,
+    ) -> anyhow::Result<Option<T>> {
+        let name = name.to_string();
+        self.conn()
+            .call("Tensorlake recipe state write task panicked", move |conn| {
+                let tx = conn
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .context("starting the Tensorlake recipe state write")?;
+                if let Some((place, claim)) = place {
+                    let (kind, environment, provider, identity, destination, tailscale): (String, Option<String>, Option<String>, String, Option<String>, bool) = tx.query_row(
+                        "SELECT kind, tensorlake_sandbox, environment_provider, entry_uuid, destination, tailscale FROM hosts WHERE id = ?1",
+                        [place.id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+                    ).context("the container place was removed before its ownership could be recorded")?;
+                    let kind = crate::store::HostKind::from_columns(&kind, environment.as_deref(), provider.as_deref())?;
+                    anyhow::ensure!(kind.can_host_environments() && kind == place.kind && identity == place.entry_uuid
+                        && destination == place.destination && tailscale == place.tailscale,
+                        "the container place changed before its ownership could be recorded; retry at the current place");
+                    if let Some(claim) = claim {
+                        anyhow::ensure!(
+                            crate::store::has_podman_place_claim(&tx, &place, &claim)?,
+                            "This container host lost its place claim before the build started. Press Refresh and try again."
+                        );
+                    }
+                }
+                let row: Option<(String, String)> = tx
+                    .query_row(
+                        "SELECT spec_json, state_json FROM tensorlake_recipes WHERE name = ?1",
+                        [&name],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()
+                    .context("reading a Tensorlake recipe")?;
+                let Some((spec, state)) = row else {
+                    return Ok(None);
+                };
+                let spec = decode_spec(&name, &spec)?;
+                let mut state = decode_state(&name, &state)?;
+                let result = change(&spec, &mut state);
+                let json =
+                    serde_json::to_string(&state).context("encoding Tensorlake build state")?;
+                tx.execute(
+                    "UPDATE tensorlake_recipes SET state_json = ?2 WHERE name = ?1",
+                    rusqlite::params![name, json],
+                )
+                .context("storing Tensorlake build state")?;
+                tx.commit()
+                    .context("committing the Tensorlake build state")?;
+                Ok(Some(result))
+            })
+            .await
+    }
+}
+
+/// Name/kind admission belongs to the same transaction that saves the recipe;
+/// a separate catalog preflight would race deletion on another connection.
+/// The check itself is shared with ordinary SSH host credential saves.
+fn check_credentials(conn: &Connection, spec: &Recipe) -> anyhow::Result<Option<Refusal>> {
+    Ok(crate::credentials::check_references(
+        conn,
+        spec.claude.as_ref(),
+        spec.codex.as_ref(),
+        spec.github_token_credential.as_deref(),
+    )?
+    .map(|reason| Refusal::Invalid(reason.into())))
+}
+
+/// Why a recipe write did not happen. Each maps to one HTTP status and a
+/// user-facing message in [`refusal_response`].
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// Create: a recipe of that name exists already.
+    Exists,
+    /// Update or delete: no recipe has that name.
+    Missing,
+    /// The name or definition fails validation; the message says why.
+    Invalid(String),
+    /// Delete: this many hosts use the recipe.
+    InUse(u32),
+    /// The final transaction still sees ownership on these providers.
+    Cleanup(Vec<farhelm_proto::ProviderKind>),
+}
+
+/// How many hosts use the recipe named `name`, read inside the delete's own
+/// transaction so a host cannot start using it between the check and the
+/// delete.
+///
+/// A host uses a recipe when its `tensorlake_recipe` column names it (schema
+/// 71). That column is a plain name with no foreign key, so this count is
+/// the whole rule.
+fn hosts_using_recipe(conn: &Connection, name: &str) -> anyhow::Result<u32> {
+    conn.query_row(
+        "SELECT count(*) FROM hosts WHERE tensorlake_recipe = ?1",
+        [name],
+        |row| row.get(0),
+    )
+    .context("counting the hosts that use a Tensorlake recipe")
+}
+
+impl RecipeState {
+    /// Refuse a base that is a snapshot Farhelm built for a recipe
+    /// (current or retired), inside the caller's transaction.
+    ///
+    /// Farhelm deletes those snapshots on its own: when their recipe is
+    /// rebuilt or deleted. A recipe built on one would lose its base when the
+    /// owning recipe moves on. Until snapshots can have several owners, using
+    /// one as a base is refused, including a recipe's own snapshot.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    fn refuse_owned_snapshot(
+        conn: &Connection,
+        base: &RecipeBase,
+    ) -> anyhow::Result<Option<Refusal>> {
+        let snapshot_id = match base {
+            RecipeBase::TensorlakeSnapshot { snapshot_id } => snapshot_id,
+            RecipeBase::ManagedUbuntu
+            | RecipeBase::TensorlakeImage { .. }
+            | RecipeBase::ContainerImage { .. } => return Ok(None),
+        };
+        let mut stmt = conn
+            .prepare("SELECT name, state_json FROM tensorlake_recipes ORDER BY name")
+            .context("preparing the Tensorlake build state read")?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .context("reading Tensorlake build state")?
+            .collect::<Result<Vec<_>, _>>()
+            .context("reading Tensorlake build state")?;
+        for (owner, json) in rows {
+            let state = decode_state(&owner, &json)?;
+            let current = state
+                .snapshot
+                .as_ref()
+                .is_some_and(|built| &built.id == snapshot_id);
+            let prepared = state
+                .prepared
+                .as_ref()
+                .is_some_and(|prepared| &prepared.id == snapshot_id);
+            if current || prepared || state.retired_snapshots.contains(snapshot_id) {
+                return Ok(Some(Refusal::Invalid(format!(
+                    "snapshot {snapshot_id} is the one Farhelm built for recipe {owner}, and Farhelm deletes it when that recipe is rebuilt or deleted; use recipe {owner} for these hosts, or a snapshot of your own"
+                ))));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// Seconds since the epoch for recipe timestamps and durable create settle
+/// deadlines. A clock before the epoch records 0 rather than failing the
+/// write, as launch templates do.
+pub(crate) fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
+}
+
+/// Only the desktop listing should show the JSON diagnostic (R-W991D).
+/// Agent requests read the same rows to resolve templates and can print
+/// the entire error chain. Keep the decoder out of Display and source.
+#[derive(Debug, thiserror::Error)]
+#[error("Recipe {name:?} has {part} this version of Farhelm cannot read")]
+struct UnreadableRecipe {
+    name: String,
+    part: &'static str,
+    diagnostic: serde_json::Error,
+}
+
+/// Identify the failed definition even when it is one row of a listing.
+fn decode_spec(name: &str, json: &str) -> anyhow::Result<Recipe> {
+    serde_json::from_str(json).map_err(|diagnostic| {
+        UnreadableRecipe {
+            name: name.into(),
+            part: "a definition",
+            diagnostic,
+        }
+        .into()
+    })
+}
+
+impl HelmStore {
+    /// Every stored recipe's definition, ordered by name, for tests that
+    /// check what a save stored; the routes read definitions and build state
+    /// together through `tensorlake_recipe_rows`.
+    ///
+    /// A row that does not decode is an error, not skipped: names are unique
+    /// and immutable, so a recipe missing from the list would keep its name
+    /// taken with no way to see why. Rows are written only through
+    /// [`Recipe::saved`], so this takes a hand edit or a downgrade.
+    #[cfg(test)]
+    pub(crate) async fn tensorlake_recipes(&self) -> anyhow::Result<Vec<(String, Recipe)>> {
+        self.conn()
+            .call("Tensorlake recipe read task panicked", |conn| {
+                let mut stmt = conn
+                    .prepare("SELECT name, spec_json FROM tensorlake_recipes ORDER BY name")
+                    .context("preparing the Tensorlake recipe read")?;
+                let rows = stmt
+                    .query_map([], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
+                    .context("reading Tensorlake recipes")?
+                    .collect::<Result<Vec<_>, _>>()
+                    .context("reading Tensorlake recipes")?;
+                rows.into_iter()
+                    .map(|(name, json)| {
+                        let spec = decode_spec(&name, &json)?;
+                        Ok((name, spec))
+                    })
+                    .collect()
+            })
+            .await
+    }
+
+    /// Store a new recipe named `name`, refusing a name that is invalid or
+    /// already taken. Writes `spec_json` only; `state_json` takes its empty
+    /// default.
+    pub(crate) async fn create_tensorlake_recipe(
+        &self,
+        name: String,
+        save: RecipeSave,
+    ) -> anyhow::Result<Result<Recipe, Refusal>> {
+        if let Err(reason) = check_recipe_name(&name) {
+            return Ok(Err(Refusal::Invalid(reason.to_string())));
+        }
+        let spec = match Recipe::saved(save) {
+            Ok(spec) => spec,
+            Err(reason) => return Ok(Err(Refusal::Invalid(reason))),
+        };
+        let json = serde_json::to_string(&spec).context("encoding a Tensorlake recipe")?;
+        let now = now_secs();
+        self.conn()
+            .call("Tensorlake recipe create task panicked", move |conn| {
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                if let Some(refusal) = check_credentials(&tx, &spec)? {
+                    return Ok(Err(refusal));
+                }
+                if let Some(refusal) = RecipeState::refuse_owned_snapshot(&tx, &spec.base)? {
+                    return Ok(Err(refusal));
+                }
+                let inserted = tx
+                    .execute(
+                        "INSERT INTO tensorlake_recipes (name, spec_json, created_at, updated_at)
+                         VALUES (?1, ?2, ?3, ?3)
+                         ON CONFLICT (name) DO NOTHING",
+                        rusqlite::params![name, json, now],
+                    )
+                    .context("storing a Tensorlake recipe")?;
+                tx.commit()
+                    .context("committing the Tensorlake recipe create")?;
+                Ok(if inserted == 0 {
+                    Err(Refusal::Exists)
+                } else {
+                    Ok(spec)
+                })
+            })
+            .await
+    }
+
+    /// Replace the definition of the existing recipe `name` with `save`.
+    ///
+    /// Credential references are admitted in the same immediate transaction as
+    /// the write. Only `spec_json` and `updated_at` change; the build state in `state_json`
+    /// is never part of this statement, so an edit cannot clobber it.
+    pub(crate) async fn update_tensorlake_recipe(
+        &self,
+        name: String,
+        save: RecipeSave,
+    ) -> anyhow::Result<Result<Recipe, Refusal>> {
+        let now = now_secs();
+        self.conn()
+            .call("Tensorlake recipe update task panicked", move |conn| {
+                let tx = conn
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .context("starting the Tensorlake recipe update")?;
+                let stored: Option<String> = tx
+                    .query_row(
+                        "SELECT spec_json FROM tensorlake_recipes WHERE name = ?1",
+                        [&name],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .context("reading a Tensorlake recipe")?;
+                let Some(stored) = stored else {
+                    return Ok(Err(Refusal::Missing));
+                };
+                decode_spec(&name, &stored)?;
+                let spec = match Recipe::saved(save) {
+                    Ok(spec) => spec,
+                    Err(reason) => return Ok(Err(Refusal::Invalid(reason))),
+                };
+                if let Some(refusal) = check_credentials(&tx, &spec)? {
+                    return Ok(Err(refusal));
+                }
+                if let Some(refusal) = RecipeState::refuse_owned_snapshot(&tx, &spec.base)? {
+                    return Ok(Err(refusal));
+                }
+                let json = serde_json::to_string(&spec).context("encoding a Tensorlake recipe")?;
+                tx.execute(
+                    "UPDATE tensorlake_recipes SET spec_json = ?2, updated_at = ?3 WHERE name = ?1",
+                    rusqlite::params![name, json, now],
+                )
+                .context("storing a Tensorlake recipe")?;
+                tx.commit()
+                    .context("committing the Tensorlake recipe update")?;
+                Ok(Ok(spec))
+            })
+            .await
+    }
+
+    /// Resolve the current value for setup without ever serializing it into a
+    /// recipe. A deleted or wrong-kind identity refuses setup with fixed text.
+    pub(crate) async fn resolve_endpoint(
+        &self,
+        endpoint: StoredEndpoint,
+    ) -> anyhow::Result<ResolvedEndpoint> {
+        self.conn()
+            .call("resolve endpoint credential", move |conn| {
+                let value = match endpoint.token_credential {
+                    Some(name) => Some(
+                        crate::credentials::secret(
+                            conn,
+                            &name,
+                            farhelm_proto::credentials::CredentialKind::EndpointToken,
+                        )?
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("the recipe's API endpoint credential no longer exists")
+                        })?,
+                    ),
+                    None => None,
+                };
+                Ok(ResolvedEndpoint {
+                    base_url: endpoint.base_url,
+                    token: value.as_ref().map(|(secret, _, _)| secret.clone()),
+                    revision: value.as_ref().map(|(_, revision, _)| *revision),
+                    incarnation: value.map(|(_, _, incarnation)| incarnation),
+                })
+            })
+            .await
+    }
+
+    /// Reject a missing or used recipe before reserving its name. Even a
+    /// short-lived deletion guard would exclude a configuration import.
+    /// These local checks cannot replace the final transaction's checks.
+    async fn recipe_delete_refusal(&self, name: String) -> anyhow::Result<Option<Refusal>> {
+        self.conn()
+            .call("Tensorlake recipe read task panicked", move |conn| {
+                let users = hosts_using_recipe(conn, &name)?;
+                if users > 0 {
+                    return Ok(Some(Refusal::InUse(users)));
+                }
+                let exists: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM tensorlake_recipes WHERE name = ?1)",
+                    [&name],
+                    |row| row.get(0),
+                )?;
+                Ok((!exists).then_some(Refusal::Missing))
+            })
+            .await
+    }
+
+    /// Never forget a recipe while a host uses it or any provider still
+    /// records ownership. Recheck both in the deleting transaction. The
+    /// route's earlier reads predate cancellation of any active jobs.
+    pub(crate) async fn delete_tensorlake_recipe(
+        &self,
+        name: String,
+    ) -> anyhow::Result<Result<(), Refusal>> {
+        self.conn()
+            .call("Tensorlake recipe delete task panicked", move |conn| {
+                let tx = conn
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .context("starting the Tensorlake recipe delete")?;
+                let users = hosts_using_recipe(&tx, &name)?;
+                if users > 0 {
+                    return Ok(Err(Refusal::InUse(users)));
+                }
+                let state: Option<String> = tx
+                    .query_row(
+                        "SELECT state_json FROM tensorlake_recipes WHERE name = ?1",
+                        [&name],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .context("reading Tensorlake build state")?;
+                if let Some(state) = state {
+                    let mut providers = Vec::new();
+                    for place in decode_state(&name, &state)?.recorded_places() {
+                        let provider = place.provider();
+                        if !providers.contains(&provider) {
+                            providers.push(provider);
+                        }
+                    }
+                    if !providers.is_empty() {
+                        return Ok(Err(Refusal::Cleanup(providers)));
+                    }
+                }
+                let deleted = tx
+                    .execute("DELETE FROM tensorlake_recipes WHERE name = ?1", [&name])
+                    .context("deleting a Tensorlake recipe")?;
+                if deleted == 0 {
+                    return Ok(Err(Refusal::Missing));
+                }
+                tx.commit()
+                    .context("committing the Tensorlake recipe delete")?;
+                Ok(Ok(()))
+            })
+            .await
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Routes
+// ---------------------------------------------------------------------------
+
+/// The HTTP answer for a refused write. The messages are shown to the user
+/// as they are, and none quotes a token.
+pub(crate) fn refusal_response(name: &str, refusal: Refusal) -> Response {
+    match refusal {
+        Refusal::Exists => (
+            StatusCode::CONFLICT,
+            format!("a recipe named {name} already exists"),
+        )
+            .into_response(),
+        Refusal::Missing => (StatusCode::NOT_FOUND, "no recipe has that name").into_response(),
+        Refusal::Invalid(reason) => (StatusCode::BAD_REQUEST, reason).into_response(),
+        Refusal::InUse(hosts) => (
+            StatusCode::CONFLICT,
+            if hosts == 1 {
+                format!("a host uses recipe {name}; delete that host first")
+            } else {
+                format!("{hosts} hosts use recipe {name}; delete those hosts first")
+            },
+        )
+            .into_response(),
+        Refusal::Cleanup(providers) => (
+            StatusCode::CONFLICT,
+            format!(
+                "Recipe {name} still needs cleanup on {}. Try deleting it again.",
+                providers
+                    .into_iter()
+                    .map(crate::environment::cleanup_provider_name)
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            ),
+        )
+            .into_response(),
+    }
+}
+
+/// Keep database diagnostics local. The listing handles undecodable
+/// recipe rows separately (R-W991D).
+pub(crate) fn storage_failure(action: &'static str, error: anyhow::Error) -> Response {
+    tracing::warn!("Tensorlake recipes: could not {action}: {error:#}");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        format!("could not {action}"),
+    )
+        .into_response()
+}
+
+/// Preserve the recipe API's 400 even for type errors that axum maps to 422.
+fn malformed_body(error: JsonRejection) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        farhelm_proto::text::escaped(&error.body_text()),
+    )
+        .into_response()
+}
+
+/// Project both snapshot layers without changing the user's recipe definition.
+fn full_view(state: &AppState, name: &str, spec: &Recipe, build: &RecipeState) -> RecipeView {
+    let (prepared, preparation) = state.recipe_builds().preparation_view(name, build);
+    let (snapshot, build, cleanup_pending) = state.recipe_builds().view(name, build);
+    RecipeView {
+        snapshot,
+        build,
+        cleanup_pending,
+        prepared,
+        preparation,
+        ..spec.view(name)
+    }
+}
+
+/// The current full view of recipe `name`, answered as JSON, or the refusal
+/// for a recipe that is gone.
+pub(crate) async fn view_response(state: &AppState, name: &str, status: StatusCode) -> Response {
+    match state.store.tensorlake_recipe_row(name).await {
+        Ok(Some((spec, build))) => {
+            (status, Json(full_view(state, name, &spec, &build))).into_response()
+        }
+        Ok(None) => refusal_response(name, Refusal::Missing),
+        Err(error) => storage_failure("read the Tensorlake recipe", error),
+    }
+}
+
+/// `GET /api/tensorlake/recipes`: every recipe, by name, without secrets,
+/// with its snapshot and build status. Local only; never calls Tensorlake.
+pub(crate) async fn list_recipes(State(state): State<Arc<AppState>>) -> Response {
+    match state.store.tensorlake_recipe_rows().await {
+        Ok(rows) => Json(RecipesView {
+            recipes: rows
+                .iter()
+                .map(|(name, spec, build)| full_view(&state, name, spec, build))
+                .collect(),
+        })
+        .into_response(),
+        Err(error) => match error.downcast_ref::<UnreadableRecipe>() {
+            Some(row) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                farhelm_proto::text::escaped(&format!("{row}: {}", row.diagnostic)),
+            )
+                .into_response(),
+            None => storage_failure("read Tensorlake recipes", error),
+        },
+    }
+}
+
+/// `POST /api/tensorlake/recipes`: create a recipe. 409 when the name is
+/// taken, 400 when it or the definition is invalid. Answers with the stored
+/// recipe's view and bumps the invalidation feed so the UI channel pushes
+/// the new catalog. Saving never starts a snapshot build.
+pub(crate) async fn create_recipe(
+    State(state): State<Arc<AppState>>,
+    body: Result<Json<CreateRecipe>, JsonRejection>,
+) -> Response {
+    let Json(CreateRecipe { name, recipe }) = match body {
+        Ok(recipe) => recipe,
+        Err(error) => return malformed_body(error),
+    };
+    match state
+        .store
+        .create_tensorlake_recipe(name.clone(), recipe)
+        .await
+    {
+        Ok(Ok(spec)) => {
+            state.manager.events().bump();
+            Json(spec.view(&name)).into_response()
+        }
+        Ok(Err(refusal)) => refusal_response(&name, refusal),
+        Err(error) => storage_failure("save the Tensorlake recipe", error),
+    }
+}
+
+/// `PUT /api/tensorlake/recipes/{name}`: replace an existing recipe's
+/// definition. 404 when no recipe has the name; a PUT never creates.
+///
+/// Saves only change the definition. Current snapshots remain usable until
+/// their replacement build succeeds, and already-retired snapshots wait for
+/// the next build or recipe deletion to retry cleanup.
+///
+/// A recipe being deleted is refused with 409, as its Build is. A Delete can
+/// answer that its deletion carries on while the recipe is still listed (see
+/// [`delete_recipe`]), and a save accepted then would be lost without a word
+/// when the cleanup removes the row.
+pub(crate) async fn update_recipe(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+    body: Result<Json<RecipeSave>, JsonRejection>,
+) -> Response {
+    let Json(save) = match body {
+        Ok(save) => save,
+        Err(error) => return malformed_body(error),
+    };
+    if state.recipe_builds().is_deleting(&name) {
+        return (
+            StatusCode::CONFLICT,
+            format!("recipe {name} is being deleted"),
+        )
+            .into_response();
+    }
+    match state
+        .store
+        .update_tensorlake_recipe(name.clone(), save)
+        .await
+    {
+        Ok(Ok(_)) => {
+            state.manager.events().bump();
+            view_response(&state, &name, StatusCode::OK).await
+        }
+        Ok(Err(refusal)) => refusal_response(&name, refusal),
+        Err(error) => storage_failure("save the Tensorlake recipe", error),
+    }
+}
+
+/// Explicit consent is scoped to the recipe named by this Delete request.
+/// Ordinary callers send no query option and retain any unanswered capture.
+#[derive(serde::Deserialize)]
+pub(crate) struct RecipeDeleteQuery {
+    #[serde(default)]
+    forget_missing_captures: bool,
+}
+
+/// `DELETE /api/tensorlake/recipes/{name}`: the compatibility route deletes
+/// the one shared recipe across all places, answering within the host reply
+/// bound (`crate::sessions::HOST_REPLY_BOUND`) counted from here.
+///
+/// Admission excludes new builds and source users before either provider
+/// cleans resources. Partial failure names each provider that failed and
+/// retains the row and remaining ownership. An empty Tensorlake side needs
+/// no cloud credentials for Podman cleanup.
+///
+/// Unbounded, the cleanup could hold the GUI's one-at-a-time channel far past
+/// its watchdog (R-FECK4): it waits for a cancelled
+/// build or preparation to stop, and a sandbox create in flight is never
+/// cancelled, which the Tensorlake client allows ten minutes; it then sweeps
+/// Tensorlake sandboxes and snapshots one call at a time and removes Podman
+/// images over SSH at each container host in turn. So the work runs on a task
+/// of its own (which also keeps it going if the caller leaves), and a cleanup
+/// still running at the bound gets a 504 saying the deletion carries on. A
+/// late success deletes the row and bumps the feed, so the recipe leaves the
+/// list; a late failure keeps the row and reaches only the helm's log, and a
+/// second Delete runs the cleanup again and answers its reason. Until the
+/// cleanup ends, a save of the recipe is refused ([`update_recipe`]).
+/// Decided by the GPUI migration's orchestrator on 2026-11-15.
+///
+/// The refusals its admission gives come from local state alone, so they
+/// answer at once, never as the 504. No lookup before the cleanup starts
+/// waits on Tensorlake or a host, so there is no separate, shorter bound
+/// before admission; the local reads are not bounded themselves and take
+/// milliseconds in practice. An absent image from an unanswered Podman
+/// capture asks for explicit consent before the helm forgets its ownership.
+pub(crate) async fn delete_recipe(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+    Query(query): Query<RecipeDeleteQuery>,
+) -> Response {
+    let timed_out = format!(
+        "recipe {name}'s cleanup did not finish within {} seconds; the deletion carries on, and \
+         the recipe leaves the recipe list once it is deleted; if it is still listed later, delete \
+         it again to see why",
+        crate::sessions::HOST_REPLY_BOUND.as_secs()
+    );
+    crate::sessions::within_host_reply_bound_saying(
+        delete_recipe_owned(state, name, query),
+        timed_out,
+    )
+    .await
+}
+
+/// Keep deletion admission through job cancellation and every confirmed
+/// cleanup even if the HTTP caller disappears during a remote command, or
+/// [`delete_recipe`] has already answered that the deletion carries on.
+async fn delete_recipe_owned(
+    state: Arc<AppState>,
+    name: String,
+    query: RecipeDeleteQuery,
+) -> Response {
+    // Admission: refuse what local state already refuses, then take the
+    // shared deletion admission. An unknown recipe (404), one a host uses
+    // (409) and one already being deleted (409) are refused here, before
+    // anything is cancelled. Nothing in this part waits on Tensorlake or a
+    // host, which is what lets these refusals reach the user before the reply
+    // bound rather than as its 504.
+    //
+    // A recipe in use is refused before deleting anything at any place: hosts
+    // started from its snapshot keep working without it, but the user asked
+    // for nothing to change while the refusal stands.
+    match state.store.recipe_delete_refusal(name.clone()).await {
+        Ok(None) => {}
+        Ok(Some(refusal)) => return refusal_response(&name, refusal),
+        Err(error) => return storage_failure("delete the recipe", error),
+    }
+    let builds = Arc::clone(state.recipe_builds());
+    let guard = match builds.begin_delete(&name, state.manager.events()) {
+        Ok(guard) => guard.with_missing_capture_consent(query.forget_missing_captures),
+        Err(refusal) => {
+            state.manager.events().bump();
+            return cleanup_refusal_response(&name, refusal);
+        }
+    };
+    // Read the previous observation after taking admission. A Delete that
+    // just finished may have saved it while this request was arriving.
+    let recipe_state = match state.store.tensorlake_recipe_row(&name).await {
+        Ok(Some((_, recipe_state))) => recipe_state,
+        Ok(None) => return refusal_response(&name, Refusal::Missing),
+        Err(error) => return storage_failure("delete the recipe", error),
+    };
+    if !query.forget_missing_captures && recipe_state.needs_capture_consent() {
+        return capture_confirmation_response();
+    }
+    // The cleanup: from here on the wait is on Tensorlake and container hosts.
+    if let Err(error) = state.manager.providers().clean_recipe(&name, &guard).await {
+        // Release admission before the bump, as the success path does: a
+        // client reacting to the bump may send the Delete again at once.
+        drop(guard);
+        state.manager.events().bump();
+        if error.is::<UnconfirmedImageCapture>() {
+            return capture_confirmation_response();
+        }
+        return crate::http_error(error);
+    }
+    let deleted = state.store.delete_tensorlake_recipe(name.clone()).await;
+    drop(guard);
+    state.manager.events().bump();
+    match deleted {
+        Ok(Ok(())) => Json(serde_json::json!({})).into_response(),
+        Ok(Err(refusal)) => refusal_response(&name, refusal),
+        Err(error) => storage_failure("delete the recipe", error),
+    }
+}
+
+/// Use the same helm-only marker for a current observation and for a retry
+/// whose preceding Delete saved that observation after its reply timed out.
+fn capture_confirmation_response() -> Response {
+    use farhelm_proto::http::{
+        RECIPE_CAPTURE_CONFIRMATION_HEADER, RECIPE_CAPTURE_CONFIRMATION_REQUIRED,
+    };
+    (
+        StatusCode::CONFLICT,
+        [(RECIPE_CAPTURE_CONFIRMATION_HEADER, RECIPE_CAPTURE_CONFIRMATION_REQUIRED)],
+        "The outcome of a Podman image capture is unknown. An image could still appear after this recipe is deleted.",
+    )
+        .into_response()
+}
+
+/// A refused admission leaves every provider untouched.
+fn cleanup_refusal_response(name: &str, refusal: DeleteAdmissionRefusal) -> Response {
+    match refusal {
+        DeleteAdmissionRefusal::Deleting => (
+            StatusCode::CONFLICT,
+            format!("recipe {name} is already being deleted"),
+        )
+            .into_response(),
+        DeleteAdmissionRefusal::ConfigImport => (
+            StatusCode::CONFLICT,
+            crate::environment::build::CONFIG_IMPORT_IN_PROGRESS,
+        )
+            .into_response(),
+    }
+}
+
+/// Fixtures other modules' tests use to put a recipe in a store.
+#[cfg(test)]
+pub(crate) mod tests_support {
+    use super::*;
+    use farhelm_proto::recipes::RecipeSize;
+
+    /// A small valid Ubuntu recipe, with packages to witness layer preservation.
+    pub(crate) fn save() -> RecipeSave {
+        RecipeSave {
+            size: RecipeSize {
+                cpus: 2,
+                memory_gb: 4,
+                disk_gb: 20,
+            },
+            base: RecipeBase::ManagedUbuntu,
+            packages: vec!["git".into(), "ripgrep".into()],
+            claude: None,
+            codex: None,
+            github_token_credential: None,
+            tunnels: vec![],
+        }
+    }
+
+    /// Create the recipe `name` from [`save`], failing the test otherwise.
+    pub(crate) async fn create(store: &HelmStore, name: &str) {
+        assert!(
+            store
+                .create_tensorlake_recipe(name.to_string(), save())
+                .await
+                .expect("store the recipe")
+                .is_ok(),
+            "creating {name} must succeed"
+        );
     }
 }
 

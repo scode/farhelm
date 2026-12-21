@@ -202,8 +202,8 @@ their own records.
   cancellation and durable ownership records.
 - R-H5J19: Build and Rebuild never start a preparation, and there is no preparation endpoint, timer or startup
   reconciliation.
-- R-QHE1M: `ensure_prepared_snapshot` is the one entry point for consumers: it ensures the built layer, joins a running
-  preparation and rechecks freshness after it.
+- R-QHE1M: Add may ensure a missing built layer. A session launch requires it already built. Both join an active
+  preparation and recheck freshness afterward.
 - R-511R5: A preparation records the built source it actually used; if Rebuild changed the source meanwhile, a later
   preparation replaces the stale result before use.
 - R-YTD20: A prepared record holds ID, time, Farhelm version, source snapshot ID and disk size, and installation facts
@@ -939,11 +939,12 @@ Adds to R-N4FQN (there is no Prepare button or background renewal).
 
 enforced_by: review
 
-### R-QHE1M: One entry point
+### R-QHE1M: When preparation may build its source
 
-The consumers are Add and later ones.
+Losing the source during a session launch does not authorize a build (R-8N38Y).
 
 enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_preflight_never_builds_a_missing_software_snapshot,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::concurrent_consumers_join_and_fresh_reuse_creates_nothing,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::rebuilding_during_installation_rechecks_the_prepared_source
 

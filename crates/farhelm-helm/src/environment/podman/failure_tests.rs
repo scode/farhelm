@@ -1901,7 +1901,7 @@ async fn recipe_delete_drops_failure_only_state_for_a_removed_host() {
     );
     assert_eq!(f.recipe_state().await.last_failure, saved.last_failure);
     let calls = f.commands.state.lock().unwrap().calls.len();
-    let response = crate::tensorlake::recipes::delete_recipe(
+    let response = crate::environment::recipes::delete_recipe(
         State(f.state()),
         Path("dev".into()),
         Query::try_from_uri(&Uri::from_static("/api/tensorlake/recipes/dev")).unwrap(),
@@ -1922,10 +1922,118 @@ async fn recipe_delete_drops_failure_only_state_for_a_removed_host() {
     );
 }
 
+/// The first refusal (no account key) must not hide a second failed
+/// cleanup. An absent capture still needs consent on retry. Once confirmed,
+/// that cleanup must succeed independently of the missing account key.
+#[farhelm_testtrace::test]
+async fn recipe_delete_names_each_failed_provider() {
+    use axum::extract::{Path, Query, State};
+    use axum::http::{StatusCode, Uri};
+    use farhelm_proto::http::RECIPE_CAPTURE_CONFIRMATION_HEADER;
+
+    let f = Fixture::new().await;
+    let tag = format!(
+        "localhost/farhelm-{}-software:interrupted",
+        f.provider.tag().await.unwrap()
+    );
+    let place = f.place;
+    let pending = tag.clone();
+    f.store
+        .update_tensorlake_recipe_state("dev", move |_, state| {
+            state.retired_snapshots.push("old".into());
+            state
+                .podman
+                .entry(place)
+                .or_default()
+                .retired_images
+                .push(pending);
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let (_, saved) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
+    assert_eq!(saved.retired_snapshots, ["old"]);
+    assert!(
+        f.store
+            .tensorlake_config()
+            .await
+            .unwrap()
+            .api_key()
+            .is_none()
+    );
+    assert_eq!(
+        saved.podman[&place].retired_images,
+        std::slice::from_ref(&tag)
+    );
+    assert!(f.commands.image(&tag).is_none());
+    let delete = |uri: &'static str| {
+        crate::environment::recipes::delete_recipe(
+            State(f.state()),
+            Path("dev".into()),
+            Query::try_from_uri(&Uri::from_static(uri)).unwrap(),
+        )
+    };
+    const RECIPE: &str = "/api/tensorlake/recipes/dev";
+    f.commands.state.lock().unwrap().fail_image_absence = true;
+    let reply = delete(RECIPE).await;
+    assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        !reply
+            .headers()
+            .contains_key(RECIPE_CAPTURE_CONFIRMATION_HEADER)
+    );
+    let bytes = axum::body::to_bytes(reply.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    let heading = text.lines().next().unwrap();
+    assert!(
+        heading.contains("Tensorlake") && heading.contains("Podman"),
+        "{text}"
+    );
+    assert!(
+        text.contains("API key") && text.contains("image-absence-unanswered"),
+        "{text}"
+    );
+    assert_eq!(
+        f.store
+            .tensorlake_recipe_row("dev")
+            .await
+            .unwrap()
+            .unwrap()
+            .1,
+        saved
+    );
+
+    // The first observed absence coincides with another account failure.
+    // The saved observation must survive that failure and ask on retry.
+    f.commands.state.lock().unwrap().fail_image_absence = false;
+    assert_eq!(delete(RECIPE).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(f.recipe_state().await.absent_capture, Some(tag));
+    let prompt = delete(RECIPE).await;
+    assert_eq!(prompt.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        prompt.headers()[RECIPE_CAPTURE_CONFIRMATION_HEADER],
+        "confirmation-required"
+    );
+    let reply = delete("/api/tensorlake/recipes/dev?forget_missing_captures=true").await;
+    assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
+    let bytes = axum::body::to_bytes(reply.into_body(), 1024).await.unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert!(
+        text.starts_with("Recipe cleanup failed on Tensorlake:"),
+        "{text}"
+    );
+    let (_, remaining) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
+    assert_eq!(remaining.retired_snapshots, ["old"]);
+    assert!(remaining.podman.is_empty());
+}
+
 /// An interrupted capture can leave a durable tag with no image. Recipe
 /// Delete keeps that tag until the user agrees to forget it, and even a
 /// confirmed retry needs a positive absence report from the container host.
-/// A late absence report must still let the next Delete ask for consent.
+/// Admission stays closed past the reply bound while cleanup owns the
+/// recipe. A late absence report must still let the next Delete ask for consent.
 #[farhelm_testtrace::test]
 async fn recipe_delete_needs_explicit_consent_to_forget_an_absent_capture() {
     check_capture_consent(true).await;
@@ -1956,7 +2064,7 @@ async fn check_capture_consent(hold_first_answer: bool) {
         .await
         .unwrap();
     let delete = |uri: &'static str| {
-        crate::tensorlake::recipes::delete_recipe(
+        crate::environment::recipes::delete_recipe(
             State(f.state()),
             Path("dev".into()),
             Query::try_from_uri(&Uri::from_static(uri)).unwrap(),
@@ -1985,6 +2093,17 @@ async fn check_capture_consent(hold_first_answer: bool) {
     );
     tokio::time::resume();
     let state = f.state();
+    // A 504 must leave admission closed until the container host answers.
+    let builds = state.recipe_builds();
+    assert!(builds.is_deleting("dev"));
+    assert!(matches!(builds.admit_config_import(), Err(busy) if busy == ["dev"]));
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), builds.lock_snapshot_use("dev"))
+            .await
+            .expect("cleanup must release the snapshot lock before waiting for Podman")
+            .is_err()
+    );
+    assert_eq!(delete(RECIPE).await.status(), StatusCode::CONFLICT);
     let mut bumped = state.manager.events().subscribe();
     f.commands.state.lock().unwrap().hold_image_absence = false;
     f.commands.image_absence_release.notify_one();
@@ -2018,6 +2137,14 @@ async fn check_capture_consent(hold_first_answer: bool) {
         !refused
             .headers()
             .contains_key(RECIPE_CAPTURE_CONFIRMATION_HEADER)
+    );
+    let bytes = axum::body::to_bytes(refused.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert!(
+        text.starts_with("Recipe cleanup failed on Podman:"),
+        "{text}"
     );
     assert_eq!(f.recipe_state().await.retired_images, [tag]);
 

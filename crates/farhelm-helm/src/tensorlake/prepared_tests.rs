@@ -128,7 +128,7 @@ async fn preparation_fixture() -> (Fixture, Arc<FakePreparer>, StoredRecipe) {
         f.store.clone(),
         f.api.clone(),
         f.shell.clone(),
-        f.builds.ssh_keys.clone(),
+        f.builds.snapshots.ssh_keys.clone(),
         BuildTimings::default(),
         preparer.clone(),
         farhelm_proto::BUILD_VERSION.into(),
@@ -542,7 +542,7 @@ async fn prepared_snapshot_is_protected_by_sweeps_and_owned_base_refusal() {
             .create_tensorlake_recipe("other".into(), save)
             .await
             .unwrap(),
-        Err(crate::tensorlake::recipes::Refusal::Invalid(_))
+        Err(crate::environment::recipes::Refusal::Invalid(_))
     ));
 }
 
@@ -581,7 +581,9 @@ async fn every_preparation_ownership_record_requires_cleanup() {
                 .delete_tensorlake_recipe(RECIPE.into())
                 .await
                 .unwrap(),
-            Err(crate::tensorlake::recipes::Refusal::Billed)
+            Err(crate::environment::recipes::Refusal::Cleanup(vec![
+                farhelm_proto::ProviderKind::Tensorlake
+            ]))
         );
         assert_eq!(
             f.state().await,
@@ -611,7 +613,10 @@ async fn every_preparation_ownership_record_requires_cleanup() {
 #[farhelm_testtrace::test(start_paused = true)]
 async fn failed_preparer_record_leaves_pending_ownership_for_delete() {
     let (f, preparer, frozen) = preparation_fixture().await;
-    f.builds.fail_preparer_record.store(true, Ordering::SeqCst);
+    f.builds
+        .snapshots
+        .fail_preparer_record
+        .store(true, Ordering::SeqCst);
     assert!(ensure(&f, &frozen).await.unwrap().is_err());
     let state = f.state().await;
     assert!(state.prepare_pending_create_at.is_some());

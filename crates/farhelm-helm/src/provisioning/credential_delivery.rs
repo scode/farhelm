@@ -45,9 +45,9 @@
 use super::backend::{COMMAND_TIMEOUT, ExpectedSettings, ProvisioningBackend};
 use super::plan::{DirectorySpec, ProvisioningTarget};
 use crate::client::{CredentialFileSync, SupervisorClient};
+use crate::environment::recipes::{Recipe as StoredRecipe, ResolvedEndpoint, StoredEndpoint};
 use crate::feed::FleetEvents;
 use crate::store::{CredentialSource, HelmStore, HostId, HostRow};
-use crate::tensorlake::recipes::{ResolvedEndpoint, StoredEndpoint, StoredRecipe};
 use farhelm_common::recipe_credentials::{self, RecipeCredentials};
 use farhelm_proto::credentials::DeliveryFailure;
 use farhelm_proto::ui_channel::HostCredentialDelivery;

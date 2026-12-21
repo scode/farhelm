@@ -129,7 +129,8 @@ Tensorlake hosts in the tensorlake-hosts part.
 **Deleting a recipe**
 
 - R-G6YCY: Deleting a recipe first cancels its build and deletes its builder and snapshots; if any of that is refused or
-  a recent build sandbox may still appear, the recipe stays with the reason.
+  a recent build sandbox may still appear, the recipe stays with the reason. Attribute remaining cleanup to its
+  provider.
 - R-KF51V: A recipe deletion still running after 20 seconds says it carries on; a later failure keeps the recipe and
   logs the reason only to the helm's log.
 - R-6ZTX0: Until a recipe deletion ends, saving or building that recipe is refused.
@@ -233,7 +234,7 @@ refused rather than overwriting it, and deleting a recipe a host uses is refused
 Why: hosts refer to their recipe by name.
 
 enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::recipe_names_follow_the_sandbox_name_grammar,
-test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::create_refuses_an_existing_name_and_invalid_input,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::create_refuses_an_existing_name_and_invalid_input,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recipe_in_use_cannot_be_deleted,
 test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::a_saved_recipes_name_is_fixed
 
@@ -241,7 +242,8 @@ test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::a_saved_recipes
 
 Base and package edits take effect only after the next snapshot build.
 
-enforced_by: test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::updates_write_the_spec_and_never_the_build_state,
+enforced_by:
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::updates_write_the_spec_and_never_the_build_state,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::replacement_defers_recipe_edits_until_the_next_connection,
 review
 
@@ -250,14 +252,14 @@ review
 This applies on upgrade from a release whose recipes embedded tokens.
 
 enforced_by:
-test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::schema_75_drops_embedded_tokens_and_preserves_recipe_and_build_state
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::schema_75_drops_embedded_tokens_and_preserves_recipe_and_build_state
 
 ### R-Q2B1R: Older recipes are converted on upgrade
 
 Recipes that reused an image or snapshot become that base (image or snapshot) with no packages and no built snapshot.
 
 enforced_by:
-test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::schema_78_migrates_all_recipe_sources_without_changing_build_state
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::schema_78_migrates_all_recipe_sources_without_changing_build_state
 
 ### R-D499R: Converted recipes without a snapshot
 
@@ -283,7 +285,7 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/settings/recipes/draft_tests.rs::named_endpoint_selection_survives_origin_changes_and_can_be_removed,
 test:crates/gui/farhelm-gui/src/settings/recipe_credential_tests.rs::a_missing_choice_stays_visible_until_another_is_chosen,
 test:crates/gui/farhelm-gui/src/settings/recipe_credential_tests.rs::the_editor_says_where_credentials_are_added_and_that_it_keeps_names,
-test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::endpoint_references_survive_url_changes_and_track_replacements
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::endpoint_references_survive_url_changes_and_track_replacements
 
 ### R-Q5RRJ: Recipe tunnels
 
@@ -295,9 +297,9 @@ Endpoint tokens belong to the credential catalog. Create and update refuse missi
 credential a recipe uses is refused.
 
 enforced_by:
-test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::missing_and_wrong_kind_references_are_refused_atomically,
-test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::recipe_reference_admission_and_credential_delete_have_one_winner,
-test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::tokens_never_appear_in_replies,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::missing_and_wrong_kind_references_are_refused_atomically,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::recipe_reference_admission_and_credential_delete_have_one_winner,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::tokens_never_appear_in_replies,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::delete_is_unavailable_while_a_recipe_uses_the_credential
 
 ### R-XT92Q: Replacements reach hosts already using them
@@ -504,7 +506,8 @@ after a build failed or was cut short by the helm stopping.
 
 Why: a build bills.
 
-enforced_by: test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::updates_write_the_spec_and_never_the_build_state,
+enforced_by:
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::updates_write_the_spec_and_never_the_build_state,
 test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state,
 test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::without_an_api_key_build_is_unavailable_and_says_why,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_build_route_refuses_what_it_cannot_build_and_joins_a_running_build
@@ -633,11 +636,13 @@ enforced_by: review
 
 ### R-G6YCY: Deleting a recipe cleans up first
 
-Deleting a recipe cancels its running build and deletes its builder and snapshots first. If Tensorlake refuses any of
-that, or a build sandbox Farhelm asked for in the last 15 minutes may still appear, the recipe stays, with the reason,
-so a retry finishes the job.
+Deleting a recipe cancels its running build and deletes its builder and snapshots first. If cleanup fails, name the
+provider or providers with work left and keep the recipe with the reason for retry. Keep it too if a build sandbox
+requested within the last 15 minutes may still appear. For late failures see R-KF51V.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::deleting_during_a_build_cancels_it_and_cleans_up,
+test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::recipe_delete_names_each_failed_provider,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::final_recipe_delete_names_remaining_providers,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_pending_create_with_nothing_under_its_name_settles_only_after_the_window,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_store_refuses_to_forget_a_recipe_with_billed_resources
 

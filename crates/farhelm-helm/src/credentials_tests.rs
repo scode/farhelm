@@ -449,7 +449,7 @@ async fn schema_107_drops_subscription_logins_and_preserves_everything_else() {
     // each recipe's own agent choices.
     let with = |choices: serde_json::Value| {
         let mut spec =
-            serde_json::to_value(crate::tensorlake::recipes::tests_support::save()).unwrap();
+            serde_json::to_value(crate::environment::recipes::tests_support::save()).unwrap();
         let fields = spec.as_object_mut().unwrap();
         fields.extend(
             serde_json::json!({

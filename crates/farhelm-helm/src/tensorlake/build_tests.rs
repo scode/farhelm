@@ -8,15 +8,17 @@
 //! tokio time: the engine's polls and deadlines advance instantly instead of
 //! sleeping, and the store's blocking calls hold the clock while they run.
 
+use crate::environment::recipes::RecipeState;
+use farhelm_proto::recipes::BuildView;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex as StdMutex;
 
 use super::*;
+use crate::environment::recipes::tests_support;
 use crate::tensorlake::api::{
     CreatedSandbox, CreatedSnapshot, SandboxInfo, SandboxPage, SnapshotInfo, SnapshotList,
 };
 use crate::tensorlake::e2e::{FakeModel, FakeSandbox, default_stdout};
-use crate::tensorlake::recipes::tests_support;
 use crate::tensorlake::ssh::AUTH_REFUSED_MESSAGE;
 use async_trait::async_trait;
 use farhelm_proto::tensorlake::SaveSettings;
@@ -1236,7 +1238,9 @@ async fn the_store_refuses_to_forget_a_recipe_with_billed_resources() {
                 .delete_tensorlake_recipe(RECIPE.into())
                 .await
                 .unwrap(),
-            Err(super::super::recipes::Refusal::Billed)
+            Err(crate::environment::recipes::Refusal::Cleanup(vec![
+                farhelm_proto::ProviderKind::Tensorlake
+            ]))
         );
     }
     f.set_state(|state| *state = RecipeState::default()).await;
@@ -1640,7 +1644,9 @@ async fn an_unresolved_create_is_resolved_by_name_at_delete() {
             .delete_tensorlake_recipe(RECIPE.into())
             .await
             .unwrap(),
-        Err(super::super::recipes::Refusal::Billed),
+        Err(crate::environment::recipes::Refusal::Cleanup(vec![
+            farhelm_proto::ProviderKind::Tensorlake
+        ])),
         "the store will not forget a pending create"
     );
     let _guard = f
@@ -1665,7 +1671,7 @@ async fn an_unresolved_create_is_resolved_by_name_at_delete() {
 #[farhelm_testtrace::test(start_paused = true)]
 async fn a_pending_create_with_nothing_under_its_name_settles_only_after_the_window() {
     let f = fixture().await;
-    let now = super::super::recipes::now_secs();
+    let now = crate::environment::recipes::now_secs();
     f.set_state(move |state| state.pending_create_at = Some(now))
         .await;
     match f.builds.clean_for_delete(RECIPE).await {
@@ -1694,6 +1700,7 @@ async fn a_pending_create_with_nothing_under_its_name_settles_only_after_the_win
 async fn a_failed_builder_record_leaves_the_builder_for_reconciliation() {
     let f = fixture().await;
     f.builds
+        .snapshots
         .fail_builder_record
         .store(true, std::sync::atomic::Ordering::SeqCst);
     f.build().await;
@@ -1844,7 +1851,7 @@ async fn reusing_a_snapshot_farhelm_built_is_refused() {
             .await
             .unwrap()
         {
-            Err(super::super::recipes::Refusal::Invalid(message)) => {
+            Err(crate::environment::recipes::Refusal::Invalid(message)) => {
                 assert!(
                     message.contains(&format!("Farhelm built for recipe {RECIPE}")),
                     "{message}"
@@ -2102,8 +2109,8 @@ impl DeleteFixture {
 /// /api/tensorlake/recipes/{name}` answers 504 once `HOST_REPLY_BOUND` has
 /// passed and not much later, saying the deletion carries on; meanwhile the
 /// recipe is still listed, a second Delete is refused at once as already
-/// being deleted, and a save of the recipe is refused at once as being deleted
-/// (it would otherwise be accepted and then lost with the row); once the
+/// being deleted, Build cannot join the cancelled job, and a save is
+/// refused because it would be lost with the row. Once the
 /// create answers, the deletion finishes on its own:
 /// the feed's bump shows the recipe gone from the list, the builder the create
 /// made is terminated and no snapshot is left.
@@ -2159,6 +2166,15 @@ async fn a_delete_waiting_for_a_create_answers_at_the_reply_bound_and_finishes_a
         waited < Duration::from_secs(1),
         "the save answered after {waited:?}"
     );
+    let (status, body, _) = f
+        .send(
+            "POST",
+            &format!("/api/tensorlake/recipes/{RECIPE}/build"),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(status, axum::http::StatusCode::CONFLICT, "{body}");
     assert_eq!(f.listed().await, [RECIPE]);
 
     // The deletion bumps the feed once it ends, which is what makes the GUI
@@ -2261,7 +2277,7 @@ async fn late_failure_logged() -> Option<String> {
 /// /api/tensorlake/recipes/{name}` answers 504 at the bound; once the create
 /// answers, the cleanup fails on its own: the recipe is still listed, its
 /// deletion admission is released, the helm logs the late failure with
-/// Tensorlake's reason, and a second Delete runs the cleanup again and
+/// Tensorlake's name and reason, and a second Delete runs the cleanup again and
 /// answers that reason at once.
 #[farhelm_testtrace::test]
 async fn a_delete_that_fails_after_its_reply_keeps_the_recipe_and_logs_why() {
@@ -2318,9 +2334,9 @@ async fn a_delete_that_fails_after_its_reply_keeps_the_recipe_and_logs_why() {
     );
     let logged = late_failure_logged().await;
     assert!(
-        logged
-            .as_deref()
-            .is_some_and(|reply| reply.contains("try later")),
+        logged.as_deref().is_some_and(|reply| reply
+            .contains("Recipe cleanup failed on Tensorlake:")
+            && reply.contains("try later")),
         "the late failure's reason reaches the log: {logged:?}"
     );
 
@@ -2374,8 +2390,8 @@ async fn a_configuration_import_closes_recipe_admission_until_it_ends() {
         Err(StartRefusal::ConfigImport)
     ));
     assert!(matches!(
-        f.builds.clean_for_delete(RECIPE).await,
-        Err(CleanupRefusal::ConfigImport)
+        f.builds.begin_delete(RECIPE, &f.events),
+        Err(crate::environment::build::DeleteAdmissionRefusal::ConfigImport)
     ));
     assert_eq!(
         f.builds.admit_config_import().err(),
@@ -2384,14 +2400,14 @@ async fn a_configuration_import_closes_recipe_admission_until_it_ends() {
     );
 
     f.builds
-        .registry()
-        .podman_failures
-        .insert((RECIPE.to_string(), 7), "the place check failed".into());
+        .remember_podman_failure(RECIPE, 7, "the place check failed".into());
+    let place = farhelm_proto::Place::PodmanHost(7);
+    assert!(f.builds.has_unrecorded_failure(RECIPE, place));
     admission.clear_unrecorded_failures();
-    assert!(f.builds.registry().podman_failures.is_empty());
+    assert!(!f.builds.has_unrecorded_failure(RECIPE, place));
 
     drop(admission);
-    assert!(!f.builds.registry().importing);
+    assert!(!f.builds.registry().is_importing());
     // `start` expects the build to be admitted, so this fails if the barrier
     // outlived its admission.
     f.build().await;

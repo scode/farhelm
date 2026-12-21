@@ -141,7 +141,7 @@ impl EnvironmentProvider for FakeApi {
     async fn clean_recipe(
         &self,
         _: &str,
-        _: &crate::tensorlake::build::DeleteGuard,
+        _: &crate::environment::build::DeleteGuard,
     ) -> anyhow::Result<()> {
         unreachable!("observation fixture")
     }
@@ -660,7 +660,7 @@ async fn removal_without_a_recorded_id_finds_the_sandbox_by_name() {
     let (_dir, store, tensorlake) = service(&api).await;
     let host = plant(&store, "dev", "farhelm-host-k7q2-dev-m3x9", "rust", None).await;
     store
-        .set_tensorlake_pending_create(host, Some(super::super::recipes::now_secs()))
+        .set_tensorlake_pending_create(host, Some(crate::environment::recipes::now_secs()))
         .await
         .unwrap();
     assert!(
@@ -715,7 +715,7 @@ async fn a_recovered_id_is_saved_before_terminating_so_a_retry_still_sweeps() {
     let (_dir, store, tensorlake) = service(&api).await;
     let host = plant(&store, "dev", "farhelm-host-k7q2-dev-m3x9", "rust", None).await;
     store
-        .set_tensorlake_pending_create(host, Some(super::super::recipes::now_secs()))
+        .set_tensorlake_pending_create(host, Some(crate::environment::recipes::now_secs()))
         .await
         .unwrap();
     assert!(
@@ -1414,7 +1414,7 @@ async fn the_store_refuses_to_lose_a_sandbox() {
 async fn a_recipe_in_use_cannot_be_deleted() {
     let api = FakeApi::default();
     let (_dir, store, tensorlake) = service(&api).await;
-    crate::tensorlake::recipes::tests_support::create(&store, "gpu-dev").await;
+    crate::environment::recipes::tests_support::create(&store, "gpu-dev").await;
     let first = plant(&store, "one", "farhelm-host-k7q2-one-aaaa", "gpu-dev", None).await;
     let second = plant(&store, "two", "farhelm-host-k7q2-two-bbbb", "gpu-dev", None).await;
     assert!(matches!(
@@ -1422,7 +1422,7 @@ async fn a_recipe_in_use_cannot_be_deleted() {
             .delete_tensorlake_recipe("gpu-dev".into())
             .await
             .unwrap(),
-        Err(crate::tensorlake::recipes::Refusal::InUse(2))
+        Err(crate::environment::recipes::Refusal::InUse(2))
     ));
     for host in [first, second] {
         let proof = tensorlake
@@ -2069,7 +2069,7 @@ async fn lifecycle_uses_the_recovered_sandbox_id_before_mutating_and_on_retry() 
                 TensorlakeError::Transport("injected lifecycle refusal".into()),
             );
         let (harness, host) =
-            unconfirmed_sandbox_helm(&api, Some(super::super::recipes::now_secs())).await;
+            unconfirmed_sandbox_helm(&api, Some(crate::environment::recipes::now_secs())).await;
         let gate = Arc::new(Gate::default());
         if verb == "suspend" {
             api.0.lock().unwrap().suspend_gate = Some(gate.clone());
@@ -2131,7 +2131,7 @@ async fn lifecycle_records_recovered_id_even_if_the_sandbox_is_already_at_target
     ] {
         let api = FakeApi::default().with_sandbox("sbx-owned", UNCONFIRMED_SANDBOX, target);
         let (harness, host) =
-            unconfirmed_sandbox_helm(&api, Some(super::super::recipes::now_secs())).await;
+            unconfirmed_sandbox_helm(&api, Some(crate::environment::recipes::now_secs())).await;
         let (status, body) = lifecycle_host(&harness, host, verb).await;
         assert_eq!(status, axum::http::StatusCode::OK, "{body}");
         let binding = row(&harness.store, host).await.tensorlake.unwrap();
@@ -2149,7 +2149,7 @@ async fn lifecycle_keeps_the_lock_through_identity_write_past_provider_deadline(
     let api =
         FakeApi::default().with_sandbox("sbx-owned", UNCONFIRMED_SANDBOX, SandboxStatus::Running);
     let (harness, host) =
-        unconfirmed_sandbox_helm(&api, Some(super::super::recipes::now_secs())).await;
+        unconfirmed_sandbox_helm(&api, Some(crate::environment::recipes::now_secs())).await;
     let (entered, write_started) = tokio::sync::oneshot::channel();
     let (release, wait_for_release) = std::sync::mpsc::channel();
     let mut entered = Some(entered);
@@ -2225,7 +2225,7 @@ async fn lifecycle_sends_no_mutation_if_recovered_id_cannot_be_saved() {
             UNCONFIRMED_SANDBOX,
             SandboxStatus::Running,
         );
-        let pending = super::super::recipes::now_secs();
+        let pending = crate::environment::recipes::now_secs();
         let (harness, host) = unconfirmed_sandbox_helm(&api, Some(pending)).await;
         // IGNORE exercises an update that finds no row without deleting the fixture's host under a live operation.
         harness

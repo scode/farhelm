@@ -16074,7 +16074,7 @@ mod tests {
         async fn clean_recipe(
             &self,
             _: &str,
-            _: &crate::tensorlake::build::DeleteGuard,
+            _: &crate::environment::build::DeleteGuard,
         ) -> anyhow::Result<()> {
             unreachable!("agent-request fixture")
         }
@@ -16975,7 +16975,7 @@ mod tests {
             h.store
                 .create_tensorlake_recipe(
                     name.into(),
-                    crate::tensorlake::recipes::tests_support::save()
+                    crate::environment::recipes::tests_support::save()
                 )
                 .await
                 .unwrap()
@@ -17653,7 +17653,7 @@ mod tests {
     #[farhelm_testtrace::test]
     async fn a_recipe_that_cannot_run_there_is_refused_without_a_card() {
         let (h, local, _, containers) = container_fleet().await;
-        let mut save = crate::tensorlake::recipes::tests_support::save();
+        let mut save = crate::environment::recipes::tests_support::save();
         save.base = farhelm_proto::tensorlake::recipes::RecipeBase::TensorlakeImage {
             image: "example/systemd".into(),
         };

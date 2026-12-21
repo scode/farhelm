@@ -266,7 +266,7 @@ it (`used_by_hosts`). The same reference query protects deletion inside the dele
 list is non-empty, deletion is refused as in use.
 
 enforced_by:
-test:/crates/farhelm-helm/src/tensorlake/recipes_tests.rs::recipe_reference_admission_and_credential_delete_have_one_winner,
+test:/crates/farhelm-helm/src/environment/recipes_tests.rs::recipe_reference_admission_and_credential_delete_have_one_winner,
 test:/crates/farhelm-helm/src/hosts.rs::an_ssh_hosts_credential_choices_save_and_block_deleting_what_they_name, review
 
 ### R-3W8WF: Saves check their credentials transactionally
@@ -277,7 +277,7 @@ transactions, which excludes a competing delete even across independent SQLite c
 check, so they cannot drift apart. Such a save checks metadata alone.
 
 enforced_by:
-test:/crates/farhelm-helm/src/tensorlake/recipes_tests.rs::recipe_reference_admission_and_credential_delete_have_one_winner,
+test:/crates/farhelm-helm/src/environment/recipes_tests.rs::recipe_reference_admission_and_credential_delete_have_one_winner,
 test:/crates/farhelm-helm/src/hosts.rs::host_credential_saves_refuse_names_the_catalog_does_not_hold_with_that_kind,
 review
 

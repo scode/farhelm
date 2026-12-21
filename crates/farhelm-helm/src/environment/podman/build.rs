@@ -928,7 +928,7 @@ impl Podman {
                 if canonical(&id).is_err() {
                     anyhow::ensure!(
                         sent.is_some_and(
-                            |sent| now() >= sent + crate::tensorlake::build::CREATE_SETTLE_SECS
+                            |sent| now() >= sent + crate::environment::build::CREATE_SETTLE_SECS
                         ),
                         "an interrupted image helper may still be starting; its ownership was retained"
                     );
@@ -1053,7 +1053,7 @@ impl Podman {
     pub(super) async fn clean_images(
         &self,
         name: &str,
-        deletion: &crate::tensorlake::build::DeleteGuard,
+        deletion: &crate::environment::build::DeleteGuard,
     ) -> anyhow::Result<()> {
         self.0.builds.cancel_podman(name, deletion).await?;
         let (_, state) = self
@@ -1093,10 +1093,13 @@ impl Podman {
                 ));
             }
         }
+        // Bound the combined report too. Enough failed hosts would otherwise
+        // take even the provider names out of the late-failure log, which
+        // rejects a body over 64 KiB before taking its excerpt.
         anyhow::ensure!(
             failures.is_empty(),
-            "recipe cleanup did not finish: {}",
-            failures.join("; ")
+            "{}",
+            shown_failure(&failures.join("; "))
         );
         if unconfirmed_capture {
             return Err(UnconfirmedImageCapture.into());

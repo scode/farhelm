@@ -5,7 +5,7 @@
 //! the live blockers, the lock order against other holders of the same locks, the route's ownership, and the
 //! reconciliation after a commit, observed on the connection manager the router drives. Each test builds its own helm
 //! with a scripted fleet, so no supervisor or network is involved. The recipe-admission barrier an import closes is
-//! tested beside the build registry (`tensorlake/build_tests.rs`).
+//! tested with a live snapshot build (`tensorlake/build_tests.rs`).
 
 use std::io::Read as _;
 use std::net::Ipv4Addr;

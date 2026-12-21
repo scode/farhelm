@@ -215,7 +215,7 @@ Recipes and ordinary SSH hosts select API endpoint tokens and GitHub tokens by n
 credentials save and replacement delivery resolve the current saved values.
 
 enforced_by:
-test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::endpoint_references_survive_url_changes_and_track_replacements,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::endpoint_references_survive_url_changes_and_track_replacements,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::container_connections_resolve_shared_recipe_selections_and_delivery_records,
 review
 
