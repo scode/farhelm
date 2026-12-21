@@ -37,20 +37,20 @@ and a one-to-two sentence summary.
   moved, rerun `efforts` and the skeletons and refresh the summaries. Use the skill's picker markup, with a stable id
   mapped to each entry's bucket and key (keys are unique only within a bucket), a "plan this" choice and a free-text
   field for instructions:
-  - On the default page, group all unplanned effort-linked TODO entries by effort (regardless of which bucket they live
-    in), showing each effort's title, `efforts/<slug>.md` path, objective, any plans already queued or awaiting review,
-    and why this work is next alongside its linked item(s), and noting each item's TODO.md bucket (and subsection, if
-    any) so the maintainer sees where it lives. When an effort-linked entry also lives in one of the four default
-    buckets, show it only under its effort group rather than twice on the page. Group the remaining ordinary unplanned
-    entries from the four default buckets under their bucket's name, in TODO.md's order, and within a bucket under their
-    TODO.md subsection headings when present, keeping entries directly under the bucket separate.
-  - On the default page only, separately show open efforts marked `reassess` with their reassessment questions and a
-    free-text field to discuss next steps. Use separate IDs, no plan checkbox and no defaults for these. Text there
-    starts a discussion only; agree and capture concrete TODO(s) before offering them for planning.
-  - On a named single-bucket page ("todo planning flow for <bucket>"), keep all unplanned entries in that bucket's
-    TODO.md order (and subsection headings when present), showing the effort's title, path, objective and why this work
-    is next alongside any linked entry. Do not include effort-linked entries from other buckets or the `reassess`
-    section.
+  - On the default page, use the sidebar below. Group all unplanned effort-linked TODO entries by effort (regardless of
+    which bucket they live in), showing each effort's title, `efforts/<slug>.md` path, objective, any plans already
+    queued or awaiting review, and why this work is next alongside its linked item(s), and noting each item's TODO.md
+    bucket (and subsection, if any) so the maintainer sees where it lives. When an effort-linked entry also lives in one
+    of the four default buckets, show it only under its effort group rather than twice on the page. Group the remaining
+    ordinary unplanned entries from the four default buckets under their bucket's name, in TODO.md's order, and within a
+    bucket under their TODO.md subsection headings when present, keeping entries directly under the bucket separate.
+  - On the default page only, give each `reassess` effort its own panel with its reassessment questions and a free-text
+    field to discuss next steps. Use separate IDs, no plan checkbox and no defaults for these. Text there starts a
+    discussion only; agree and capture concrete TODO(s) before offering them for planning.
+  - On a named single-bucket page ("todo planning flow for <bucket>"), omit the sidebar. Keep all unplanned entries in
+    that bucket's TODO.md order (and subsection headings when present), showing the effort's title, path, objective and
+    why this work is next alongside any linked entry. Do not include effort-linked entries from other buckets or the
+    `reassess` panels.
   - Unless the maintainer asks otherwise, pre-check "plan this" for every unplanned entry in the Immediate bucket —
     including an effort-linked entry that lives in Immediate, even though it appears under its effort group on the
     default page. The maintainer can uncheck them before submitting.
@@ -63,6 +63,96 @@ and a one-to-two sentence summary.
   request, so do not ask for confirmation. Carry its instructions into planning and finish the picker using the skill's
   completion procedure before opening the planning questions page. The picker asks nothing about release notes; that
   question is on the planning questions page, one per plan.
+
+### Sidebar for the default TODO picker
+
+Put a persistent menu on the left and show one panel at a time on the right. Build the menu and panels from the same
+groups, after filtering and assigning each TODO to exactly one group. Show **selected / total** on every row, including
+`0/0`. The highlighted number tracks what Submit would select right now. Count a TODO once if “Plan this” is selected,
+its instruction field has text, or both. The total stays fixed. Reassessment fields contribute to neither number.
+Questions in instruction fields still need clarification before planning.
+
+- **Buckets** lists the four covered buckets in file order, including empty ones. Count only ordinary entries. For an
+  empty bucket, say there are no unplanned items outside efforts.
+- **Efforts** lists each open effort by title. Count its eligible `unplanned_todos` across all buckets, even when
+  `state` is `queued` or `review`. Show zero when only plans or a reassessment remain. Show the plans or questions in
+  the panel. Neither counts as a TODO. Keep stale source warnings separate and omit this menu group if discovery failed.
+
+Use this fragment in `page.html`, expanding the two example rows and panels to cover the groups above. Give each row its
+own radio id, matching panel id and CSS counter (`picked1`, `picked2`, etc.). Include every counter in the board's
+`counter-reset` and repeat the panel, visibility and badge rules for each row. Use generated ids and escape the labels.
+Check just the first nonempty row initially (the first row if all counts are zero). Keep the radios outside the skill's
+pickers. They only control visibility, so switching panels leaves every choice and instruction in place for one
+submission. Above the menu, tell the maintainer that Submit covers all panels and how many Immediate items start
+selected, including those under efforts. Explain the selected / total notation there too.
+
+Keep the menu **after** the panels in the HTML. CSS counters see preceding items in document order, even when the grid
+puts the menu on the left. Hide inactive panels with `visibility: hidden` and zero height. `display: none` would drop
+their selections from the counts. The skill adds a textarea with a placeholder to each picker and sets `aria-pressed` on
+its choices. Use `data-value="plan"` for every “Plan this” choice. Keep the placeholder nonempty so clearing the field
+updates the count. CSS sees whitespace-only input as text, even though Submit trims it. Treat a blank instruction as
+empty when reading the submission.
+
+```html
+<style>
+  .todo-board { display: grid; grid-template-columns: 32% minmax(0, 1fr); gap: 1rem; align-items: start; }
+  .todo-menu, .todo-board > section { max-height: 65dvh; overflow: auto; overflow-wrap: anywhere; }
+  .todo-menu strong { display: block; padding: .65rem .5rem; font-size: .78rem; text-transform: uppercase; }
+  .todo-menu label { display: flex; gap: .4rem; align-items: center; padding: .5rem; cursor: pointer; border-radius: .5rem; font-size: .9rem; line-height: 1.35; }
+  .todo-menu input { flex-shrink: 0; accent-color: var(--accent); }
+  .todo-menu label:hover { background: var(--surface-2); }
+  .todo-menu label:has(:checked) { background: var(--accent-soft); font-weight: 600; }
+  .todo-menu b { margin-left: auto; font-variant-numeric: tabular-nums; background: var(--surface); padding: 0 .35rem; border-radius: .4rem; }
+  .todo-board h2 { margin: 0 0 .6rem; font-size: 1.25rem; }
+  .todo-board [data-pick] { background: var(--surface); border: 1px solid var(--border); padding: 1rem; border-radius: .7rem; margin: .65rem .2rem .75rem 0; }
+  .todo-board { counter-reset: picked1 picked2; }
+  .todo-menu { grid-area: 1 / 1; }
+  .todo-menu b { white-space: nowrap; }
+  .todo-menu b::before { color: var(--accent); font-weight: 750; }
+  .todo-board > section { grid-area: 1 / 2; visibility: hidden; height: 0; }
+  .todo-board [data-pick]:has([data-value="plan"]):has([data-value="plan"][aria-pressed="true"], textarea:not(:placeholder-shown)) {
+    counter-increment: var(--picked);
+  }
+  #panel1 { --picked: picked1; }
+  .todo-board:has(#row1:checked) > #panel1 { visibility: visible; height: auto; }
+  #row1 ~ b::before { content: counter(picked1); }
+  #panel2 { --picked: picked2; }
+  .todo-board:has(#row2:checked) > #panel2 { visibility: visible; height: auto; }
+  #row2 ~ b::before { content: counter(picked2); }
+  @media (max-width: 600px) {
+    .todo-board { grid-template-columns: minmax(0, 1fr); }
+    .todo-menu { max-height: 25dvh; }
+    .todo-board > section { grid-area: 2 / 1; }
+  }
+</style>
+<div class="todo-board">
+  <section id="panel1">
+    <h2>Near term</h2>
+    <div data-pick="near-term-search" data-label="Search sessions">
+      <strong>Search sessions</strong>
+      <p>Find a session by its title.</p>
+      <span data-value="plan">Plan this</span>
+    </div>
+  </section>
+  <section id="panel2">
+    <h2>Keyboard navigation</h2>
+    <!-- Include the effort context here, then its TODOs or reassessment. -->
+    <div data-pick="reassess-keyboard" data-label="Reassess keyboard navigation">
+      Which actions still require a mouse?
+    </div>
+  </section>
+  <div class="todo-menu" role="radiogroup" aria-label="Show TODOs">
+    <strong>Buckets</strong>
+    <label><input type="radio" name="view" id="row1" aria-controls="panel1" checked>Near term <b>/1</b></label>
+    <strong>Efforts</strong>
+    <label><input type="radio" name="view" id="row2" aria-controls="panel2">Keyboard navigation <b>/0</b></label>
+  </div>
+</div>
+```
+
+Before sharing, check the fragment locally without opening the one-use link. Each row opens exactly one panel. The
+totals sum to the distinct eligible (bucket, key) pairs. Check the initial Immediate selections, toggling a choice,
+adding and clearing text with and without a choice, and switching panels with selections in both.
 
 ## Planning: "plan to implement <TODO items>"
 
