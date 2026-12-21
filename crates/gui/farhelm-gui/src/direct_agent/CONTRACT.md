@@ -61,10 +61,11 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   exceptions in detail, such as a hidden pick or unseen default; a pick lost when the editor goes, the view is remade or
   a history walk closes a hidden menu never authorizes `/clear` in its place), or answers a waiting request when empty;
   Shift+Enter breaks the line; the key hint names the menu's keys while it is drawn.
-- R-F20D9: Within R-P2FZ3/R-0STE1/R-0HQSX: running, failed, and non-read/search/fetch/think calls stay open (12-line
-  body cap), thoughts start folded, answered asks leave one line, queued/`sending…` rows show host-queued and in-flight
-  prompts, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line (header
-  and ready-cue rules in detail).
+- R-F20D9: By default fold thoughts, completed or cancelled read/search/fetch/think calls and completed commands with
+  documented exit zero. Group only adjacent successful reads and searches within a turn. Manually opened calls break the
+  group (R-W4Y0S). Other calls stay open. Click to expand or collapse a 12-line preview. Answered asks leave one line,
+  queued/`sending…` rows show host-queued and in-flight prompts, startup notices hide on ready/lost, and closed surfaces
+  replace the editor with a calm status line (header and ready cue in detail).
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9: on macOS, remote loopback links require visible tunnel hover at press (a click
@@ -419,17 +420,27 @@ test:tests.rs::off_a_mac_a_remote_snapshot_still_offers_no_tunnel
 
 ### R-F20D9: What the transcript shows by default
 
-These are the surface's own choices within the product part's collapsible rows (R-P2FZ3), ask bar (R-N40W8) and prompt
-queue (R-ATSYP). A running call, or one that failed, is what the user may need to act on, so its drawer is open; a
-finished read, search, fetch or think call folds to its header and stats, since its content is the agent's working
-material; any other finished call (an edit, a command) stays open. An agent's thought starts folded, from its first
-chunk, to a dim first-line preview with its line count, until the user opens it. An open drawer shows at most 12 lines
-of its body, then a dim count of the rest. A tool call's header shows its title's first line; the rest of a title over
-several lines (a command, say) leads the drawer's body and counts toward those 12 lines. A fold the user changes keeps
-that state (R-W4Y0S). Once the user answers a permission request, the ask bar goes and the transcript keeps one line
-recording the answer. A prompt the host holds shows as queued, apart from the prompts already sent, until it goes, is
-discarded or taken back, and one on its way shows `sending…` until its echo, the queue update that lists it, or a new
-snapshot settles it (R-A70GF); the status line counts the queued ones.
+Running and failed calls stay open by default. A completed or cancelled read, search, fetch or think call folds to its
+header and stats. Cancelled calls never group. A cancelled command stays open. A completed command folds only with
+positive evidence of exit zero under the harness's documented contract (R-K9N6P). Tool completion alone leaves the
+outcome unknown, including on replay from an older checkpoint. Neither the title nor the output proves success. All
+other calls stay open.
+
+Group two or more adjacent completed reads and searches in a single turn under one folded count of reads and searches,
+without quoting targets. Any intervening item, turn boundary, Restart, gap or manually opened call breaks the group. A
+lone call, a fetch and a think call each keep their own row. Opening a group reveals the individual drawers with their
+usual links and fold choices (R-W4Y0S).
+
+A thought starts folded from its first chunk to a dim first-line preview with its line count. Every open drawer
+initially shows up to 12 body lines. The header takes the title's first line and any remaining title lines lead the body
+and count toward the 12. Clicking `… N more lines` shows the whole retained body, including paths, output and the
+changed lines of inline edits (R-BGGMT). The same control returns to the preview. Both toggles count as folds for
+selection and copying (R-NZ6AQ).
+
+Once the user answers a permission request, the ask bar goes and the transcript keeps one line recording the answer. A
+prompt the host holds shows as queued, apart from the prompts already sent, until it goes, is discarded or taken back,
+and one on its way shows `sending…` until its echo, the queue update that lists it, or a new snapshot settles it
+(R-A70GF); the status line counts the queued ones.
 
 Startup (R-0STE1): the header reads `connecting…` while an attachment catches up, then `ended` once the agent exits, and
 otherwise follows the phase: `◐ starting…` (even while a launch prompt's turn already runs), `✕ setup failed`, or
@@ -449,6 +460,10 @@ Closing (R-0HQSX): once the agent has ended, could not be set up to take prompts
 replaces the prompt editor and says which of the three happened, without blame and without promising a way back.
 
 enforced_by: test:transcript.rs::an_answered_ask_leaves_one_record_line,
+test:transcript.rs::tool_completion_alone_never_confirms_command_success,
+test:transcript.rs::a_restart_closes_the_earlier_runs_open_tool_calls,
+test:transcript.rs::exploration_stops_at_every_non_member, test:tests.rs::a_group_copies_only_the_disclosed_rows,
+test:tests.rs::a_command_copies_only_the_visible_body,
 test:transcript.rs::a_new_runs_answer_never_names_an_earlier_runs_request_under_its_id,
 test:transcript.rs::an_open_drawer_is_capped_and_says_what_it_hides,
 test:transcript.rs::a_multi_line_title_heads_its_drawer_and_leads_its_body,

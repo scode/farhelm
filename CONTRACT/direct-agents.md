@@ -27,8 +27,9 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 **The surface**
 
 - R-P2FZ3: The surface is local and terminal-styled: flat monospace rows in the terminal palette, a 2-cell status
-  gutter, collapsible tool and thought rows, and a sticky turn header with the plan's progress (`plan n/m`); a fold the
-  user changes stays as they left it.
+  gutter, collapsible tool and thought rows, and a sticky turn header with plan progress (`plan n/m`). Consecutive
+  successful reads and searches in a turn fold together. Manual folds stay put for retained thoughts, calls and groups,
+  even after a group loses its first members.
 - R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition and
   a pre-first-turn ready cue that clears on the first turn (`/clear`, lost connection, and reconnect gaps in detail).
 - R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options; keys and
@@ -112,10 +113,14 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_shell_tab_runs_beside_a_direct
 ### R-P2FZ3: A local, terminal-styled surface
 
 Rendering, scrolling, selection, copying, folding and prompt editing happen in the desktop app, so none of them waits on
-the host. A fold the user changes stays as they left it.
+the host. Only consecutive successful reads and searches within one turn group together. Opening the group shows each
+call with its own drawer. A fold the user changes stays as they left it. That includes the group fold for surviving
+members even if the start of the group drops out of the transcript, locally or on reattach (R-W4Y0S).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::exploration_stops_at_every_non_member,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::appended_members_remember_their_group_across_a_snapshot_cut,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_prompt_caret_and_text_start_two_cells_after_the_mark, review
 
 ### R-0STE1: Startup and the ready cue

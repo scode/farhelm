@@ -27,10 +27,10 @@
 //!
 //! ## Folding
 //!
-//! Tool calls and thoughts are drawers. A drawer's default follows the settled design: a running tool, an edit and a
-//! failure are open; a finished read, search, fetch or think is folded to its header with its stats; a thought is
-//! folded to a dim one-line preview. An open drawer shows at most [`DRAWER_LINES`] lines of its body, then a dim count
-//! of the rest; a tool call's header holds its title's first line, and the rest of the title (a command over several
+//! Successful reads and searches fold together until a non-member interrupts them. Grouping only affects layout.
+//! An expanded group exposes individual drawers, and opening one takes it out of the group. A thought starts folded
+//! to a dim one-line preview. Open drawers preview [`DRAWER_LINES`] lines and can expand to every retained line.
+//! A tool call's header holds its title's first line, and the rest of the title (a command over several
 //! lines) leads the body, inside that cap. A drawer the user folded or opened keeps that state ([`Transcript::toggle`])
 //! even as its call finishes and through a reattach's rebuild, so the defaults never fight the user.
 //!
@@ -80,17 +80,13 @@
 //!
 //! ## Rows that leave
 //!
-//! A reader scrolled up keeps their place only if the view knows which of the rows it last drew went away above them:
-//! a trim drops the oldest rows, and the agent becoming ready hides the current run's startup notices, which can sit
-//! anywhere above or below the reader. The view marks each draw ([`Transcript::mark_drawn`]); from then on, every row
-//! that leaves is recorded by its index among the drawn rows ([`Transcript::gone_since_draw`]), so the view can move
-//! the offset by exactly the heights those rows had. The record holds only while every change since the draw removed
-//! rows, appended them at the end, or changed a row in place, which keeps the drawn rows still here in their drawn
-//! order. Any other change (a fold, a phase change that shows notices again, a call above the newest item changing
-//! how many rows it makes, a rebuild) forgets it, and the view falls back to keeping its place over a trim alone, by
-//! count.
+//! The view marks each draw with the rows each item contributed. A trim deletes those entries in lockstep with the
+//! items, leaving the old row numbers intact. That lets the next draw find a surviving row even if a tool finished,
+//! the user expanded a drawer and startup notices disappeared in between. Only a snapshot replaces the items.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::rc::Rc;
 
 use farhelm_proto::direct_agent::{
     ActiveTurn, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, NoticeKind,
@@ -137,6 +133,10 @@ pub(crate) const KEPT_STARTUP_BYTES: usize = 128 * 1024;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum FoldKey {
     Tool(String),
+    /// The heading belongs to this live occurrence of its first member. Replay restores choices separately.
+    Group(u64),
+    /// Full body vs. preview, independent of the drawer being open.
+    Full(Box<FoldKey>),
     Thought {
         turn: Option<TurnKey>,
         ordinal: usize,
@@ -215,6 +215,10 @@ pub(crate) enum Item {
 #[derive(Debug, Default)]
 pub(crate) struct Transcript {
     items: Vec<Item>,
+    /// One token per item, in insertion order. Tools with the same legacy ID share fold state but still
+    /// need distinct controls. A live trim leaves survivors' tokens intact. Replay allocates fresh ones.
+    occurrences: Vec<u64>,
+    next_occurrence: u64,
     /// What `items` hold, in bytes of text ([`item_bytes`]), against [`MAX_ITEM_BYTES`].
     bytes: usize,
     /// Earlier events exist that the model does not hold: the snapshot said so, or the model dropped its own oldest
@@ -271,6 +275,8 @@ pub(crate) struct Transcript {
     /// the new run's transcript, says nothing about the process that runs now.
     exited: bool,
     /// The user's own fold choices, which beat the defaults. Kept across [`Transcript::apply`]'s snapshot rebuilds.
+    /// Keep tool choices separate so scanning for exploration members borrows each ID without cloning it.
+    tool_folds: HashMap<String, bool>,
     folds: HashMap<FoldKey, bool>,
     /// Bumped by every change that can change the rows: see [`Transcript::generation`].
     generation: u64,
@@ -279,19 +285,65 @@ pub(crate) struct Transcript {
     /// The net rows fold changes have added, in all: see [`Transcript::fold_rows`]. Kept across rebuilds, like
     /// `trimmed_rows`.
     fold_rows: isize,
-    /// The rows that left since the view last drew, by their place in what it drew: see
-    /// [`Transcript::gone_since_draw`]. `None` when that is not known.
-    since_draw: Option<SinceDraw>,
+    /// Each member's item slot carries the group's choice. A trim moves the slots with their items, and a
+    /// snapshot rematches them by stream ID. Legacy IDs can occur in more than one group (R-5B6V2).
+    groups: HashMap<usize, bool>,
+    /// Replay has no intermediate draws. Measure only live finishes and propagate group choices once after replay.
+    replaying: bool,
+    since_draw: SinceDraw,
 }
 
-/// The rows gone from the view's last layout since it was drawn, for keeping a scrolled-up reader's place (see "Rows
-/// that leave" in the module docs).
-#[derive(Debug, Default)]
-struct SinceDraw {
-    /// How many rows the view drew, the "Earlier transcript not shown" marker left out.
-    drawn: usize,
-    /// The drawn rows that left since, by their index among those `drawn` rows, ascending.
-    gone: Vec<usize>,
+/// The last draw's row numbers for each item, marker included. Group members share the heading but have their own
+/// rows when disclosed. A hidden item still has a slot, so the indices always line up with the flat model.
+#[derive(Clone, Debug, Default)]
+pub(super) struct SinceDraw(Rc<Vec<ItemRows>>);
+
+/// A member can keep its own drawer when the group disappears, or keep the group when the drawer disappears.
+/// Track these separately so neither can take the other's place as a scroll anchor.
+#[derive(Clone, Debug)]
+struct ItemRows {
+    heading: Option<usize>,
+    rows: Range<usize>,
+    /// The body toggle survives expansion and collapse. Its old offset may now point into the body.
+    toggle: Option<usize>,
+}
+
+/// The retained slots of all three vectors must agree. Items added since the last draw have no drawn slot yet.
+fn remove_slots<T>(slots: &mut Vec<T>, doomed: &[usize]) {
+    let mut index = 0;
+    let mut next = doomed.iter().peekable();
+    slots.retain(|_| {
+        let gone = next.next_if_eq(&&index).is_some();
+        index += 1;
+        !gone
+    });
+}
+
+impl SinceDraw {
+    /// The first surviving row at or below `top`, by its old and new indices. A group heading survives a cut as
+    /// long as any member still contributes to a group. A drawer's own rows can move independently of that heading.
+    pub(super) fn survivor(&self, next: &Self, top: usize) -> Option<(usize, usize)> {
+        if Rc::ptr_eq(&self.0, &next.0) {
+            return None;
+        }
+        for (old, new) in self.0.iter().zip(next.0.iter()) {
+            if let Some((a, b)) = old.heading.zip(new.heading)
+                && a >= top
+            {
+                return Some((a, b));
+            }
+            let offset = top.saturating_sub(old.rows.start);
+            if offset < old.rows.len().min(new.rows.len()) {
+                return Some((old.rows.start + offset, new.rows.start + offset));
+            }
+            if let Some((a, b)) = old.toggle.zip(new.toggle)
+                && a >= top
+            {
+                return Some((a, b));
+            }
+        }
+        None
+    }
 }
 
 impl Transcript {
@@ -307,10 +359,25 @@ impl Transcript {
 
     /// Start over from `snapshot`, keeping only the user's fold choices.
     fn rebuild(&mut self, snapshot: DirectAgentSnapshot) {
-        let folds = std::mem::take(&mut self.folds);
+        // A snapshot keeps a suffix. Match repeated starts from the newest end so a cut before the
+        // last occurrence never hands it the choice from a different group under the same legacy ID.
+        let mut choices = HashMap::<String, Vec<Option<bool>>>::new();
+        if !self.groups.is_empty() {
+            for (index, item) in self.items.iter().enumerate() {
+                if let Item::Tool(call) = item {
+                    choices
+                        .entry(call.id.clone())
+                        .or_default()
+                        .push(self.groups.get(&index).copied());
+                }
+            }
+        }
         *self = Transcript {
-            folds,
+            folds: std::mem::take(&mut self.folds),
+            tool_folds: std::mem::take(&mut self.tool_folds),
+            replaying: true,
             generation: self.generation,
+            next_occurrence: self.next_occurrence,
             trimmed_rows: self.trimmed_rows,
             fold_rows: self.fold_rows,
             earlier_omitted: snapshot.earlier_omitted,
@@ -325,14 +392,20 @@ impl Transcript {
         // prompts) wins over whatever the replay left, since the replay may be cut at its front and a Restart carried by
         // an earlier supervisor still holds the earlier run's plan and metadata updates (a current one drops them). The
         // running turn is not seeded before the replay: a thought the cut parted from its `TurnStarted` belongs to no turn seen (FoldKey).
-        //
-        // The replay's finishes fold their reads again, and those folds are no change the reader saw: counted, every
-        // rebuild would take a folded read's body out of the fold count once more. So the count is what it was.
-        let fold_rows = self.fold_rows;
+        // A finish during replay is already reflected in the old fold count. Applying its delta again on every
+        // reattach would make the pill count history as new output.
         for event in snapshot.transcript {
             self.add(event);
         }
-        self.fold_rows = fold_rows;
+        self.replaying = false;
+        for (index, item) in self.items.iter().enumerate().rev() {
+            if let Item::Tool(call) = item
+                && let Some(Some(open)) = choices.get_mut(&call.id).and_then(Vec::pop)
+            {
+                self.groups.insert(index, open);
+            }
+        }
+        self.inherit_groups(0..self.items.len());
         self.plan = snapshot.plan;
         self.meta = snapshot.meta;
         self.held = snapshot.queued_prompts;
@@ -379,33 +452,30 @@ impl Transcript {
             remaining -= 1;
             doomed.push(index);
         }
-        let Some(&last) = doomed.last() else {
-            return;
-        };
-        // Where the dropped items' rows stand as last drawn (their folds as they stand), for the view's pill and
-        // scroll position. Laid out here only on a trim, which the slack above keeps rare.
-        let mut leaving = Vec::new();
-        let mut at = 0;
-        let mut rows = Vec::new();
-        let mut next = doomed.iter().peekable();
-        for (index, item) in self.items[..=last].iter().enumerate() {
-            rows.clear();
-            self.item_rows(index, item, &mut rows);
-            if next.next_if_eq(&&index).is_some() {
-                leaving.extend(at..at + rows.len());
-            }
-            at += rows.len();
-        }
-        self.trimmed_rows += leaving.len();
-        self.left(leaving);
-        let mut index = 0;
-        let mut next = doomed.iter().peekable();
-        self.items.retain(|_| {
-            let gone = next.next_if_eq(&&index).is_some();
-            index += 1;
-            !gone
-        });
+        let Some(&last) = doomed.last() else { return };
+        // Only the prefix through the last cut group can change. Kept notices within that prefix still
+        // separate stretches, even when hidden. Neither side counts the marker as output.
+        let end = self.affected_run(last).end;
+        let before = self.projected_len(0..end);
+        remove_slots(Rc::make_mut(&mut self.since_draw.0), &doomed);
+        remove_slots(&mut self.items, &doomed);
+        remove_slots(&mut self.occurrences, &doomed);
         self.run_start -= doomed.partition_point(|&at| at < self.run_start);
+        self.groups = self
+            .groups
+            .drain()
+            .filter_map(|(index, open)| {
+                // A surviving item's new slot is its old one less the number removed before it.
+                doomed
+                    .binary_search(&index)
+                    .err()
+                    .map(|removed| (index - removed, open))
+            })
+            .collect();
+        let after = self.projected_len(0..end - doomed.len());
+        self.trimmed_rows = self
+            .trimmed_rows
+            .saturating_add_signed(row_delta(after, before));
         self.bytes = bytes;
         self.earlier_omitted = true;
         self.prune_thought_counts();
@@ -464,6 +534,8 @@ impl Transcript {
     fn push(&mut self, item: Item) {
         self.bytes += item_bytes(&item);
         self.items.push(item);
+        self.occurrences.push(self.next_occurrence);
+        self.next_occurrence += 1;
     }
 
     /// Add one non-snapshot event. A snapshot inside a snapshot's transcript is refused by the codec, and is ignored
@@ -476,7 +548,7 @@ impl Transcript {
             DirectAgentOutput::PhaseChanged { phase } => {
                 // The notices it hides or shows are no output that arrived: they count as a fold change, as a read
                 // folding as it finishes does (see "The phase, runs and startup output" in the module docs).
-                let shown = self.startup_positions();
+                let shown = self.startup_rows();
                 self.phase = Some(phase);
                 // A run that failed or lost its session takes no more prompts, and what the supervisor held is dropped
                 // (R-D4659) while the process lives on: as on an exit, none of it can reach the agent, so none of it
@@ -487,13 +559,7 @@ impl Transcript {
                 ) {
                     self.held.clear();
                 }
-                let after = self.startup_rows();
-                self.fold_rows += row_delta(shown.len(), after);
-                if after == 0 {
-                    self.left(shown);
-                } else if after != shown.len() {
-                    self.since_draw = None;
-                }
+                self.fold_rows += row_delta(shown, self.startup_rows());
             }
             DirectAgentOutput::UserPrompt { text, attachments } => {
                 // A starting agent's prompt may be a load's replay, which only the next event can tell
@@ -678,15 +744,8 @@ impl Transcript {
     /// Change the tool call with `id` (its latest drawer, when the agent reported the call's start again) through
     /// `change`, keeping the model's byte count in step with what the call now holds.
     ///
-    /// A finish (`finishes`) can flip the drawer's default: a finished read, search, fetch or think folds. When it
-    /// does, every row the drawer gains or loses with it counts as a fold change ([`Transcript::fold_rows`]), the body
-    /// the finish brought included, since a body folded away as it arrives is nothing new to the reader. Nothing else
-    /// changes a call's default (it follows only the outcome), so for the fold count only a finish is measured.
-    ///
-    /// A call above the newest item is measured on every update while the view's record of the rows that left since
-    /// its last draw stands ("Rows that leave" in the module docs): if its row count changes, every row below it moves
-    /// and the record is dropped; if not, the record holds. The newest item, which a streaming call usually is, is never
-    /// measured for this, since a change there moves no row the record names.
+    /// Only finishes can change a drawer's default or join two exploration groups. Ordinary updates that add
+    /// visible rows to the body count as new output.
     fn update_tool(&mut self, id: &str, finishes: bool, change: impl FnOnce(&mut ToolCall)) {
         let Some(index) = self
             .items
@@ -704,8 +763,7 @@ impl Transcript {
     /// above the separator for as long as the transcript keeps them. A supervisor that carries a Restart's transcript
     /// already closes them before the separator, but a checkpoint written by an earlier build still holds them open
     /// (R-AE47K), so the view closes them too. Only the current run's rows are scanned: an earlier run's were closed at
-    /// its own separator. Each counts as a finish, so a read, search, fetch or think folds as it would had the
-    /// supervisor reported the cancel.
+    /// its own separator. Cancelled information-gathering calls still fold individually.
     fn cancel_open_tools(&mut self) {
         for index in self.run_start.min(self.items.len())..self.items.len() {
             if matches!(&self.items[index], Item::Tool(call) if call.outcome.is_none()) {
@@ -719,40 +777,25 @@ impl Transcript {
     /// [`Transcript::update_tool`] for the tool call at `index`, which must be an [`Item::Tool`].
     fn update_tool_at(&mut self, index: usize, finishes: bool, change: impl FnOnce(&mut ToolCall)) {
         let item = &self.items[index];
-        let was_open = self.open(item).unwrap_or(false);
-        let watched = index + 1 != self.items.len() && self.since_draw.is_some();
-        let rows_before = (finishes || watched).then(|| self.row_count(item, was_open));
         let before = item_bytes(item);
+        let was_open = self.open(item);
+        let was_member = self.member(index).is_some();
+        let measure = (finishes && !self.replaying).then(|| {
+            // An out-of-order finish can bridge two groups. Include both even if the user folded the call already.
+            let run = self.affected_run(index);
+            let rows = self.projected_len(run.clone());
+            (run, rows)
+        });
         if let Item::Tool(call) = &mut self.items[index] {
             change(call);
         }
         let item = &self.items[index];
-        let after = item_bytes(item);
-        let open = self.open(item).unwrap_or(false);
-        let rows_after = match rows_before {
-            Some(_) if watched || open != was_open => Some(self.row_count(item, open)),
-            _ => None,
-        };
-        let folded = match (rows_before, rows_after) {
-            (Some(rows_before), Some(rows_after)) if finishes && open != was_open => {
-                row_delta(rows_before, rows_after)
-            }
-            _ => 0,
-        };
-        self.bytes = self.bytes + after - before;
-        self.fold_rows += folded;
-        // A call above the newest item that changed how many rows it makes moves every row below it; the drawn rows'
-        // places are then no longer known. That holds for a call below the reader too, so its growth also drops the
-        // record of startup notices hidden above the reader in the same frame, and the view falls back to keeping the
-        // reader's place against trimmed rows alone: the notices' rows leave and the rows below move up. That is an
-        // accepted gap (R-Q76YA), since it needs a `session/load` replay's tool update to change a watched call's rows
-        // in the very frame the move to ready hides the notices, or a finish that folds a call in that frame: a read,
-        // search, fetch or think the replay finishes in that frame, whether just appended or drawn before, or one the
-        // replay left running that the supervisor reports cancelled as the load finishes, which is the step that moves the agent to ready when
-        // nothing is left to set up. A reattach whose snapshot first says ready is the same gap by another route: a
-        // rebuild keeps no record at all.
-        if folded != 0 || (watched && rows_before != rows_after) {
-            self.since_draw = None;
+        self.bytes = self.bytes + item_bytes(item) - before;
+        if let Some((run, rows)) = measure
+            && (self.open(item) != was_open || was_member != self.member(index).is_some())
+        {
+            self.inherit_groups(run.clone());
+            self.fold_rows += row_delta(rows, self.projected_len(run));
         }
     }
 
@@ -788,8 +831,8 @@ impl Transcript {
     }
 
     /// The net rows that fold changes have added to [`Transcript::rows`] since the model was made, rebuilds included: a
-    /// drawer the user opened or folded ([`Transcript::toggle`]), a call whose finish flipped its drawer's default, and
-    /// the startup notices a live phase change hid or showed again. Negative when more rows were folded away than
+    /// drawer the user opened, folded or expanded, a group that formed or split, a finish that changed a default,
+    /// and notices a phase change hid or showed again. Negative when more rows were folded away than
     /// opened. The view takes it out of the rows it counts as appended, so opening a drawer reads as nothing new and a
     /// read folding as it finishes, or startup output hiding once the agent is ready, hides nothing that arrives after.
     pub(crate) fn fold_rows(&self) -> isize {
@@ -927,80 +970,98 @@ impl Transcript {
         if self.startup_hidden() {
             return 0;
         }
-        self.items[self.run_start.min(self.items.len())..]
-            .iter()
-            .filter(|item| is_checkout_prep(item))
-            .map(|item| self.row_count(item, false))
+        (self.run_start.min(self.items.len())..self.items.len())
+            .filter(|&index| is_checkout_prep(&self.items[index]))
+            .map(|index| self.row_count(index, false))
             .sum()
     }
 
-    /// Where the rows of [`Transcript::startup_rows`] stand among [`Transcript::rows`] now, the marker left out: what
-    /// a phase change that hides them takes away.
-    fn startup_positions(&self) -> Vec<usize> {
-        if self.startup_hidden() {
-            return Vec::new();
-        }
-        let mut positions = Vec::new();
-        let mut at = 0;
-        for (index, item) in self.items.iter().enumerate() {
-            if !self.shown(index, item) {
-                continue;
-            }
-            let count = self.row_count(item, self.open(item).unwrap_or(false));
-            if index >= self.run_start && is_checkout_prep(item) {
-                positions.extend(at..at + count);
-            }
-            at += count;
-        }
-        positions
+    /// Hand the view the last layout's surviving positions and remember this draw. A snapshot resets the record.
+    pub(super) fn mark_drawn(&mut self, layout: SinceDraw) -> SinceDraw {
+        std::mem::replace(&mut self.since_draw, layout)
     }
 
-    // ---- Rows that leave --------------------------------------------------------------------------------------------
+    // ---- Exploration groups ----------------------------------------------------------------------------------------
 
-    /// The view drew `drawn` rows (the marker left out): from now on, rows that leave are told by their place among
-    /// those (see "Rows that leave" in the module docs).
-    pub(crate) fn mark_drawn(&mut self, drawn: usize) {
-        self.since_draw = Some(SinceDraw {
-            drawn,
-            gone: Vec::new(),
-        });
-    }
-
-    /// The rows of the view's last draw that have left since (a trim dropped them, or the agent becoming ready hid
-    /// them), by their index among the rows it drew, the marker left out, ascending. `None` when the places are not
-    /// known: nothing was marked yet, a rebuild came, or a change moved rows above others (a fold, a phase change
-    /// that showed rows, a call above the newest item changing its row count).
-    pub(crate) fn gone_since_draw(&self) -> Option<&[usize]> {
-        self.since_draw.as_ref().map(|since| since.gone.as_slice())
-    }
-
-    /// The rows at `positions` in [`Transcript::rows`] now (the marker left out) are leaving: record those the view
-    /// drew by their place in what it drew. Rows that only came after the draw are no row it drew, so they are left
-    /// out. Every change since the draw removed rows or appended them (any other forgets the places), so the drawn
-    /// rows still here keep their order, and the `n`th row now is the `n`th drawn row not yet gone, if any.
-    fn left(&mut self, positions: impl IntoIterator<Item = usize>) {
-        let Some(since) = self.since_draw.as_mut() else {
-            return;
+    /// Membership depends on adjacency in the flat transcript. A manually opened drawer always stands alone,
+    /// even between two groups the user opened.
+    fn member(&self, index: usize) -> Option<&ToolCall> {
+        let Item::Tool(call) = self.items.get(index)? else {
+            return None;
         };
-        let mut positions = positions.into_iter().peekable();
-        let mut now = 0;
-        let mut gone = since.gone.iter().copied().peekable();
-        let mut leaving = Vec::new();
-        for drawn in 0..since.drawn {
-            if gone.next_if_eq(&drawn).is_some() {
-                continue;
-            }
-            let Some(&next) = positions.peek() else {
-                break;
-            };
-            if next == now {
-                leaving.push(drawn);
-                positions.next();
-            }
-            now += 1;
+        (matches!(call.kind, ToolKind::Read | ToolKind::Search)
+            && call.outcome == Some(ToolOutcome::Completed)
+            && self.tool_folds.get(&call.id) != Some(&true))
+        .then_some(call)
+    }
+
+    /// A call joining or leaving can regroup the exploration on either side. Include even stretches currently
+    /// separated by conflicting choices, since a click can make them agree.
+    fn affected_run(&self, index: usize) -> Range<usize> {
+        let mut start = index;
+        while start > 0 && self.member(start - 1).is_some() {
+            start -= 1;
         }
-        since.gone.extend(leaving);
-        since.gone.sort_unstable();
+        let mut end = index + 1;
+        while self.member(end).is_some() {
+            end += 1;
+        }
+        start..end
+    }
+
+    /// The uninterrupted stretch starting here. Conflicting choices keep separate headings even if an intervening
+    /// call finishes late. A singleton contributes just its ordinary drawer, retaining any choice for future growth.
+    fn stretch(&self, start: usize, limit: usize) -> (Range<usize>, Option<bool>) {
+        let mut choice = None;
+        let mut end = start;
+        while end < limit && self.member(end).is_some() {
+            if let Some(&open) = self.groups.get(&end) {
+                if choice.is_some_and(|previous| previous != open) {
+                    break;
+                }
+                choice = Some(open);
+            }
+            end += 1;
+        }
+        (start..end.max(start + 1), choice)
+    }
+
+    /// A stretch must have either one choice on every member or none on any. Otherwise cutting its first
+    /// member could pull the undecided tail into a neighbor with the opposite choice. Restore this invariant
+    /// after every operation that changes membership, including replay, before trimming.
+    fn inherit_groups(&mut self, mut range: Range<usize>) {
+        if self.groups.is_empty() {
+            return;
+        }
+        while !range.is_empty() {
+            let (run, choice) = self.stretch(range.start, range.end);
+            range.start = run.end;
+            if let Some(open) = choice {
+                self.set_group(run, open);
+            }
+        }
+    }
+
+    /// Group disclosure never changes the folds of the individual drawers.
+    fn set_group(&mut self, run: Range<usize>, open: bool) {
+        for index in run {
+            self.groups.insert(index, open);
+        }
+    }
+
+    /// The member may have moved since the click. If it left, even a unique remaining match by
+    /// stream ID could be a different occurrence, so discard the click.
+    fn group(&self, first: u64) -> Option<Range<usize>> {
+        let index = self.occurrences.binary_search(&first).ok()?;
+        let mut remaining = self.affected_run(index);
+        while !remaining.is_empty() {
+            let (run, _) = self.stretch(remaining.start, remaining.end);
+            if run.contains(&index) {
+                return (run.len() > 1).then_some(run);
+            }
+            remaining.start = run.end;
+        }
+        None
     }
 
     // ---- Folding ----------------------------------------------------------------------------------------------------
@@ -1008,12 +1069,16 @@ impl Transcript {
     /// Whether the drawer for `item` is open now: the user's choice if they made one, otherwise the design's default.
     /// `None` for an item that is not a drawer.
     pub(crate) fn open(&self, item: &Item) -> Option<bool> {
-        let (key, default) = match item {
-            Item::Tool(call) => (FoldKey::Tool(call.id.clone()), default_open(call)),
-            Item::Thought { key, .. } => (key.clone(), false),
-            _ => return None,
-        };
-        Some(self.folds.get(&key).copied().unwrap_or(default))
+        match item {
+            Item::Tool(call) => Some(
+                self.tool_folds
+                    .get(&call.id)
+                    .copied()
+                    .unwrap_or_else(|| default_open(call)),
+            ),
+            Item::Thought { key, .. } => Some(self.folds.get(key).copied().unwrap_or(false)),
+            _ => None,
+        }
     }
 
     /// The user clicked the head of a drawer `key` that was drawn open (`drawn_open`) or folded: it goes to the other
@@ -1028,27 +1093,59 @@ impl Transcript {
     /// running call under the same `id`. Flipping another drawer's state would leave the clicked drawer as it was while
     /// opening or folding the other.
     pub(crate) fn toggle(&mut self, key: &FoldKey, drawn_open: bool) {
-        if !self
-            .items
-            .iter()
-            .any(|item| fold_key(item).as_ref() == Some(key))
-        {
-            return;
+        if let FoldKey::Group(first) = key {
+            let Some(group) = self.group(*first) else {
+                return;
+            };
+            let run = self.affected_run(group.start);
+            let before = self.projected_len(run.clone());
+            self.set_group(group, !drawn_open);
+            self.fold_rows += row_delta(before, self.projected_len(run));
+        } else {
+            // A repeated start can affect separated drawers. Measure overlapping or adjacent stretches only
+            // once, including calls that can become members when the user folds a drawer.
+            let owner = match key {
+                FoldKey::Full(inner) => inner.as_ref(),
+                _ => key,
+            };
+            let mut ranges: Vec<Range<usize>> = Vec::new();
+            for (index, item) in self.items.iter().enumerate() {
+                let matches = match (item, owner) {
+                    (Item::Tool(call), FoldKey::Tool(id)) => &call.id == id,
+                    (Item::Thought { key, .. }, _) => key == owner,
+                    _ => false,
+                };
+                if !matches {
+                    continue;
+                }
+                let run = self.affected_run(index);
+                if let Some(last) = ranges.last_mut()
+                    && last.end >= run.start
+                {
+                    last.end = last.end.max(run.end);
+                } else {
+                    ranges.push(run);
+                }
+            }
+            if ranges.is_empty() {
+                return;
+            }
+            let before: usize = ranges
+                .iter()
+                .map(|run| self.projected_len(run.clone()))
+                .sum();
+            if let FoldKey::Tool(id) = key {
+                self.tool_folds.insert(id.clone(), !drawn_open);
+            } else {
+                self.folds.insert(key.clone(), !drawn_open);
+            }
+            let mut after = 0;
+            for run in ranges {
+                self.inherit_groups(run.clone());
+                after += self.projected_len(run);
+            }
+            self.fold_rows += row_delta(before, after);
         }
-        let open = !drawn_open;
-        // Each drawer goes from its own state now, which with no choice made yet can differ from the clicked one's.
-        let folded = self
-            .items
-            .iter()
-            .filter(|item| fold_key(item).as_ref() == Some(key))
-            .map(|item| {
-                let was = self.open(item).unwrap_or(false);
-                row_delta(self.row_count(item, was), self.row_count(item, open))
-            })
-            .sum::<isize>();
-        self.folds.insert(key.clone(), open);
-        self.fold_rows += folded;
-        self.since_draw = None;
         self.generation += 1;
     }
 
@@ -1056,6 +1153,11 @@ impl Transcript {
 
     /// The transcript laid out as rows (see "Rows" in the module docs), oldest first.
     pub(crate) fn rows(&self) -> Vec<Row> {
+        self.layout().0
+    }
+
+    /// Build the rows and their positions together. Hidden notices remain boundaries even when they draw nothing.
+    pub(super) fn layout(&self) -> (Vec<Row>, SinceDraw) {
         let mut rows = Vec::new();
         if self.earlier_omitted {
             rows.push(Row::app(
@@ -1064,31 +1166,90 @@ impl Transcript {
                 "Earlier transcript not shown",
             ));
         }
-        for (index, item) in self.items.iter().enumerate() {
-            self.item_rows(index, item, &mut rows);
+        let mut positions = Vec::with_capacity(self.items.len());
+        let mut at = 0;
+        while at < self.items.len() {
+            let (run, choice) = self.stretch(at, self.items.len());
+            at = run.end;
+            let open = choice.unwrap_or(false);
+            let heading = if run.len() > 1 {
+                let reads = self.items[run.clone()]
+                    .iter()
+                    .filter(|item| matches!(item, Item::Tool(call) if call.kind == ToolKind::Read))
+                    .count();
+                let searches = run.len() - reads;
+                let rs = if reads == 1 { "read" } else { "reads" };
+                let ss = if searches == 1 { "search" } else { "searches" };
+                let label = match (reads, searches) {
+                    (0, _) => format!("{searches} searches"),
+                    (_, 0) => format!("{reads} reads"),
+                    _ => format!("{reads} {rs}, {searches} {ss}"),
+                };
+                let occurrence = self.occurrences[run.start];
+                rows.push(Row::app(Mark::Fold { open }, Tone::Tool, label).drawer(
+                    FoldKey::Group(occurrence),
+                    open,
+                    occurrence,
+                ));
+                Some(rows.len() - 1)
+            } else {
+                None
+            };
+            for index in run {
+                let start = rows.len();
+                let item = &self.items[index];
+                if (heading.is_none() || open) && self.shown(index, item) {
+                    self.laid_out(index, self.open(item).unwrap_or(false), &mut rows);
+                    // Keep a line attached to its item when earlier groups open or leave the transcript.
+                    for (line, row) in rows[start..].iter_mut().enumerate() {
+                        row.source = Some((self.occurrences[index], line));
+                    }
+                }
+                let toggle = rows[start..]
+                    .last()
+                    .and_then(|row| row.drawer.as_ref())
+                    .filter(|head| matches!(head.key, FoldKey::Full(_)))
+                    .map(|_| rows.len() - 1);
+                positions.push(ItemRows {
+                    heading,
+                    rows: start..toggle.unwrap_or(rows.len()),
+                    toggle,
+                });
+            }
         }
-        rows
+        (rows, SinceDraw(Rc::new(positions)))
     }
 
-    /// The rows the item at `index` makes, appended to `rows`: none for one that is not shown
-    /// ([`Transcript::shown`]).
-    fn item_rows(&self, index: usize, item: &Item, rows: &mut Vec<Row>) {
-        if self.shown(index, item) {
-            self.laid_out(item, self.open(item).unwrap_or(false), rows);
+    /// Count the same stretches as layout without rebuilding folded tools' stats for every finish. Members
+    /// are necessarily folded, so each contributes one row when disclosed, no matter how large its output.
+    fn projected_len(&self, mut range: Range<usize>) -> usize {
+        let mut count = 0;
+        while !range.is_empty() {
+            let (run, choice) = self.stretch(range.start, range.end);
+            range.start = run.end;
+            if run.len() > 1 {
+                count += 1 + if choice == Some(true) { run.len() } else { 0 };
+            } else {
+                let item = &self.items[run.start];
+                if self.shown(run.start, item) {
+                    count += self.row_count(run.start, self.open(item).unwrap_or(false));
+                }
+            }
         }
+        count
     }
 
-    /// How many rows `item` makes with its drawer open or folded as `open` says (ignored for an item that is no
-    /// drawer): the two sides of a fold change.
-    fn row_count(&self, item: &Item, open: bool) -> usize {
+    /// Count the rows at one slot on either side of a fold change.
+    fn row_count(&self, index: usize, open: bool) -> usize {
         let mut rows = Vec::new();
-        self.laid_out(item, open, &mut rows);
+        self.laid_out(index, open, &mut rows);
         rows.len()
     }
 
     /// The rows one item makes, appended to `rows`, with a drawer open or folded as `open` says.
-    fn laid_out(&self, item: &Item, open: bool, rows: &mut Vec<Row>) {
-        match item {
+    fn laid_out(&self, index: usize, open: bool, rows: &mut Vec<Row>) {
+        let occurrence = self.occurrences[index];
+        match &self.items[index] {
             Item::Prompt { text, attachments } => {
                 lines_into(rows, text, Mark::Prompt, Tone::Prompt);
                 for path in attachments {
@@ -1104,11 +1265,14 @@ impl Transcript {
                     Row::host(Mark::Fold { open }, Tone::Dim, &first)
                         .prefixed("thinking: ")
                         .stat(stat)
-                        .drawer(key.clone(), open),
+                        .drawer(key.clone(), open, occurrence),
                 );
                 if open {
                     drawer_into(
                         rows,
+                        key.clone(),
+                        occurrence,
+                        &self.folds,
                         lines.into_iter().skip(1).map(BodyLine::Plain).collect(),
                     );
                 }
@@ -1125,16 +1289,15 @@ impl Transcript {
                 };
                 // A title can run over lines (an execute call's command, say). The header is one row, so it shows the
                 // title's first line laid out like any agent text (R-67S0N), and the open drawer's body starts with the
-                // rest: those lines count toward the drawer's cap and the dim count past it like any body line
-                // (R-F20D9), so a long command cannot push the conversation away, and its hidden lines are said to be
-                // there. The ask bar never reads this drawer: it shows the request's own title and details whole.
+                // rest. Those lines count toward the preview and are available in full on expansion. The ask bar
+                // never reads this drawer. It shows the request's own title and details whole.
                 let mut title_lines = layout_lines(&call.title).into_iter();
                 let title = title_lines.next().unwrap_or_default();
                 rows.push(
                     Row::host(mark, tone, &title)
                         .prefixed(tool_word(call.kind))
                         .stat(tool_stat(call))
-                        .drawer(FoldKey::Tool(call.id.clone()), open),
+                        .drawer(FoldKey::Tool(call.id.clone()), open, occurrence),
                 );
                 if open {
                     let mut body: Vec<BodyLine> = title_lines.map(BodyLine::Plain).collect();
@@ -1147,7 +1310,13 @@ impl Transcript {
                     for part in &call.body {
                         body_lines(part, &mut body);
                     }
-                    drawer_into(rows, body);
+                    drawer_into(
+                        rows,
+                        FoldKey::Tool(call.id.clone()),
+                        occurrence,
+                        &self.folds,
+                        body,
+                    );
                 }
             }
             Item::Permission { title, answer } => {
@@ -1217,28 +1386,22 @@ fn row_delta(before: usize, after: usize) -> isize {
     after.cast_signed() - before.cast_signed()
 }
 
-/// The fold key of a drawer item, `None` for any other item.
-fn fold_key(item: &Item) -> Option<FoldKey> {
-    match item {
-        Item::Tool(call) => Some(FoldKey::Tool(call.id.clone())),
-        Item::Thought { key, .. } => Some(key.clone()),
-        _ => None,
-    }
+/// The stream reports a tool outcome but supplies no documented command exit status, including on replay.
+/// Never extract one from a title or output (R-K9N6P).
+fn default_open(call: &ToolCall) -> bool {
+    default_open_for(call.kind, call.outcome, false)
 }
 
-/// The design's default for a tool drawer: running tools, edits and failures open; finished information-gathering
-/// calls (reads, searches, fetches, thinking) folded to their header and stats; any other finished call open.
-fn default_open(call: &ToolCall) -> bool {
-    match call.outcome {
-        None | Some(ToolOutcome::Failed) => true,
-        Some(ToolOutcome::Completed | ToolOutcome::Cancelled) => match call.kind {
-            ToolKind::Read | ToolKind::Search | ToolKind::Fetch | ToolKind::Think => false,
-            ToolKind::Edit
-            | ToolKind::Delete
-            | ToolKind::Move
-            | ToolKind::Execute
-            | ToolKind::Other => true,
-        },
+/// Only documented proof of command success can narrow the default for a completed execution.
+/// Cancelled reads and searches still fold individually, but never join a group.
+fn default_open_for(kind: ToolKind, outcome: Option<ToolOutcome>, confirmed_success: bool) -> bool {
+    if matches!(outcome, None | Some(ToolOutcome::Failed)) {
+        return true;
+    }
+    match kind {
+        ToolKind::Read | ToolKind::Search | ToolKind::Fetch | ToolKind::Think => false,
+        ToolKind::Execute => outcome != Some(ToolOutcome::Completed) || !confirmed_success,
+        ToolKind::Edit | ToolKind::Delete | ToolKind::Move | ToolKind::Other => true,
     }
 }
 
@@ -1422,21 +1585,33 @@ fn body_row(line: BodyLine) -> Row {
     }
 }
 
-/// An open drawer's body: at most [`DRAWER_LINES`] lines, then a dim count of the rest.
-fn drawer_into(rows: &mut Vec<Row>, body: Vec<BodyLine>) {
+/// Every open drawer uses the same preview. Remember the choice even while an update temporarily makes the
+/// whole body fit. The toggle itself is a regular selectable row, so a copy includes exactly the displayed text.
+fn drawer_into(
+    rows: &mut Vec<Row>,
+    key: FoldKey,
+    occurrence: u64,
+    folds: &HashMap<FoldKey, bool>,
+    body: Vec<BodyLine>,
+) {
     let total = body.len();
-    rows.extend(body.into_iter().take(DRAWER_LINES).map(body_row));
+    let key = FoldKey::Full(Box::new(key));
+    let full = folds.get(&key) == Some(&true);
+    rows.extend(
+        body.into_iter()
+            .take(if full { total } else { DRAWER_LINES })
+            .map(body_row),
+    );
     if total > DRAWER_LINES {
+        let label = match (full, total - DRAWER_LINES) {
+            (true, _) => format!("Show first {DRAWER_LINES} lines"),
+            (false, 1) => "… 1 more line".to_owned(),
+            (false, more) => format!("… {more} more lines"),
+        };
         rows.push(
-            Row::app(
-                Mark::None,
-                Tone::Dim,
-                match total - DRAWER_LINES {
-                    1 => "… 1 more line".to_owned(),
-                    more => format!("… {more} more lines"),
-                },
-            )
-            .indented(),
+            Row::app(Mark::None, Tone::Dim, label)
+                .indented()
+                .drawer(key, full, occurrence),
         );
     }
 }
@@ -1690,6 +1865,8 @@ pub(crate) enum Span {
 /// own words around it, and `suffix_host` a host value after the suffix (an answer's option label).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Row {
+    /// Live item and line within it. The cut marker has no item and controls have their own identities.
+    pub(super) source: Option<(u64, usize)>,
     pub(crate) mark: Mark,
     pub(crate) tone: Tone,
     pub(crate) prefix: &'static str,
@@ -1709,6 +1886,8 @@ pub(crate) struct Row {
 /// click flips the drawer the user saw from the state they saw it in, even where another drawer shares its key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DrawerHead {
+    /// Stable across live layout changes, even when multiple items share this fold key.
+    pub(crate) occurrence: u64,
     pub(crate) key: FoldKey,
     /// Drawn open, its body showing; a running call's head draws no fold mark, so the mark alone does not say.
     pub(crate) open: bool,
@@ -1739,6 +1918,7 @@ impl Row {
 
     fn with(mark: Mark, tone: Tone, text: RowText) -> Row {
         Row {
+            source: None,
             mark,
             tone,
             prefix: "",
@@ -1771,8 +1951,12 @@ impl Row {
         self
     }
 
-    fn drawer(mut self, key: FoldKey, open: bool) -> Row {
-        self.drawer = Some(DrawerHead { key, open });
+    fn drawer(mut self, key: FoldKey, open: bool, occurrence: u64) -> Row {
+        self.drawer = Some(DrawerHead {
+            key,
+            open,
+            occurrence,
+        });
         self
     }
 
@@ -1786,6 +1970,15 @@ impl Row {
 mod tests {
     use super::*;
     use farhelm_proto::direct_agent::{PermissionOption, PermissionOptionKind};
+
+    /// Check drawer identity independently of which rows a collapsed group happens to show.
+    fn fold_key(item: &Item) -> Option<FoldKey> {
+        match item {
+            Item::Tool(call) => Some(FoldKey::Tool(call.id.clone())),
+            Item::Thought { key, .. } => Some(key.clone()),
+            _ => None,
+        }
+    }
 
     fn snapshot(transcript: Vec<DirectAgentOutput>) -> DirectAgentOutput {
         DirectAgentOutput::Snapshot(DirectAgentSnapshot {
@@ -1832,6 +2025,266 @@ mod tests {
             outcome: ToolOutcome::Completed,
             body: None,
         }
+    }
+
+    /// Click the row the model actually offers, including the drawn state a late click carries back.
+    fn toggle_row(transcript: &mut Transcript, index: usize) {
+        let head = transcript.rows()[index]
+            .drawer
+            .clone()
+            .expect("clickable row");
+        transcript.toggle(&head.key, head.open);
+    }
+
+    /// A tool's title and output can look like exit status. Only a documented zero combined with successful
+    /// completion would justify folding a command, so even a completed command from today's stream stays open.
+    #[test]
+    fn tool_completion_alone_never_confirms_command_success() {
+        for outcome in [
+            None,
+            Some(ToolOutcome::Failed),
+            Some(ToolOutcome::Cancelled),
+            Some(ToolOutcome::Completed),
+        ] {
+            for confirmed in [false, true] {
+                assert_eq!(
+                    default_open_for(ToolKind::Execute, outcome, confirmed),
+                    !(outcome == Some(ToolOutcome::Completed) && confirmed)
+                );
+            }
+        }
+        let mut t = Transcript::default();
+        t.apply(snapshot(vec![
+            DirectAgentOutput::ToolCallStarted {
+                id: "x".into(),
+                kind: ToolKind::Execute,
+                title: "exit 0".into(),
+                locations: vec![],
+                body: vec![ToolBody::Text {
+                    text: "exit code: 0".into(),
+                }],
+            },
+            finished("x"),
+        ]));
+        assert_eq!(texts(&t.rows()), ["run exit 0", "exit code: 0"]);
+    }
+
+    /// Interrupted work must stay visible, and a hidden notice or an ordinary turn end still breaks adjacency
+    /// even if the user sees no row at that boundary.
+    #[test]
+    fn exploration_stops_at_every_non_member() {
+        for middle in [
+            vec![prompt("prompt")],
+            vec![thought("thinking")],
+            vec![DirectAgentOutput::AssistantTextDelta {
+                text: "reply".into(),
+            }],
+            vec![notice(NoticeKind::CheckoutPrep, "hidden")],
+            vec![DirectAgentOutput::PermissionResolved {
+                request_id: "request".into(),
+                outcome: PermissionOutcome::Cancelled,
+            }],
+            vec![restarted()],
+            vec![DirectAgentOutput::OutputGap { omitted: None }],
+            vec![DirectAgentOutput::TurnStarted {
+                turn: 2,
+                started_at_ms: 1,
+            }],
+            vec![DirectAgentOutput::TurnFinished {
+                turn: 1,
+                stop_reason: StopReason::EndTurn,
+                finished_at_ms: 1,
+            }],
+            vec![DirectAgentOutput::Exited {
+                code: Some(0),
+                signal: None,
+            }],
+            vec![read_call("middle")],
+            vec![
+                read_call("middle"),
+                DirectAgentOutput::ToolCallFinished {
+                    id: "middle".into(),
+                    outcome: ToolOutcome::Failed,
+                    body: None,
+                },
+            ],
+            vec![
+                read_call("middle"),
+                DirectAgentOutput::ToolCallFinished {
+                    id: "middle".into(),
+                    outcome: ToolOutcome::Cancelled,
+                    body: None,
+                },
+            ],
+            vec![tool("middle", ToolKind::Think), finished("middle")],
+            vec![tool("middle", ToolKind::Fetch), finished("middle")],
+        ] {
+            let mut events = vec![read_call("a"), finished("a")];
+            events.extend(middle.clone());
+            events.extend([tool("b", ToolKind::Search), finished("b")]);
+            let mut t = Transcript::default();
+            t.apply(snapshot(events));
+            let labels = texts(&t.rows());
+            assert_eq!(labels.first().unwrap(), "read src/main.rs", "{middle:?}");
+            assert_eq!(labels.last().unwrap(), "search b", "{middle:?}");
+        }
+    }
+
+    /// A short tool with a distinct title, so an expanded group can be checked by the order of its members.
+    fn tool(id: &str, kind: ToolKind) -> DirectAgentOutput {
+        DirectAgentOutput::ToolCallStarted {
+            id: id.into(),
+            kind,
+            title: id.into(),
+            locations: vec![],
+            body: vec![],
+        }
+    }
+
+    /// Old checkpoints can reuse a call ID. A click on the second group must open just that group, and
+    /// rebuilding the same suffix must keep the two choices separate.
+    #[test]
+    fn a_reused_id_does_not_toggle_another_group() {
+        let mut t = Transcript::default();
+        let events = vec![
+            read_call("shared"),
+            finished("shared"),
+            read_call("b"),
+            finished("b"),
+            prompt("next"),
+            read_call("shared"),
+            finished("shared"),
+            read_call("d"),
+            finished("d"),
+        ];
+        t.apply(snapshot(events.clone()));
+        assert_eq!(texts(&t.rows()), ["2 reads", "next", "2 reads"]);
+        toggle_row(&mut t, 2);
+        let expected = [
+            "2 reads",
+            "next",
+            "2 reads",
+            "read src/main.rs",
+            "read src/main.rs",
+        ];
+        assert_eq!(texts(&t.rows()), expected);
+        assert_eq!(t.fold_rows(), 2);
+        t.apply(snapshot(events));
+        assert_eq!(texts(&t.rows()), expected);
+    }
+
+    /// The first group can disappear between draw and dispatch. Even with only one remaining match for
+    /// the old ID, a click on the removed heading must leave the other group alone.
+    #[test]
+    fn a_trimmed_group_cannot_redirect_a_stale_click() {
+        let mut t = Transcript::default();
+        let big = "x".repeat(MAX_ITEM_BYTES / 2 + 1);
+        t.apply(snapshot(vec![
+            read_call("shared"),
+            finished("shared"),
+            read_call("a"),
+            finished("a"),
+            prompt(&big),
+            read_call("shared"),
+            finished("shared"),
+            read_call("b"),
+            finished("b"),
+        ]));
+        let rows = t.rows();
+        assert_eq!(rows.len(), 3);
+        let first = rows[0].drawer.clone().unwrap();
+        let second = rows[2].drawer.clone().unwrap();
+        t.apply(prompt(&big));
+        let trimmed = t.rows();
+        assert_eq!(trimmed.len(), 3);
+        assert_eq!(trimmed[1].drawer.as_ref(), Some(&second));
+        t.toggle(&first.key, first.open);
+        assert_eq!(t.rows(), trimmed);
+        t.toggle(&second.key, second.open);
+        assert_eq!(t.rows().len(), 5);
+    }
+
+    /// An unfinished call can separate two groups long enough for the user to make opposite choices. Finishing
+    /// it preserves those choices, and opening one drawer keeps it visible even if the neighboring group closes.
+    #[test]
+    fn a_late_finish_respects_conflicting_group_and_individual_folds() {
+        let mut t = Transcript::default();
+        for id in ["a", "b", "c", "d", "e"] {
+            t.apply(tool(id, ToolKind::Read));
+            if id != "c" {
+                t.apply(finished(id));
+            }
+        }
+        assert_eq!(texts(&t.rows()), ["2 reads", "read c", "2 reads"]);
+        toggle_row(&mut t, 2);
+        toggle_row(&mut t, 2);
+        toggle_row(&mut t, 0);
+        t.apply(finished("c"));
+        assert_eq!(
+            texts(&t.rows()),
+            ["3 reads", "read a", "read b", "read c", "2 reads"]
+        );
+        toggle_row(&mut t, 3);
+        assert_eq!(
+            texts(&t.rows()),
+            ["2 reads", "read a", "read b", "read c", "2 reads"]
+        );
+        toggle_row(&mut t, 0);
+        assert_eq!(texts(&t.rows()), ["2 reads", "read c", "2 reads"]);
+        assert_eq!(t.rows().len().cast_signed() - t.fold_rows(), 5);
+    }
+
+    /// A snapshot can lose every original member. Members that joined after the click still carry the choice,
+    /// independently of the original leading id and the folds on their own drawers.
+    #[test]
+    fn appended_members_remember_their_group_across_a_snapshot_cut() {
+        let mut t = Transcript::default();
+        t.apply(snapshot(vec![
+            read_call("a"),
+            finished("a"),
+            tool("b", ToolKind::Search),
+            finished("b"),
+        ]));
+        assert_eq!(texts(&t.rows()), ["1 read, 1 search"]);
+        toggle_row(&mut t, 0);
+        let suffix = vec![
+            tool("c", ToolKind::Search),
+            finished("c"),
+            tool("d", ToolKind::Read),
+            finished("d"),
+        ];
+        for event in suffix.clone() {
+            t.apply(event);
+        }
+        assert_eq!(t.rows().len(), 5);
+        let DirectAgentOutput::Snapshot(mut cut) = snapshot(suffix) else {
+            unreachable!()
+        };
+        cut.earlier_omitted = true;
+        t.apply(DirectAgentOutput::Snapshot(cut));
+        assert_eq!(
+            &texts(&t.rows())[1..],
+            ["1 read, 1 search", "search c", "read d"]
+        );
+    }
+
+    /// Expanding reasoning should work just like expanding a tool. Additional chunks and replay keep the full body,
+    /// and collapsing the preview leaves the drawer itself open.
+    #[test]
+    fn a_full_thought_stays_full_across_growth_and_replay() {
+        let mut t = Transcript::default();
+        let first = thought(&"line\n".repeat(15));
+        t.apply(first.clone());
+        toggle_row(&mut t, 0);
+        assert_eq!(texts(&t.rows())[13], "… 2 more lines");
+        toggle_row(&mut t, 13);
+        let tail = thought("tail");
+        t.apply(tail.clone());
+        assert_eq!(texts(&t.rows())[15], "tail");
+        t.apply(snapshot(vec![first, tail]));
+        assert_eq!(texts(&t.rows())[15], "tail");
+        toggle_row(&mut t, 16);
+        assert_eq!(texts(&t.rows())[13], "… 3 more lines");
     }
 
     fn texts(rows: &[Row]) -> Vec<String> {
@@ -2434,7 +2887,8 @@ mod tests {
     /// caps it and says how much is hidden.
     ///
     /// Spec: an edit whose changed region is 20 lines shows its path and 11 changed lines (12 body lines), then
-    /// "… 9 more lines"; its stat counts every added and removed line.
+    /// "… 9 more lines". Expanding shows every changed line and collapsing restores the preview. Neither counts
+    /// as new output, and the stat counts every added and removed line.
     #[test]
     fn an_open_drawer_is_capped_and_says_what_it_hides() {
         let mut transcript = Transcript::default();
@@ -2458,6 +2912,12 @@ mod tests {
             texts(&rows).last().map(String::as_str),
             Some("… 9 more lines")
         );
+        toggle_row(&mut transcript, 13);
+        assert_eq!(texts(&transcript.rows())[21], "+ line 19");
+        assert_eq!(transcript.fold_rows(), 9);
+        toggle_row(&mut transcript, 22);
+        assert_eq!(transcript.rows(), rows);
+        assert_eq!(transcript.fold_rows(), 0);
     }
 
     /// Why: the turn header shows the plan's progress (`plan n/m`), and the composer queues prompts only while a turn
@@ -2621,7 +3081,9 @@ mod tests {
         };
         let mut transcript = Transcript::default();
         transcript.apply(snapshot(whole));
-        let first = fold_key(&thought_at(&transcript, "new first")).expect("a drawer");
+        let Item::Thought { key: first, .. } = thought_at(&transcript, "new first") else {
+            unreachable!("thought_at returns a thought")
+        };
         transcript.toggle(&first, false);
         let opened = |transcript: &Transcript, text: &str| {
             transcript.open(&thought_at(transcript, text)) == Some(true)
@@ -3182,8 +3644,8 @@ mod tests {
     /// Spec: replaying a carried transcript whose earlier run left a read and an edit open, finished another read, and
     /// reported a read started twice whose finish closed only the later drawer, then the separator and a new run's open
     /// read, leaves the earlier run's open calls (the first drawer of the twice-started read included) cancelled, its
-    /// finished reads completed and the new run's read still running; the byte count still matches the items, and the cancelled read
-    /// folds as a finished read does, so only the running read shows its body.
+    /// finished reads completed and the new run's read still running. The byte count still matches the items, and
+    /// the cancelled reads fold individually, so only the running read shows its body.
     #[test]
     fn a_restart_closes_the_earlier_runs_open_tool_calls() {
         let edit = |id: &str| DirectAgentOutput::ToolCallStarted {

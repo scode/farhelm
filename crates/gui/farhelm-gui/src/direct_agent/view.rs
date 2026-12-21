@@ -222,8 +222,8 @@
 //! upload strip's while it shows: capped at two lines' room, it is a scroll stop too, named by every line it holds.
 //! The view's own focus handle
 //! is no tab stop (see "Focus"). A press on the transcript still sends focus to the editor, since the
-//! innermost focus target under a press wins and the transcript's own is the view's handle. A drawer's head folds and
-//! opens by click only: rows take no focus, so a keyboard user reads a folded drawer's summary but cannot open it.
+//! innermost focus target under a press wins and the transcript's own is the view's handle. Group headings,
+//! drawer heads and body previews toggle by click only. None adds a tab stop between the editor and transcript.
 //!
 //! ## Links
 //!
@@ -270,11 +270,9 @@
 //! model trims its oldest items now and then (see the transcript model's "Bounds and the view's cache"), and a fold
 //! adds or removes a drawer's body (the user's, or a read folding as it finishes), as a phase change does the startup
 //! notices it hides or shows again; the count adds back the rows trims dropped and takes out the rows fold changes
-//! added, so neither hides what arrived nor passes for it. For a reader scrolled up, rows that leave above them (a
-//! trim's, or startup notices the agent becoming ready hides) also move the offset by the height they had in the last
-//! layout, so the text under the reader stays put. The model says which rows of the last layout left, by their place
-//! in it, as long as every change since only removed rows or appended them; after any other (a fold, a call above the
-//! newest item changing), it cannot, and only a trim is measured, by its count. A snapshot's rebuild replaces
+//! added. To keep a scrolled-up reader's place across folds and trims, the model matches each item's old row range
+//! with its current one. The first surviving visible row anchors the scroll offset using both frames' actual layouts,
+//! so a newly expanded body can wrap to any height. A snapshot's rebuild replaces
 //! every row, and a reattach's snapshot can bring back rows a trim had dropped, so the count is rebased as the snapshot
 //! is applied: the rows counted as new just before it are still counted after it, whether or not a frame was drawn in
 //! between (the view goes on receiving output while a shell tab or another session is in front). Rows that arrived
@@ -729,6 +727,32 @@ pub(crate) const CHIP_ID: &str = "direct-agent-chip";
 pub(crate) const CHIPS_ID: &str = "direct-agent-chips";
 pub(crate) const SELECTION_ID: &str = "direct-agent-select";
 
+/// A group heading shares its first member's occurrence. A preview toggle shares its drawer's.
+/// Keep these controls distinct when a preceding fold moves them to new rows.
+pub(super) fn control_id(
+    component: &'static str,
+    drawer: &super::transcript::DrawerHead,
+) -> SharedString {
+    use super::transcript::FoldKey;
+    let kind = match drawer.key {
+        FoldKey::Group(_) => "group",
+        FoldKey::Full(_) => "body",
+        FoldKey::Tool(_) | FoldKey::Thought { .. } => "head",
+    };
+    format!("{component}-{kind}-{}", drawer.occurrence).into()
+}
+
+/// A line can move when another drawer opens. The preview toggle can move even within its own item.
+fn row_element_id(component: &'static str, row: &Row) -> ElementId {
+    match (&row.drawer, row.source) {
+        (Some(drawer), _) => ElementId::Name(control_id(component, drawer)),
+        (None, Some((item, line))) => {
+            ElementId::Name(format!("{component}-text-{item}-{line}").into())
+        }
+        (None, None) => ElementId::Name(format!("{component}-cut").into()),
+    }
+}
+
 /// How long a permission request must have been on screen before a key or a click answers it (see "Answering by key"
 /// in the module docs): long enough that a key or click already on its way as the request arrived, or as it changed,
 /// is not taken as an answer, short enough not to slow a user who read it.
@@ -980,21 +1004,75 @@ impl Closed {
 struct RowCache {
     generation: u64,
     rows: Vec<Row>,
+    positions: super::transcript::SinceDraw,
     sentences: Vec<(HostSentence, Vec<LinkTarget>)>,
 }
 
-/// What the last draw laid out, which the next one compares with to keep a scrolled-up reader's place across a trim
-/// (see "Following the newest rows" in the module docs).
-#[derive(Clone, Copy, Default)]
-struct Drawn {
-    /// The model's [`Transcript::trimmed_rows`] then.
-    trimmed: usize,
-    /// Whether the rows began with the "Earlier transcript not shown" marker.
-    marker: bool,
-    /// How many of the scroller's children came before the rows: the experimental notice, when drawn.
-    lead: usize,
-    /// How many model rows were drawn, the marker included.
-    rows: usize,
+/// The reader's first surviving row in the new layout, and its old distance from the top of the viewport.
+struct ReaderAnchor {
+    row: usize,
+    offset: Pixels,
+    layout: Rc<Cell<Option<gpui::LayoutId>>>,
+}
+
+/// Share just the anchor row's layout id with the scroller. The id exists after layout is requested, so the
+/// scroller can read this row's new position before prepaint applies the offset, even if rows above it wrap.
+struct AnchoredRow {
+    child: AnyElement,
+    layout: Rc<Cell<Option<gpui::LayoutId>>>,
+}
+
+impl IntoElement for AnchoredRow {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl gpui::Element for AnchoredRow {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, ()) {
+        let id = self.child.request_layout(window, cx);
+        self.layout.set(Some(id));
+        (id, ())
+    }
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
 }
 
 /// Reopening the editor invalidates a refusal about the agent's state. It says nothing about a refused batch.
@@ -1359,14 +1437,9 @@ pub struct DirectAgentView {
     /// as new before it (one that hides startup notices, or replaces history whose drawers the reader opened) rebases
     /// it below zero. Clamped there, it shrank the count carried across the snapshot (R-Q76YA).
     seen_end: isize,
-    /// What the last draw laid out.
-    drawn: Drawn,
     /// The transcript's scroll offset as the last frame left it, after GPUI's clamp and scroll to the bottom, recorded
     /// by a canvas drawn after the transcript: an offset that differs at the next draw is the user's scrolling.
     drawn_offset: Rc<Cell<Pixels>>,
-    /// A snapshot rebuilt the rows since the last draw, so the last layout says nothing about where a reader's rows
-    /// went.
-    rebuilt: bool,
     /// The user asked for the newest rows (sent a prompt, pressed the pill): the next draw follows them again, whatever
     /// scrolling it finds.
     jump: bool,
@@ -1499,9 +1572,7 @@ impl DirectAgentView {
             scroll: ScrollHandle::new(),
             following: true,
             seen_end: 0,
-            drawn: Drawn::default(),
             drawn_offset: Rc::new(Cell::new(px(0.))),
-            rebuilt: false,
             jump: false,
             retired,
             // No tab stop: see "Focus" in the module docs.
@@ -2179,7 +2250,6 @@ impl DirectAgentView {
             // A rebuild may lay the rows out differently, so a selection by row no longer names what was selected, and
             // the last layout no longer says where a reader's rows went.
             self.selection = None;
-            self.rebuilt = true;
             if self.caught_up {
                 self.went_live(cx);
             }
@@ -4565,9 +4635,9 @@ impl DirectAgentView {
     /// docs). A selection survives only while every row up to its last is what it was: rows above it that changed (a
     /// fold, a dropped oldest item) would leave it naming other rows than the ones the user selected.
     ///
-    /// A row equal to the row at the same index before keeps its sentence and link targets. Both are made for that
-    /// index (the element id, the links' row), so reuse is by index, never by content alone; a trim shifts every index
-    /// and rebuilds all, which the model's slack keeps rare.
+    /// A row equal to the row at the same index before keeps its sentence and link targets. The links
+    /// refer to that index even when the control itself has a stable id. A trim shifts every index and
+    /// rebuilds all, which the model's slack keeps rare.
     fn refresh_rows(&mut self) {
         let generation = self.transcript.generation();
         if self
@@ -4577,7 +4647,7 @@ impl DirectAgentView {
         {
             return;
         }
-        let rows = self.transcript.rows();
+        let (rows, positions) = self.transcript.layout();
         if let (Some(selection), Some(old)) = (self.selection, &self.cache) {
             let last = *selection.rows().end();
             if rows.get(..=last).is_none() || old.rows.get(..=last) != rows.get(..=last) {
@@ -4596,12 +4666,13 @@ impl DirectAgentView {
                 let kept = (old_rows.get(index) == Some(row))
                     .then(|| old_sentences.get_mut(index).and_then(Option::take))
                     .flatten();
-                kept.unwrap_or_else(|| sentence(ElementId::named_usize(ROW_ID, index), index, row))
+                kept.unwrap_or_else(|| sentence(row_element_id(ROW_ID, row), index, row))
             })
             .collect();
         self.cache = Some(RowCache {
             generation,
             rows,
+            positions,
             sentences,
         });
     }
@@ -4860,6 +4931,16 @@ impl DirectAgentView {
         self.metrics.char_width() * 2.
     }
 
+    /// A click carries the state the reader saw. Output can arrive before the next frame and move that row.
+    pub(super) fn toggle_drawer(
+        &mut self,
+        drawer: &super::transcript::DrawerHead,
+        cx: &mut Context<Self>,
+    ) {
+        self.transcript.toggle(&drawer.key, drawer.open);
+        cx.notify();
+    }
+
     /// One transcript row: the gutter mark, the row's sentence ([`sentence`]), and its stat right-aligned and dim, on
     /// the selection's tint when selected and a faint well inside a code block, with the row's links as drawn. A press
     /// starts a row selection; a drawer's head folds or opens its drawer on a click, but not at the end of a drag and
@@ -4891,7 +4972,7 @@ impl DirectAgentView {
             .selected_rows()
             .is_some_and(|selected| selected.contains(&index));
         let line = div()
-            .id(ElementId::named_usize(SELECTION_ID, index))
+            .id(row_element_id(SELECTION_ID, row))
             .debug_selector(move || format!("{SELECTION_ID}-{index}"))
             .when(row.block == Block::Code, |line| {
                 line.bg(tone_color(Tone::Dim).opacity(0.15))
@@ -4932,16 +5013,25 @@ impl DirectAgentView {
             .child(line);
         let element = match row.drawer.clone() {
             Some(drawer) => {
-                let id: SharedString = format!("{DRAWER_ID}-{index}").into();
+                let help: SharedString = match &drawer.key {
+                    super::transcript::FoldKey::Full(_) if drawer.open => format!(
+                        "Show only the first {} lines",
+                        super::transcript::DRAWER_LINES
+                    )
+                    .into(),
+                    super::transcript::FoldKey::Full(_) => "Show every line".into(),
+                    super::transcript::FoldKey::Group(_) => {
+                        "Show or hide individual tool calls".into()
+                    }
+                    _ => DRAWER_HELP.into(),
+                };
+                let id = control_id(DRAWER_ID, &drawer);
                 // Through the shared click filter like every control (R-CEG08), although the head never takes
                 // focus today, so a key's synthetic click cannot reach it.
                 let head = activate_on_click(
                     div()
                         .id(ElementId::Name(id.clone()))
-                        .debug_selector({
-                            let id = id.clone();
-                            move || id.to_string()
-                        })
+                        .debug_selector(move || format!("{DRAWER_ID}-{index}"))
                         .cursor_pointer(),
                     Some(Rc::new(cx.listener(
                         move |view, event: &gpui::ClickEvent, _, cx| {
@@ -4956,22 +5046,13 @@ impl DirectAgentView {
                             // No selection to drop: the guard above returned while there was one. A selection made
                             // later is checked against the changed rows by `refresh_rows`. The row's own drawn state
                             // goes with the key, so the click flips the drawer it landed on.
-                            view.transcript.toggle(&drawer.key, drawer.open);
-                            cx.notify();
+                            view.toggle_drawer(&drawer, cx);
                         },
                     ))),
                 )
                 .child(line);
-                with_hover_help(
-                    head,
-                    &id,
-                    &HoverHelp::tooltip(DRAWER_HELP),
-                    true,
-                    None,
-                    window,
-                    cx,
-                )
-                .into_any_element()
+                with_hover_help(head, &id, &HoverHelp::tooltip(help), true, None, window, cx)
+                    .into_any_element()
             }
             None => line.into_any_element(),
         };
@@ -5842,14 +5923,13 @@ impl DirectAgentView {
         rows
     }
 
-    /// Decide whether the transcript follows its newest rows this frame, keep a scrolled-up reader's place across a
-    /// trim, and count for the pill the rows appended since the reader last saw the bottom (see "Following the newest
-    /// rows" in the module docs). `rows` is how many model rows this frame draws. Runs before the frame lays the rows
-    /// out, so the scroll offset and the item bounds it reads are the last frame's.
+    /// Decide whether to follow the newest rows and count the rows appended since the reader last saw the bottom.
+    /// Otherwise return a surviving visible row to anchor the next layout. A snapshot replaces the old positions,
+    /// so even a first ready snapshot hiding notices leaves the offset alone (R-Q76YA).
     ///
     /// While following it scrolls to the bottom on every frame, not only when rows were added: a reply streaming into
     /// its last row grows that row by wrapping, which adds no row, and would otherwise slide below the view.
-    fn follow_tail(&mut self, rows: usize) -> usize {
+    fn follow_tail(&mut self, rows: usize) -> (usize, Option<ReaderAnchor>) {
         // Compared as plain numbers: GPUI orders `Pixels` totally, which puts -0 below +0, and its clamp leaves -0 at
         // the top of a transcript that cannot scroll, so a +0 there would read as a scroll up of nothing.
         //
@@ -5872,41 +5952,31 @@ impl DirectAgentView {
         if std::mem::take(&mut self.jump) {
             self.following = true;
         }
-        let trimmed = self.transcript.trimmed_rows();
-        let marker = self.transcript.earlier_omitted();
-        // After a rebuild the last layout says nothing about the new rows, so nothing is moved. That includes a
-        // reattach whose snapshot first says the agent is ready, hiding startup notices above a scrolled-up reader:
-        // the rows under the reader move up by the notices' height, an accepted gap (R-Q76YA).
-        let rebuilt = std::mem::take(&mut self.rebuilt);
-        if !rebuilt && !self.following {
-            // Rows gone from the top alone, as many as the trims since the last draw dropped, are what the count-based
-            // `keep_place` handles in constant time; only rows hidden among others need the walk over the last layout.
-            // `gone` is ascending and unique, so it is that prefix exactly when its last entry is its length less one.
-            let dropped = trimmed.saturating_sub(self.drawn.trimmed);
-            match self.transcript.gone_since_draw() {
-                Some(gone)
-                    if !(gone.len() == dropped
-                        && gone.last().is_none_or(|&last| last + 1 == gone.len())) =>
-                {
-                    let gone = gone.to_vec();
-                    self.keep_place_over(&gone, marker);
-                }
-                _ => self.keep_place(trimmed, marker),
+        let anchor = self.cache.as_ref().and_then(|cache| {
+            let previous = self.transcript.mark_drawn(cache.positions.clone());
+            if self.following {
+                return None;
             }
-        }
-        // From here on, rows that leave are told by their place in this frame's rows.
-        self.transcript.mark_drawn(rows - usize::from(marker));
-        self.drawn = Drawn {
-            trimmed,
-            marker,
-            lead: usize::from(self.experimental),
-            rows,
-        };
+            // GPUI may return the preceding child at an exact row boundary. Use the first row with visible ink.
+            let lead = usize::from(self.experimental);
+            let mut top = self.scroll.top_item();
+            let viewport = self.scroll.bounds().top() - self.scroll.offset().y;
+            if self.scroll.bounds_for_item(top)?.bottom() <= viewport {
+                top += 1;
+            }
+            let (old, row) = previous.survivor(&cache.positions, top.saturating_sub(lead))?;
+            let offset = self.scroll.bounds_for_item(old + lead)?.top() - viewport;
+            Some(ReaderAnchor {
+                row,
+                offset,
+                layout: Rc::default(),
+            })
+        });
         if self.following {
             self.scroll.scroll_to_bottom();
             self.seen_end = self.appended(rows);
         }
-        self.unread(rows)
+        (self.unread(rows), anchor)
     }
 
     /// The pill's count: the rows appended since the reader last saw the bottom, given that the model lays out as
@@ -5928,75 +5998,6 @@ impl DirectAgentView {
         let trimmed = self.transcript.trimmed_rows();
         let marker = self.transcript.earlier_omitted();
         (trimmed + rows).cast_signed() - isize::from(marker) - self.transcript.fold_rows()
-    }
-
-    /// Rows of the last layout left (`gone`, by their index among its rows, the marker left out): a trim dropped them,
-    /// or the agent becoming ready hid its startup notices. Keep a scrolled-up reader's place: the first row the reader
-    /// still sees, the topmost one of the last layout that stays and reached below the viewport's top, keeps its place
-    /// on screen, so the offset moves by the height the gone rows above it had in the last layout, less the marker's
-    /// when a trim added it. Each gone row counts once, whatever removed it. Does nothing when the last layout did not
-    /// hold a row it needs (they were added and removed between two frames).
-    fn keep_place_over(&mut self, gone: &[usize], marker: bool) {
-        if gone.is_empty() {
-            return;
-        }
-        let first = self.drawn.lead + usize::from(self.drawn.marker);
-        let drawn = self.drawn.rows - usize::from(self.drawn.marker);
-        // GPUI keeps a row's layout bounds before the scroll offset applies, so the viewport's top in those terms is
-        // its top less the (negative) offset.
-        let top = self.scroll.bounds().top() - self.scroll.offset().y;
-        let mut shift = px(0.);
-        for index in 0..drawn {
-            let Some(bounds) = self.scroll.bounds_for_item(first + index) else {
-                return;
-            };
-            if gone.binary_search(&index).is_ok() {
-                shift += bounds.size.height;
-            } else if bounds.bottom() > top {
-                break;
-            }
-        }
-        // The marker a trim added was not in the last layout; it is one line tall.
-        if marker && !self.drawn.marker {
-            shift -= self.metrics.line_height();
-        }
-        if shift == px(0.) {
-            return;
-        }
-        let offset = self.scroll.offset();
-        self.scroll
-            .set_offset(point(offset.x, (offset.y + shift).min(px(0.))));
-    }
-
-    /// A trim dropped rows above a reader who scrolled up, when the transcript cannot say which rows of the last layout
-    /// left (see [`DirectAgentView::keep_place_over`]): move the offset by the height those rows had in the last
-    /// layout, less the marker's when the trim added it, so the rows under the reader stay where they were. Does
-    /// nothing when the last layout did not hold every dropped row (they were added and dropped between two frames).
-    fn keep_place(&mut self, trimmed: usize, marker: bool) {
-        let dropped = trimmed.saturating_sub(self.drawn.trimmed);
-        if dropped == 0 {
-            return;
-        }
-        let first = self.drawn.lead + usize::from(self.drawn.marker);
-        if first + dropped >= self.drawn.lead + self.drawn.rows {
-            return;
-        }
-        let (Some(gone), Some(kept)) = (
-            self.scroll.bounds_for_item(first),
-            self.scroll.bounds_for_item(first + dropped),
-        ) else {
-            return;
-        };
-        // The marker the trim added was not in the last layout; it is one line tall.
-        let added = if marker && !self.drawn.marker {
-            self.metrics.line_height()
-        } else {
-            px(0.)
-        };
-        let offset = self.scroll.offset();
-        let shift = kept.top() - gone.top() - added;
-        self.scroll
-            .set_offset(point(offset.x, (offset.y + shift).min(px(0.))));
     }
 }
 
@@ -6106,7 +6107,7 @@ impl Render for DirectAgentView {
         });
         self.refresh_rows();
         let row_count = self.cache.as_ref().map_or(0, |cache| cache.rows.len());
-        let new_lines = self.follow_tail(row_count);
+        let (new_lines, anchor) = self.follow_tail(row_count);
         let experimental = self.experimental.then(|| {
             self.line(
                 Mark::Notice.glyph(),
@@ -6122,7 +6123,23 @@ impl Render for DirectAgentView {
                 .iter()
                 .zip(&cache.sentences)
                 .enumerate()
-                .map(|(index, (row, sentence))| self.row(index, row, sentence, window, cx))
+                .map(|(index, (row, sentence))| {
+                    let (child, links) = self.row(index, row, sentence, window, cx);
+                    if let Some(anchor) = &anchor
+                        && index == anchor.row
+                    {
+                        (
+                            AnchoredRow {
+                                child,
+                                layout: anchor.layout.clone(),
+                            }
+                            .into_any_element(),
+                            links,
+                        )
+                    } else {
+                        (child, links)
+                    }
+                })
                 .unzip(),
             None => (Vec::new(), Vec::new()),
         };
@@ -6214,7 +6231,24 @@ impl Render for DirectAgentView {
         let transcript = div()
             .id(TRANSCRIPT_STOP_ID)
             .debug_selector(|| TRANSCRIPT_STOP_ID.into())
-            .size_full();
+            .size_full()
+            // This canvas must prepaint before the scroller. GPUI then clamps the corrected offset to this frame's
+            // bounds and the offset recorder sees that final value, just as for a scroll to the bottom.
+            .children(anchor.map(|anchor| {
+                let scroll = self.scroll.clone();
+                canvas(
+                    move |bounds, window, _| {
+                        if let Some(layout) = anchor.layout.get() {
+                            let top = window.layout_bounds(layout).top() - bounds.top();
+                            scroll.set_offset(point(scroll.offset().x, anchor.offset - top));
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .size_0()
+            }));
         let transcript = if self.inert {
             transcript.child(scroller)
         } else {
