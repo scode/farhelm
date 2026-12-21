@@ -88,8 +88,8 @@ code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/sto
   `session::observe_current`.
 - R-EKCCH: The selected session survives a reset by ID if the new snapshot still has it; it is kept outside the
   UI-session owner in a foundation that is not a device-local preferences store.
-- R-ZX8CM: Appearance, sidebar width, host rail, status sounds and terminal text size are helm preferences, so they come
-  back with the new snapshot after a reset.
+- R-ZX8CM: Appearance, sidebar width, host rail, status sounds, terminal text size and voice dictation settings are helm
+  preferences, so they come back with the new snapshot after a reset.
 - R-J76YW: The store holds only helm state; half-typed drafts, open dialogs and menus do not survive a reset, and going
   inert closes every layer.
 - R-B403W: The GUI has no lost-reply reconciliation, retry keys, request fences or outcome-unknown reports for commands.
@@ -201,7 +201,9 @@ test:crates/gui/farhelm-gui/src/session_tests.rs::the_selected_session_survives_
 ### R-ZX8CM: Settings are helm preferences
 
 Beyond R-F15FJ (settings come back with the rest of what the helm reports), this names the settings that might look
-per-device and are not: appearance, sidebar width, host rail, status sounds and terminal text size.
+per-device and are not: appearance, sidebar width, host rail, status sounds, terminal text size and the voice shortcut,
+preamble and pinned microphone. Even the microphone choice comes back from this helm after a reset, though it stays
+behind on export.
 
 enforced_by: review
 

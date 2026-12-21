@@ -69,6 +69,8 @@ feature's part too.
 - R-4ZP04: Seven nullable preference columns hold the former per-device settings, unset by default with fixed defaults
   (columns, ranges and defaults in detail).
 - R-BJJ4N: The SSH question sound has its own nullable `sound_ssh_sign_in` boolean; unset means on.
+- R-D864S: PUT rejects invalid voice fields (R-TQJ0F) without checking mic presence. Invalid stored fields read as unset
+  independently. Only the shortcut and preamble travel (R-BP6YV).
 
 **Upgrade highlights**
 
@@ -237,6 +239,21 @@ test:crates/farhelm-helm/src/store.rs::schema_85_adds_unset_former_device_settin
 Beyond R-XJ4F9 (the sound switches are shared helm preferences).
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::schema_90_adds_an_unset_ssh_sign_in_sound, review
+
+### R-D864S: Voice dictation preferences
+
+Upgrade adds three unset nullable text columns. Older helms refuse the upgraded `helm.db`. PUT applies R-ZV6NH and
+rejects invalid values on every OS (R-TQJ0F). Invalid stored values read as unset.
+
+- `voice_shortcut` defaults to Right Option on macOS. Reject bare printable keys and fixed Farhelm shortcuts.
+- `voice_preamble` defaults to the built-in prompt. Allow up to 2,000 ASCII letters, digits, spaces and
+  `. , : ; ! ? ' " - _ ( ) /` in total, including at least one non-space.
+- `voice_input_device_uid` defaults to system input. Accept a nonempty CoreAudio UID up to 512 bytes without control
+  characters. Never check device presence, so unplugging the mic keeps the pin.
+
+enforced_by: test:crates/farhelm-helm/src/preferences.rs::voice_preferences_validate_and_clear_independently,
+test:crates/farhelm-helm/src/store.rs::schema_114_adds_unset_voice_preferences,
+test:crates/farhelm-helm/src/store.rs::invalid_voice_preferences_read_as_unset, review
 
 ### R-XN6RH: The highlights opt-out
 

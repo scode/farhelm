@@ -4,7 +4,7 @@
 //! permissions choice of successful structured launches, per-agent trust-hint dismissals,
 //! host confirmation choices, terminal web-link ownership, quick-launch template,
 //! number-key bindings, welcome dismissal, upgrade highlights, tunnel consent, desktop download-opening
-//! types, and contact reused after successful feedback. It also holds the
+//! types, voice dictation choices, and contact reused after successful feedback. It also holds the
 //! settings the old app kept per device: appearance, sidebar width, host rail
 //! expansion, the three status-sound switches and terminal text size. The
 //! maintainer decided on 2026-11-13 that these are shared helm preferences in
@@ -77,6 +77,7 @@ use axum::extract::State;
 use axum::response::IntoResponse;
 use farhelm_proto::feedback::FEEDBACK_CONTACT_MAX_CHARS;
 use farhelm_proto::ui_channel::{SIDEBAR_WIDTH_RANGE, TERMINAL_TEXT_SIZE_RANGE};
+use farhelm_proto::voice::{VoiceInputDeviceUid, VoicePreamble, VoiceShortcut};
 use farhelm_proto::{ErrorKind, SessionRef};
 use std::sync::Arc;
 
@@ -106,7 +107,7 @@ pub(crate) async fn get_preferences(State(state): State<Arc<AppState>>) -> impl 
 /// `last_selected` that is not a full session reference, a feedback contact
 /// beyond its code-point cap, an unknown appearance word, a sidebar width,
 /// idle timeout or terminal text size outside its range, a malformed upgrade release version,
-/// or an unmatchable download-opening list is a 400. The list is
+/// an invalid voice preference, or an unmatchable download-opening list is a 400. The list is
 /// normalized before the sparse write, so the next read names exactly the
 /// types the helm checks. 204 on success; the maintained visit history is
 /// available on the next GET rather than a second client write.
@@ -131,6 +132,32 @@ pub(crate) async fn put_preferences(
         return http_error(anyhow::Error::new(SupervisorError::helm(
             ErrorKind::InvalidRequest,
             "last_whats_new_release must be a semantic version".into(),
+        )));
+    }
+    // The desktop checks device availability when recording. A microphone
+    // can be unplugged without invalidating the user's choice of that UID.
+    if let Some(Some(value)) = &patch.voice_shortcut
+        && let Err(message) = VoiceShortcut::parse(value)
+    {
+        return http_error(anyhow::Error::new(SupervisorError::helm(
+            ErrorKind::InvalidRequest,
+            message.into(),
+        )));
+    }
+    if let Some(Some(value)) = &patch.voice_preamble
+        && let Err(message) = VoicePreamble::parse(value)
+    {
+        return http_error(anyhow::Error::new(SupervisorError::helm(
+            ErrorKind::InvalidRequest,
+            message.into(),
+        )));
+    }
+    if let Some(Some(value)) = &patch.voice_input_device_uid
+        && let Err(message) = VoiceInputDeviceUid::parse(value)
+    {
+        return http_error(anyhow::Error::new(SupervisorError::helm(
+            ErrorKind::InvalidRequest,
+            message.into(),
         )));
     }
     if let Some(Some(raw)) = &patch.open_extensions {
@@ -624,6 +651,51 @@ mod tests {
     /// rather than a `None` that a null would also decode to.
     async fn wire(harness: &rest_harness::Harness) -> serde_json::Value {
         serde_json::from_slice(&read_raw(harness).await).expect("the preference reply is JSON")
+    }
+
+    /// The three controls save independently. Each must preserve the other
+    /// two, accept an explicit reset, and refuse an entire patch on bad input.
+    /// A syntactically valid UID needs no matching hardware on the helm.
+    #[farhelm_testtrace::test]
+    async fn voice_preferences_validate_and_clear_independently() {
+        use serde_json::json;
+        let harness = rest_harness::idle_helm().await;
+        let mut expected = wire(&harness).await;
+        let fields = [
+            ("voice_shortcut", "f8", "x"),
+            ("voice_preamble", "Listen to this:", "unsafe\ntext"),
+            ("voice_input_device_uid", "disconnected-mic", "bad\tuid"),
+        ];
+        for (key, value, _) in fields {
+            assert!(expected.get(key).is_none());
+            let response = harness
+                .router()
+                .oneshot(put(json!({(key):value})))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+            expected[key] = json!(value);
+            assert_eq!(wire(&harness).await, expected);
+        }
+        for (key, _, invalid) in fields {
+            let response = harness
+                .router()
+                .oneshot(put(json!({(key):invalid, "compact":true})))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(wire(&harness).await, expected);
+        }
+        for (key, _, _) in fields {
+            let response = harness
+                .router()
+                .oneshot(put(json!({(key):null})))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+            expected.as_object_mut().unwrap().remove(key);
+            assert_eq!(wire(&harness).await, expected);
+        }
     }
 
     /// Seen is a typed, shared field: omission cannot undo a stored
@@ -1438,6 +1510,9 @@ mod tests {
                 show_whats_new: None,
                 check_announcements: None,
                 idle_auto_suspend_minutes: None,
+                voice_shortcut: None,
+                voice_preamble: None,
+                voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
@@ -1573,6 +1648,9 @@ mod tests {
                 show_whats_new: None,
                 check_announcements: None,
                 idle_auto_suspend_minutes: None,
+                voice_shortcut: None,
+                voice_preamble: None,
+                voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,

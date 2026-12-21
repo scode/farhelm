@@ -36,6 +36,8 @@ release's `farhelm internal install`.
   `org.scode.farhelm.desktop`), and `~/.local/bin/farhelm` is a symlink to the bundle's forwarder.
 - R-QSWBR: The bundle gives Farhelm its launcher identity, including Launch Services' single-instance activation (list
   in detail).
+- R-EERVM: Fresh installs and in-place updates write a nonempty `NSMicrophoneUsageDescription` string in the app's
+  Info.plist.
 - R-KR3ZZ: A fresh install builds the bundle privately and renames it into place; an update changes the existing bundle
   in place, never replacing it.
 - R-AHHJP: After its own locked install work returns, `install.sh` touches the bundle and re-registers it with
@@ -64,6 +66,14 @@ single-instance activation.
 Why: relaunching must activate the running app instead of racing it for the embedded helm's state.
 
 enforced_by: review
+
+### R-EERVM: The microphone permission prompt
+
+`install.sh` supplies the explanation macOS shows when Farhelm asks to record a voice prompt. Without it in
+Farhelm.app/Contents/Info.plist, macOS can terminate the app when it requests access. An update must supply it even when
+the previous release had no such key.
+
+enforced_by: check:scripts/test-install-sh.sh
 
 ### R-KR3ZZ: Fresh installs rename, updates change in place
 

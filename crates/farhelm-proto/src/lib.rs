@@ -160,6 +160,8 @@ pub mod notices;
 pub mod open_extensions;
 /// Host provisioning progress, as the helm serves it to the GUI.
 pub mod provisioning;
+/// Dictation preferences shared by the GUI, helm and configuration importer.
+pub mod voice;
 // The GUI's one ordered channel to the helm. Its docs are its own, for the
 // same rustdoc-link reason as `grid`.
 pub mod ui_channel;

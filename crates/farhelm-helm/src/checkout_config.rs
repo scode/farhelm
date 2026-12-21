@@ -3592,7 +3592,11 @@ mod tests {
                  DROP TABLE session_group_members;
                  DROP TABLE session_groups;
                  DROP TABLE session_blocked;
+                 -- Remove schemas 113's and 114's preference columns too so they get appended after schema 101's.
                  ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
+                 ALTER TABLE preferences DROP COLUMN voice_shortcut;
+                 ALTER TABLE preferences DROP COLUMN voice_preamble;
+                 ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
                  -- Schema 101 added the opt-out from network announcement checks.
                  ALTER TABLE preferences DROP COLUMN check_announcements;
                  -- Schema 95 added the remembered dismissals of the hook setup prompt and hint.

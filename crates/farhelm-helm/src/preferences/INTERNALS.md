@@ -1,7 +1,7 @@
 # Shared preferences: internals
 
-Rules for changing the preferences row: retired fields that must stay in place, and what each schema step that touched
-the row may and may not do to existing data. The steps themselves run in the helm store's migration ladder.
+This file covers which retired fields must stay in the preferences row, what each schema step may do to existing data
+and how configuration bundles handle voice preferences. The steps run in the helm store's migration ladder.
 
 ## Summary
 
@@ -20,6 +20,11 @@ the row may and may not do to existing data. The steps themselves run in the hel
 - R-XKYDT: The step that qualified `last_selected` (helm schema 64) keeps a bare value only when exactly one raw cached
   membership and a representable suffix qualify it, and clears it otherwise; spelling never supplies provenance.
 - R-65KQ9: A version-only synthetic rewind may clear an already-qualified `last_selected` rather than guess.
+
+**Export & import**
+
+- R-BP6YV: Export carries the effective voice shortcut and preamble. Inspection and import reject invalid voice settings
+  or any non-NULL microphone UID without quoting values. Import keeps the local microphone pin.
 
 ## Rules
 
@@ -71,3 +76,15 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::schema_64_qualifies_only_uni
 A version-only synthetic rewind re-runs the step over a database whose selection is already qualified.
 
 enforced_by: review
+
+### R-BP6YV: Voice preferences in a configuration bundle
+
+The bundle classification (R-3F6RH) carries the shortcut and preamble (`Column::Carried`). Export treats invalid stored
+values as unset, just as the live helm does (R-D864S), so the same build can import the bundle. Inspection and import
+use the same checks as PUT with fixed refusals that never quote a bundle value (R-XQSR9). Export writes NULL for the
+device UID (`Column::Reset("NULL")`, R-YDKKK). A non-NULL UID in a bundle is invalid. Import keeps the receiving helm's
+pin (R-YQD2C).
+
+enforced_by: test:crates/farhelm-helm/src/store/config_bundle.rs::export_carries_effective_voice_preferences,
+test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_per_install_preferences_and_resets_tunnel_consent,
+test:crates/farhelm-helm/src/store/config_bundle.rs::refusals_never_echo_bundle_values, review

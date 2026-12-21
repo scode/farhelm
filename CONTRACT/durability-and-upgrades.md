@@ -91,12 +91,11 @@ container and sandbox specifics are in the environments parts.
 - R-TJR3D: Downgrading across the profile removal and launch-kinds change is not supported; older releases cannot read
   the new launch records (accepted).
 - R-CC2S1: Configuration export includes ordinary SSH host outbound tunnels only on separate opt-in (validation and
-  replacement in detail). It produces a self-contained bundle of helm configuration without installation identity or
-  app-local files; only importing into the same Farhelm version is guaranteed, version mismatches warn bluntly that
-  undefined behavior may result and allow trying anyway through forward schema migration on a temporary copy, newer
-  schemas are refused untouched, and a confirmed import completely replaces active helm configuration except this
-  machine's own host's identity, sessions and permission grants, and a saved automatic remote-host update choice the
-  file leaves unset (detail).
+  replacement in detail). Installation identity, app-local files and per-install preferences such as the pinned
+  microphone stay on this machine. Only same-version imports of the self-contained bundle are guaranteed. Other versions
+  warn bluntly of possible undefined behavior and allow forward migration on a temporary copy. Newer schemas are refused
+  untouched. Confirmed import replaces the portable configuration, keeping this machine's own host identity, sessions,
+  permission grants and any saved automatic remote-host update choice the file leaves unset (detail).
 
 **The upgrade floor**
 
@@ -432,8 +431,9 @@ settings, recipes, shared preferences, alert settings, recent GitHub repositorie
 credentials (without them the ntfy topic stays behind too, so alerts arrive turned off, and recipes and SSH hosts keep
 their API endpoint base URLs but name no token). It leaves out what identifies this installation (its registry
 namespace, its own host's identity), this installation's sessions, its launch, folder and environment history, notices
-and announcements, its per-install preferences, and everything the desktop app keeps on its own machine (its window
-state, its device credential, its local settings files).
+and announcements, its per-install preferences and everything the desktop app keeps on its own machine (its window
+state, its device credential, its local settings files). The voice shortcut and preamble travel with the shared
+preferences. The pinned microphone stays on this machine, and import keeps the receiving machine's own choice.
 
 Ordinary SSH host outbound tunnels travel only if the user opts in separately in **Settings → Export & import**, which
 explains what those hosts can reach once connected (R-GTD84). A confirmed import takes the file's validated mappings
@@ -453,6 +453,7 @@ or unfinished work, the import is refused and names what must go first. An impor
 to the machine that exported the file, so its row offers Take over (R-QPEP8) before its sessions can be used here.
 
 enforced_by: test:crates/farhelm-helm/src/store/config_bundle.rs::an_older_bundle_is_migrated_on_a_temporary_copy,
+test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_per_install_preferences_and_resets_tunnel_consent,
 test:crates/farhelm-helm/src/store/config_bundle.rs::newer_and_zero_schemas_are_refused_before_confirmation,
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_this_machine_and_replaces_its_remote_hosts,
 test:crates/farhelm-helm/src/config_routes_tests.rs::a_version_mismatch_imports_only_when_the_request_accepts_it,

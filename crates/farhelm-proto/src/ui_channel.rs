@@ -906,6 +906,17 @@ pub struct Preferences {
     /// NULL uses the default policy; an empty string disables opening.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open_extensions: Option<String>,
+    /// One key or chord in the spelling accepted by [`crate::voice::VoiceShortcut`].
+    /// Unset selects Right Option.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_shortcut: Option<String>,
+    /// Text to send with each recording. Unset uses [`crate::voice::DEFAULT_VOICE_PREAMBLE`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_preamble: Option<String>,
+    /// A pinned CoreAudio input stays pinned while disconnected. Only an unset UID
+    /// follows the system default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_input_device_uid: Option<String>,
     /// One shared template name, independent of any editor's saved fields.
     /// A missing or deleted name is handled as no quick launch by clients.
     #[serde(skip_serializing_if = "Option::is_none")]
