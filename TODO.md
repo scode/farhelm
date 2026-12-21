@@ -93,6 +93,27 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   sandboxes (preserving transactional credential safety on Resume), and disk shrinks below an existing snapshot size
   failing until a manual snapshot rebuild. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
 
+- **Wave 2: base idle auto-suspend on the agent, not extra shell-tab child processes.** Stop treating running child
+  processes in extra shell tabs as an idle auto-suspend inhibitor so a background loop in a shell tab does not keep a
+  billed sandbox awake; judge session activity from the actual agent sessions (plus active typing, pending approvals,
+  and host operations). Remove the supervisor shell-tab child-process sampling (`TabInfo.has_running_children`,
+  `procs::tab_snapshot`, `tab_children_accounted_for`, `shell_idle`) and its Linux `CONFIG_PROC_CHILDREN` dependency,
+  and update `R-AM9XZ`, `R-0AT2H`, `R-655AB`, and in-app wording to match. Independent of the other Wave 2 plans. From
+  plan `disposable-auto-suspend`. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+
+- **Read and set Antigravity (ACP) permission modes through the non-deprecated `configOptions` `mode` option.** Migrate
+  Guarded setup and YOLO-latch mode observation/switching in `crates/farhelm-supervisor/src/direct_agent/acp.rs` and
+  `antigravity.rs` from relying solely on the deprecated `modes` / `session/set_mode` / `current_mode_update` interface
+  to ACP's documented `configOptions` (`id: "mode"`) mechanism and Google's documented mode IDs (keeping mid-turn
+  steering and `_meta.antigravity.systemPrompt.append` intact per the 2026-12-21 review decisions). From plan
+  `antigravity-acp-interface-audit`. Effort: `efforts/direct-agent-experience.md`.
+
+- **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated
+  on Antigravity advertising standard `sessionCapabilities.systemPrompt` append support. Keep sending
+  `_meta.antigravity.systemPrompt.append` until then so instruction delivery never breaks; once Antigravity supports the
+  standard top-level `systemPrompt` append field, prefer it over the undocumented `_meta` key (and drop the `_meta`
+  fallback once all supported CLI versions advertise standard support). From plan `antigravity-acp-interface-audit`.
+
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
   watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening
   Checkout Trash can send up to 2N reads in quick succession. Revisit the choice to wait for the pushed epoch after a
