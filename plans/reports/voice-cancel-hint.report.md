@@ -49,3 +49,61 @@ Opus 5.5 found that Escape could leave a recording active behind a menu and that
 different Escape shortcut. Both were corrected. Spec compliance was reviewed, then verified via delta review after
 fixing the half-second protection against a second Escape when a repeat or guarded tap cancels a new recording. Gemini 4
 Neon found no issues with the hint or screen reader announcement.
+
+### Landing
+
+#### What else landed
+
+This plan was the only one in its round. Since it branched, main gained only plan queue records, TODO entries and review
+queue entries; the two earlier voice plans (the microphone icon and the ten-minute recording limit) landed before it
+branched, and the executor built on them. The landing monitor and a separate reviewer each read the change against what
+main gained and found no interaction. The rebase left the change exactly as the executor delivered it.
+
+#### The landing's spec review
+
+Skipped, because every condition for skipping held: the executor's final spec review was complete and its one fix was
+verified by a follow-up review, this was the round's only plan, main gained only bookkeeping files, and the rebase did
+not change the plan's diff.
+
+#### Fixes the landing made
+
+None.
+
+#### Left for later
+
+Two review queue items from before this plan touch the dictation code it changed. The landing left both alone, because
+fixing or editing a queued item belongs to review triage, not to landing this plan. Carry these two cautions into the
+triage of those items:
+
+- The item about a voice error staying up after a chord with the dictation modifier: its pointers into the code predate
+  this change, and its suggested fix needs care. If the fix treats a dictation press that Farhelm refused (in a plain
+  shell tab, say) as a recording in progress, this plan's new rule would swallow the next key as a cancel, and the shell
+  tab would lose keys such as Right Option+Backspace.
+- The item about the recording bar's readiness not being announced to screen readers proposes announcing the readiness
+  text alone. Screen readers now hear the cancel hint as part of that label, so the fix should announce the whole label
+  or the hint goes unspoken.
+
+#### Checks
+
+Checks run now, on the plan rebased onto the latest main (ce8672e8):
+
+- On an arm64 Linux test machine, the whole desktop app library suite,
+  `cargo nextest run --locked -p farhelm-gui --lib`, passed 4697 tests (run ddf167e4-da88-4912-b237-405897f9c84f). The
+  executor had run only a filtered part of it, and this plan changes how every key press is routed before shortcuts see
+  it. The four skipped tests are the three screenshot comparisons, which need the reference pictures, and the agent-mark
+  image writer, which runs only on request.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter (319 delays, none
+  without a reason), `python3 releasing/check-changelog.py format`, `python3 -B scripts/spec-for check` (no errors),
+  `python3 -B scripts/todo-picker.py check` and `dprint check` on every changed Markdown file passed.
+
+Reused from the executor, whose delivered stack was 3a903cd9: the desktop app's clippy with warnings denied, and the
+screenshot evidence (the full Linux render, inspected in both themes, run 84a95af8-f1a1-4e55-98ba-332dc178da56, and the
+comparison of the two changed voice pictures, run dc46298a-47d3-4d07-aae2-f6ba479cf81e). The picture comparison itself
+ran before the executor's last Escape fix, which changed only key handling and tests (the executor's reasoning in its
+report). Since 3a903cd9, main gained only plan queue records, TODO entries and review queue entries, and the rebase left
+the change byte for byte as delivered, so those runs still cover what lands.
+
+Skipped: the helm, supervisor, protocol and end-to-end suites, because the change stays inside the desktop app. A native
+macOS build was skipped too: the Linux tests drive simulated key events and a fake microphone, which cover the routing
+this plan changes, though not native Mac key delivery, as the executor's report says. On-demand CI was not run; landing
+does not require it.
