@@ -32,6 +32,8 @@ where the reason is known; dated decisions and retired designs are in `spec-lore
   provider maps list; shared code never branches on individual harnesses or providers.
 - R-K9N6P: Direct agent integrations use only interfaces documented and intended for that use. Leave unsupported
   capabilities unavailable.
+- R-Y8JWQ: Choose the right wire design first, then bump the helm–supervisor protocol version if needed; never treat a
+  protocol bump as a design downside or distort a wire shape to avoid bumping.
 - R-S6GA7: Once the helm or a supervisor accepts a state-changing request, the server owns the work: a client that goes
   away loses the reply, never part of the work (limits in detail).
 - R-CWTPV: A handler that a disconnect can leave half done is fixed by moving its execution onto a server-owned task,
@@ -209,6 +211,18 @@ Don't extend the dependency or weaken permission checks while resolving it.
 
 Why: Depending on a harness's private implementation risks breaking on upgrade and stepping outside the provider's
 permitted use.
+
+enforced_by: review
+
+### R-Y8JWQ: Protocol bumps are not a design downside
+
+Make the right wire and behavior decision first, then bump `PROTOCOL_VERSION` whenever `R-GHG95`, `R-BHMV9` or `R-62WE3`
+require it. Never treat the need to bump the helm–supervisor protocol version as a downside of a design choice or a
+reason to invent sentinel values, auxiliary validity flags, deferred variants or contorted wire shapes just to stay on
+the current version.
+
+Why: Updating remote hosts is already part of an ordinary Farhelm upgrade (`R-HECB1`). Avoiding a bump buys nothing
+meaningful and leaves permanent protocol debt behind.
 
 enforced_by: review
 
