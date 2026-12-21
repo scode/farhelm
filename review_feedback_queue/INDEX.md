@@ -170,8 +170,8 @@ consequences.
   (borderline `highest`/`high`/`other`).
 
 - [`trailing-import-colliding-ssh-host-keeps-grants-and-creds.md`](trailing-import-colliding-ssh-host-keeps-grants-and-creds.md)
-  — Importing an SSH host whose identity matches this machine strips its identity without clearing its permission grants
-  or credential choices.
+  — Importing an SSH host whose identity matches this machine strips its identity without clearing its permission
+  grants, credential choices, or outbound tunnels (`tunnels_json`).
 
 - [`trailing-slash-menu-click-on-unshown-frame.md`](trailing-slash-menu-click-on-unshown-frame.md) — Slash menu click
   handler (`press_slash_menu`/`click_slash_entry`) accepts clicks on a dirty, unshown frame where `/clear` shifted under
@@ -219,6 +219,16 @@ consequences.
   `TRUST_LAUNCHES` in `settings/agent_trust.rs:60-62` misstates `Restart with` as keeping original trust (`R-ZTZX0` vs
   `R-JRBR8`), misstates persistent Tensorlake sandbox hosts as trusting by default (`R-DAWVX` vs `R-WCNA4`), and drops
   the auto-approved agent folder warning and Command-launch exclusion (borderline `highest`/`high`/`other`).
+
+- [`trailing-async-stop-suspend-prompt-unpresented-confirm.md`](trailing-async-stop-suspend-prompt-unpresented-confirm.md)
+  — Async-opened single-session Stop and suspend / Suspend prompt (`session_list/environment.rs:647-670`) omits
+  `.starts_on_cancel()` and `.wait_until_shown()`, letting an unpresented Enter/Space immediately stop agents and close
+  terminal tabs (`R-DJG9G`, `R-XRNS6`, `R-MSEN9`).
+
+- [`trailing-async-bulk-env-prompt-unpresented-confirm.md`](trailing-async-bulk-env-prompt-unpresented-confirm.md) —
+  Async-opened bulk Suspend / Stop and suspend prompt (`session_list/bulk_environment.rs:726-739`) omits
+  `.starts_on_cancel()` and `.wait_until_shown()`, letting an unpresented Enter/Space immediately stop agents and close
+  terminal tabs across listed hosts (`R-DJG9G`, `R-XRNS6`, `R-MSEN9`).
 
 ## High priority: material UX degradation
 
@@ -334,6 +344,26 @@ consequences.
   `drop_core_and_viewers` (`direct_agent/runtime.rs:3476-3489`) clears `state.core` without preserving settled
   `DirectConfigOverrides`, so an agent-host death before the next ticker commit drops uncommitted `/model` and `/effort`
   choices before ticker or plain Restart can save them (borderline `high`/`other`, elevated from reviewer's `other`).
+
+- [`trailing-transfer-export-frame-not-cleared.md`](trailing-transfer-export-frame-not-cleared.md) —
+  `Transfer::export_frame` (`settings/transfer.rs:1197`) is never cleared when leaving Export & import or entering
+  Settings search, bypassing the `ActionFrame` presentation gate on return (borderline `high`/`other`, elevated from
+  reviewer's `other`).
+
+- [`trailing-single-stop-suspend-moved-on-silent-drop.md`](trailing-single-stop-suspend-moved-on-silent-drop.md) —
+  Single-session Stop and suspend / Suspend (`session_list/environment.rs:502`) silently drops without recording any row
+  or header notice when the user moves on during `read_activity`, leaving a billed sandbox running (`R-V4P1S`;
+  borderline `high`/`other`).
+
+- [`trailing-tensorlake-resume-on-suspending-stalls-120s.md`](trailing-tensorlake-resume-on-suspending-stalls-120s.md) —
+  Tensorlake Resume (`tensorlake/lifecycle.rs:290-346`) does not reject a `Suspending` sandbox, overwriting observed
+  `Suspending` with `Resuming…`, swallowing 409 Conflict, and stalling 120s while holding the host lock (borderline
+  `high`/`other`, elevated from reviewer's `other`).
+
+- [`trailing-bulk-stop-suspend-skips-require-complete-stops.md`](trailing-bulk-stop-suspend-skips-require-complete-stops.md)
+  — Bulk Stop and suspend (`session_list/bulk_environment.rs:437-439`) skips `require_complete_stops` on press and quiet
+  `after_activity` dispatch, silently turning a filtered-out marked target into an unstopped frozen bystander
+  (`R-KS7NC`; borderline `high`/`other`).
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
@@ -1047,3 +1077,62 @@ consequences.
 - [`trailing-tensorlake-unanswered-reason-dropped-prespawn.md`](trailing-tensorlake-unanswered-reason-dropped-prespawn.md)
   — `HostActor::attempt` (`manager.rs:5768-5782`) appends an unanswered Tensorlake status reason only to `error`,
   omitting it from `ConnectionFailure::detail` when fallback dial fails pre-spawn with `CommandFailure`.
+
+- [`trailing-recovery-card-omits-suspend-button.md`](trailing-recovery-card-omits-suspend-button.md) — Recovery card
+  (`session_pane/card.rs:444`) renders `outcome::pane_line` without `outcome::recovery`, omitting the post-Stop Suspend
+  recovery button when `header_lines` defers to the recovery card (`R-CCZG5`, `R-VFSWX`).
+
+- [`trailing-retry-observed-suspending-flips-connecting.md`](trailing-retry-observed-suspending-flips-connecting.md) —
+  Retry on an observed-`Suspending` host (`farhelm-helm/src/manager.rs:5489-5505,5300-5323`) transiently publishes
+  `HostState::Connecting` (re-enabling competing actions against `R-Y79SG`) and resets `observed_at`.
+
+- [`trailing-owned-elsewhere-suspending-spurious-resume.md`](trailing-owned-elsewhere-suspending-spurious-resume.md) —
+  `HostStateView::OwnedElsewhere { suspending_observed_at: Some(_) }` (`hosts/offers.rs:435-439`) maps to a spurious
+  disabled inline Resume button in Hosts and flips back to enabled Suspend once Suspended.
+
+- [`trailing-host-collision-omits-unaliased-environments.md`](trailing-host-collision-omits-unaliased-environments.md) —
+  `alias_collision` and `new_entry_conflict` (`farhelm-helm/src/store.rs:2754-2860`; `R-4V6T5`) omit unaliased
+  environment display names (`tensorlake_sandbox`), allowing duplicate registry display names (`R-SD8RV`).
+
+- [`trailing-menu-header-clamp-splits-escape.md`](trailing-menu-header-clamp-splits-escape.md) —
+  `MenuHeader::clamp_sentence` (`components/menu_header.rs:108-119`) checks `kept.rfind("<U+")` on `&name[..cut]`,
+  splitting `<U+XXXX>` escapes starting at offset 62 or 63 of the 64-char budget.
+
+- [`trailing-bulk-env-reword-moves-gone-target-to-others.md`](trailing-bulk-env-reword-moves-gone-target-to-others.md) —
+  Rewording an open bulk environment question (`session_list/bulk_environment.rs:635-657`) moves an authoritatively
+  deleted or host-changed target into "Other sessions that freeze until Resume" and triggers false active-work warnings.
+
+- [`trailing-marked-bar-env-buttons-disabled-drops-focus.md`](trailing-marked-bar-env-buttons-disabled-drops-focus.md) —
+  Marked-bar environment buttons (`session_list/marking.rs:593`) pass `.disabled(disabled)` instead of `.busy(disabled)`
+  during `CHECKING` activity checks, dropping keyboard focus and defeating `after_activity` focus transfer (`R-0Q647`).
+
+- [`trailing-bulk-env-skipped-rows-raw-host-name.md`](trailing-bulk-env-skipped-rows-raw-host-name.md) — Skipped rows in
+  the bulk environment confirmation (`session_list/bulk_environment.rs:145`) render raw `row.host_name` (`"local"` /
+  empty gap) instead of full host identity (`"Local (this machine)"` / `"Unknown host"`, `R-MVW5B`).
+
+- [`trailing-seen-dot-hardcodes-busy-on-delete-failure.md`](trailing-seen-dot-hardcodes-busy-on-delete-failure.md) —
+  `seen::dot` (`session_list/seen.rs:165`) hardcodes `Blocker::Busy.reason()` whenever `menu::refused` is true, telling
+  users to wait for a current action even when environment deletion failed
+  (`HostStateView::Deleting { failure: Some(_) }`).
+
+- [`trailing-skydive-p1-p2-error-latches-automation-failure.md`](trailing-skydive-p1-p2-error-latches-automation-failure.md)
+  — Maintainer tooling: `releasing/mac-vm-test/skydive.py:249-261` latches `entry['automation_failure']` for
+  non-permission P1/P2 helper errors on `p0-installer-upgrade`, blocking P2 and ordinary cleanup.
+
+- [`trailing-skydive-bonus-upgrade-skips-supervisor-wait.md`](trailing-skydive-bonus-upgrade-skips-supervisor-wait.md) —
+  Maintainer tooling: `releasing/mac-vm-test/trial_commands.py:165` runs bonus `upgrade-*` `restarted` with
+  `supervisor=False`, so the immediately following `preserved` check fails if the local supervisor is still upgrading.
+
+- [`trailing-skydive-reconcile-skips-non-common-desktop-track.md`](trailing-skydive-reconcile-skips-non-common-desktop-track.md)
+  — Maintainer tooling: `releasing/mac-vm-test/skydive.py:136-140` skips `track_desktop` for all non-`COMMON` actions
+  (including P2 announcement relaunches and bonus reopen/window frames), letting contradictory PIDs pass host import.
+
+- [`trailing-skydive-validate-addendum-raw-read-text.md`](trailing-skydive-validate-addendum-raw-read-text.md) —
+  Maintainer tooling: `releasing/mac-vm-test/skydive_commands.py:422-424` reads `addendum.md` directly via
+  `.read_text()` instead of `artifact()`, raising unhandled `OSError` that escapes `reconcile` and bypassing symlink/32
+  KiB bounds.
+
+- [`trailing-skydive-before-remove-omits-captured-check.md`](trailing-skydive-before-remove-omits-captured-check.md) —
+  Maintainer tooling: `releasing/mac-vm-test/skydive_commands.py:187-188` (`before-remove`) does not verify
+  `captured_conversation` on both remote sessions while `require_readded` (`skydive_commands.py:322-327`) does, causing
+  a late failure after Remove/re-add.

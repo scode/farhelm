@@ -1,6 +1,6 @@
 # Trailing code review checkpoint
 
-Last reviewed commit: `274581c8466adfc168f352c382fb289a0ff925d4`
+Last reviewed commit: `2f628b9662b79546d68a7dcb68b49fe98d8840f3`
 
 This is the exclusive starting point for the next trailing code review of `main`. Advance it only after completing the
 procedure in `review_feedback_queue/.agents/trailing-review.md`, together with any resulting queue updates. A proposed
@@ -9,65 +9,74 @@ checkpoint reaches `main` only when its review-result PR is merged.
 This file holds only the checkpoint and the latest run's completion record. Earlier runs' records are in
 `review_feedback_queue/TRAILING_REVIEW_HISTORY.md`.
 
-## Review through 274581c8
+## Review through 2f628b96
 
-The review covers `0acd7fe23bd78474a03fca8b0b394ad91f22c00f..274581c8466adfc168f352c382fb289a0ff925d4`. Of 115 commits
-(0 merge commits), 23 touched product code, tests, executable maintainer tooling or the spec tree (`#5734`, `#5735`,
-`#5750`, `#5751`, `#5752`, `#5754`, `#5758`, `#5759`, `#5760`, `#5762`, `#5763`, `#5764`, `#5766`, `#5767`, `#5768`,
-`#5769`, `#5770`, `#5772`, `#5776`, `#5777`, `#5779`, `#5780`, `#5781`). The other 92 touched only excluded material.
-The inventory classifies all 566 per-commit paths. The 289 in scope (219 product code and tests, 64 spec tree, 6
-maintainer tooling) are preserved as per-commit patches (31,875 raw diff lines / 1,520,712 bytes; 31,912 lines /
-1,523,480 bytes with commit headers; 9 binary `.blob` checkpoint fixture patches paired with `.view.json` fixtures). The
-277 excluded paths are plans and reports (168), history (26), TODO records (25), release prose (16), review bookkeeping
-(14), agent instructions (10), ordinary documentation (10), efforts metadata (5) and docs notes (3).
+The review covers `274581c8466adfc168f352c382fb289a0ff925d4..2f628b9662b79546d68a7dcb68b49fe98d8840f3`. Of 100 commits
+(0 merge commits), 32 touched product code, tests, executable maintainer tooling or the spec tree (`#5775`, `#5778`,
+`#5782`, `#5788`, `#5793`, `#5794`, `#5796`, `#5797`, `#5798`, `#5799`, `#5800`, `#5804`, `#5806`, `#5807`, `#5808`,
+`#5809`, `#5810`, `#5813`, `#5814`, `#5815`, `#5816`, `#5817`, `#5819`, `#5822`, `#5823`, `#5824`, `#5825`, `#5826`,
+`#5827`, `#5831`, `#5832`, `#5838`). The other 68 touched only excluded material. The inventory classifies all 693
+per-commit paths. The 436 in scope (300 product code and tests, 94 spec tree, 42 maintainer tooling) are preserved as
+per-commit patches (37,901 raw diff lines / 1,971,741 bytes; 37,954 lines / 1,975,476 bytes with commit headers; 0
+binary patches). The 257 excluded paths are plans and reports (116), agent instructions (38), history (25), TODO records
+(21), review bookkeeping (18), release prose (16), ordinary documentation (14), efforts metadata (7) and docs notes (2).
 
-All 31,912 mandatory patch lines (1,523,480 bytes) matched the delivery audits with zero missing ranges, zero rejected
-packets and zero unfinished calls. Three groups reported harmless `unrecognized` audit records
-(`agy_envelope:run_command` on turn 1 and `step_update:checkpoint` on turn 2 of `diagnostics-startup-and-helm`, and
-`step_update:checkpoint` on turn 2 of `muse-and-waiting-alerts` and `host-connection-backend`) that carried no missed
-reads. Each Antigravity CLI (`agy -p`) session used `gemini-4-neon` at high effort. All 27 turns completed across 9
-functional groups. Every group synthesized on turn 2 with cross-group inputs (reconciling `acp.rs:2159` and
-`accepted_at` restore bounds between `acp-checkpoint-v4` and `acp-restart-runtime-and-hosts`, `HostsPanel::follow_runs`
-vs `publish_refresh` incarnation semantics between `gui-session-pane-and-host-error` and `host-connection-backend`,
-tokenless Claude delivery with `#5758`/`#5766`/`#5770`, and Muse drift profile updates), then ran discovery on turn 3
-after its interface neighbors completed synthesis, each returning an explicit empty discovery pass. The search counts
-list newly verified findings per discovery pass. No open leads, unread ranges or pending cross-group inputs remained,
-and the run ended quiescent. These are source and contract checks only.
+All 37,954 mandatory patch lines (1,975,476 bytes) matched the delivery audits with zero missing ranges, zero rejected
+packets and zero unfinished calls. Eight groups reported harmless `unrecognized` audit records
+(`agy_envelope:run_command` on `ssh-tunnels-relay-runtime`, `ssh-tunnels-gui`, `disposable-stop-suspend-backend`,
+`billing-stop-gui-and-bulk`, `disposable-phase-and-suspending`, `disposable-labels-and-sidebar`, `bulk-env-gui`, and
+`session-availability-and-misc`, plus `step_update:checkpoint` on turn 3 of `session-availability-and-misc`) that
+carried no missed reads. Each Antigravity CLI (`agy -p`) session used `gemini-4-neon` at high effort. All 35 turns
+completed across 11 functional groups. Every group synthesized on turn 2 with cross-group inputs (reconciling
+identity-stripped SSH tunnel import across `ssh-tunnels-store-proto`, `ssh-tunnels-relay-runtime`, and
+`ssh-tunnels-gui`; empty-tunnel failure rendering and whitespace-save no-op behavior across `ssh-tunnels-relay-runtime`
+and `ssh-tunnels-gui`; async Stop-and-suspend / Suspend prompt `.starts_on_cancel()` and `.wait_until_shown()` omissions
+between `billing-stop-gui-and-bulk` and `bulk-env-gui`; `card.rs:444` Suspend recovery omission across
+`billing-stop-gui-and-bulk`, `bulk-env-gui`, and `session-availability-and-misc`; Tensorlake 120s Resume lock-hold
+behavior against `disposable-stop-suspend-backend`; and billing/delete-failure indicators across
+`disposable-phase-and-suspending`, `disposable-labels-and-sidebar`, and `session-availability-and-misc`), then ran
+discovery after its interface neighbors completed synthesis. Nine groups returned an explicit empty discovery pass on
+turn 3; `disposable-labels-and-sidebar` (`f2`) and `bulk-env-gui` (`f3`) each found 1 new verified finding on turn 3 and
+returned an explicit empty discovery pass on turn 4. The search counts list newly verified findings per discovery pass.
+No open leads, unread ranges or pending cross-group inputs remained, and the run ended quiescent. These are source and
+contract checks only (with `drift-and-plan-tooling` also running the read-only Python unit tests for `todo-picker.py`
+and `landing.py`).
 
-| Group                                                                                                                                            | Patch lines | `agy` session                        | Turns | New per search |
-| ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------: | ------------------------------------ | ----: | -------------- |
-| host-connection-backend — Host connection error retention across retries (#5734)                                                                 |        5389 | 98848626-2ab7-4440-ae71-a0f24010bd62 |     3 | 0              |
-| diagnostics-ssh-and-podman — Redaction-audit diagnostics for SSH setup, credential delivery, and Podman (#5758, #5762)                           |        4940 | e35f9c35-8258-414a-82f0-995af790897b |     3 | 0              |
-| diagnostics-startup-and-helm — Redaction-audit diagnostics for startup, credential files, and helm config/API failures (#5766, #5770)            |        4203 | 142dad60-f540-4310-87f8-2aa527c4e87d |     3 | 0              |
-| acp-checkpoint-v4 — Direct-agent checkpoint v4 format for model and effort choices (#5752)                                                       |        3354 | 18288d9f-e1b4-4fac-b2d6-e7feea4567b2 |     3 | 0              |
-| acp-restart-runtime-and-hosts — Antigravity ACP restart model/effort, /clear retry test, and host high-water tests (#5750, #5754, #5759)         |        2701 | 525bfb26-d16f-4f42-b6f2-c273bc215854 |     3 | 0              |
-| gui-session-pane-and-host-error — GUI one-click host connection error, New terminal placement, and closed-editor notice (#5751, #5735, #5772)    |        2793 | 97a9e442-109c-438a-8f71-a871204020d6 |     3 | 0              |
-| gui-wrapped-terminal-links — Wrapped terminal link underlining and single-row redraw recognition (#5767, #5769)                                  |        2425 | c2595f15-5466-4ba5-81eb-7a99a96866e6 |     3 | 0              |
-| muse-and-waiting-alerts — Muse Code waiting detection, model/effort catalog, and waiting-alert Settings copy/search (#5760, #5763, #5776, #5779) |        2102 | 21a84f3a-3a5e-4862-ba42-082ec0c7e7fc |     3 | 0              |
-| claude-tokenless-and-harness-drift — Claude tokenless API endpoints and harness drift suites/runners (#5768, #5764, #5777, #5780, #5781)         |        4005 | acc0023b-7389-4af7-ae1f-0c1003b07310 |     3 | 0              |
+| Group                                                                                                                                                                      | Patch lines | `agy` session                        | Turns | New per search |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------: | ------------------------------------ | ----: | -------------- |
+| ssh-tunnels-store-proto — Outbound tunnels per SSH installation: proto, store, config bundle, HTTP contract (#5775)                                                        |        2700 | 71c87981-ddf5-40fc-948b-144d1245f78a |     3 | 0              |
+| ssh-tunnels-relay-runtime — Outbound tunnel relay lifecycle on connected SSH hosts, supervisor relay, and e2e tests (#5778)                                                |        2578 | f6fc6ff7-ba21-457e-b334-622505412607 |     3 | 0              |
+| ssh-tunnels-gui — GUI SSH host settings outbound tunnels editor, remedies, recipes transfer, and goldens (#5782)                                                           |        3772 | c6fde834-e4b4-4376-a96d-b4321fdcc27a |     3 | 0              |
+| disposable-stop-suspend-backend — Helm/proto billing-safe Stop, manually started host Resume, and grouped host stop-before-suspend (#5796, #5799, #5819)                   |        2973 | 41fe9bbc-1d86-4d1f-88f1-9650f758ad12 |     3 | 0              |
+| billing-stop-gui-and-bulk — GUI billing-safe single Stop+Suspend, bulk Stop skipping billed/unresolved hosts, and goldens (#5797, #5798, #5804)                            |        3722 | eec26624-8d54-49aa-a4f1-0223a48fad95 |     3 | 0              |
+| disposable-phase-and-suspending — Environment-changing lifecycle transitions and pending suspension vs stopped compute (#5813, #5815)                                      |        5013 | 465d89aa-de79-4ba9-b7d3-e97816b8b5bf |     3 | 0              |
+| disposable-labels-and-sidebar — Recipe-based session environment labels in Hosts, sidebar billing indicator, and sidebar delete-error reason (#5816, #5817, #5832)         |        3390 | cdaec169-c99d-4f7e-99a2-43b1b92cdc9a |     4 | 1, 0           |
+| bulk-env-gui — GUI marked-session coordination by environment and bulk suspend/resume (#5824, #5827)                                                                       |        4525 | 025338c7-0e66-404e-8ad6-f361da941c6a |     4 | 1, 0           |
+| session-availability-and-misc — Unified session action availability across controls plus login-shell drain, launcher test, and root INTERNALS (#5814, #5788, #5831, #5838) |        3498 | 89e819a1-4c1f-4001-b456-e1e3dda7ab48 |     3 | 0              |
+| skydive-brick-test-tooling — Supervised Skydive Mac VM brick-test runner, guest checks, assignments, and Tart/window fixes (#5807-#5810, #5822, #5823, #5825, #5826)       |        3916 | b71c1ce1-bb5c-4f0f-8d9e-f062ae25ec4b |     3 | 0              |
+| drift-and-plan-tooling — Wrapper-prefix & declared-command real-agent drift tests and plan/TODO Python scripts (#5793, #5794, #5800, #5806)                                |        1867 | fdea59ee-fdaf-496c-ae96-4e510be2d289 |     3 | 0              |
 
-Reviewers logged 12 active findings and 63 set-aside candidates (zero withdrawn, zero open leads). Consolidation yielded
-13 verified finding groups (including `gui-wrapped-terminal-links/c1` escalated to `verified` after `DR2` `DISAGREE`,
-and `acp-restart-runtime-and-hosts/c5` deduplicated into `acp-checkpoint-v4/l1`), 0 unverified-after-investigation
-groups, and 61 excluded candidate groups, with zero undispositioned, stale or conflicting records.
+Reviewers logged 22 active findings and 66 set-aside candidates (zero withdrawn, zero open leads). Consolidation yielded
+22 verified finding groups, 0 unverified-after-investigation groups, and 66 excluded candidate groups, with zero
+undispositioned, stale or conflicting records.
 
-The independent drop-check register (`register.json`) had 2 entries judged by fresh-context agent
-`29d6321d-04d2-4b34-aa47-ed2a4015188d`:
+The independent drop-check register (`register.json`) had 1 entry judged by fresh-context agent
+`00342e39-9830-442f-978e-f19d1701dd48`:
 
-- `DR1` (`gui-wrapped-terminal-links/f1`, `proposed_drop` citing `CONTRACT/terminal-links.md` `R-4F29C`, `R-6KVKF`, and
-  `spec-lore/HISTORY.md:1234-1237`): `AGREE` — dropped as spec-covered.
-- `DR2` (`gui-wrapped-terminal-links/c1`, conservatively checked for OSC 8 press/release invalidation): `DISAGREE` —
-  retained in the queue (`trailing-overbudget-osc8-edit-keeps-link-equal.md`, bucket `other`, citing `R-7ED6A`,
-  `R-WESKB`, `R-ZS6G6`, `R-BTRYC`, and `spec-lore/HISTORY.md:1229-1232` as possible cover).
+- `DR1` (`ssh-tunnels-relay-runtime/f1`, commissioner-proposed drop under `review_feedback_queue/FILTER.md`, "Rare,
+  self-correcting glitches and imprecise diagnostics"): `AGREE` — dropped from the queue.
 
-The queue extends 0 existing items and adds 12 new items (0 `highest`, 1 `high`, 11 `other`), with 1 borderline bucket
-(`trailing-drop-core-discards-config-overrides.md`, elevated from `other` to `high` for unattended bucket-uncertainty
-surfacing).
+The queue extends 1 existing item (`trailing-import-colliding-ssh-host-keeps-grants-and-creds.md`, `highest`) and adds
+20 new items (2 `highest`, 4 `high`, 14 `other`), with 4 borderline `high`/`other` items recorded in `high` for
+unattended bucket-uncertainty surfacing (`trailing-transfer-export-frame-not-cleared.md` and
+`trailing-tensorlake-resume-on-suspending-stalls-120s.md` elevated from the reviewers' `other`;
+`trailing-single-stop-suspend-moved-on-silent-drop.md` and `trailing-bulk-stop-suspend-skips-require-complete-stops.md`
+kept at `high` with uncertainty noted).
 
-Private run `4def9ebb-0c4c-435f-8dda-a0c970d9c7b8` holds `inventory.tsv`, `in-scope-commits.json`, `commits-all.txt`,
+Private run `bc158e91-4087-4905-a98a-97c000a09286` holds `inventory.tsv`, `in-scope-commits.json`, `commits-all.txt`,
 `groups-plan.json`, `current.json`, `dispositions.jsonl`, `findings-summary.json`, `consolidated.json`,
 `consolidated.md`, `register.json`, `register-verdicts.json` and `metrics-summary.json`. Each group directory holds
 `source.patch`, `manifest.json`, `brief.md`, `findings.jsonl`, `progress.md`, `conversation_id` and the turn prompts,
 streams, replies and `turnN.audit.json` reports (the final turn is the final audit and empty discovery pass for each
-group). Cumulative primary reviewer usage across the 9 sessions (latest `result.usage` per session) was 5,385,756
-uncached input tokens, 225,991,836 cache-read tokens and 995,264 output tokens (680,976 thinking).
+group). Cumulative primary reviewer usage across the 11 sessions (latest `result.usage` per session) was 5,463,926
+uncached input tokens, 197,528,355 cache-read tokens and 1,136,372 output tokens (784,108 thinking).
