@@ -68,3 +68,71 @@ Opus 5.5 high reviewed both PRs. Repairs included preserving the old folded defa
 repeated tool identities, matching fractional display edges and keeping the chosen text size where possible. Both PRs
 and the full stack were reviewed, then verified via independent delta reviews. The final Gemini 4 Neon high wording
 review led to two locally verified edits, clarifying the group tooltip and fixing spacing for a blank title.
+
+### Landing
+
+#### What else landed
+
+This plan was the only one in its round. Since its stack was based, main gained the `disposable-auto-suspend` plan
+(#5834, #5837, #5840): billed Tensorlake sandboxes now suspend themselves after an idle timeout, Farhelm records why a
+sandbox paused, and a status rule was reworded to list the places where a session's status changes behavior. Main also
+gained TODO and effort-brief updates. The rebase applied cleanly and left this plan's own changes unchanged.
+
+The landing monitor and an independent reviewer read the two sets of changes against each other and found no
+interaction. The new turn header is built from the agent's own events, not from the session's status, so the reworded
+status rule does not govern it. Nothing this plan adds counts as user activity for the idle timer, and nothing needs to:
+scrolling to a clipped answer sends nothing to the agent. An Antigravity session in a suspended sandbox still shows as
+unreachable, with its answer buttons disabled. Main changed no file this plan's PRs change.
+
+Two things for later, neither this plan's to fix:
+
+- The idle auto-suspend rule says a pending approval keeps a sandbox awake. That means Farhelm's own approval cards. An
+  Antigravity permission request, which this plan calls an approval in its commit title, does not keep the sandbox
+  awake. That matches the decision recorded for idle auto-suspend (a waiting agent may be suspended), but the rule's
+  wording could be read the other way. A later wording pass on that rule could say "a pending Farhelm approval card".
+- The turn header's elapsed time counts from the turn's start to now, so across an idle suspension it includes the time
+  the sandbox was frozen. The pending `antigravity-acp-turn-timing` plan reworks elapsed and waiting times but does not
+  mention suspension, so whether frozen time should count is still open. It is that plan's area, not this one's.
+
+#### The landing's spec review
+
+It ran in full on the rebased stack, because main gained product changes since the stack was based. It came back clean:
+every rule edit matches the plan's approved list and the recorded decisions, including the stricter rule that a
+permission choice must be fully visible before a key or click can answer it. It also checked the rule changes main
+gained and found none that this plan's changes break.
+
+It noted two optional additions for a later spec pass, neither needed for this plan: the product-level rule on
+permission requests could repeat that a choice must be fully visible before it can answer (today that is stated in the
+GUI module's own rules), and the Antigravity harness rules could say that commands stay open because Antigravity never
+confirms a zero exit. Both are rule edits outside the plan's approved list, so the landing monitor left them for a later
+spec pass.
+
+#### Fixes the landing made
+
+None.
+
+#### Checks
+
+Checks run now, on the rebased stack on the latest main (the tree that merged, apart from later bookkeeping):
+
+- `cargo clippy --locked -p farhelm-gui --all-targets -- -D warnings` on an arm64 Linux test machine (passed)
+- `cargo nextest run --locked -p farhelm-gui --lib` through the recorder, four slots, no retries, on the same machine:
+  4597 passed, 4 skipped (run 3df1f2a8-61da-42b3-819d-48309b592aca). The skipped tests are the screenshot golden tests,
+  which run under their own script, and a helper that writes harness mark images.
+- `cargo fmt --all --check`
+- `python3 -B scripts/spec-for check` (no errors)
+- `python3 releasing/check-changelog.py format`
+- `dprint check` on the plan's Markdown files and `TODO.md`
+- `python3 -B scripts/todo-picker.py check`
+- `python3 scripts/check-agents-md.py`
+
+After the merge, the landing monitor confirmed that main matches the tested tree outside bookkeeping files (`TODO.md`
+and two effort briefs, changed by a docs PR, #5851, that merged during the landing).
+
+Reused: the executor's run of the Antigravity transcript tests and its wording and layout runs (listed in the report
+above). The rebase left the plan's own diff unchanged, and the full GUI library run above covers the combination with
+main.
+
+Skipped: the screenshot golden check, because no golden scene draws the Antigravity transcript and the rebase changed no
+scene. No live Antigravity trial, which needs the maintainer's opt-in. Other crates' suites, because the plan changes
+only the desktop GUI and main's changes were checked when they landed. On-demand CI, which landing does not require.
