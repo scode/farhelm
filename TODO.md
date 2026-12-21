@@ -41,7 +41,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   (`crates/gui/farhelm-gui/src/launcher/pending_tests.rs`) has failed deterministically since `#5797` made Stop require
   the session's host to exist in the host registry. The test's sessions run on a host its fixture never registers, so
   Stop stays disabled; register the session's host in the test setup and verify the test passes again. From plan
-  `disposable-visibility-and-vocab`.
+  `disposable-visibility-and-vocab`. Plan: `plans/queue/fix-launcher-pending-test.md`.
 
 ## Plan follow-ups
 
@@ -51,7 +51,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   sidebar attention area to show the reason. Surface the actual failure reason directly in sidebar attention (no
   redaction or hiding of why deletion failed) while keeping the link to Hosts (**Details**) for retry and preserving
   `HostText` escaping (`R-07RYQ`). From plan `disposable-visibility-and-vocab`. Effort:
-  `efforts/disposable-environments-and-tensorlake-v1.md`.
+  `efforts/disposable-environments-and-tensorlake-v1.md`. Plan: `plans/queue/sidebar-delete-error-reason.md`.
 
 - **Step 1c: auto-suspend idle billed environments.** Part of finishing Wave 1 in one planning sitting (order
   `(after 1b)` and `(after 1d)` so it builds directly on 1b's running-cost policy and cleaned-up `HostView` and covers
@@ -64,7 +64,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   `tensorlake::Settings`), and helm-owned timer + recheck + cancel semantics. Persist suspension timestamp and cause
   (user, Stop and suspend, idle, unknown) in provider-neutral `hosts` columns (replacing `tensorlake_suspended_at`),
   preserving unknown cause for migrated legacy rows and externally observed suspensions and never overwriting a known
-  cause on an idempotent request (R-VX6TW). Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+  cause on an idempotent request (R-VX6TW). Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan:
+  `plans/queue/disposable-auto-suspend.md`.
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
   watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening
