@@ -351,3 +351,22 @@ if the recipe editor layout is already clear).
   - **Step 1c: auto-suspend idle billed environments.** (`## Plan follow-ups`.)
   - **Show the actual provider error reason on failed environment deletes in sidebar attention.**
     (`## Plan follow-ups`.)
+
+## Review of sidebar-delete-error-reason
+
+- **Landed PRs:** [#5832](https://github.com/scode/farhelm/pull/5832/changes).
+- **What was learned:** Both Tensorlake and Podman already delivered the concrete deletion failure reason to the desktop
+  app through `HostStateView::Deleting { failure }`, so displaying it directly in the sidebar's Hosts attention row
+  (escaped via `HostText`, wrapping cleanly with keyboard scrolling when long, and keeping **Details** to open Hosts for
+  Retry) needed no provider-specific logic and no change to deletion itself. Together with `disposable-auto-suspend`
+  (#5834, #5837, #5840), this finishes Wave 1's planned scope.
+- **Decision (2026-12-21):** **Continue** (`Status: open`). Capture five focused Wave 2 TODOs in `TODO.md`
+  (`## Plan follow-ups`) to be planned in one sitting as separate plans, leaving recipe-aligned agent installation in
+  this brief for a later sitting until custom-image and software-install rules are settled:
+  - **Wave 2: provider-neutral creation consent and proposed-work projection.** (`## Plan follow-ups`.)
+  - **Wave 2: unified per-place recipe read model and registry cleanup.** (`## Plan follow-ups`.)
+  - **Wave 2: unify standalone (`Add host`) and per-session (`New sandbox`) creation flows.** (`## Plan follow-ups`,
+    ordered after creation consent and the per-place recipe read model.)
+  - **Wave 2: handle unbuilt recipes and surface Prepare progress in the session launcher.** (`## Plan follow-ups`.)
+  - **Wave 2: reduce recipe maintenance friction (labels/retirement, deletion with referencing sandboxes, disk
+    shrinks).** (`## Plan follow-ups`.)
