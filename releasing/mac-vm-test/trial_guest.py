@@ -212,7 +212,7 @@ def guest(payload):
 
 # The controller journals argv. Transfer source and private task data on stdin.
 # Stage once per assignment. P2 must not overwrite the first batch's evidence.
-BOOTSTRAP = """import json, os, sys
+BOOTSTRAP = """import base64, json, os, sys, zlib
 from pathlib import Path
 os.umask(0o077)
 p = json.load(sys.stdin)
@@ -221,8 +221,14 @@ if 'skydive' in p['task']['context']:
     root = Path.home() / ('skydive-' + p['task']['task_id'])
 if p['action'] == 'stage':
     root.mkdir()
-    for name, source in p['files'].items():
+    files = json.loads(zlib.decompress(base64.b64decode(p['packed']))) if 'packed' in p else p['files']
+    for name, source in files.items():
         (root / name).write_text(source)
+    if p.get('inputs'):
+        inputs = root / 'prefetched'
+        inputs.mkdir()
+        for name, value in p['inputs'].items():
+            (inputs / name).write_bytes(base64.b64decode(value, validate=True))
 os.chdir(root)
 sys.path.insert(0, str(root))
 from trial_guest import guest
@@ -268,8 +274,11 @@ require a matching task on return before accepting the observation.
     payload = dict(task=task, action=action)
     if action == 'stage':
         context['source_url'] = source_url(Source())
-        files = FORMAL_FILES if formal else STAGED_FILES
-        payload['files'] = {file: Path(__file__).with_name(file).read_text() for file in files}
+        if formal:
+            from skydive_inputs import staged_files
+            payload.update(staged_files(run, pass_id, pending['checks']))
+        else:
+            payload['files'] = {file: Path(__file__).with_name(file).read_text() for file in STAGED_FILES}
     control = run.pair(pass_id)
     with control.locked():
         if any(control.state(role)['State'] != 'running' for role in pass_roles(pass_id)):

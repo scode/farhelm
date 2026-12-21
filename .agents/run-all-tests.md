@@ -229,7 +229,8 @@ second clippy run on floating stable is needed.
   medians and spreads for typical, true-color and image-like output. It asserts fixture shape and repeated bytes, not
   speed; the workspace batteries skip this ignored measurement too.
 - The recorded portable brick-test helper suite from `.agents/validation.md`, including parallel boot and shutdown,
-  quiet inventory checks, ASIF startup probe ordering, native-runtime and Codex model selection, shared guest update
+  quiet inventory checks, ASIF startup probe ordering, Skydive disk reservations and headless peers, operator window
+  limits, host timing, concurrent release input downloads, native-runtime and Codex model selection, shared guest update
   selection, manual restart readiness and automatic remote upgrade continuity, with process-group inspection available;
   this exercises Rust/Python upgrade-floor agreement, fixed-floor baseline selection, compiled task contracts, fixed
   operations, fresh-versus-update installer entrypoints, fixed command-only execution and provenance, bounded pre-action

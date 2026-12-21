@@ -25,6 +25,8 @@ import time
 from urllib.request import urlopen
 import uuid
 
+import brick_pool
+import brick_timing
 import update_path as discovery
 
 from control import Control, Refused, atomic_json
@@ -644,7 +646,10 @@ it finishes it. Its own saved `report.json` stays as it was written.
         with (self.directory / '.workflow.lock').open('a') as stream:
             fcntl.flock(stream, fcntl.LOCK_EX)
             self.data = json.loads(self.path.read_text())
-            if self.data.get('format') != (2 if self.skydive else 1) or self.data['profile'] != self.profile.values:
+            # Older coordinators must refuse a run with parked disks or a
+            # peer whose owner outlives one pair's foreground session.
+            expected = (3 if 'pool' in self.data else 2) if self.skydive else 1
+            if self.data.get('format') != expected or self.data['profile'] != self.profile.values:
                 raise Refused('workflow/profile mismatch; inspect the original bindings')
             uuid.UUID(self.data['run_id'])
             plan = self.data['plan']
@@ -671,7 +676,7 @@ it finishes it. Its own saved `report.json` stays as it was written.
         return self.control(self.directory / pass_id)
 
     def prepare(self, pass_id, processes, headless=False):
-        """Verify both stopped bases before creating a single owned working pair.
+        """Activate at most one pair. Only this transition can open a window.
 
 The caller keeps the returned Tart children supervised. Preparation failure is
 recorded with partial state; neither cleanup authority nor a retry is invented.
@@ -689,41 +694,37 @@ P0 scheduling and scope are checked before budget probes or clone mutations.
         if any(v['phase'] in ('preparing', 'ready', 'failed') for v in self.data['passes'].values()):
             raise Refused('finish or reconcile the existing working pair first')
         self.budget()
-        inspector = self.control()
         roles = pass_roles(pass_id)
-        bases = {
-            'mac': self.profile.values['mac_base'],
-            'linux': self.profile.values['linux_base'],
-            'remote-mac': self.profile.values.get('remote_mac_base', self.profile.values['mac_base']),
-        }
-        for role in roles:
-            base = bases[role]
-            if inspector.identity(base['name']).lower() != base['mac_address']:
-                raise Refused('prepared base hardware identity changed')
-            value = json.loads(inspector.command('get', base['name'], '--format', 'json', capture_output=True).stdout)
-            if value['State'] != 'stopped':
-                raise Refused('prepared base must remain stopped')
+        sources = brick_pool.bases(self, roles)
+        brick_pool.require_pool(self, entry)
         entry['phase'] = 'preparing'
         self.save()
         c = self.control(self.directory / pass_id)
         try:
-            c.directory.mkdir(mode=0o700)
-            c.data = {'format': 1, 'run_id': str(uuid.uuid4()), 'vms': {}}
-            c.save()
+            if 'reserve' not in entry:
+                brick_pool.initialize(c)
             with c.locked():
-                for role in roles:
-                    c.clone(role, bases[role]['name'])
-                c.start_pair(roles, headless)
+                warm = ()
+                if 'reserve' in entry:
+                    warm = brick_pool.use_reserve(self, entry, c, sources)
+                else:
+                    with brick_timing.phase(self, 'clone', pass_id):
+                        for role, source in sources.items():
+                            c.clone(role, source)
+                with brick_timing.phase(self, 'boot', pass_id):
+                    c.start_pair(roles, headless, already_started=warm)
                 peer_role = roles[1]
                 peer = c.owned(peer_role)
                 account = c.command('exec', peer, '/usr/bin/id', '-un', capture_output=True).stdout.decode().strip()
-                if peer_role == 'remote-mac':
-                    self.connector(c, c.owned('mac'), peer, account, self.profile.values['route_via_gateway'],
-                                   peer_role=peer_role)
-                else:
-                    if account != self.profile.values['linux_user']:
-                        raise Refused('Linux guest-execution account differs from configured SSH account')
-                    self.connector(c, c.owned('mac'), peer, account, self.profile.values['route_via_gateway'])
+                with brick_timing.phase(self, 'ssh', pass_id):
+                    if peer_role == 'remote-mac':
+                        self.connector(c, c.owned('mac'), peer, account, self.profile.values['route_via_gateway'],
+                                       peer_role=peer_role)
+                    else:
+                        if account != self.profile.values['linux_user']:
+                            raise Refused('Linux guest-execution account differs from configured SSH account')
+                        self.connector(c, c.owned('mac'), peer, account, self.profile.values['route_via_gateway'])
+                if peer_role == 'linux':
                     stage = ('from pathlib import Path; import sys; '
                              'd=Path.home()/"farhelm-brick-test"; d.mkdir(mode=0o700,exist_ok=True); '
                              'p=d/"continuity.py"; p.write_bytes(sys.stdin.buffer.read()); p.chmod(0o600)')
@@ -1777,7 +1778,7 @@ P0 verdict still counts discovery as unavailable.
                 f'The public update channel pointed to {self.data["plan"]["latest_at_plan"]} when it was planned.')
 
     def require_priority(self, pass_id):
-        """Check tier and pair ordering before any guest is cloned.
+        """Check tier and pair ordering before activating a fixture.
 
 P0 fixtures run in their planned order but do not depend on each other: a
 failed fresh install or discovery says nothing about whether the supervisors
@@ -1970,6 +1971,9 @@ projections.
         outcome = 'fail' if 'fail' in verdicts else 'pass' if all(v == 'pass' for v in verdicts) else 'could not run'
         output['verdict'] = outcome if self.data['kind'] == 'release' else 'fixture smoke: ' + outcome
         if self.skydive:
+            output['host_timing'] = brick_timing.report(self)
+            output['pool'] = self.data.get('pool', 'unused')
+            output['prefetch'] = self.data.get('prefetch', {})
             output['visual_evidence'] = ('Skydive operator observations without independent pixel review. '
                                          'Successful feedback delivery relies on the observed dialog closing.')
             output['assignments'] = sum('assignment' in task for entry in self.data['passes'].values()
@@ -2112,7 +2116,7 @@ or changing the recorded results.
             raise Refused('pass is incomplete or failed; finish investigation and export available evidence, '
                           'then run cleanup with --discard-failed')
         c = self.pair(pass_id)
-        with c.locked():
+        with c.locked(), brick_timing.phase(self, 'retire', pass_id):
             c.retire_pair(pass_roles(pass_id))
         entry['phase'] = 'deleted'
         self.save()
@@ -2190,6 +2194,8 @@ def main():
             scope.add_argument('--stop-after-p2', action='store_true',
                                help='complete P0, P1 and both P2 checks, then refuse bonus fixtures')
     sub.add_parser('smoke')
+    for name in ('pool', 'drain'):
+        sub.add_parser(name).add_argument('run_dir', type=Path)
     operator_commands = ('ask', 'reply', 'inspect', 'collect')
     scope_commands = ('stop-after-p0', 'stop-after-p1', 'stop-after-p2')
     for name in ('serve', 'test', 'retry-readiness', 'retry-unavailable', 'reconcile-tester', 'status', 'select-update',
@@ -2224,6 +2230,7 @@ def main():
             child.add_argument('--discard-failed', action='store_true',
                                help='release failed or incomplete clones after investigation and evidence export')
     args = parser.parse_args()
+    started = time.time()
     profile = Profile.load(discover(args.profile), repo=REPO)
     if args.action in ('plan', 'init'):
         latest = download(ORIGIN + '/latest').decode().strip()
@@ -2249,14 +2256,25 @@ def main():
             smoke(run)
         else:
             with run.locked():
+                # The private directory didn't exist during release discovery.
+                brick_timing.initialized(run, started)
                 print(json.dumps(run.report(), indent=2))
         return
     run = Run(args.run_dir, profile)
+    if args.action == 'pool':
+        brick_pool.serve(run)
+        return
     with run.locked():
+        if args.action == 'drain':
+            with brick_timing.phase(run, 'drain', started=started):
+                brick_pool.drain(run)
+            print(json.dumps(run.status(), indent=2))
+            return
         if args.action in operator_commands:
             import skydive
             args.command = args.action
-            result = skydive.transition(run, args)
+            with brick_timing.phase(run, args.command, args.pass_id, started=started):
+                result = skydive.transition(run, args)
             if args.action in ('reply', 'collect'):
                 result = run.status()
             print(result if isinstance(result, str) else json.dumps(result, indent=2))
@@ -2289,7 +2307,8 @@ def main():
         with run.tester_owner() if run.skydive else contextlib.nullcontext():
             try:
                 with run.locked():
-                    run.prepare(args.pass_id, processes, args.headless)
+                    with brick_timing.phase(run, 'prepare', args.pass_id, started=started):
+                        run.prepare(args.pass_id, processes, args.headless)
                     print(json.dumps(run.report(), indent=2), flush=True)
             except BaseException as error:
                 print(f'Preparation failed: {error}; inspect {run.directory}. Started guests remain supervised.',
@@ -2305,7 +2324,8 @@ def main():
         elif args.action == 'add-check':
             run.add_check(args.pass_id, args.check_id, args.gui)
         elif args.action == 'cleanup':
-            run.cleanup(args.pass_id, args.discard_failed)
+            with brick_timing.phase(run, 'cleanup', args.pass_id, started=started):
+                run.cleanup(args.pass_id, args.discard_failed)
         elif args.action == 'select-update':
             run.select_update(args.pass_id, download(ORIGIN + '/latest').decode().strip())
         elif args.action in scope_commands:
