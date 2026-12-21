@@ -24,8 +24,8 @@
 //!   even on hidden pages. Saving from it waits for acknowledged writes before closing. Closing returns focus to where
 //!   it was before Settings opened (R-JAXZF: the gear only if it held focus then) and sets [`Closings`], so the trust
 //!   hint band can read the current trust setting.
-//! - **Saving a choice.** Every switch here, Appearance's choice and Terminal's link choice save one field of the
-//!   helm's preference row at once, with [`crate::drafts::save`] under [`OpKey::preferences`]. The workspace trust
+//! - **Saving a choice.** The preference switches, Appearance's choice, Terminal's link choice and Hosts' idle picker
+//!   save one field at once, with [`crate::drafts::save`] under [`OpKey::preferences`]. The workspace trust
 //!   switches and Checkouts' spare switch save the same way through their own routes ([`configured`]). While the save
 //!   is in flight the control shows the value being saved (its draft); otherwise it shows what the helm stores, so a
 //!   refused save shows the stored value again, with the failure line under the control until its next save starts
@@ -835,6 +835,10 @@ pub(crate) struct SettingsDialog {
     search: Search,
     /// One per [`Choice`], in [`Choice::ALL`]'s order, whichever section draws it.
     switches: Vec<Switch>,
+    /// Only a pending save and its refusal live here. The picker otherwise follows the pushed row, including
+    /// durations set through the API that aren't among the presets.
+    idle_auto_suspend: Draft<u32>,
+    idle_focus: FocusHandle,
     /// Appearance's radio group: like a switch's draft, it holds the value being saved and the last refusal, and its
     /// loaded value never reaches the screen ([`appearance::section`]).
     appearance: Draft<Preference>,
@@ -960,6 +964,8 @@ impl SettingsDialog {
             key_conflict: false,
             search: Search::new(crate::actions::THIS_PLATFORM, window, cx),
             switches,
+            idle_auto_suspend: Draft::load(farhelm_proto::DEFAULT_IDLE_AUTO_SUSPEND_MINUTES),
+            idle_focus: cx.focus_handle().tab_stop(true),
             appearance: Draft::load(Preference::System),
             link_click: Draft::load(LinkClick::Intercept),
             link_click_entry: Rc::default(),
@@ -1182,6 +1188,7 @@ impl SettingsDialog {
         match target {
             Target::Top => None,
             Target::Choice(choice) => Some(self.switches[Self::index(choice)].focus.clone()),
+            Target::IdleAutoSuspend => Some(self.idle_focus.clone()),
             Target::Trust(agent) => {
                 let trust = &self.trust[agent.index()];
                 trust.state.available().then(|| trust.focus.clone())
@@ -1372,11 +1379,9 @@ impl SettingsDialog {
         });
     }
 
-    /// Edit the draft `field` reaches to `value`, the value the user chose, and save it as one field of the preference
-    /// row with `command`: what every switch and radio choice here does. A press whose draft refuses the edit (its own
-    /// save is in flight) or that the operation store refuses (another preference save is; see the module docs) sends
-    /// nothing, and `control`, its element id, says why ([`refused`]). `target` names the control for the scroll that
-    /// brings its failure line into view when its refusal stops a close, if its page can scroll to it.
+    /// Save an immediate choice as a single preference field. If this draft or another preference save is
+    /// already in flight, send nothing and explain why beside `control` ([`refused`]). When a refusal stops a
+    /// close, `target` tells the page which control to scroll into view with its failure line.
     #[allow(
         clippy::too_many_arguments,
         reason = "each argument names one part of the choice; a struct would only rename them"
@@ -1652,6 +1657,7 @@ impl SettingsDialog {
                         self.switch(Choice::AutoUpdateRemoteHosts, preferences, cx),
                         self.switch(Choice::SkipHostSetupConfirmation, preferences, cx),
                         self.switch(Choice::SkipHostRemoveConfirmation, preferences, cx),
+                        self.idle_picker(preferences, cx).into_any_element(),
                     ],
                     cx,
                 )
@@ -1907,8 +1913,9 @@ impl SettingsDialog {
     /// page's wait for the answer, never the helm's work: the remade page reads the work's state from the helm, and the
     /// helm refuses the import itself while a recipe still has unfinished work (R-CC2S1).
     ///
-    /// The switches, Appearance and Terminal's link choice need nothing: they show the pushed preference row whenever
-    /// no save of theirs is out. The Export & import page itself stays, since it is the one the import came from.
+    /// Immediate choices (switches, Appearance, Terminal's link choice and Hosts' idle timeout) already show
+    /// the pushed preference row whenever no save is out. The Export & import page itself stays, since it is
+    /// the one the import came from.
     fn configuration_replaced(&mut self, cx: &mut Context<Self>) {
         self.checkout_fields = None;
         self.spare = Configured::new();

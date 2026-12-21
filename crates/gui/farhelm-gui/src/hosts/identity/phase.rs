@@ -395,11 +395,9 @@ fn lifecycle_infinitive(direction: &LifecycleDirection, starting: bool) -> &'sta
     }
 }
 
-/// [`evidence`] for `host`: a machine's change ("Asked Tensorlake to resume at …") and its deletion ("Farhelm is
-/// deleting this sandbox, its files and its snapshots", or the failure and Retry, then the helm's reason) are worded
-/// for the host's provider, as is the remedy while stopped. A stopped container's start has its own verb even though
-/// the lifecycle direction is Resuming. The unavailable session card uses the same line as Hosts. Every other phase,
-/// and a host with no provider, reads as [`evidence`] says.
+/// Hosts and the unavailable session card share the provider's wording for transitions, suspensions and deletions.
+/// A stopped container's start has its own verb even though the lifecycle direction is Resuming. Other phases and
+/// hosts without a provider use [`evidence`] directly.
 pub(crate) fn host_evidence(
     line: HostSentence,
     host: &HostView,
@@ -407,6 +405,22 @@ pub(crate) fn host_evidence(
     zone: Zone,
 ) -> HostSentence {
     match (&host.state, HostKind::of(host).provider()) {
+        (
+            HostStateView::Suspended {
+                observed_at,
+                suspended_by_farhelm_at,
+                suspend_cause,
+                resume_failed,
+            },
+            Some(provider),
+        ) => ProviderUi(provider).suspended_detail(
+            line,
+            *observed_at,
+            suspended_by_farhelm_at.map(|at| (at, *suspend_cause)),
+            host.is_session_owned,
+            resume_failed.as_deref(),
+            zone,
+        ),
         // The old `lifecycle_request_detail`: whom Farhelm asked, in the provider's words.
         (
             HostStateView::EnvironmentChanging {

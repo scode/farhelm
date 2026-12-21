@@ -14,14 +14,13 @@
 //! and size and its SSH-key registration note (`launch_place`, `recipe_listing`, `registration_note`), the question it
 //! asks before creating a billed sandbox (`creation_question`), and the template editor's copy of the switch, with its
 //! own authoring rules (`template_place`, `base_refusal`). The launcher's wake of an existing sandbox or container
-//! before a launch takes its pill's verb and every one of its failures from here (`wake_words`). Settings' Skip session
-//! confirmations help, which names every provider's sessions in one sentence, comes from here too
-//! (`skip_session_confirmations_help`).
+//! before a launch takes its pill's verb and every one of its failures from here (`wake_words`). Settings takes its
+//! provider lists from here too ([`skip_session_confirmations_help`] and [`IDLE_AUTO_SUSPEND`]).
 
 use farhelm_proto::recipes::{RecipeBase, RecipeView};
 use farhelm_proto::tensorlake::{Settings, SshKeyStatus};
 use farhelm_proto::ui_channel::HostView;
-use farhelm_proto::{LaunchTarget, LifecycleDirection, Place, ProviderKind};
+use farhelm_proto::{LaunchTarget, LifecycleDirection, Place, ProviderKind, SuspendCause};
 
 use crate::assets::Icon;
 use crate::host_text::{HostSentence, HostText};
@@ -459,8 +458,10 @@ impl ProviderUi {
         match self.0 {
             ProviderKind::Tensorlake => {
                 "Creates a new Tensorlake sandbox for this session. It bills while running (suspending stops CPU and \
-                 memory billing, though snapshot storage still bills) and suspends automatically after 30 minutes \
-                 idle without a Farhelm connection. Deleting the last session removes the sandbox and its files."
+                 memory billing, though snapshot storage still bills). While Farhelm is connected, it suspends idle \
+                 sandboxes after 30 minutes by default (you can change the delay or turn auto-suspend off in \
+                 Settings → Hosts). Tensorlake suspends the idle sandbox after 30 minutes without a Farhelm connection. \
+                 Deleting the last session removes the sandbox and its files."
             }
             ProviderKind::Podman => {
                 "Creates a new container for this session on the chosen host, with your checkout and files inside it. \
@@ -620,11 +621,8 @@ impl ProviderUi {
     }
 
     /// What the launcher asks before it creates this provider's environment from `recipe`, or `None` when it creates
-    /// one without asking. R-1FQYB: launching asks "Create a sandbox for this session?", and the question "names the
-    /// recipe, CPU, memory and disk, links Tensorlake pricing, and explains suspension, the idle timeout and
-    /// irreversible file deletion", and R-H5QV0: only "Create Tensorlake sandboxes without asking" skips the sandbox
-    /// question. The words are the old launcher's question at the reference commit (`create_form.rs`), sentence for
-    /// sentence.
+    /// one without asking. The question discloses size, billing and deletion (R-1FQYB) and distinguishes
+    /// the two idle timers (R-NV79D).
     ///
     /// A sandbox bills from the moment it exists, so its question is asked unless `account`, as the launcher read it,
     /// has that setting on. The launcher may have read it a while ago: a setting turned off since is caught by the
@@ -647,10 +645,12 @@ impl ProviderUi {
                         "{} CPU · {} GB memory · {} GB disk",
                         recipe.size.cpus, recipe.size.memory_gb, recipe.size.disk_gb
                     ),
-                    consequence: "The sandbox bills while running. Suspend preserves its processes and files and \
-                                  stops CPU and memory billing; snapshot storage still bills. Tensorlake suspends it \
-                                  after 30 minutes without a connection from Farhelm. Deleting its last session \
-                                  irreversibly removes the sandbox, every process, its files and snapshots.",
+                    consequence: "The sandbox bills while running. Suspend preserves its processes and files, and only \
+                                  snapshot storage bills while suspended. While Farhelm is connected, it suspends idle \
+                                  sandboxes after 30 minutes by default (you can change the delay or turn auto-suspend \
+                                  off in Settings → Hosts). Tensorlake suspends the idle sandbox after 30 minutes \
+                                  without a Farhelm connection. Deleting its last session irreversibly removes the \
+                                  sandbox, every process, its files and snapshots.",
                     link_label: "Tensorlake pricing",
                     link_url: "https://www.tensorlake.ai/pricing",
                     link_help: "Open Tensorlake's pricing page in your browser",
@@ -759,7 +759,7 @@ impl ProviderUi {
     pub(crate) fn stop_help(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
-                "The sandbox keeps running and billing until you suspend or delete it."
+                "Stop leaves the sandbox running. CPU and memory billing continues until the sandbox is suspended or deleted."
             }
             ProviderKind::Podman => {
                 "The container keeps running until you suspend or delete it. Suspending freezes its processes; its \
@@ -950,18 +950,15 @@ impl ProviderUi {
         }
     }
 
-    /// The suspended card's diagnostics, appended to `line`: the provider's failed resume (`failed`, host text) first,
-    /// then who suspended it and when, from the recorded completion (`by_farhelm`, unix ms) or else the observation
-    /// (`observed`), never an inferred idle timeout. A sandbox suspended outside Farhelm adds Tensorlake's timeout for a
-    /// session's own sandbox; a container's pause completion is not recorded, so a missing one names no outside actor.
-    /// The time is the viewer's local time in `zone` ([`local_time::stamp`]), as every clock time the app shows, where
-    /// the old app wrote UTC. The old `suspended_detail` for a session-owned host; the ordinary host's wording is the
-    /// Hosts panel's.
+    /// Hosts and the suspended card show the failed Resume first, then the recorded completion (Unix ms).
+    /// Older records have a time but no cause. Without even a completion time we can only say when Farhelm
+    /// noticed the suspension. Tensorlake's disconnected timeout is context, never evidence of what happened.
     pub(crate) fn suspended_detail(
         self,
         line: HostSentence,
         observed: i64,
-        by_farhelm: Option<i64>,
+        completion: Option<(i64, SuspendCause)>,
+        is_session_owned: bool,
         failed: Option<&str>,
         zone: Zone,
     ) -> HostSentence {
@@ -975,18 +972,31 @@ impl ProviderUi {
                 .text(". "),
             None => line,
         };
-        let attribution = match (self.0, by_farhelm.is_some()) {
-            (ProviderKind::Tensorlake | ProviderKind::Podman, true) => "Suspended from Farhelm",
-            (ProviderKind::Tensorlake, false) => "Suspended outside Farhelm, noticed",
-            (ProviderKind::Podman, false) => "Suspension noticed",
-        };
-        let at = local_time::stamp(by_farhelm.unwrap_or(observed) / 1000, zone);
-        let line = line.text(format!("{attribution} at {at}."));
-        match (self.0, by_farhelm) {
-            (ProviderKind::Tensorlake, None) => line.text(
-                " Tensorlake suspends this sandbox after 30 minutes without a connection from Farhelm.",
+        if let Some((completed, cause)) = completion {
+            let at = local_time::stamp(completed / 1000, zone);
+            return line.text(match cause {
+                SuspendCause::User => format!("You suspended it at {at}."),
+                SuspendCause::StopAndSuspend => {
+                    format!("You suspended it with Stop and suspend at {at}.")
+                }
+                SuspendCause::Idle => {
+                    format!("Farhelm suspended it automatically at {at} because it was idle.")
+                }
+                SuspendCause::Unknown => {
+                    format!("Suspended at {at}. Farhelm has no record of the reason.")
+                }
+            });
+        }
+        let at = local_time::stamp(observed / 1000, zone);
+        let line = line.text(format!("Farhelm noticed the suspension at {at}."));
+        match self.0 {
+            ProviderKind::Tensorlake if is_session_owned => line.text(
+                " Tensorlake suspends this sandbox after 30 minutes without a Farhelm connection.",
             ),
-            (ProviderKind::Tensorlake, Some(_)) | (ProviderKind::Podman, Some(_) | None) => line,
+            ProviderKind::Tensorlake => line.text(
+                " On Usage Credits, Tensorlake suspends this sandbox after 24 hours without a Farhelm connection.",
+            ),
+            ProviderKind::Podman => line,
         }
     }
 
@@ -1177,6 +1187,34 @@ pub(crate) fn target_sentence(
             Some(place) => line.text(" on ").host(&HostText::from_host(place)),
             None => line.text(format!(" on host {id}")),
         },
+    }
+}
+
+/// Settings and Search name the providers covered by the same idle timer. The picker also needs short help
+/// specific to the action under the pointer, particularly when the user is about to turn the timer off.
+pub(crate) struct IdleSuspendWords {
+    pub(crate) label: &'static str,
+    pub(crate) help: &'static str,
+    pub(crate) tooltip: &'static str,
+}
+
+/// Revisit the list when adding a provider, even if it opts out like Podman.
+pub(crate) const IDLE_AUTO_SUSPEND: IdleSuspendWords = match ProviderKind::Tensorlake {
+    ProviderKind::Tensorlake | ProviderKind::Podman => IdleSuspendWords {
+        label: "Auto-suspend idle Tensorlake sandboxes",
+        help: "Your choice saves immediately. While Farhelm is connected, it suspends an idle Tensorlake sandbox \
+               after this delay. Waiting agents and idle shell tabs count as idle. You can resume later. \
+               Snapshot storage still bills while suspended.",
+        tooltip: "Choose how long a Tensorlake sandbox can stay idle before Farhelm suspends it",
+    },
+};
+
+/// A custom duration retained from the API gets the same explanation as a timed preset.
+pub(crate) fn idle_option_help(minutes: u32, label: &str) -> String {
+    if minutes == 0 {
+        "Don't automatically suspend idle sandboxes while connected".into()
+    } else {
+        format!("Suspend an idle sandbox after {label}")
     }
 }
 

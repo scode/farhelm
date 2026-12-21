@@ -1609,7 +1609,8 @@ async fn github_only_setup_delivers_only_to_the_host_before_attach() {
 }
 
 /// A missing key and malformed outer request fail before API work or host
-/// registration. This is the boundary that keeps Continue free of billing.
+/// registration. Continue itself is free, and Copy plan must explain what bills after confirmation
+/// even when the reader can't see the dialog's billing callout.
 #[farhelm_testtrace::test]
 async fn tensorlake_probe_is_free_and_validates_outer_fields() {
     let f = fixture(false).await;
@@ -1628,6 +1629,17 @@ async fn tensorlake_probe_is_free_and_validates_outer_fields() {
     };
     assert!(sandbox.starts_with("farhelm-host-"));
     assert!(confirmation.contains("bills while running"));
+    assert!(confirmation.contains("https://www.tensorlake.ai/pricing"));
+    assert!(confirmation.contains(
+        "While Farhelm is connected, it suspends idle sandboxes after 30 minutes by default"
+    ));
+    assert!(confirmation.contains("turn auto-suspend off in Settings → Hosts"));
+    assert!(confirmation.contains(
+        "After Farhelm disconnects, Tensorlake suspends idle sandbox sessions after 30 minutes \
+         and idle Tensorlake hosts on Usage Credits after 24 hours"
+    ));
+    assert!(confirmation.contains("Snapshot storage still bills while suspended"));
+    assert!(confirmation.contains("Farhelm never resumes a sandbox on its own"));
     assert!(!f.root.path().join("api/events.jsonl").exists());
     assert_eq!(f.harness.store.list_hosts().await.unwrap().len(), 1);
     for request in [

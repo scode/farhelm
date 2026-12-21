@@ -125,7 +125,7 @@ impl Section {
             Self::Terminal => "Links and files clicked in a terminal",
             Self::Notifications => "Sounds, push alerts and Farhelm announcements",
             Self::App => "Version and automatic updates",
-            Self::Hosts => "Updating, adding and removing hosts",
+            Self::Hosts => "Host updates, confirmations and auto-suspend",
             Self::Checkouts => "Where managed checkouts go and how they start",
             Self::Containers => "Podman hosts and leftover containers",
             Self::Recipes => "Software and credentials for new containers and sandboxes",

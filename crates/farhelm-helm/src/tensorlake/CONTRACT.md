@@ -555,10 +555,12 @@ A resume and re-pause missed by the helm, a failed lifecycle operation, a failed
 quitting during connection retries or lifecycle completion can leave or restore an older time and cause. A temporary
 loss of status can also move the displayed observation time forward during the same pause. A backwards wall-clock step,
 a delayed Running answer that arrives after a Suspend's confirming read, or two events in the same millisecond can also
-misattribute the pause. The launcher also compares suspension timestamps to detect a new suspension during a wake
-(R-6J06Y).
+misattribute the pause. During a wake the launcher compares the observation time, saved completion time and cause to
+detect a new suspension (R-6J06Y). A change of cause alone counts even when both times match.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/launch/wake_state.rs::a_changed_cause_alone_identifies_another_suspension,
+review
 
 ### R-327ED: The build route
 

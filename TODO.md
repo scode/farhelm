@@ -44,20 +44,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Step 1c: auto-suspend idle billed environments.** Part of finishing Wave 1 in one planning sitting (order
-  `(after 1b)` and `(after 1d)` so it builds directly on 1b's running-cost policy and cleaned-up `HostView` and covers
-  both single and grouped Stop-and-suspend paths cleanly while keeping its safety review isolated). Automatically
-  suspend idle billed environments so forgotten sandboxes do not bill indefinitely while the helm connection counts as
-  activity. Reverses R-AM9XZ, reconciles R-655AB for covered hosts, and interacts with R-4TF9J and R-0AT2H: settle
-  during planning which host-wide activity signals block auto-suspend (running agent, foreground shell processes, extra
-  tabs, pending user or agent-initiated work, in-flight grouped Stop and suspend, zero-session launch leftovers),
-  default duration, whether standalone sandboxes are covered, provider-neutral preference storage (not
-  `tensorlake::Settings`), and helm-owned timer + recheck + cancel semantics. Persist suspension timestamp and cause
-  (user, Stop and suspend, idle, unknown) in provider-neutral `hosts` columns (replacing `tensorlake_suspended_at`),
-  preserving unknown cause for migrated legacy rows and externally observed suspensions and never overwriting a known
-  cause on an idempotent request (R-VX6TW). Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan:
-  `plans/queue/disposable-auto-suspend.md`.
-
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
   watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening
   Checkout Trash can send up to 2N reads in quick succession. Revisit the choice to wait for the pushed epoch after a

@@ -15,7 +15,7 @@ use gpui::{
 use super::{
     Choice, EXPERIMENTAL_AGENT, EXPERIMENTAL_AGENT_ID, EXPERIMENTAL_AGENT_LABEL, NO_AGENT_SETTINGS,
     NO_AGENT_SETTINGS_ID, SOUNDS_HELP, SOUNDS_ID, SOUNDS_LABEL, Section, SettingsDialog,
-    TrustAgent, agent_trust, app, appearance, card, checkout_field, checkouts, containers,
+    TrustAgent, agent_trust, app, appearance, card, checkout_field, checkouts, choices, containers,
     credentials, file_types, ntfy, recipes, tensorlake, tensorlake_key, tensorlake_sandboxes,
     tensorlake_ssh_key, terminal, transfer,
 };
@@ -35,6 +35,7 @@ use crate::{layers, session};
 pub(super) enum Target {
     Top,
     Choice(Choice),
+    IdleAutoSuspend,
     Trust(TrustAgent),
     HookSetup(HookAgent),
     AppUpdates,
@@ -172,6 +173,9 @@ impl Entry {
         let mut prefixes = Vec::new();
         let substrings = match (&self.section, self.target) {
             (Section::Appearance, _) => "dark mode light theme color colour",
+            (Section::Hosts, Target::IdleAutoSuspend) => {
+                "idle suspend auto-suspend timeout billing"
+            }
             (Section::Hosts, Target::Choice(Choice::AutoUpdateRemoteHosts)) => {
                 "update upgrade server"
             }
@@ -263,7 +267,19 @@ fn catalog(platform: Platform) -> Vec<Entry> {
             entries.extend(section_choices());
         }
         match &section {
-            Section::Sessions | Section::Hosts => {}
+            Section::Sessions => {}
+            Section::Hosts => entries.push(Entry::new(
+                section.clone(),
+                choices::IDLE_ID,
+                choices::IDLE_AUTO_SUSPEND.label,
+                [
+                    choices::IDLE_AUTO_SUSPEND.help,
+                    choices::IDLE_AUTO_SUSPEND.tooltip,
+                ]
+                .into_iter()
+                .chain(choices::IDLE_PRESETS.map(|(_, label)| label)),
+                Target::IdleAutoSuspend,
+            )),
             Section::Appearance => entries.push(Entry::new(
                 section.clone(),
                 appearance::ID,

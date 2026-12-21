@@ -1,4 +1,4 @@
-//! The Settings switches over the helm's shared preference row: what each one is called and explains, how it reads the
+//! The Settings switches and idle picker over the helm's shared preference row: what each one explains, how it reads the
 //! pushed preferences, the command that saves it, and how one is drawn with its help and its failure line.
 //!
 //! Each switch is ported from the old Settings dialog (`settings.rs` at reference commit `24bc0580`) with its label,
@@ -26,8 +26,10 @@ use serde::de::DeserializeOwned;
 
 use super::Refused;
 use crate::assets::Icon;
-use crate::components::{Button, Checkbox, HoverHelp, IconButton, Tier};
+use crate::components::{Button, Checkbox, HoverHelp, IconButton, Select, SelectOption, Tier};
 use crate::drafts::Draft;
+pub(super) use crate::environment_ui::IDLE_AUTO_SUSPEND;
+use crate::environment_ui::idle_option_help;
 use crate::hook_setup::HookAgent;
 use crate::host_text::{HostSentence, HostText};
 use crate::operations::{Command, Work};
@@ -53,6 +55,99 @@ pub(super) const FIELD_HEIGHT: f32 = 36.;
 /// `.checkout-root-error` and `.checkout-root-success`: `line-height: 1.5` at 12 pixels, the explicitly saved forms'
 /// outcome lines and notes ([`outcome_line`]).
 pub(super) const OUTCOME_LINE_HEIGHT: f32 = 18.;
+
+/// Search and a refused save both need to find the picker after a page switch.
+pub(super) const IDLE_ID: &str = "settings-idle-auto-suspend";
+/// The picker offers these durations in minutes (R-2743Q). Zero disables Farhelm's timer. Other valid
+/// API values appear as the current choice without becoming presets.
+pub(super) const IDLE_PRESETS: [(u32, &str); 6] = [
+    (0, "Off"),
+    (15, "15 minutes"),
+    (30, "30 minutes"),
+    (60, "1 hour"),
+    (120, "2 hours"),
+    (240, "4 hours"),
+];
+
+impl super::SettingsDialog {
+    /// A custom duration is a valid current choice. Retain it until another choice sticks, including when
+    /// the helm refuses a preset. Sharing the preference key makes closing wait and blocks import during the save.
+    pub(super) fn idle_picker(
+        &self,
+        preferences: Option<&Preferences>,
+        cx: &gpui::Context<Self>,
+    ) -> Div {
+        let draft = &self.idle_auto_suspend;
+        let minutes = if draft.is_saving() {
+            *draft.value()
+        } else {
+            preferences
+                .and_then(|p| p.idle_auto_suspend_minutes)
+                .unwrap_or(farhelm_proto::DEFAULT_IDLE_AUTO_SUSPEND_MINUTES)
+        };
+        let weak = cx.weak_entity();
+        let custom = format!("{minutes} minutes");
+        let custom_help = HoverHelp::tooltip(idle_option_help(minutes, &custom));
+        let select = Select::new(
+            IDLE_ID,
+            IDLE_AUTO_SUSPEND.label,
+            HoverHelp::tooltip(IDLE_AUTO_SUSPEND.tooltip),
+            Role::ComboBox,
+        )
+        .options(IDLE_PRESETS.map(|(minutes, label)| {
+            SelectOption::new(
+                minutes.to_string(),
+                label,
+                HoverHelp::tooltip(idle_option_help(minutes, label)),
+            )
+        }))
+        .chosen(minutes.to_string())
+        .retained(custom, custom_help)
+        .focus(&self.idle_focus)
+        .on_choose(move |value, _, cx| {
+            let Ok(minutes) = value.parse::<u32>() else {
+                return;
+            };
+            let _ = weak.update(cx, |dialog, cx| {
+                dialog.save_choice(
+                    IDLE_ID,
+                    Some(super::Target::IdleAutoSuspend.into()),
+                    super::Section::Hosts,
+                    |dialog| &mut dialog.idle_auto_suspend,
+                    minutes,
+                    |minutes| patch("idle_auto_suspend_minutes", (*minutes).into()),
+                    cx,
+                );
+            });
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(GROUP_GAP))
+            .min_w_0()
+            .child(labelled(
+                IDLE_AUTO_SUSPEND.label,
+                "settings-idle-field",
+                select,
+                None,
+            ))
+            .children(draft.refusal().map(|_| {
+                failure_line(
+                    "settings-idle-error".to_owned(),
+                    "Could not save the auto-suspend setting. Try again.",
+                    cx,
+                )
+            }))
+            .children(busy_line(&self.refused, IDLE_ID, cx))
+            // The picker's short tooltip omits the billing warning. Give the full note its own accessible name.
+            .child(
+                help(IDLE_AUTO_SUSPEND.help, cx)
+                    .id("settings-idle-help")
+                    .role(Role::Label)
+                    .aria_label(IDLE_AUTO_SUSPEND.help),
+            )
+    }
+}
 
 /// One preference switch in Settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
