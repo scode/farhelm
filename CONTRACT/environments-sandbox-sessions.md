@@ -622,6 +622,7 @@ the sidebar attention area shows the reason and offers **Details** to open Hosts
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::a_listed_seal_is_finished_by_the_helm_and_a_failure_waits_for_retry,
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::failed_deletes_show_the_reason_and_open_hosts_for_retry,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::the_bars_stop_and_delete_are_unavailable_while_every_marks_environment_is_being_deleted,
 review
 

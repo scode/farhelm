@@ -67,19 +67,15 @@
 //!   working row, "Deleting", with an empty bar, no button and always the plain hover help (it never has a run, so
 //!   never a progress card). As a reason it ranks after live work and above any problem, so a warned or
 //!   credential-less machine that is going away is still only "Deleting"; it is drawn in the working group.
-//! - A failed deletion ("Delete failed") and a stopped environment ("Stopped") are problem rows in their phase's own
-//!   words ([`phase::words`]), and a suspended one whose resume failed reads "Resume failed". An environment that is
-//!   merely suspended, suspending, resuming or starting has no row: that is routine, and R-9Z36J lists it among the
-//!   hosts that need none.
+//! - A failed deletion shows the provider's reason on a wrapping line under "Delete failed" (R-4S0RT). A blank
+//!   reason leaves just the state. A stopped environment reads "Stopped" and a failed resume "Resume failed".
+//!   Routine suspension, resumption and startup need no row (R-9Z36J).
 //! - On ordinary SSH hosts too, "Credentials not delivered" ([`HostView::credential_warning`]) and "Tunnels failed"
 //!   ([`phase::tunnel_warning`]) follow the phase's words before the setup warning. The Hosts row, the rail
 //!   and this list all ignore stale tunnel failures once the host disconnects.
 //!
 //! These rows offer Details like every problem row, and nothing else: the old list never had an inline Retry or Resume.
 //! Hosts offers Retry for a failed deletion, in the host's menu (`hosts/remedies.rs`).
-//!
-//! R-4S0RT has the attention row show a failed deletion's reason and lead to Hosts (**Details**), where Hosts offers
-//! Retry; the row itself has no Retry, as the old app's had none.
 //!
 //! Details on a "Resume failed" or "Stopped" row takes the user to Hosts, whose menu offers Resume when the host's
 //! phase permits it. The open session's status card can offer Resume too.
@@ -188,6 +184,9 @@ pub(super) struct Row {
     /// The state, as the row's second line says it before any step: a working row's verb, a problem's words, or
     /// "Update available" / "Update required".
     pub(super) words: String,
+    /// Only the "Delete failed" problem row gets the provider's explanation. Keep it separate from the app's
+    /// words so the row can wrap it in full and the hover and accessible name can isolate it.
+    pub(super) delete_failure: Option<HostText>,
     /// A working row's run, once a run shows; `None` while only its requests are out (an empty bar) and on other rows.
     pub(super) steps: Option<Steps>,
     cue: Option<CueReason>,
@@ -196,12 +195,13 @@ pub(super) struct Row {
 }
 
 /// The rows for `hosts` (each with what [`crate::hosts::status`] reads about it, in the registry's order), grouped and
-/// in order, with the optional update rows left out while `dismissed`. A host appears once, for its first reason of:
-/// work going on, a required update, a problem, an optional update (R-2CZJV). Only a host in protocol skew with the
-/// lower protocol has a required update ([`crate::hosts::update::urgency`] gives `Required` for nothing else; a new
-/// required reason there must be weighed against the problems here), and the only problems such a host can also have
-/// are undelivered credentials and a setup or Update warning ([`phase_problem`] gives the skew itself no words then),
-/// so the required update outranks exactly those: the host cannot reconnect to take its credentials until it is updated
+/// in order, with the optional update rows left out while `dismissed`. A host appears once, for the first applicable
+/// reason among sign-in, work going on, a required update, a problem and an optional update (R-2CZJV).
+///
+/// Only a host in protocol skew with the lower protocol has a required update. A new reason for
+/// [`crate::hosts::update::urgency`] to return `Required` must be weighed against the problems here. The only problems
+/// such a host can also have are undelivered credentials and a setup or Update warning ([`phase_problem`] gives the
+/// skew itself no words then). The required update outranks both as the host cannot reconnect until it is updated
 /// (R-JPHQX, R-X9NQB). An environment being destroyed counts as work going on: as a reason it ranks after a live run
 /// and above a problem, as the old `classify` ranked it, and its row is drawn in the working group. Pure, so the rules
 /// are tested without a window.
@@ -212,6 +212,7 @@ pub(super) fn classify<'a>(
     let mut rows: Vec<Row> = hosts
         .into_iter()
         .filter_map(|(host, status)| {
+            let mut delete_failure = None;
             let (kind, words, steps, cue) = if let Some(sign_in) = status.sign_in {
                 (
                     Kind::SignIn(sign_in),
@@ -240,6 +241,13 @@ pub(super) fn classify<'a>(
                     None,
                 )
             } else if let Some((words, reason)) = problem(host, status) {
+                if let HostStateView::Deleting {
+                    failure: Some(message),
+                } = &host.state
+                    && !message.trim().is_empty()
+                {
+                    delete_failure = Some(HostText::from_host(message.as_str()));
+                }
                 (Kind::Problem, words, None, reason)
             } else {
                 // Only an optional update is left, and the user may have closed those reminders.
@@ -257,6 +265,7 @@ pub(super) fn classify<'a>(
                 host: host.clone(),
                 kind,
                 words,
+                delete_failure,
                 steps,
                 cue,
                 // Live progress or a required update owns the visible text. The edge and accessible name also report
@@ -442,12 +451,23 @@ impl Memory {
     }
 }
 
-/// What of the list moves the session list below it when it changes: each row's host, kind, short name and state
-/// words, and whether Always update and its failure line show (Update all and the close control follow the rows).
+/// The row's identity and visible words. Even a change to just the provider's reason can move the menus below
+/// the list as the text wraps.
+#[derive(Clone, Debug, PartialEq)]
+struct RowLayoutKey {
+    host: i64,
+    kind: Kind,
+    name: HostSentence,
+    words: String,
+    delete_failure: Option<HostText>,
+}
+
+/// Changes that move the sessions below the list include the rows, Always update and its failure line.
+/// Update all and the close control follow the rows.
 /// Steps, counts and the bar's fill are left out: they repaint inside rows of fixed height (the old `layout_key`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct LayoutKey {
-    rows: Vec<(i64, Kind, HostSentence, String)>,
+    rows: Vec<RowLayoutKey>,
     always_update: bool,
     failed: bool,
 }
@@ -488,13 +508,12 @@ impl Shown {
             rows: self
                 .rows
                 .iter()
-                .map(|row| {
-                    (
-                        row.host.id,
-                        row.kind,
-                        attention_name(&row.host),
-                        row.words.clone(),
-                    )
+                .map(|row| RowLayoutKey {
+                    host: row.host.id,
+                    kind: row.kind,
+                    name: attention_name(&row.host),
+                    words: row.words.clone(),
+                    delete_failure: row.delete_failure.clone(),
                 })
                 .collect(),
             always_update: self.always_update(),
@@ -691,7 +710,11 @@ fn list(
                 .line_height(px(LINE_HEIGHT))
                 .child(header(shown, heading, list))
                 .when(shown.failed, |region| region.child(failure(palette)))
-                .child(focus::scroll_region(rows, scroll)),
+                // Tab can reveal the row without revealing the end of a long provider error (R-W4PPP).
+                .child(focus::scroll_region(
+                    crate::components::scroll_from_controls(rows, scroll),
+                    scroll,
+                )),
         )
         .into_any_element()
 }
@@ -826,8 +849,19 @@ fn failure(palette: &Palette) -> AnyElement {
         .into_any_element()
 }
 
-/// One host's row (`.host-attention-row`): its open control (the mark, the short name, the state and, on a required
-/// update, its consequence; on a working row the bar too), then Details on a problem row or Update on an update row.
+/// Keep a deletion's explanation next to the phase it explains, both on screen and when spoken.
+/// Only split the app's words (phase first, per [`problem`]). The provider's text can contain any separator.
+fn state_and_warnings(row: &Row) -> (&str, Option<&str>) {
+    if row.delete_failure.is_some()
+        && let Some((state, warnings)) = row.words.split_once("; ")
+    {
+        return (state, Some(warnings));
+    }
+    (&row.words, None)
+}
+
+/// One host's row (`.host-attention-row`) has an open control with the host's mark, name, state and any explanation
+/// or progress bar. Problem rows add Details and update rows add Update.
 /// The open control is the row's keyboard stop and spans the row up to its button, so a press anywhere outside the
 /// button opens Hosts at the host.
 fn row_element(
@@ -848,8 +882,15 @@ fn row_element(
         row_name(&row.host).with_id(help_id)
     } else {
         identity(&row.host, help_id)
+    };
+    let (state, warnings) = state_and_warnings(row);
+    sentence = sentence.text(format!(": {state}"));
+    if let Some(reason) = &row.delete_failure {
+        sentence = sentence.text(" — ").host(reason);
     }
-    .text(format!(": {}", row.words));
+    if let Some(warnings) = warnings {
+        sentence = sentence.text(format!("; {warnings}"));
+    }
     if let Some(step) = current {
         sentence = sentence.text(" · ").host(step);
     }
@@ -870,6 +911,8 @@ fn row_element(
         (Kind::Working, Some(_)) => {
             HoverHelp::card_with(px(CARD_WIDTH), move |_, cx| card(id, cx), sentence).beside()
         }
+        // Keep warnings after a long provider error in the help (R-AVV1M, R-VVCRW).
+        _ if row.delete_failure.is_some() => HoverHelp::paragraphs([sentence]).beside(),
         _ => HoverHelp::sentence(sentence).beside(),
     };
     let open = {
@@ -998,8 +1041,9 @@ fn row_element(
 }
 
 /// The open control's line: the host's mark beside its short name, its state (with the current step after a working
-/// row's verb, cut short to fit) and a required update's consequence, which may wrap.
+/// row's verb, cut short to fit) and a wrapping line for a failed deletion's reason or a required update's consequence.
 fn identity_line(row: &Row, current: Option<&HostText>, palette: &Palette) -> AnyElement {
+    let (words, warnings) = state_and_warnings(row);
     let state_ink = match row.kind {
         Kind::Problem | Kind::SignIn(_) => palette.warn_bright,
         Kind::Working | Kind::Update { .. } => palette.fg_1,
@@ -1016,8 +1060,13 @@ fn identity_line(row: &Row, current: Option<&HostText>, palette: &Palette) -> An
         Some(step) => state
             .child(div().flex_none().child(format!("{} · ", row.words)))
             .child(host_text::element(step).min_w_0().truncate()),
-        None => state.child(div().min_w_0().truncate().child(row.words.clone())),
+        None => state.child(div().min_w_0().truncate().child(words.to_owned())),
     };
+    let delete_failure = row.delete_failure.as_ref().map(|reason| {
+        host_text::element(reason)
+            .min_w_0()
+            .text_color(theme::color(palette.fg_1))
+    });
     let required = (row.kind == Kind::Update { required: true }).then(|| {
         div()
             .text_color(theme::color(palette.warn_bright))
@@ -1050,6 +1099,14 @@ fn identity_line(row: &Row, current: Option<&HostText>, palette: &Palette) -> An
                         .truncate(),
                 )
                 .child(state)
+                .children(delete_failure)
+                .children(warnings.map(|text| {
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme::color(state_ink))
+                        .child(text.to_owned())
+                }))
                 .children(required),
         )
         .into_any_element()

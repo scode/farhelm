@@ -91,10 +91,11 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-VBSGD: The attention list and the host rail read every host fact from the same source, per frame.
 - R-J2DFA: Always update requests the displayed Update rows, then saves the same automatic-update preference the
   Settings switch saves.
-- R-EQYJ5: A failed resume and a stopped or failed-to-delete sandbox or container are problem rows. Destruction in
-  progress is a working "Deleting" row. Failed tunnels (while connected) and undelivered credentials are problem rows on
-  a sandbox, container or ordinary SSH host, with a required protocol-skew Update taking precedence over undelivered
-  credentials (R-2CZJV, R-JPHQX).
+- R-EQYJ5: A failed resume and a stopped or failed-to-delete sandbox or container are problem rows. A "Delete failed"
+  row shows the nonblank provider reason on a wrapping line. The row, hover help and accessible name escape the reason
+  as host text. Details opens Hosts for retry. Destruction in progress is a working "Deleting" row. Failed tunnels
+  (while connected) and undelivered credentials are problem rows on a sandbox, container or ordinary SSH host, with a
+  required protocol-skew Update taking precedence over undelivered credentials (R-2CZJV, R-JPHQX).
 - R-936S3: Dismissing the attention list hides only optional Update rows, until a host outside the dismissed set gains
   an update or a reset shows them again; no helm-build condition applies.
 - R-DKCFE: The attention list's rows scroll within at most 280 px or 45% of the column height, keeping its heading and
@@ -242,10 +243,10 @@ enforced_by: test:attention/tests.rs::always_update_asks_for_the_displayed_hosts
 
 ### R-EQYJ5: Environment problems, undelivered credentials and failed tunnels in the attention list
 
-Beyond R-JPHQX and R-4S0RT: `classify` and `problem` in `attention.rs` classify a sandbox or container host's own
-trouble. "Resume failed", "Stopped" and "Delete failed" are problem rows; an environment being destroyed is a working
-"Deleting" row with an empty bar and no button. A sandbox's deletion that R-4S0RT has the sidebar show is therefore a
-"Deleting" row, and its failure a "Delete failed" row.
+While Farhelm deletes a sandbox or container, its working row reads "Deleting" with an empty bar and no button. "Resume
+failed", "Stopped" and "Delete failed" are problem rows (R-JPHQX). Under "Delete failed" the provider's reason wraps on
+its own line. The row, hover help and accessible name all show it escaped as `HostText` (R-07RYQ). An empty or
+whitespace-only reason adds no line. **Details** opens Hosts for retry (R-4S0RT, R-ADKGZ).
 
 "Credentials not delivered" and "Tunnels failed" also apply to ordinary SSH hosts. The host phase reads the host's
 credential warning. For tunnels it checks the host's status before the environment's. A failed tunnel counts only while
@@ -253,6 +254,11 @@ connected. On any of these hosts, a protocol skew with a required Update on offe
 (R-2CZJV, R-JPHQX, R-X9NQB).
 
 enforced_by: test:attention/tests.rs::environment_phases_have_their_rows_and_routine_ones_none,
+test:attention/tests.rs::failed_deletes_show_the_reason_and_open_hosts_for_retry,
+test:attention/tests.rs::blank_delete_failures_omit_the_reason_line,
+test:attention/tests.rs::delete_failures_belong_only_to_problem_rows,
+test:attention/tests.rs::delete_failures_are_escaped_in_the_row_name_and_help,
+test:attention/tests.rs::a_long_delete_failure_wraps_and_scrolls_in_a_narrow_sidebar,
 test:attention/tests.rs::an_ssh_hosts_undelivered_credentials_are_a_problem_row,
 test:attention/tests.rs::failed_tunnels_show_only_while_the_host_reads_connected,
 test:attention/tests.rs::a_required_update_stays_an_update_row_beside_undelivered_credentials_or_a_warning, review
@@ -270,7 +276,8 @@ enforced_by: test:attention/tests.rs::dismissal_hides_only_optional_updates_unti
 The rows scroll inside the list, which is at most 280 pixels or 45% of the column high (`MAX_HEIGHT` and `MAX_SHARE` in
 `attention.rs`), leaving its heading and header actions reachable.
 
-enforced_by: test:attention/tests.rs::many_rows_scroll_inside_a_bounded_list
+enforced_by: test:attention/tests.rs::many_rows_scroll_inside_a_bounded_list,
+test:attention/tests.rs::a_long_delete_failure_wraps_and_scrolls_in_a_narrow_sidebar
 
 ### R-1WSEW: Routine lifecycle transitions are not attention rows
 
