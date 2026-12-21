@@ -34,6 +34,9 @@
 //! `ActionGlyph::Sessions` and `ActionGlyph::Hosts` in its icon module at the reference commit): the gear in its 16-unit
 //! box, the two section glyphs in the 14-unit action box, all with the 1.2 stroke and round caps and joins.
 //!
+//! [`Icon::Microphone`] is Farhelm's own drawing and needs no third-party notice. The outline in the 14×14 box
+//! has no fill and uses a 1.2 stroke in `currentColor` so the Settings tile and the picker can each tint it.
+//!
 //! The Templates glyph (two stacked cards) is the old app's `ActionGlyph::Templates`, in the 14-unit action box with the
 //! 1.2 stroke; the bolt is the old Templates list's quick-launch mark (`templates.rs` at the reference commit), in its
 //! 16-unit box with the 1.3 stroke, drawn unfilled for an unmarked template and filled for the marked one.
@@ -237,6 +240,8 @@ pub enum Icon {
     Appearance,
     /// A prompt in a window: the Settings dialog's Terminal section (the old app's Terminal glyph).
     Terminal,
+    /// A studio microphone on a stand for Voice settings and the pickers in the session details bar and recording pill.
+    Microphone,
     /// Two curved arrows chasing each other round: restart the agent and resume its conversation (the old app's Restart
     /// glyph, on the session header's Restart).
     Restart,
@@ -445,6 +450,7 @@ impl Icon {
         Icon::Metered,
         Icon::Appearance,
         Icon::Terminal,
+        Icon::Microphone,
         Icon::Restart,
         Icon::Update,
         Icon::Refresh,
@@ -558,6 +564,7 @@ impl Icon {
             Icon::Metered => "icons/metered.svg",
             Icon::Appearance => "icons/appearance.svg",
             Icon::Terminal => "icons/terminal.svg",
+            Icon::Microphone => "icons/microphone.svg",
             Icon::Restart => "icons/restart.svg",
             Icon::Update => "icons/update.svg",
             Icon::Refresh => "icons/refresh.svg",
@@ -686,6 +693,7 @@ impl Assets {
             "icons/metered.svg" => Some(include_bytes!("../assets/icons/metered.svg")),
             "icons/appearance.svg" => Some(include_bytes!("../assets/icons/appearance.svg")),
             "icons/terminal.svg" => Some(include_bytes!("../assets/icons/terminal.svg")),
+            "icons/microphone.svg" => Some(include_bytes!("../assets/icons/microphone.svg")),
             "icons/agent-trust.svg" => Some(include_bytes!("../assets/icons/agent-trust.svg")),
             "icons/app.svg" => Some(include_bytes!("../assets/icons/app.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
