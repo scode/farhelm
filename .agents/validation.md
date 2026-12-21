@@ -1407,7 +1407,7 @@ systemd or SSH substrate ran.
   fixture probes and release checks retain their own private evidence. The guest-only Swift geometry helper needs
   separate SDK type-check and read-only runtime validation in an owned disposable guest; the portable suite does not
   exercise that OS API. It also checks retained permission blocks and failure claims, release of fixtures with intact
-  scoped evidence, and a seeded Linux menu-test baseline.
+  scoped evidence, a seeded Linux menu-test baseline, and Skydive reconnect guidance during automatic Linux updates.
 - `python3 releasing/check-changelog.py format` and `python3 releasing/check-changelog.py --self-test` — the changelog
   layout lint the release gate runs on every tag, and the checker's own fixtures (format variants, including v0.40.0's
   one-time notes policy section, the optional `General release commentary` category at the top of modern sections, the

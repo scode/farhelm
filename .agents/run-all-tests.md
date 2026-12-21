@@ -249,7 +249,8 @@ second clippy run on floating stable is needed.
   assignment and the separate operator trial with fictional guests, including bounded monitoring, redaction, whole-pair
   assignments, ordered guest commands, consolidated replies, failed exports and retained disks. The guest-only Swift
   helper separately needs SDK type-check and read-only runtime validation in an owned disposable guest. None establishes
-  live release product checks. Report platform skips.
+  live release product checks. Report platform skips. Check Skydive reconnect guidance during automatic Linux updates
+  with the same suite.
 - Terminal host and agent host coverage and mutation testing from `.agents/validation.md`
   (`cargo +nightly llvm-cov -p terminal-host --branch -- --test-threads=1`, and
   `RUST_TEST_THREADS=1 cargo mutants -p terminal-host` run the contained way that entry gives; the same with
