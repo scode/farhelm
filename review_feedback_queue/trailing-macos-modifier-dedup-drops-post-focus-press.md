@@ -1,0 +1,82 @@
+# macOS native-key dedup drops first lone-modifier press after losing focus while held
+
+Reviewed commit: b74e16ba816a28df04166954c220c2e47f163be5
+
+## TLDR
+
+On macOS, if Farhelm loses focus while a modifier key is held — for example when macOS opens the microphone permission
+dialog during your first Right Option hold, or when you Cmd+Tab to another app and click back into Farhelm with a Left
+Command voice shortcut — the next press of that same modifier key after returning to Farhelm is silently ignored. Voice
+dictation does not start until you release the key and press it a second time (borderline `high`/`other`).
+
+## Details
+
+Bucket: `high` (borderline `high`/`other`, kept in `high` under the unattended bucketing rule in
+`review_feedback_queue/.agents/trailing-review.md`, "Unattended by default"). What keeps it in `high`: it breaks the
+very first Right Option hold right after macOS's TCC microphone permission prompt steals focus, and affects every
+Cmd+Tab-away-and-click-back for Left Command dictation shortcuts. What would move it down to `other`: releasing and
+pressing the modifier a second time recovers immediately, and users on the default Right Option shortcut only hit it
+when focus leaves while Right Option is held.
+
+From the trailing review of `a0bcc9b133dc13ff8e60a9386ebcb52a58cd3f00..2fd8c363a6bd5e9d3511d34e4534d8ab1ab58282` (run
+`69d3f120-286b-4b3f-a916-8cfe1abd748b`, Antigravity CLI `agy -p`, `gemini-4-neon` at high effort under
+`persistent-review`). Source and contract analysis only.
+
+### `MacWindowState::previous_modifier_flags` is never cleared on key-window changes
+
+Reviewer record `voice-prefs-and-capture/f1` (finding, log line 1); location:
+`vendor/gpui-pre-macos/src/window.rs:3010`.
+
+- Reviewed commit: `b74e16ba816a28df04166954c220c2e47f163be5`
+- Suggested bucket: `high` (borderline `high`/`other`)
+- Confidence: `confirmed`
+- Proposed drop: `none`
+- Possible cover: `none`
+
+In `vendor/gpui-pre-macos/src/window.rs:3010-3018` (and `vendor/patches/gpui/native-key/gpui-pre-macos-0.3.12.patch`),
+`handle_view_event` deduplicates `FlagsChanged` events by caching the raw AppKit `NSEventModifierFlags` in
+`MacWindowState::previous_modifier_flags`:
+
+```rust
+PlatformInput::ModifiersChanged(_) => {
+    let flags: NSEventModifierFlags = unsafe { msg_send![native_event, modifierFlags] };
+    if lock.previous_modifier_flags.replace(flags) == Some(flags) {
+        return;
+    }
+}
+```
+
+`previous_modifier_flags` is initialized to `None` at `vendor/gpui-pre-macos/src/window.rs:1163` and updated only at
+line 3015; it is never cleared in `handle_window_did_change_key_status`
+(`vendor/gpui-pre-macos/src/window.rs:3240-3320`) when the window resigns or becomes key.
+
+Two concrete flows break:
+
+1. **First-time Right Option dictation (`R-6VHWT`)**: the user holds Right Option in a focused agent terminal, caching
+   `Alternate | RightAlternate`; `AVCaptureDevice.requestAccessForMediaType:` opens macOS's TCC permission dialog,
+   stealing key focus (`windowDidResignKey:`); `voice_blur` (`crates/gui/farhelm-gui/src/actions.rs:871`) cancels the
+   hold and resets `ModifierTracker`; the user releases Right Option while unfocused and clicks Allow; Farhelm becomes
+   key with `previous_modifier_flags` still holding `Some(Alternate | RightAlternate)`; the next Right Option press
+   matches `previous_modifier_flags` and is dropped.
+2. **Left Command dictation shortcut (`R-AM5N4`)**: the user presses Left Command + Tab to switch away
+   (`previous_modifier_flags` caches `Command | LeftCommand`), releases Command in the other app, clicks back into
+   Farhelm, and presses Left Command to dictate; the press has identical `modifierFlags` and is dropped.
+
+Upstream GPUI's replaced `previous_modifiers_changed_event` cache also did not clear on key-status change, but the
+native-key patch introduces lone-modifier press detection that depends on seeing the first press after reactivation.
+
+How to verify: On macOS, hold Right Option in Farhelm, click another window (or trigger the TCC microphone prompt),
+release Right Option while unfocused, click back into Farhelm, and press Right Option — the first press is dropped and
+dictation starts only on the second press.
+
+Fix: Clear `lock.previous_modifier_flags = None;` in `handle_window_did_change_key_status` (when the window resigns or
+becomes key) in both `vendor/gpui-pre-macos/src/window.rs` and
+`vendor/patches/gpui/native-key/gpui-pre-macos-0.3.12.patch`.
+
+### Provenance
+
+Trailing code review of `a0bcc9b133dc13ff8e60a9386ebcb52a58cd3f00..2fd8c363a6bd5e9d3511d34e4534d8ab1ab58282` (run
+`69d3f120-286b-4b3f-a916-8cfe1abd748b`), Antigravity CLI `agy -p` (`gemini-4-neon` at high effort) under
+`persistent-review`.
+
+- `voice-prefs-and-capture/f1` (finding), group `voice-prefs-and-capture`, findings log line 1

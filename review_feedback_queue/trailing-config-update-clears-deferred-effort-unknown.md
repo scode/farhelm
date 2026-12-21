@@ -59,6 +59,54 @@ How to verify: In `acp/tests.rs`, extend `a_launch_effort_is_chosen_after_its_mo
 `session/update` `config_option_update` (still showing `model: flash, effort: high`) while `session/set_config_option`
 for `model: pro` is in flight, then answering that request with `{}`: no effort `session/set_config_option` is sent.
 
+### Guarded mode confirmation deterministically clears deferred effort's `unknown` flag before the model switch (`#5860`)
+
+Reviewer record `antigravity-acp-mode-config/f3` (finding, log line 9); location:
+`crates/farhelm-supervisor/src/direct_agent/acp.rs:2387`.
+
+- Reviewed commit: `171c1d10761252263a8a5484a87537bc1382f8c1`
+- Suggested bucket: `other`
+- Confidence: `confirmed`
+- Proposed drop: `none`
+- Possible cover: `none`
+
+After `#5860` moved Guarded mode off `session/set_mode` onto `session/set_config_option` (`configId: "mode"`), this bug
+no longer requires an asynchronous `config_option_update`: `R-3CZP5` requires Guarded's reply to carry `configOptions`
+(and `fake_acp` also emits `config_option_update` before replying), so `on_response` deterministically calls
+`reported_config_options` (`acp.rs:2359-2392`) before the model step is even sent:
+
+1. On a Guarded launch (`plan.guarded = true`, `plan.model = Some("pro")`, `plan.effort = Some("high")`) when
+   `session/new` reports `mode = default`, `model = flash`, `thinking = high`, `opened()` (`acp.rs:1925-1949`) queues
+   `StartupStep::SetConfig("mode", "auto")`, `StartupStep::SetConfig("model", "pro")`, and
+   `StartupStep::Carry { setting: Carried::Effort, value: "high", unknown: true }`.
+2. Guarded's mandatory `configOptions` reply clears `unknown = false` on the queued `Carry(Effort)` step
+   (`acp.rs:2387-2391`).
+3. `next_startup_step` (`acp.rs:2196-2198`) then pops `StartupStep::SetConfig("model", "pro")` without re-arming
+   `*unknown = true` on the following `Carry(Effort)` (unlike `StartupStep::Carry { setting: Carried::Model, .. }` at
+   lines 2218-2226, which only re-arms during `Phase::Configuring`).
+4. If the agent answers the model switch with `{}` (bare success, no `configOptions`), `launch_choice`
+   (`acp.rs:5835-5846`) sees pre-switch `thinking.current == "high"` with `!unknown`, returns `CarriedChoice::Current`,
+   and skips sending `thinking = high` against `R-A6JEC`.
+
+The same premature clearing occurs in `Phase::Clearing` when a Guarded `/clear`'s `session/new` omits `configOptions`
+(queuing `SetConfig(mode)`, `Carry(Model, unknown: true)`, `Carry(Effort, unknown: true)`): Guarded's mandatory
+`configOptions` reply clears `unknown` on `Carry(Effort)`, and `acp.rs:2221` gates re-arming `*unknown = true` on
+`self.state.phase == Phase::Configuring` (related to `trailing-clear-bare-model-skips-effort.md`), so sending
+`Carry(Model)` in `Phase::Clearing` does not re-arm `Carry(Effort)` either.
+
+Existing test `a_launch_effort_is_chosen_after_its_model` (`acp/tests.rs:8690`) missed this because its `unreported`
+case uses `plan()` with `guarded: false`.
+
+How to verify: In `crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_launch_effort_is_chosen_after_its_model`,
+run the `unreported` sub-case with `guarded: true`, answer Guarded's `session/set_config_option` with
+`{"configOptions": with_mode(config_at("flash", "high"), mode_option("auto"))}`, then answer the model
+`session/set_config_option` with `{}`: the driver reaches `Phase::Ready` without sending the effort request.
+
+Fix: Re-arm `*unknown = true` on a following `StartupStep::Carry { setting: Carried::Effort, .. }` step whenever
+`next_startup_step` sends a model change — both in `StartupStep::SetConfig` (for a model option) and in
+`StartupStep::Carry { setting: Carried::Model, .. }` across both `Phase::Configuring` and `Phase::Clearing` — and/or
+avoid clearing `unknown` on `Carry(Effort)` in `reported_config_options` while a preceding model step is still queued.
+
 ### Provenance
 
 Trailing code review of `ed4d8a9e425a8ac22f1a643d9286606d8dddab8b..eb65f30ac97ace103892d916d4adaabb1ef9858b` (run
@@ -66,3 +114,9 @@ Trailing code review of `ed4d8a9e425a8ac22f1a643d9286606d8dddab8b..eb65f30ac97ac
 `persistent-review`.
 
 - `direct-agent-runtime-hardening/l2` (finding), group `direct-agent-runtime-hardening`, findings log line 3
+
+Extended by trailing code review of `a0bcc9b133dc13ff8e60a9386ebcb52a58cd3f00..2fd8c363a6bd5e9d3511d34e4534d8ab1ab58282`
+(run `69d3f120-286b-4b3f-a916-8cfe1abd748b`), Antigravity CLI `agy -p` (`gemini-4-neon` at high effort) under
+`persistent-review`.
+
+- `antigravity-acp-mode-config/f3` (finding), group `antigravity-acp-mode-config`, findings log line 9
