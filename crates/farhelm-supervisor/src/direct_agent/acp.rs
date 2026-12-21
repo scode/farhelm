@@ -607,6 +607,8 @@ enum Call {
     Prompt {
         turn: u64,
     },
+    /// Already sent by a pre-migration supervisor. Its acknowledgement
+    /// carries no configuration, so completion still needs the target ID.
     SetMode {
         mode_id: String,
         startup: bool,
@@ -620,18 +622,57 @@ enum Call {
         /// send time. Earlier formats leave only the live list to go by.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         explicit_override: Option<bool>,
-        /// A bare success still acknowledges the requested ID even if
-        /// the agent withdrew the option meanwhile. Only meaningful
-        /// for an explicit switch (`explicit_override: Some(true)`).
-        /// True denotes effort. The pending model golden omits this bit.
+        /// Frozen spelling. With `Some(true)` above, true means effort
+        /// and false means model. With `Some(false)`, older writers
+        /// always omitted this bit and older readers ignored it. True
+        /// there records a user switch to a known unrestricted mode.
+        /// Neither value makes that mode a saved model or effort.
         #[serde(default, skip_serializing_if = "is_false")]
         effort_override: bool,
     },
 }
 
+/// Keep the classification from the menu the user picked from. A later
+/// menu can withdraw or rename that choice before the answer or a gap,
+/// including across supervisor adoption. This evidence alone never
+/// establishes a switch or confirms Guarded.
+struct ModeSwitch {
+    id: String,
+    unrestricted: bool,
+}
+
+impl Call {
+    /// Decode the pending switch at the checkpoint boundary. Legacy
+    /// SetMode requests have only the live menu to go by. A setting
+    /// other than the adapter's mode can never count as a switch.
+    fn user_mode_switch(&self, mode_option: Option<&str>) -> Option<ModeSwitch> {
+        match self {
+            Self::SetMode {
+                mode_id,
+                startup: false,
+            } => Some(ModeSwitch {
+                id: mode_id.clone(),
+                unrestricted: false,
+            }),
+            Self::SetConfig {
+                option_id,
+                value,
+                startup: false,
+                explicit_override,
+                effort_override,
+            } if mode_option == Some(option_id.as_str()) => Some(ModeSwitch {
+                id: value.clone(),
+                unrestricted: *explicit_override == Some(false) && *effort_override,
+            }),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
 enum StartupStep {
+    /// Frozen for adoption. New openings schedule SetConfig instead.
     SetMode {
         mode_id: String,
     },
@@ -993,26 +1034,7 @@ struct SessionCapabilities {
 #[serde(rename_all = "camelCase", default)]
 struct SessionResult {
     session_id: Option<String>,
-    modes: Option<ModeState>,
     config_options: Option<Vec<Value>>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct ModeState {
-    current_mode_id: Option<String>,
-    #[serde(deserialize_with = "null_as_default")]
-    available_modes: Vec<AcpMode>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct AcpMode {
-    #[serde(deserialize_with = "null_as_default")]
-    id: String,
-    #[serde(deserialize_with = "null_as_default")]
-    name: String,
-    description: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1274,16 +1296,20 @@ impl AcpDriver {
                 clamp_text(bad, 64)
             ));
         }
-        // A build that kept every mode an agent listed can have saved one
-        // twice; it is kept once, as an opening keeps it (`opening_modes`).
-        let mut seen = Vec::new();
-        state.meta.modes.retain(|mode| {
-            let new = !seen.contains(&mode.id);
-            if new {
-                seen.push(mode.id.clone());
+        // Older checkpoints can contain duplicate modes. Preserve up to
+        // one distinct entry past the wire bound so validation below
+        // still drops invalid metadata. Live reports keep a shorter list.
+        for mode in std::mem::take(&mut state.meta.modes) {
+            keep_mode(
+                &mut state.meta.modes,
+                mode,
+                adapter,
+                DIRECT_AGENT_MAX_LIST + 1,
+            );
+            if state.meta.modes.len() > DIRECT_AGENT_MAX_LIST {
+                break;
             }
-            new
-        });
+        }
         // Text kept only to be shown is clamped to what this build writes
         // rather than refused, like a failed run's detail below.
         for kind in &mut state.unhandled {
@@ -1401,6 +1427,12 @@ impl AcpDriver {
         {
             state.meta = SessionMeta::default();
         }
+        // Earlier drivers also projected the mode as an ordinary setting.
+        // Its optional category must never make it a model or effort.
+        state
+            .meta
+            .config_options
+            .retain(|option| adapter.mode_config_option_id() != Some(option.id.as_str()));
         let plan = DirectAgentOutput::PlanUpdated {
             entries: state.plan.clone(),
         };
@@ -1883,10 +1915,7 @@ impl AcpDriver {
             return;
         }
         self.state.session_id = conversation;
-        self.opening_modes(result.modes);
-        if let Some(options) = result.config_options {
-            self.state.meta.config_options = config_options(&options);
-        }
+        self.apply_opening_config(result.config_options.as_deref(), false);
         // The adapter's answer lives only here, in the advertised meta: viewers
         // read it from there, and the driver reads its own decision back from
         // it ([`Self::mid_turn_open`]), so a run restored from a checkpoint
@@ -1990,9 +2019,13 @@ impl AcpDriver {
     /// mode, and otherwise the run fails here, before any setting or prompt
     /// is sent ([`Self::guard_not_applied`]).
     fn guarded_step(&mut self, out: &mut Effects) -> Result<Option<StartupStep>, ()> {
-        match self.adapter.guarded_mode(&self.state.meta.modes) {
-            Some(mode) if self.state.meta.current_mode.as_ref() != Some(&mode) => {
-                Ok(Some(StartupStep::SetMode { mode_id: mode }))
+        let option = self.adapter.mode_config_option_id();
+        match option.zip(self.adapter.guarded_mode(&self.state.meta.modes)) {
+            Some((option_id, mode)) if self.state.meta.current_mode.as_ref() != Some(&mode) => {
+                Ok(Some(StartupStep::SetConfig {
+                    option_id: option_id.to_string(),
+                    value: mode,
+                }))
             }
             Some(_) => Ok(None),
             None => {
@@ -2028,28 +2061,47 @@ impl AcpDriver {
             .is_some_and(|mode| self.adapter.is_unrestricted_mode(mode))
     }
 
-    /// Whether the agent's current mode is one Guarded accepts, as far as
-    /// this driver knows: `false` when the agent named no current mode, and
-    /// when the mode is listed as one that runs without asking even though
-    /// its ID is one Guarded accepts (`CONTRACT.md`, R-3CZP5). Such a mode
-    /// also latches YOLO on a switch ([`Self::mode_changed`]); accepted
-    /// here, the same report that latched would keep a Guarded clear going
-    /// and release its held prompts into that mode.
-    ///
-    /// The listed mode is matched ignoring ASCII case, as the adapter
-    /// matches Guarded's IDs: a current mode `Auto` next to a listed `auto`
-    /// named like a bypass mode is refused too. The YOLO latch keeps its
-    /// exact match ([`Self::current_mode_is_unrestricted`]): whether a report
-    /// that differs from a listed ID only in case should latch was not part
-    /// of this change, and only the guard was made to err toward refusing.
+    /// Guarded needs a positive match in the same report. An unlisted
+    /// current ID gives us no name to check for a conflicting bypass
+    /// label, even if the ID itself looks familiar (R-3CZP5).
     fn current_mode_is_guarded(&self) -> bool {
         let Some(current) = self.state.meta.current_mode.as_deref() else {
             return false;
         };
         self.adapter.is_guarded_mode(current)
-            && !self.state.meta.modes.iter().any(|mode| {
-                mode.id.eq_ignore_ascii_case(current) && self.adapter.is_unrestricted_mode(mode)
-            })
+            && self
+                .state
+                .meta
+                .modes
+                .iter()
+                .any(|mode| mode.id == current && !self.adapter.is_unrestricted_mode(mode))
+    }
+
+    /// A successful request can leave the active mode unknown. Never
+    /// claim the agent refused it, even when Guarded has to stop.
+    fn missing_mode_warning(requested: &str) -> String {
+        format!(
+            "The agent accepted the request for mode {} but didn't confirm which mode is active.",
+            clamp_label(requested)
+        )
+    }
+
+    /// Explain a bare success or a matching ID the menu disqualifies.
+    /// [`Self::setting_not_taken`] covers other incomplete replies.
+    fn unconfirmed_mode_warning(&self, requested: &str) -> String {
+        if self.state.meta.current_mode.is_none() {
+            return Self::missing_mode_warning(requested);
+        }
+        let mode = clamp_label(requested);
+        if self.current_mode_is_unrestricted() {
+            format!(
+                "The name of mode {mode} suggests it bypasses permissions, so Farhelm will not use it for Guarded."
+            )
+        } else {
+            format!(
+                "The agent reported mode {mode}, but did not list it among its available modes."
+            )
+        }
     }
 
     /// Fail a Guarded launch unless the current mode asks before acting
@@ -2122,11 +2174,13 @@ impl AcpDriver {
             );
             return;
         }
+        let switching = match self.state.startup.front() {
+            Some(StartupStep::SetMode { .. }) => true,
+            Some(StartupStep::SetConfig { option_id, .. }) => self.is_mode_config_option(option_id),
+            _ => false,
+        };
         if plan.guarded
-            && !matches!(
-                self.state.startup.front(),
-                Some(StartupStep::SetMode { .. })
-            )
+            && !switching
             && self.guard_not_applied("the agent is not known to be in an asking mode", out)
         {
             return;
@@ -2223,6 +2277,7 @@ impl AcpDriver {
         }
     }
 
+    /// Only a queued step restored from an older checkpoint can get here.
     fn send_set_mode(&mut self, mode_id: String, startup: bool, out: &mut Effects) {
         let id = self.request(Call::SetMode {
             mode_id: mode_id.clone(),
@@ -2242,17 +2297,22 @@ impl AcpDriver {
         startup: bool,
         out: &mut Effects,
     ) {
-        let setting = if startup {
-            None
+        // Encode the classification once, while the menu that admitted
+        // this request is still current (see Call::user_mode_switch).
+        let (explicit_override, effort_override) = if startup {
+            (None, false)
+        } else if self.is_mode_config_option(&option_id) {
+            (Some(false), self.mode_is_unrestricted(&value))
         } else {
-            self.state.model_or_effort(&option_id)
+            let setting = self.state.model_or_effort(&option_id);
+            (Some(setting.is_some()), setting == Some(Carried::Effort))
         };
         let id = self.request(Call::SetConfig {
             option_id: option_id.clone(),
             value: value.clone(),
             startup,
-            explicit_override: (!startup).then_some(setting.is_some()),
-            effort_override: setting == Some(Carried::Effort),
+            explicit_override,
+            effort_override,
         });
         out.send(
             self.setting_kind(startup),
@@ -2261,38 +2321,26 @@ impl AcpDriver {
         );
     }
 
-    /// A load can replay mode changes before it answers. Only the answer
-    /// says what mode this conversation opened in. A clear may reuse the
-    /// list of choices to request a switch, never the old current mode.
-    fn opening_modes(&mut self, modes: Option<ModeState>) {
-        self.state.meta.current_mode = None;
-        let Some(modes) = modes else { return };
-        // One entry per mode: a mode listed twice would be offered twice,
-        // and an agent repeating one could fill the kept list with copies
-        // of its current mode, which no cut sheds.
-        let mut seen = Vec::new();
-        self.state.meta.modes = modes
-            .available_modes
-            .into_iter()
-            .filter(|mode| wire_id(&mode.id) == mode.id)
-            .filter(|mode| {
-                let new = !seen.contains(&mode.id);
-                if new {
-                    seen.push(mode.id.clone());
-                }
-                new
-            })
-            .take(MAX_KEPT_LIST)
-            .map(|mode| ModeInfo {
-                id: mode.id,
-                name: clamp_label(&mode.name),
-                description: mode.description.map(|text| clamp_label(&text)),
-            })
-            .collect();
-        if let Some(current) = modes.current_mode_id
-            && wire_id(&current) == current
-        {
-            self.state.meta.current_mode = Some(current);
+    /// The option ID is stable even if a reply drops the option or
+    /// changes its category while a request is outstanding.
+    fn is_mode_config_option(&self, id: &str) -> bool {
+        self.adapter.mode_config_option_id() == Some(id)
+    }
+
+    /// Only the opening reply establishes the starting mode. A clear
+    /// with no configuration can reuse the old choices to request a
+    /// switch, but never the old current mode to confirm Guarded.
+    fn apply_opening_config(&mut self, options: Option<&[Value]>, clear: bool) {
+        let meta = &mut self.state.meta;
+        meta.current_mode = None;
+        if !clear || options.is_some() {
+            let mode_id = self.adapter.mode_config_option_id();
+            (meta.modes, meta.current_mode) = mode_id
+                .and_then(|id| mode_from_config_options(options?, id, self.adapter))
+                .unwrap_or_default();
+        }
+        if let Some(options) = options {
+            meta.config_options = config_options(options, self.adapter.mode_config_option_id());
         }
     }
 
@@ -2304,8 +2352,38 @@ impl AcpDriver {
     /// the new conversation's own, so a value it reports as current needs
     /// nothing sent, even when the conversation's opening answer left the
     /// options out.
-    fn reported_config_options(&mut self, options: Vec<ConfigOption>) {
-        self.state.meta.config_options = options;
+    ///
+    /// Only the answer to the user's own unsuperseded mode change can
+    /// supply `requested_mode`. An incomplete answer can count as a
+    /// switch to an unrestricted mode, never as Guarded confirmation.
+    fn reported_config_options(
+        &mut self,
+        options: &[Value],
+        requested_mode: Option<ModeSwitch>,
+        in_startup_setting: bool,
+        plan: &LaunchPlan,
+        out: &mut Effects,
+    ) {
+        let mode_id = self.adapter.mode_config_option_id();
+        self.state.meta.config_options = config_options(options, mode_id);
+        // A load replays historical updates. They cannot establish an
+        // opening mode or count as switches in this run.
+        if let Some(id) = mode_id
+            && matches!(
+                self.state.phase,
+                Phase::Configuring | Phase::Ready | Phase::Clearing
+            )
+        {
+            let report = mode_from_config_options(options, id, self.adapter);
+            // Only an omitted current value permits the conservative
+            // inference. Dropping the whole option withdraws the menu.
+            let unconfirmed = match &report {
+                Some((_, None)) => requested_mode,
+                _ => None,
+            };
+            let (modes, current) = report.unwrap_or_default();
+            self.reported_mode(modes, current, unconfirmed, in_startup_setting, plan, out);
+        }
         for step in &mut self.state.startup {
             if let StartupStep::Carry { unknown, .. } = step {
                 *unknown = false;
@@ -2313,10 +2391,10 @@ impl AcpDriver {
         }
     }
 
-    /// The warning for a setting change the agent answered without an error
-    /// but did not make: the configuration it sent with the answer
-    /// (`reported`, as the agent wrote it) states the option at another
-    /// value, or no longer lists it. Without the warning the status line
+    /// Warn when the agent accepts a request without confirming the
+    /// setting. Its reply (`reported`) can give a different value,
+    /// omit the setting or leave the active mode unknown.
+    /// Without the warning the status line
     /// would quietly show the agent's value as if the change had gone
     /// through (R-0GZCQ, R-QHC43), and a setting a clear carries could fall
     /// back silently, where R-BWGME warns only about one the new
@@ -2327,11 +2405,9 @@ impl AcpDriver {
     /// Judged on the raw reply rather than the driver's kept configuration,
     /// which fills in a missing current value with the first choice and
     /// drops options it cannot keep: a warning names only a value the agent
-    /// stated. An option listed without a current value that still offers
-    /// the value has had it filled in already ([`fill_unstated_current`]),
-    /// so it is taken at its word, as is a reply with no configuration at
-    /// all (which never reaches here); one that no longer offers the value
-    /// warns that it does not.
+    /// stated. Only ordinary settings infer an omitted value when the
+    /// requested choice is still offered ([`fill_unstated_current`]).
+    /// Guarded always needs explicit confirmation.
     ///
     /// `None` when the stated value is the one asked for. The caller skips
     /// superseded replies ([`Self::setting_superseded`]). Answers are
@@ -2352,15 +2428,20 @@ impl AcpDriver {
         let stated = match listed {
             None => "it no longer offers that setting".to_string(),
             Some(option) => {
-                // Read as `config_options` reads it, so a non-string value
-                // compares as the same text.
-                let current = match option.get("currentValue") {
-                    Some(Value::String(current)) => Some(current.clone()),
-                    Some(other) if !other.is_null() => Some(other.to_string()),
-                    _ => None,
+                let current = if self.is_mode_config_option(option_id) {
+                    reported_mode_id(option)
+                } else {
+                    match option.get("currentValue") {
+                        Some(Value::String(current)) => Some(current.clone()),
+                        Some(other) if !other.is_null() => Some(other.to_string()),
+                        _ => None,
+                    }
                 };
                 match current {
                     Some(current) if current == value => return None,
+                    None if self.is_mode_config_option(option_id) => {
+                        return Some(Self::missing_mode_warning(value));
+                    }
                     Some(current) => format!("it reports {}", clamp_label(&current)),
                     // `fill_unstated_current` fills in the value asked for
                     // wherever the option still lists it among the choices
@@ -2431,17 +2512,38 @@ impl AcpDriver {
     /// waiting for a new conversation. Until then, a switch belongs to
     /// the old conversation. A switch to a listed unrestricted mode
     /// counts toward the run's YOLO latch on either side of that boundary.
-    fn reported_mode(&mut self, mode: &str, plan: &LaunchPlan, out: &mut Effects) {
-        if matches!(self.state.phase, Phase::Failed { .. }) {
-            return;
+    ///
+    /// A reply has already removed its request. The caller tells us
+    /// when that was a model or effort step. Guarded's own reply is
+    /// checked separately even if the opening mode was unknown.
+    fn reported_mode(
+        &mut self,
+        modes: Vec<ModeInfo>,
+        current: Option<String>,
+        unconfirmed: Option<ModeSwitch>,
+        in_startup_setting: bool,
+        plan: &LaunchPlan,
+        out: &mut Effects,
+    ) {
+        let mut setting = in_startup_setting;
+        let mut switching = false;
+        for request in &self.state.requests {
+            match &request.call {
+                Call::SetMode { startup: true, .. } => switching = true,
+                Call::SetConfig {
+                    startup: true,
+                    option_id,
+                    ..
+                } => {
+                    if self.is_mode_config_option(option_id) {
+                        switching = true;
+                    } else {
+                        setting = true;
+                    }
+                }
+                _ => {}
+            }
         }
-        let pending = &self.state.requests;
-        let setting = pending
-            .iter()
-            .any(|request| matches!(request.call, Call::SetConfig { startup: true, .. }));
-        let switching = pending
-            .iter()
-            .any(|request| matches!(request.call, Call::SetMode { startup: true, .. }));
         // An older checkpoint may already show a loss. Check before
         // replacing its evidence with the first report after adoption.
         if plan.guarded
@@ -2454,20 +2556,34 @@ impl AcpDriver {
         // its opening mode. Repeating it loses no protection.
         let guarded_setup = plan.guarded && (setting || switching);
         let was_guarded = guarded_setup && self.current_mode_is_guarded();
-        if wire_id(mode) == mode {
-            self.mode_changed(mode.to_string());
-        } else if guarded_setup {
-            // Even an ID too large to keep invalidates the previous mode.
+        // The choice can disappear at any point between sending the
+        // request and reading the answer. Keep positive evidence from
+        // the intervening menu too, before replacing it.
+        let unconfirmed = unconfirmed.map(|mut switch| {
+            switch.unrestricted |= self.mode_is_unrestricted(&switch.id);
+            switch
+        });
+        self.state.meta.modes = modes;
+        if let Some(mode) = current {
+            self.mode_changed(mode);
+        } else if !unconfirmed.is_some_and(|switch| self.assume_unrestricted_switch(switch)) {
             self.state.meta.current_mode = None;
-        } else {
-            return;
         }
         if was_guarded {
             self.guard_not_applied("the agent switched out of its asking mode", out);
         }
-        out.event(DirectAgentOutput::SessionMetaUpdated(
-            self.state.meta.clone(),
-        ));
+    }
+
+    /// Return true when an incomplete reply counts as an unrestricted
+    /// selection. Keep a withdrawn choice out of the menu. A repeated
+    /// current ID still isn't a switch for the YOLO latch (R-3CZP5).
+    fn assume_unrestricted_switch(&mut self, switch: ModeSwitch) -> bool {
+        if !switch.unrestricted && !self.mode_is_unrestricted(&switch.id) {
+            return false;
+        }
+        self.state.yolo |= self.state.meta.current_mode.as_ref() != Some(&switch.id);
+        self.state.meta.current_mode = Some(switch.id);
+        true
     }
 
     /// The agent's mode is now `mode_id`: latch YOLO when that is a switch
@@ -2552,29 +2668,28 @@ impl AcpDriver {
     fn retire_setting_changes(&mut self, out: &mut Effects) {
         let mut retired = Vec::new();
         let mut switches = Vec::new();
-        self.state.requests.retain(|request| match &request.call {
-            Call::SetMode {
-                mode_id,
-                startup: false,
-            } => {
-                retired.push(format!("switching to mode {}", clamp_label(mode_id)));
-                switches.push(mode_id.clone());
+        let mode_option = self.adapter.mode_config_option_id();
+        self.state.requests.retain(|request| {
+            if let Some(switch) = request.call.user_mode_switch(mode_option) {
+                retired.push(format!("switching to mode {}", clamp_label(&switch.id)));
+                switches.push(switch);
                 false
-            }
-            Call::SetConfig {
+            } else if let Call::SetConfig {
                 option_id,
                 value,
                 startup: false,
                 ..
-            } => {
+            } = &request.call
+            {
                 retired.push(format!(
                     "setting {} to {}",
                     clamp_label(option_id),
                     clamp_label(value)
                 ));
                 false
+            } else {
+                true
             }
-            _ => true,
         });
         if retired.is_empty() {
             return;
@@ -2599,12 +2714,12 @@ impl AcpDriver {
         // shown now (out of `yolo` and back), which that treats as no switch.
         let mut from = self.state.meta.current_mode.clone();
         let (mut shown, mut latch) = (None, false);
-        for mode_id in switches {
-            if self.mode_is_unrestricted(&mode_id) {
-                latch |= from.as_ref() != Some(&mode_id);
-                shown = Some(mode_id.clone());
+        for switch in switches {
+            if switch.unrestricted || self.mode_is_unrestricted(&switch.id) {
+                latch |= from.as_ref() != Some(&switch.id);
+                shown = Some(switch.id.clone());
             }
-            from = Some(mode_id);
+            from = Some(switch.id);
         }
         let Some(mode_id) = shown else {
             return;
@@ -2617,7 +2732,8 @@ impl AcpDriver {
         out.notice(
             NoticeKind::Warning,
             format!(
-                "mode {} does not ask before acting, so the session shows it as current in case the agent switched",
+                "Farhelm treats mode {} as current in case the agent switched. \
+                 It may bypass permission checks.",
                 clamp_label(&mode_id)
             ),
         );
@@ -2786,11 +2902,8 @@ impl AcpDriver {
         // to a call of the new conversation (R-5B6V2).
         self.state.calls.clear();
         self.state.meta.commands.clear();
-        self.opening_modes(result.modes);
         let options_reported = result.config_options.is_some();
-        if let Some(options) = result.config_options {
-            self.state.meta.config_options = config_options(&options);
-        }
+        self.apply_opening_config(result.config_options.as_deref(), true);
         out.fresh_transcript = true;
         if self.opening_discards.prompts != 0 {
             out.notice(NoticeKind::Warning, self.opening_discards.notice());
@@ -3113,6 +3226,7 @@ impl AcpDriver {
             return;
         };
         let call = self.state.requests.remove(index).call;
+        let requested_mode = call.user_mode_switch(self.adapter.mode_config_option_id());
         match (call, result) {
             (Call::Initialize, Ok(result)) => {
                 let result: InitializeResult = parse(result);
@@ -3265,24 +3379,34 @@ impl AcpDriver {
                 },
                 result,
             ) => {
+                let is_mode = self.is_mode_config_option(&option_id);
                 let explicit = match explicit_override {
+                    _ if is_mode => None,
                     None => self.state.model_or_effort(&option_id),
                     Some(false) => None,
                     Some(true) if effort_override => Some(Carried::Effort),
                     Some(true) => Some(Carried::Model),
                 };
                 let mut bare = false;
-                let mut accepted = result.is_ok() && !self.setting_superseded(id, &option_id);
+                let refused = result.is_err();
+                let mut accepted = !refused && !self.setting_superseded(id, &option_id);
+                let requested_mode = requested_mode.filter(|_| accepted);
                 match result {
                     Ok(result) => {
                         let result: SessionResult = parse(result);
                         match result.config_options {
                             Some(mut options) => {
                                 let label = self.setting_label(&option_id);
-                                if accepted {
+                                if accepted && !is_mode {
                                     fill_unstated_current(&mut options, &option_id, &value);
                                 }
-                                self.reported_config_options(config_options(&options));
+                                self.reported_config_options(
+                                    &options,
+                                    requested_mode,
+                                    startup && !is_mode,
+                                    plan,
+                                    out,
+                                );
                                 if accepted
                                     && let Some(warning) = self.setting_not_taken(
                                         (&option_id, &value, startup),
@@ -3292,6 +3416,15 @@ impl AcpDriver {
                                 {
                                     accepted = false;
                                     out.notice(NoticeKind::Warning, warning);
+                                }
+                            }
+                            None if is_mode => {
+                                if startup {
+                                    // A successful RPC supersedes even an
+                                    // earlier report of an asking mode.
+                                    self.state.meta.current_mode = None;
+                                } else if let Some(switch) = requested_mode {
+                                    self.assume_unrestricted_switch(switch);
                                 }
                             }
                             None => {
@@ -3322,7 +3455,22 @@ impl AcpDriver {
                     ),
                 }
                 if startup {
-                    if !accepted && self.state.persisted_overrides.is_some() {
+                    if matches!(self.state.phase, Phase::Failed { .. }) {
+                        return;
+                    }
+                    if is_mode {
+                        let why = if refused {
+                            "the agent refused to switch to its asking mode"
+                        } else {
+                            "the agent did not confirm its asking mode"
+                        };
+                        if accepted && !self.current_mode_is_guarded() {
+                            out.notice(NoticeKind::Warning, self.unconfirmed_mode_warning(&value));
+                        }
+                        if self.guard_not_applied(why, out) {
+                            return;
+                        }
+                    } else if !accepted && self.state.persisted_overrides.is_some() {
                         self.state.config_fallback = true;
                     }
                     self.next_startup_step(plan, now_ms, out);
@@ -3731,14 +3879,12 @@ impl AcpDriver {
                     self.state.meta.clone(),
                 ));
             }
-            "current_mode_update" => {
-                if let Some(mode) = update.get("currentModeId").and_then(Value::as_str) {
-                    self.reported_mode(mode, plan, out);
-                }
-            }
+            // Dual-emitting agents may disagree across the two APIs.
+            // The config option is authoritative.
+            "current_mode_update" => {}
             "config_option_update" => {
                 if let Some(options) = update.get("configOptions").and_then(Value::as_array) {
-                    self.reported_config_options(config_options(options));
+                    self.reported_config_options(options, None, false, plan, out);
                     out.event(DirectAgentOutput::SessionMetaUpdated(
                         self.state.meta.clone(),
                     ));
@@ -4409,9 +4555,14 @@ impl DirectAgentDriver for AcpDriver {
                     return Err("the agent's session is not ready".to_string());
                 }
                 self.refuse_overlong_conversation()?;
-                let offered = self.state.meta.config_options.iter().any(|option| {
-                    option.id == option_id && option.choices.iter().any(|choice| choice.id == value)
-                });
+                let offered = if self.is_mode_config_option(&option_id) {
+                    self.state.meta.modes.iter().any(|mode| mode.id == value)
+                } else {
+                    self.state.meta.config_options.iter().any(|option| {
+                        option.id == option_id
+                            && option.choices.iter().any(|choice| choice.id == value)
+                    })
+                };
                 if !offered {
                     return Err("the agent does not offer that choice".to_string());
                 }
@@ -4432,7 +4583,11 @@ impl DirectAgentDriver for AcpDriver {
                 if self.state.requests.len() >= MAX_PENDING_REQUESTS / 2 {
                     return Err("the agent has not answered earlier changes yet".to_string());
                 }
-                self.send_set_mode(mode_id, false, out);
+                let option_id = self
+                    .adapter
+                    .mode_config_option_id()
+                    .ok_or_else(|| "the agent does not offer that mode".to_string())?;
+                self.send_set_config(option_id.to_string(), mode_id, false, out);
                 Ok(())
             }
             DirectAgentInput::NewConversation => self.clear(plan, out),
@@ -4696,11 +4851,9 @@ impl DirectAgentDriver for AcpDriver {
     /// is one of the agent's modes and unrestricted. With no current mode it
     /// can identify (none recorded, one the agent does not list, or the
     /// meta dropped as invalid) there is no definite sample, so the latch
-    /// clears, as a TUI agent's does. A later switch latches it again only
-    /// once the agent's modes are known: a dropped meta leaves none listed,
-    /// and only a session/new, load or resume reply lists them, so that run
-    /// cannot latch again. A latch that was not saved stays unset whatever
-    /// the recorded mode: the live run latches only on a switch, never on the
+    /// clears, as a TUI agent's does. A full configuration report can
+    /// replenish a dropped menu. An unset latch stays unset whatever
+    /// the recorded mode. The run latches only on a switch, never on the
     /// mode the agent opened in, so a failed Guarded start (whose agent sits
     /// in an unrestricted mode) or a launch still applying Guarded's switch
     /// must not come back latched.
@@ -4734,7 +4887,7 @@ fn parse<T: DeserializeOwned + Default>(value: Value) -> T {
 }
 
 /// An opening's answer ([`parse`]d), keeping the conversation it names even
-/// when another field cannot be read: an agent's malformed mode list must
+/// when another field cannot be read. A malformed configuration must
 /// not read as an opening that named no conversation, which fails the start
 /// (`opened`) for the wrong reason.
 fn session_result(value: Value) -> SessionResult {
@@ -5336,12 +5489,15 @@ fn commands_of(commands: &[Value]) -> Vec<CommandInfo> {
 /// ID, or a value whose ID, the stream cannot carry is left out (ACP's IDs
 /// are short machine names in practice), so every ID a viewer echoes back
 /// is the agent's own. Grouped choices are flattened.
-fn config_options(options: &[Value]) -> Vec<ConfigOption> {
+/// The mode has its own fields in SessionMeta. Keeping it here too
+/// would let an optional category make it a model, or a missing
+/// currentValue show the first choice as current.
+fn config_options(options: &[Value], mode_id: Option<&str>) -> Vec<ConfigOption> {
     options
         .iter()
         .filter_map(|option| {
             let id = option.get("id")?.as_str()?;
-            if wire_id(id) != id {
+            if Some(id) == mode_id || !fits_stream_id(id) {
                 return None;
             }
             let mut choices = Vec::new();
@@ -5405,29 +5561,94 @@ fn fill_unstated_current(reported: &mut [Value], option_id: &str, value: &str) {
     }
 }
 
+/// Warnings and Guarded must agree on whether the agent stated a mode.
+/// Other settings can stringify values or infer one from the choices.
+fn reported_mode_id(option: &Value) -> Option<String> {
+    option
+        .get("currentValue")
+        .and_then(Value::as_str)
+        .filter(|value| fits_stream_id(value))
+        .map(str::to_owned)
+}
+
+/// Keep one position per ID, giving a bypass label precedence wherever
+/// it occurs. A later duplicate can disqualify an asking mode even after
+/// the list fills, both live and on adoption (R-3CZP5).
+fn keep_mode(modes: &mut Vec<ModeInfo>, choice: ModeInfo, adapter: &dyn AcpAdapter, limit: usize) {
+    if let Some(prior) = modes.iter_mut().find(|mode| mode.id == choice.id) {
+        if adapter.is_unrestricted_mode(&choice) {
+            *prior = choice;
+        }
+    } else if modes.len() < limit {
+        modes.push(choice);
+    }
+}
+
+/// A mode can follow more settings than the generic menu keeps. Read
+/// the original list, and accept only an explicit, usable current ID.
+/// A duplicate must not hide a conflicting bypass label (R-3CZP5).
+fn mode_from_config_options(
+    options: &[Value],
+    id: &str,
+    adapter: &dyn AcpAdapter,
+) -> Option<(Vec<ModeInfo>, Option<String>)> {
+    let option = options
+        .iter()
+        .find(|option| option.get("id").and_then(Value::as_str) == Some(id))?;
+    let current = reported_mode_id(option);
+    let mut modes: Vec<ModeInfo> = Vec::new();
+    for_each_select_option(option.get("options"), &mut |value, name, description| {
+        let choice = ModeInfo {
+            id: value.to_owned(),
+            name: adapter.mode_label(name),
+            description: description.map(clamp_label),
+        };
+        keep_mode(&mut modes, choice, adapter, MAX_KEPT_LIST);
+        true
+    });
+    Some((modes, current))
+}
+
+/// Ordinary settings keep their first choices in wire order, including
+/// duplicates. Only modes need a single entry per ID for snapshot trimming.
 fn collect_choices(options: Option<&Value>, choices: &mut Vec<ConfigChoice>) {
+    for_each_select_option(options, &mut |value, name, _| {
+        choices.push(ConfigChoice {
+            id: value.to_owned(),
+            name: clamp_label(name),
+        });
+        choices.len() < MAX_KEPT_LIST
+    });
+}
+
+/// Flatten ACP select groups, skipping IDs that could not be echoed
+/// verbatim. Returning false stops the walk even inside a group.
+/// Modes must scan the tail for duplicates. Ordinary choices can
+/// stop as soon as the kept list fills.
+fn for_each_select_option(
+    options: Option<&Value>,
+    visit: &mut impl FnMut(&str, &str, Option<&str>) -> bool,
+) -> bool {
     let Some(options) = options.and_then(Value::as_array) else {
-        return;
+        return true;
     };
     for option in options {
-        if choices.len() >= MAX_KEPT_LIST {
-            return;
-        }
         if let Some(group) = option.get("options") {
-            collect_choices(Some(group), choices);
-            continue;
+            if !for_each_select_option(Some(group), visit) {
+                return false;
+            }
+        } else if let Some(value) = option.get("value").and_then(Value::as_str)
+            && fits_stream_id(value)
+            && !visit(
+                value,
+                option.get("name").and_then(Value::as_str).unwrap_or(value),
+                option.get("description").and_then(Value::as_str),
+            )
+        {
+            return false;
         }
-        let Some(value) = option.get("value").and_then(Value::as_str) else {
-            continue;
-        };
-        if wire_id(value) != value {
-            continue;
-        }
-        choices.push(ConfigChoice {
-            id: value.to_string(),
-            name: clamp_label(option.get("name").and_then(Value::as_str).unwrap_or(value)),
-        });
     }
+    true
 }
 
 /// How a carried setting ([`StartupStep::Carry`]) applies to the

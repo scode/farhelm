@@ -13,7 +13,7 @@ use farhelm_proto::{AgentKind, SessionStatus};
 use tokio::sync::broadcast;
 
 use super::*;
-use crate::direct_agent::checkpoint::tests::{fixture_plan, stdout};
+use crate::direct_agent::checkpoint::tests::{fixture_options, fixture_plan, stdout};
 use crate::direct_agent::{QueuedPromptIds, initial_checkpoint, new_driver};
 use crate::hosts::agent_client::AgentConnection;
 use crate::hosts::{AgentChildSpec, DEFAULT_AGENT_JOURNAL_CAP, HostRole, spawn_agent_host};
@@ -1591,11 +1591,7 @@ fn a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay() {
     );
 
     let mut failed = loading(true);
-    stdout(
-        &mut failed,
-        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"modes\":{\"currentModeId\":\"yolo\",\"availableModes\":[{\"id\":\"yolo\",\"name\":\"Bypass permissions\"}]}}}\n",
-        5,
-    );
+    stdout(&mut failed, &unguardable_load(), 5);
     assert!(
         matches!(failed.status().phase, DriverPhase::Failed(_)),
         "the premise: Guarded could not be applied: {:?}",
@@ -1826,11 +1822,7 @@ fn a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot() {
 
     for readopt in [false, true] {
         let mut failed = replaying(true, readopt);
-        stdout(
-        &mut failed,
-        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"modes\":{\"currentModeId\":\"yolo\",\"availableModes\":[{\"id\":\"yolo\",\"name\":\"Bypass permissions\"}]}}}\n",
-        100,
-    );
+        stdout(&mut failed, &unguardable_load(), 100);
         assert!(
             matches!(failed.status().phase, DriverPhase::Failed(_)),
             "the premise: Guarded could not be applied: {:?}",
@@ -4002,6 +3994,23 @@ fn enormous_model_options(model: &str) -> serde_json::Value {
         .collect()
 }
 
+/// Finish replay successfully but offer no asking mode. Guarded must fail
+/// after the replay has taken the carried transcript's place.
+fn unguardable_load() -> Vec<u8> {
+    agent_line(serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "result": {"configOptions": [bypass_only()]}
+    }))
+}
+
+/// The only mode on offer bypasses permission checks, so even a
+/// successful opening leaves Guarded with no switch it can request.
+fn bypass_only() -> serde_json::Value {
+    serde_json::json!({
+        "id": "mode", "name": "Mode", "type": "select", "currentValue": "yolo",
+        "options": [{"value": "yolo", "name": "Bypass permissions"}]
+    })
+}
+
 /// One JSON-RPC line from the agent, newline-terminated.
 fn agent_line(message: serde_json::Value) -> Vec<u8> {
     let mut line = serde_json::to_vec(&message).expect("encodes");
@@ -5290,6 +5299,14 @@ fn a_late_clear_reply_cannot_release_a_prompt_held_for_a_retry() {
     assert!(core.intents.is_empty());
 }
 
+/// Confirm the outstanding switch in `clearing_core(true)`, leaving
+/// the carried model for the next setup step.
+fn clear_mode_reply() -> Vec<u8> {
+    agent_line(serde_json::json!({
+        "jsonrpc": "2.0", "id": 6, "result": {"configOptions": fixture_options("auto")}
+    }))
+}
+
 /// Why: a clear's setup steps (the Guarded mode switch, the carried model
 /// and effort) wait on the agent's answer just as its `session/new` does,
 /// so an adopted setup step the host had not written yet must survive a
@@ -5341,16 +5358,14 @@ fn an_adopted_clear_setup_unwritten_through_a_gap_keeps_waiting() {
         !lost_during_setup(&kept.take_fresh()),
         "the clear keeps waiting for its setup answer"
     );
-    stdout(
-        &mut kept,
-        b"{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{}}\n",
-        1_023,
-    );
+    stdout(&mut kept, &clear_mode_reply(), 1_023);
     let carry = kept.intents.back().expect("the carried model goes out");
     assert_eq!(carry.kind, OutboundKind::ClearSetup);
     let request: serde_json::Value =
         serde_json::from_slice(&carry.bytes).expect("a JSON-RPC request");
     assert_eq!(request["method"], "session/set_config_option");
+    assert_eq!(request["params"]["configId"], "model");
+    assert_eq!(request["params"]["value"], "pro");
 
     let mut given_up = adopted_then_gap(-5);
     assert!(
@@ -5838,10 +5853,14 @@ fn a_clears_setup_is_told_apart_from_other_protocol_messages() {
         ),
         (
             Some(OutboundKind::ClearSetup),
-            Some("session/set_mode"),
+            Some("session/set_config_option"),
             Some(6)
         ),
         "premise: the first unsent message is the clear's mode switch"
+    );
+    assert_eq!(
+        switch["params"],
+        serde_json::json!({ "sessionId": "conv-2", "configId": "mode", "value": "auto" })
     );
     discarded.mark_sent(start);
     discarded.acknowledged(
@@ -5867,14 +5886,8 @@ fn a_clears_setup_is_told_apart_from_other_protocol_messages() {
             .any(|text| text.contains("not fully set up")),
         "the clear goes on"
     );
-    stdout(
-        &mut discarded,
-        b"{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{}}\n",
-        1_021,
-    );
-    // Kind alone would also match a leftover mode switch; the method, the
-    // new conversation and the setting are what make this the carried
-    // model step.
+    stdout(&mut discarded, &clear_mode_reply(), 1_021);
+    // Both steps use the same method. Check which setting went out.
     let carry = discarded
         .intents
         .back()
@@ -6477,7 +6490,17 @@ fn a_clear_stays_ready_unless_it_fails_the_run() {
     guarded.begin(1);
     stdout(
         &mut guarded,
-        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{}}}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"sessionId\":\"s1\",\"modes\":{\"currentModeId\":\"auto\",\"availableModes\":[{\"id\":\"auto\",\"name\":\"Auto\"}]}}}\n",
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{}}}\n",
+        2,
+    );
+    stdout(
+        &mut guarded,
+        &agent_line(serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "result": {"sessionId": "s1", "configOptions": [
+                {"id": "mode", "name": "Mode", "type": "select", "currentValue": "auto",
+                 "options": [{"value": "auto", "name": "Auto"}]}
+            ]}
+        })),
         2,
     );
     assert_eq!(phase_of(&guarded.snapshot()), DirectAgentPhase::Ready);
@@ -6487,7 +6510,9 @@ fn a_clear_stays_ready_unless_it_fails_the_run() {
         .expect("an idle session clears");
     stdout(
         &mut guarded,
-        b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s2\",\"modes\":{\"currentModeId\":\"yolo\",\"availableModes\":[{\"id\":\"yolo\",\"name\":\"Bypass permissions\"}]}}}\n",
+        &agent_line(serde_json::json!({
+            "jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s2", "configOptions": [bypass_only()]}
+        })),
         4,
     );
     assert!(
@@ -6513,7 +6538,9 @@ fn a_clear_stays_ready_unless_it_fails_the_run() {
 /// (advertising `session/load`, and an asking `default` and `auto` mode so
 /// a Guarded plan can be applied), echoes each prompt's request id as its
 /// reply, and for a prompt containing `ask` requests permission first and
-/// reports the option chosen.
+/// reports the option chosen. Guarded requests `auto` through the mode
+/// option. Keep answering `session/set_mode` too, since the frozen
+/// `clear-configuring` checkpoints have that request waiting to go out.
 pub(crate) const SH_AGENT: &str = r#"
 reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"; }
 say() { printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"%s"}}}}\n' "$1"; }
@@ -6522,8 +6549,13 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"initialize"'*) reply "$id" '{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
-    *'"method":"session/new"'*|*'"method":"session/load"'*) reply "$id" '{"sessionId":"s1","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"},{"id":"auto","name":"Auto"}]}}' ;;
-    *'"method":"session/set_mode"'*|*'"method":"session/set_config_option"'*) reply "$id" '{}' ;;
+    *'"method":"session/new"'*|*'"method":"session/load"'*) reply "$id" '{"sessionId":"s1","configOptions":[{"id":"mode","name":"Mode","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"auto","name":"Auto"}]}]}' ;;
+    *'"method":"session/set_config_option"'*'"configId":"mode"'*)
+      options='[{"id":"mode","name":"Mode","type":"select","currentValue":"auto","options":[{"value":"default","name":"Default"},{"value":"auto","name":"Auto"}]}]'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"config_option_update","configOptions":%s}}}\n' "$options"
+      reply "$id" "{\"configOptions\":$options}" ;;
+    *'"method":"session/set_config_option"'*) reply "$id" '{}' ;;
+    *'"method":"session/set_mode"'*) reply "$id" '{}' ;;
     *'"method":"session/prompt"'*)
       case "$line" in
         *ask*)
@@ -6545,12 +6577,13 @@ done
 /// asks again; any other prompt echoes its request id.
 pub(crate) const FLIP_AGENT: &str = r#"
 reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"; }
-mode() { printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"current_mode_update","currentModeId":"%s"}}}\n' "$1"; }
+options() { printf '[{"id":"mode","name":"Mode","type":"select","currentValue":"%s","options":[{"value":"default","name":"Default"},{"value":"yolo","name":"Yolo"}]}]' "$1"; }
+mode() { printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"config_option_update","configOptions":%s}}}\n' "$(options "$1")"; }
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"initialize"'*) reply "$id" '{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
-    *'"method":"session/new"'*) reply "$id" '{"sessionId":"s1","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"},{"id":"yolo","name":"Yolo"}]}}' ;;
+    *'"method":"session/new"'*) reply "$id" "{\"sessionId\":\"s1\",\"configOptions\":$(options default)}" ;;
     *'"method":"session/prompt"'*)
       case "$line" in
         *flip*) mode yolo; mode default ;;

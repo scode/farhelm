@@ -330,3 +330,14 @@ cited rule; nothing here is a current rule.
   finish times even in history set aside for a failed load. The existing turn uncertainty flag survives a trimmed gap
   and now reaches viewers. During planning of `antigravity-acp-turn-timing`, the maintainer confirmed keeping tool times
   only for retained rows and adding only the pending request time to the frozen driver state.
+
+## Antigravity (ACP) permission modes
+
+- 2026-12-21 (R-3CZP5, R-A6JEC, R-ZE9PQ): The deprecated modes interface could miss a switch reported only through
+  configuration. During planning of `antigravity-acp-mode-config`, the maintainer confirmed using only the `mode` config
+  option, ignoring deprecated updates and requiring a listed, exact `auto` or `default` for Guarded. A successful switch
+  reply must confirm an asking mode even if the conversation opened in one. The maintainer also confirmed keeping the
+  bypass keyword check as an exception to R-K9N6P. A misleading name can rule out an asking mode or show YOLO
+  unnecessarily. Count a user's switch to an unrestricted mode even on an empty success or a missing current value. Mode
+  reports now need deduplication after opening too, and the model and effort rules for inferring and saving a setting
+  don't apply to permission modes.

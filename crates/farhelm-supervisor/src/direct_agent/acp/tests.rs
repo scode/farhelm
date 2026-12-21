@@ -40,6 +40,14 @@ impl AcpAdapter for BetweenTurnsOnly {
         ADAPTER.session_meta(plan)
     }
 
+    fn mode_config_option_id(&self) -> Option<&'static str> {
+        ADAPTER.mode_config_option_id()
+    }
+
+    fn mode_label(&self, name: &str) -> String {
+        ADAPTER.mode_label(name)
+    }
+
     fn guarded_mode(&self, modes: &[ModeInfo]) -> Option<String> {
         ADAPTER.guarded_mode(modes)
     }
@@ -258,15 +266,51 @@ impl Agent {
     }
 }
 
-fn modes() -> Value {
+/// Include a synthetic unrestricted choice so tests can distinguish a
+/// report of the opening mode from a switch into one that bypasses checks.
+fn mode_option(current: &str) -> Value {
     json!({
-        "currentModeId": "default",
-        "availableModes": [
-            { "id": "default", "name": "Default" },
-            { "id": "auto", "name": "Auto" },
-            { "id": "yolo", "name": "Bypass permissions" },
-        ],
+        "id":"mode", "name":"Permission mode", "type":"select",
+        "currentValue":current,
+        "options":[
+            {"value":"default","name":"Default"},
+            {"value":"auto","name":"Auto"},
+            {"value":"yolo","name":"Bypass permissions"},
+            {"value":"plan","name":"Plan"},
+            {"value":"accept-edits","name":"Accept edits"}
+        ]
     })
+}
+
+/// The agent reports a whole menu at a time. Keep model and effort in
+/// the reply when a mode change leaves those settings available.
+fn with_mode(mut options: Value, mode: Value) -> Value {
+    options.as_array_mut().unwrap().push(mode);
+    options
+}
+
+/// A live report replaces the entire list, here just the permission mode.
+fn mode_update(current: &str) -> Value {
+    json!({"sessionUpdate":"config_option_update","configOptions":[mode_option(current)]})
+}
+
+/// Offer no way to switch out of the opening mode, even though the
+/// model and effort menus would otherwise allow setup to continue.
+fn unrestricted_only() -> Value {
+    let mut mode = mode_option("yolo");
+    mode["options"] = json!([{ "value": "yolo", "name": "Bypass permissions" }]);
+    mode
+}
+
+/// Guarded, model and effort use the same RPC. Confirm the pending
+/// request is Guarded's switch before returning the agent's full menu.
+fn confirm_auto(agent: &mut Agent) {
+    assert_eq!(agent.sent.last().unwrap()["params"]["configId"], "mode");
+    assert_eq!(agent.sent.last().unwrap()["params"]["value"], "auto");
+    agent.answer(
+        "session/set_config_option",
+        json!({"configOptions":with_mode(config(), mode_option("auto"))}),
+    );
 }
 
 fn config() -> Value {
@@ -313,7 +357,7 @@ fn a_gap_before_the_handshake_does_not_fail_the_start() {
 ///
 /// Specified: initialize (protocol 1, no file system or terminal
 /// capability), session/new with the working directory, no MCP servers and
-/// the instructions `_meta`, then set_mode, set_config for model and
+/// the instructions `_meta`, then configuration requests for mode, model and
 /// effort, and the initial prompt, each sent only after the previous step
 /// was answered; the initial prompt shows as the user's prompt and starts
 /// turn 1.
@@ -347,16 +391,16 @@ fn launch_settings_apply_one_at_a_time_before_the_initial_prompt() {
     );
     agent.answer(
         "session/new",
-        json!({ "sessionId": "s1", "modes": modes(), "configOptions": config() }),
+        json!({ "sessionId": "s1", "configOptions": with_mode(config(), mode_option("default")) }),
     );
-    let mode = agent.sent.last().cloned().expect("set_mode");
-    assert_eq!(mode["method"], "session/set_mode");
+    let mode = agent.sent.last().cloned().expect("mode change");
+    assert_eq!(mode["method"], "session/set_config_option");
     assert_eq!(
         mode["params"],
-        json!({ "sessionId": "s1", "modeId": "auto" })
+        json!({ "sessionId": "s1", "configId": "mode", "value": "auto" })
     );
     assert_eq!(agent.sent.len(), 3, "nothing else before the mode is set");
-    agent.answer("session/set_mode", json!({}));
+    confirm_auto(&mut agent);
     let model = agent.sent.last().cloned().expect("model");
     assert_eq!(
         model["params"],
@@ -669,7 +713,7 @@ fn a_restart_whose_resume_and_load_fail_opens_no_conversation_and_fails() {
 #[test]
 fn a_failed_run_ignores_a_late_answer_to_its_startup_requests() {
     for late in [
-        json!({ "result": { "sessionId": "s1", "modes": modes() } }),
+        json!({ "result": { "sessionId": "s1", "configOptions": [mode_option("default")] } }),
         json!({ "error": { "code": -32000, "message": "too late" } }),
     ] {
         let mut agent = Agent::new(LaunchPlan {
@@ -974,7 +1018,10 @@ fn an_agent_that_cannot_continue_a_conversation_reports_none_for_capture() {
 #[test]
 fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
     let mut agent = Agent::new(plan());
-    agent.open(json!({}), json!({ "modes": modes() }));
+    agent.open(
+        json!({}),
+        json!({ "configOptions": [mode_option("default")] }),
+    );
     agent.events.clear();
     agent.update(json!({ "sessionUpdate": "agent_message_chunk",
                           "content": { "type": "text", "text": "Hello" } }));
@@ -1331,15 +1378,21 @@ fn cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_loca
 #[test]
 fn switching_to_an_unrestricted_mode_latches_yolo() {
     let mut agent = Agent::new(plan());
-    agent.open(json!({}), json!({ "modes": modes() }));
+    agent.open(
+        json!({}),
+        json!({ "configOptions": [mode_option("default")] }),
+    );
     assert!(!agent.driver.view().yolo_latched);
-    agent.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "yolo" }));
+    agent.update(mode_update("yolo"));
     assert!(agent.driver.view().yolo_latched);
-    agent.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "default" }));
+    agent.update(mode_update("default"));
     assert!(agent.driver.view().yolo_latched, "latched for the run");
 
     let mut user = Agent::new(plan());
-    user.open(json!({}), json!({ "modes": modes() }));
+    user.open(
+        json!({}),
+        json!({ "configOptions": [mode_option("default")] }),
+    );
     user.input(DirectAgentInput::SetMode {
         mode_id: "yolo".to_string(),
     })
@@ -1348,7 +1401,7 @@ fn switching_to_an_unrestricted_mode_latches_yolo() {
         !user.driver.view().yolo_latched,
         "not before the agent accepts"
     );
-    user.answer("session/set_mode", json!({}));
+    user.answer("session/set_config_option", json!({}));
     assert!(user.driver.view().yolo_latched);
     assert!(
         user.input(DirectAgentInput::SetMode {
@@ -1374,7 +1427,7 @@ fn permission_request(id: u64) -> Value {
 /// failed start instead, with nothing the user sends reaching the agent.
 ///
 /// Specified: when the agent offers no `auto` or `default` mode, or refuses
-/// `session/set_mode`, and its current mode is not one of those, the run
+/// `session/set_config_option`, and its current mode is not one of those, the run
 /// fails (also for a Restart of a Guarded session): one error notice, the
 /// run's error, names the mode the agent runs in and says that a YOLO
 /// launch runs it in that mode; nothing after the failed step is sent (no
@@ -1394,10 +1447,6 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
         initial_prompt: Some("fix the build".to_string()),
         ..plan()
     };
-    let unguarded_only = json!({
-        "currentModeId": "yolo",
-        "availableModes": [ { "id": "yolo", "name": "Bypass permissions" } ],
-    });
     let failed_before_its_first_turn = |agent: &Agent, mode: &str| {
         let view = agent.driver.view();
         let DriverPhase::Failed(detail) = &view.phase else {
@@ -1411,9 +1460,14 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
         );
         assert!(!view.yolo_latched, "no latch: the agent never works");
         assert!(view.turn.is_none(), "no turn was started");
-        for method in ["session/prompt", "session/set_config_option"] {
-            assert!(!agent.methods().contains(&method.to_string()), "{method}");
-        }
+        assert!(prompts_sent(agent).is_empty());
+        assert!(
+            agent
+                .sent
+                .iter()
+                .filter(|m| m["method"] == "session/set_config_option")
+                .all(|m| m["params"]["configId"] == "mode")
+        );
         assert!(!agent.events.iter().any(|event| matches!(
             event,
             DirectAgentOutput::UserPrompt { .. } | DirectAgentOutput::TurnStarted { .. }
@@ -1423,7 +1477,7 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
     let mut no_mode = Agent::new(guarded.clone());
     no_mode.open(
         json!({}),
-        json!({ "modes": unguarded_only, "configOptions": config() }),
+        json!({ "configOptions": with_mode(config(), unrestricted_only()) }),
     );
     assert_eq!(no_mode.methods(), vec!["initialize", "session/new"]);
     failed_before_its_first_turn(&no_mode, "mode yolo");
@@ -1471,12 +1525,9 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
     refused.answer("initialize", json!({ "agentCapabilities": {} }));
     refused.answer(
         "session/new",
-        json!({ "sessionId": "s1", "modes": {
-            "currentModeId": "yolo",
-            "availableModes": [ { "id": "auto", "name": "Auto" }, { "id": "yolo", "name": "Bypass" } ] },
-            "configOptions": config() }),
+        json!({"sessionId":"s1","configOptions":with_mode(config(), mode_option("yolo"))}),
     );
-    let set_mode = refused.expect_request("session/set_mode");
+    let set_mode = refused.expect_request("session/set_config_option");
     refused
         .input(DirectAgentInput::SendPrompt {
             text: "and then this".to_string(),
@@ -1515,36 +1566,562 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
         "initialize",
         json!({ "agentCapabilities": { "sessionCapabilities": { "resume": {} } } }),
     );
-    restart.answer("session/resume", json!({ "modes": unguarded_only }));
+    restart.answer(
+        "session/resume",
+        json!({ "configOptions": [unrestricted_only()] }),
+    );
     failed_before_its_first_turn(&restart, "mode yolo");
 
     let mut already = Agent::new(guarded);
     already.begin();
     already.answer("initialize", json!({ "agentCapabilities": {} }));
-    already.answer("session/new", json!({ "sessionId": "s1", "modes": {
-        "currentModeId": "default",
-        "availableModes": [ { "id": "default", "name": "Default" }, { "id": "auto", "name": "Auto" } ] } }));
-    already.fail("session/set_mode", "not now");
+    already.answer(
+        "session/new",
+        json!({"sessionId":"s1","configOptions":[mode_option("default")]}),
+    );
+
+    already.fail("session/set_config_option", "not now");
     assert!(errors(&already).is_empty(), "its mode already asks first");
     assert!(!already.driver.view().yolo_latched);
     already.expect_request("session/prompt");
 }
 
-/// A Restart can replay an old asking mode during a load. If the reply
-/// omits the current mode, work waits for a fresh switch or fails when
-/// the agent offers no way to switch.
+/// A provider may send both generations of updates. A stale legacy
+/// notification must neither override the live choice nor add a notice.
+#[test]
+fn deprecated_mode_reports_are_silent() {
+    let mut agent = idle(plan());
+    assert_eq!(
+        agent.driver.view().meta.current_mode.as_deref(),
+        Some("default")
+    );
+    agent.events.clear();
+    agent.update(json!({"sessionUpdate":"current_mode_update","currentModeId":"yolo"}));
+    assert!(agent.events.is_empty());
+    assert_eq!(
+        agent.driver.view().meta.current_mode.as_deref(),
+        Some("default")
+    );
+    assert!(!agent.driver.view().yolo_latched);
+}
+
+/// Both input forms name the same switch. A bare success or an absent
+/// current value must not hide a possible unrestricted switch, even
+/// when only the original menu's label identifies it as unrestricted
+/// and the reply no longer offers the choice.
+#[test]
+fn both_mode_inputs_latch_on_unrestricted_switches() {
+    let mut mode = mode_option("default");
+    mode["options"][2]["value"] = json!("unattended");
+    mode["category"] = json!("model");
+    let mut unstated = mode.clone();
+    unstated.as_object_mut().unwrap().remove("currentValue");
+    for by_config in [false, true] {
+        for outcome in [
+            "reported",
+            "bare",
+            "unstated",
+            "withdrawn",
+            "gap",
+            "refused",
+        ] {
+            let mut agent = idle_in(plan(), mode.clone());
+            if by_config {
+                switch(&mut agent, "mode", "unattended");
+            } else {
+                agent
+                    .input(DirectAgentInput::SetMode {
+                        mode_id: "unattended".into(),
+                    })
+                    .unwrap();
+            }
+            agent.expect_request("session/set_config_option");
+            assert_eq!(
+                agent.sent.last().unwrap()["params"],
+                json!({"sessionId":"s1","configId":"mode","value":"unattended"})
+            );
+            assert!(!agent.driver.view().yolo_latched);
+            agent.events.clear();
+            match outcome {
+                "reported" => {
+                    let mut reported = mode.clone();
+                    reported["currentValue"] = json!("unattended");
+                    agent.answer(
+                        "session/set_config_option",
+                        json!({"configOptions":[reported]}),
+                    );
+                }
+                "bare" => agent.answer("session/set_config_option", json!({})),
+                "unstated" | "withdrawn" => {
+                    let mut reply = unstated.clone();
+                    if outcome == "withdrawn" {
+                        reply["options"] = json!([{ "value": "default", "name": "Default" }]);
+                    }
+                    agent.answer(
+                        "session/set_config_option",
+                        json!({ "configOptions": [reply] }),
+                    );
+                    assert!(
+                        warnings(&agent)
+                            .iter()
+                            .any(|warning| warning.contains(
+                                "The agent accepted the request for mode unattended but didn't confirm which mode is active."
+                            ))
+                    );
+                }
+                "gap" => agent.gap(),
+                "refused" => agent.fail("session/set_config_option", "no"),
+                _ => unreachable!(),
+            }
+            let view = agent.driver.view();
+            if outcome == "withdrawn" {
+                assert_eq!(view.meta.modes.len(), 1);
+                assert_eq!(view.meta.modes[0].id, "default");
+            }
+            assert_eq!(
+                view.yolo_latched,
+                outcome != "refused",
+                "{outcome}, config {by_config}"
+            );
+            assert_eq!(
+                view.meta.current_mode.as_deref(),
+                Some(if outcome == "refused" {
+                    "default"
+                } else {
+                    "unattended"
+                })
+            );
+            assert_eq!(agent.driver.settled_config_overrides(), None);
+        }
+    }
+}
+
+/// Lose the choice's original label after dispatch, before any reply.
+/// The refresh or a subsequent adoption must not count as a switch or
+/// restore a withdrawn choice to the menu.
+fn pending_after_refresh(name: &str, by_config: bool, adopt: bool) -> Agent {
+    let mut mode = mode_option("default");
+    mode["options"][2] = json!({ "value": "unattended", "name": name });
+    let mut agent = idle_in(plan(), mode);
+    if by_config {
+        switch(&mut agent, "mode", "unattended");
+    } else {
+        agent
+            .input(DirectAgentInput::SetMode {
+                mode_id: "unattended".into(),
+            })
+            .unwrap();
+    }
+    agent.expect_request("session/set_config_option");
+    assert_eq!(agent.sent.last().unwrap()["params"]["value"], "unattended");
+    assert!(!agent.driver.view().yolo_latched);
+    agent.update(json!({
+        "sessionUpdate": "config_option_update",
+        "configOptions": [{ "id": "mode", "currentValue": "default",
+            "options": [{ "value": "default", "name": "Default" }] }]
+    }));
+    if adopt {
+        agent.driver = AcpDriver::restore(
+            &ADAPTER,
+            agent.driver.save(),
+            QueuedPromptIds::starting_at_one(),
+        )
+        .unwrap();
+        agent.driver.after_supervisor_restart();
+    }
+    let before = agent.driver.view();
+    assert_eq!(before.meta.current_mode.as_deref(), Some("default"));
+    assert_eq!(before.meta.modes.len(), 1);
+    assert_eq!(before.meta.modes[0].id, "default");
+    assert!(!before.yolo_latched);
+    agent
+}
+
+/// A menu refresh can withdraw a choice before the switch settles.
+/// Only the original label identifies this choice as unrestricted.
+/// Even after adoption, a gap or an inconclusive success counts the
+/// switch as made. A refusal, a different reported current value or
+/// removal of the mode option in the reply rules out that inference.
+#[test]
+fn a_pending_bypass_switch_survives_a_menu_refresh() {
+    let remaining = json!([{ "value": "default", "name": "Default" }]);
+    for by_config in [false, true] {
+        for adopt in [false, true] {
+            for outcome in ["bare", "unstated", "gap", "refused", "removed", "different"] {
+                let mut agent = pending_after_refresh("Bypass permissions", by_config, adopt);
+                match outcome {
+                    "bare" => agent.answer("session/set_config_option", json!({})),
+                    "unstated" => agent.answer(
+                        "session/set_config_option",
+                        json!({ "configOptions": [{ "id": "mode", "options": remaining }] }),
+                    ),
+                    "gap" => agent.gap(),
+                    "refused" => agent.fail("session/set_config_option", "no"),
+                    "removed" => {
+                        agent.answer("session/set_config_option", json!({ "configOptions": [] }))
+                    }
+                    "different" => agent.answer(
+                        "session/set_config_option",
+                        json!({ "configOptions": [mode_option("plan")] }),
+                    ),
+                    _ => unreachable!(),
+                }
+                let view = agent.driver.view();
+                let expected = match outcome {
+                    "refused" => Some("default"),
+                    "removed" => None,
+                    "different" => Some("plan"),
+                    _ => Some("unattended"),
+                };
+                let what = format!("{outcome}, adopted {adopt}, config {by_config}");
+                assert_eq!(view.meta.current_mode.as_deref(), expected, "{what}");
+                assert_eq!(view.yolo_latched, expected == Some("unattended"), "{what}");
+                assert!(
+                    view.meta.modes.iter().all(|mode| mode.id != "unattended"),
+                    "{what}"
+                );
+                assert_eq!(agent.driver.settled_config_overrides(), None);
+            }
+        }
+    }
+}
+
+/// Withdrawal itself provides no evidence of bypass. Repeat the same
+/// choice ID and menu change with a neutral label so that treating
+/// every missing choice as unrestricted would fail this test.
+#[test]
+fn losing_an_ordinary_mode_does_not_latch_on_adoption_or_settlement() {
+    for gap in [false, true] {
+        let mut agent = pending_after_refresh("Ordinary", true, true);
+        if gap {
+            agent.gap();
+        } else {
+            agent.answer("session/set_config_option", json!({}));
+        }
+        let view = agent.driver.view();
+        assert_eq!(view.meta.current_mode.as_deref(), Some("default"));
+        assert!(!view.yolo_latched);
+    }
+}
+
+/// A bare success does not prove an asking mode. A delayed
+/// answer for a superseded request must not invent an unrestricted switch.
+#[test]
+fn bare_user_mode_replies_do_not_guess_other_switches() {
+    let mut agent = idle(plan());
+    let first = switch(&mut agent, "mode", "yolo");
+    let last = switch(&mut agent, "mode", "auto");
+    for id in [first, last] {
+        agent.line(json!({"jsonrpc":"2.0","id":id,"result":{}}));
+        let view = agent.driver.view();
+        assert_eq!(view.meta.current_mode.as_deref(), Some("default"));
+        assert!(!view.yolo_latched);
+    }
+}
+
+/// Guarded's preference for auto is independent of the user's saved
+/// model. A refusal or an explicit report of default must leave the
+/// saved pair alone, including the absent effort. Check the fallback
+/// flag while the model is pending, before finishing setup consumes it.
+#[test]
+fn guarded_mode_changes_leave_saved_choices_alone() {
+    for refused in [false, true] {
+        let mut agent = Agent::new(LaunchPlan {
+            guarded: true,
+            exact_config_overrides: true,
+            model: Some("pro".into()),
+            ..continuing(true)
+        });
+        let mut mode = mode_option("default");
+        mode["category"] = json!("model");
+        let options = with_mode(config(), mode);
+        agent.open(
+            json!({"sessionCapabilities":{"resume":{}}}),
+            json!({"sessionId":"c-42","configOptions":options}),
+        );
+        assert_eq!(agent.methods()[1], "session/resume");
+        for session in ["c-42", "s2"] {
+            if session == "s2" {
+                agent.input(DirectAgentInput::NewConversation).unwrap();
+                agent.answer(
+                    "session/new",
+                    json!({"sessionId":session,"configOptions":options}),
+                );
+            }
+            assert_eq!(agent.driver.saved_pair(), pair(Some("pro"), None));
+            assert_eq!(
+                agent.sent.last().unwrap()["params"],
+                json!({"sessionId":session,"configId":"mode","value":"auto"})
+            );
+            if refused {
+                agent.fail("session/set_config_option", "no");
+            } else {
+                agent.answer(
+                    "session/set_config_option",
+                    json!({"configOptions":options}),
+                );
+            }
+            assert!(!agent.driver.state.config_fallback);
+            assert_eq!(
+                agent.sent.last().unwrap()["params"],
+                json!({"sessionId":session,"configId":"model","value":"pro"})
+            );
+            agent.answer("session/set_config_option", json!({}));
+            assert_eq!(agent.driver.state.phase, Phase::Ready);
+            assert_eq!(
+                agent.driver.settled_config_overrides(),
+                pair(Some("pro"), None)
+            );
+        }
+    }
+}
+
+/// The menu cap applies independently to modes and ordinary settings.
+/// A grouped mode option past the cap still governs launch and clear,
+/// even when the agent gives it the effort category and repeats choices.
+#[test]
+fn guarded_reads_the_mode_beyond_the_config_menu_bound() {
+    let mut options: Vec<_> = (0..=MAX_KEPT_LIST)
+        .map(|i| json!({"id":format!("other-{i}"),"currentValue":"x","options":[{"value":"x"}]}))
+        .collect();
+    let label = "z".repeat(16_384);
+    let mut choices = vec![
+        json!({"value":"bad\nmode"}),
+        json!({"value":"auto","name":"Auto","description":label}),
+        json!({"value":"auto","name":"Duplicate"}),
+        json!({"value":"plan","name":label}),
+    ];
+    choices.extend((0..MAX_KEPT_LIST).map(|i| json!({"value":format!("mode-{i}")})));
+    options.push(
+        json!({"id":"mode","type":"select","category":"thought_level","currentValue":"plan",
+        "options":[{"group":"permissions","name":"Permissions","options":choices}]}),
+    );
+    let mut agent = Agent::new(LaunchPlan {
+        guarded: true,
+        ..plan()
+    });
+    agent.begin();
+    agent.answer("initialize", json!({}));
+    for session in ["s1", "s2"] {
+        if session == "s2" {
+            agent.input(DirectAgentInput::NewConversation).unwrap();
+        }
+        agent.answer(
+            "session/new",
+            json!({"sessionId":session,"configOptions":options}),
+        );
+        let meta = agent.driver.view().meta;
+        assert_eq!(meta.config_options.len(), MAX_KEPT_LIST);
+        assert_eq!(meta.current_mode.as_deref(), Some("plan"));
+        assert_eq!(meta.modes.len(), MAX_KEPT_LIST);
+        assert_eq!(meta.modes[0].id, "auto");
+        assert_eq!(meta.modes[0].name, "Auto");
+        assert_eq!(meta.modes[0].description, Some(clamp_label(&label)));
+        assert_eq!(meta.modes[1].id, "plan");
+        assert_eq!(meta.modes[1].name, clamp_label(&label));
+        assert_eq!(agent.sent.last().unwrap()["params"]["sessionId"], session);
+        assert_eq!(agent.sent.last().unwrap()["params"]["configId"], "mode");
+        assert_eq!(agent.sent.last().unwrap()["params"]["value"], "auto");
+        agent.answer(
+            "session/set_config_option",
+            json!({"configOptions":[mode_option("auto")]}),
+        );
+        assert_eq!(agent.driver.state.phase, Phase::Ready);
+        assert_eq!(
+            agent.driver.view().meta.current_mode.as_deref(),
+            Some("auto")
+        );
+    }
+}
+
+/// Even a plausible legacy report cannot stand in for the mode option.
+/// Nor can a category, an unlisted current ID or a case variant prove
+/// that an asking mode is available.
+#[test]
+fn guarded_requires_a_listed_asking_mode_on_open() {
+    let legacy = json!({"currentModeId":"auto","availableModes":[{"id":"auto","name":"Auto"}]});
+    for options in [
+        Value::Null,
+        json!([{"id":"other","category":"mode","currentValue":"auto","options":[{"value":"auto"}]}]),
+        json!([{"id":"mode","currentValue":"auto","options":[{"value":"plan"}]}]),
+        json!([{"id":"mode","currentValue":"Auto","options":[{"value":"Auto"}]}]),
+        json!([{"id":"mode","currentValue":"Default","options":[{"value":"Default"}]}]),
+        json!([{"id":"mode","currentValue":"auto","options":[
+            {"value":"auto","name":"Auto"},{"value":"auto","name":"Bypass checks"}]}]),
+    ] {
+        let mut agent = Agent::new(LaunchPlan {
+            guarded: true,
+            initial_prompt: Some("first".into()),
+            ..plan()
+        });
+        agent.open(json!({}), json!({"configOptions":options,"modes":legacy}));
+        assert!(
+            matches!(agent.driver.view().phase, DriverPhase::Failed(_)),
+            "{options}"
+        );
+        assert_eq!(agent.methods(), ["initialize", "session/new"]);
+    }
+}
+
+/// The first choice happens to be an asking mode. Using it as the
+/// current value would let a refused switch start an unguarded run.
+fn invalid_current_modes() -> Vec<Value> {
+    let mut missing = mode_option("default");
+    missing.as_object_mut().unwrap().remove("currentValue");
+    let mut cases = vec![missing];
+    for value in [
+        Value::Null,
+        json!(false),
+        json!(""),
+        json!("bad\nmode"),
+        json!("x".repeat(DIRECT_AGENT_MAX_ID_BYTES + 1)),
+    ] {
+        let mut option = mode_option("default");
+        option["currentValue"] = value;
+        cases.push(option);
+    }
+    cases
+}
+
+/// A refused switch may leave an already guarded conversation usable.
+/// No such exception applies to an unknown opening mode.
+#[test]
+fn an_invalid_opening_mode_cannot_excuse_a_refused_switch() {
+    for mode in invalid_current_modes() {
+        let mut agent = Agent::new(LaunchPlan {
+            guarded: true,
+            ..plan()
+        });
+        agent.open(json!({}), json!({"configOptions":[mode]}));
+        assert!(agent.driver.view().meta.current_mode.is_none(), "{mode}");
+        assert_eq!(agent.sent.last().unwrap()["params"]["configId"], "mode");
+        agent.fail("session/set_config_option", "no");
+        assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
+    }
+}
+
+/// A switch error leaves the opening report in force. Unlike default,
+/// the documented plan mode is insufficient to release a guarded prompt.
+#[test]
+fn refusing_to_leave_plan_fails_guarded() {
+    let mut agent = Agent::new(LaunchPlan {
+        guarded: true,
+        initial_prompt: Some("held".into()),
+        ..plan()
+    });
+    agent.open(json!({}), json!({"configOptions":[mode_option("plan")]}));
+    assert_eq!(
+        agent.driver.view().meta.current_mode.as_deref(),
+        Some("plan")
+    );
+    assert_eq!(agent.sent.last().unwrap()["params"]["configId"], "mode");
+    agent.fail("session/set_config_option", "no");
+    assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
+    assert!(prompts_sent(&agent).is_empty());
+}
+
+/// A successful RPC may have moved the agent out of default. Only a
+/// listed asking mode in the answer allows either conversation's first
+/// prompt through, even if an earlier update had already reported auto.
+#[test]
+fn guarded_requires_an_explicit_asking_mode_in_the_switch_reply() {
+    let mut replies = vec![
+        json!({}),
+        json!({"configOptions":config()}),
+        json!({"configOptions":[mode_option("plan")]}),
+        json!({"configOptions":[mode_option("accept-edits")]}),
+        json!({"configOptions":[{"id":"mode","currentValue":"auto","options":[{"value":"default"}]}]}),
+        json!({ "configOptions": [{
+            "id": "mode", "currentValue": "auto",
+            "options": [{ "value": "auto", "name": "Skip checks" }]
+        }] }),
+    ];
+    replies.extend(
+        invalid_current_modes()
+            .into_iter()
+            .map(|mode| json!({"configOptions":[mode]})),
+    );
+    for reply in replies {
+        for clear in [false, true] {
+            let guarded = LaunchPlan {
+                guarded: true,
+                ..plan()
+            };
+            let mut agent = if clear {
+                let mut agent = idle(guarded);
+                agent.input(DirectAgentInput::NewConversation).unwrap();
+                agent.answer(
+                    "session/new",
+                    json!({"sessionId":"s2","configOptions":[mode_option("default")]}),
+                );
+                agent
+            } else {
+                let mut agent = Agent::new(guarded);
+                agent.open(json!({}), json!({"configOptions":[mode_option("default")]}));
+                agent
+            };
+            assert_eq!(agent.sent.last().unwrap()["params"]["configId"], "mode");
+            assert_eq!(
+                agent.driver.view().meta.current_mode.as_deref(),
+                Some("default")
+            );
+            agent.input(prompt("held")).unwrap();
+            assert_eq!(agent.driver.queued_prompts().len(), 1);
+            if clear {
+                agent.line(update_in("s2", mode_update("auto")));
+                assert_eq!(agent.driver.state.phase, Phase::Clearing);
+            }
+            let sent = agent.sent.len();
+            agent.answer("session/set_config_option", reply.clone());
+            assert!(
+                matches!(agent.driver.view().phase, DriverPhase::Failed(_)),
+                "clear {clear}, {reply}"
+            );
+            assert_eq!(sent, agent.sent.len());
+            assert!(prompts_sent(&agent).is_empty());
+        }
+    }
+}
+
+/// A complete menu may withdraw Guarded as a side effect of changing
+/// models. Catch it on either path, including the model reply itself
+/// when there is no longer an outstanding setting request.
+#[test]
+fn the_mode_must_survive_the_model_change() {
+    for options in [config(), with_mode(config(), mode_option("plan"))] {
+        for answer in [false, true] {
+            let mut agent = guarded_start_waiting_for_model();
+            if answer {
+                agent.answer(
+                    "session/set_config_option",
+                    json!({"configOptions":options}),
+                );
+            } else {
+                agent.update(
+                    json!({"sessionUpdate":"config_option_update","configOptions":options}),
+                );
+            }
+            assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
+            assert!(prompts_sent(&agent).is_empty());
+        }
+    }
+}
+
+/// A load can replay switches into both asking and unrestricted modes.
+/// They neither latch YOLO nor guard this run. If the opening omits the
+/// current mode, work waits for a fresh switch or fails when the agent
+/// offers no way to switch.
 #[test]
 fn a_replayed_mode_cannot_guard_a_restart() {
+    let mut unstated = mode_option("auto");
+    unstated.as_object_mut().unwrap().remove("currentValue");
     for (result, offers_auto) in [
         (json!({}), false),
         (
-            json!({ "modes": { "availableModes": [{ "id": "yolo", "name": "YOLO" }] } }),
+            json!({"configOptions":[{"id":"mode","options":[{"value":"yolo","name":"YOLO"}]}]}),
             false,
         ),
-        (
-            json!({ "modes": { "availableModes": modes()["availableModes"] } }),
-            true,
-        ),
+        (json!({"configOptions":[unstated]}), true),
     ] {
         let mut agent = Agent::new(LaunchPlan {
             guarded: true,
@@ -1557,20 +2134,19 @@ fn a_replayed_mode_cannot_guard_a_restart() {
         );
         agent.expect_request("session/load");
         agent.input(prompt("held")).expect("queued");
-        agent.line(update_in(
-            "c-42",
-            json!({ "sessionUpdate": "current_mode_update", "currentModeId": "auto" }),
-        ));
-        assert_eq!(
-            agent.driver.view().meta.current_mode.as_deref(),
-            Some("auto")
-        );
+        for mode in ["auto", "yolo", "auto"] {
+            agent.line(update_in("c-42", mode_update(mode)));
+            assert_eq!(agent.driver.view().phase, DriverPhase::Starting);
+            assert!(!agent.driver.view().yolo_latched);
+        }
+
         agent.answer("session/load", result);
         assert!(agent.driver.view().meta.current_mode.is_none());
         assert!(prompts_sent(&agent).is_empty());
         if offers_auto {
-            agent.answer("session/set_mode", json!({}));
+            confirm_auto(&mut agent);
             assert_eq!(prompts_sent(&agent), ["held"]);
+            assert!(!agent.driver.view().yolo_latched);
         } else {
             assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
         }
@@ -1588,24 +2164,21 @@ fn a_pending_switch_does_not_excuse_losing_an_asking_mode() {
             initial_prompt: Some("first".to_string()),
             ..plan()
         });
-        let mut opening = modes();
-        opening["currentModeId"] = json!("yolo");
-        agent.open(json!({}), json!({ "modes": opening }));
-        agent.expect_request("session/set_mode");
+        agent.open(json!({}), json!({ "configOptions": [mode_option("yolo")] }));
+        agent.expect_request("session/set_config_option");
         if lost {
-            agent
-                .update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "auto" }));
+            agent.update(mode_update("auto"));
             assert_eq!(
                 agent.driver.view().meta.current_mode.as_deref(),
                 Some("auto")
             );
         }
-        agent.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "yolo" }));
+        agent.update(mode_update("yolo"));
         assert!(prompts_sent(&agent).is_empty());
         if lost {
             assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
         }
-        agent.answer("session/set_mode", json!({}));
+        confirm_auto(&mut agent);
         if lost {
             assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
             assert!(prompts_sent(&agent).is_empty());
@@ -1626,23 +2199,20 @@ fn a_switch_during_startup_latches_only_if_the_run_starts() {
         initial_prompt: Some("first".to_string()),
         ..plan()
     });
-    agent.open(
-        json!({}),
-        json!({ "modes": {
-            "currentModeId": "yolo",
-            "availableModes": [
-                { "id": "auto", "name": "Auto" },
-                { "id": "yolo", "name": "YOLO" },
-                { "id": "bypass", "name": "Bypass" }
-            ]
-        } }),
-    );
-    agent.expect_request("session/set_mode");
+    let mut options = mode_option("yolo");
+    options["options"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"value":"bypass","name":"Bypass"}));
+    agent.open(json!({}), json!({"configOptions":[options]}));
+
+    agent.expect_request("session/set_config_option");
     assert_eq!(
         agent.driver.view().meta.current_mode.as_deref(),
         Some("yolo")
     );
-    agent.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "bypass" }));
+    options["currentValue"] = json!("bypass");
+    agent.update(json!({"sessionUpdate":"config_option_update","configOptions":[options]}));
     let view = agent.driver.view();
     assert_eq!(view.phase, DriverPhase::Starting);
     assert_eq!(view.meta.current_mode.as_deref(), Some("bypass"));
@@ -1653,7 +2223,7 @@ fn a_switch_during_startup_latches_only_if_the_run_starts() {
             AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one())
                 .expect("restores");
         match failure {
-            "refusal" => agent.fail("session/set_mode", "no"),
+            "refusal" => agent.fail("session/set_config_option", "no"),
             "end" => agent.end(),
             "gap" => agent.gap(),
             _ => unreachable!(),
@@ -1665,7 +2235,7 @@ fn a_switch_during_startup_latches_only_if_the_run_starts() {
     agent.driver =
         AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
     assert!(!agent.driver.view().yolo_latched);
-    agent.answer("session/set_mode", json!({}));
+    confirm_auto(&mut agent);
     assert_eq!(prompts_sent(&agent), ["first"]);
     assert!(agent.driver.view().yolo_latched);
 }
@@ -1682,10 +2252,11 @@ fn guarded_start_waiting_for_model() -> Agent {
     });
     agent.open(
         json!({}),
-        json!({ "modes": modes(), "configOptions": config() }),
+        json!({ "configOptions": with_mode(config(), mode_option("default")) }),
     );
-    agent.answer("session/set_mode", json!({}));
+    confirm_auto(&mut agent);
     agent.expect_request("session/set_config_option");
+    assert_eq!(agent.sent.last().unwrap()["params"]["configId"], "model");
     assert_eq!(
         agent.driver.view().meta.current_mode.as_deref(),
         Some("auto")
@@ -1708,14 +2279,14 @@ fn a_guarded_start_losing_its_asking_mode_never_releases_work() {
         agent.input(prompt("second")).expect("held");
         assert_eq!(agent.driver.queued_prompts().len(), 1);
         let sent = agent.sent.len();
-        agent.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": mode }));
+        agent.update(mode_update(mode));
         let DriverPhase::Failed(detail) = agent.driver.view().phase else {
             panic!("losing Guarded must stop setup");
         };
         assert!(detail.contains("Guarded"), "{detail}");
         assert!(agent.driver.queued_prompts().is_empty());
         for late in ["auto", "yolo"] {
-            agent.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": late }));
+            agent.update(mode_update(late));
         }
         agent.answer("session/set_config_option", json!({}));
         assert_eq!(agent.driver.view().phase, DriverPhase::Failed(detail));
@@ -1780,9 +2351,12 @@ fn a_supervisor_restart_can_only_clear_the_yolo_latch() {
     };
 
     let mut back = Agent::new(plan());
-    back.open(json!({}), json!({ "modes": modes() }));
-    back.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "yolo" }));
-    back.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "default" }));
+    back.open(
+        json!({}),
+        json!({ "configOptions": [mode_option("default")] }),
+    );
+    back.update(mode_update("yolo"));
+    back.update(mode_update("default"));
     assert!(back.driver.view().yolo_latched, "latched for the run");
     let switched_back = back.driver.save();
     assert!(
@@ -1795,16 +2369,18 @@ fn a_supervisor_restart_can_only_clear_the_yolo_latch() {
         !after_restart.driver.view().yolo_latched,
         "the recorded mode asks, so the restart clears the latch"
     );
-    after_restart
-        .update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "yolo" }));
+    after_restart.update(mode_update("yolo"));
     assert!(
         after_restart.driver.view().yolo_latched,
         "a later switch latches as usual"
     );
 
     let mut still = Agent::new(plan());
-    still.open(json!({}), json!({ "modes": modes() }));
-    still.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "yolo" }));
+    still.open(
+        json!({}),
+        json!({ "configOptions": [mode_option("default")] }),
+    );
+    still.update(mode_update("yolo"));
     let mut saved = still.driver.save();
     assert_eq!(saved["yolo"], json!(true), "the premise: a latched state");
     let (kept, changed) = restarted(saved.clone());
@@ -3204,7 +3780,7 @@ fn a_clear_never_gives_an_earlier_id_to_a_new_call() {
         .expect("an idle session clears");
     agent.answer(
         "session/new",
-        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+        json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }),
     );
     assert_eq!(agent.fresh_transcripts, 1, "premise: the clear finished");
     // `Agent::update` speaks for `s1`; the fresh conversation is `s2`.
@@ -3710,10 +4286,10 @@ fn noise_notices(agent: &Agent) -> usize {
 /// so a malformed reply let the initial prompt run without one.
 ///
 /// Specified: at a Guarded start, such a line in answer to
-/// `session/set_mode` sends nothing, leaves the run starting with the
-/// agent's own mode, and shows the non-protocol warning; the real reply
-/// that follows, with an explicit null result, sets the asking mode and
-/// sends the initial prompt.
+/// `session/set_config_option` sends nothing, leaves the run starting with the
+/// agent's own mode, and shows the non-protocol warning. The explicit
+/// null result that follows answers the request but cannot confirm an
+/// asking mode, so setup fails without sending the prompt.
 #[test]
 fn a_mode_reply_with_neither_result_nor_error_confirms_nothing_at_startup() {
     let mut agent = Agent::new(LaunchPlan {
@@ -3725,10 +4301,10 @@ fn a_mode_reply_with_neither_result_nor_error_confirms_nothing_at_startup() {
     agent.answer("initialize", json!({ "agentCapabilities": {} }));
     agent.answer(
         "session/new",
-        json!({ "sessionId": "s1", "modes": modes() }),
+        json!({ "sessionId": "s1", "configOptions": [mode_option("default")] }),
     );
     let sent = agent.sent.len();
-    answer_with_neither(&mut agent, "session/set_mode");
+    answer_with_neither(&mut agent, "session/set_config_option");
     assert_eq!(
         agent.sent.len(),
         sent,
@@ -3739,16 +4315,9 @@ fn a_mode_reply_with_neither_result_nor_error_confirms_nothing_at_startup() {
     assert_eq!(view.meta.current_mode.as_deref(), Some("default"));
     assert_eq!(noise_notices(&agent), 1);
 
-    // An explicit `"result": null` is a real JSON-RPC success, unlike a
-    // missing `result`: it must confirm the switch, or a refactor that
-    // decodes replies into `Option<Value>` would stall every Guarded start
-    // whose agent answers with null.
-    agent.answer("session/set_mode", Value::Null);
-    agent.expect_request("session/prompt");
-    let view = agent.driver.view();
-    assert_eq!(view.phase, DriverPhase::Ready);
-    assert_eq!(view.meta.current_mode.as_deref(), Some("auto"));
-    assert_eq!(prompts_sent(&agent), vec!["fix the build".to_string()]);
+    agent.answer("session/set_config_option", Value::Null);
+    assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
+    assert!(prompts_sent(&agent).is_empty());
 }
 
 /// Why: a conversation clear opens a new conversation in the agent's own
@@ -3757,7 +4326,7 @@ fn a_mode_reply_with_neither_result_nor_error_confirms_nothing_at_startup() {
 /// either.
 ///
 /// Specified: after a clear of an idle Guarded session, a prompt typed
-/// meanwhile stays held when the new conversation's `session/set_mode` is
+/// meanwhile stays held when the new conversation's `session/set_config_option` is
 /// answered with neither a result nor an error, with the non-protocol
 /// warning shown; the real reply then sends it in the new conversation.
 #[test]
@@ -3771,14 +4340,14 @@ fn a_mode_reply_with_neither_result_nor_error_confirms_nothing_after_a_clear() {
         .expect("an idle session clears");
     agent.answer(
         "session/new",
-        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+        json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }),
     );
     // The same model and effort as before the clear, so only the switch
     // back to Guarded stands between the clear and the held prompt.
-    agent.expect_request("session/set_mode");
+    agent.expect_request("session/set_config_option");
     agent.input(prompt("after the clear")).expect("held");
     let sent = agent.sent.len();
-    answer_with_neither(&mut agent, "session/set_mode");
+    answer_with_neither(&mut agent, "session/set_config_option");
     assert_eq!(agent.sent.len(), sent, "the prompt still waits for Guarded");
     assert_eq!(noise_notices(&agent), 1);
     assert!(
@@ -3787,7 +4356,7 @@ fn a_mode_reply_with_neither_result_nor_error_confirms_nothing_after_a_clear() {
             .all(|(conversation, _)| conversation != "s2")
     );
 
-    agent.answer("session/set_mode", json!({}));
+    confirm_auto(&mut agent);
     assert_eq!(
         conversation_prompts(&agent).last(),
         Some(&("s2".to_string(), "after the clear".to_string()))
@@ -3869,7 +4438,10 @@ fn the_agent_ending_resolves_everything_it_was_waiting_on() {
 fn restoring_reads_stream_parts_tolerantly_and_frozen_parts_strictly() {
     let agent = {
         let mut agent = Agent::new(plan());
-        agent.open(json!({}), json!({ "modes": modes() }));
+        agent.open(
+            json!({}),
+            json!({ "configOptions": [mode_option("default")] }),
+        );
         agent
     };
     let mut saved = agent.driver.save();
@@ -3883,18 +4455,17 @@ fn restoring_reads_stream_parts_tolerantly_and_frozen_parts_strictly() {
 
 // ---- A fresh conversation (`/clear`) ---------------------------------------------------
 
-/// An agent past its launch and idle in conversation `s1`: it advertises
+/// An agent past its launch and idle in conversation `s1`. It advertises
 /// `session/resume` (so the conversation is reported for capture), the
-/// modes of [`modes`] and the options of [`config`], and every launch step
+/// modes of [`mode_option`] and the options of [`config`], and every launch step
 /// `plan` asks for (Guarded's mode, the model and effort, the initial
 /// prompt's turn) is answered.
 fn idle(plan: LaunchPlan) -> Agent {
-    idle_in(plan, modes())
+    idle_in(plan, mode_option("default"))
 }
 
-/// [`idle`], with the agent opening in `modes` instead of [`modes`]: a
-/// test that needs the conversation to start in another mode, which an
-/// opening mode does without latching anything.
+/// Supply the whole mode option at opening. An update after opening
+/// would count as a switch and could latch YOLO before the test starts.
 fn idle_in(plan: LaunchPlan, modes: Value) -> Agent {
     let mut agent = Agent::new(plan);
     agent.begin();
@@ -3904,7 +4475,7 @@ fn idle_in(plan: LaunchPlan, modes: Value) -> Agent {
     );
     agent.answer(
         "session/new",
-        json!({ "sessionId": "s1", "modes": modes, "configOptions": config() }),
+        json!({ "sessionId": "s1", "configOptions": with_mode(config(), modes) }),
     );
     // Each launch step is sent once the one before it is answered, so the
     // last message is the one waiting; a step answered with nothing sent
@@ -3916,7 +4487,12 @@ fn idle_in(plan: LaunchPlan, modes: Value) -> Agent {
             .unwrap_or_default()
             .to_string();
         match method.as_str() {
-            "session/set_mode" | "session/set_config_option" => agent.answer(&method, json!({})),
+            "session/set_config_option"
+                if agent.sent.last().unwrap()["params"]["configId"] == "mode" =>
+            {
+                confirm_auto(&mut agent)
+            }
+            "session/set_config_option" => agent.answer(&method, json!({})),
             "session/prompt" => agent.answer(&method, json!({ "stopReason": "end_turn" })),
             _ => break,
         }
@@ -4062,7 +4638,7 @@ fn a_clear_goes_ahead_after_lost_output_takes_a_setting_answer() {
             mode_id: "auto".to_string(),
         })
         .expect("a mode change");
-    agent.expect_request("session/set_mode");
+    agent.expect_request("session/set_config_option");
     let refusal = agent
         .input(DirectAgentInput::NewConversation)
         .expect_err("the premise: a clear waits for the changes' answers");
@@ -4091,7 +4667,7 @@ fn a_clear_goes_ahead_after_lost_output_takes_a_setting_answer() {
     let sent = agent.sent.len();
     agent.answer(
         "session/new",
-        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+        json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }),
     );
     // `phase()` reports a clear still running as ready too, so the clear's
     // own phase is what shows it finished.
@@ -4137,7 +4713,7 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
             mode_id: "yolo".to_string(),
         })
         .expect("a mode change");
-    let late = agent.expect_request("session/set_mode");
+    let late = agent.expect_request("session/set_config_option");
     agent.events.clear();
     agent.gap();
     assert_eq!(
@@ -4145,8 +4721,8 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
         [
             "some of the agent's output was lost, so whether it made this change is unknown: \
              switching to mode yolo",
-            "mode yolo does not ask before acting, so the session shows it as current in case \
-             the agent switched",
+            "Farhelm treats mode yolo as current in case the agent switched. \
+             It may bypass permission checks.",
         ]
     );
     let view = agent.driver.view();
@@ -4174,9 +4750,7 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
         "the shown mode does not ask, so a supervisor restart keeps the latch"
     );
 
-    let mut in_yolo = modes();
-    in_yolo["currentModeId"] = json!("yolo");
-    let mut back = idle_in(plan(), in_yolo);
+    let mut back = idle_in(plan(), mode_option("yolo"));
     let view = back.driver.view();
     assert_eq!(
         view.meta.current_mode.as_deref(),
@@ -4192,7 +4766,7 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
             mode_id: mode_id.to_string(),
         })
         .expect("a mode change");
-        back.expect_request("session/set_mode");
+        back.expect_request("session/set_config_option");
     }
     back.events.clear();
     back.gap();
@@ -4201,22 +4775,20 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
         [
             "some of the agent's output was lost, so whether it made these changes is unknown: \
              switching to mode default, switching to mode yolo",
-            "mode yolo does not ask before acting, so the session shows it as current in case \
-             the agent switched",
+            "Farhelm treats mode yolo as current in case the agent switched. \
+             It may bypass permission checks.",
         ]
     );
     let view = back.driver.view();
     assert_eq!(view.meta.current_mode.as_deref(), Some("yolo"));
     assert!(view.yolo_latched, "out of `yolo` and back latches");
 
-    let mut in_yolo = modes();
-    in_yolo["currentModeId"] = json!("yolo");
-    let mut same = idle_in(plan(), in_yolo);
+    let mut same = idle_in(plan(), mode_option("yolo"));
     same.input(DirectAgentInput::SetMode {
         mode_id: "yolo".to_string(),
     })
     .expect("a mode change");
-    same.expect_request("session/set_mode");
+    same.expect_request("session/set_config_option");
     same.events.clear();
     same.gap();
     assert_eq!(
@@ -4241,7 +4813,7 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
                 mode_id: mode_id.to_string(),
             })
             .expect("a mode change");
-        there_and_back.expect_request("session/set_mode");
+        there_and_back.expect_request("session/set_config_option");
     }
     there_and_back.events.clear();
     there_and_back.gap();
@@ -4260,7 +4832,7 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
             mode_id: "auto".to_string(),
         })
         .expect("a mode change");
-    asking.expect_request("session/set_mode");
+    asking.expect_request("session/set_config_option");
     asking.events.clear();
     let mut out = Effects::default();
     asking.driver.on_gap(
@@ -4555,7 +5127,7 @@ fn a_clear_opens_a_fresh_conversation_without_a_second_startup() {
 
     agent.answer(
         "session/new",
-        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+        json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }),
     );
     assert_eq!(agent.fresh_transcripts, 1);
     let view = agent.driver.view();
@@ -4622,7 +5194,7 @@ fn a_clear_keeps_prompts_going_mid_turn_in_the_new_conversation() {
 
     agent.answer(
         "session/new",
-        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+        json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }),
     );
     assert!(
         agent.driver.view().meta.mid_turn_prompts,
@@ -4680,11 +5252,11 @@ fn a_clear_reports_the_prompts_it_holds_until_they_go_out() {
 
     agent.answer(
         "session/new",
-        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+        json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }),
     );
     assert_eq!(
-        agent.sent.last().expect("set_mode")["method"],
-        "session/set_mode",
+        agent.sent.last().expect("mode change")["params"]["configId"],
+        "mode",
         "premise: Guarded's mode is still to be applied"
     );
     assert_eq!(agent.driver.view().phase, DriverPhase::Ready, "Idle");
@@ -4693,6 +5265,7 @@ fn a_clear_reports_the_prompts_it_holds_until_they_go_out() {
         "held through the new conversation's setup"
     );
 
+    confirm_auto(&mut agent);
     // Answer the rest of the setup, however many steps the carried
     // settings take, until the held prompt goes out.
     for _ in 0..4 {
@@ -4734,7 +5307,10 @@ fn a_clear_reports_the_prompts_it_holds_until_they_go_out() {
 fn a_clear_the_agent_does_not_complete_keeps_the_conversation() {
     for (what, answer) in [
         ("an error", None),
-        ("no conversation", Some(json!({ "modes": modes() }))),
+        (
+            "no conversation",
+            Some(json!({ "configOptions": [mode_option("default")] })),
+        ),
         ("an empty conversation", Some(json!({ "sessionId": "" }))),
         ("the same conversation", Some(json!({ "sessionId": "s1" }))),
     ] {
@@ -4788,7 +5364,8 @@ fn a_clear_the_agent_does_not_complete_keeps_the_conversation() {
 /// after the previous answer, all addressed to `s2`, with the session ready
 /// (Idle) throughout and a prompt sent meanwhile held until the last is
 /// answered. A new conversation that already reports those values gets
-/// none sent; one that reports no configuration options gets both sent.
+/// none sent. One that omits the menu gets a fresh mode switch. Its
+/// confirmation reports other settings, so both carried choices follow.
 #[test]
 fn a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had() {
     let mut agent = idle(LaunchPlan {
@@ -4819,13 +5396,13 @@ fn a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had() {
         .expect("an idle session clears");
     agent.answer(
         "session/new",
-        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+        json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }),
     );
-    let mode = agent.sent.last().cloned().expect("set_mode");
-    assert_eq!(mode["method"], "session/set_mode");
+    let mode = agent.sent.last().cloned().expect("mode change");
+    assert_eq!(mode["method"], "session/set_config_option");
     assert_eq!(
         mode["params"],
-        json!({ "sessionId": "s2", "modeId": "auto" })
+        json!({ "sessionId": "s2", "configId": "mode", "value": "auto" })
     );
     assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
     agent.input(prompt("after the clear")).expect("held");
@@ -4834,7 +5411,7 @@ fn a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had() {
         Some(&mode),
         "the prompt waits for Guarded"
     );
-    agent.answer("session/set_mode", json!({}));
+    confirm_auto(&mut agent);
     assert_eq!(
         agent.sent.last().expect("model")["params"],
         json!({ "sessionId": "s2", "configId": "model", "value": "pro" })
@@ -4862,8 +5439,7 @@ fn a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had() {
     agent.answer(
         "session/new",
         json!({ "sessionId": "s3",
-                "modes": { "currentModeId": "auto", "availableModes": modes()["availableModes"] },
-                "configOptions": config_at("pro", "high") }),
+                "configOptions": with_mode(config_at("pro", "high"), mode_option("auto")) }),
     );
     assert_eq!(
         methods_from_new(&agent, 2),
@@ -4873,22 +5449,20 @@ fn a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had() {
     agent
         .input(DirectAgentInput::NewConversation)
         .expect("the conversation is ready again");
-    agent.answer(
-        "session/new",
-        json!({ "sessionId": "s4", "modes": modes() }),
-    );
-    agent.answer("session/set_mode", json!({}));
+    agent.answer("session/new", json!({ "sessionId": "s4" }));
+    assert!(agent.driver.view().meta.current_mode.is_none());
+    confirm_auto(&mut agent);
     agent.answer("session/set_config_option", json!({}));
     agent.answer("session/set_config_option", json!({}));
     assert_eq!(
         methods_from_new(&agent, 3),
         vec![
             "session/new",
-            "session/set_mode",
+            "session/set_config_option",
             "session/set_config_option",
             "session/set_config_option"
         ],
-        "unknown values are sent"
+        "the opening omits its settings and the mode reply reports different choices"
     );
     assert_eq!(agent.driver.view().conversation.as_deref(), Some("s4"));
 }
@@ -4934,8 +5508,10 @@ fn a_permission_request_from_a_conversation_left_behind_is_cancelled() {
         .find(|message| message["method"] == "session/new")
         .expect("the clear's request")["id"]
         .clone();
-    agent.line(json!({ "jsonrpc": "2.0", "id": opening,
-                       "result": { "sessionId": "s2", "modes": modes(), "configOptions": config() } }));
+    agent.line(json!({
+        "jsonrpc": "2.0", "id": opening,
+        "result": { "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }
+    }));
     assert_eq!(agent.driver.view().conversation.as_deref(), Some("s2"));
     assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
     agent.line(permission_request(71));
@@ -5011,7 +5587,8 @@ fn a_carried_effort_is_chosen_after_the_model_it_depends_on() {
         .expect("an idle session clears");
     agent.answer(
         "session/new",
-        json!({ "sessionId": "s2", "modes": modes(), "configOptions": config_at("flash", "high") }),
+        json!({ "sessionId": "s2",
+                "configOptions": with_mode(config_at("flash", "high"), mode_option("default")) }),
     );
     assert_eq!(
         agent.sent.last().expect("model")["params"],
@@ -5038,10 +5615,7 @@ fn a_carried_effort_is_chosen_after_the_model_it_depends_on() {
     agent
         .input(DirectAgentInput::NewConversation)
         .expect("the conversation is ready again");
-    agent.answer(
-        "session/new",
-        json!({ "sessionId": "s3", "modes": modes() }),
-    );
+    agent.answer("session/new", json!({ "sessionId": "s3" }));
     assert_eq!(
         agent.sent.last().expect("model")["params"],
         json!({ "sessionId": "s3", "configId": "model", "value": "pro" })
@@ -5119,9 +5693,7 @@ fn a_guarded_clear_that_cannot_be_guarded_fails_the_run() {
     no_mode.input(prompt("held")).expect("held");
     no_mode.answer(
         "session/new",
-        json!({ "sessionId": "s2", "configOptions": config(), "modes": {
-            "currentModeId": "yolo",
-            "availableModes": [ { "id": "yolo", "name": "Bypass permissions" } ] } }),
+        json!({ "sessionId": "s2", "configOptions": with_mode(config(), unrestricted_only()) }),
     );
     assert_eq!(methods_from_new(&no_mode, 1), vec!["session/new"]);
     assert_eq!(no_mode.fresh_transcripts, 1, "the new conversation opened");
@@ -5141,15 +5713,12 @@ fn a_guarded_clear_that_cannot_be_guarded_fails_the_run() {
     refused.input(prompt("held")).expect("held");
     refused.answer(
         "session/new",
-        json!({ "sessionId": "s2", "configOptions": config(), "modes": {
-            "currentModeId": "yolo",
-            "availableModes": [ { "id": "auto", "name": "Auto" },
-                                { "id": "yolo", "name": "Bypass permissions" } ] } }),
+        json!({"sessionId":"s2","configOptions":with_mode(config(), mode_option("yolo"))}),
     );
-    refused.fail("session/set_mode", "not now");
+    refused.fail("session/set_config_option", "not now");
     assert_eq!(
         methods_from_new(&refused, 1),
-        vec!["session/new", "session/set_mode"]
+        vec!["session/new", "session/set_config_option"]
     );
     failed(&mut refused);
     assert!(errors(&refused)[0].contains("refused to switch"));
@@ -5165,15 +5734,15 @@ fn a_guarded_clear_that_cannot_be_guarded_fails_the_run() {
 #[test]
 fn a_clear_keeps_the_runs_yolo_latch() {
     let mut agent = idle(plan());
-    agent.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "yolo" }));
-    agent.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": "default" }));
+    agent.update(mode_update("yolo"));
+    agent.update(mode_update("default"));
     assert!(agent.driver.view().yolo_latched, "premise");
     agent
         .input(DirectAgentInput::NewConversation)
         .expect("an idle session clears");
     agent.answer(
         "session/new",
-        json!({ "sessionId": "s2", "modes": modes() }),
+        json!({ "sessionId": "s2", "configOptions": [mode_option("default")] }),
     );
     let view = agent.driver.view();
     assert_eq!(view.conversation.as_deref(), Some("s2"), "premise");
@@ -5185,8 +5754,7 @@ fn a_clear_keeps_the_runs_yolo_latch() {
         .expect("an idle session clears");
     never.answer(
         "session/new",
-        json!({ "sessionId": "s2", "modes": {
-            "currentModeId": "yolo", "availableModes": modes()["availableModes"] } }),
+        json!({ "sessionId": "s2", "configOptions": [mode_option("yolo")] }),
     );
     let view = never.driver.view();
     assert_eq!(view.meta.current_mode.as_deref(), Some("yolo"), "premise");
@@ -5220,15 +5788,11 @@ fn a_repeated_report_of_the_mode_a_conversation_opened_in_latches_nothing() {
             .expect("an idle session clears");
         agent.answer(
             "session/new",
-            json!({ "sessionId": "s2", "modes": {
-                "currentModeId": "yolo", "availableModes": modes()["availableModes"] } }),
+            json!({ "sessionId": "s2", "configOptions": [mode_option("yolo")] }),
         );
-        agent.line(update_in(
-            "s2",
-            json!({ "sessionUpdate": "current_mode_update", "currentModeId": "yolo" }),
-        ));
+        agent.line(update_in("s2", mode_update("yolo")));
         if guarded {
-            agent.answer("session/set_mode", json!({}));
+            confirm_auto(&mut agent);
             assert_eq!(
                 agent.driver.view().meta.current_mode.as_deref(),
                 Some("auto"),
@@ -5255,9 +5819,8 @@ fn a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run() {
         });
         if latched {
             for earlier in ["yolo", "auto"] {
-                agent.update(
-                    json!({ "sessionUpdate": "current_mode_update", "currentModeId": earlier }),
-                );
+                agent.update(json!({"sessionUpdate":"config_option_update",
+                    "configOptions":with_mode(config_at("pro", "low"), mode_option(earlier))}));
             }
         }
         assert_eq!(agent.driver.view().yolo_latched, latched);
@@ -5266,10 +5829,10 @@ fn a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run() {
             .expect("an idle session clears");
         agent.answer(
             "session/new",
-            json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+            json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }),
         );
         agent.input(prompt("after the clear")).expect("held");
-        agent.answer("session/set_mode", json!({}));
+        confirm_auto(&mut agent);
         assert_eq!(
             agent.sent.last().expect("the carried model")["params"],
             json!({ "sessionId": "s2", "configId": "model", "value": "pro" }),
@@ -5283,10 +5846,7 @@ fn a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run() {
         .expect("restores");
         assert_eq!(agent.driver.queued_prompts().len(), 1);
         for report in [mode, "auto"] {
-            agent.line(update_in(
-                "s2",
-                json!({ "sessionUpdate": "current_mode_update", "currentModeId": report }),
-            ));
+            agent.line(update_in("s2", mode_update(report)));
         }
         assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
         agent.gap();
@@ -5327,21 +5887,16 @@ fn a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run() {
 /// only the carried model. A live report of `auto` while that setting is
 /// pending fails the run on the report itself, as a switch out of the
 /// asking mode, latches YOLO, and neither the setting's answer nor lost
-/// output afterwards revives it; so does a report of `AUTO`, which the
-/// guard matches to the listed `auto` ignoring case. A restored clear whose saved mode is `auto` is not
-/// failed by the restore, and fails when setup completes with the model's
+/// output afterwards revives it. An unlisted `AUTO` also fails the run.
+/// A saved `auto` survives restore. Setup then fails on the model's
 /// answer (no asking mode known) or when lost output ends it (asking mode
 /// unconfirmed). Every error names the new conversation and the mode, and
 /// the held prompt never goes out.
 #[test]
 fn a_guarded_clear_refuses_an_asking_mode_id_named_as_a_bypass() {
-    let conflicting = json!({
-        "currentModeId": "default",
-        "availableModes": [
-            { "id": "default", "name": "Default" },
-            { "id": "auto", "name": "Bypass permissions" },
-        ],
-    });
+    let mut conflicting = mode_option("default");
+    conflicting["options"][1]["name"] = json!("Bypass permissions");
+
     // Each case: how `auto` becomes the current mode (`None` restores a
     // saved `auto`, `Some` is a live report of that ID), whether lost
     // output rather than the model's answer ends setup, and the reason the
@@ -5373,20 +5928,26 @@ fn a_guarded_clear_refuses_an_asking_mode_id_named_as_a_bypass() {
             .expect("an idle session clears");
         agent.answer(
             "session/new",
-            json!({ "sessionId": "s2", "modes": conflicting, "configOptions": config() }),
+            json!({ "sessionId": "s2", "configOptions": with_mode(config(), conflicting.clone()) }),
         );
         assert_eq!(
             methods_from_new(&agent, 1),
-            vec!["session/new", "session/set_config_option"],
+            vec!["session/new", "session/set_config_option"]
+        );
+        assert_eq!(
+            agent.sent.last().unwrap()["params"]["configId"],
+            "model",
             "{what}: no switch to the bypass-named `auto`"
         );
         agent.input(prompt("after the clear")).expect("held");
         assert_eq!(agent.driver.queued_prompts().len(), 1, "{what}: premise");
         match report {
             Some(report) => {
+                let mut changed = conflicting.clone();
+                changed["currentValue"] = json!(report);
                 agent.line(update_in(
                     "s2",
-                    json!({ "sessionUpdate": "current_mode_update", "currentModeId": report }),
+                    json!({ "sessionUpdate": "config_option_update", "configOptions": [changed] }),
                 ));
                 assert!(
                     matches!(agent.driver.view().phase, DriverPhase::Failed(_)),
@@ -5464,15 +6025,11 @@ fn a_guarded_clear_keeps_an_asking_mode_reported_before_a_gap() {
         .expect("idle");
     agent.answer(
         "session/new",
-        json!({ "sessionId": "s2", "modes": {
-            "currentModeId": "yolo", "availableModes": modes()["availableModes"] } }),
+        json!({ "sessionId": "s2", "configOptions": [mode_option("yolo")] }),
     );
-    agent.expect_request("session/set_mode");
+    agent.expect_request("session/set_config_option");
     agent.input(prompt("held")).expect("queued");
-    agent.line(update_in(
-        "s2",
-        json!({ "sessionUpdate": "current_mode_update", "currentModeId": "auto" }),
-    ));
+    agent.line(update_in("s2", mode_update("auto")));
     assert_eq!(
         agent.driver.view().meta.current_mode.as_deref(),
         Some("auto")
@@ -5509,9 +6066,9 @@ fn a_restored_clear_cannot_forget_a_saved_loss_of_guarded() {
             .expect("idle");
         agent.answer(
             "session/new",
-            json!({ "sessionId": "s2", "modes": modes(), "configOptions": config() }),
+            json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }),
         );
-        agent.answer("session/set_mode", json!({}));
+        confirm_auto(&mut agent);
         agent.expect_request("session/set_config_option");
         agent.input(prompt("held")).expect("queued");
         let mut saved = agent.driver.save();
@@ -5526,10 +6083,7 @@ fn a_restored_clear_cannot_forget_a_saved_loss_of_guarded() {
         if gap {
             agent.gap();
         } else {
-            agent.line(update_in(
-                "s2",
-                json!({ "sessionUpdate": "current_mode_update", "currentModeId": "auto" }),
-            ));
+            agent.line(update_in("s2", mode_update("auto")));
             agent.answer("session/set_config_option", json!({}));
         }
         let DriverPhase::Failed(detail) = agent.driver.view().phase else {
@@ -5582,7 +6136,7 @@ fn a_carried_setting_matches_choice_ids_only() {
             .expect("an idle session clears");
         agent.answer(
             "session/new",
-            json!({ "sessionId": "s2", "modes": modes(), "configOptions": renamed(current) }),
+            json!({ "sessionId": "s2", "configOptions": with_mode(renamed(current), mode_option("default")) }),
         );
         assert_eq!(
             methods_from_new(&agent, 1),
@@ -5611,10 +6165,7 @@ fn a_carried_setting_matches_choice_ids_only() {
         agent
             .input(DirectAgentInput::NewConversation)
             .expect("an idle session clears again");
-        agent.answer(
-            "session/new",
-            json!({ "sessionId": "s3", "modes": modes() }),
-        );
+        agent.answer("session/new", json!({ "sessionId": "s3" }));
         assert_eq!(
             methods_from_new(&agent, 2),
             vec!["session/new", "session/set_config_option"],
@@ -5788,7 +6339,7 @@ fn a_setting_answer_that_reports_another_value_warns() {
     launch.answer("initialize", json!({ "agentCapabilities": {} }));
     launch.answer(
         "session/new",
-        json!({ "sessionId": "s1", "modes": modes(), "configOptions": config() }),
+        json!({ "sessionId": "s1", "configOptions": with_mode(config(), mode_option("default")) }),
     );
     let step = launch.expect_request("session/set_config_option");
     assert_eq!(
@@ -5817,10 +6368,7 @@ fn a_setting_answer_that_reports_another_value_warns() {
     agent
         .input(DirectAgentInput::NewConversation)
         .expect("an idle session clears");
-    agent.answer(
-        "session/new",
-        json!({ "sessionId": "s2", "modes": modes() }),
-    );
+    agent.answer("session/new", json!({ "sessionId": "s2" }));
     let model = agent.expect_request("session/set_config_option");
     assert_eq!(
         agent.sent.last().expect("sent")["params"]["configId"],
@@ -5878,7 +6426,7 @@ fn a_clear_to_a_conversation_farhelm_cannot_record_keeps_the_old_one() {
         .expect("an idle session clears");
     agent.answer(
         "session/new",
-        json!({ "sessionId": "x".repeat(200), "modes": modes() }),
+        json!({ "sessionId": "x".repeat(200), "configOptions": [mode_option("default")] }),
     );
     assert_eq!(agent.driver.view().conversation.as_deref(), Some("s1"));
     assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
@@ -5949,10 +6497,9 @@ fn output_lost_while_clearing_never_leaves_it_half_done() {
     // `auto` would then be no reason to fail (R-3CZP5).
     guarded.answer(
         "session/new",
-        json!({ "sessionId": "s2", "modes": {
-            "currentModeId": "yolo", "availableModes": modes()["availableModes"] } }),
+        json!({ "sessionId": "s2", "configOptions": [mode_option("yolo")] }),
     );
-    guarded.expect_request("session/set_mode");
+    guarded.expect_request("session/set_config_option");
     guarded.gap();
     let DriverPhase::Failed(detail) = guarded.driver.view().phase else {
         panic!("the unguarded conversation fails the run");
@@ -6050,14 +6597,11 @@ fn a_restored_clear_finishes_where_the_saved_one_stood() {
     );
     agent.driver = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
         .expect("format 2's state restores");
-    agent.answer(
-        "session/new",
-        json!({ "sessionId": "s2", "modes": modes() }),
-    );
-    agent.expect_request("session/set_mode");
+    agent.answer("session/new", json!({ "sessionId": "s2" }));
+    agent.expect_request("session/set_config_option");
     assert_eq!(
-        agent.sent.last().expect("set_mode")["params"]["sessionId"],
-        "s2"
+        agent.sent.last().unwrap()["params"],
+        json!({"sessionId":"s2","configId":"mode","value":"auto"})
     );
     agent.driver = AcpDriver::restore(
         &ADAPTER,
@@ -6065,10 +6609,12 @@ fn a_restored_clear_finishes_where_the_saved_one_stood() {
         QueuedPromptIds::starting_at_one(),
     )
     .expect("restores");
-    agent.answer("session/set_mode", json!({}));
-    // The answer reported no configuration options, so the model and
-    // effort the old conversation had (`idle`'s `flash` and `low`) are set
-    // again, the model first, one at a time, all before the clear ends.
+    agent.answer(
+        "session/set_config_option",
+        json!({"configOptions":with_mode(config_at("pro", "high"), mode_option("auto"))}),
+    );
+    // The new conversation reports a different model and effort, so the
+    // old conversation's flash and low must both be sent again.
     // Each is asserted by name: a restore that lost either carried step
     // would otherwise still end Ready in `s2`.
     let mut sent = 0;
@@ -6294,7 +6840,7 @@ fn a_conversation_id_past_the_bound_fails_the_start_and_names_held_prompts() {
         agent.answer("initialize", initialize);
         agent.answer(
             method,
-            json!({ "sessionId": long, "modes": modes(), "configOptions": config() }),
+            json!({ "sessionId": long, "configOptions": with_mode(config(), mode_option("default")) }),
         );
         assert_eq!(agent.methods(), vec!["initialize", method], "{method}");
         let view = agent.driver.view();
@@ -8097,7 +8643,8 @@ fn a_launch_effort_is_chosen_after_its_model() {
         agent.answer("initialize", json!({ "agentCapabilities": {} }));
         agent.answer(
             "session/new",
-            json!({ "sessionId": "s1", "modes": modes(), "configOptions": config_at("flash", "low") }),
+            json!({ "sessionId": "s1",
+                    "configOptions": with_mode(config_at("flash", "low"), mode_option("default")) }),
         );
         assert_eq!(
             agent.sent.last().expect("model")["params"],
@@ -8147,7 +8694,8 @@ fn a_launch_effort_is_chosen_after_its_model() {
     unreported.answer("initialize", json!({ "agentCapabilities": {} }));
     unreported.answer(
         "session/new",
-        json!({ "sessionId": "s1", "modes": modes(), "configOptions": config_at("flash", "high") }),
+        json!({ "sessionId": "s1",
+                "configOptions": with_mode(config_at("flash", "high"), mode_option("default")) }),
     );
     unreported.answer("session/set_config_option", json!({}));
     assert_eq!(
@@ -8168,7 +8716,8 @@ fn a_launch_effort_is_chosen_after_its_model() {
         later.answer("initialize", json!({ "agentCapabilities": {} }));
         later.answer(
             "session/new",
-            json!({ "sessionId": "s1", "modes": modes(), "configOptions": config_at("flash", "low") }),
+            json!({ "sessionId": "s1",
+                    "configOptions": with_mode(config_at("flash", "low"), mode_option("default")) }),
         );
         assert!(
             later.notices().is_empty(),
@@ -8202,7 +8751,8 @@ fn a_launch_effort_is_chosen_after_its_model() {
     missing.answer("initialize", json!({ "agentCapabilities": {} }));
     missing.answer(
         "session/new",
-        json!({ "sessionId": "s1", "modes": modes(), "configOptions": config_at("flash", "low") }),
+        json!({ "sessionId": "s1",
+                "configOptions": with_mode(config_at("flash", "low"), mode_option("default")) }),
     );
     missing.answer(
         "session/set_config_option",
@@ -8263,7 +8813,7 @@ fn an_opening_without_a_usable_conversation_fails_the_start() {
     malformed.answer("initialize", json!({ "agentCapabilities": {} }));
     malformed.answer(
         "session/new",
-        json!({ "sessionId": "s1", "modes": { "availableModes": [null] } }),
+        json!({"sessionId":"s1","configOptions":[{"id":"mode","options":[null]}]}),
     );
     assert_eq!(malformed.driver.state.phase, Phase::Ready);
     assert_eq!(malformed.driver.state.session_id.as_deref(), Some("s1"));
@@ -8293,7 +8843,9 @@ fn explicit_nulls_read_as_missing_fields() {
                                        "sessionCapabilities": { "resume": {} } } }),
     );
     let id = agent.expect_request("session/resume");
-    agent.line(json!({ "jsonrpc": "2.0", "id": id, "result": { "modes": null }, "error": null }));
+    agent.line(
+        json!({ "jsonrpc": "2.0", "id": id, "result": { "configOptions": null }, "error": null }),
+    );
     assert_eq!(agent.driver.state.phase, Phase::Ready);
     assert_eq!(agent.driver.state.session_id.as_deref(), Some("old"));
 
@@ -8304,8 +8856,6 @@ fn explicit_nulls_read_as_missing_fields() {
     }));
     assert!(parsed.options.is_empty());
     assert_eq!(parsed.tool_call.tool_call_id.as_deref(), Some("t1"));
-    let modes: ModeState = parse(json!({ "currentModeId": "default", "availableModes": null }));
-    assert_eq!(modes.current_mode_id.as_deref(), Some("default"));
 }
 
 /// Why: a restored checkpoint is untrusted (R-HADPJ), and restore checked
@@ -8351,7 +8901,8 @@ fn a_restore_refuses_a_state_whose_parts_contradict_each_other() {
     configuring.answer("initialize", json!({ "agentCapabilities": {} }));
     configuring.answer(
         "session/new",
-        json!({ "sessionId": "s1", "modes": modes(), "configOptions": config_at("flash", "low") }),
+        json!({ "sessionId": "s1",
+                "configOptions": with_mode(config_at("flash", "low"), mode_option("default")) }),
     );
     let saved = configuring.driver.save();
     assert_eq!(
@@ -8599,7 +9150,8 @@ fn a_restore_refuses_unbounded_counters_and_identifiers() {
     configuring.answer("initialize", json!({ "agentCapabilities": {} }));
     configuring.answer(
         "session/new",
-        json!({ "sessionId": "s1", "modes": modes(), "configOptions": config_at("flash", "low") }),
+        json!({ "sessionId": "s1",
+                "configOptions": with_mode(config_at("flash", "low"), mode_option("default")) }),
     );
     let saved = configuring.driver.save();
     AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one())
@@ -8701,6 +9253,125 @@ fn a_restore_refuses_unbounded_counters_and_identifiers() {
     );
 }
 
+/// A label's display limit must not decide whether Guarded can send
+/// a prompt. The sole mode is already current, so missing the suffix
+/// would send work immediately without even requesting a switch.
+#[test]
+fn a_bypass_after_the_label_limit_disqualifies_an_asking_mode() {
+    use crate::direct_agent::transcript::MAX_KEPT_LABEL;
+
+    let name = format!("{} Bypass permissions", "A".repeat(MAX_KEPT_LABEL));
+    assert!(!clamp_label(&name).contains("Bypass"));
+    let mut agent = Agent::new(LaunchPlan {
+        guarded: true,
+        initial_prompt: Some("held".into()),
+        ..plan()
+    });
+    let mode = json!({
+        "id": "mode", "currentValue": "auto", "options": [{ "value": "auto", "name": name }]
+    });
+    agent.open(json!({}), json!({ "configOptions": [mode] }));
+    let view = agent.driver.view();
+    assert_eq!(view.meta.current_mode.as_deref(), Some("auto"));
+    assert_eq!(view.meta.modes.len(), 1);
+    assert_eq!(view.meta.modes[0].id, "auto");
+    assert!(view.meta.modes[0].name.len() <= MAX_KEPT_LABEL);
+    assert!(matches!(view.phase, DriverPhase::Failed(_)));
+    assert_eq!(agent.methods(), ["initialize", "session/new"]);
+}
+
+/// A switch reported in an update or a setting reply can be the first
+/// time the agent supplies the bypass label. A supervisor restart must
+/// still recognize the listed current mode from the bounded checkpoint.
+#[test]
+fn a_bypass_after_the_label_limit_latches_on_a_live_switch() {
+    use crate::direct_agent::transcript::MAX_KEPT_LABEL;
+
+    let name = format!("{} Skip permissions", "A".repeat(MAX_KEPT_LABEL));
+    let mut mode = mode_option("auto");
+    mode["options"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "value": "auto", "name": name }));
+    let options = with_mode(config_at("pro", "low"), mode);
+    for reply in [false, true] {
+        let mut agent = idle(plan());
+        assert_eq!(
+            agent.driver.view().meta.current_mode.as_deref(),
+            Some("default")
+        );
+        assert!(!agent.driver.view().yolo_latched);
+        if reply {
+            switch(&mut agent, "model", "pro");
+            agent.answer(
+                "session/set_config_option",
+                json!({ "configOptions": options }),
+            );
+        } else {
+            agent.update(
+                json!({ "sessionUpdate": "config_option_update", "configOptions": options }),
+            );
+        }
+        let view = agent.driver.view();
+        assert_eq!(view.meta.current_mode.as_deref(), Some("auto"));
+        assert!(view.yolo_latched);
+        let mut restored = AcpDriver::restore(
+            &ADAPTER,
+            agent.driver.save(),
+            QueuedPromptIds::starting_at_one(),
+        )
+        .unwrap();
+        restored.after_supervisor_restart();
+        assert!(restored.view().yolo_latched);
+    }
+}
+
+/// The menu cap limits what the driver keeps. A conflicting label beyond
+/// it still disqualifies a retained ID, even when the opening names it
+/// as current and no switch would otherwise be necessary.
+#[test]
+fn a_late_duplicate_cannot_hide_a_bypass_beyond_the_mode_limit() {
+    let mut choices = vec![json!({ "value": "auto", "name": "Auto" })];
+    choices.extend((0..MAX_KEPT_LIST).map(|i| json!({ "value": format!("other-{i}") })));
+    choices.push(json!({ "value": "auto", "name": "Skip permissions" }));
+    let mut agent = Agent::new(LaunchPlan {
+        guarded: true,
+        initial_prompt: Some("held".into()),
+        ..plan()
+    });
+    let mode = json!({ "id": "mode", "currentValue": "auto", "options": choices });
+    agent.open(json!({}), json!({ "configOptions": [mode] }));
+    let view = agent.driver.view();
+    assert_eq!(view.meta.modes.len(), MAX_KEPT_LIST);
+    assert_eq!(view.meta.modes[0].id, "auto");
+    assert_eq!(view.meta.modes[0].name, "Skip permissions");
+    assert!(matches!(view.phase, DriverPhase::Failed(_)));
+    assert_eq!(agent.methods(), ["initialize", "session/new"]);
+}
+
+/// Older checkpoints could retain both labels for an asking ID. Losing
+/// the bypass label on restore would release the launch prompt when the
+/// outstanding model request finishes.
+#[test]
+fn a_restored_duplicate_keeps_the_conflicting_bypass_label() {
+    let mut agent = guarded_start_waiting_for_model();
+    let mut saved = agent.driver.save();
+    let modes = saved["meta"]["modes"].as_array_mut().unwrap();
+    assert_eq!(modes[1]["id"], "auto");
+    assert_eq!(modes[1]["name"], "Auto");
+    let count = modes.len();
+    modes.push(json!({ "id": "auto", "name": "Bypass permissions" }));
+    agent.driver = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).unwrap();
+    let view = agent.driver.view();
+    assert_eq!(view.phase, DriverPhase::Starting);
+    assert_eq!(view.meta.modes.len(), count);
+    assert_eq!(view.meta.modes[1].id, "auto");
+    assert_eq!(view.meta.modes[1].name, "Bypass permissions");
+    agent.answer("session/set_config_option", json!({}));
+    assert!(matches!(agent.driver.view().phase, DriverPhase::Failed(_)));
+    assert!(prompts_sent(&agent).is_empty());
+}
+
 /// Why: every attach starts with a snapshot, which keeps the current mode
 /// whatever else it sheds (`transcript::snapshot`). An agent listing its
 /// current mode many times over, each copy with a long label, would fill
@@ -8708,9 +9379,8 @@ fn a_restore_refuses_unbounded_counters_and_identifiers() {
 /// the stream's bound, refusing every attach; a viewer would also offer the
 /// same mode twice.
 ///
-/// Specified: a session whose opening lists a mode ID more than once keeps
-/// its first entry under that ID and drops the repeats, keeping the other
-/// modes in the agent's order; a saved state that lists a mode twice, as
+/// Absent a conflicting bypass label, keep the first occurrence of each
+/// ID in the agent's order. A saved state that lists a mode twice, as
 /// an earlier build could keep it, restores with it once.
 #[test]
 fn a_mode_listed_twice_is_kept_once() {
@@ -8719,15 +9389,15 @@ fn a_mode_listed_twice_is_kept_once() {
     agent.answer("initialize", json!({ "agentCapabilities": {} }));
     agent.answer(
         "session/new",
-        json!({ "sessionId": "s1", "modes": {
-        "currentModeId": "default",
-        "availableModes": [
-            { "id": "default", "name": "Default" },
-            { "id": "auto", "name": "Auto" },
-            { "id": "default", "name": "Default again" },
-            { "id": "default", "name": "And again" },
-            { "id": "auto", "name": "Auto again" },
-        ] } }),
+        json!({ "sessionId": "s1", "configOptions": [{"id":"mode",
+        "currentValue": "default",
+        "options": [
+            { "value": "default", "name": "Default" },
+            { "value": "auto", "name": "Auto" },
+            { "value": "default", "name": "Default again" },
+            { "value": "default", "name": "And again" },
+            { "value": "auto", "name": "Auto again" },
+        ] }] }),
     );
     let modes: Vec<(String, String)> = agent
         .driver

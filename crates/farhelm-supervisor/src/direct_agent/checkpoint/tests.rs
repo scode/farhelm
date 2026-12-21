@@ -68,6 +68,19 @@ pub(crate) fn info(accepted: u64, written: u64, stdin: StdinState) -> Info {
     }
 }
 
+/// The checkpoint fixtures open in `default` and confirm `auto` before
+/// sending work. Each reply replaces the whole menu. Keeping `flash`
+/// current and `pro` available lets `clearing_core` and the runtime tests
+/// observe a separate model switch after Guarded.
+pub(in crate::direct_agent) fn fixture_options(mode: &str) -> serde_json::Value {
+    json!([
+        { "id": "mode", "name": "Mode", "type": "select", "currentValue": mode,
+          "options": [ { "value": "default", "name": "Default" }, { "value": "auto", "name": "Auto" } ] },
+        { "id": "model", "name": "Model", "type": "select", "category": "model", "currentValue": "flash",
+          "options": [ { "value": "flash", "name": "Flash" }, { "value": "pro", "name": "Pro" } ] }
+    ])
+}
+
 /// A core part way through a turn, holding something of every kind of
 /// state a checkpoint carries: a resumed conversation, Guarded's mode, a
 /// streamed reply, a tool call with a diff, a plan, a pending permission
@@ -97,7 +110,7 @@ pub(crate) fn mid_turn_core() -> Core {
     stderr(&mut core, b"Preparing checkout\n", 1_000);
     core.begin(1_000);
     core.assign(0);
-    // initialize (0), resume (1), set_mode (2), then the turn (3).
+    // initialize (0), resume (1), Guarded (2), then the turn (3).
     stdout(
         &mut core,
         &line(
@@ -109,15 +122,13 @@ pub(crate) fn mid_turn_core() -> Core {
     stdout(
         &mut core,
         &line(json!({ "jsonrpc": "2.0", "id": 1, "result": {
-            "modes": { "currentModeId": "default", "availableModes": [
-                { "id": "default", "name": "Default" }, { "id": "auto", "name": "Auto" } ] },
-            "configOptions": [ { "id": "model", "name": "Model", "category": "model",
-                "currentValue": "flash", "options": [ { "value": "flash", "name": "Flash" } ] } ] } })),
+            "configOptions": fixture_options("default") } })),
         1_002,
     );
     stdout(
         &mut core,
-        &line(json!({ "jsonrpc": "2.0", "id": 2, "result": {} })),
+        &line(json!({ "jsonrpc": "2.0", "id": 2, "result": {
+            "configOptions": fixture_options("auto") } })),
         1_003,
     );
 
@@ -216,20 +227,15 @@ pub(crate) fn clearing_core(configuring: bool) -> Core {
         Vec::new(),
     );
     core.begin(1_000);
-    // initialize (0), session/new (1), set_mode (2), the model (3), the
+    // initialize (0), session/new (1), Guarded (2), the model (3), the
     // initial prompt (4).
-    let modes = json!({ "currentModeId": "default", "availableModes": [
-        { "id": "default", "name": "Default" }, { "id": "auto", "name": "Auto" } ] });
-    let options = json!([ { "id": "model", "name": "Model", "category": "model",
-        "currentValue": "flash",
-        "options": [ { "value": "flash", "name": "Flash" }, { "value": "pro", "name": "Pro" } ] } ]);
     for (message, at) in [
         json!({ "jsonrpc": "2.0", "id": 0, "result": { "protocolVersion": 1,
             "agentCapabilities": { "loadSession": true,
                                    "sessionCapabilities": { "resume": {} } } } }),
         json!({ "jsonrpc": "2.0", "id": 1, "result": { "sessionId": "conv-1",
-            "modes": modes, "configOptions": options } }),
-        json!({ "jsonrpc": "2.0", "id": 2, "result": {} }),
+            "configOptions": fixture_options("default") } }),
+        json!({ "jsonrpc": "2.0", "id": 2, "result": { "configOptions": fixture_options("auto") } }),
         json!({ "jsonrpc": "2.0", "id": 3, "result": {} }),
         json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "conv-1",
             "update": { "sessionUpdate": "agent_message_chunk",
@@ -260,7 +266,7 @@ pub(crate) fn clearing_core(configuring: bool) -> Core {
             &mut core,
             &line(
                 json!({ "jsonrpc": "2.0", "id": 5, "result": { "sessionId": "conv-2",
-                "modes": modes, "configOptions": options } }),
+                "configOptions": fixture_options("default") } }),
             ),
             1_011,
         );
@@ -691,6 +697,64 @@ fn format_four_blobs_match_the_golden_fixtures() {
     }
 }
 
+/// A supervisor can restart after saving the old Guarded switch but
+/// before the agent answers. Its bare success must still complete that
+/// switch, carry the model and release the held prompt in that order.
+#[test]
+fn a_format_four_clear_finishes_its_pending_set_mode() {
+    let blob = std::fs::read(golden_dir(FORMAT_V4).join("clear-configuring.blob")).expect("golden");
+    let mut core = adopted(&blob);
+    let (start, bytes) = core.next_unsent().expect("the old Guarded switch");
+    let request: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON-RPC");
+    assert_eq!(request["id"], 6);
+    assert_eq!(request["method"], "session/set_mode");
+    assert_eq!(request["params"]["modeId"], "auto");
+    assert_eq!(
+        core.checkpoint_body().driver["requests"],
+        json!([{ "id": 6, "call": { "t": "set_mode", "mode_id": "auto", "startup": true } }])
+    );
+    assert_eq!(
+        snapshot_of(&core).meta.current_mode.as_deref(),
+        Some("default")
+    );
+    // The host wrote the saved request during the upgrade. Only the
+    // reply is outstanding, so there is no new mode switch to send.
+    let end = start + bytes.len() as u64;
+    core.reconcile(&info(end, end, StdinState::Open));
+    assert!(core.delivered());
+    stdout(
+        &mut core,
+        &line(json!({"jsonrpc":"2.0","id":6,"result":{}})),
+        2_000,
+    );
+    assert_eq!(
+        snapshot_of(&core).meta.current_mode.as_deref(),
+        Some("auto")
+    );
+    assert_eq!(snapshot_of(&core).queued_prompts.len(), 1);
+
+    core.assign(end);
+    let (start, bytes) = core.next_unsent().expect("the carried model");
+    let model: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON-RPC");
+    assert_eq!(model["method"], "session/set_config_option");
+    assert_eq!(model["params"]["configId"], "model");
+    assert_eq!(model["params"]["value"], "pro");
+    let end = start + bytes.len() as u64;
+    core.acknowledged(end, InputOutcome::Written);
+    stdout(
+        &mut core,
+        &line(json!({"jsonrpc":"2.0","id":model["id"],"result":{}})),
+        2_001,
+    );
+    core.assign(end);
+    let (_, bytes) = core.next_unsent().expect("the held prompt");
+    let prompt: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON-RPC");
+    assert_eq!(prompt["method"], "session/prompt");
+    assert_eq!(prompt["params"]["sessionId"], "conv-2");
+    assert_eq!(prompt["params"]["prompt"][0]["text"], "after the clear");
+    assert!(snapshot_of(&core).queued_prompts.is_empty());
+}
+
 /// A running host can return these bytes after any upgrade. Pin the
 /// format's own fields as written and check what each blob shows on
 /// adoption. Stream fields may change encoding independently (R-FTVTY).
@@ -701,12 +765,25 @@ fn format_five_blobs_match_the_golden_fixtures() {
     let goldens = check_adopted(FORMAT_V5, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
-        let (_, golden_body) = frozen_part(&golden);
+        let (_, mut golden_body) = frozen_part(&golden);
         assert_eq!(
             written_header,
             header(FORMAT_V5),
             "this build writes format 5"
         );
+        // The old host still needs its exact set_mode message. Today's
+        // writer uses the existing set_config variant. Change only the
+        // expected call and its wire message, keeping the delivery kind,
+        // position and remaining startup steps pinned to the golden.
+        if name == "clear-configuring" {
+            golden_body["driver"]["requests"][0]["call"] = json!({
+                "t": "set_config", "option_id": "mode", "value": "auto", "startup": true
+            });
+            golden_body["runtime"]["intents"][0]["bytes"] = json!({
+                "jsonrpc": "2.0", "id": 6, "method": "session/set_config_option",
+                "params": { "sessionId": "conv-2", "configId": "mode", "value": "auto" }
+            });
+        }
         assert_eq!(
             written_body, golden_body,
             "{name} changed the checkpoint format's own fields"

@@ -56,9 +56,9 @@
 //! failed when a cancel stopped it; that a carried one ends the same way is
 //! assumed, not observed.
 //!
-//! The agent also answers `session/set_mode` and `session/set_config_option`
-//! by reporting the new value (mode and config echo), replays a short
-//! history on `session/load`, and logs every message it receives, one per
+//! The agent answers `session/set_config_option` with the full menu,
+//! including the permission mode. It replays a short history on
+//! `session/load` and logs every message it receives, one per
 //! line, to `--log` when given, so a test can assert on exactly what the
 //! client sent (the `_meta`, the order of the launch's settings).
 //!
@@ -306,11 +306,14 @@ impl Agent {
                             "content": { "type": "text", "text": text } }))
     }
 
-    fn modes(&self) -> Value {
-        json!({ "currentModeId": self.mode, "availableModes": [
-            { "id": "default", "name": "Default" },
-            { "id": "auto", "name": "Auto", "description": "Asks before acting" },
-            { "id": "yolo", "name": "Bypass permissions" } ] })
+    /// A scripted switch and a client request both announce the new mode.
+    /// Send the update before answering the request so Guarded has to
+    /// handle it while its own switch is still outstanding.
+    fn switch_mode(&mut self, mode: String) -> anyhow::Result<()> {
+        self.mode = mode;
+        self.update(
+            json!({ "sessionUpdate": "config_option_update", "configOptions": self.config() }),
+        )
     }
 
     /// Return the whole menu for every reply. Dropping effort only in
@@ -332,6 +335,18 @@ impl Agent {
                 "options": [ { "value": "low", "name": "Low" }, { "value": "high", "name": "High" } ]
             }));
         }
+        // Leave out the optional category. The client has to recognize
+        // the mode by ID. The extra yolo choice exercises bypass detection.
+        options.push(json!({
+            "id": "mode", "name": "Mode", "type": "select", "currentValue": self.mode,
+            "options": [
+                { "value": "default", "name": "Default" },
+                { "value": "auto", "name": "Auto", "description": "Asks before acting" },
+                { "value": "accept-edits", "name": "Accept edits" },
+                { "value": "plan", "name": "Plan" },
+                { "value": "yolo", "name": "Bypass permissions" }
+            ]
+        }));
         Value::Array(options)
     }
 
@@ -377,8 +392,7 @@ impl Agent {
                 self.thought = "low".to_string();
                 self.reply(
                     &id,
-                    json!({ "sessionId": self.session, "modes": self.modes(),
-                                        "configOptions": self.config() }),
+                    json!({ "sessionId": self.session, "configOptions": self.config() }),
                 )
             }
             "session/load" | "session/resume" => {
@@ -408,21 +422,12 @@ impl Agent {
                                         "content": { "type": "text", "text": "earlier prompt" } }))?;
                     self.say("earlier reply")?;
                 }
-                self.reply(
-                    &id,
-                    json!({ "modes": self.modes(), "configOptions": self.config() }),
-                )
-            }
-            "session/set_mode" => {
-                self.mode = params["modeId"].as_str().unwrap_or("default").to_string();
-                self.reply(&id, json!({}))?;
-                self.update(
-                    json!({ "sessionUpdate": "current_mode_update", "currentModeId": self.mode }),
-                )
+                self.reply(&id, json!({ "configOptions": self.config() }))
             }
             "session/set_config_option" => {
                 let value = params["value"].as_str().unwrap_or("").to_string();
                 match params["configId"].as_str() {
+                    Some("mode") => self.switch_mode(value)?,
                     Some("model") => self.model = value,
                     Some("thinking") => self.thought = value,
                     _ => {}
@@ -551,10 +556,7 @@ impl Agent {
                         Wait::Superseded => return Ok(()),
                     }
                 }
-                "mode" => {
-                    self.mode = rest.trim().to_string();
-                    self.update(json!({ "sessionUpdate": "current_mode_update", "currentModeId": self.mode }))?;
-                }
+                "mode" => self.switch_mode(rest.trim().to_string())?,
                 "unknown" => {
                     self.update(json!({ "sessionUpdate": "fake_future_update", "x": 1 }))?
                 }
