@@ -40,7 +40,7 @@ use gpui::{
 
 use super::transcript::Tone;
 use super::view::{
-    ASK_BAR_ID, ASK_DETAILS_ID, ASK_GUARD, ATTACHMENT_NOTE_ID, CLEAR_REFUSAL_ID,
+    ASK_BAR_ID, ASK_DETAILS_ID, ASK_GUARD, ASK_OPTIONS_ID, ATTACHMENT_NOTE_ID, CLEAR_REFUSAL_ID,
     CLOSED_UNSENT_TEXT, COMPOSER_ID, CONNECTING_ID, CONNECTING_TEXT, ENDED_ID, ENDED_TEXT, EXP_ID,
     FAILED_TEXT, HEADER_CONNECTING, HEADER_ENDED, HEADER_FAILED, HEADER_LOST, HEADER_READY,
     HEADER_STARTING, HandedBack, LOST_TEXT, More, NOT_READY_TEXT, NOTE_ID, READY_TEXT, REFUSAL_ID,
@@ -577,13 +577,13 @@ fn the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed(
         labels.iter().all(|label| !label.contains('\u{202e}')),
         "{labels:?}"
     );
-    click(h.cx, "direct-agent-ask-option-1");
+    h.click_option(1);
     assert!(
         h.sent().is_empty(),
         "a click inside the guard answers nothing, as a key there does"
     );
     advance(h.cx, ASK_GUARD);
-    click(h.cx, "direct-agent-ask-option-1");
+    h.click_option(1);
     assert_eq!(
         h.sent(),
         [(
@@ -4541,6 +4541,33 @@ fn elapsed_time_reads_as_a_clock() {
 
 // ---- Answering by key ----------------------------------------------------------------------------------------------
 
+/// The nth answer in presentation order. Controls carry the option's identity, which changes when a
+/// request is replaced. Tests that mean "second answer" must look it up in the new frame.
+fn option_node(nodes: &[gpui::DriverNode], index: usize) -> &gpui::DriverNode {
+    nodes
+        .iter()
+        .filter(|node| {
+            node.role == Some(gpui::Role::Button)
+                && node
+                    .element_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with(super::view::ASK_OPTION_ID))
+        })
+        .nth(index)
+        .unwrap_or_else(|| panic!("missing answer {index}"))
+}
+
+impl Harness<'_> {
+    /// A normal press presents the button first. Tests racing presentation dispatch input directly.
+    fn click_option(&mut self, index: usize) {
+        self.present();
+        let frame = test_support::frame(self.cx);
+        let button = option_node(&frame, index);
+        assert_eq!(button.visible_bounds, button.bounds);
+        self.click_at(button.bounds.center());
+    }
+}
+
 /// A request with the three answers the keys name, in the agent's order, optionally about tool call `tool_call`.
 fn three_way_ask(request_id: &str, tool_call: Option<&str>) -> PermissionRequest {
     let option = |id: &str, label: &str, kind| PermissionOption {
@@ -4777,7 +4804,6 @@ fn an_attachment_makes_the_plain_answer_keys_type_and_alt_digits_answer(cx: &mut
 /// chord with `9`, and the tenth and eleventh still draw only their labels.
 #[gpui::test]
 fn ask_options_past_the_ninth_show_no_key_hint(cx: &mut TestAppContext) {
-    use super::view::ASK_OPTION_ID;
     use crate::session_list::tests::texts_within;
 
     let mut h = harness(cx);
@@ -4803,10 +4829,13 @@ fn ask_options_past_the_ninth_show_no_key_hint(cx: &mut TestAppContext) {
     h.choose();
     let option_texts = |h: &mut Harness<'_>, index: usize| -> Vec<String> {
         let nodes = test_support::frame(h.cx);
-        texts_within(&nodes, &format!("{ASK_OPTION_ID}-{index}"))
-            .into_iter()
-            .map(|text| text.text.to_string())
-            .collect()
+        texts_within(
+            &nodes,
+            option_node(&nodes, index).element_id.as_deref().unwrap(),
+        )
+        .into_iter()
+        .map(|text| text.text.to_string())
+        .collect()
     };
     let only_labels = |texts: &[String]| texts.iter().all(|text| text.contains("Choice"));
 
@@ -5119,7 +5148,8 @@ fn a_reconnect_that_reorders_a_requests_answers_restarts_the_guard_and_keys_foll
     // Allow will then be.
     keys(h.cx, "down");
     assert!(h.sent().is_empty(), "Down only moves the highlight");
-    let first = test_support::center(h.cx, "direct-agent-ask-option-0");
+    let initial = test_support::frame(h.cx);
+    let first = option_node(&initial, 0).bounds.center();
     reattach_undrawn(
         &mut h,
         snapshot(
@@ -5139,8 +5169,19 @@ fn a_reconnect_that_reorders_a_requests_answers_restarts_the_guard_and_keys_foll
         option_labels(&mut h, &["Allow", "Reject"]),
         ["Reject", "Allow"]
     );
+    let reordered = test_support::frame(h.cx);
+    for i in 0..2 {
+        let old = option_node(&initial, i);
+        let new = option_node(&reordered, i);
+        assert_ne!(old.element_id, new.element_id, "the slot changed answers");
+        assert_ne!(
+            old.element_id,
+            option_node(&reordered, 1 - i).element_id,
+            "the same answer also has a new presentation"
+        );
+    }
     keys(h.cx, "enter");
-    click(h.cx, "direct-agent-ask-option-0");
+    h.click_option(0);
     assert!(
         h.sent().is_empty(),
         "inside the new connection's guard neither a key nor a click answers"
@@ -5175,7 +5216,7 @@ fn a_reconnect_that_reorders_a_requests_answers_restarts_the_guard_and_keys_foll
     settle(h.cx);
     h.attach(reordered());
     advance(h.cx, ASK_GUARD);
-    click(h.cx, "direct-agent-ask-option-0");
+    h.click_option(0);
     assert_eq!(
         h.sent(),
         [answered("r1", "o-reject")],
@@ -5327,7 +5368,7 @@ fn ambiguous_requests_and_answers_send_nothing(cx: &mut TestAppContext) {
     let (_, labels) = h.painted();
     assert!(labels.iter().any(|label| label == "Run make"), "{labels:?}");
     keys(h.cx, "enter");
-    click(h.cx, "direct-agent-ask-option-0");
+    h.click_option(0);
     assert!(
         h.sent().is_empty(),
         "an ID two waiting requests share answers nothing"
@@ -5353,14 +5394,395 @@ fn ambiguous_requests_and_answers_send_nothing(cx: &mut TestAppContext) {
     )));
     h.present();
     advance(h.cx, ASK_GUARD);
+    let duplicate = test_support::frame(h.cx);
+    assert_ne!(
+        option_node(&duplicate, 0).element_id,
+        option_node(&duplicate, 1).element_id
+    );
     keys(h.cx, "enter");
-    click(h.cx, "direct-agent-ask-option-1");
+    h.click_option(1);
     assert!(
         h.sent().is_empty(),
         "an option ID two answers share answers nothing"
     );
-    click(h.cx, "direct-agent-ask-option-2");
+    h.click_option(2);
     assert_eq!(h.sent(), [answered("r2", "o-never")]);
+}
+
+/// One button per row at the pane floor. The first three are the only ones with letter shortcuts.
+fn overflowing_ask() -> PermissionRequest {
+    let mut request = three_way_ask("r1", None);
+    for i in 3..24 {
+        request.options.push(PermissionOption {
+            id: format!("extra-{i}"),
+            label: format!("Alternative {i}"),
+            kind: PermissionOptionKind::AllowOnce,
+        });
+    }
+    for option in &mut request.options {
+        option.label.push_str(" for this operation");
+    }
+    request
+}
+
+impl Harness<'_> {
+    /// Leave room for the session chrome in a minimum window, with the sidebar at its widest.
+    fn minimum_pane(&mut self) {
+        self.cx.simulate_resize(gpui::size(px(720.), px(560.)));
+        self.cx.update(|_, cx| {
+            self.pane.update(cx, |pane, cx| {
+                pane.width = px(320.);
+                pane.height = px(420.);
+                cx.notify();
+            });
+        });
+        self.present();
+        assert_eq!(
+            test_support::bounds(self.cx, VIEW_ID).size,
+            gpui::size(px(320.), px(420.))
+        );
+    }
+
+    /// Scroll just the answers, leaving focus and the editor's choice where they were.
+    fn wheel_answers(&mut self, dy: f32) {
+        let at = test_support::center(self.cx, ASK_OPTIONS_ID);
+        self.cx.simulate_event(wheel_at(at, dy));
+        self.present();
+    }
+}
+
+/// In a minimum window the long action gives up height before a typical three-row list. At both
+/// ends of the text-size range the whole list and draft still fit under the slash menu.
+#[test]
+fn ask_details_shrink_before_wrapped_buttons_in_a_minimum_window() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut request = overflowing_ask();
+        request.options.truncate(3);
+        request.body = long_edit_body();
+        request.title = "Inspect this file\n".repeat(30);
+        h.attach(snapshot(Vec::new(), turn_one(), vec![request]));
+        h.choose();
+        h.minimum_pane();
+        assert!(h.editor_focused());
+        h.type_in("/");
+        for step in [-30, 30] {
+            h.cx.update(|_, cx| text_size::step(step, cx));
+            h.present();
+            let nodes = test_support::frame(h.cx);
+            let bounds = |id| node_bounds(&nodes, id);
+            let details = bounds(ASK_DETAILS_ID);
+            let buttons = bounds(ASK_OPTIONS_ID);
+            let editor = bounds(COMPOSER_ID);
+            assert!(h.menu_open());
+            assert!(bounds(super::slash::MENU_ID).bottom() <= details.top());
+            assert!(details.size.height > px(0.) && details.bottom() <= buttons.top());
+            assert!(
+                buttons.bottom() <= editor.top() && editor.bottom() <= bounds(VIEW_ID).bottom()
+            );
+            assert!(option_node(&nodes, 0).bounds.bottom() <= option_node(&nodes, 1).bounds.top());
+            for i in 0..3 {
+                let answer = option_node(&nodes, i);
+                assert_eq!(answer.bounds, answer.visible_bounds);
+            }
+        }
+    });
+}
+
+/// A key mustn't approve an answer it just brought into view. Try again against a draw made for input
+/// before it goes up, then once presented. The guard shouldn't start over just because the answers moved.
+#[test]
+fn ask_shortcuts_reveal_hidden_answers_and_wait_for_presentation() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.minimum_pane();
+        h.choose();
+        for (key, index) in [("y", 0), ("a", 1), ("n", 2), ("2", 1), ("alt-2", 1)] {
+            let mut request = overflowing_ask();
+            request.request_id = key.into();
+            let id = request.options[index].id.clone();
+            if key == "alt-2" {
+                h.type_in("draft");
+            }
+            h.send(DirectAgentOutput::PermissionRequested(request));
+            h.present();
+            advance(h.cx, ASK_GUARD);
+            h.wheel_answers(-10_000.);
+            assert!(h.editor_focused());
+            assert!(
+                option_node(&test_support::frame(h.cx), index)
+                    .visible_bounds
+                    .is_empty()
+            );
+            assert!(!keyboard(&mut h, key, false), "{key} must be consumed");
+            assert!(h.sent().is_empty(), "{key} approved an unseen choice");
+            let nodes = test_support::frame(h.cx);
+            let revealed = option_node(&nodes, index);
+            assert_eq!(revealed.visible_bounds, revealed.bounds);
+            assert!(!keyboard(&mut h, key, false));
+            assert!(h.sent().is_empty(), "drawn, not yet presented");
+            h.present();
+            keyboard(&mut h, key, false);
+            assert_eq!(h.sent(), [answered(key, &id)]);
+            h.send(resolved(key, &id));
+        }
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("draft"));
+    });
+}
+
+/// A partial button still takes pointer events. Its exposed strip mustn't authorize an answer,
+/// even when the button scrolls into full view under the held pointer before release.
+/// A fresh shortcut can reveal it and a click on the whole button then answers.
+#[test]
+fn a_partly_clipped_ask_button_refuses_clicks_and_shortcuts() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), turn_one(), vec![overflowing_ask()]));
+        h.choose();
+        h.minimum_pane();
+        advance(h.cx, ASK_GUARD);
+        h.wheel_answers(-8.);
+        let frame = test_support::frame(h.cx);
+        let first = option_node(&frame, 0);
+        assert!(!first.visible_bounds.is_empty());
+        assert_ne!(first.visible_bounds, first.bounds);
+        h.click_at(first.visible_bounds.center());
+        assert!(h.sent().is_empty());
+        h.wheel_answers(10_000.);
+        h.wheel_answers(-8.);
+        let frame = test_support::frame(h.cx);
+        let first = option_node(&frame, 0);
+        assert!(!first.visible_bounds.is_empty());
+        assert_ne!(first.visible_bounds, first.bounds);
+        let at = first.visible_bounds.center();
+        h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        h.cx.simulate_event(wheel_at(at, 8.));
+        h.present();
+        let frame = test_support::frame(h.cx);
+        let first = option_node(&frame, 0);
+        assert_eq!(first.visible_bounds, first.bounds);
+        assert!(first.bounds.contains(&at), "release over the same button");
+        h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert!(h.sent().is_empty(), "the press began on a clipped button");
+        h.choose();
+        h.wheel_answers(10_000.);
+        h.wheel_answers(-8.);
+        let frame = test_support::frame(h.cx);
+        let first = option_node(&frame, 0);
+        assert_ne!(first.visible_bounds, first.bounds);
+        assert!(!keyboard(&mut h, "y", false));
+        assert!(h.sent().is_empty());
+        h.click_option(0);
+        assert_eq!(h.sent(), [answered("r1", "o-once")]);
+    });
+}
+
+/// An identical reconnect keeps the pick, but the fresh viewport starts at the top. Enter must
+/// reveal it again. A resize can hide that same pick without changing it.
+#[test]
+fn ask_arrows_reveal_the_pick_and_enter_checks_it_after_reconnect_and_resize() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let waiting = || snapshot(Vec::new(), turn_one(), vec![overflowing_ask()]);
+        h.attach(waiting());
+        h.choose();
+        h.minimum_pane();
+        advance(h.cx, ASK_GUARD);
+        assert!(h.editor_focused());
+        assert!(
+            option_node(&test_support::frame(h.cx), 23)
+                .visible_bounds
+                .is_empty()
+        );
+        for _ in 0..23 {
+            keys(h.cx, "down");
+        }
+        h.present();
+        let nodes = test_support::frame(h.cx);
+        let last = option_node(&nodes, 23);
+        assert_eq!(last.bounds, last.visible_bounds);
+        assert!(h.editor_focused());
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach(waiting());
+        advance(h.cx, ASK_GUARD);
+        assert!(
+            option_node(&test_support::frame(h.cx), 23)
+                .visible_bounds
+                .is_empty()
+        );
+        keys(h.cx, "enter");
+        assert!(h.sent().is_empty());
+        h.present();
+        let nodes = test_support::frame(h.cx);
+        let last = option_node(&nodes, 23);
+        assert_eq!(last.bounds, last.visible_bounds);
+        h.resize(340.);
+        h.present();
+        let nodes = test_support::frame(h.cx);
+        let last = option_node(&nodes, 23);
+        assert_ne!(last.bounds, last.visible_bounds);
+        keys(h.cx, "enter");
+        assert!(h.sent().is_empty());
+        h.present();
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [answered("r1", "extra-23")]);
+    });
+}
+
+/// Paging can leave focus on a hidden button. Enter and Space must first reveal the focused choice.
+/// While the answer is on its way the buttons still provide keyboard access to the whole list.
+#[test]
+fn focused_ask_buttons_reveal_before_answering_and_stay_scrollable_while_busy() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), turn_one(), vec![overflowing_ask()]));
+        h.choose();
+        h.minimum_pane();
+        advance(h.cx, ASK_GUARD);
+        assert!(h.editor_focused());
+        keys(h.cx, "alt-shift-tab");
+        for key in ["enter", "space"] {
+            h.present();
+            let nodes = test_support::frame(h.cx);
+            let last = option_node(&nodes, 23);
+            assert!(last.flags.focused);
+            assert_eq!(last.visible_bounds, last.bounds);
+            keys(h.cx, "pageup");
+            h.present();
+            let nodes = test_support::frame(h.cx);
+            let last = option_node(&nodes, 23);
+            assert!(last.flags.focused && last.visible_bounds.is_empty());
+            keys(h.cx, key);
+            assert!(h.sent().is_empty());
+        }
+        h.present();
+        keys(h.cx, "space");
+        assert_eq!(h.sent(), [answered("r1", "extra-23")]);
+        keys(h.cx, "home");
+        h.present();
+        let nodes = test_support::frame(h.cx);
+        assert!(option_node(&nodes, 23).flags.focused);
+        assert!(option_node(&nodes, 23).visible_bounds.is_empty());
+        let first = option_node(&nodes, 0);
+        assert_eq!(first.bounds, first.visible_bounds);
+        keys(h.cx, "pagedown");
+        h.present();
+        assert!(
+            option_node(&test_support::frame(h.cx), 0)
+                .visible_bounds
+                .is_empty()
+        );
+        keys(h.cx, "end enter space");
+        assert!(h.sent().is_empty());
+    });
+}
+
+/// The end of the list often falls on a repeating logical fraction on Wayland. GPUI clamps
+/// scroll offsets to hundredths, but the last button must work whenever all its device pixels show.
+#[test]
+fn ask_last_answer_at_fractional_scale_uses_the_drawn_edge() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), turn_one(), vec![overflowing_ask()]));
+        h.choose();
+        h.minimum_pane();
+        h.cx.simulate_scale_factor_change(1.5);
+        h.present();
+        assert_eq!(h.cx.update(|window, _| window.scale_factor()), 1.5);
+        advance(h.cx, ASK_GUARD);
+        assert!(h.editor_focused());
+        keys(h.cx, "alt-shift-tab end");
+        h.present();
+        let frame = test_support::frame(h.cx);
+        let last = option_node(&frame, 23);
+        assert!(last.flags.focused);
+        let edge = node_bounds(&frame, ASK_OPTIONS_ID).bottom();
+        h.cx.update(|window, _| {
+            assert_eq!(
+                window.pixel_snap(last.bounds.bottom()),
+                window.pixel_snap(edge)
+            );
+        });
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [answered("r1", "extra-23")]);
+    });
+}
+
+/// A host can offer more text on a single option than the window holds. Scrolling lets the user
+/// read both ends and reach other options without letting a clipped choice act as consent.
+#[test]
+fn ask_oversized_answer_stays_readable_without_blocking_the_other_answers() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut request = three_way_ask("r1", None);
+        request.options[0].label = "Allow once for this operation ".repeat(80);
+        request.options[1].label = "Allow all matching operations in the current project".into();
+        h.attach(snapshot(Vec::new(), turn_one(), vec![request]));
+        h.choose();
+        h.minimum_pane();
+        advance(h.cx, ASK_GUARD);
+        let nodes = test_support::frame(h.cx);
+        let first = option_node(&nodes, 0);
+        let viewport = node_bounds(&nodes, ASK_OPTIONS_ID);
+        assert!(first.bounds.size.height > viewport.size.height);
+        assert_eq!(first.visible_bounds.top(), first.bounds.top());
+        assert_eq!(first.visible_bounds.bottom(), viewport.bottom());
+        let draft = node_bounds(&nodes, COMPOSER_ID);
+        assert!(
+            draft.top() >= viewport.bottom()
+                && draft.bottom() <= node_bounds(&nodes, VIEW_ID).bottom()
+        );
+        assert!(h.editor_focused());
+        keys(h.cx, "enter");
+        assert!(h.sent().is_empty());
+        h.wheel_answers(-10_000.);
+        let nodes = test_support::frame(h.cx);
+        let first = option_node(&nodes, 0);
+        assert!(first.visible_bounds.top() > first.bounds.top());
+        assert_eq!(first.visible_bounds.bottom(), first.bounds.bottom());
+        let second = option_node(&nodes, 1);
+        assert!(
+            second.bounds.size.height > px(23.),
+            "the second answer also wraps"
+        );
+        assert_eq!(second.bounds, second.visible_bounds);
+        h.click_option(1);
+        assert_eq!(h.sent(), [answered("r1", "o-always")]);
+    });
+}
+
+/// Help should leave the request above the buttons readable, whether the user hovers or tabs.
+#[gpui::test]
+fn ask_button_help_prefers_below_on_hover_and_focus(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    h.resize(400.);
+    let nodes = test_support::frame(h.cx);
+    let last = option_node(&nodes, 2);
+    let below = |h: &mut Harness<'_>| {
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        let shown =
+            h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+                .unwrap();
+        assert_eq!(shown.text.as_ref(), "Send this answer to the agent");
+        assert_eq!(shown.side(), crate::layers::TooltipSide::Below);
+    };
+    h.rest_on(last.bounds.center());
+    below(&mut h);
+    h.rest_on(gpui::point(px(1.), px(1.)));
+    assert!(h.editor_focused());
+    keys(h.cx, "alt-shift-tab");
+    assert!(option_node(&test_support::frame(h.cx), 2).flags.focused);
+    below(&mut h);
 }
 
 /// Long enough to wrap at the pane's 320 px floor.
@@ -5686,7 +6108,7 @@ fn a_waiting_request_outlives_trims(
     );
     let shown = ask_detail_labels(h);
     assert!(shows_whole_trimmed_ask(&shown), "{shown:?}");
-    click(h.cx, "direct-agent-ask-option-0");
+    h.click_option(0);
     assert_eq!(h.sent(), [answered("r1", "o-once")]);
 
     h.send(resolved("r1", "o-once"));
@@ -5812,7 +6234,7 @@ fn a_request_resolved_and_asked_again_in_one_delivery_is_a_new_request(cx: &mut 
     ));
     h.choose();
     advance(h.cx, ASK_GUARD);
-    click(h.cx, "direct-agent-ask-option-0");
+    h.click_option(0);
     assert_eq!(h.sent(), [answered("r1", "o-once")]);
     let view = h.view.clone();
     h.cx.update(|_, cx| {
@@ -5828,13 +6250,13 @@ fn a_request_resolved_and_asked_again_in_one_delivery_is_a_new_request(cx: &mut 
     });
     settle(h.cx);
     h.present();
-    click(h.cx, "direct-agent-ask-option-0");
+    h.click_option(0);
     assert!(
         h.sent().is_empty(),
         "the new request's guard started when it was shown"
     );
     advance(h.cx, ASK_GUARD);
-    click(h.cx, "direct-agent-ask-option-0");
+    h.click_option(0);
     assert_eq!(h.sent(), [answered("r1", "o-once")]);
 }
 
@@ -13303,6 +13725,61 @@ fn clear_keeps_the_attachment_limit_warning(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, _| view.chips().len()), 32);
 }
 
+/// A permission request can arrive before startup finishes. Even at the largest terminal size, the
+/// refusal of /clear and the attachment warning must leave room for answers and the draft together.
+#[test]
+fn a_startup_ask_fits_beside_both_draft_warnings() {
+    use super::view::{ATTACHMENT_NOTE_ROW_ID, CHIPS_ID, STATUS_ID};
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.remount_with_chips("/clear", 32);
+        h.attach(in_phase(
+            DirectAgentPhase::Starting,
+            snapshot(Vec::new(), None, Vec::new()),
+        ));
+        h.choose();
+        h.minimum_pane();
+        h.cx.update(|_, cx| text_size::step(30, cx));
+        h.present();
+        assert_eq!(h.read(|view, _| view.chips().len()), 32);
+        h.drop_file(&real_file());
+        h.assert_attachment_note(ONE_REFUSED);
+        assert!(h.editor_focused());
+        keys(h.cx, "enter");
+        assert!(h.has_element(CLEAR_REFUSAL_ID));
+        let mut request = overflowing_ask();
+        request.options.truncate(3);
+        request.title = "Review this file\n".repeat(30);
+        h.send(DirectAgentOutput::PermissionRequested(request));
+        h.present();
+        h.assert_attachment_note(ONE_REFUSED);
+        assert!(h.has_element(CLEAR_REFUSAL_ID));
+        let nodes = test_support::frame(h.cx);
+        let pane = node_bounds(&nodes, VIEW_ID);
+        let mut edge = pane.top();
+        for id in [
+            ASK_DETAILS_ID,
+            ASK_OPTIONS_ID,
+            ATTACHMENT_NOTE_ROW_ID,
+            CLEAR_REFUSAL_ID,
+            CHIPS_ID,
+            COMPOSER_ID,
+            STATUS_ID,
+        ] {
+            let row = node_bounds(&nodes, id);
+            assert!(
+                !row.is_empty() && row.top() >= edge && row.bottom() <= pane.bottom(),
+                "{id} {row:?} after {edge:?} in {pane:?}"
+            );
+            edge = row.bottom();
+        }
+        for index in 0..3 {
+            let answer = option_node(&nodes, index);
+            assert_eq!(answer.bounds, answer.visible_bounds);
+        }
+    });
+}
+
 /// Reattach can replace every transcript row, so the uncertain send is named beside the editor instead. In a short
 /// pane, the failed upload and the escaped uncertain prompt must both stay visible without displacing a later draft or
 /// taking focus. Check the actual positions in one frame, as labels alone survive occlusion.
@@ -13637,14 +14114,15 @@ fn many_upload_failures_leave_a_long_draft_and_a_request_their_room() {
         h.send(DirectAgentOutput::PermissionRequested(request));
         h.resize(420.);
         assert!(h.has_element(ASK_BAR_ID), "the premise: the request is up");
-        let answers = [0, 1, 2].map(|i| format!("{}-{i}", super::view::ASK_OPTION_ID));
+        let frame = test_support::frame(h.cx);
+        let answers = [0, 1, 2].map(|i| option_node(&frame, i).element_id.as_deref().unwrap());
         let mut rows = vec![
             COMPOSER_ID,
             ASK_BAR_ID,
             ASK_DETAILS_ID,
             super::view::ASK_KEYS_ID,
         ];
-        rows.extend(answers.iter().map(String::as_str));
+        rows.extend(answers);
         let asking = h.assert_prompt_area_fits(&rows);
         assert_strip_in_its_slot(drafting);
         assert_strip_in_its_slot(asking);
@@ -22023,6 +22501,205 @@ fn the_startup_header_and_catch_up_line_reach_assistive_technology(cx: &mut Test
     );
 }
 
+/// A launch can start work before the surface is ready and a second prompt can leave commands open. The header
+/// gives startup and then permission requests precedence, names the carried command by its first escaped line,
+/// and counts a repeated start just once. Its finish must retire both copies.
+#[gpui::test]
+fn the_turn_header_names_the_latest_action_across_prompts(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let command = DirectAgentOutput::ToolCallStarted {
+        id: "command".into(),
+        kind: ToolKind::Execute,
+        title: "one\t\u{202e}two\nthree".into(),
+        locations: Vec::new(),
+        body: Vec::new(),
+    };
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(
+            vec![turn_one_started(), command.clone()],
+            turn_one(),
+            Vec::new(),
+        ),
+    ));
+    assert_eq!(h.header_painted(), HEADER_STARTING.shown());
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    assert!(crate::host_text::tests::paints_isolated(
+        &h.header_painted(),
+        "one     <U+202E>two"
+    ));
+    h.send(command);
+    h.send(turn_one_done());
+    h.send(user_prompt("continue"));
+    h.send(DirectAgentOutput::TurnStarted {
+        turn: 2,
+        started_at_ms: 1,
+    });
+    let name = |h: &mut Harness<'_>| h.exposed(TURN_HEADER_ID).unwrap().1.unwrap();
+    assert_eq!(name(&mut h), "turn 2 · run one     <U+202E>two");
+    h.send(running_read("b"));
+    assert_eq!(name(&mut h), "turn 2 · read the plan (+1 more)");
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r",
+        Some("b"),
+    )));
+    assert_eq!(name(&mut h), "turn 2 · waiting for your answer");
+    h.send(DirectAgentOutput::PermissionResolved {
+        request_id: "r".into(),
+        outcome: PermissionOutcome::Cancelled,
+    });
+    h.send(read_finished("b"));
+    assert_eq!(name(&mut h), "turn 2 · run one     <U+202E>two");
+    h.send(DirectAgentOutput::ToolCallFinished {
+        id: "command".into(),
+        outcome: ToolOutcome::Completed,
+        body: None,
+    });
+    assert_eq!(name(&mut h), "turn 2 · working");
+    h.send(DirectAgentOutput::ThoughtDelta {
+        text: "next".into(),
+    });
+    assert_eq!(name(&mut h), "turn 2 · thinking");
+    // A blank first line leaves the action alone, without a separator or a later line of host text.
+    h.send(DirectAgentOutput::ToolCallStarted {
+        id: "blank".into(),
+        kind: ToolKind::Read,
+        title: "\nsecond line".into(),
+        locations: Vec::new(),
+        body: Vec::new(),
+    });
+    assert_eq!(name(&mut h), "turn 2 · read");
+}
+
+/// A long title can push the clock and plan out of the pane. At the pane floor the default text size still
+/// fits if the action gives up its turn number. Even at the largest setting the whole suffix stays visible.
+/// Widening the pane restores the chosen size in the same frame.
+#[test]
+fn the_turn_header_reserves_room_for_the_count_clock_and_plan() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let title = "long title ".repeat(100);
+        h.cx.update(|_, cx| {
+            h.pane.update(cx, |pane, cx| {
+                pane.width = px(320.);
+                cx.notify();
+            });
+        });
+        // Starting at the epoch would let the number of digits in the elapsed hours decide what fits.
+        let started_at_ms = h.read(|_, cx| {
+            u64::try_from(
+                crate::ticker::wall_now(cx)
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis(),
+            )
+            .unwrap()
+        });
+        h.attach(snapshot(
+            vec![
+                DirectAgentOutput::TurnStarted {
+                    turn: 1,
+                    started_at_ms,
+                },
+                running_read("a"),
+                running_read("b"),
+            ],
+            Some(ActiveTurn {
+                turn: 1,
+                started_at_ms,
+            }),
+            Vec::new(),
+        ));
+        h.send(DirectAgentOutput::ToolCallUpdated {
+            id: "b".into(),
+            title: Some(title.clone()),
+            locations: None,
+            body: None,
+        });
+        h.send(DirectAgentOutput::PlanUpdated {
+            entries: vec![PlanEntry {
+                content: "one".into(),
+                status: PlanStatus::InProgress,
+            }],
+        });
+        assert_eq!(
+            test_support::bounds(h.cx, TURN_HEADER_ID).size.width,
+            px(320.)
+        );
+        let cell = h.read(|view, cx| {
+            assert_eq!(view.text_size(), crate::terminal::TextSize::DEFAULT);
+            CellMetrics::measure(view.text_size(), cx)
+                .unwrap()
+                .char_width()
+        });
+        let ordinary =
+            crate::session_list::tests::texts_within(&test_support::frame(h.cx), TURN_HEADER_ID);
+        assert!(ordinary.iter().any(|line| line.text.starts_with("read")));
+        let tail = ordinary
+            .iter()
+            .find(|line| line.text.contains("(+1 more)"))
+            .unwrap();
+        assert!(tail.text.ends_with(" · plan 0/1"));
+        assert!(tail.visible_bounds.size.width + px(0.5) >= tail.bounds.size.width);
+        assert!((tail.bounds.size.width - cell * tail.text.chars().count() as f32).abs() <= px(2.));
+        h.cx.update(|_, cx| text_size::step(14, cx));
+        settle(h.cx);
+        assert_eq!(
+            h.read(|view, _| view.text_size()).points(),
+            crate::terminal::TextSize::MAX
+        );
+        let header = test_support::bounds(h.cx, TURN_HEADER_ID);
+        assert_eq!(header.size.width, px(320.));
+        assert_eq!(
+            h.exposed(TURN_HEADER_ID).unwrap().1.unwrap(),
+            format!("turn 1 · read {title} (+1 more) · plan 0/1")
+        );
+        let texts =
+            crate::session_list::tests::texts_within(&test_support::frame(h.cx), TURN_HEADER_ID);
+        let suffix = texts
+            .iter()
+            .find(|line| line.text.contains("(+1 more)"))
+            .unwrap();
+        assert!(suffix.text.contains(':') && suffix.text.ends_with(" · plan 0/1"));
+        assert!(suffix.bounds.right() <= header.right());
+        assert!(suffix.bounds.left() > header.left());
+        assert!(suffix.visible_bounds.size.width + px(0.5) >= suffix.bounds.size.width);
+        let action = texts
+            .iter()
+            .find(|line| line.text.starts_with("rea"))
+            .unwrap();
+        assert!(action.visible_bounds.right() <= suffix.bounds.left() + px(1.));
+        assert_eq!(action.bounds.top(), suffix.bounds.top());
+
+        h.cx.update(|_, cx| {
+            h.pane.update(cx, |pane, cx| {
+                pane.width = px(PANE.0);
+                cx.notify();
+            });
+        });
+        let wide =
+            crate::session_list::tests::texts_within(&test_support::frame(h.cx), TURN_HEADER_ID);
+        assert!(
+            wide.iter()
+                .any(|line| line.text.starts_with("turn 1 · read"))
+        );
+        let restored = wide
+            .iter()
+            .find(|line| line.text.contains("(+1 more)"))
+            .unwrap();
+        let cell = h.read(|_, cx| {
+            CellMetrics::measure(text_size::current(cx), cx)
+                .unwrap()
+                .char_width()
+        });
+        assert!(restored.bounds.size.width > suffix.bounds.size.width);
+        assert!(
+            (restored.bounds.size.width - cell * restored.text.chars().count() as f32).abs()
+                <= px(2.)
+        );
+    });
+}
+
 /// Why: R-R6TZG and R-0HQSX. Once the agent ended, failed setup or lost its connection, the editor gives way to a calm
 /// line saying which. Drawn as a bare string it reached no screen reader, so a user relying on one found the editor
 /// gone with no reason given. The line is a status, so it is announced as it appears, and the header names the same
@@ -23790,7 +24467,11 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
                 .expect("the full request title");
             let details = bounds(ASK_DETAILS_ID);
             let hint = bounds(super::view::ASK_KEYS_ID);
-            let answers = [0, 1, 2].map(|i| bounds(&format!("{}-{i}", super::view::ASK_OPTION_ID)));
+            let answers = [0, 1, 2].map(|i| {
+                let answer = option_node(nodes, i);
+                assert_eq!(answer.bounds, answer.visible_bounds);
+                answer.bounds
+            });
             let chips = bounds(CHIPS_ID);
             let editor = bounds(COMPOSER_ID);
             let geometry = || {

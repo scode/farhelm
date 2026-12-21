@@ -641,6 +641,9 @@ retired: R-976QA
 - 2026-11-26 (R-P2EH0, R-QH32R): the maintainer decided, as an exception to the 2026-10-10 out-of-view rule (R-G9KB0),
   that Enter acts on an arrow-key highlight even when it has scrolled out of view, with scrolling changing nothing else;
   source: P0668.1, P0668.2
+- 2026-12-21 (R-P2EH0, R-N40W8, R-7Q1B1): the maintainer narrowed the 2026-11-26 exception in the
+  `antigravity-acp-turn-transcript` plan. A direct agent's permission option must be shown in full before it can answer,
+  even if the user chose it with the arrows. A key aimed at a hidden answer reveals it first.
 - 2026-12-08 (R-M0DN7): decided that the shell tab close chord ignores a press aimed at a tab drawn but not yet on
   screen, or gone, even while its close button is enabled, settling the open question between P0239.4 and I0129.2,
   I0129.3; the code still closes the tab set's current tab (queue item
@@ -1977,6 +1980,8 @@ retired: R-0TFT7
 - 2026-12-21 (R-P2FZ3): in the `antigravity-acp-turn-transcript` plan the maintainer chose to group only consecutive
   successful reads and searches and to keep the user's group fold for surviving calls when a local trim or a reattach
   cuts off the first ones.
+- 2026-12-21 (R-P2FZ3): the `antigravity-acp-turn-transcript` plan calls for a single line showing the current operation
+  from harness events. The order of precedence is the plan's design.
 
 ## Agent CLI
 

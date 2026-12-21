@@ -31,7 +31,8 @@ links are found and followed.
   inert surface keeps none.
 - R-7Q1B1: Transcript, permission details and the upload strip each have a named scroll stop; Shift+Tab from the editor
   reaches the transcript (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor. Fold rows, group
-  headers, body toggles and the surface handle are not tab stops.
+  headers, body toggles and the surface handle are not tab stops. Overflowing answers scroll from their buttons even
+  while busy. Only fully visible, presented options can answer.
 
 **The slash-command menu**
 
@@ -48,7 +49,8 @@ links are found and followed.
 
 - R-K1HWE: Beyond R-N40W8, read answer keys in root `capture_key_down` and editor arrow/Enter hooks against the executor
   clock's 400 ms guard; ignore repeats, IME composition, and plain keys without native key identity (mapping resets in
-  detail).
+  detail). Keys and clicks require a wholly visible, presented option. A key scrolls to a hidden answer without taking
+  it.
 - R-1S9PD: Drafts share 32 attachment slots across chips and in-flight uploads; refuse over-budget offers whole before
   upload, keep refusals beside prompt notes, send only finished chips' paths, and refuse new offers on closed surfaces
   while their draft's chips (uploads admitted before closure that finish after it included) stay visible and removable
@@ -323,6 +325,14 @@ layer's scroll stop (R-A06TZ, R-KNSJK). The scroll keys scroll whichever has foc
 title and details together, leaving the answers in place. That way the user can read the whole request before answering,
 even when the editor and its warnings leave room for only part of it.
 
+When shrinking the details still leaves too many answers to fit, the buttons scroll in their own region
+(`focus::scroll_region` with `scroll_from_controls`). Start a new request at the top. Tab and Shift+Tab reveal the
+focused button (R-4XB1H). Page Up, Page Down, Home and End scroll from it, without another stop (R-4QMTF, R-HHRNV). Keep
+those buttons focusable for scrolling on a non-inert surface even while an answer is in flight, with a second answer
+disabled. With focus in the editor, Up and Down scroll to the highlighted option. A key targeting an option even partly
+out of view scrolls to it without answering. Neither a click nor a key can answer until the whole option has been
+presented in view (R-K1HWE).
+
 The upload strip keeps to two lines' room between the transcript and the prompt area and scrolls past it. Its stop is
 named by every line it holds, under the status role rather than the region role other scroll stops take (R-2ZY9Q's
 exception), so a new failure is announced. It is a stop whenever it is drawn on a surface that is not inert, short
@@ -349,6 +359,8 @@ expansion and collapse controls are click-only, with hover help. Making each a t
 between the editor and the rest of the window.
 
 enforced_by: test:tests.rs::tab_reaches_the_transcript_and_the_scroll_keys_scroll_it,
+test:tests.rs::ask_arrows_reveal_the_pick_and_enter_checks_it_after_reconnect_and_resize,
+test:tests.rs::focused_ask_buttons_reveal_before_answering_and_stay_scrollable_while_busy,
 test:tests.rs::an_overflowing_upload_strip_is_a_named_tab_stop_the_scroll_keys_scroll,
 test:tests.rs::a_new_upload_failure_scrolls_into_view_in_a_full_strip,
 test:tests.rs::the_upload_strip_is_no_tab_stop_while_the_view_is_inert,
@@ -658,6 +670,17 @@ ordered choices. Rebuild the option mapping and restart the 400 ms guard on any 
 the guard. Refuse ambiguous or stale answers. A new connection that shows the identical request restarts the guard but
 keeps the highlighted answer; any change to the request puts the highlight back on its first answer.
 
+Key each button and its label by request presentation and option identity (R-SAMRN). Keep ambiguous duplicates distinct
+and unanswerable. Help prefers below on hover and keyboard focus (R-RKT1Z).
+
+Require the target button wholly visible and presented in the options viewport for all shortcuts above, editor Enter, a
+focused button's Enter or Space, and clicks. Check again after scrolling, resize or reconnect. A click on a clipped
+option cannot answer, even if the option scrolls into view before release. Consume an otherwise valid answer key for a
+partly or wholly hidden option and scroll to it without answering. Show it in full if it fits. A taller option can be
+read by scrolling but cannot be chosen until it fits. Require a fresh press after presentation. Scrolling alone changes
+neither the highlight nor the guard. The editor's `on_vertical_if` scrolls to the new highlight on Up or Down. This
+exception to R-P2EH0 leaves slash-menu choices alone (R-51AQN).
+
 Only a fresh press answers or moves the highlighted answer. The listener reads the key-down's `is_held` and lets an
 auto-repeat, Alt with a digit included, go on to the editor unanswered, where it types as any held key does. The
 `Submitted` event carries the same flag for Enter, and a held Enter does nothing (R-9K1CK). Up and Down arrive as Kit's
@@ -678,6 +701,12 @@ straight to the editor without reaching the listener. X11 never sets the flag. I
 it means revisiting this rule.
 
 enforced_by: test:tests.rs::ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits,
+test:tests.rs::ask_shortcuts_reveal_hidden_answers_and_wait_for_presentation,
+test:tests.rs::ask_last_answer_at_fractional_scale_uses_the_drawn_edge,
+test:tests.rs::a_partly_clipped_ask_button_refuses_clicks_and_shortcuts,
+test:tests.rs::ask_arrows_reveal_the_pick_and_enter_checks_it_after_reconnect_and_resize,
+test:tests.rs::focused_ask_buttons_reveal_before_answering_and_stay_scrollable_while_busy,
+test:tests.rs::ask_button_help_prefers_below_on_hover_and_focus,
 test:tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,
 test:tests.rs::answer_keys_wait_while_an_input_method_composes,
 test:tests.rs::a_held_key_never_answers_across_a_click_and_a_fresh_press_does,
