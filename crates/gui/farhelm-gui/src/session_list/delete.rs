@@ -684,7 +684,10 @@ mod tests {
         );
 
         let mut tabbed = ended.clone();
-        tabbed.info.tabs = vec![farhelm_proto::TabInfo { id: "t".into() }];
+        tabbed.info.tabs = vec![farhelm_proto::TabInfo {
+            id: "t".into(),
+            has_running_children: false,
+        }];
         assert_eq!(guard(&tabbed), DeleteGuard::AgentEnded);
         assert_eq!(
             consequence(&tabbed),

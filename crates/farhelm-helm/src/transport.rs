@@ -1367,6 +1367,7 @@ mod tests {
             icon: farhelm_proto::host_appearance::HostIcon::default(),
             color: farhelm_proto::host_appearance::HostColor::default(),
             podman: None,
+            environment_suspension: None,
             tensorlake: None,
         }
     }
@@ -1627,13 +1628,13 @@ mod tests {
             destination: Some("sbx@sbx.sandbox.tensorlake.ai".into()),
             tailscale: false,
             podman: None,
+            environment_suspension: None,
             tensorlake: Some(crate::store::TensorlakeBinding {
                 sandbox: "sbx".into(),
                 sandbox_id: Some("sbx-1".into()),
                 pending_create_at: None,
                 recipe: "rust".into(),
                 resources: None,
-                suspended_at: None,
             }),
             ..ssh_row()
         }

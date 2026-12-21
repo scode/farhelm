@@ -356,7 +356,8 @@ const HOST_COLUMNS: &[(&str, Column)] = &[
     ("tensorlake_sandbox_id", Reset("NULL")),
     ("tensorlake_recipe", Reset("NULL")),
     ("tensorlake_resources", Reset("NULL")),
-    ("tensorlake_suspended_at", Reset("NULL")),
+    ("environment_suspended_at", Reset("NULL")),
+    ("environment_suspend_cause", Reset("NULL")),
     ("tensorlake_pending_create_at", Reset("NULL")),
     // What this helm last delivered to the host, not a choice.
     ("tensorlake_credential_delivery", Reset("NULL")),
@@ -430,6 +431,7 @@ const PREFERENCE_COLUMNS: &[(&str, Column)] = &[
     ("grok_hook_hint_dismissed", Carried),
     ("antigravity_hook_hint_dismissed", Carried),
     ("check_announcements", Carried),
+    ("idle_auto_suspend_minutes", Carried),
 ];
 
 /// How a configuration bundle treats one registry row.
@@ -2055,8 +2057,23 @@ fn endpoint_save(endpoint: StoredEndpoint) -> EndpointSave {
 }
 
 /// The preference row, read as the live store reads it and checked with the
-/// preference route's validators (R-E25N5, R-BTDV3, R-0D2WF, R-B0G9T).
+/// preference route's validators (R-E25N5, R-BTDV3, R-0D2WF, R-B0G9T, R-XNSEJ).
 fn decode_preferences(conn: &Connection) -> Result<Preferences, ConfigBundleError> {
+    // The live read deliberately treats an invalid timeout as unset. A
+    // bundle must not silently replace a saved policy with the default.
+    let timeout = refuse(
+        conn.query_row(
+            "SELECT (SELECT idle_auto_suspend_minutes FROM preferences WHERE singleton = 1)",
+            [],
+            |row| row.get::<_, Option<i64>>(0),
+        ),
+        "the bundle's preferences could not be read",
+    )?;
+    if timeout.is_some_and(|n| super::idle_auto_suspend_minutes(n).is_none()) {
+        return Err(ConfigBundleError::Invalid(
+            "the bundle's idle auto-suspend timeout is not valid",
+        ));
+    }
     let mut preferences = refuse(
         read_preferences(conn),
         "the bundle's preferences could not be read",
@@ -2701,7 +2718,7 @@ const PREFERENCES_UPDATE: &str = "UPDATE preferences SET tunnel_consent = NULL, 
      open_extensions = ?20, quick_launch_template = ?21, template_shortcuts = ?22, feedback_contact = ?23, \
      terminal_link_click = ?24, appearance = ?25, sidebar_width = ?26, host_rail_open = ?27, \
      sound_waiting = ?28, sound_approval = ?29, sound_turn_finished = ?30, terminal_text_size = ?31, \
-     sound_ssh_sign_in = ?32 WHERE singleton = 1";
+     sound_ssh_sign_in = ?32, idle_auto_suspend_minutes = ?33 WHERE singleton = 1";
 
 /// Replace the destination's portable configuration with `loaded`'s inside
 /// `tx`. The caller has checked the blockers in the same transaction and
@@ -3028,6 +3045,7 @@ fn write_preferences(tx: &Transaction<'_>, preferences: Preferences) -> Result<(
         sound_turn_finished,
         terminal_text_size,
         sound_ssh_sign_in,
+        idle_auto_suspend_minutes,
     } = preferences;
     tx.execute(PREFERENCES_ROW_INSERT, [])?;
     tx.execute(
@@ -3065,6 +3083,7 @@ fn write_preferences(tx: &Transaction<'_>, preferences: Preferences) -> Result<(
             sound_turn_finished,
             terminal_text_size,
             sound_ssh_sign_in,
+            idle_auto_suspend_minutes,
         ],
     )?;
     Ok(())
@@ -3191,6 +3210,7 @@ mod tests {
                      WHERE singleton = 1;
                  INSERT OR IGNORE INTO preferences (singleton) VALUES (1);
                  UPDATE preferences SET list_sort = 'title', compact = 1, auto_update_remote_hosts = 0,
+                     idle_auto_suspend_minutes = 43,
                      feedback_contact = 'me@example.com', template_shortcuts = '{{\"1\":\"local-run\"}}',
                      quick_launch_template = 'local-run', last_selected = 'selected-SENTINEL',
                      visit_history = '[\"visit-SENTINEL\"]', tunnel_consent = 1, welcome_seen = 1,
@@ -4091,7 +4111,7 @@ mod tests {
     /// Why: some preferences describe this machine rather than the user's
     /// choices (what it last showed, its What's new baseline, its welcome), and
     /// tunnel consent must be given on each machine (R-NM54E).
-    /// Specifies: portable preferences arrive; last selection, visit history,
+    /// Portable preferences including a custom idle timeout arrive. Last selection, visit history,
     /// last container host, What's new baseline, welcome and the retired
     /// workspace-trust column keep the destination's values; tunnel consent is
     /// reset; automatic updates being off is reported for the caller.
@@ -4102,6 +4122,7 @@ mod tests {
         let preferences = store.preferences().await.expect("preferences");
         assert_eq!(preferences.list_sort.as_deref(), Some("title"));
         assert_eq!(preferences.compact, Some(true));
+        assert_eq!(preferences.idle_auto_suspend_minutes, Some(43));
         assert_eq!(
             preferences.feedback_contact.as_deref(),
             Some("me@example.com")
@@ -4662,11 +4683,42 @@ mod tests {
 
     // ---- Load: schema versions ---------------------------------------------
 
+    /// A malformed portable timeout would otherwise look like a request
+    /// to use the default. Refuse it during load, before any import writes.
+    #[farhelm_testtrace::test]
+    async fn invalid_idle_timeout_refuses_the_bundle() {
+        let (_dir, source) = store().await;
+        populate_source(&source);
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
+        let bytes = rewrite(&bundle.bytes, |conn, _| {
+            assert_eq!(
+                conn.execute(
+                    "UPDATE preferences SET idle_auto_suspend_minutes = 1441",
+                    []
+                )
+                .unwrap(),
+                1
+            );
+            assert_eq!(
+                read_preferences(conn).unwrap().idle_auto_suspend_minutes,
+                None
+            );
+        });
+        assert_eq!(
+            refusal(load(&source, &bytes).await).to_string(),
+            "the bundle's idle auto-suspend timeout is not valid"
+        );
+    }
+
     /// Why: an older Farhelm's bundle is read through the same migration
     /// ladder as an older `helm.db`, on the temporary copy only.
     /// Specifies: a bundle rewound to schema 107 (before SSH hosts had their
     /// own credential choices) loads, imports its hosts and preferences, and
     /// the imported host has no credential choices or outbound tunnels.
+    /// A bundle predating idle auto-suspend leaves its timeout unset.
     #[farhelm_testtrace::test]
     async fn an_older_bundle_is_migrated_on_a_temporary_copy() {
         let (_source_dir, source) = store().await;
@@ -4677,7 +4729,10 @@ mod tests {
             .expect("export");
         let older = rewrite(&bundle.bytes, |conn, manifest| {
             conn.execute_batch(
-                "ALTER TABLE hosts DROP COLUMN tunnels_json;
+                "ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
+                 ALTER TABLE hosts RENAME COLUMN environment_suspended_at TO tensorlake_suspended_at;
+                 ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
+                 ALTER TABLE hosts DROP COLUMN tunnels_json;
                  ALTER TABLE hosts DROP COLUMN credentials_json; PRAGMA user_version = 107;",
             )
             .expect("rewind");
@@ -4694,6 +4749,10 @@ mod tests {
         import(&destination.store, &older).await;
         let store = &destination.store;
         // Read before the query below: it holds the connection's lock.
+        assert_eq!(
+            store.preferences().await.unwrap().idle_auto_suspend_minutes,
+            None
+        );
         let imported = imported_ssh_host(store);
         let host: (String, Option<String>, Option<String>) = store
             .conn()

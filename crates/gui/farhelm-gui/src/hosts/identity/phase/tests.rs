@@ -131,6 +131,7 @@ fn every_phase_has_its_words_and_tone() {
             HostStateView::Suspended {
                 observed_at: 0,
                 suspended_by_farhelm_at: None,
+                suspend_cause: farhelm_proto::SuspendCause::Unknown,
                 resume_failed: None,
             },
             "Suspended",
@@ -483,6 +484,7 @@ fn environment_times_read_in_the_viewers_zone() {
     let suspended = HostStateView::Suspended {
         observed_at: 1_700_000_000_000,
         suspended_by_farhelm_at: None,
+        suspend_cause: farhelm_proto::SuspendCause::Unknown,
         resume_failed: Some("quota".into()),
     };
     assert_eq!(

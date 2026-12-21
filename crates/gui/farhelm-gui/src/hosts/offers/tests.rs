@@ -102,6 +102,7 @@ fn a_suspended_host_is_not_offered_update_or_rerun() {
             HostStateView::Suspended {
                 observed_at: 0,
                 suspended_by_farhelm_at: None,
+                suspend_cause: farhelm_proto::SuspendCause::Unknown,
                 resume_failed: None,
             },
             true,
@@ -182,6 +183,7 @@ fn stopped_containers_offer_resume_only_when_their_place_is_available() {
     let suspended = HostStateView::Suspended {
         observed_at: 0,
         suspended_by_farhelm_at: None,
+        suspend_cause: farhelm_proto::SuspendCause::Unknown,
         resume_failed: None,
     };
     assert_eq!(

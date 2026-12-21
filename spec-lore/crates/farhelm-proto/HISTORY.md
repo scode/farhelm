@@ -195,3 +195,6 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 - 2026-12-19 (R-GFD8X): The maintainer approved extending the environment heartbeat to ordinary SSH supervisor
   connections with outbound tunnels in the `ssh-host-outbound-tunnels` plan. Both the heartbeat frame and the tunnel
   claim already exist on the wire, so this needs no new protocol version.
+- 2026-12-20 (R-DPFP7, R-BHMV9): Protocol 108 adds `TabInfo.has_running_children` to distinguish an idle shell from one
+  with work in progress. Older cached rows still decode. The helm needs a supervisor that supplies the sample before it
+  can safely suspend idle environments. The terminal-host and agent-host protocols stay unchanged.

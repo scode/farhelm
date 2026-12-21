@@ -8839,7 +8839,10 @@ mod tests {
         ] {
             let mut info = session_info("target", status);
             if tabs {
-                info.tabs.push(farhelm_proto::TabInfo { id: "tab".into() });
+                info.tabs.push(farhelm_proto::TabInfo {
+                    has_running_children: false,
+                    id: "tab".into(),
+                });
             }
             assert_eq!(agent_delete_guard(&info, true).unwrap(), expected);
             assert_eq!(
@@ -8866,9 +8869,10 @@ mod tests {
         assert!(agent_delete_guard(&direct, false).is_err());
         // With a tab open too, the guard still cannot claim the agent ended:
         // `AgentEnded` would be refused for that same live agent.
-        direct
-            .tabs
-            .push(farhelm_proto::TabInfo { id: "tab".into() });
+        direct.tabs.push(farhelm_proto::TabInfo {
+            has_running_children: false,
+            id: "tab".into(),
+        });
         assert_eq!(
             agent_delete_guard(&direct, true).unwrap(),
             DeleteGuard::Unconditional
@@ -8879,9 +8883,10 @@ mod tests {
             agent_delete_guard(&terminal, true).unwrap(),
             DeleteGuard::NothingAlive
         );
-        terminal
-            .tabs
-            .push(farhelm_proto::TabInfo { id: "tab".into() });
+        terminal.tabs.push(farhelm_proto::TabInfo {
+            has_running_children: false,
+            id: "tab".into(),
+        });
         assert_eq!(
             agent_delete_guard(&terminal, true).unwrap(),
             DeleteGuard::AgentEnded
@@ -8908,7 +8913,10 @@ mod tests {
             agent_delete_guard(&ended, false).unwrap(),
             DeleteGuard::NothingAlive
         );
-        ended.tabs.push(farhelm_proto::TabInfo { id: "tab".into() });
+        ended.tabs.push(farhelm_proto::TabInfo {
+            has_running_children: false,
+            id: "tab".into(),
+        });
         assert!(agent_delete_guard(&ended, false).is_err());
         assert_eq!(
             agent_delete_guard(&ended, true).unwrap(),
@@ -16127,17 +16135,9 @@ mod tests {
         {
             Ok(crate::environment::EnvironmentStatus::Running)
         }
-        async fn suspend(
+        async fn change_lifecycle(
             &self,
-            _: &crate::manager::ConnectionManager,
-            _: &crate::environment::EnvironmentBinding,
-        ) -> anyhow::Result<()> {
-            unreachable!("agent-request fixture")
-        }
-        async fn resume(
-            &self,
-            _: &crate::manager::ConnectionManager,
-            _: &crate::environment::EnvironmentBinding,
+            _: crate::environment::lifecycle::Change<'_>,
         ) -> anyhow::Result<()> {
             unreachable!("agent-request fixture")
         }

@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Schema
 
+- 2026-12-20 (R-J5KTT, R-64JQC) Schema 113 renamed `tensorlake_suspended_at` to `environment_suspended_at` and added
+  `environment_suspend_cause`. The old time alone cannot establish who requested the suspension.
+
 - undated (R-J5KTT, R-9D0C6, R-PDTPC, R-CFBYM): schema 72 added the `tensorlake_sandbox` column and four more: the
   sandbox's id once a create answers, the recipe's name, the size as recipe-size JSON, and the time Farhelm's own
   Suspend finished; source: I0668.2.

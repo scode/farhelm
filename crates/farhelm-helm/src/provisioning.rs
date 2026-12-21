@@ -1087,6 +1087,7 @@ mod tests {
                 icon: Default::default(),
                 color: Default::default(),
                 podman: None,
+                environment_suspension: None,
                 tensorlake: None,
             };
             let error = layout(root.path())
@@ -1145,6 +1146,7 @@ mod tests {
             icon: Default::default(),
             color: Default::default(),
             podman: None,
+            environment_suspension: None,
             tensorlake: None,
         };
         let plan = PlanLayout::production(root.path().join("state"))
@@ -1378,6 +1380,7 @@ mod tests {
             icon: Default::default(),
             color: Default::default(),
             podman: None,
+            environment_suspension: None,
             tensorlake: None,
         };
         let reach = Reach {
@@ -5267,18 +5270,9 @@ mod tests {
             Ok(self.0.lock().unwrap().clone())
         }
 
-        async fn suspend(
+        async fn change_lifecycle(
             &self,
-            _manager: &crate::manager::ConnectionManager,
-            _binding: &crate::environment::EnvironmentBinding,
-        ) -> anyhow::Result<()> {
-            unreachable!("the provisioning fixture scripts status only")
-        }
-
-        async fn resume(
-            &self,
-            _manager: &crate::manager::ConnectionManager,
-            _binding: &crate::environment::EnvironmentBinding,
+            _: crate::environment::lifecycle::Change<'_>,
         ) -> anyhow::Result<()> {
             unreachable!("the provisioning fixture scripts status only")
         }
@@ -7926,6 +7920,7 @@ master.touch()
         session.status = status;
         session.tabs = (0..tabs)
             .map(|index| farhelm_proto::TabInfo {
+                has_running_children: false,
                 id: format!("{title}-tab-{index}"),
             })
             .collect();

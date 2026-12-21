@@ -8,10 +8,9 @@
 //! the change itself runs to its end on a task of its own.
 
 use super::api::{ApiKey, SandboxStatus, TensorlakeError};
-use crate::environment::lifecycle::HostBusy;
+use crate::environment::lifecycle::{Change, Confirmation, HostBusy, LifecycleOp, Transition};
 use crate::{
     AppState,
-    manager::HostState,
     store::{HelmStore, HostId, TensorlakeBinding},
 };
 use axum::{
@@ -19,7 +18,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use farhelm_proto::{
-    ErrorKind, LifecycleDirection,
+    ErrorKind, SuspendCause,
     ui_channel::{ResumeHostBody, WakeOutcome, WakeResult},
 };
 use std::{sync::Arc, time::Duration};
@@ -154,34 +153,24 @@ fn answer(result: anyhow::Result<()>) -> Response {
     }
 }
 
-/// Keep the registry binding stable across the API operation. Take the same
-/// lock as removal before loading the row, and release any connection hold on
-/// every outcome, including a storage failure after Tensorlake has answered.
-/// An already-connected Resume first checks whether work is needed, preserving
-/// live viewers when the sandbox is already running. A real resume still
-/// withdraws that old connection before success, even if the actor missed an
-/// external suspension.
+/// Interactive Suspend is distinct from either Stop and suspend route.
 pub(crate) async fn change(state: &AppState, host: HostId, resume: bool) -> anyhow::Result<()> {
-    crate::environment::lifecycle::change(state, host, resume).await
+    let op = if resume {
+        LifecycleOp::Resume
+    } else {
+        LifecycleOp::Suspend(SuspendCause::User)
+    };
+    crate::environment::lifecycle::change(state, host, op).await
 }
 
 /// Validate sandbox ownership and account access before withdrawing the connection.
-/// The provider re-reads the binding under the provisioning lock, which keeps setup, removal and other
-/// lifecycle operations from changing the same host through identifier recovery and provider calls.
+/// The shared lifecycle path holds the lock through identifier recovery.
 pub(super) async fn change_tensorlake(
     service: &super::Tensorlake,
-    manager: &crate::manager::ConnectionManager,
-    host: HostId,
-    resume: bool,
+    change: Change<'_>,
 ) -> anyhow::Result<()> {
-    let _lock = crate::environment::lifecycle::provision_lock_or_busy(manager, host)?;
-    let row = manager
-        .store()
-        .list_hosts()
-        .await?
-        .into_iter()
-        .find(|row| row.id == host)
-        .ok_or(crate::store::HostStoreError::HostNotFound(host))?;
+    let (manager, row, resume) = (change.manager, change.row, change.is_resume());
+    let host = row.id;
     let binding = row.tensorlake.as_ref().ok_or_else(|| {
         refusal(
             ErrorKind::Conflict,
@@ -198,63 +187,19 @@ pub(super) async fn change_tensorlake(
         .api_key()
         .await
         .map_err(|reason| refusal(ErrorKind::Conflict, &reason))?;
-    let changing = HostState::EnvironmentChanging {
-        starting: false,
-        direction: if resume {
-            LifecycleDirection::Resuming
-        } else {
-            LifecycleDirection::Suspending
-        },
-        requested_at: Some(now_ms()),
-        observed_at: None,
-    };
-    crate::environment::lifecycle::perform(
-        manager,
-        &row,
-        resume,
-        changing,
-        transition(service, &key, manager.store(), host, binding, resume),
-        |transitioned| async move {
-            let suspended_at = if resume {
-                None
-            } else {
-                Some(if transitioned {
-                    now_ms()
-                } else {
-                    // The hold gives us Running evidence that can be newer
-                    // than the registry row we read before parking the actor.
-                    let running_seen_at = manager.running_seen_at(host);
-                    binding
-                        .suspended_at
-                        .filter(|&stamp| running_seen_at.is_none_or(|seen| stamp >= seen))
-                        .unwrap_or_else(now_ms)
-                })
-            };
-            if !manager
-                .store()
-                .set_tensorlake_suspended_at(host, suspended_at)
-                .await?
-            {
-                return Err(refusal(
-                    ErrorKind::Conflict,
-                    "This Tensorlake host is no longer registered",
-                ));
-            }
-            Ok(suspended_at.map(|observed_at| HostState::Suspended {
-                observed_at,
-                suspended_by_farhelm_at: Some(observed_at),
-                resume_failed: None,
-            }))
-        },
-    )
-    .await
+    change
+        .perform(
+            false,
+            transition(service, &key, manager.store(), host, binding, resume),
+        )
+        .await
 }
 
 /// A name lookup may settle an outstanding create. Save its ID under the caller's provisioning lock
 /// before mutating or returning an already-at-target result, so all later calls and retries use that ID.
 /// One deadline bounds provider requests. The local write must finish even if that deadline passes,
 /// because timing out its waiter would allow SQLite to keep writing after the provisioning lock is released.
-/// Returns whether a mutation was needed. A new pause earns its own stamp.
+/// Only the first status read can establish that this is a repeat.
 async fn transition(
     service: &super::Tensorlake,
     key: &ApiKey,
@@ -262,7 +207,7 @@ async fn transition(
     host: HostId,
     binding: &TensorlakeBinding,
     resume: bool,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<Confirmation> {
     let wait = Duration::from_secs(if resume { 120 } else { 60 });
     let deadline = tokio::time::Instant::now() + wait;
     let provider_failure = |error: TensorlakeError| {
@@ -302,13 +247,26 @@ async fn transition(
         }
         &initial.id
     };
-    let target = if resume {
-        SandboxStatus::Running
-    } else {
-        SandboxStatus::Suspended
+    // Use the actor's mapping for both the initial check and reconciliation.
+    // A failed resume leaves the sandbox suspended, with a diagnosis.
+    let confirmation = |status, details, transition| {
+        use crate::environment::EnvironmentStatus;
+        let resume_failed = match super::hosts::environment_status(sandbox, status, details) {
+            EnvironmentStatus::Running if resume => None,
+            EnvironmentStatus::Suspended { resume_failed } if !resume => resume_failed,
+            _ => return None,
+        };
+        Some(Confirmation {
+            transition,
+            resume_failed,
+        })
     };
-    if initial.status == target {
-        return Ok(false);
+    if let Some(confirmed) = confirmation(
+        initial.status,
+        initial.error_details,
+        Transition::AlreadyAtTarget,
+    ) {
+        return Ok(confirmed);
     }
     // Tokio may poll a new timeout's inner future once at an expired deadline.
     if tokio::time::Instant::now() >= deadline {
@@ -320,15 +278,19 @@ async fn transition(
         } else {
             api.suspend_sandbox(key, sandbox).await
         };
-        match request {
-            Ok(()) | Err(TensorlakeError::Conflict { .. }) => {}
+        // The actor is parked, so only this check can see a resume and
+        // re-pause between probes. A conflict or a suspension already in
+        // progress earns neither the old cause nor this request's cause.
+        let transition = match request {
+            Ok(()) if !resume && initial.status == SandboxStatus::Suspending => {
+                Transition::ChangedElsewhere
+            }
+            Ok(()) => Transition::Changed,
+            Err(TensorlakeError::Conflict { .. }) => Transition::ChangedElsewhere,
             Err(error) => return Err(error),
-        }
+        };
         loop {
             let info = api.get_sandbox(key, sandbox).await?;
-            if info.status == target {
-                return Ok(true);
-            }
             if info.status == SandboxStatus::Terminated
                 || (resume && info.status == SandboxStatus::ResumeFailed)
             {
@@ -337,6 +299,9 @@ async fn transition(
                         "The sandbox could not complete the requested operation".into()
                     }),
                 ));
+            }
+            if let Some(confirmed) = confirmation(info.status, info.error_details, transition) {
+                return Ok(confirmed);
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
@@ -349,11 +314,4 @@ async fn transition(
 /// Keep actionable lifecycle refusals distinct from internal storage errors.
 fn refusal(kind: ErrorKind, message: &str) -> anyhow::Error {
     anyhow::Error::new(crate::SupervisorError::helm(kind, message.to_owned()))
-}
-
-/// Display metadata only; status checks remain the authority for dialing.
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as i64)
 }

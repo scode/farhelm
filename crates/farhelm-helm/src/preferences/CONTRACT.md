@@ -1,6 +1,6 @@
 +++
 summary = "The shared preferences singleton behind a sparse per-field patch, its field semantics (unset vs null vs value), helm-written fields, ranges refused not clamped, the what's-new record, visit history."
-depends = ["crates/farhelm-helm/src/store","crates/farhelm-proto/src/gui_api"]
+depends = ["crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 implements = ["settings-and-preferences","session-view","launch-agent-options","templates-quick-launch","destructive-consent","terminal-links","open-url-and-tunnels","file-links","hosts-provisioning","terminal-core","app-updates","feedback-announcements-help","desktop-chrome-and-ui","agent-integration","notifications-alerts","agent-cli-launch","session-identity"]
 
 [[owns]]
@@ -11,7 +11,7 @@ reason = "module file beside its directory"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "21 rule summaries come to 3.7 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "The field summaries together exceed the 2.5 KB summary cap for a module CONTRACT."
 +++
 
 # Shared preferences
@@ -32,8 +32,8 @@ feature's part too.
   it, so concurrent writers of different fields do not clobber each other.
 - R-183AG: The helm writes the remembered permission field and the wrapper-prefix map for built-in agents after a
   successful user agent launch; no client PUTs them.
-- R-XNSEJ: The route refuses an unknown appearance word or an out-of-range width or size rather than clamping; a stored
-  value the route would refuse reads back as unset.
+- R-XNSEJ: After decoding, unknown appearance words and out-of-range widths, text sizes or idle auto-suspend timeouts
+  get HTTP 400. Live reads treat these values as unset. Bundle loading refuses an invalid idle timeout. Never clamp.
 
 **Session list and selection**
 
@@ -48,6 +48,8 @@ feature's part too.
 
 **Feature fields**
 
+- R-563PC: The shared idle auto-suspend timeout for billed environments defaults to 30 minutes. Zero disables it.
+  Explicit durations are 5 through 1440 minutes. The choice travels in configuration bundles.
 - R-XVKZJ: Nullable `terminal_link_click` decides who handles a click on a terminal web link: `intercept` (default),
   `both`, or `program`; file downloads and agent URL forwarding ignore it.
 - R-FG5PA: `template_shortcuts` is a JSON map from one ASCII digit to one valid template name, initially empty; each
@@ -108,11 +110,13 @@ test:crates/farhelm-helm/src/sessions_tests.rs::remembered_defaults_follow_the_s
 
 ### R-XNSEJ: Refused, not clamped
 
-The fields are the former per-device settings (R-4ZP04). Only the booleans carry a database CHECK, so a word or number
-the route would refuse can still be stored; it reads back as unset.
+The appearance, width and size fields (R-4ZP04) and `idle_auto_suspend_minutes` (R-563PC) have no database CHECK. The
+live read treats a stored value outside the route's range as unset. Loading a configuration bundle checks the raw idle
+timeout and refuses the bundle for an invalid value.
 
 enforced_by: test:crates/farhelm-helm/src/preferences.rs::former_device_settings_are_sparse_validated_preferences,
-review
+test:crates/farhelm-helm/src/preferences.rs::idle_timeout_is_sparse_validated_and_announced,
+test:crates/farhelm-helm/src/store/config_bundle.rs::invalid_idle_timeout_refuses_the_bundle, review
 
 ### R-X6DX6: The stored sort word
 
@@ -140,6 +144,18 @@ remain until later visits age them out.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::selection_visits_prepend_deduplicate_cap_and_persist,
 test:crates/farhelm-helm/src/preferences.rs::selection_requires_full_syntax_but_allows_stale_references
+
+### R-563PC: Idle auto-suspend timeout
+
+`preferences.idle_auto_suspend_minutes` starts unset on both fresh and upgraded helms. Omitting it in a patch preserves
+the current choice. An explicit null restores the default. A committed edit bumps the fleet feed even if the client
+disconnects before reading the reply. The setting is portable. The time and cause of a particular suspension stay with
+that installation.
+
+enforced_by: test:crates/farhelm-helm/src/preferences.rs::idle_timeout_is_sparse_validated_and_announced,
+test:crates/farhelm-helm/src/store.rs::schema_113_preserves_the_timestamp_without_guessing_a_cause,
+test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_per_install_preferences_and_resets_tunnel_consent,
+review
 
 ### R-XVKZJ: Terminal web-link clicks
 

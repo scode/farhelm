@@ -9,11 +9,12 @@
 use super::test_support::plant;
 use super::*;
 use crate::manager::HostState;
-use crate::store::{HelmStore, HostStoreError};
+use crate::store::{EnvironmentSuspension, HelmStore, HostStoreError};
 use crate::tensorlake::api::{
     CreateSandbox, CreatedSandbox, CreatedSnapshot, SandboxInfo, SandboxPage, SnapshotInfo,
     SnapshotList, SnapshotStatus, SnapshotType,
 };
+use farhelm_proto::SuspendCause;
 use farhelm_proto::{LifecycleDirection, tensorlake::SaveSettings};
 use std::sync::{Arc, Mutex};
 
@@ -201,7 +202,10 @@ impl EnvironmentProvider for FakeApi {
             Ok(info) => {
                 let gate = self.0.lock().unwrap().suspended_status_gate.take();
                 if let Some(gate) = gate {
-                    assert_eq!(info.status, SandboxStatus::Suspended);
+                    assert!(matches!(
+                        info.status,
+                        SandboxStatus::Suspended | SandboxStatus::ResumeFailed
+                    ));
                     gate.entered.notify_one();
                     gate.release.notified().await;
                 }
@@ -212,18 +216,9 @@ impl EnvironmentProvider for FakeApi {
         }
     }
 
-    async fn suspend(
+    async fn change_lifecycle(
         &self,
-        _manager: &crate::manager::ConnectionManager,
-        _binding: &EnvironmentBinding,
-    ) -> anyhow::Result<()> {
-        unreachable!("lifecycle dispatch uses the test AppState's Tensorlake service")
-    }
-
-    async fn resume(
-        &self,
-        _manager: &crate::manager::ConnectionManager,
-        _binding: &EnvironmentBinding,
+        _: crate::environment::lifecycle::Change<'_>,
     ) -> anyhow::Result<()> {
         unreachable!("lifecycle dispatch uses the test AppState's Tensorlake service")
     }
@@ -1035,7 +1030,8 @@ async fn ordinary_ssh_convergence_requires_tensorlake_install_admission() {
 /// only a row Farhelm registers as a sandbox may become one.
 ///
 /// Spec: a database rewound to schema 71 without its Tensorlake columns or
-/// the schema-82 session owner (and with an ssh host in it) reopens at the current version with all eight
+/// the schema-82 session owner (and with an ssh host in it) reopens with
+/// seven provider columns and both attribution columns
 /// present and null, and the ssh host still decodes as an ordinary ssh host
 /// with no binding. Reopening runs the schema-72 binding migration, the
 /// schema-73 pending-create migration and the schema-77 credential-delivery
@@ -1064,7 +1060,8 @@ async fn schema_72_leaves_every_existing_host_ordinary() {
         "tensorlake_sandbox_id",
         "tensorlake_recipe",
         "tensorlake_resources",
-        "tensorlake_suspended_at",
+        "environment_suspended_at",
+        "environment_suspend_cause",
         "tensorlake_pending_create_at",
         "tensorlake_credential_delivery",
         "tensorlake_prepared_install_json",
@@ -1095,7 +1092,7 @@ async fn schema_72_leaves_every_existing_host_ordinary() {
     assert_eq!(ssh_row.tensorlake, None);
     drop(store);
     let conn = rusqlite::Connection::open(&path).unwrap();
-    assert_eq!(columns(&conn), 8);
+    assert_eq!(columns(&conn), 7);
     assert_eq!(
         conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
@@ -1106,7 +1103,7 @@ async fn schema_72_leaves_every_existing_host_ordinary() {
         .query_row(
             "SELECT count(*) FROM hosts WHERE tensorlake_sandbox IS NULL \
              AND tensorlake_sandbox_id IS NULL AND tensorlake_recipe IS NULL \
-             AND tensorlake_resources IS NULL AND tensorlake_suspended_at IS NULL \
+             AND tensorlake_resources IS NULL AND environment_suspended_at IS NULL AND environment_suspend_cause IS NULL \
              AND tensorlake_pending_create_at IS NULL \
              AND tensorlake_credential_delivery IS NULL \
              AND tensorlake_prepared_install_json IS NULL",
@@ -1186,7 +1183,6 @@ async fn a_tensorlake_host_decodes_with_its_binding() {
                 memory_gb: 4,
                 disk_gb: 20,
             }),
-            suspended_at: None,
         })
     );
     assert_eq!(
@@ -1214,13 +1210,25 @@ async fn a_tensorlake_host_decodes_with_its_binding() {
     );
     assert!(
         store
-            .set_tensorlake_suspended_at(host, Some(1_700_000_000_000))
+            .set_environment_suspension(
+                host,
+                Some(EnvironmentSuspension {
+                    at: 1_700_000_000_000,
+                    cause: SuspendCause::User
+                })
+            )
             .await
             .unwrap()
     );
     let binding = row(&store, host).await.tensorlake.unwrap();
     assert_eq!(binding.sandbox_id.as_deref(), Some("sbx-7"));
-    assert_eq!(binding.suspended_at, Some(1_700_000_000_000));
+    assert_eq!(
+        row(&store, host).await.environment_suspension,
+        Some(EnvironmentSuspension {
+            at: 1_700_000_000_000,
+            cause: SuspendCause::User
+        })
+    );
     // A delayed Running observation can clear an earlier episode, but a
     // Suspend that has since finished owns its timestamp, including ties.
     let stamp = 1_700_000_000_000;
@@ -1234,8 +1242,13 @@ async fn a_tensorlake_host_decodes_with_its_binding() {
             .clear_suspend_attribution_before(host, seen)
             .await
             .unwrap();
-        let binding = row(&store, host).await.tensorlake.unwrap();
-        assert_eq!(binding.suspended_at, expected);
+        assert_eq!(
+            row(&store, host).await.environment_suspension,
+            expected.map(|at| EnvironmentSuspension {
+                at,
+                cause: SuspendCause::User
+            })
+        );
     }
     let local = store.list_hosts().await.unwrap()[0].id;
     assert!(
@@ -1497,7 +1510,7 @@ async fn suspended_session_sandbox(api: &FakeApi) -> (crate::rest_harness::Harne
                 host,
                 HostState::Suspended {
                     observed_at: 123,
-                    suspended_by_farhelm_at: None,
+                    suspension: None,
                     resume_failed: None,
                 }
             )
@@ -2200,11 +2213,49 @@ async fn lifecycle_sends_no_mutation_if_recovered_id_cannot_be_saved() {
     }
 }
 
+/// Activity can arrive while the provider validates a request. Withdrawing
+/// permission then must spare both the live client and the sandbox.
+#[farhelm_testtrace::test]
+async fn lifecycle_cancellation_preserves_the_connected_viewer() {
+    use crate::environment::lifecycle::{LifecycleOp, change_locked};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let api = FakeApi::default().with_sandbox(
+        "sbx-1",
+        "farhelm-host-k7q2-gpu-dev-m3x9",
+        SandboxStatus::Running,
+    );
+    let (harness, host) = sandbox_helm(&api, true).await;
+    harness.await_state(host, HostState::is_connected).await;
+    let manager = &harness.manager;
+    let before = manager.status(host).unwrap().incarnation;
+    let lock = manager.try_host_provision_lock(host).unwrap();
+    let checked = AtomicBool::new(false);
+    change_locked(
+        manager,
+        host,
+        LifecycleOp::Suspend(SuspendCause::Idle),
+        &lock,
+        &|| {
+            checked.store(true, Ordering::Relaxed);
+            false
+        },
+    )
+    .await
+    .unwrap();
+    assert!(checked.load(Ordering::Relaxed));
+    let after = manager.status(host).unwrap();
+    assert!(after.state.is_connected());
+    assert_eq!(after.incarnation, before);
+    assert_no_suspend_asked(&api);
+    assert_eq!(row(&harness.store, host).await.environment_suspension, None);
+}
+
 /// Suspend must withdraw routing without losing the registered machine. Resume
 /// must preserve the host/session identity while earning a fresh connection.
 /// Repeating either verb is safe and does not issue a second vendor mutation.
-/// Suspend on an externally paused sandbox must record a new time if the
-/// actor saw the earlier episode end, even if its stamp remains in storage.
+/// A later external pause must stay unattributed even when storage still
+/// carries a stamp from before the actor last saw Running.
 #[farhelm_testtrace::test]
 async fn lifecycle_suspend_resume_preserves_the_host_and_is_idempotent() {
     let api = FakeApi::default().with_sandbox(
@@ -2219,12 +2270,19 @@ async fn lifecycle_suspend_resume_preserves_the_host_and_is_idempotent() {
     // own controls. A new Suspend must replace that stale wording timestamp.
     harness
         .store
-        .set_tensorlake_suspended_at(host, Some(1))
+        .set_environment_suspension(
+            host,
+            Some(EnvironmentSuspension {
+                at: 1,
+                cause: SuspendCause::User,
+            }),
+        )
         .await
         .unwrap();
     let gate = Arc::new(Gate::default());
     api.0.lock().unwrap().suspended_status_gate = Some(gate.clone());
     let mut suspended_at = None;
+    let mut previous_observation = None;
     for attempt in 0..2 {
         let (status, body) = lifecycle_host(&harness, host, "suspend").await;
         assert_eq!(status, axum::http::StatusCode::OK, "{body}");
@@ -2244,17 +2302,28 @@ async fn lifecycle_suspend_resume_preserves_the_host_and_is_idempotent() {
             ));
             gate.release.notify_one();
         }
-        let at = row(&harness.store, host)
+        let saved = row(&harness.store, host)
             .await
-            .tensorlake
-            .unwrap()
-            .suspended_at
+            .environment_suspension
             .unwrap();
-        assert!(at > 1, "a fresh suspension replaces stale metadata");
+        assert!(saved.at > 1, "a fresh suspension replaces stale metadata");
+        assert_eq!(saved.cause, SuspendCause::User);
         if let Some(previous) = suspended_at {
-            assert_eq!(at, previous, "repeated Suspend keeps its original time");
+            assert_eq!(
+                saved, previous,
+                "repeated Suspend keeps its original attribution"
+            );
         }
-        suspended_at = Some(at);
+        suspended_at = Some(saved);
+        let HostState::Suspended { observed_at, .. } = harness.manager.state(host).unwrap() else {
+            panic!("the confirmed suspension must stay visible during the actor recheck");
+        };
+        if let Some(previous) = previous_observation.replace(observed_at) {
+            assert_eq!(
+                previous, observed_at,
+                "repeating Suspend must not look like a new pause"
+            );
+        }
     }
     harness
         .await_state(host, |state| matches!(state, HostState::Suspended { .. }))
@@ -2265,9 +2334,7 @@ async fn lifecycle_suspend_resume_preserves_the_host_and_is_idempotent() {
     assert!(
         row(&harness.store, host)
             .await
-            .tensorlake
-            .unwrap()
-            .suspended_at
+            .environment_suspension
             .is_some()
     );
     assert_eq!(
@@ -2281,7 +2348,13 @@ async fn lifecycle_suspend_resume_preserves_the_host_and_is_idempotent() {
     let store = &harness.store;
     assert!(
         store
-            .set_tensorlake_suspended_at(host, Some(i64::MAX))
+            .set_environment_suspension(
+                host,
+                Some(EnvironmentSuspension {
+                    at: i64::MAX,
+                    cause: SuspendCause::User
+                })
+            )
             .await
             .unwrap()
     );
@@ -2307,9 +2380,7 @@ async fn lifecycle_suspend_resume_preserves_the_host_and_is_idempotent() {
     assert!(
         row(&harness.store, host)
             .await
-            .tensorlake
-            .unwrap()
-            .suspended_at
+            .environment_suspension
             .is_none()
     );
     assert_eq!(
@@ -2322,19 +2393,29 @@ async fn lifecycle_suspend_resume_preserves_the_host_and_is_idempotent() {
     let manager = &harness.state.manager;
     let seen = manager.running_seen_at(host).unwrap();
     store
-        .set_tensorlake_suspended_at(host, Some(seen - 1))
+        .set_environment_suspension(
+            host,
+            Some(EnvironmentSuspension {
+                at: seen - 1,
+                cause: SuspendCause::User,
+            }),
+        )
         .await
         .unwrap();
     api.0.lock().unwrap().sandboxes[0].2 = SandboxStatus::Suspended;
 
     let (status, body) = lifecycle_host(&harness, host, "suspend").await;
     assert_eq!(status, axum::http::StatusCode::OK, "{body}");
-    let binding = row(store, host).await.tensorlake.unwrap();
-    let saved = binding.suspended_at.unwrap();
-    assert!(saved >= seen, "this Suspend must replace the old stamp");
-    assert!(matches!(manager.state(host), Some(HostState::Suspended {
-        suspended_by_farhelm_at: Some(at), ..
-    }) if at == saved));
+    assert_eq!(row(store, host).await.environment_suspension, None);
+    assert!(matches!(
+        harness
+            .await_state(host, |s| matches!(s, HostState::Suspended { .. }))
+            .await,
+        HostState::Suspended {
+            suspension: None,
+            ..
+        }
+    ));
     let calls = api.calls();
     assert_eq!(
         calls
@@ -2343,6 +2424,205 @@ async fn lifecycle_suspend_resume_preserves_the_host_and_is_idempotent() {
             .count(),
         1
     );
+}
+
+/// A failed Resume leaves the original pause in force. Another Suspend
+/// must keep both its attribution (even when unknown) and the diagnosis.
+/// Hold the actor's recheck so it cannot mask a lost diagnosis by repairing it.
+#[farhelm_testtrace::test]
+async fn lifecycle_suspend_after_failed_resume_keeps_the_diagnosis_and_attribution() {
+    for saved in [
+        None,
+        Some(EnvironmentSuspension {
+            at: 123,
+            cause: SuspendCause::StopAndSuspend,
+        }),
+    ] {
+        let api = FakeApi::default().with_sandbox(
+            "sbx-1",
+            "farhelm-host-k7q2-gpu-dev-m3x9",
+            SandboxStatus::ResumeFailed,
+        );
+        let (harness, host) = sandbox_helm(&api, true).await;
+        let first = harness
+            .await_state(host, |s| matches!(s, HostState::Suspended { .. }))
+            .await;
+        let HostState::Suspended {
+            observed_at,
+            resume_failed,
+            ..
+        } = first
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            resume_failed.as_deref(),
+            Some(r#""the snapshot could not be restored""#)
+        );
+        if saved.is_some() {
+            assert!(
+                harness
+                    .store
+                    .set_environment_suspension(host, saved)
+                    .await
+                    .unwrap()
+            );
+        }
+        assert_eq!(
+            row(&harness.store, host).await.environment_suspension,
+            saved
+        );
+        let recheck = Arc::new(Gate::default());
+        api.0.lock().unwrap().suspended_status_gate = Some(recheck.clone());
+        let (status, body) = lifecycle_host(&harness, host, "suspend").await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+        tokio::time::timeout(Duration::from_secs(10), recheck.entered.notified())
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "no recheck after Suspend: {:?}, {:?}",
+                    harness.manager.state(host),
+                    api.calls()
+                )
+            });
+        let visible = harness.manager.state(host);
+        recheck.release.notify_one();
+        assert_eq!(
+            visible,
+            Some(HostState::Suspended {
+                observed_at,
+                suspension: saved,
+                resume_failed
+            })
+        );
+        assert_eq!(
+            row(&harness.store, host).await.environment_suspension,
+            saved
+        );
+        let calls = api.calls();
+        assert!(
+            !calls.iter().any(|call| call.starts_with("suspend ")),
+            "{calls:?}"
+        );
+        assert_eq!(
+            api.0.lock().unwrap().sandboxes[0].2,
+            SandboxStatus::ResumeFailed
+        );
+    }
+}
+
+/// A request can join a suspension already underway or lose the race
+/// after its initial status read. Neither gives it credit for the pause.
+/// The actor missed the intervening resume. Only the lifecycle request
+/// knows the old pause ended, so it must retire the old pair as well.
+#[farhelm_testtrace::test]
+async fn lifecycle_does_not_claim_a_concurrent_suspension() {
+    for (conflict, settled) in [
+        (false, SandboxStatus::Suspended),
+        (true, SandboxStatus::Suspended),
+        (true, SandboxStatus::ResumeFailed),
+    ] {
+        let api = FakeApi::default().with_sandbox(
+            "sbx-1",
+            "farhelm-host-k7q2-gpu-dev-m3x9",
+            SandboxStatus::Suspended,
+        );
+        let (harness, host) = sandbox_helm(&api, true).await;
+        harness
+            .await_state(host, |s| matches!(s, HostState::Suspended { .. }))
+            .await;
+        // Give the earlier pause a distinctive observation time. The actor
+        // sees no Running between that pause and this request.
+        let saved = EnvironmentSuspension {
+            at: 123,
+            cause: SuspendCause::StopAndSuspend,
+        };
+        assert!(
+            harness
+                .store
+                .set_environment_suspension(host, Some(saved))
+                .await
+                .unwrap()
+        );
+        let previous = HostState::Suspended {
+            observed_at: saved.at,
+            suspension: Some(saved),
+            resume_failed: None,
+        };
+        assert!(
+            harness
+                .manager
+                .hold_connection(host, previous.clone())
+                .await
+        );
+        let first = Arc::new(Gate::default());
+        api.0.lock().unwrap().suspended_status_gate = Some(first.clone());
+        harness.manager.release_hold(host, false);
+        tokio::time::timeout(Duration::from_secs(10), first.entered.notified())
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "no recheck of prior pause: {:?}",
+                    harness.manager.state(host)
+                )
+            });
+        assert_eq!(harness.manager.state(host), Some(previous));
+        assert_eq!(harness.manager.running_seen_at(host), None);
+        let recheck = Arc::new(Gate::default());
+        let request = Arc::new(Gate::default());
+        {
+            let mut state = api.0.lock().unwrap();
+            state.suspended_status_gate = Some(recheck.clone());
+            if conflict {
+                state.sandboxes[0].2 = SandboxStatus::Running;
+                state.suspend_gate = Some(request.clone());
+                state.failures.push((
+                    "suspend",
+                    TensorlakeError::Conflict {
+                        message: "another request won".into(),
+                    },
+                ));
+            } else {
+                state.sandboxes[0].2 = SandboxStatus::Suspending;
+            }
+        }
+        first.release.notify_one();
+        let other = async {
+            if conflict {
+                tokio::time::timeout(Duration::from_secs(10), request.entered.notified())
+                    .await
+                    .unwrap_or_else(|_| panic!("Suspend never reached the API: {:?}", api.calls()));
+                api.0.lock().unwrap().sandboxes[0].2 = settled;
+                request.release.notify_one();
+            }
+        };
+        let ((status, body), ()) = tokio::join!(lifecycle_host(&harness, host, "suspend"), other);
+        assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+        tokio::time::timeout(Duration::from_secs(10), recheck.entered.notified())
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "no post-Suspend recheck: {:?}, {:?}",
+                    harness.manager.state(host),
+                    api.calls()
+                )
+            });
+        let visible = harness.manager.state(host);
+        recheck.release.notify_one();
+        assert_eq!(harness.manager.running_seen_at(host), None);
+        assert!(
+            matches!(
+                visible,
+                Some(HostState::Suspended {
+                    observed_at,
+                    suspension: None,
+                    ref resume_failed,
+                }) if observed_at > saved.at && resume_failed.is_some() == (settled == SandboxStatus::ResumeFailed)
+            ),
+            "{visible:?}"
+        );
+        assert_eq!(row(&harness.store, host).await.environment_suspension, None);
+    }
 }
 
 /// External suspension can precede the actor's detection. A real Resume
@@ -2457,6 +2737,8 @@ async fn lifecycle_refusal_releases_the_hold_and_busy_hosts_do_not_mutate() {
         .find(|row| row.kind.is_reserved_local())
         .unwrap()
         .id;
+    // Even if an edit has the lock, waiting cannot make Resume applicable.
+    let _edit = harness.manager.try_host_provision_lock(local).unwrap();
     let (status, headers, body) = lifecycle_host_with_headers(&harness, local, "resume").await;
     assert_eq!(status, axum::http::StatusCode::CONFLICT, "{body}");
     assert_eq!(
@@ -2538,9 +2820,7 @@ async fn lifecycle_suspend_holds_routing_and_excludes_removal() {
     assert!(
         row(&harness.store, host)
             .await
-            .tensorlake
-            .unwrap()
-            .suspended_at
+            .environment_suspension
             .is_none(),
         "no completion time exists before the vendor confirms"
     );
@@ -2567,6 +2847,7 @@ async fn lifecycle_suspend_holds_routing_and_excludes_removal() {
         .unwrap();
     let crate::hosts::HostStateView::Suspended {
         suspended_by_farhelm_at,
+        suspend_cause: SuspendCause::User,
         ..
     } = view.state
     else {
@@ -2719,7 +3000,13 @@ async fn lifecycle_outcomes_before_and_after_the_reply_bound_in_each_direction()
                 // absence afterwards shows the change ran after the reply.
                 harness
                     .store
-                    .set_tensorlake_suspended_at(host, Some(1))
+                    .set_environment_suspension(
+                        host,
+                        Some(EnvironmentSuspension {
+                            at: 1,
+                            cause: SuspendCause::User,
+                        }),
+                    )
                     .await
                     .unwrap();
             }
@@ -2774,11 +3061,7 @@ async fn lifecycle_outcomes_before_and_after_the_reply_bound_in_each_direction()
                             .await_state(host, |state| matches!(state, HostState::Suspended { .. }))
                             .await;
                     }
-                    let suspended_at = row(&harness.store, host)
-                        .await
-                        .tensorlake
-                        .unwrap()
-                        .suspended_at;
+                    let suspended_at = row(&harness.store, host).await.environment_suspension;
                     assert_eq!(suspended_at.is_some(), !resume, "{suspended_at:?}");
                     continue;
                 }
@@ -2793,9 +3076,7 @@ async fn lifecycle_outcomes_before_and_after_the_reply_bound_in_each_direction()
             assert!(
                 row(&harness.store, host)
                     .await
-                    .tensorlake
-                    .unwrap()
-                    .suspended_at
+                    .environment_suspension
                     .is_none()
             );
             // A refused Resume leaves the sandbox suspended. Simulate it
@@ -3295,7 +3576,7 @@ async fn notice_at_the_bound(call: tokio::task::JoinHandle<StopAndSuspendReply>,
 /// [`STOP_AND_SUSPEND_TIMEOUT_NOTICE`], while the Suspend still holds the host's
 /// provisioning lock and the sandbox still runs. Released, the Suspend
 /// finishes with nobody waiting: the host is Suspended with its completion
-/// time stored.
+/// time and cause stored. A later manual Suspend preserves both.
 #[farhelm_testtrace::test]
 async fn stop_and_suspend_answers_at_the_reply_bound_and_suspends_after() {
     let api = FakeApi::default().with_sandbox(
@@ -3330,13 +3611,27 @@ async fn stop_and_suspend_answers_at_the_reply_bound_and_suspends_after() {
     harness
         .await_state(host, |state| matches!(state, HostState::Suspended { .. }))
         .await;
-    assert!(
-        row(&harness.store, host)
-            .await
-            .tensorlake
-            .unwrap()
-            .suspended_at
-            .is_some()
+    let saved = row(&harness.store, host)
+        .await
+        .environment_suspension
+        .unwrap();
+    assert_eq!(saved.cause, SuspendCause::StopAndSuspend);
+    // Publication precedes lock release. Wait until the late operation is
+    // done so a legitimate busy refusal cannot race the follow-up request.
+    drop(
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            harness.manager.host_provision_lock(host),
+        )
+        .await
+        .expect("late Stop and suspend still owns the provisioning lock"),
+    );
+    // Repeating Suspend from Hosts must not relabel a completed Stop and suspend.
+    let (status, body) = lifecycle_host(&harness, host, "suspend").await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    assert_eq!(
+        row(&harness.store, host).await.environment_suspension,
+        Some(saved)
     );
 }
 
@@ -3827,6 +4122,14 @@ mod grouped {
         harness
             .await_state(host, |s| matches!(s, HostState::Suspended { .. }))
             .await;
+        assert_eq!(
+            row(&harness.store, host)
+                .await
+                .environment_suspension
+                .unwrap()
+                .cause,
+            SuspendCause::StopAndSuspend
+        );
     }
 }
 

@@ -21,6 +21,11 @@ rule.
   ordinary SSH hosts in the `ssh-host-outbound-tunnels` plan. Existing hosts gained no tunnels on upgrade. A save,
   adoption or import can revoke access to local services, so each commits at FULL. Export requires its own opt-in.
 
+- 2026-12-20 (R-563PC, R-XQSR9, R-VX6TW): helm schema 113 renamed `hosts.tensorlake_suspended_at` to
+  `environment_suspended_at` in place so existing times survive. It added `environment_suspend_cause` (NULL for old
+  rows, whose cause is unknown) and the nullable `preferences.idle_auto_suspend_minutes`. Only the preference travels in
+  a configuration bundle.
+
 ## Leftover tables
 
 - undated (R-WK3VG): the `web_token` and `device_sessions` tables belonged to the old browser sign-in; older helms left

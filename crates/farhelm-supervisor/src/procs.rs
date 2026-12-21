@@ -1,4 +1,4 @@
-//! Portable process-table reads for lifecycle sweeps and hook attribution.
+//! Portable process-table reads for lifecycle sweeps, tab activity and hook attribution.
 //!
 //! `service::sweep` owns every DECISION a stop, delete, or close makes: the
 //! PPID closure, the environment-marker union that finds reparented
@@ -129,6 +129,51 @@ pub(crate) type ProcessTable = HashMap<u32, (u32, u64)>;
 pub(crate) fn snapshot() -> Result<(ProcessTable, Vec<String>), String> {
     let (table, soft_errors) = imp::snapshot()?;
     require_own_row(table, soft_errors, std::process::id())
+}
+
+/// A listing needs evidence of children the supervisor can't signal (e.g.
+/// sudo). Keep that evidence out of the sweep. On macOS we can retain the
+/// relevant rows in the same sysctl walk. On Linux the parent supplies
+/// the extra evidence via [`tab_children_accounted_for`].
+pub(crate) fn tab_snapshot(
+    shells: impl Iterator<Item = u32>,
+) -> Result<(ProcessTable, Vec<String>), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let (table, errors) = imp::snapshot_with_children(&shells.collect())?;
+        require_own_row(table, errors, std::process::id())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = shells;
+        snapshot()
+    }
+}
+
+/// After the listing verified every child in the table was a zombie,
+/// check whether the table could have omitted another child. macOS has
+/// already included other users' children in the tab snapshot.
+pub(crate) fn tab_children_accounted_for(shell: u32, table: &ProcessTable) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (shell, table);
+        true
+    }
+    #[cfg(not(target_os = "macos"))]
+    imp::tab_children_accounted_for(shell, table).unwrap_or(false)
+}
+
+/// For listing, even a zombie leader counts as running while another
+/// thread can run. Require the same pid and start identity on the positive
+/// zombie read. A vanished or hidden process also passes finished_exiting.
+pub(crate) fn tab_child(pid: u32) -> Result<Option<(u32, u64, ProcessState)>, String> {
+    let child = read_process(pid)?;
+    if let Some((parent, start, ProcessState::Zombie)) = child
+        && !finished_exiting(pid, start)?
+    {
+        return Ok(Some((parent, start, ProcessState::Running)));
+    }
+    Ok(child)
 }
 
 /// The self-witness check behind [`snapshot`]: a table that lacks `own_pid`
@@ -1016,6 +1061,38 @@ mod imp {
         Ok((stats, soft_errors))
     }
 
+    /// Linux exposes direct children per thread, regardless of their uid.
+    /// Check every task, including the leader, since a sibling can fork.
+    /// Missing procfs support, a skipped task or a changed shell invalidates
+    /// this negative sample. A fork racing a complete read can still escape.
+    pub(super) fn tab_children_accounted_for(
+        shell: u32,
+        table: &super::ProcessTable,
+    ) -> Option<bool> {
+        let mut count = 0;
+        for entry in std::fs::read_dir(format!("/proc/{shell}/task")).ok()? {
+            let children = std::fs::read_to_string(entry.ok()?.path().join("children")).ok()?;
+            if !known_children(&children, shell, table) {
+                return Some(false);
+            }
+            count += 1;
+        }
+        let stat = std::fs::read(format!("/proc/{shell}/stat")).ok()?;
+        let (_, start, _) = parse_stat(&stat).ok()?;
+        Some(count > 0 && parse_num_threads(&stat).ok()? == count && table.get(&shell)?.1 == start)
+    }
+
+    /// A missing pid or a child attributed to another parent was never
+    /// verified as a zombie of this shell, so it must keep the tab busy.
+    fn known_children(children: &str, shell: u32, table: &super::ProcessTable) -> bool {
+        children.split_ascii_whitespace().all(|word| {
+            word.parse::<u32>()
+                .ok()
+                .and_then(|id| table.get(&id))
+                .is_some_and(|&(parent, _)| parent == shell)
+        })
+    }
+
     /// See [`super::read_process`]. When a row read fails, re-check its uid to
     /// distinguish a genuine failure for an owned process from a pid that the
     /// kernel recycled for another user. The latter is unreadable on a
@@ -1134,6 +1211,18 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// A setuid command can be invisible in the same-user table for
+        /// its entire lifetime. The shell's child list must veto idleness.
+        #[farhelm_testtrace::test]
+        fn a_child_outside_the_same_user_table_blocks_idle() {
+            let table = HashMap::from([(3, (2, 9)), (4, (3, 10)), (5, (2, 11))]);
+            assert!(known_children("", 3, &table));
+            assert!(known_children("4 ", 3, &table));
+            for ids in ["4 6 ", "5 ", "invalid"] {
+                assert!(!known_children(ids, 3, &table));
+            }
+        }
 
         /// `parse_stat`'s whole reason to exist: a `comm` field containing
         /// spaces AND a stray closing paren must not fool the last-`)` search
@@ -1527,16 +1616,32 @@ mod imp {
     /// for an ordinary user, and dropping it explicitly means a supervisor
     /// running as root cannot end up with it as a closure root.
     pub(super) fn snapshot() -> Result<(super::ProcessTable, Vec<String>), String> {
+        snapshot_with_children(&Default::default())
+    }
+
+    /// The normal sweep passes an empty set. Only tab listings also keep
+    /// children of the specified shells that run under another uid.
+    pub(super) fn snapshot_with_children(
+        shells: &std::collections::HashSet<u32>,
+    ) -> Result<(super::ProcessTable, Vec<String>), String> {
         let rows = kern_proc(libc::KERN_PROC_ALL, 0)
             .map_err(|e| format!("reading the kern.proc process table: {e}"))?;
         let me = euid();
         let mut stats = HashMap::new();
         for row in &rows {
             let pid = row.kp_proc.p_pid;
-            if pid <= 0 || row.kp_eproc.e_ucred.cr_uid != me {
+            if pid <= 0 {
                 continue;
             }
             let ppid = row.kp_eproc.e_ppid.max(0) as u32;
+            if row.kp_eproc.e_ucred.cr_uid != me {
+                if !shells.contains(&ppid) {
+                    continue;
+                }
+                if shells.contains(&(pid as u32)) {
+                    return Err("a tab shell changed user".into());
+                }
+            }
             stats.insert(pid as u32, (ppid, starttime_key(&row.kp_proc.p_starttime)));
         }
         Ok((stats, Vec::new()))

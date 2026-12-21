@@ -326,6 +326,7 @@ fn environment_notice(mut notice: Notice, host: &HostView, zone: Zone) -> Notice
             observed_at,
             suspended_by_farhelm_at,
             resume_failed,
+            ..
         } => Notice {
             cause: "Suspended",
             explanation: HostSentence::new(EXPLANATION_ID).text(ui.suspended_explanation()),

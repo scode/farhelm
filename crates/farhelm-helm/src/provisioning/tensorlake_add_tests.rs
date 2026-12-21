@@ -2541,7 +2541,10 @@ impl SetupRerunBarrier {
         let shown = match self {
             Self::Suspended => HostState::Suspended {
                 observed_at: 1,
-                suspended_by_farhelm_at: Some(1),
+                suspension: Some(crate::store::EnvironmentSuspension {
+                    at: 1,
+                    cause: farhelm_proto::SuspendCause::User,
+                }),
                 resume_failed: None,
             },
             Self::Deleting | Self::SealedWhileDeleting | Self::SealedAfterFailedDelete => {

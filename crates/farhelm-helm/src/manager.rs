@@ -150,11 +150,8 @@ pub const REPROBE_INTERVAL: Duration = Duration::from_secs(45);
 /// A supervisor sends a content-free change hint
 /// (`ControlMsg::SessionsChanged`) when something a user can see changes, and
 /// `HostActor::serve` refreshes that host at once, at most once per
-/// `SESSIONS_CHANGED_MIN_GAP`. Since protocol 95 a hint the supervisor could
-/// not queue (its writer queue to this helm was full) is owed and retried
-/// rather than dropped, so in normal operation every change arrives as a
-/// hint and the poll only covers a change no hint source covers, which is a
-/// bug. Thirty seconds is the maintainer's choice for that role (2026-11-26):
+/// `SESSIONS_CHANGED_MIN_GAP`. R-9HWHF covers what the poll picks up between
+/// hints. Thirty seconds is the maintainer's choice for that role (2026-11-26):
 /// each poll re-reads and re-decodes the host's whole session list, which at
 /// fleet scale was a large share of an idle helm's CPU
 /// (`lore/2026-11-26-desktop-idle-cpu.md`).
@@ -638,19 +635,18 @@ pub enum HostState {
     /// [`Cadence::reprobe`], one status call each time and no dial, so a
     /// sandbox resumed outside Farhelm comes back on its own; Farhelm never
     /// resumes one by itself.
-    /// Explicit Suspend also publishes this under its hold after Tensorlake
-    /// confirms suspension and the host row records Farhelm's completion time.
+    /// The lifecycle path publishes this under its hold once the provider
+    /// confirms suspension and the host row records any attribution.
     Suspended {
         /// Observation time (Unix ms) for the "noticed" wording. Re-probes
         /// reuse it while the actor still shows Suspended and has seen no
         /// newer Running evidence. A probe that rediscovers the same pause
         /// after an unreachable state can give it a new time.
         observed_at: i64,
-        /// Farhelm's confirmed completion time (unix ms), also persisted on
-        /// the host row. The hosts list reads it from this state alone, and
-        /// a stamp older than the actor's latest Running evidence is dropped,
-        /// since it belongs to a pause that already ended.
-        suspended_by_farhelm_at: Option<i64>,
+        /// The host list uses the actor's pair so a stale registry read cannot
+        /// put a retired cause back on a later suspension. None means the
+        /// actor only observed the suspension.
+        suspension: Option<crate::store::EnvironmentSuspension>,
         /// Tensorlake's diagnosis when the sandbox's status is
         /// `resume_failed`; `None` for an ordinary suspension.
         resume_failed: Option<String>,
@@ -4971,14 +4967,10 @@ impl HostActor {
             } else {
                 &[]
             };
-            // An active probe first publishes Connecting. Retain the prior
-            // confirmed attribution before that publication can erase it:
-            // a failed row reload may still be using an older registry row.
-            let suspended_by_farhelm_at = match &self.status.borrow().state {
-                HostState::Suspended {
-                    suspended_by_farhelm_at,
-                    ..
-                } => *suspended_by_farhelm_at,
+            // A failed row reload may still be using an older registry row.
+            // Keep the actor's confirmation until a newer Running observation.
+            let suspension = match &self.status.borrow().state {
+                HostState::Suspended { suspension, .. } => *suspension,
                 _ => None,
             };
             let known_owner_refusal =
@@ -5337,12 +5329,9 @@ impl HostActor {
                         HostState::Suspended {
                             observed_at: previous
                                 .unwrap_or_else(|| unix_millis().max(running_seen_at.unwrap_or(0))),
-                            suspended_by_farhelm_at: suspended_by_farhelm_at
-                                .or_else(|| {
-                                    row.environment_binding()
-                                        .and_then(|binding| binding.handle.suspended_at())
-                                })
-                                .filter(|&stamp| running_seen_at.is_none_or(|seen| stamp >= seen)),
+                            suspension: suspension.or(row.environment_suspension).filter(|saved| {
+                                running_seen_at.is_none_or(|seen| saved.at >= seen)
+                            }),
                             resume_failed,
                         },
                         incarnation,
@@ -5396,8 +5385,12 @@ impl HostActor {
                         stopped.attempted = true;
                         let host = row.id;
                         stopped.start = Some(tokio::spawn(async move {
-                            crate::environment::lifecycle::change_with_manager(&manager, host, true)
-                                .await
+                            crate::environment::lifecycle::change_with_manager(
+                                &manager,
+                                host,
+                                crate::environment::lifecycle::LifecycleOp::Resume,
+                            )
+                            .await
                         }));
                     }
                     loop {
@@ -5486,14 +5479,9 @@ impl HostActor {
         // below has dialed at least once (the immediate attempt has no wait
         // in front of it), so it is never zero on return.
         let mut number = 0;
-        // Keep the state published by Suspend visible through the first provider recheck.
-        let confirmed_suspend = matches!(
-            self.status.borrow().state,
-            HostState::Suspended {
-                suspended_by_farhelm_at: Some(_),
-                ..
-            }
-        );
+        // Even an unattributed pause is confirmed. Keep its observation
+        // visible through the first provider check, until we actually dial.
+        let confirmed_suspend = matches!(self.status.borrow().state, HostState::Suspended { .. });
         for attempt in 0..=ladder.len() as u32 {
             if active && (!confirmed_suspend || attempt > 0) {
                 self.set_state(
@@ -5930,13 +5918,7 @@ impl HostActor {
         let gate = environment_gate(observed, binding.provider().when_status_unanswered());
         if progress.active
             && matches!(gate, EnvironmentGate::Dial { .. })
-            && matches!(
-                self.status.borrow().state,
-                HostState::Suspended {
-                    suspended_by_farhelm_at: Some(_),
-                    ..
-                }
-            )
+            && matches!(self.status.borrow().state, HostState::Suspended { .. })
         {
             // The provider check ended the quiet part of this attempt. Give an actual dial its ordinary progress.
             self.publish_refresh(
@@ -6046,9 +6028,8 @@ impl HostActor {
     fn retire_suspend_attribution(&self, row: &HostRow, running_seen_at: Option<i64>) {
         if let Some(seen) = running_seen_at
             && row
-                .environment_binding()
-                .and_then(|binding| binding.handle.suspended_at())
-                .is_some_and(|stamp| stamp < seen)
+                .environment_suspension
+                .is_some_and(|saved| saved.at < seen)
         {
             let (store, host) = (self.store.clone(), self.id);
             tokio::spawn(async move {
@@ -7918,6 +7899,7 @@ mod tests {
             icon: Default::default(),
             color: Default::default(),
             podman: None,
+            environment_suspension: None,
             tensorlake: None,
         }
     }
@@ -8932,6 +8914,7 @@ mod tests {
             icon: Default::default(),
             color: Default::default(),
             podman: None,
+            environment_suspension: None,
             tensorlake: None,
         };
         let remote = row(7, HostKind::Ssh, Some("box.example"));
@@ -17169,6 +17152,7 @@ mod tests {
             icon: Default::default(),
             color: Default::default(),
             podman: None,
+            environment_suspension: None,
             tensorlake: None,
         };
         let cases = [
@@ -17234,6 +17218,7 @@ mod tests {
             icon: Default::default(),
             color: Default::default(),
             podman: None,
+            environment_suspension: None,
             tensorlake: None,
         };
         let error = classify_local_dial(anyhow::Error::new(std::io::Error::new(
@@ -17499,29 +17484,23 @@ mod tests {
             self.answer.lock().unwrap().clone()
         }
 
-        async fn suspend(
+        async fn change_lifecycle(
             &self,
-            _manager: &crate::manager::ConnectionManager,
-            _binding: &crate::environment::EnvironmentBinding,
+            change: crate::environment::lifecycle::Change<'_>,
         ) -> anyhow::Result<()> {
-            unreachable!("the scripted actor fixture performs no lifecycle operations")
-        }
-
-        async fn resume(
-            &self,
-            manager: &crate::manager::ConnectionManager,
-            binding: &crate::environment::EnvironmentBinding,
-        ) -> anyhow::Result<()> {
+            assert!(change.is_resume());
+            let manager = change.manager;
+            let host = change.row.id;
             // A real lifecycle adapter waits for this actor to park. Running
             // this wait inside the actor would deadlock until the hold bound.
             assert!(
-                matches!(manager.state(binding.host), Some(HostState::Stopped { .. })),
+                matches!(manager.state(host), Some(HostState::Stopped { .. })),
                 "Stopped must be published before the owned start task runs"
             );
             self.starts.send_modify(|starts| *starts += 1);
             manager
                 .hold_connection(
-                    binding.host,
+                    host,
                     HostState::EnvironmentChanging {
                         starting: true,
                         direction: farhelm_proto::LifecycleDirection::Resuming,
@@ -17530,7 +17509,7 @@ mod tests {
                     },
                 )
                 .await;
-            manager.release_hold(binding.host, true);
+            manager.release_hold(host, true);
             anyhow::bail!("scripted automatic start failed; use Resume to try again")
         }
 
@@ -18095,7 +18074,7 @@ mod tests {
         assert!(matches!(
             confirmed,
             HostState::Suspended {
-                suspended_by_farhelm_at: None,
+                suspension: None,
                 ..
             }
         ));
@@ -18112,7 +18091,7 @@ mod tests {
     /// ssh connections once on the way in, and checks again once per
     /// re-probe interval with the first observation time kept. Re-probes
     /// recover persisted attribution and preserve a newer confirmation even
-    /// across an active probe's Connecting publication and an older row.
+    /// across an active probe using an older registry row.
     /// Running retires the earlier attribution. A stale row must not bring
     /// it back when Retry sees a later pause, even after actor replacement.
     #[farhelm_testtrace::test(start_paused = true)]
@@ -18127,7 +18106,7 @@ mod tests {
             .expect("actor is running");
         let HostState::Suspended {
             observed_at,
-            suspended_by_farhelm_at: None,
+            suspension: None,
             resume_failed: None,
         } = first
         else {
@@ -18137,7 +18116,13 @@ mod tests {
         assert!(
             fixture
                 .store
-                .set_tensorlake_suspended_at(host, Some(10))
+                .set_environment_suspension(
+                    host,
+                    Some(crate::store::EnvironmentSuspension {
+                        at: 10,
+                        cause: farhelm_proto::SuspendCause::Idle
+                    })
+                )
                 .await
                 .unwrap()
         );
@@ -18160,15 +18145,17 @@ mod tests {
             fixture.manager.state(host),
             Some(HostState::Suspended {
                 observed_at,
-                suspended_by_farhelm_at: Some(10),
+                suspension: Some(crate::store::EnvironmentSuspension {
+                    at: 10,
+                    cause: farhelm_proto::SuspendCause::Idle
+                }),
                 resume_failed: None
             }),
             "re-probes keep the first observation time and load persisted attribution"
         );
 
         // Model a confirmed state joined to an older actor row, then force
-        // an active probe (which publishes Connecting before its API read).
-        // The confirmed stamp must survive both intermediate observations.
+        // an active probe. The confirmed stamp must survive the stale read.
         let checked = sandboxes.checks().len();
         fixture
             .manager
@@ -18176,7 +18163,10 @@ mod tests {
                 host,
                 HostState::Suspended {
                     observed_at,
-                    suspended_by_farhelm_at: Some(30),
+                    suspension: Some(crate::store::EnvironmentSuspension {
+                        at: 30,
+                        cause: farhelm_proto::SuspendCause::User,
+                    }),
                     resume_failed: None,
                 },
             )
@@ -18186,7 +18176,10 @@ mod tests {
         assert!(matches!(
             fixture.manager.state(host),
             Some(HostState::Suspended {
-                suspended_by_farhelm_at: Some(30),
+                suspension: Some(crate::store::EnvironmentSuspension {
+                    at: 30,
+                    cause: farhelm_proto::SuspendCause::User
+                }),
                 ..
             })
         ));
@@ -18203,7 +18196,7 @@ mod tests {
         loop {
             let rows = fixture.store.list_hosts().await.unwrap();
             let row = rows.iter().find(|row| row.id == host).unwrap();
-            if row.tensorlake.as_ref().unwrap().suspended_at.is_none() {
+            if row.environment_suspension.is_none() {
                 break;
             }
             assert!(
@@ -18229,7 +18222,13 @@ mod tests {
             sandboxes.answer(sandbox_status(SandboxStatus::Suspended));
             fixture
                 .store
-                .set_tensorlake_suspended_at(host, Some(10))
+                .set_environment_suspension(
+                    host,
+                    Some(crate::store::EnvironmentSuspension {
+                        at: 10,
+                        cause: farhelm_proto::SuspendCause::Idle,
+                    }),
+                )
                 .await
                 .unwrap();
             assert!(manager.retry_now(host).await.unwrap());
@@ -18240,11 +18239,42 @@ mod tests {
             assert_eq!(manager.running_seen_at(host), Some(running_seen_at));
             assert!(
                 matches!(later, HostState::Suspended {
-                observed_at, suspended_by_farhelm_at: None, ..
+                observed_at, suspension: None, ..
             } if observed_at >= running_seen_at),
                 "later pause has its own observation: {later:?}"
             );
         }
+    }
+
+    /// A repeated Suspend on a pause made outside Farhelm must not look
+    /// like a new episode after the actor rechecks the provider. Use a
+    /// distinct observation time so a fresh wall clock read cannot pass.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn an_unattributed_suspend_keeps_its_observation_across_the_recheck() {
+        let sandboxes = ScriptedEnvironments::new(sandbox_status(
+            crate::tensorlake::api::SandboxStatus::Suspended,
+        ));
+        let (fixture, host) = sandbox_fixture(Arc::clone(&sandboxes), Script::default()).await;
+        let manager = &fixture.manager;
+        manager
+            .wait_for_state(host, |s| matches!(s, HostState::Suspended { .. }))
+            .await
+            .unwrap();
+        let shown = HostState::Suspended {
+            observed_at: 123,
+            suspension: None,
+            resume_failed: None,
+        };
+        assert!(manager.hold_connection(host, shown.clone()).await);
+        let checks = sandboxes.checks().len();
+        manager.release_hold(host, true);
+        // The next probe cannot start until the result of the first one
+        // has been published. The paused clock advances through the wait.
+        tokio::time::timeout(REPROBE_INTERVAL * 3, sandboxes.wait_for_checks(checks + 2))
+            .await
+            .unwrap_or_else(|_| panic!("no recheck after release: {:?}", manager.state(host)));
+        assert_eq!(manager.state(host), Some(shown));
+        assert_eq!(fixture.transport.releases(host), 1);
     }
 
     /// Why: a connected Tensorlake host must cost no API traffic, and a

@@ -63,6 +63,7 @@ impl Watch {
                 observed_at,
                 suspended_by_farhelm_at,
                 resume_failed,
+                ..
             } => match &self.start {
                 HostStateView::Suspended {
                     resume_failed: initial_failure,

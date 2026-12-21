@@ -6,6 +6,18 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Why Farhelm suspended the environment. Unknown covers both a suspension
+/// observed without a request and a saved completion that predates attribution.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum SuspendCause {
+    User,
+    StopAndSuspend,
+    Idle,
+    #[default]
+    Unknown,
+}
+
 /// The direction of a lifecycle change still in progress. Resuming includes
 /// starting a stopped container, distinguished by the host's `starting` flag.
 /// Suspending alone says nothing about whether the provider has stopped billing.

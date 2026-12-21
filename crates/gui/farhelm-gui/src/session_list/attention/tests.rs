@@ -511,6 +511,7 @@ fn environment_phases_have_their_rows_and_routine_ones_none() {
     let failed_resume = HostStateView::Suspended {
         observed_at: 1,
         suspended_by_farhelm_at: Some(1),
+        suspend_cause: farhelm_proto::SuspendCause::User,
         resume_failed: Some("the provider refused".into()),
     };
     let cases = [

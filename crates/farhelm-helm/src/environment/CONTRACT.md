@@ -3,7 +3,7 @@ summary = "Disposable environments across providers: the EnvironmentProvider sea
 depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["environments-sandbox-sessions","environments-recipes","environments-containers","environments-credentials","agent-cli-environments","agent-cli-approvals","sessions-lifecycle","sessions-delete","destructive-consent","tensorlake-hosts","launcher-flow","security","hosts-connection","host-operation-waits","harness-cursor","harness-grok"]
-implements_rules = ["R-CC2S1","R-K8ZS0","R-RZCKS","R-15NM7","R-87FAP","R-YRP81"]
+implements_rules = ["R-CC2S1","R-K8ZS0","R-RZCKS","R-15NM7","R-87FAP","R-YRP81","R-JPHQX","R-9Z36J"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/sessions/sandbox.rs"
@@ -160,6 +160,9 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 
 **Suspend, Resume and Stop and suspend**
 
+- R-5KNES: Under the provisioning lock and connection hold, every provider records a confirmed suspension's time and
+  cause together. Neither field authorizes dialing. Repeating Suspend preserves current attribution, including an
+  unknown cause. Resume or a newer Running observation retires both fields.
 - R-43KJ4: The transient environment lifecycle host state carries its direction, request or observation time and
   start-from-stopped flag under wire phase `environment-changing`. A retained ownership refusal carries its own
   suspension observation instead (detail).
@@ -569,6 +572,20 @@ Beyond R-5TXJT (nothing continues an interrupted launch at helm startup): there 
 and no exactly-once launch guarantee.
 
 enforced_by: review
+
+### R-5KNES: Suspension attribution
+
+The helm holds the provisioning lock from the row read through publication. Under the connection hold a confirmed
+transition sets `hosts.environment_suspended_at` (Unix ms) and `hosts.environment_suspend_cause` together. The cause is
+`User`, `StopAndSuspend` or `Idle`. A migrated time without a cause reads as `Unknown`. A provider that only confirms an
+existing suspension keeps the pair unless the actor or lifecycle check has since seen Running or the lifecycle check
+found a new suspension underway. Without a current pair the cause is `Unknown` and the actor supplies the observation
+time alone. The pair never authorizes dialing.
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_does_not_claim_a_concurrent_suspension,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_suspend_resume_preserves_the_host_and_is_idempotent,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers_at_the_reply_bound_and_suspends_after,
+review
 
 ### R-43KJ4: The changing state on the wire
 

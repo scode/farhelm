@@ -321,20 +321,11 @@ impl EnvironmentProvider for Tensorlake {
         self.check_sandbox(&binding.sandbox).await
     }
 
-    async fn suspend(
+    async fn change_lifecycle(
         &self,
-        manager: &crate::manager::ConnectionManager,
-        binding: &EnvironmentBinding,
+        change: crate::environment::lifecycle::Change<'_>,
     ) -> anyhow::Result<()> {
-        super::lifecycle::change_tensorlake(self, manager, binding.host, false).await
-    }
-
-    async fn resume(
-        &self,
-        manager: &crate::manager::ConnectionManager,
-        binding: &EnvironmentBinding,
-    ) -> anyhow::Result<()> {
-        super::lifecycle::change_tensorlake(self, manager, binding.host, true).await
+        super::lifecycle::change_tensorlake(self, change).await
     }
 
     async fn destroy(&self, binding: &EnvironmentBinding) -> anyhow::Result<Destroyed> {

@@ -59,9 +59,9 @@ the environments-sandbox-sessions part.
 - R-HBM0E: Suspension preserves running processes and sessions; a session on a suspended host says it continues on
   resume and offers **Resume host**.
 - R-655AB: Farhelm does not suspend a sandbox automatically.
-- R-6HA0W: Farhelm's own Suspend shows **Suspending…** with a spinner and elapsed time until confirmation. An early
-  failure shows its error and reconnects. For a suspension already underway, Farhelm shows when it noticed it without
-  attributing the request.
+- R-6HA0W: Farhelm shows **Suspending…** with a spinner and elapsed time until confirmation, then **Suspended** with
+  completion time and recorded cause. An early failure reconnects and shows its error for an interactive request,
+  logging only for idle auto-suspend. A suspension found underway shows when Farhelm noticed it without attribution.
 - R-8AHAF: Resume shows **Resuming…**, with a spinner and elapsed time, during the Tensorlake call, then **Connecting…**
   while a fresh connection is established.
 - R-XZHA5: A Suspend or Resume unfinished after 20 seconds answers that it carries on; the host keeps its transitional
@@ -232,8 +232,9 @@ attention row (R-9Z36J). Whether the sandbox is still running remains uncertain 
 possibly billing (R-K8ZS0). Farhelm keeps checking and reconnects if the sandbox returns to Running.
 
 Once Tensorlake confirms suspension or reports a failed resume, the host shows grey **Suspended**. This holds whether
-Tensorlake's idle timeout or anything else suspended the sandbox. Details show the recorded completion time when Farhelm
-attributes the pause to its own Suspend action. Otherwise they show when Farhelm noticed the suspension.
+Tensorlake's idle timeout or anything else suspended the sandbox. Details show the recorded completion time and cause
+(Suspend, Stop and suspend or idle auto-suspend). A migrated time with unknown cause stays unattributed. For an external
+suspension they show when Farhelm noticed it without claiming to know who asked (R-VX6TW).
 
 An existing ownership refusal stays visible through both stages, with **Take over** still available (R-QPEP8). It stops
 automatic checks (R-Y54PP). If **Retry** finds the sandbox suspending, Hosts also shows **Suspending…** and withholds
@@ -310,8 +311,8 @@ enforced_by: review
 ### R-6HA0W: Suspend's progress
 
 During Farhelm's own Suspend, **Suspending…** shows a spinner and how long ago Farhelm asked Tensorlake. On
-confirmation, **Suspended** shows Farhelm's own completion time. An early failure shows its error and reconnects without
-claiming the sandbox is suspended.
+confirmation, **Suspended** shows the time and cause as in R-EGQGR. An early failure reconnects without claiming the
+sandbox is suspended. An interactive request shows the error. An idle auto-suspend failure goes to the helm log.
 
 When Farhelm finds a sandbox already suspending, **Suspending…** says
 `Found suspending at <time>. Waiting for confirmation.` With an ownership refusal (R-EGQGR), Hosts shows when Farhelm

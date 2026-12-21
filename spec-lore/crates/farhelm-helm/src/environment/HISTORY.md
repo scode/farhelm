@@ -34,6 +34,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Schema
 
+- 2026-12-20 (R-5KNES) Schema 113 moved suspension time and cause onto the host row for all providers. A migrated
+  Tensorlake timestamp carries no cause.
+
 - undated (R-9C2HG): helm schema 71 added the `tensorlake_recipes` table; source: I0646.1.
 - undated (R-TKV17): helm schema 89 added `hosts.environment_sealed_at`; source: I0623.1.
 - undated (R-1JPG5, R-GVT14): bindings began recording the Podman place's machine ID and UID; bindings already sent

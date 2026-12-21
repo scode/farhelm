@@ -1848,6 +1848,7 @@ fn each_avatar_draws_its_dot_and_names_its_phase(cx: &mut TestAppContext) {
     let suspended = HostStateView::Suspended {
         observed_at: 1,
         suspended_by_farhelm_at: None,
+        suspend_cause: farhelm_proto::SuspendCause::Unknown,
         resume_failed: None,
     };
     let changing = HostStateView::EnvironmentChanging {

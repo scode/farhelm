@@ -143,6 +143,7 @@ fn a_resumable_environment_allows_the_press_before_it_can_create() {
             HostStateView::Suspended {
                 observed_at: 1,
                 suspended_by_farhelm_at: Some(1),
+                suspend_cause: farhelm_proto::SuspendCause::User,
                 resume_failed: None,
             },
             HostStateView::Stopped {

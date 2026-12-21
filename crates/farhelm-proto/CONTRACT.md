@@ -154,6 +154,8 @@ supervisor use the protocol; they live here because both ends must agree on them
 
 **Session fields**
 
+- R-DPFP7: Since protocol 108, a fresh `SessionList` reports `TabInfo.has_running_children` for each shell tab. True
+  includes tabs whose activity the supervisor could not verify.
 - R-399SH: `DeleteSession.guard` is always required; Stop and Delete independently guard tabs and either an ended agent
   or (for a non-ended direct Error) the displayed failed run (never both); hello excludes peers lacking the guard (flag
   mapping in detail).
@@ -505,6 +507,16 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/connection.rs::drain_writer_aborts_and_awaits_on_sustained_no_progress,
 test:crates/farhelm-supervisor/src/service/connection.rs::drain_writer_waits_through_progress_and_returns_on_completion,
 review
+
+### R-DPFP7: Shell children on the wire
+
+Only a fresh listing can establish that a tab has no running children. Other replies leave the field false. Cached rows
+without the field decode as false so they stay readable across upgrades. The hello excludes older supervisors (R-BHMV9)
+because interpreting that default as a fresh sample could suspend a busy shell.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::session_info_tabs_json_shape_is_pinned,
+test:crates/farhelm-proto/src/lib.rs::a_session_cached_with_terminal_kinds_still_decodes,
+test:crates/farhelm-proto/src/lib.rs::tab_open_and_close_json_shapes_are_pinned
 
 ### R-399SH: Delete guard
 

@@ -1,6 +1,6 @@
 +++
 summary = "The supervisor's protocol server: connections and the one owning helm, writer queues and flow control, the agent relay (upcalls, error classes, mutation fence; contract in crates/SHARED/agent-relay.md), change hints, the whole session list, file downloads, managed credential files, attachment uploads, TCP relays and tunnel listeners."
-depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store"]
+depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store"]
 wire_depends = ["crates/farhelm-helm/src/agent_requests"]
 exports = ["crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["hosts-connection","security","agent-cli-core","agent-cli-approvals","attachments","file-links","open-url-and-tunnels","terminal-core","destructive-consent","host-operation-waits","sessions-delete","sessions-restart","session-list","durability-and-upgrades","environments-credentials","environments-sandbox-sessions","environments-containers","direct-agents","sessions-lifecycle","process-cleanup","session-creation","agent-cli-environments","terminal-tabs"]
@@ -116,8 +116,8 @@ this module implements.
 
 - R-R609P: `SessionsChanged` is a content-free hint; the helm still learns what changed by listing, and the hint only
   moves that listing earlier.
-- R-MQYER: The supervisor owes a hint whenever a value it would list actually changes, never merely because a listing
-  was served (list in detail).
+- R-MQYER: The supervisor owes a hint when a listed value changes, except for shell children sampled on demand
+  (R-A6F63). Serving a listing never earns a hint.
 - R-ZD6E6: Hints are coalesced to at most one per 200 ms and sent on every admitted host connection's writer queue
   without waiting for room (a connection that owes one is tried at most once per two seconds, R-B18YY).
 - R-B18YY: A hint that meets a full queue is owed, not dropped, and retried every two seconds for that connection until
@@ -129,6 +129,9 @@ this module implements.
 
 **The session list**
 
+- R-A6F63: Only `ListSessions` samples shell children, once off the async runtime across live tabs. It reports
+  `has_running_children` for a running direct child or an unverifiable sample (failure cases and races below).
+  Single-session replies leave it false.
 - R-0XJD7: The session list is served whole: `ListSessions` carries only a request id, and `SessionList` is cut at
   `LIST_SESSIONS_CAP` with `truncated` set when the cut applied.
 - R-F0JX5: The session-list wire has no cursor, page size or order contract; the helm sorts every host's rows itself.
@@ -230,7 +233,7 @@ enforced_by: test:crates/farhelm/tests/e2e/change_hints.rs::supervisor_side_chan
 ### R-MQYER: When a hint is owed
 
 A hint is owed for a terminal exiting, a status transition, the activity and work-start stamps advancing, a restart
-offer changing, and every lifecycle mutation.
+offer changing, and every lifecycle mutation. Changes in shell children alone earn no hint (R-A6F63).
 
 Why: so hints and the refreshes they cause cannot feed each other.
 
@@ -268,6 +271,29 @@ test:crates/farhelm-supervisor/src/service/hints.rs::an_owing_connection_is_trie
 enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_wake_caches_uncommitted_launch_errors_without_sweeping_reports,
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_liveness_wake_commits_an_exit_and_hints, review
+
+### R-A6F63: Shell activity in a listing
+
+For live tabs with an anchor in the reply, take one `procs::tab_snapshot()` on `spawn_blocking`. Verify the shell's pid
+and start identity and check its direct children with `procs::read_process`, ignoring verified zombies. A failed
+snapshot or Linux soft error leaves every tab busy. A missing or unverified anchor, unavailable placeholder, unreadable
+child or held mid-Restart row leaves the affected tabs busy.
+
+Count direct children even when they run as another user. On macOS retain those children during the process walk. On
+Linux check every shell thread's child list against the same-user snapshot. Missing or incomplete lists, a child absent
+from the snapshot and a zombie leader with live threads all keep the tab busy. Cleanup still uses only the same-user
+snapshot.
+
+A fork racing the walk or a reparented daemon (e.g. a double fork) can escape this sample. Conversely, a persistent
+shell helper can keep an otherwise idle tab busy indefinitely. Single-session replies leave the flag false and do no
+process sampling.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/listing.rs::only_verified_zombies_are_ignored,
+test:crates/farhelm-supervisor/src/service/listing.rs::held_tabs_are_busy,
+test:crates/farhelm-supervisor/src/procs.rs::a_child_outside_the_same_user_table_blocks_idle,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::listing_samples_shell_children,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::listing_counts_an_unavailable_tab_as_busy,
+review
 
 ### R-0XJD7: The whole list
 

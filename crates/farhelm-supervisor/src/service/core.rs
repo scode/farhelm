@@ -5218,7 +5218,8 @@ pub struct Supervisor {
     /// described it before the restart began ([`Self::last_listed`]), not a
     /// fresh terminal read: the old host is being replaced, and reading it
     /// would report the session exited, or record an exit, for a run that is
-    /// about to start.
+    /// about to start. Tab membership is refreshed at the start of the
+    /// restart because tabs outlive the run and can postdate the listing.
     ///
     /// Only ever read or written while [`Self::sessions`] is locked, so a
     /// listing sees each restarting session exactly once: in this map or in
@@ -13935,6 +13936,9 @@ impl Supervisor {
             // Hold the availability of the terminal being replaced. The last
             // listing can predate its loss, and the entry's row is a snapshot.
             held.terminal_missing = super::status::agent_terminal_missing(entry.terminal.as_ref());
+            // Include tabs opened since the last listing so the held row
+            // covers them too (R-A6F63).
+            held.tabs = self.session_tabs(entry);
             self.restarting_rows
                 .lock()
                 .expect("restarting-rows mutex poisoned")
