@@ -713,9 +713,7 @@ P0 scheduling and scope are checked before budget probes or clone mutations.
             with c.locked():
                 for role in roles:
                     c.clone(role, bases[role]['name'])
-                for role in roles:
-                    c.start(role, headless=headless or role != 'mac')
-                    c.ready(role, 120)
+                c.start_pair(roles, headless)
                 peer_role = roles[1]
                 peer = c.owned(peer_role)
                 account = c.command('exec', peer, '/usr/bin/id', '-un', capture_output=True).stdout.decode().strip()
@@ -2115,12 +2113,7 @@ or changing the recorded results.
                           'then run cleanup with --discard-failed')
         c = self.pair(pass_id)
         with c.locked():
-            for role in pass_roles(pass_id):
-                if c.data['vms'].get(role, {}).get('phase') == 'deleted':
-                    continue
-                if c.state(role)['State'] != 'stopped':
-                    c.shutdown(role)
-                c.delete(role)
+            c.retire_pair(pass_roles(pass_id))
         entry['phase'] = 'deleted'
         self.save()
         reason = 'after checked evidence' if complete else 'after incomplete or failed pass (--discard-failed)'
