@@ -46,6 +46,7 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 **App menu and notices**
 
 - R-W8J6F: The Mac app's Window menu has no Close Window item; the window close button and Cmd+Q still close the app.
+  These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 - R-NHE74: The Mac app menu has an Open-Source Notices item opening one plain scrolling read-only window of the bundled
   code and font notices; choosing it again brings that window forward.
 - R-6SWP4: On Linux, which has no menu bar, the in-window `?` menu offers Open-Source Notices, opening the same window;
@@ -79,29 +80,35 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 **Session shortcuts**
 
 - R-VM3S6: Cmd+N in the Mac desktop app opens New with the same prefill, even from a focused terminal, unless a modal is
-  open or New is disabled.
+  open or New is disabled. These key actions apply only to presses and repeats that dictation has not consumed under
+  R-6VHWT.
 - R-8CDKF: New's hover text names the Cmd+N shortcut in the Mac desktop app only; the Linux app has no New shortcut.
 - R-X3S14: Cmd+W (Mac) or Ctrl+Shift+Backspace (Linux) invokes the open session's header Delete with its usual
-  confirmation; on Mac with a shell tab shown it closes that tab; with no session open it does nothing.
+  confirmation; on Mac with a shell tab shown it closes that tab; with no session open it does nothing. These key
+  actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 - R-QZBPF: The Linux Delete chord leaves text editors other than the terminal alone, and a visible modal keeps keyboard
   ownership.
 - R-JV4T2: Cmd+L (Mac) or Ctrl+Shift+L (Linux) opens Rename for the open session, even if its row is filtered out;
-  closing that dialog returns focus to the terminal.
+  closing that dialog returns focus to the terminal. These key actions apply only to presses and repeats that dictation
+  has not consumed under R-6VHWT.
 - R-SSWX3: The Delete and Rename session shortcuts work from terminal focus without sending their chord to the program,
-  and ignore key repeat and composition.
+  and ignore key repeat and composition. These key actions apply only to presses and repeats that dictation has not
+  consumed under R-6VHWT.
 - R-MMHRX: The open session's row menu shows a key chip on Rename, and on Delete when the menu and header Delete confirm
   the same way; the header Delete tooltip names its shortcut.
 
 **Text-field keys**
 
 - R-RSZ8T: On macOS and Linux, text fields support Emacs-style Ctrl keys (F/B, N/P, A/E, D/H, K; list in detail); a
-  focused terminal sends them to its program, and a directly integrated agent's prompt editor is a text field.
+  focused terminal sends them to its program, and a directly integrated agent's prompt editor is a text field. These key
+  actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 - R-SM9VF: Linux text fields have no Select All shortcut, because Ctrl+A moves to the start of the line (accepted).
 
 **The quick switcher**
 
 - R-WTM2M: Cmd+K (Mac) or Ctrl+Shift+K (Linux) opens the quick switcher, even from a terminal or during a pending
-  launch; not while another modal is open or before preferences load.
+  launch; not while another modal is open or before preferences load. These key actions apply only to presses and
+  repeats that dictation has not consumed under R-6VHWT.
 - R-Z5PDW: The quick switcher matches a case-insensitive subsequence across sessions on all hosts, independent of the
   sidebar's host selector.
 - R-6HPXC: Quick switcher ranking: title matches first, then word-start, unbroken and scattered tiers, then most recent
@@ -141,7 +148,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 
 - R-NV6YA: Cmd+/ (Mac) or Ctrl+Shift+/ (Linux) opens Keyboard shortcuts, even from a terminal (never reaching its
   program); not while another modal is open or before preferences load; physical Slash, no extra modifiers, no repeats,
-  and composition blocks it (one Linux exception in detail).
+  and composition blocks it (one Linux exception in detail). These key actions apply only to presses and repeats that
+  dictation has not consumed under R-6VHWT.
 - R-XAED1: Keyboard shortcuts is also available from the ? menu, whose item shows its shortcut.
 - R-8SP9C: Keyboard shortcuts lists every app-wide shortcut, paste via file upload, the quick-launch sequence keys and
   (on macOS) the configured voice-dictation trigger in Sessions, Launching and Terminal groups (omissions in detail).
@@ -308,6 +316,8 @@ test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_connection_screens_strip_k
 
 ### R-W8J6F: No Close Window item
 
+These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
+
 Leaving the item out leaves Cmd+W to the session (Delete, or closing the shown shell tab, R-X3S14).
 
 enforced_by: test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_mac_menu_is_the_old_apps_with_no_close_window,
@@ -399,6 +409,8 @@ enforced_by: review
 
 ### R-VM3S6: Cmd+N opens New
 
+These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
+
 The prefill is the same as the New button's.
 
 enforced_by: test:crates/gui/farhelm-gui/src/actions_tests.rs::cmd_n_opens_new_on_the_mac_only_and_once_per_press,
@@ -410,6 +422,8 @@ enforced_by: test:crates/gui/farhelm-gui/src/actions_tests.rs::cmd_n_opens_new_o
 review
 
 ### R-X3S14: The Delete shortcut
+
+These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 
 The shortcut keeps the header Delete's ordinary confirmation and busy rules. In the Mac app it deletes while the
 session's main terminal is shown; with a shell tab shown, Cmd+W closes that tab instead (the terminal-tabs part).
@@ -431,12 +445,16 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::the_delete_shortcut_does_
 
 ### R-JV4T2: The Rename shortcut
 
+These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::the_shortcut_opens_rename_for_the_open_session_and_escape_returns_to_its_terminal,
 test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::closing_a_shortcut_opened_editor_returns_focus_to_the_terminal,
 review
 
 ### R-SSWX3: Session shortcuts from a terminal
+
+These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 
 The session shortcuts are Delete (Cmd+W, Ctrl+Shift+Backspace) and Rename (Cmd+L, Ctrl+Shift+L).
 
@@ -451,6 +469,8 @@ test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::the_open_rows_menu_n
 review
 
 ### R-RSZ8T: Emacs-style keys in text fields
+
+These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 
 Text fields use Ctrl+F and Ctrl+B to move forward and back by a character, Ctrl+N and Ctrl+P to move down and up, Ctrl+A
 and Ctrl+E to move to the start and end of the line, Ctrl+D and Ctrl+H to delete forward and back, and Ctrl+K to delete
@@ -469,6 +489,8 @@ Accepted: Ctrl+A in a text field moves to the start of the line, so Linux text f
 enforced_by: review
 
 ### R-WTM2M: Opening the quick switcher
+
+These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 
 It works during a pending launch because a pending launch hides the launcher, which is then not modal.
 
@@ -605,6 +627,8 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::loading_keeps_the_new_row_from_the_keys_and_a_failed_read_leaves_it_usable
 
 ### R-NV6YA: Opening Keyboard shortcuts
+
+These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 
 Matching uses the physical Slash key, with no extra modifiers, and held repeats do nothing. Input-method composition
 blocks the chord, except that on Linux the dialog can open for a press that began during composition when the input

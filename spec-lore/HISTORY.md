@@ -9,6 +9,14 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-21 (R-6VHWT, R-EF4P7, R-Y35VV, R-N40W8, R-ATSYP, R-869QJ, R-174A5, R-W8J6F, R-VM3S6, R-X3S14, R-JV4T2,
+  R-SSWX3, R-RSZ8T, R-WTM2M, R-NV6YA): In `voice-cancel-hint` the maintainer confirmed that a user holding a lone
+  modifier to dictate can cancel one-handed with any nearby key. Show how during the hold. Farhelm consumes the
+  cancelling press and its repeats even after the modifier comes up. The maintainer accepted losing ordinary shortcuts,
+  editing and terminal input on the chosen side for that press, including with Command, Control or Shift configured.
+  With the default Right Option, pressing 1 to cancel can neither select nor answer a permission request. Left Option+1
+  still answers under the usual guards. Mouse gestures and hands-free typing keep their ordinary behavior. This decision
+  covers keys Farhelm handles. macOS or an input method may already have acted.
 - 2026-12-21 (R-AM9XZ, R-2P4J5, R-PPJJJ): In `voice-recording-suspend-cap` the maintainer chose to keep the sandbox
   awake during dictation and put a fixed ten-minute limit on each microphone opening and each pause for a replacement
   input. A timeout discards the whole recording with an error, even mid-switch, so an unanswered permission prompt or

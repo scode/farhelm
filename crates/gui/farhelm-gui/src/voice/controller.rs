@@ -173,6 +173,8 @@ impl Surface {
 pub(crate) struct Status {
     pub target: EntityId,
     pub toggle: bool,
+    /// Remember the gesture across microphone switches and preference changes.
+    lone_modifier: bool,
     pub uid: Option<String>,
     /// Empty until we try to open an input. A refusal before then says
     /// nothing about whether the user's microphone is available.
@@ -180,6 +182,17 @@ pub(crate) struct Status {
     /// Gives a replacement stream its own meter even if Opening lasted less than a frame.
     pub stream: u64,
     pub phase: Phase,
+}
+
+impl Status {
+    /// Only a hold on the initiating modifier can consume the next key.
+    /// A failed switch keeps the recording around, but a retry resumes
+    /// hands-free even if the original modifier is still down.
+    pub(crate) fn cancel_hint(&self) -> bool {
+        self.lone_modifier
+            && !self.toggle
+            && matches!(self.phase, Phase::Opening | Phase::Listening { .. })
+    }
 }
 
 #[derive(Clone)]
@@ -286,12 +299,13 @@ pub(crate) fn status(cx: &App) -> Option<Status> {
 }
 
 /// Surface layout tests mount the editor without the session pane that routes microphone events.
-/// Use the transient status slot so they can draw the full hands-free controls without a live stream.
+/// Use the transient status slot to draw the hold hint or hands-free controls without a live stream.
 #[cfg(test)]
-pub(crate) fn show_listening(target: EntityId, cx: &mut App) {
+pub(crate) fn show_listening(target: EntityId, held: bool, cx: &mut App) {
     let status = Status {
         target,
-        toggle: true,
+        toggle: !held,
+        lone_modifier: true,
         uid: None,
         label: "Studio USB Microphone with a long device name".into(),
         stream: 1,
@@ -316,11 +330,22 @@ pub(crate) fn active(cx: &App) -> bool {
     })
 }
 
+/// A chord or function key leaves other keys available throughout the hold.
+pub(crate) fn press(window: &mut Window, cx: &mut App) -> bool {
+    press_shortcut(false, window, cx)
+}
+
+/// A lone modifier starts immediately, before we know if another key
+/// will join it. Only this gesture advertises cancellation by another key.
+pub(crate) fn press_modifier(window: &mut Window, cx: &mut App) -> bool {
+    press_shortcut(true, window, cx)
+}
+
 /// A fresh press starts in hold mode. Releasing before the deadline latches
 /// it on. A second press in that mode is Send even if the pill took focus.
 /// The return value says whether to consume the shortcut. It doesn't
 /// guarantee that this press started a recording.
-pub(crate) fn press(window: &mut Window, cx: &mut App) -> bool {
+fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> bool {
     let Some(session) = owner(cx) else {
         return false;
     };
@@ -356,6 +381,7 @@ pub(crate) fn press(window: &mut Window, cx: &mut App) -> bool {
         stream: 0,
         label: String::new(),
         toggle: false,
+        lone_modifier,
         phase: Phase::Opening,
         uid: preference(cx, |p| p.voice_input_device_uid.clone()),
     };
