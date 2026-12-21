@@ -117,3 +117,109 @@ One earlier limitation remains. If an older supervisor dropped an oversized mess
 still show an earlier tool or thought as current. Those saved warnings do not identify the loss reliably. Inferring it
 from warning text could clear genuine activity. Those versions saved no tool starts, so the desktop cannot invent a tool
 duration from them.
+
+### Landing
+
+#### What else landed
+
+This plan was the only one in its round. Since it branched, main gained voice dictation (`voice-dictated-prompts`),
+which also works inside Antigravity sessions, plus planning and bookkeeping changes. The landing monitor and an
+independent reviewer read the two sets of changes against each other. Three interactions needed handling at landing:
+
+- **Protocol version.** Both plans raised the protocol version from 108 to 109. Voice dictation landed first, so this
+  plan now raises it to 110. The executor's report still says "Protocol 109 requires matching peers"; read that as 110.
+  As before, a desktop app and helm or supervisor on different versions refuse to connect.
+- **The recording timer.** This plan lets the session view tick only every 30 seconds when it shows nothing but reply
+  ages. Voice dictation's recording timer had borrowed the view's clock whenever one existed, so dictating beside a
+  finished reply would have updated the recording's elapsed time only twice a minute. The view now switches to its
+  one-second clock while a recording is listening, and the recording uses that same clock, so its timer counts every
+  second without the session redrawing more often. A new test checks that the view holds exactly that one clock.
+- **The approval bar.** This plan adds "waiting m:ss" to the approval bar's first line, and voice dictation added a
+  recording bar that shares the space with an approval. The label shares the title's line rather than adding one, so the
+  space budget voice dictation set is unchanged. No test yet draws the label at the smallest pane size (see "Left for
+  later").
+
+#### The landing's spec review
+
+It ran in full on the rebased stack, in three parts, and found no rule change that needed you. Every rule edit matches
+the plan's approved list. It asked for the clock fix above and for wording and citation repairs, which the landing made.
+A fresh review covered the clock fix; the wording and citation repairs were checked against the rules and code without
+another review round (see "Fixes the landing made").
+
+#### Fixes the landing made
+
+- **The recording timer**, described above. This is the one behavior change, verified by a fresh review of the fixes.
+- **The protocol renumbering**, described above: the version constant, its pinned test, the protocol history entry and
+  the first PR's commit message and description.
+- **Rule wording, checked against the rules and code without another review round:**
+  - The rule for which tools an Antigravity session shows as still running said only an output gap clears earlier
+    activity. The plan's new "output lost" and "turn uncertain" signals do the same, and the rule now says so.
+  - The product rule's summary said known times are kept on reattachment. Times observed after the supervisor's last
+    saved state are lost on a restart, as the rule's detail already says, so the summary now says the times the host
+    retained are kept.
+  - The supervisor's list of permanent test fixtures now names the rules behind the plan's hand edits to the older
+    saved-state fixtures. Three new code comments cite the rules they restate, and two history entries gained a missing
+    colon.
+- **The review feedback queue.** An item said long replies, thoughts, notices or prompts full of control characters
+  could exceed the size limit for one saved event and be dropped after a supervisor restart. This plan fixed the reply
+  case when it made room for the reply's observation time. The landing narrowed the item to thoughts, notices and
+  prompts, which remain.
+
+#### Left for later
+
+None of these is recorded anywhere else; ask if you want one.
+
+- No test draws the approval bar's new waiting time in the smallest pane, with or without a recording. The existing
+  small-pane tests use requests without a time. The label shares the title's first line, so a failure (the waiting time
+  cut off in a very small pane) is unlikely; the reviewers proposed the test as optional, and adding it would have meant
+  another round of layout checks.
+- Reviewers suggested optional tidy-ups: citing a few more existing tests in the rules they check, two rule citations
+  missing from the protocol module's list, and mentioning the new "output lost" notice in the protocol 110 history
+  entry. The landing monitor left these out rather than reopen the stack after its final checks, since citation-only
+  edits would have meant another round of checks. None makes a rule untrue; the protocol 110 history entry is incomplete
+  only in not naming the "output lost" notice.
+- The plan said no release note was needed, but the executor added a user-facing entry (reply ages and turn, tool and
+  approval times in Antigravity sessions), as every `feat` change must. Release curation decides whether it stays.
+- Code plans may not edit the docs pages, so describing reply ages and elapsed times waits for a docs refresh.
+
+#### Checks
+
+Checks run now, on the rebased stack on the latest main. The first set ran on the rebased stack before the landing's
+fixes; the GUI suite and Clippy ran again after them, since the clock fix is the one code change.
+
+- On an arm64 Linux test machine, `cargo clippy --locked --workspace --all-targets -- -D warnings` passed, before and
+  after the fixes.
+- On the same machine, `cargo nextest run --locked -p farhelm-gui --lib` passed 4669 tests before the fixes (run
+  45d52a7d-5373-487f-8e11-305ae53a70a1) and 4670 after them, including the new clock test (run
+  a173e468-e5c1-4d97-b810-ee6b445bae75), each with 4 skipped by design (golden generators that run through the golden
+  script instead).
+- On the same machine, `cargo nextest run --locked -p farhelm-supervisor --lib` passed 2140 tests, 12 skipped by design
+  (run 52cac9eb-6cdf-4c2b-92a6-377d344b6cce). The executor had run only the direct-agent part of this suite.
+- On the same machine, `cargo nextest run --locked -p farhelm-helm --lib` passed 2303 tests, 2 skipped by design (macOS
+  provisioning tests that need a real Mac); its version-mismatch tests follow the protocol constant (run
+  6b7ab15d-aefc-47a3-95d6-056dd899c447).
+- On the same machine, `cargo nextest run --locked -p farhelm-proto -p farhelm-helm-client --lib` passed 487 tests, 1
+  skipped by design, including the pinned protocol version test at 110 (run bf4c9838-f3a2-48cb-8481-69af66e07e6d).
+- On the same machine, the end-to-end direct-agent tests and the test that a peer one protocol version behind is refused
+  (`cargo nextest run --locked -p farhelm --test e2e`, filtered to the `direct_agents::` tests and
+  `a_peer_one_protocol_version_behind_is_refused_before_it_can_attach`) passed 31 tests through a real supervisor (run
+  11c9253e-007e-4626-ba62-50c79607539f). The login-shell check skipped itself because the machine has no zsh.
+- Locally, `python3 scripts/check-gui-goldens.py` passed without updating any image (run
+  34eb7975-3b02-471b-858f-1aacd0c9ade5).
+- `cargo fmt --all -- --check`, `python3 scripts/check-test-sleeps.py` (no unexplained delays),
+  `python3 releasing/check-changelog.py format`, `python3 scripts/check-agents-md.py` (no errors; one pre-existing
+  warning about a heading cited from the triage archive), `python3 -B scripts/spec-for check` (no errors),
+  `python3 -B scripts/todo-picker.py check` and `dprint check` on the changed Markdown, TOML and JSON files passed,
+  before and after the fixes.
+
+After the merge, the landing monitor confirmed that main matches the final checked tree outside the plan queue's own
+files.
+
+Reused: the executor's login-shell end-to-end check (run 70aa8e2a-01f9-4742-997f-e935292d33e4, on its first draft at
+303f41e2cfdd), because the test machine has no zsh. Its coverage still applies because neither voice dictation nor the
+landing's fixes touch how a session starts through a login shell. The landing reran in full the suites of the executor's
+other focused runs.
+
+Skipped: the full workspace suite and the desktop app's own crate tests. The plan and the landing's fixes change the
+protocol, supervisor and GUI crates, whose suites ran in full here, and the desktop app's crate has no code that depends
+on the protocol version. On-demand CI was not run; landing does not require it.
