@@ -128,9 +128,10 @@ consequences.
   before Allow; retained after `DR3` `DISAGREE` because `R-2G0T3` states what is ignored without stating why.
 
 - [`trailing-ask-bar-guard-arms-while-covered.md`](trailing-ask-bar-guard-arms-while-covered.md) —
-  `DirectAgentView::ask_bar` (`direct_agent/view.rs:3261`) arms `RenderedAsk` and spends its 400 ms `ASK_GUARD` while
-  covered by `reconnect_card` (not reset by `went_live()`), `inert_scrim` (not reset by `set_inert(false)`), a
-  modal/popover layer, an inactive window, or another tab/parked session.
+  `DirectAgentView::ask_bar` (`direct_agent/view.rs:3261,5433`) arms `RenderedAsk`, spends its 400 ms `ASK_GUARD`, and
+  satisfies `#5849`'s per-option `visible` `ActionFrame<bool>` gate (`R-K1HWE`) while covered by `reconnect_card` (not
+  reset by `went_live()`), `inert_scrim` (not reset by `set_inert(false)`), a modal/popover layer, an inactive window,
+  or another tab/parked session.
 
 - [`trailing-parked-direct-agent-keeps-armed-state.md`](trailing-parked-direct-agent-keeps-armed-state.md) —
   `SessionPane::park` and `tab_hidden` never clear `escape_frame` or `rendered_ask` and `park` omits
@@ -364,6 +365,16 @@ consequences.
   — Bulk Stop and suspend (`session_list/bulk_environment.rs:437-439`) skips `require_complete_stops` on press and quiet
   `after_activity` dispatch, silently turning a filtered-out marked target into an unstopped frozen bystander
   (`R-KS7NC`; borderline `high`/`other`).
+
+- [`trailing-delete-checkout-trash-missing-idle-guard.md`](trailing-delete-checkout-trash-missing-idle-guard.md) —
+  `delete_checkout_trash` (`farhelm-helm/src/sessions.rs:508-548`) omits `activity().mutation(req.host)`, letting idle
+  auto-suspend interrupt Trash deletion on standalone Tensorlake sandboxes with a lost-reply warning and freeze cleanup
+  until Resume (borderline `high`/`other`, elevated from reviewer's `other`).
+
+- [`trailing-settings-idle-notes-missing-aria-value.md`](trailing-settings-idle-notes-missing-aria-value.md) —
+  `settings-idle-help` (`settings/choices.rs:144`) and `tensorlake-usage-note` (`settings/tensorlake.rs:280`) set
+  `Role::Label` and `aria_label` without `aria_value`, leaving both billing/idle-timeout disclosures silent on macOS
+  VoiceOver and Linux AT-SPI (`R-R6TZG`; borderline `high`/`other`).
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
@@ -654,8 +665,8 @@ consequences.
   blocker list panics debug builds and drops a11y nodes in release builds.
 
 - [`trailing-config-replaced-stale-refusals.md`](trailing-config-replaced-stale-refusals.md) —
-  SettingsDialog::configuration_replaced leaves stale switch/radio refusals and lacks a generation guard for in-flight
-  spare/trust/hook reads.
+  `SettingsDialog::configuration_replaced` leaves stale switch/radio and `idle_auto_suspend` (`#5840`) refusals and
+  lacks a generation guard for in-flight spare/trust/hook reads.
 
 - [`trailing-config-update-clears-deferred-effort-unknown.md`](trailing-config-update-clears-deferred-effort-unknown.md)
   — config_option_update during startup clears unknown on deferred launch effort before the model change answers,
@@ -1136,3 +1147,8 @@ consequences.
   Maintainer tooling: `releasing/mac-vm-test/skydive_commands.py:187-188` (`before-remove`) does not verify
   `captured_conversation` on both remote sessions while `require_readded` (`skydive_commands.py:322-327`) does, causing
   a late failure after Remove/re-add.
+
+- [`trailing-direct-agent-refolded-read-splits-group.md`](trailing-direct-agent-refolded-read-splits-group.md) — Opening
+  and re-folding a member of an expanded direct-agent read/search group (`direct_agent/transcript.rs:1185-1225`) leaves
+  a stale `self.groups` choice that permanently splits the re-folded item out as a lone row beside the collapsed group
+  (`R-F20D9`).
