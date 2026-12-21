@@ -465,6 +465,7 @@ mod tests {
     /// care about.
     fn text(text: &str) -> DirectAgentOutput {
         DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: Some(10),
             text: text.to_string(),
         }
     }
@@ -509,7 +510,7 @@ mod tests {
                 DirectAgentOutput::TurnFinished {
                     turn: 1,
                     stop_reason: StopReason::EndTurn,
-                    finished_at_ms: 10,
+                    finished_at_ms: Some(10),
                 },
                 prompt(),
                 turn_started(),

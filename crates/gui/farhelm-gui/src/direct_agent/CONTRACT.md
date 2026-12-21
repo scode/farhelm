@@ -474,11 +474,12 @@ Only for a ready agent with a running turn, show the operation on one line in th
 - A pending permission request takes precedence (`waiting for your answer`).
 - Show the most recently reported unfinished tool's action and first title line. Consider the whole current run,
   including calls carried across a prompt (R-7SXR6). Take the latest report per stream ID before excluding finished
-  calls, so a repeated start neither counts twice nor resurfaces after a finish. An output gap invalidates earlier
-  activity until fresh evidence arrives. Count the other distinct unfinished calls as `(+N more)`. A tool announcement
-  alone establishes neither execution nor parallelism. Truncate the action as needed so the count, elapsed clock and
-  `plan n/m` fit even at the pane's 320 px floor. If the action would disappear, omit the turn number on screen before
-  reducing the header's text size. Keep the turn number in the accessible name.
+  calls, so a repeated start neither counts twice nor resurfaces after a finish. An output gap or other lost-continuity
+  signal (`OutputLost`, `TurnUncertain`, R-MG4R6) invalidates earlier activity until fresh evidence arrives. Count the
+  other distinct unfinished calls as `(+N more)`. A tool announcement alone establishes neither execution nor
+  parallelism. Truncate the action as needed so the count, elapsed clock and `plan n/m` fit even at the pane's 320 px
+  floor. If the action would disappear, omit the turn number on screen before reducing the header's text size. Keep the
+  turn number in the accessible name.
 - Show `thinking` only while a thought is the open turn's newest activity. A reply, gap or later tool event, including
   an update or finish applied in place to an earlier row, ends that indication. Plan updates and ordinary notices don't
   interrupt a thought.

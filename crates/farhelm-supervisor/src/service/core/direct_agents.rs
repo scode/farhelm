@@ -868,8 +868,11 @@ pub(super) fn restart_carry(
 /// exit included, is kept as it was.
 ///
 /// The closing events go at the end, where the separator follows them, so
-/// the earlier run's history stays in the order the agent produced it. A
-/// carried transcript from before this tidying (an older supervisor's
+/// the earlier run's history stays in the order the agent produced it.
+/// Restart never saw these calls end, so their cancellations carry no
+/// finish time.
+///
+/// A carried transcript from before this tidying (an older supervisor's
 /// Restart, or a frozen checkpoint golden, R-AE47K) still reaches viewers
 /// untidied; the desktop app closes such open calls at the separator too.
 fn tidy_carried(transcript: Vec<DirectAgentOutput>) -> Vec<DirectAgentOutput> {
@@ -901,6 +904,7 @@ fn tidy_carried(transcript: Vec<DirectAgentOutput>) -> Vec<DirectAgentOutput> {
             .map(|(_, id)| DirectAgentOutput::ToolCallFinished {
                 id,
                 outcome: ToolOutcome::Cancelled,
+                finished_at_ms: None,
                 body: None,
             }),
     );

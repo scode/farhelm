@@ -1,0 +1,46 @@
+{
+  "snapshot": {
+    "meta": {
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [
+            {
+              "id": "flash",
+              "name": "Flash"
+            },
+            {
+              "id": "pro",
+              "name": "Pro"
+            }
+          ],
+          "current": "flash",
+          "id": "model",
+          "name": "Model"
+        }
+      ],
+      "current_mode": "default",
+      "mid_turn_prompts": true,
+      "modes": [
+        {
+          "id": "default",
+          "name": "Default"
+        },
+        {
+          "id": "auto",
+          "name": "Auto"
+        }
+      ]
+    },
+    "phase": "ready",
+    "queued_prompts": [
+      {
+        "id": 1,
+        "text": "after the clear"
+      }
+    ],
+    "run": "unknown",
+    "t": "snapshot"
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 1011, conversation: Some(\"conv-2\"), yolo_latched: false, ended_before_opening: false }"
+}

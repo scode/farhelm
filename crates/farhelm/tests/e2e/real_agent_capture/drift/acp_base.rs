@@ -412,7 +412,7 @@ pub(super) async fn finish(
                 answer.clear();
                 started = true;
             }
-            Event::AssistantTextDelta { text } if started => answer.push_str(text),
+            Event::AssistantTextDelta { text, .. } if started => answer.push_str(text),
             _ => {}
         }
     }

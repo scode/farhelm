@@ -559,6 +559,18 @@ impl Transcript {
     /// here. A phase change adds no item, but can hide or show the current run's startup notices.
     fn add(&mut self, event: DirectAgentOutput) {
         self.event_number += 1;
+        // In a snapshot, use the loss marker to invalidate earlier activity even after the turn ends
+        // (R-MG4R6, R-6A50T).
+        let lost = matches!(
+            &event,
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::OutputLost,
+                ..
+            } | DirectAgentOutput::TurnUncertain { .. }
+        );
+        if lost {
+            self.last_gap = self.event_number;
+        }
         let separator = matches!(&event, DirectAgentOutput::Notice { kind: NoticeKind::Info, text } if text == RESTART_SEPARATOR);
         // A launch turn can start reasoning before the transition to ready. Neither that transition nor a plan
         // refresh or ordinary notice says anything about the agent's current work. Classify new events here too.
@@ -568,7 +580,8 @@ impl Transcript {
             | DirectAgentOutput::QueueUpdated { .. }
             | DirectAgentOutput::SessionMetaUpdated(_)
             | DirectAgentOutput::PlanUpdated { .. } => self.thinking,
-            DirectAgentOutput::Notice { .. } => self.thinking && !separator,
+            DirectAgentOutput::Notice { .. } => self.thinking && !separator && !lost,
+            DirectAgentOutput::TurnUncertain { .. } => false,
             DirectAgentOutput::Snapshot(_)
             | DirectAgentOutput::UserPrompt { .. }
             | DirectAgentOutput::AssistantTextDelta { .. }
@@ -611,7 +624,7 @@ impl Transcript {
                 }
                 self.push(Item::Prompt { text, attachments });
             }
-            DirectAgentOutput::AssistantTextDelta { text } => match self.items.last_mut() {
+            DirectAgentOutput::AssistantTextDelta { text, .. } => match self.items.last_mut() {
                 Some(Item::Reply(reply)) => {
                     reply.push_str(&text);
                     self.bytes += text.len();
@@ -640,6 +653,7 @@ impl Transcript {
                 title,
                 locations,
                 body,
+                ..
             } => self.push(Item::Tool(ToolCall {
                 id,
                 kind,
@@ -669,14 +683,14 @@ impl Transcript {
                     }
                 });
             }
-            DirectAgentOutput::ToolCallFinished { id, outcome, body } => {
-                self.update_tool(&id, true, |call| {
-                    call.outcome = Some(outcome);
-                    if let Some(body) = body {
-                        call.body = body;
-                    }
-                })
-            }
+            DirectAgentOutput::ToolCallFinished {
+                id, outcome, body, ..
+            } => self.update_tool(&id, true, |call| {
+                call.outcome = Some(outcome);
+                if let Some(body) = body {
+                    call.body = body;
+                }
+            }),
             DirectAgentOutput::PlanUpdated { entries } => self.plan = entries,
             DirectAgentOutput::PermissionRequested(request) => {
                 // A second waiting request under an ID already waiting keeps the first one's record: the bar shows
@@ -695,6 +709,7 @@ impl Transcript {
             DirectAgentOutput::PermissionResolved {
                 request_id,
                 outcome,
+                ..
             } => {
                 // Every waiting request under the ID goes, and its record with it, so nothing of a resolved request
                 // outlives its resolution but the record line below, which the item bounds trim like any other. A
@@ -722,10 +737,12 @@ impl Transcript {
                 self.turn = Some(ActiveTurn {
                     turn,
                     started_at_ms,
+                    uncertain: false,
                 });
                 self.last_started = self.turn;
                 self.push(Item::TurnStarted { turn });
             }
+            DirectAgentOutput::TurnUncertain { .. } => {}
             DirectAgentOutput::TurnFinished {
                 turn, stop_reason, ..
             } => {
@@ -1411,7 +1428,7 @@ impl Transcript {
             Item::Notice { kind, text } => {
                 let tone = match kind {
                     NoticeKind::Info | NoticeKind::CheckoutPrep => Tone::Dim,
-                    NoticeKind::Warning => Tone::Warning,
+                    NoticeKind::Warning | NoticeKind::OutputLost => Tone::Warning,
                     NoticeKind::Error => Tone::Error,
                 };
                 lines_into(rows, text, Mark::Notice, tone);
@@ -1619,11 +1636,12 @@ fn body_lines(part: &ToolBody, out: &mut Vec<BodyLine>) {
     }
 }
 
-/// What a resolution's record row needs of `request`: its title and options, without the action's locations and body.
+/// Keep the request title and options for the resolution row.
 /// A request carries its action whole (a diff can run to the supervisor's pending budget), and the waiting request
 /// already holds that whole copy for the ask bar, so the record, kept beside it until the resolution, holds none of it.
 fn resolution_record(request: &PermissionRequest) -> PermissionRequest {
     PermissionRequest {
+        requested_at_ms: None,
         request_id: request.request_id.clone(),
         tool_call: request.tool_call.clone(),
         title: request.title.clone(),
@@ -2090,6 +2108,7 @@ mod tests {
 
     fn read_call(id: &str) -> DirectAgentOutput {
         DirectAgentOutput::ToolCallStarted {
+            started_at_ms: None,
             id: id.into(),
             kind: ToolKind::Read,
             title: "src/main.rs".into(),
@@ -2102,6 +2121,7 @@ mod tests {
 
     fn finished(id: &str) -> DirectAgentOutput {
         DirectAgentOutput::ToolCallFinished {
+            finished_at_ms: None,
             id: id.into(),
             outcome: ToolOutcome::Completed,
             body: None,
@@ -2137,6 +2157,7 @@ mod tests {
         let mut t = Transcript::default();
         t.apply(snapshot(vec![
             DirectAgentOutput::ToolCallStarted {
+                started_at_ms: None,
                 id: "x".into(),
                 kind: ToolKind::Execute,
                 title: "exit 0".into(),
@@ -2158,10 +2179,12 @@ mod tests {
             vec![prompt("prompt")],
             vec![thought("thinking")],
             vec![DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
                 text: "reply".into(),
             }],
             vec![notice(NoticeKind::CheckoutPrep, "hidden")],
             vec![DirectAgentOutput::PermissionResolved {
+                resolved_at_ms: None,
                 request_id: "request".into(),
                 outcome: PermissionOutcome::Cancelled,
             }],
@@ -2174,7 +2197,7 @@ mod tests {
             vec![DirectAgentOutput::TurnFinished {
                 turn: 1,
                 stop_reason: StopReason::EndTurn,
-                finished_at_ms: 1,
+                finished_at_ms: Some(1),
             }],
             vec![DirectAgentOutput::Exited {
                 code: Some(0),
@@ -2184,6 +2207,7 @@ mod tests {
             vec![
                 read_call("middle"),
                 DirectAgentOutput::ToolCallFinished {
+                    finished_at_ms: None,
                     id: "middle".into(),
                     outcome: ToolOutcome::Failed,
                     body: None,
@@ -2192,6 +2216,7 @@ mod tests {
             vec![
                 read_call("middle"),
                 DirectAgentOutput::ToolCallFinished {
+                    finished_at_ms: None,
                     id: "middle".into(),
                     outcome: ToolOutcome::Cancelled,
                     body: None,
@@ -2214,6 +2239,7 @@ mod tests {
     /// A short tool with a distinct title, so an expanded group can be checked by the order of its members.
     fn tool(id: &str, kind: ToolKind) -> DirectAgentOutput {
         DirectAgentOutput::ToolCallStarted {
+            started_at_ms: None,
             id: id.into(),
             kind,
             title: id.into(),
@@ -2396,6 +2422,7 @@ mod tests {
         for event in [
             finished("omitted"),
             DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
                 text: "reply".into(),
             },
             DirectAgentOutput::OutputGap { omitted: None },
@@ -2417,6 +2444,7 @@ mod tests {
                 unreachable!()
             };
             state.turn = Some(ActiveTurn {
+                uncertain: false,
                 turn: 1,
                 started_at_ms: 0,
             });
@@ -2495,8 +2523,14 @@ mod tests {
         for event in [
             DirectAgentOutput::ThoughtDelta { text: "hm".into() },
             DirectAgentOutput::ThoughtDelta { text: "m".into() },
-            DirectAgentOutput::AssistantTextDelta { text: "Hel".into() },
-            DirectAgentOutput::AssistantTextDelta { text: "lo".into() },
+            DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
+                text: "Hel".into(),
+            },
+            DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
+                text: "lo".into(),
+            },
         ] {
             transcript.apply(event);
         }
@@ -2542,6 +2576,7 @@ mod tests {
         assert_eq!(transcript.open(&transcript.items()[0]), Some(false));
 
         transcript.apply(DirectAgentOutput::ToolCallStarted {
+            started_at_ms: None,
             id: "t2".into(),
             kind: ToolKind::Edit,
             title: "src/lib.rs".into(),
@@ -2620,6 +2655,7 @@ mod tests {
         let appended = |t: &Transcript| t.rows().len().cast_signed() - t.fold_rows();
         let events = vec![
             DirectAgentOutput::ToolCallStarted {
+                started_at_ms: None,
                 id: "r1".into(),
                 kind: ToolKind::Read,
                 title: "the plan".into(),
@@ -2633,6 +2669,7 @@ mod tests {
                 body: body(5),
             },
             DirectAgentOutput::ToolCallFinished {
+                finished_at_ms: None,
                 id: "r1".into(),
                 outcome: ToolOutcome::Completed,
                 body: body(7),
@@ -2667,6 +2704,7 @@ mod tests {
         assert_eq!(appended(&transcript), 6, "opening it adds nothing new");
         let untoggled = [
             DirectAgentOutput::ToolCallStarted {
+                started_at_ms: None,
                 id: "r2".into(),
                 kind: ToolKind::Read,
                 title: "the notes".into(),
@@ -2674,6 +2712,7 @@ mod tests {
                 body: body(3).unwrap(),
             },
             DirectAgentOutput::ToolCallFinished {
+                finished_at_ms: None,
                 id: "r2".into(),
                 outcome: ToolOutcome::Completed,
                 body: None,
@@ -2700,6 +2739,7 @@ mod tests {
             "nor does a rebuild of the same events"
         );
         transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: "done".into(),
         });
         assert_eq!(appended(&transcript), 11, "a reply after it is one new row");
@@ -2746,6 +2786,7 @@ mod tests {
             (Some(file.clone()), file.trim_end_matches('\n').to_owned()),
         ];
         let request = |old_text: Option<String>, new_text: String| PermissionRequest {
+            requested_at_ms: None,
             request_id: "r1".into(),
             tool_call: None,
             title: "Edit".into(),
@@ -2823,6 +2864,7 @@ mod tests {
             }];
             let mut transcript = Transcript::default();
             transcript.apply(DirectAgentOutput::ToolCallStarted {
+                started_at_ms: None,
                 id: "e1".into(),
                 kind: ToolKind::Edit,
                 title: "Makefile".into(),
@@ -2837,6 +2879,7 @@ mod tests {
             expected.extend(lines.iter().map(|line| (*line).to_owned()));
             assert_eq!(texts(&rows[1..]), expected, "drawer: {old:?} -> {new:?}");
             let request = PermissionRequest {
+                requested_at_ms: None,
                 request_id: "r1".into(),
                 tool_call: None,
                 title: "Edit".into(),
@@ -2865,6 +2908,7 @@ mod tests {
     fn an_answered_ask_leaves_one_record_line() {
         let mut transcript = Transcript::default();
         let request = PermissionRequest {
+            requested_at_ms: None,
             request_id: "r1".into(),
             tool_call: None,
             title: "rm -rf build".into(),
@@ -2879,6 +2923,7 @@ mod tests {
         transcript.apply(DirectAgentOutput::PermissionRequested(request));
         assert!(transcript.ask().is_some());
         transcript.apply(DirectAgentOutput::PermissionResolved {
+            resolved_at_ms: None,
             request_id: "r1".into(),
             outcome: PermissionOutcome::Selected {
                 option_id: "o1".into(),
@@ -2893,6 +2938,7 @@ mod tests {
     /// A request `request_id` titled `title`, with the one option `o1` labelled `label`.
     fn asked(request_id: &str, title: &str, label: &str) -> PermissionRequest {
         PermissionRequest {
+            requested_at_ms: None,
             request_id: request_id.into(),
             tool_call: None,
             title: title.into(),
@@ -2912,6 +2958,7 @@ mod tests {
         request_id: &str,
     ) -> (RowText, Option<String>) {
         transcript.apply(DirectAgentOutput::PermissionResolved {
+            resolved_at_ms: None,
             request_id: request_id.into(),
             outcome: PermissionOutcome::Selected {
                 option_id: "o1".into(),
@@ -2966,6 +3013,7 @@ mod tests {
             ..match snapshot(vec![
                 DirectAgentOutput::PermissionRequested(asked("r1", "rm build", "Allow")),
                 DirectAgentOutput::PermissionResolved {
+                    resolved_at_ms: None,
                     request_id: "r1".into(),
                     outcome: PermissionOutcome::Selected {
                         option_id: "o1".into(),
@@ -3003,6 +3051,7 @@ mod tests {
         transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
             pending_permissions: vec![asked("r1", "rm src", "Go")],
             ..match snapshot(vec![DirectAgentOutput::PermissionResolved {
+                resolved_at_ms: None,
                 request_id: "r1".into(),
                 outcome: PermissionOutcome::Selected {
                     option_id: "o1".into(),
@@ -3062,6 +3111,7 @@ mod tests {
         let mut transcript = Transcript::default();
         let new_text: String = (0..20).map(|n| format!("line {n}\n")).collect();
         transcript.apply(DirectAgentOutput::ToolCallStarted {
+            started_at_ms: None,
             id: "e1".into(),
             kind: ToolKind::Edit,
             title: "src/lib.rs".into(),
@@ -3121,7 +3171,7 @@ mod tests {
         transcript.apply(DirectAgentOutput::TurnFinished {
             turn: 4,
             stop_reason: StopReason::EndTurn,
-            finished_at_ms: 2_000,
+            finished_at_ms: Some(2_000),
         });
         assert_eq!(transcript.turn(), None);
         assert_eq!(transcript.last_turn(), Some(4));
@@ -3139,6 +3189,7 @@ mod tests {
         let mut transcript = Transcript::default();
         transcript.apply(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
             turn: Some(ActiveTurn {
+                uncertain: false,
                 turn: 7,
                 started_at_ms: 0,
             }),
@@ -3187,11 +3238,12 @@ mod tests {
         let finished = |turn: u64| DirectAgentOutput::TurnFinished {
             turn,
             stop_reason: StopReason::EndTurn,
-            finished_at_ms: 2_000,
+            finished_at_ms: Some(2_000),
         };
         transcript.apply(finished(1));
         transcript.apply(thought("after turn 1"));
         transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: "between".into(),
         });
         transcript.apply(finished(2));
@@ -3233,6 +3285,7 @@ mod tests {
             started(1, 5_000),
             thought("new first"),
             DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
                 text: "between".into(),
             },
             thought("new second"),
@@ -3354,6 +3407,7 @@ mod tests {
         transcript.apply(prompt("b"));
         assert!(transcript.settling_startup_prompt());
         transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: "earlier".into(),
         });
         assert!(!transcript.settling_startup_prompt());
@@ -3446,7 +3500,7 @@ mod tests {
             transcript.apply(DirectAgentOutput::TurnFinished {
                 turn,
                 stop_reason: StopReason::EndTurn,
-                finished_at_ms: turn,
+                finished_at_ms: Some(turn),
             });
         }
         assert!(transcript.trimmed_rows() > 0, "the premise: a trim came");
@@ -3576,6 +3630,7 @@ mod tests {
     fn a_multi_line_title_heads_its_drawer_and_leads_its_body() {
         let mut transcript = Transcript::default();
         transcript.apply(DirectAgentOutput::ToolCallStarted {
+            started_at_ms: None,
             id: "x1".into(),
             kind: ToolKind::Execute,
             title: "make\nrm -rf build".into(),
@@ -3587,6 +3642,7 @@ mod tests {
         let mut transcript = Transcript::default();
         let output: String = (0..12).map(|n| format!("out {n}\n")).collect();
         transcript.apply(DirectAgentOutput::ToolCallStarted {
+            started_at_ms: None,
             id: "x2".into(),
             kind: ToolKind::Execute,
             title: "printf 'first line'\nprintf 'second line'\nprintf 'third line'".into(),
@@ -3606,6 +3662,7 @@ mod tests {
 
         let mut transcript = Transcript::default();
         transcript.apply(DirectAgentOutput::ToolCallStarted {
+            started_at_ms: None,
             id: "r1".into(),
             kind: ToolKind::Read,
             title: "cat a.txt\ncat b.txt".into(),
@@ -3634,6 +3691,7 @@ mod tests {
                 attachments: Vec::new(),
             },
             DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
                 text: "## Plan\n**do** it with `make`\n2 ** 3\n```sh\nmake all\n```\n".into(),
             },
         ]));
@@ -3753,6 +3811,7 @@ mod tests {
     #[test]
     fn a_trim_keeps_the_current_runs_startup_notices_while_they_show() {
         let reply = |n: usize| DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: format!("{n:04}{}", "x".repeat(100_000)),
         };
         let mut transcript = Transcript::default();
@@ -3817,6 +3876,7 @@ mod tests {
     #[test]
     fn a_restart_closes_the_earlier_runs_open_tool_calls() {
         let edit = |id: &str| DirectAgentOutput::ToolCallStarted {
+            started_at_ms: None,
             id: id.into(),
             kind: ToolKind::Edit,
             title: "src/lib.rs".into(),
@@ -3932,7 +3992,7 @@ mod tests {
         transcript.apply(DirectAgentOutput::TurnFinished {
             turn: 4,
             stop_reason: StopReason::EndTurn,
-            finished_at_ms: 1,
+            finished_at_ms: Some(1),
         });
         assert!(
             !transcript.fresh_run(),
@@ -4011,6 +4071,7 @@ mod tests {
                 .collect()
         };
         let resolved = DirectAgentOutput::PermissionResolved {
+            resolved_at_ms: None,
             request_id: "p0".into(),
             outcome: PermissionOutcome::Selected {
                 option_id: "o1".into(),
@@ -4063,6 +4124,7 @@ mod tests {
     #[test]
     fn a_new_runs_request_shows_none_of_an_earlier_runs_call_under_its_id() {
         let earlier = DirectAgentOutput::ToolCallStarted {
+            started_at_ms: None,
             id: "t1".into(),
             kind: ToolKind::Edit,
             title: "Edit a.rs".into(),
@@ -4077,6 +4139,7 @@ mod tests {
             }],
         };
         let request = PermissionRequest {
+            requested_at_ms: None,
             request_id: "p0".into(),
             tool_call: Some("t1".into()),
             title: "Edit b.rs".into(),

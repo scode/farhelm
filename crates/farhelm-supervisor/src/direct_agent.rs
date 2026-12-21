@@ -51,7 +51,7 @@ use driver::{DirectAgentDriver, LaunchPlan};
 
 pub(crate) use runtime::{DirectAgentHandle, DirectEventBatch, DirectStatus};
 
-/// The protocol name checkpoints (formats 1 to 4) record for the ACP
+/// The protocol name checkpoints (formats 1 to 5) record for the ACP
 /// driver.
 pub(crate) const PROTOCOL_ACP: &str = "acp";
 

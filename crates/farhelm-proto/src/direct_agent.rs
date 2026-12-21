@@ -144,11 +144,11 @@ macro_rules! bound {
 /// One supervisor-to-viewer message on a direct-agent stream.
 ///
 /// An attach's catch-up is one [`DirectAgentOutput::Snapshot`], then the ordinary `ReplayComplete` marker, then live
-/// events: nothing is replayed after the snapshot, so whatever happened before the attach is in it. Every event other
-/// than the snapshot, [`DirectAgentOutput::PhaseChanged`] and [`DirectAgentOutput::QueueUpdated`] can also appear
-/// inside a snapshot's transcript, so a viewer renders replayed and live events with the same code. Those three
-/// describe the session's state rather than its conversation: the snapshot's own `phase` and `queued_prompts` carry
-/// what a replayed phase change or queue update would have said.
+/// events. The snapshot carries the current phase, queue and turn, so its transcript excludes snapshots and the
+/// live-only [`DirectAgentOutput::PhaseChanged`], [`DirectAgentOutput::QueueUpdated`] and [`DirectAgentOutput::TurnUncertain`].
+///
+/// Optional times are Unix milliseconds when the supervisor observed the event live. A missing time stays unknown.
+/// Replaying a conversation, catching up with a host's journal or drawing an event never dates it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum DirectAgentOutput {
@@ -163,12 +163,20 @@ pub enum DirectAgentOutput {
         attachments: Vec<String>,
     },
     /// More of the agent's visible reply.
-    AssistantTextDelta { text: String },
+    AssistantTextDelta {
+        text: String,
+        /// A reply block takes its last chunk's time, even if that clears an earlier observation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        observed_at_ms: Option<u64>,
+    },
     /// More of the agent's reasoning, which the viewer shows collapsed.
     ThoughtDelta { text: String },
     /// The agent started a tool call.
     ToolCallStarted {
         id: String,
+        /// Absent for a call first seen complete. Repeated starts never reset the original time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started_at_ms: Option<u64>,
         kind: ToolKind,
         title: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -189,19 +197,24 @@ pub enum DirectAgentOutput {
     /// A tool call ended. A present body replaces the old one.
     ToolCallFinished {
         id: String,
+        /// Only the first completion counts. A call first seen complete has neither endpoint.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        finished_at_ms: Option<u64>,
         outcome: ToolOutcome,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<Vec<ToolBody>>,
     },
     /// The agent's plan, whole: each update replaces the previous plan.
     PlanUpdated { entries: Vec<PlanEntry> },
-    /// The agent asks the user to choose before it goes on (the session's status while it waits: R-CGZ9J). The
+    /// The agent asks the user to choose before it goes on (see R-N40W8 for how the viewer presents the request). The
     /// viewer answers with [`DirectAgentInput::RespondPermission`] naming one of `options`.
     PermissionRequested(PermissionRequest),
     /// A permission request was answered or withdrawn, from this viewer, another, or the agent itself.
     PermissionResolved {
         request_id: String,
         outcome: PermissionOutcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resolved_at_ms: Option<u64>,
     },
     /// The agent began working on a prompt.
     TurnStarted {
@@ -211,11 +224,16 @@ pub enum DirectAgentOutput {
         /// from an earlier run's turn of the same number (R-6A50T, R-W4Y0S).
         started_at_ms: u64,
     },
+    /// Lost output makes this turn's elapsed time unreliable through its end, even if no gap row survives.
+    /// Live only. Reattaching viewers get [`ActiveTurn::uncertain`] instead.
+    TurnUncertain { turn: u64 },
     /// The agent finished a turn and waits for the next prompt.
     TurnFinished {
         turn: u64,
         stop_reason: StopReason,
-        finished_at_ms: u64,
+        /// Absent after lost continuity or a synthetic close so replay cannot revive a duration.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        finished_at_ms: Option<u64>,
     },
     /// The session's advertised modes, configuration options and commands changed; the new value replaces the old.
     SessionMetaUpdated(SessionMeta),
@@ -308,8 +326,8 @@ pub struct DirectAgentSnapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued_prompts: Vec<QueuedPrompt>,
     /// The most recent transcript events that fit, oldest first, led while the phase is starting or failed by a
-    /// bounded prefix of the current run's checkout-preparation notices (R-6A50T). Never holds a snapshot or a phase
-    /// change.
+    /// bounded prefix of the current run's checkout-preparation notices (R-6A50T). Excludes snapshots and live-only
+    /// events (see [`DirectAgentOutput`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub transcript: Vec<DirectAgentOutput>,
     /// Events before or between those in `transcript` exist but are not here (R-6A50T): the supervisor's transcript
@@ -337,7 +355,10 @@ pub struct QueuedPrompt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActiveTurn {
     pub turn: u64,
+    /// The original start still identifies the turn across reattachments even when elapsed time is unknown.
     pub started_at_ms: u64,
+    /// Lost output may have hidden the end of this turn. Trimming the transcript alone never sets this.
+    pub uncertain: bool,
 }
 
 /// What a tool call does, coarsely, for the viewer's icon and default folding (which the desktop app's direct-agent
@@ -436,6 +457,10 @@ pub struct PermissionRequest {
     pub body: Vec<ToolBody>,
     /// The choices, in the agent's order. An answer names one by its ID, never by position (R-N40W8).
     pub options: Vec<PermissionOption>,
+    /// Unix milliseconds when the supervisor observed the request live. A snapshot may omit this to fit the
+    /// exact actions and choices of every pending request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_at_ms: Option<u64>,
 }
 
 /// One answer a permission request offers.
@@ -567,6 +592,9 @@ pub enum NoticeKind {
     /// Output from preparing a managed checkout before the agent started.
     CheckoutPrep,
     Warning,
+    /// A warning that marks a break in observed activity. It survives
+    /// replay even after the affected turn ends.
+    OutputLost,
     Error,
 }
 
@@ -625,6 +653,13 @@ impl DirectAgentOutput {
                         DirectAgentOutput::QueueUpdated { .. } => {
                             return Err(bound!("a snapshot's transcript holds a queue update"));
                         }
+                        // A turn number can recur across runs. Only the snapshot's active turn can say whether
+                        // the current turn lost continuity.
+                        DirectAgentOutput::TurnUncertain { .. } => {
+                            return Err(bound!(
+                                "a snapshot's transcript holds a turn uncertainty update"
+                            ));
+                        }
                         _ => event.validate()?,
                     }
                 }
@@ -634,6 +669,7 @@ impl DirectAgentOutput {
             | DirectAgentOutput::ThoughtDelta { .. }
             | DirectAgentOutput::Notice { .. }
             | DirectAgentOutput::TurnStarted { .. }
+            | DirectAgentOutput::TurnUncertain { .. }
             | DirectAgentOutput::TurnFinished { .. }
             | DirectAgentOutput::OutputGap { .. }
             | DirectAgentOutput::Exited { .. }
@@ -678,6 +714,7 @@ impl DirectAgentOutput {
             DirectAgentOutput::PermissionResolved {
                 request_id,
                 outcome,
+                ..
             } => {
                 check_id("permission request id", request_id)?;
                 match outcome {
@@ -700,6 +737,27 @@ impl DirectAgentOutput {
 }
 
 impl PermissionRequest {
+    /// Whether the answer target, exact action and ordered choices still match.
+    /// Only the observation time may differ. See R-K1HWE and R-N40W8 for use on reconnect.
+    pub fn same_ask_content(&self, other: &Self) -> bool {
+        // Keep this exhaustive so adding a field forces a decision about its effect on consent.
+        let Self {
+            request_id,
+            tool_call,
+            title,
+            locations,
+            body,
+            options,
+            requested_at_ms: _,
+        } = self;
+        request_id == &other.request_id
+            && tool_call == &other.tool_call
+            && title == &other.title
+            && locations == &other.locations
+            && body == &other.body
+            && options == &other.options
+    }
+
     /// Check the request's identifiers, labels, action and option list; a request with no option could never be
     /// answered. The title and the body's text are bounded by the message size alone, as a tool call's body is: the
     /// action is shown whole or not at all.

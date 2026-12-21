@@ -133,7 +133,7 @@ use serde_json::{Value, json};
 
 use super::QueuedPromptIds;
 use super::antigravity::AcpAdapter;
-use super::checkpoint::{FORMAT_V1, FORMAT_V3, FORMAT_V4};
+use super::checkpoint::{FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5};
 use super::driver::{
     DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OutboundKind, Rehydrate,
     StepBound, held_prompt_label, is_false,
@@ -154,10 +154,10 @@ pub(crate) const ACP_PROTOCOL_VERSION: u64 = 1;
 pub(crate) const MAX_PENDING_PERMISSIONS: usize = 8;
 
 /// The most bytes the pending permission requests take together, encoded
-/// as a snapshot carries them (`permission_bytes`). The count bound alone
+/// as a snapshot carries them ([`fit_permissions`]). The count bound alone
 /// does not bound their size: a request may carry 64 options whose labels,
 /// made of control characters, encode to six times their length. A request
-/// that would take the pending set past this is answered as cancelled at
+/// that exceeds the budget even without times is answered as cancelled at
 /// once, with a notice; an ordinary request takes a few hundred bytes.
 ///
 /// Every snapshot lists the pending requests whole (a viewer must be able
@@ -362,12 +362,13 @@ const STEP_BOUND: StepBound = StepBound {
 // ---- State --------------------------------------------------------------------
 
 /// The ACP driver's checkpointed state. Part of checkpoint formats 1 to
-/// 4: frozen within a format, so a field is never changed or removed,
+/// 5: frozen within a format, so a field is never changed or removed,
 /// and a new variant of one of its enums, or a new field, is a new format
 /// (`super::checkpoint`; format 2 added [`Phase::Clearing`] and
 /// [`Call::NewConversation`]; format 3 replaced `open_tools` with
 /// `run_tag`, `next_call` and `calls`. Format 4 added saved settings and
-/// the pending choice and fallback flags, see [`state_fits_format`]). Fields of
+/// the pending choice and fallback flags. Format 5 added a pending
+/// request's observation time, see [`state_fits_format`]). Fields of
 /// the stream's own types (`meta`, `plan`) are read tolerantly: a later
 /// stream format that cannot read an older one costs the advertised choices
 /// until the agent advertises them again, never the session.
@@ -721,6 +722,10 @@ struct PermissionWait {
     /// it ([`state_fits_format`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     details: Option<Details>,
+    /// The wait can outlive the transcript row that announced it. Older
+    /// checkpoints, replay and a tight permission budget leave it undated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    requested_at_ms: Option<u64>,
 }
 
 /// The locations and body of an action as the agent gave them, a diff
@@ -1404,12 +1409,7 @@ impl AcpDriver {
         }
         // Pending requests are listed whole in every snapshot too, so they
         // are held to the byte budget `on_request` keeps.
-        let permission_bytes = state
-            .permissions
-            .iter()
-            .map(permission_bytes)
-            .fold(0usize, usize::saturating_add);
-        if permission_bytes > MAX_PENDING_PERMISSION_BYTES {
+        if let Err(permission_bytes) = fit_permissions(state.permissions.iter_mut()) {
             return Err(format!(
                 "{permission_bytes} bytes of pending permission requests, over \
                  {MAX_PENDING_PERMISSION_BYTES}"
@@ -1514,6 +1514,15 @@ impl AcpDriver {
             .requests
             .iter()
             .any(|request| matches!(request.call, Call::LoadSession { .. }))
+    }
+
+    /// The host is live while session/load sends historical output.
+    /// Suppress the whole step, including the answer or failure that
+    /// ends replay. A prompt dispatched here still starts at now_ms.
+    fn omit_replay_time(&self, out: &mut Effects) {
+        if self.loading() {
+            out.event_time = None;
+        }
     }
 
     /// Whether the agent advertised a way to continue a conversation
@@ -3027,6 +3036,9 @@ impl AcpDriver {
                 call.unshowable = false;
                 out.event(DirectAgentOutput::ToolCallFinished {
                     id: call.id.clone(),
+                    // The turn ended, but we never saw this tool finish. It may
+                    // even have ended in a gap before a superseding prompt.
+                    finished_at_ms: None,
                     outcome: ToolOutcome::Cancelled,
                     body: None,
                 });
@@ -3051,7 +3063,9 @@ impl AcpDriver {
         out.event(DirectAgentOutput::TurnFinished {
             turn: turn.turn,
             stop_reason,
-            finished_at_ms: now_ms,
+            // The real end could have fallen in the gap. This includes
+            // a local cancel or a new prompt superseding the turn.
+            finished_at_ms: out.event_time.filter(|_| !turn.uncertain),
         });
         if how == TurnEnd::Over {
             self.send_queued(now_ms, out);
@@ -3071,6 +3085,7 @@ impl AcpDriver {
                 );
             }
             out.event(DirectAgentOutput::PermissionResolved {
+                resolved_at_ms: out.event_time,
                 request_id: wait.request_id,
                 outcome: PermissionOutcome::Cancelled,
             });
@@ -3561,7 +3576,8 @@ impl AcpDriver {
                 kind: option.kind.clone(),
             })
             .collect();
-        let wait = PermissionWait {
+        let mut wait = PermissionWait {
+            requested_at_ms: out.event_time,
             rpc_id: id,
             request_id,
             tool_call,
@@ -3575,13 +3591,7 @@ impl AcpDriver {
             options,
             details: Some(details),
         };
-        let pending_bytes = self
-            .state
-            .permissions
-            .iter()
-            .map(permission_bytes)
-            .fold(0usize, usize::saturating_add);
-        if pending_bytes.saturating_add(permission_bytes(&wait)) > MAX_PENDING_PERMISSION_BYTES {
+        if fit_permissions(self.state.permissions.iter_mut().chain([&mut wait])).is_err() {
             cancel_permission(
                 wait.rpc_id,
                 "with more text than Farhelm holds for the requests waiting on the user",
@@ -3607,15 +3617,18 @@ impl AcpDriver {
         // the one `remember_call` mints now.
         let call = match (fresh, key, &wait.tool_call) {
             (true, Some(key), _) => {
-                let id = self.remember_call(key, true);
-                debug_assert_eq!(wait.tool_call.as_deref(), Some(id.as_str()));
                 // A request about a call the transcript has not seen yet
                 // starts its drawer when it brings anything to show in one
-                // (a diff, a command, the paths it touches). The start finds
-                // the call just remembered running, and takes its ID.
-                if params.tool_call.content.is_some() || params.tool_call.locations.is_some() {
-                    self.start_tool(&params.tool_call, out);
-                }
+                // (a diff, a command, the paths it touches). Let start_tool
+                // mint the ID so it can distinguish this first observation
+                // from a repeated start (R-5B6V2).
+                let id =
+                    if params.tool_call.content.is_some() || params.tool_call.locations.is_some() {
+                        self.start_tool(&params.tool_call, out)
+                    } else {
+                        self.remember_call(key, true)
+                    };
+                debug_assert_eq!(wait.tool_call.as_deref(), Some(id.as_str()));
                 Some(id)
             }
             (false, _, Some(id)) => {
@@ -3666,7 +3679,10 @@ impl AcpDriver {
                 let text = update.get("content").and_then(content_text);
                 match (kind.as_str(), text) {
                     ("agent_message_chunk", Some(text)) => {
-                        out.event(DirectAgentOutput::AssistantTextDelta { text });
+                        out.event(DirectAgentOutput::AssistantTextDelta {
+                            text,
+                            observed_at_ms: out.event_time,
+                        });
                     }
                     ("agent_thought_chunk", Some(text)) => {
                         out.event(DirectAgentOutput::ThoughtDelta { text });
@@ -3859,10 +3875,17 @@ impl AcpDriver {
     /// A start describes the call afresh, so the action the call keeps for
     /// later permission requests is what this start gives, a field it
     /// leaves out being empty.
-    fn start_tool(&mut self, fields: &ToolCallFields, out: &mut Effects) {
+    ///
+    /// Only a first report of a running call establishes its start time.
+    /// Repeating a start must never replace an unknown or trimmed start,
+    /// but it can supply the first finish. A single report of a completed
+    /// call gives neither endpoint of a measurable span (R-MG4R6).
+    fn start_tool(&mut self, fields: &ToolCallFields, out: &mut Effects) -> String {
         let key = tool_wire_id(fields.tool_call_id.as_deref().unwrap_or(""));
         let outcome = tool_outcome(fields.status.as_deref());
-        let id = match self.running_call(&key) {
+        let running = self.running_call(&key);
+        let repeated = running.is_some();
+        let id = match running {
             Some(id) => {
                 let id = id.to_string();
                 if outcome.is_some()
@@ -3876,6 +3899,7 @@ impl AcpDriver {
         };
         self.note_report(&id, Some(&CallAction::default()), fields);
         out.event(DirectAgentOutput::ToolCallStarted {
+            started_at_ms: out.event_time.filter(|_| !repeated && outcome.is_none()),
             id: id.clone(),
             kind: tool_kind(fields.kind.as_deref()),
             title: clamp_label(fields.title.as_deref().unwrap_or("")),
@@ -3892,11 +3916,13 @@ impl AcpDriver {
         });
         if let Some(outcome) = outcome {
             out.event(DirectAgentOutput::ToolCallFinished {
-                id,
+                id: id.clone(),
+                finished_at_ms: out.event_time.filter(|_| repeated),
                 outcome,
                 body: None,
             });
         }
+        id
     }
 
     /// Apply a `tool_call_update` to the newest call under its ID, running or
@@ -3917,6 +3943,7 @@ impl AcpDriver {
         let Some(call) = self.newest_call(&key) else {
             return;
         };
+        let was_running = call.running;
         if outcome.is_some() {
             call.running = false;
         }
@@ -3925,7 +3952,14 @@ impl AcpDriver {
             Some(outcome) => {
                 let body = fields.content.as_ref().map(|content| tool_body(content));
                 self.keep_action(&id, None, false);
-                out.event(DirectAgentOutput::ToolCallFinished { id, outcome, body });
+                // A late report can still carry content for the drawer,
+                // but cannot date the call's end a second time.
+                out.event(DirectAgentOutput::ToolCallFinished {
+                    id,
+                    outcome,
+                    body,
+                    finished_at_ms: out.event_time.filter(|_| was_running),
+                });
             }
             None => {
                 if fields.title.is_some() || fields.locations.is_some() || fields.content.is_some()
@@ -4035,6 +4069,7 @@ impl AcpDriver {
             .into_iter()
             .filter(|call| call.running)
             .map(|call| DirectAgentOutput::ToolCallFinished {
+                finished_at_ms: None,
                 id: call.id,
                 outcome: ToolOutcome::Cancelled,
                 body: None,
@@ -4165,6 +4200,7 @@ impl DirectAgentDriver for AcpDriver {
         end_offset: u64,
     ) {
         self.line_end = end_offset;
+        self.omit_replay_time(out);
         let message = match serde_json::from_slice::<Value>(line) {
             Ok(Value::Object(message)) => message,
             _ => {
@@ -4231,6 +4267,7 @@ impl DirectAgentDriver for AcpDriver {
         now_ms: u64,
         out: &mut Effects,
     ) -> Result<(), String> {
+        self.omit_replay_time(out);
         match input {
             DirectAgentInput::SendPrompt { text, attachments } => {
                 if let Phase::Failed { .. } = self.state.phase {
@@ -4344,6 +4381,7 @@ impl DirectAgentDriver for AcpDriver {
                         out,
                     );
                     out.event(DirectAgentOutput::PermissionResolved {
+                        resolved_at_ms: out.event_time,
                         request_id: wait.request_id,
                         outcome: PermissionOutcome::Cancelled,
                     });
@@ -4357,6 +4395,7 @@ impl DirectAgentDriver for AcpDriver {
                              "result": { "outcome": { "outcome": "selected", "optionId": option.acp_id } } }),
                 );
                 out.event(DirectAgentOutput::PermissionResolved {
+                    resolved_at_ms: out.event_time,
                     request_id: wait.request_id,
                     outcome: PermissionOutcome::Selected { option_id },
                 });
@@ -4419,6 +4458,7 @@ impl DirectAgentDriver for AcpDriver {
         now_ms: u64,
         out: &mut Effects,
     ) {
+        self.omit_replay_time(out);
         // A gap before `begin` is no loss to the protocol: nothing was
         // sent, so no answer can be among the lost bytes, and the agent
         // host's journal is shared with stderr under one cap, which a
@@ -4476,8 +4516,11 @@ impl DirectAgentDriver for AcpDriver {
         self.retire_setting_changes(out);
         if let Some(turn) = self.state.turn.as_mut() {
             turn.uncertain = true;
+            // A dropped possible answer follows this same path without
+            // an OutputGap row. Viewers need the signal either way.
+            out.event(DirectAgentOutput::TurnUncertain { turn: turn.turn });
             out.notice(
-                NoticeKind::Warning,
+                NoticeKind::OutputLost,
                 "some of the agent's output was lost; if the turn seems stuck, cancel it"
                     .to_string(),
             );
@@ -4506,6 +4549,7 @@ impl DirectAgentDriver for AcpDriver {
     }
 
     fn on_end(&mut self, now_ms: u64, out: &mut Effects) {
+        self.omit_replay_time(out);
         // An agent that dies mid-replay (a damaged conversation that crashes
         // its load, say) must not take the carried transcript with it.
         self.abandon_load(out);
@@ -4624,6 +4668,7 @@ impl DirectAgentDriver for AcpDriver {
         DriverView {
             phase: self.phase(),
             turn: self.state.turn.as_ref().map(|turn| ActiveTurn {
+                uncertain: turn.uncertain,
                 turn: turn.turn,
                 started_at_ms: turn.started_at_ms,
             }),
@@ -4667,6 +4712,8 @@ impl DirectAgentDriver for AcpDriver {
     }
 
     fn save(&self) -> Value {
+        // Admission and restore both fit the exact list we persist here.
+        // Removing a request can only reduce the sum (R-2G0T3).
         serde_json::to_value(&self.state).expect("the driver's state always encodes")
     }
 }
@@ -4737,12 +4784,26 @@ fn is_zero(position: &u64) -> bool {
 /// `open_tools` and never the others; `open_tools`, or a
 /// missing format 3 field, under format 3 or later; saved choices or their
 /// position before format 4, or a position without choices in any format;
-/// and under format 1 what only format 2 can hold ([`state_in_format_one`]). State that does not read at
+/// a permission request time before format 5, and under format 1 what
+/// only format 2 can hold ([`state_in_format_one`]). State that does not read at
 /// all is [`AcpDriver::restore`]'s to refuse.
 pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
     let has = |field: &str| saved.get(field).is_some();
     // Check presence before serde can turn an explicit null, zero or false
-    // into the same state as an absent format 4 field.
+    // into the same state as an absent field. Serde accepts positional
+    // structs too. The timestamp is the seventh field of PermissionWait.
+    if format < FORMAT_V5
+        && saved
+            .get("permissions")
+            .and_then(Value::as_array)
+            .is_some_and(|permissions| {
+                permissions
+                    .iter()
+                    .any(|wait| wait.get("requested_at_ms").is_some() || wait.get(6).is_some())
+            })
+    {
+        return Err("a permission request time requires format 5".to_string());
+    }
     if format < FORMAT_V4 {
         if has("persisted_overrides") || has("config_fallback") || has("accepted_at") {
             return Err("saved configuration requires format 4".to_string());
@@ -4861,10 +4922,45 @@ fn unkept_request_notice(refusable: bool) -> String {
     }
 }
 
-/// What a pending request counts against [`MAX_PENDING_PERMISSION_BYTES`]:
-/// its encoded size as a snapshot lists it.
-fn permission_bytes(wait: &PermissionWait) -> usize {
-    serde_json::to_vec(&permission_request(wait)).map_or(usize::MAX, |bytes| bytes.len())
+/// Fit the pending list, including any candidate, without changing the
+/// exact action or options (R-2G0T3). Count each snapshot object alone.
+/// Even the array punctuation would strand a valid format 4 checkpoint
+/// at the limit. Give the oldest requests first claim on spare space,
+/// since the user can already be looking at the first one's wait.
+///
+/// On refusal leave all existing waits alone. On success the driver
+/// saves the fitted list as-is, so re-checkpointing uses the same bound.
+fn fit_permissions<'a>(waits: impl Iterator<Item = &'a mut PermissionWait>) -> Result<(), usize> {
+    let mut exact = 0usize;
+    let mut times = Vec::new();
+    for wait in waits {
+        let mut request = permission_request(wait);
+        let size = |request: &PermissionRequest| {
+            serde_json::to_vec(request)
+                .expect("permission request encodes")
+                .len()
+        };
+        let bytes = size(&request);
+        if request.requested_at_ms.take().is_some() {
+            let without = size(&request);
+            times.push((wait, bytes - without));
+            exact += without;
+        } else {
+            exact += bytes;
+        }
+    }
+    if exact > MAX_PENDING_PERMISSION_BYTES {
+        return Err(exact);
+    }
+    let mut spare = MAX_PENDING_PERMISSION_BYTES - exact;
+    for (wait, bytes) in times {
+        if bytes <= spare {
+            spare -= bytes;
+        } else {
+            wait.requested_at_ms = None;
+        }
+    }
+    Ok(())
 }
 
 /// The request as viewers see it: with its whole action, or, for one
@@ -4880,6 +4976,7 @@ fn permission_request(wait: &PermissionWait) -> PermissionRequest {
     let refusal_only =
         details.is_none() && wait.options.iter().any(|option| !approves(&option.kind));
     PermissionRequest {
+        requested_at_ms: wait.requested_at_ms,
         request_id: wait.request_id.clone(),
         tool_call: wait.tool_call.clone(),
         title: wait.title.clone(),
@@ -5356,7 +5453,7 @@ enum CarriedChoice {
 /// conversation under a turn.
 ///
 /// Each check is a property every build that writes checkpoints keeps
-/// (formats 1 to 4, R-AE47K), so no session a running host holds is
+/// (formats 1 to 5, R-AE47K), so no session a running host holds is
 /// refused by it:
 ///
 /// - A turn opens only in a ready session: the launch prompt moves the

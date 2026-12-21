@@ -262,13 +262,25 @@ pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
     if encoded_len(&event) <= MAX_EVENT_BYTES {
         return vec![event];
     }
-    // JSON can escape a byte into six, so a chunk of a sixth of the bound
-    // always fits.
+    // JSON can escape a byte into six. Leave room for the envelope of
+    // each split reply, including its observation time.
     let chunk = MAX_EVENT_BYTES / 6;
     match event {
-        DirectAgentOutput::AssistantTextDelta { text } => split(&text, chunk)
-            .map(|text| DirectAgentOutput::AssistantTextDelta { text })
-            .collect(),
+        DirectAgentOutput::AssistantTextDelta {
+            text,
+            observed_at_ms,
+        } => {
+            let overhead = encoded_len(&DirectAgentOutput::AssistantTextDelta {
+                text: String::new(),
+                observed_at_ms,
+            });
+            split(&text, (MAX_EVENT_BYTES - overhead) / 6)
+                .map(|text| DirectAgentOutput::AssistantTextDelta {
+                    text,
+                    observed_at_ms,
+                })
+                .collect()
+        }
         DirectAgentOutput::ThoughtDelta { text } => split(&text, chunk)
             .map(|text| DirectAgentOutput::ThoughtDelta { text })
             .collect(),
@@ -283,12 +295,14 @@ pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
             text: clamp_text(&text, chunk),
         }],
         DirectAgentOutput::ToolCallStarted {
+            started_at_ms,
             id,
             kind,
             title,
             locations,
             body,
         } => vec![cut_tool_event(DirectAgentOutput::ToolCallStarted {
+            started_at_ms,
             id,
             kind,
             title,
@@ -306,8 +320,14 @@ pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
             locations,
             body: body.map(shrink_body),
         })],
-        DirectAgentOutput::ToolCallFinished { id, outcome, body } => {
+        DirectAgentOutput::ToolCallFinished {
+            id,
+            outcome,
+            body,
+            finished_at_ms,
+        } => {
             vec![cut_tool_event(DirectAgentOutput::ToolCallFinished {
+                finished_at_ms,
                 id,
                 outcome,
                 body: body.map(shrink_body),
@@ -442,6 +462,7 @@ pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
         | DirectAgentOutput::PlanUpdated { .. } => true,
         DirectAgentOutput::PermissionResolved { .. }
         | DirectAgentOutput::TurnStarted { .. }
+        | DirectAgentOutput::TurnUncertain { .. }
         | DirectAgentOutput::TurnFinished { .. }
         | DirectAgentOutput::OutputGap { .. }
         | DirectAgentOutput::Exited { .. }
@@ -728,14 +749,13 @@ impl Transcript {
         transcript
     }
 
-    /// Keep one event (already fitted with [`fit_event`]). A snapshot, a
-    /// phase change or a queue update is never kept: none is an event of the
-    /// conversation, and a snapshot's transcript may hold none of them
-    /// (R-6A50T). The runtime pushes a queue update here with the rest of a
-    /// driver step's events and relies on this to leave it out, so it never
-    /// enters a checkpoint; a snapshot's `queued_prompts` carries the queue
-    /// instead. This also drops one a restored checkpoint holds, which would
-    /// otherwise make every later snapshot one a viewer refuses.
+    /// Keep one event (already fitted with [`fit_event`]). Snapshots and
+    /// live changes to phase, queue or turn uncertainty stay out of history
+    /// (R-6A50T). The active turn carries its own uncertainty even after
+    /// the gap drops out. The runtime pushes live updates here with the
+    /// other events of a driver step and relies on this to keep them out
+    /// of checkpoints. Any found on restore would otherwise make every
+    /// later snapshot one a viewer refuses.
     ///
     /// Nor are the session's meta and plan updates kept. Every snapshot
     /// carries the current meta and plan beside the transcript, and a viewer
@@ -750,6 +770,7 @@ impl Transcript {
             event,
             DirectAgentOutput::Snapshot(_)
                 | DirectAgentOutput::PhaseChanged { .. }
+                | DirectAgentOutput::TurnUncertain { .. }
                 | DirectAgentOutput::QueueUpdated { .. }
                 | DirectAgentOutput::SessionMetaUpdated(_)
                 | DirectAgentOutput::PlanUpdated { .. }
@@ -758,19 +779,12 @@ impl Transcript {
         }
         let len = encoded_len(&event);
         if let Some((last, last_len)) = self.events.back_mut()
-            && let Some((kept, added, empty)) = mergeable(last, &event)
+            && let Some(new_len) = merge_delta(last, &event, *last_len + len)
         {
-            // JSON escapes a string character by character, so the merged
-            // event encodes to both encodings less one empty delta's: no
-            // need to encode the merged text again for every chunk.
-            let new_len = *last_len + len - empty;
-            if new_len <= MAX_EVENT_BYTES {
-                kept.push_str(added);
-                self.bytes = self.bytes - *last_len + new_len;
-                *last_len = new_len;
-                self.trim();
-                return;
-            }
+            self.bytes = self.bytes - *last_len + new_len;
+            *last_len = new_len;
+            self.trim();
+            return;
         }
         let pin = self.pins.as_ref().is_some_and(|pins| {
             is_checkout_notice(&event)
@@ -937,39 +951,54 @@ pub(crate) fn current_run_warnings(transcript: &Transcript) -> Vec<DirectAgentOu
     warnings
 }
 
-/// When `next` continues `last` (deltas of the same kind): `last`'s text to
-/// append to, `next`'s text, and the encoded length of an empty delta of
-/// that kind.
+/// Merge adjacent deltas of the same kind if the result fits, returning
+/// its encoded length. A failed merge leaves the old delta intact.
+/// JSON escapes text character by character. Of the two envelopes in
+/// `combined_len`, subtract the old one, including its timestamp. The
+/// last chunk dates the whole reply even when that leaves it undated.
 ///
 /// Merging in place matters for a long reply: an agent streams it in small
 /// chunks, and rebuilding and re-encoding the whole merged event for each
 /// one made a flood of chunks (a re-adoption replaying a full journal)
 /// cost the square of the event's size.
-fn mergeable<'a>(
-    last: &'a mut DirectAgentOutput,
-    next: &'a DirectAgentOutput,
-) -> Option<(&'a mut String, &'a str, usize)> {
+fn merge_delta(
+    last: &mut DirectAgentOutput,
+    next: &DirectAgentOutput,
+    combined_len: usize,
+) -> Option<usize> {
+    let fitted_len = |empty| {
+        let len = combined_len - encoded_len(&empty);
+        (len <= MAX_EVENT_BYTES).then_some(len)
+    };
     match (last, next) {
         (
-            DirectAgentOutput::AssistantTextDelta { text: a },
-            DirectAgentOutput::AssistantTextDelta { text: b },
-        ) => Some((
-            a,
-            b,
-            encoded_len(&DirectAgentOutput::AssistantTextDelta {
+            DirectAgentOutput::AssistantTextDelta {
+                text: a,
+                observed_at_ms: old,
+            },
+            DirectAgentOutput::AssistantTextDelta {
+                text: b,
+                observed_at_ms,
+            },
+        ) => {
+            let len = fitted_len(DirectAgentOutput::AssistantTextDelta {
                 text: String::new(),
-            }),
-        )),
+                observed_at_ms: *old,
+            })?;
+            a.push_str(b);
+            *old = *observed_at_ms;
+            Some(len)
+        }
         (
             DirectAgentOutput::ThoughtDelta { text: a },
             DirectAgentOutput::ThoughtDelta { text: b },
-        ) => Some((
-            a,
-            b,
-            encoded_len(&DirectAgentOutput::ThoughtDelta {
+        ) => {
+            let len = fitted_len(DirectAgentOutput::ThoughtDelta {
                 text: String::new(),
-            }),
-        )),
+            })?;
+            a.push_str(b);
+            Some(len)
+        }
         _ => None,
     }
 }
@@ -1234,22 +1263,18 @@ mod tests {
         assert!(!state.earlier_omitted);
     }
 
-    /// Why: a snapshot already carries the current phase and the whole
-    /// prompt queue, and a viewer takes those over anything it replays, so
-    /// a replayed phase change or queue update would only show a stale
-    /// state; the stream refuses either inside a snapshot's transcript,
-    /// so one kept here would make every later snapshot invalid (R-ZE9PQ,
-    /// R-ACCKR).
+    /// A snapshot already carries phase, turn uncertainty and the whole
+    /// prompt queue. Keeping any live update to those would make every
+    /// snapshot containing it invalid (R-ZE9PQ, R-ACCKR).
     ///
-    /// Specified: pushing a phase change and queue updates, an emptying one
-    /// that names a retraction included, around a notice keeps only the
-    /// notice.
+    /// Of those updates interspersed with a notice, only the notice stays.
     #[test]
     fn queue_updates_and_phase_changes_never_enter_the_transcript() {
         let mut transcript = Transcript::default();
         transcript.push(DirectAgentOutput::PhaseChanged {
             phase: DirectAgentPhase::Ready,
         });
+        transcript.push(DirectAgentOutput::TurnUncertain { turn: 1 });
         transcript.push(DirectAgentOutput::QueueUpdated {
             prompts: vec![QueuedPrompt {
                 id: 1,
@@ -1312,6 +1337,7 @@ mod tests {
             text: RESTART_SEPARATOR.to_string(),
         };
         let reply = |n: usize| DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: format!("{n:04}{}", "x".repeat(100_000)),
         };
         // Replies alternate with prompts so no two deltas merge.
@@ -1448,6 +1474,7 @@ mod tests {
             text: text.to_string(),
         };
         let reply = |n: usize| DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: format!("{n:04}{}", "x".repeat(100_000)),
         };
         let prompt = DirectAgentOutput::UserPrompt {
@@ -1484,24 +1511,49 @@ mod tests {
     /// JSON escapes a string one character at a time; text that needs
     /// escaping is where a shortcut would go wrong.
     ///
-    /// Specified: after merging deltas full of quotes, backslashes, control
-    /// characters and non-ASCII text, the kept byte count equals the merged
-    /// event's actual encoding.
+    /// The last chunk dates the merged text. Check the exact byte count
+    /// after each change in timestamp width, including an undated tail
+    /// from recovery which must clear the earlier observation.
     #[test]
     fn merged_deltas_count_their_exact_encoded_size() {
         let mut transcript = Transcript::default();
-        for chunk in [
-            "a \"quoted\" ",
-            "back\\slash ",
-            "tab\tnew\nline ",
-            "\u{1}ctl ",
-            "ünï ☃",
+        for (chunk, observed_at_ms) in [
+            ("a \"quoted\" ", None),
+            ("back\\slash ", Some(1)),
+            ("tab\tnew\nline ", Some(u64::MAX)),
+            ("\u{1}ctl ", Some(42)),
+            ("ünï ☃", None),
         ] {
-            transcript.push(DirectAgentOutput::AssistantTextDelta { text: chunk.into() });
+            transcript.push(DirectAgentOutput::AssistantTextDelta {
+                text: chunk.into(),
+                observed_at_ms,
+            });
+            let events: Vec<_> = transcript.events().cloned().collect();
+            assert_eq!(events.len(), 1, "{events:?}");
+            assert!(
+                matches!(&events[0], DirectAgentOutput::AssistantTextDelta { observed_at_ms: kept, .. } if *kept == observed_at_ms)
+            );
+            assert_eq!(transcript.bytes(), encoded_len(&events[0]));
         }
-        let events: Vec<_> = transcript.events().cloned().collect();
-        assert_eq!(events.len(), 1, "{events:?}");
-        assert_eq!(transcript.bytes(), encoded_len(&events[0]));
+    }
+
+    /// The byte left for text would fit the next character on its own.
+    /// Its timestamp tips the merged event over the limit, so both chunks
+    /// must stay separate, each with its own observation time.
+    #[test]
+    fn a_timestamp_that_prevents_a_merge_stays_on_its_own_delta() {
+        let delta = |text, observed_at_ms| DirectAgentOutput::AssistantTextDelta {
+            text,
+            observed_at_ms,
+        };
+        let overhead = encoded_len(&delta(String::new(), None));
+        let first = delta("a".repeat(MAX_EVENT_BYTES - overhead - 1), None);
+        assert_eq!(encoded_len(&first), MAX_EVENT_BYTES - 1);
+        let next = delta("b".into(), Some(10));
+        let mut transcript = Transcript::default();
+        transcript.push(first.clone());
+        transcript.push(next.clone());
+        assert_eq!(transcript.events().collect::<Vec<_>>(), [&first, &next]);
     }
 
     /// Why: a reply streamed a token at a time would otherwise cost one
@@ -1514,20 +1566,30 @@ mod tests {
     fn adjacent_deltas_merge_into_one_event() {
         let mut transcript = Transcript::default();
         for word in ["Hel", "lo", " world"] {
-            transcript.push(DirectAgentOutput::AssistantTextDelta { text: word.into() });
+            transcript.push(DirectAgentOutput::AssistantTextDelta {
+                text: word.into(),
+                observed_at_ms: Some(10),
+            });
         }
         transcript.push(DirectAgentOutput::ThoughtDelta { text: "a".into() });
         transcript.push(DirectAgentOutput::ThoughtDelta { text: "b".into() });
-        transcript.push(DirectAgentOutput::AssistantTextDelta { text: "!".into() });
+        transcript.push(DirectAgentOutput::AssistantTextDelta {
+            text: "!".into(),
+            observed_at_ms: Some(20),
+        });
         let events: Vec<_> = transcript.events().cloned().collect();
         assert_eq!(
             events,
             vec![
                 DirectAgentOutput::AssistantTextDelta {
+                    observed_at_ms: Some(10),
                     text: "Hello world".into()
                 },
                 DirectAgentOutput::ThoughtDelta { text: "ab".into() },
-                DirectAgentOutput::AssistantTextDelta { text: "!".into() },
+                DirectAgentOutput::AssistantTextDelta {
+                    text: "!".into(),
+                    observed_at_ms: Some(20)
+                },
             ]
         );
     }
@@ -1559,24 +1621,34 @@ mod tests {
     /// whole as several deltas rather than be refused.
     ///
     /// Specified: a text delta over the event bound splits into deltas that
-    /// each fit and together hold the whole text; a huge tool body is cut
-    /// with a marker and fits.
+    /// each fit and carry the same observation time even with worst-case
+    /// escaping. Together they hold the whole text. A huge tool body is
+    /// cut with a marker and fits.
     #[test]
     fn oversized_events_are_split_or_cut_to_fit() {
-        let text = "é".repeat(200 * 1024);
-        let pieces = fit_event(DirectAgentOutput::AssistantTextDelta { text: text.clone() });
+        let text = "\u{1}".repeat(32 * 1024) + &"é".repeat(200 * 1024);
+        let pieces = fit_event(DirectAgentOutput::AssistantTextDelta {
+            text: text.clone(),
+            observed_at_ms: Some(u64::MAX),
+        });
         assert!(pieces.len() > 1);
         let mut joined = String::new();
         for piece in &pieces {
             assert!(encoded_len(piece) <= MAX_EVENT_BYTES);
-            let DirectAgentOutput::AssistantTextDelta { text } = piece else {
+            let DirectAgentOutput::AssistantTextDelta {
+                text,
+                observed_at_ms,
+            } = piece
+            else {
                 panic!("a delta splits into deltas")
             };
+            assert_eq!(*observed_at_ms, Some(u64::MAX));
             joined.push_str(text);
         }
         assert_eq!(joined, text);
 
         let tool = fit_event(DirectAgentOutput::ToolCallFinished {
+            finished_at_ms: None,
             id: "t1".into(),
             outcome: farhelm_proto::direct_agent::ToolOutcome::Completed,
             body: Some(vec![ToolBody::Text {
@@ -1600,7 +1672,8 @@ mod tests {
     /// text; an update giving such locations and no body; an ending whose
     /// one text part is 100 KiB of control characters; and a permission
     /// record with a 21 KiB title and 64 options whose labels are 1 KiB of
-    /// control characters each fit the bound once fitted, and validate.
+    /// control characters each fit the bound once fitted, validate and
+    /// retain their observation times.
     /// The start keeps its first location and first part, and its body ends
     /// with a part naming how many paths and parts it left out; the update
     /// gains no body; the record keeps every option. Fitting a fitted event
@@ -1627,6 +1700,7 @@ mod tests {
             })
             .collect();
         let started = DirectAgentOutput::ToolCallStarted {
+            started_at_ms: Some(10),
             id: "c1".into(),
             kind: ToolKind::Edit,
             title: control(DIRECT_AGENT_MAX_LABEL_BYTES),
@@ -1640,6 +1714,7 @@ mod tests {
             body: None,
         };
         let finished = DirectAgentOutput::ToolCallFinished {
+            finished_at_ms: Some(30),
             id: "c1".into(),
             outcome: ToolOutcome::Completed,
             body: Some(vec![ToolBody::Text {
@@ -1654,6 +1729,7 @@ mod tests {
             })
             .collect();
         let record = DirectAgentOutput::PermissionRequested(PermissionRequest {
+            requested_at_ms: Some(20),
             request_id: "p0".into(),
             tool_call: Some("c1".into()),
             title: control(MAX_EVENT_BYTES / 6),
@@ -1682,6 +1758,7 @@ mod tests {
             fitted
         };
         let DirectAgentOutput::ToolCallStarted {
+            started_at_ms: Some(10),
             locations: kept,
             body,
             ..
@@ -1711,14 +1788,22 @@ mod tests {
             panic!("an update with paths and no body")
         };
         assert_eq!(kept[0], locations[0]);
-        fit(&finished);
+        assert!(matches!(
+            fit(&finished),
+            DirectAgentOutput::ToolCallFinished {
+                finished_at_ms: Some(30),
+                ..
+            }
+        ));
         let DirectAgentOutput::PermissionRequested(fitted) = fit(&record) else {
             panic!("a record")
         };
         assert_eq!(fitted.options.len(), MAX_KEPT_LIST, "every option is named");
+        assert_eq!(fitted.requested_at_ms, Some(20));
 
         // Over the bound by its text alone: the usual cut, nothing more.
         let wordy = DirectAgentOutput::ToolCallStarted {
+            started_at_ms: None,
             id: "c2".into(),
             kind: ToolKind::Execute,
             title: "make".into(),
@@ -1826,6 +1911,7 @@ mod tests {
         // As many control-character options per request as keeps all of
         // them within their byte budget together.
         let request = |index: usize, options: usize| PermissionRequest {
+            requested_at_ms: Some(u64::MAX),
             request_id: format!("p{index}"),
             tool_call: Some(id(format!("t{index}"))),
             title: label(),
@@ -1906,6 +1992,7 @@ mod tests {
                 },
                 plan: plan.clone(),
                 turn: Some(ActiveTurn {
+                    uncertain: false,
                     turn: u64::MAX,
                     started_at_ms: u64::MAX,
                 }),

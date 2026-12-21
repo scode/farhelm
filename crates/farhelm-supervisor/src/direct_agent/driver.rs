@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Stored in every checkpoint, the host's initial one included, so a
 /// supervisor that adopts the host learns what it runs from the host alone.
-/// Part of checkpoint formats 1 to 4, so frozen like them: a field is
+/// Part of checkpoint formats 1 to 5, so frozen like them: a field is
 /// never changed or removed (`CONTRACT.md`, R-AE47K).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -174,9 +174,14 @@ pub(crate) struct Outbound {
     pub(crate) kind: OutboundKind,
 }
 
-/// What one step of a driver produced, in order.
+/// The observation time supplied to one driver step and what it produced, in order.
 #[derive(Debug, Default)]
 pub(crate) struct Effects {
+    /// Unix milliseconds for a live observation. The agent host's output
+    /// records carry no timestamps (R-BEYC2), and a driver replaying conversation history must
+    /// clear this even when the runtime read the line live. The separate
+    /// wall clock still dates prompts actually dispatched by this step.
+    pub(crate) event_time: Option<u64>,
     /// Messages to write to the agent's stdin, in this order, after the
     /// runtime has recorded them write-ahead.
     pub(crate) outbound: Vec<Outbound>,
@@ -241,9 +246,18 @@ pub(crate) struct StepBound {
 }
 
 impl Effects {
+    /// A broken host clock returns zero. Leave that observation undated.
+    pub(crate) fn observed(now_ms: u64) -> Self {
+        Self {
+            event_time: (now_ms != 0).then_some(now_ms),
+            ..Self::default()
+        }
+    }
+
     /// Whether the step produced nothing for the runtime to apply.
     pub(crate) fn is_empty(&self) -> bool {
         let Effects {
+            event_time: _,
             outbound,
             events,
             rehydrate,

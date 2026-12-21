@@ -10,6 +10,7 @@ use super::*;
 fn request() -> PermissionRequest {
     PermissionRequest {
         request_id: "perm-1".into(),
+        requested_at_ms: Some(1_500),
         tool_call: Some("tool-1".into()),
         title: "cargo test -p farhelm-proto".into(),
         locations: vec![ToolLocation {
@@ -94,11 +95,13 @@ fn every_event() -> Vec<DirectAgentOutput> {
         },
         DirectAgentOutput::AssistantTextDelta {
             text: "Looking.".into(),
+            observed_at_ms: Some(1_100),
         },
         DirectAgentOutput::ThoughtDelta {
             text: "The error is in lib.rs".into(),
         },
         DirectAgentOutput::ToolCallStarted {
+            started_at_ms: Some(1_200),
             id: "tool-1".into(),
             kind: ToolKind::Edit,
             title: "Edit lib.rs".into(),
@@ -119,6 +122,7 @@ fn every_event() -> Vec<DirectAgentOutput> {
             body: Some(vec![ToolBody::Text { text: "ok".into() }]),
         },
         DirectAgentOutput::ToolCallFinished {
+            finished_at_ms: Some(1_300),
             id: "tool-1".into(),
             outcome: ToolOutcome::Completed,
             body: None,
@@ -131,6 +135,7 @@ fn every_event() -> Vec<DirectAgentOutput> {
         },
         DirectAgentOutput::PermissionRequested(request()),
         DirectAgentOutput::PermissionResolved {
+            resolved_at_ms: Some(1_600),
             request_id: "perm-1".into(),
             outcome: PermissionOutcome::Selected {
                 option_id: "allow".into(),
@@ -143,12 +148,16 @@ fn every_event() -> Vec<DirectAgentOutput> {
         DirectAgentOutput::TurnFinished {
             turn: 1,
             stop_reason: StopReason::EndTurn,
-            finished_at_ms: 2_000,
+            finished_at_ms: Some(2_000),
         },
         DirectAgentOutput::SessionMetaUpdated(meta()),
         DirectAgentOutput::Notice {
             kind: NoticeKind::CheckoutPrep,
             text: "Cloning into 'repo'...".into(),
+        },
+        DirectAgentOutput::Notice {
+            kind: NoticeKind::OutputLost,
+            text: "Lost output".into(),
         },
         DirectAgentOutput::OutputGap { omitted: Some(3) },
         DirectAgentOutput::Exited {
@@ -162,6 +171,7 @@ fn every_event() -> Vec<DirectAgentOutput> {
 /// snapshot's transcript, so [`snapshot`] cannot carry them the way it carries [`every_event`].
 fn live_only_events() -> Vec<DirectAgentOutput> {
     vec![
+        DirectAgentOutput::TurnUncertain { turn: 1 },
         DirectAgentOutput::PhaseChanged {
             phase: DirectAgentPhase::SessionLost,
         },
@@ -189,6 +199,7 @@ fn snapshot() -> DirectAgentOutput {
         turn: Some(ActiveTurn {
             turn: 1,
             started_at_ms: 1_000,
+            uncertain: true,
         }),
         pending_permissions: vec![request()],
         queued_prompts: vec![QueuedPrompt {
@@ -270,7 +281,7 @@ fn every_input() -> Vec<DirectAgentInput> {
 /// Every output variant's wire tag, one per variant. The exhaustive match in [`every_output_variant_is_covered`] maps
 /// each variant to its tag, so a new variant fails to compile there until it has one, and its tag must then be listed
 /// here for the fixture check to pass.
-const OUTPUT_TAGS: [&str; 18] = [
+const OUTPUT_TAGS: [&str; 19] = [
     "snapshot",
     "user_prompt",
     "assistant_text_delta",
@@ -282,6 +293,7 @@ const OUTPUT_TAGS: [&str; 18] = [
     "permission_requested",
     "permission_resolved",
     "turn_started",
+    "turn_uncertain",
     "turn_finished",
     "session_meta_updated",
     "notice",
@@ -316,6 +328,7 @@ fn every_output_variant_is_covered() {
             DirectAgentOutput::PermissionRequested(_) => "permission_requested",
             DirectAgentOutput::PermissionResolved { .. } => "permission_resolved",
             DirectAgentOutput::TurnStarted { .. } => "turn_started",
+            DirectAgentOutput::TurnUncertain { .. } => "turn_uncertain",
             DirectAgentOutput::TurnFinished { .. } => "turn_finished",
             DirectAgentOutput::SessionMetaUpdated(_) => "session_meta_updated",
             DirectAgentOutput::Notice { .. } => "notice",
@@ -396,7 +409,7 @@ fn json_shape_is_pinned() {
     let finished = DirectAgentOutput::TurnFinished {
         turn: 2,
         stop_reason: StopReason::MaxTokens,
-        finished_at_ms: 5,
+        finished_at_ms: Some(5),
     };
     assert_eq!(
         String::from_utf8(finished.encode().unwrap()).unwrap(),
@@ -411,6 +424,82 @@ fn json_shape_is_pinned() {
         serde_json::to_string(&body).unwrap(),
         r#"{"t":"diff","path":"/a","new_text":"x"}"#
     );
+}
+
+/// A replay can lack any observation. Each timestamp travels as a number when known and disappears entirely
+/// when unknown, including on requests carried separately from the bounded transcript.
+#[test]
+fn observation_times_are_optional_on_the_wire() {
+    let mut wire = serde_json::to_value(snapshot()).unwrap();
+    let events = wire["transcript"].as_array_mut().unwrap();
+    for (tag, field, time) in [
+        ("assistant_text_delta", "observed_at_ms", 1_100),
+        ("tool_call_started", "started_at_ms", 1_200),
+        ("tool_call_finished", "finished_at_ms", 1_300),
+        ("permission_requested", "requested_at_ms", 1_500),
+        ("permission_resolved", "resolved_at_ms", 1_600),
+        ("turn_finished", "finished_at_ms", 2_000),
+    ] {
+        let event = events.iter_mut().find(|event| event["t"] == tag).unwrap();
+        assert_eq!(
+            event.as_object_mut().unwrap().remove(field),
+            Some(serde_json::json!(time)),
+            "{tag}"
+        );
+    }
+    let pending = wire["pending_permissions"][0].as_object_mut().unwrap();
+    assert_eq!(
+        pending.remove("requested_at_ms"),
+        Some(serde_json::json!(1_500))
+    );
+    let decoded = DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap()).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&decoded.encode().unwrap()).unwrap(),
+        wire
+    );
+}
+
+/// A snapshot must say whether the active turn lost output, since even a gap can fall out of its transcript.
+/// Replaying a live update could apply a previous run's loss to the same turn number in the new run.
+#[test]
+fn turn_uncertainty_is_live_only_and_required_on_the_active_turn() {
+    let mut wire = serde_json::to_value(snapshot()).unwrap();
+    assert_eq!(
+        wire["turn"],
+        serde_json::json!({"turn":1, "started_at_ms":1000, "uncertain":true})
+    );
+    wire["turn"].as_object_mut().unwrap().remove("uncertain");
+    assert!(DirectAgentOutput::decode(&serde_json::to_vec(&wire).unwrap()).is_err());
+
+    let update = DirectAgentOutput::TurnUncertain { turn: 1 };
+    assert_eq!(
+        serde_json::to_value(&update).unwrap(),
+        serde_json::json!({"t":"turn_uncertain","turn":1})
+    );
+    let DirectAgentOutput::Snapshot(mut inner) = snapshot() else {
+        unreachable!()
+    };
+    inner.transcript.push(update);
+    let nested = DirectAgentOutput::Snapshot(inner);
+    assert!(nested.validate().is_err());
+    assert!(nested.encode().is_err());
+    assert!(DirectAgentOutput::decode(&serde_json::to_vec(&nested).unwrap()).is_err());
+}
+
+/// A highlight can survive a missing wait time, but carrying it over a changed action or reordered options
+/// could approve something the user never chose.
+#[test]
+fn ask_content_excludes_only_the_observation() {
+    let original = request();
+    let mut undated = original.clone();
+    undated.requested_at_ms = None;
+    assert_ne!(original, undated);
+    assert!(original.same_ask_content(&undated));
+    undated.options.swap(0, 2);
+    assert!(!original.same_ask_content(&undated));
+    let mut changed = original.clone();
+    changed.body.clear();
+    assert!(!original.same_ask_content(&changed));
 }
 
 /// Why: whether an agent takes a prompt mid-turn joined the session metadata after its protocol version shipped, as an
@@ -587,6 +676,7 @@ fn identifiers_are_bounded() {
         let output = DirectAgentOutput::ToolCallFinished {
             id: id.into(),
             outcome: ToolOutcome::Failed,
+            finished_at_ms: None,
             body: None,
         };
         assert_eq!(output.validate().is_ok(), ok, "{id:?}");
@@ -724,6 +814,7 @@ fn a_queued_prompts_id_is_required_and_a_queue_update_is_bounded() {
 #[test]
 fn a_permission_requests_action_is_pinned_and_bounded() {
     let bare = PermissionRequest {
+        requested_at_ms: None,
         locations: Vec::new(),
         body: Vec::new(),
         options: vec![request().options[0].clone()],
@@ -818,7 +909,10 @@ fn permission_options_are_bounded() {
 #[test]
 fn output_size_is_bounded() {
     let text = "x".repeat(DIRECT_AGENT_MAX_OUTPUT_MESSAGE);
-    let event = DirectAgentOutput::AssistantTextDelta { text };
+    let event = DirectAgentOutput::AssistantTextDelta {
+        text,
+        observed_at_ms: None,
+    };
     assert!(matches!(
         event.encode(),
         Err(DirectAgentError::TooLarge { .. })

@@ -201,3 +201,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 - 2026-12-21 (R-59V36, R-AM9XZ, R-HECB1): Protocol 109 marks the recording activity report. Only the window and embedded
   helm exchange that message. The landing monitor's answer on the maintainer's behalf for `voice-dictated-prompts`
   explicitly requested a bump, so the hello still excludes older supervisors.
+- 2026-12-21 (R-MG4R6, R-6A50T, R-BHMV9): Protocol 110 lets a direct agent's turn end without a known finish time. A 109
+  peer requires that time and cannot read the new live `TurnUncertain` event. The snapshot now requires
+  `ActiveTurn.uncertain` because a gap can fall outside the retained transcript. Reply, tool and permission times are
+  optional live observations. Neither host protocol changed. During planning of `antigravity-acp-turn-timing`, the
+  maintainer confirmed the optional turn finish time, the protocol bump and clearing turn finish times from checkpoints
+  older than format 5.

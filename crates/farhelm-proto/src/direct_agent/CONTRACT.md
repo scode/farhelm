@@ -25,20 +25,21 @@ than a grid is R-HJEGZ.
 
 **What the stream carries**
 
-- R-MG4R6: The stream is protocol-neutral: events and inputs name no vendor or protocol, carry the protocol-session
-  phase and live phase changes, the held prompts with live queue updates and a viewer's retraction of one (detail), and
-  mark a Restart boundary with one frozen information notice text.
+- R-MG4R6: Protocol-neutral events and inputs carry phase, held prompts, live changes to both, prompt retraction, lost
+  turn continuity (live signal and retained `OutputLost` warning) and one fixed Restart information notice text.
+  Optional reply, tool, permission and turn-finish times are live observations only (Unix ms, omissions in detail).
+  Timing never identifies an approval.
 - R-5B6V2: Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost output (pre-format-3
   checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps its `id`.
 - R-119V8: A viewer's `new_conversation` input asks the driver to discard held prompts on a ready run and, if possible,
   open a fresh conversation (R-BWGME); it carries no fields.
 - R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
   protocol version, like the grid's (R-D8EV6).
-- R-6A50T: Attach catch-up is one snapshot naming the run (input reaches only that run; `unknown` matches none), phase,
-  state, held prompts with their ids, pending permission requests with exact actions, and bounded transcript (while
-  starting or failed, a bounded prefix of the current run's checkout-preparation notices pinned ahead of the newest
-  suffix that fits), followed by live events; no nested snapshot, replayed phase change or replayed queue update
-  (prompt/turn ordering, queue updates, a turn's unchanging start time and load replay in detail).
+- R-6A50T: Attach sends one snapshot then live events. It names the run (input reaches only it, `unknown` matches none),
+  phase, state, active turn's fixed start and uncertainty, held prompts with ids, pending requests with exact actions
+  (times as space permits, older checkpoints in detail) and bounded transcript (a bounded prefix of this run's checkout
+  notices pinned before the newest suffix while starting or failed). No nested snapshot or replayed phase, queue or
+  uncertainty change. Replay and adoption never date history (prompt and turn ordering in detail).
 - R-BGGMT: A viewer draws a diff as changed lines only; permission request diffs drop only byte-identical surrounding
   lines so both draw identically (R-2G0T3); changing either side bumps the protocol (detail).
 
@@ -65,6 +66,23 @@ replays it, the prompts waiting for the agent with each change to them (a queue 
 of its protocol session with each change of it. The experimental callout is the viewer's own, not an event. Whether the
 agent takes a prompt mid-turn is the supervisor's answer for that agent, not something its protocol reports, and the
 session metadata carries it as a neutral flag.
+
+The supervisor dates live observations in Unix milliseconds. An absent optional time means unknown. Never fill it from
+viewer receipt, load replay, journal catch-up or a synthetic close on Restart. A reply block takes its last
+`AssistantTextDelta.observed_at_ms`, even when absent. Splitting a delta preserves its observation on each piece. Later
+work leaves the block's time alone.
+
+A tool first reported complete has neither `ToolCallStarted.started_at_ms` nor `ToolCallFinished.finished_at_ms`.
+Reporting a running call again (R-5B6V2) keeps its original start, even if undated or trimmed, and can supply its first
+live finish. A tool cancelled solely because the turn ended has no observed finish, even when the turn ends live.
+Duplicate finishes never revise the measured duration. `PermissionRequest.requested_at_ms` and
+`PermissionResolved.resolved_at_ms` date the wait. A withdrawal ends it without implying the user answered.
+`same_ask_content` compares every request field except the time, including option order (R-N40W8).
+
+`TurnUncertain` names the open turn whose continuity was lost. From then on the turn has no measurable duration. Even a
+live completion, cancellation or supersession leaves `TurnFinished.finished_at_ms` absent for that turn. The
+`OutputLost` warning marks the loss in history so a viewer can distinguish earlier activity from later reports. An
+ordinary warning carries no such meaning.
 
 The phase is where the agent's protocol session stands, whatever protocol it speaks: starting (prompts are held until it
 is ready, though any sent as it becomes ready are relayed before the move is told: R-6A50T), ready, failed (the run
@@ -165,10 +183,20 @@ recent transcript that fits — pinning a bounded prefix of the current run's ch
 newest suffix while the phase is starting or failed — with `earlier_omitted` set whenever events were dropped before or
 between. The pinned notices come after the last Restart separator, so none the snapshot keeps follows them. It holds
 these within the output bound (R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase is required: a
-viewer has no safe default for it. Every other event but a phase change or a queue update can appear in its transcript,
-so a viewer renders replayed and live events alike. A turn keeps the start time its `TurnStarted` carried for as long as
-it exists, across checkpoints and adoptions, and the snapshot's turn in progress carries that same time: a viewer tells
-a Restart's new turn from an earlier run's turn of the same number by it (R-W4Y0S).
+viewer has no safe default for it. Refuse a transcript containing a snapshot, `PhaseChanged`, `QueueUpdated` or
+`TurnUncertain`. The latter three are live changes to state the snapshot already supplies.
+
+`ActiveTurn.started_at_ms` always carries the required `TurnStarted.started_at_ms` across checkpoints and adoptions. A
+viewer uses it to distinguish a Restart's turn from an earlier run's turn of the same number (R-W4Y0S).
+`ActiveTurn.uncertain` records lost continuity even when no gap remains in the transcript. Attached viewers learn of the
+loss live via `TurnUncertain`. Trimming alone leaves continuity intact.
+
+Keep known times from format 5 checkpoints. Clear older turn finishes because earlier supervisors could date them at
+reconnect. Neither `session/load` history nor the uncheckpointed journal tail gets new timestamps, even on a deferred
+read. A prompt actually sent during catch-up still starts a live turn. A request's time accompanies it in
+`PermissionRequested` and survives in `pending_permissions` across checkpoints and reattachments when space permits. It
+is absent for requests recovered from the tail or older formats. Omit times across the list before displacing an exact
+request at the pending list's byte limit (sum of individual object sizes, R-2G0T3).
 
 A phase change is live only. It tells a viewer that the phase changed since the snapshot or the change before it; in a
 transcript, replayed after the snapshot's own phase, it would set a stale one. A snapshot whose transcript holds one is

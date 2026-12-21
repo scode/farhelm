@@ -49,7 +49,6 @@
         "text": "I fixed the build."
       },
       {
-        "finished_at_ms": 1006,
         "stop_reason": "end_turn",
         "t": "turn_finished",
         "turn": 1

@@ -50,7 +50,11 @@
 //! Even an explicit default for one of those fields under an earlier
 //! header is corrupt. Check for the keys before applying serde defaults.
 //!
-//! All four formats decode through the same reader. The
+//! Format 5 keeps the observation time of a pending permission request
+//! even if its transcript row has scrolled out. It also distinguishes
+//! observed turn finishes from older writers' possibly synthetic times.
+//!
+//! All formats decode through the same reader. The
 //! parts that hold the stream's own types (transcript events, the driver's
 //! session meta and plan) are kept as JSON values and decoded tolerantly:
 //! the stream's types change with the helm protocol, and an event a later
@@ -97,9 +101,12 @@ pub(crate) const FORMAT_V2: u16 = 2;
 /// (module docs).
 pub(crate) const FORMAT_V3: u16 = 3;
 
-/// This build writes format 4, including when no model or effort was
-/// switched. The header alone tells an older reader to leave it alone.
+/// Format 4 introduced saved model and effort choices.
 pub(crate) const FORMAT_V4: u16 = 4;
+
+/// This build writes format 5 even without pending permissions. Readers
+/// need the header to interpret finish times in either transcript.
+pub(crate) const FORMAT_V5: u16 = 5;
 
 /// The most a checkpoint this build writes may hold. Well under the agent
 /// host's `MAX_CHECKPOINT` (16 MiB): the budgets below keep a checkpoint
@@ -133,12 +140,12 @@ pub(crate) const MAX_INTENT_BYTES: usize = 2 * 1024 * 1024;
 /// The most stderr lines kept for an error excerpt.
 pub(crate) const MAX_STDERR_TAIL: usize = 5;
 
-// ---- Formats 1 to 4 ---------------------------------------------------------------
+// ---- Formats 1 to 5 ---------------------------------------------------------------
 //
 // Frozen: R-AE47K. Fields are never renamed, retyped or removed, and none
 // is added without a new format. The outer body keeps format 1's shape.
 
-/// The common body, as this build writes it (in format 4).
+/// The common body, as this build writes it (in format 5).
 #[derive(Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckpointV1Out {
@@ -292,12 +299,12 @@ impl Unreadable {
     /// newer build that writes a format this one knows keeps its frozen
     /// fields as they were (R-AE47K), so this build still reads it.
     pub(crate) fn is_newer_format(&self) -> bool {
-        matches!(self, Self::Format(format) if *format > FORMAT_V4)
+        matches!(self, Self::Format(format) if *format > FORMAT_V5)
     }
 }
 
 /// Encode a body as a checkpoint of the format this build writes,
-/// [`FORMAT_V4`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
+/// [`FORMAT_V5`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
 /// transcript until it fits, with the drop marked; the set-aside transcript
 /// of an interrupted history load goes first.
 ///
@@ -306,7 +313,7 @@ pub(crate) fn encode(mut body: CheckpointV1Out) -> Vec<u8> {
     loop {
         let mut blob = Vec::with_capacity(64 * 1024);
         blob.extend_from_slice(&MAGIC);
-        blob.extend_from_slice(&FORMAT_V4.to_be_bytes());
+        blob.extend_from_slice(&FORMAT_V5.to_be_bytes());
         serde_json::to_writer(&mut blob, &body).expect("a checkpoint body always encodes");
         if blob.len() <= CHECKPOINT_BUDGET {
             return blob;
@@ -353,7 +360,7 @@ pub(crate) fn decode(blob: &[u8]) -> Result<Restored, Unreadable> {
         FORMAT_V1 => decode_body(version, &blob[6..])
             .and_then(only_format_one)
             .and_then(|restored| driver_fits(FORMAT_V1, restored)),
-        FORMAT_V2 | FORMAT_V3 | FORMAT_V4 => {
+        FORMAT_V2..=FORMAT_V5 => {
             decode_body(version, &blob[6..]).and_then(|restored| driver_fits(version, restored))
         }
         other => Err(Unreadable::Format(other)),
@@ -510,9 +517,11 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
         plan,
         protocol: body.protocol,
         driver: body.driver,
-        transcript: restore_events(runtime.transcript),
+        transcript: restore_events(format, runtime.transcript),
         earlier_omitted: runtime.earlier_omitted,
-        set_aside: runtime.set_aside.map(restore_events),
+        set_aside: runtime
+            .set_aside
+            .map(|events| restore_events(format, events)),
         stdout_partial,
         stderr_partial,
         stdout_skipping: runtime.stdout_skipping,
@@ -561,14 +570,31 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
 /// Validating the fitted event, not only the saved one, is what keeps a
 /// mistake in fitting from writing an event into the snapshot that every
 /// viewer's attach would then reject (R-77XBE).
-fn restore_events(values: Vec<Value>) -> Vec<DirectAgentOutput> {
+fn restore_events(format: u16, values: Vec<Value>) -> Vec<DirectAgentOutput> {
     let mut events = Vec::with_capacity(values.len());
     let mut unreadable = false;
     for value in values {
         let parts = serde_json::from_value::<DirectAgentOutput>(value)
             .ok()
-            .filter(|event| !matches!(event, DirectAgentOutput::Snapshot(_)))
+            .filter(|event| {
+                !matches!(
+                    event,
+                    DirectAgentOutput::Snapshot(_) | DirectAgentOutput::TurnUncertain { .. }
+                )
+            })
             .filter(|event| event.validate().is_ok())
+            .map(|mut event| {
+                // Older writers also dated finishes during replay. Nothing
+                // tells those apart from live observations. Drop the time
+                // before a new checkpoint can give it format 5's meaning,
+                // even in history set aside in case session/load fails.
+                if format < FORMAT_V5
+                    && let DirectAgentOutput::TurnFinished { finished_at_ms, .. } = &mut event
+                {
+                    *finished_at_ms = None;
+                }
+                event
+            })
             .map(fit_event)
             .filter(|parts| {
                 parts.iter().all(|part| {

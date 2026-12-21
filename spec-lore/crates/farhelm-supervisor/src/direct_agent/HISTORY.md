@@ -321,3 +321,12 @@ cited rule; nothing here is a current rule.
   replay again right after it, ahead of the events of the step that ends the load, since the replay takes the carried
   transcript's place; a recovery's lost-input warnings are among them; source: PR 02 of the
   `acp-supervisor-prompt-queue` plan.
+
+## Direct-agent timing
+
+- 2026-12-21 (R-AE47K, R-2G0T3, R-ZE9PQ): Format 5 keeps the time a pending permission request arrived even if
+  transcript trimming removed the request. Optional times give way before exact requests at the byte limit. Tool starts
+  stay in the bounded transcript. Formats 1–4 could record reconnect as the end of a turn, so adoption discards their
+  finish times even in history set aside for a failed load. The existing turn uncertainty flag survives a trimmed gap
+  and now reaches viewers. During planning of `antigravity-acp-turn-timing`, the maintainer confirmed keeping tool times
+  only for retained rows and adding only the pending request time to the frozen driver state.

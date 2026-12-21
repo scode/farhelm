@@ -90,6 +90,7 @@ pub(crate) fn mid_turn_core() -> Core {
         protocol,
         driver,
         vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: "carried from the previous run".to_string(),
         }],
     );
@@ -314,6 +315,7 @@ fn base_fixtures() -> Vec<(&'static str, Vec<u8>)> {
                         attachments: Vec::new(),
                     },
                     DirectAgentOutput::AssistantTextDelta {
+                        observed_at_ms: None,
                         text: "earlier reply".to_string(),
                     },
                     DirectAgentOutput::Exited {
@@ -459,8 +461,9 @@ fn choice_fixture(point: ChoicePoint) -> Vec<u8> {
     encode(body)
 }
 
-/// Pin the new override fields alongside every earlier format's states.
-fn v4_fixtures() -> Vec<(&'static str, Vec<u8>)> {
+/// The mid-turn fixture pins the pending request time, and the clear
+/// waiting for its answer still holds a completed turn.
+fn v5_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut fixtures = base_fixtures();
     fixtures.extend(clear_fixtures());
     fixtures.push(("switched", switched_fixture()));
@@ -638,7 +641,7 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
 /// never written again.
 ///
 /// Despite its name, which R-AE47K cites, this test no longer compares
-/// what this build writes with the goldens (only format 4's test does):
+/// what this build writes with the goldens (only format 5's test does):
 /// it checks adoption alone.
 ///
 /// Specified: [`check_adopted`] for format 1's fixtures in `v1/`.
@@ -667,37 +670,42 @@ fn format_three_blobs_match_the_golden_fixtures() {
     check_adopted(FORMAT_V3, &V2_NAMES);
 }
 
-/// Why: format 4 is what this build writes, and every later build must
-/// read it as this one means it (R-AE47K). What this build writes for the
-/// fixtures' states must be the golden bodies: a failure in the format's
-/// own fields means a shipped format changed, which it never may; a change
-/// is a new format instead. The stream's own events and session metadata
-/// are compared by meaning only, since R-FTVTY lets that encoding grow
-/// without a new checkpoint format.
-///
-/// Specified: [`check_adopted`] for format 4's fixtures in `v4/`, including
-/// an accepted switch. The blob this build writes for each state
-/// is in format 4, with the same body as its golden outside
-/// [`STREAM_TYPED`] and the separately pinned switch position.
+/// Hosts can hold format 4 indefinitely (R-AE47K). Every fixture must
+/// still adopt with its original meaning, including saved choices.
+/// Early snapshots omit the reply position, which defaults to zero on adoption.
 #[test]
 fn format_four_blobs_match_the_golden_fixtures() {
-    let written = v4_fixtures();
+    let mut names = V2_NAMES.to_vec();
+    names.extend(["switched", "pending", "fallback"]);
+    for (name, blob) in check_adopted(FORMAT_V4, &names) {
+        if name == "switched" {
+            assert!(body_of(&blob)["driver"].get("accepted_at").is_none());
+            assert!(
+                adopted(&blob)
+                    .checkpoint_body()
+                    .driver
+                    .get("accepted_at")
+                    .is_none()
+            );
+        }
+    }
+}
+
+/// A running host can return these bytes after any upgrade. Pin the
+/// format's own fields as written and check what each blob shows on
+/// adoption. Stream fields may change encoding independently (R-FTVTY).
+#[test]
+fn format_five_blobs_match_the_golden_fixtures() {
+    let written = v5_fixtures();
     let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-    let goldens = check_adopted(FORMAT_V4, &names);
+    let goldens = check_adopted(FORMAT_V5, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
-        let (_, mut golden_body) = frozen_part(&golden);
-        if name == "switched" {
-            // The original format 4 fixture predates the optional reply
-            // position. Keep adopting it at zero. The scripted switch
-            // above ends at byte 329, so pin that encoding too.
-            assert!(golden_body["driver"].get("accepted_at").is_none());
-            golden_body["driver"]["accepted_at"] = json!(329);
-        }
+        let (_, golden_body) = frozen_part(&golden);
         assert_eq!(
             written_header,
-            header(FORMAT_V4),
-            "this build writes format 4"
+            header(FORMAT_V5),
+            "this build writes format 5"
         );
         assert_eq!(
             written_body, golden_body,
@@ -706,7 +714,7 @@ fn format_four_blobs_match_the_golden_fixtures() {
     }
 }
 
-/// Writes format 4's golden fixtures that do not exist yet. Run by hand
+/// Writes format 5's golden fixtures that do not exist yet. Run by hand
 /// when adding a fixture or a format; never to make a failing comparison
 /// pass. It only creates files: an existing fixture is the record of bytes
 /// that running hosts hold. It never writes an older format's directory:
@@ -716,9 +724,9 @@ fn format_four_blobs_match_the_golden_fixtures() {
 #[ignore = "writes tests/fixtures/direct-agent-checkpoint; run by hand only when adding fixtures"]
 fn write_golden_fixtures() {
     use std::io::Write as _;
-    let dir = golden_dir(FORMAT_V4);
+    let dir = golden_dir(FORMAT_V5);
     std::fs::create_dir_all(&dir).expect("fixture directory");
-    for (name, blob) in v4_fixtures() {
+    for (name, blob) in v5_fixtures() {
         let mut view = serde_json::to_vec_pretty(&restored_view(&blob)).expect("encodes");
         // dprint checks the views as JSON files, and it wants a final newline; the comparison parses them, so the
         // newline changes nothing there.
@@ -837,6 +845,7 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
     let mut core = mid_turn_core();
     let mut body = core.checkpoint_body();
     let event = DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
         text: "x".repeat(120 * 1024),
     };
     body.runtime.transcript = (0..120).map(|_| event.clone()).collect();
@@ -864,7 +873,7 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
 /// format-1 writer could have produced.
 ///
 /// Specified: a core setting up a fresh conversation checkpoints in format
-/// 4 (this build's), and that blob decodes and restores to a core whose own checkpoint is
+/// 5 (this build's), and that blob decodes and restores to a core whose own checkpoint is
 /// the same blob, still in the new conversation with the held prompt
 /// waiting. Under format 1's header, that body, the body of a clear whose
 /// `session/new` is still unwritten, and a body whose driver is idle but
@@ -875,7 +884,7 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
 fn a_clear_in_flight_restores_to_the_same_checkpoint() {
     let mut core = clearing_core(true);
     let blob = encode(core.checkpoint_body());
-    assert_eq!(blob[..6], header(FORMAT_V4)[..], "written in format 4");
+    assert_eq!(blob[..6], header(FORMAT_V5)[..], "written in format 5");
     let restored = decode(&blob).expect("decodes");
     let (driver, protocol) = restore_driver(
         AgentKind::AntigravityAcp,
@@ -1035,7 +1044,7 @@ fn body_of(blob: &[u8]) -> serde_json::Value {
 
 /// `body` under the header of the format this build writes.
 fn blob_of(body: &serde_json::Value) -> Vec<u8> {
-    blob_in(FORMAT_V4, body)
+    blob_in(FORMAT_V5, body)
 }
 
 /// `body` under format `format`'s header, whatever the body holds.
@@ -1059,6 +1068,7 @@ fn with_older_driver(mut body: serde_json::Value) -> serde_json::Value {
         for permission in permissions {
             if let Some(permission) = permission.as_object_mut() {
                 permission.remove("details");
+                permission.remove("requested_at_ms");
             }
         }
     }
@@ -1087,7 +1097,7 @@ type Break = Box<dyn Fn(&mut serde_json::Value)>;
 ///
 /// Specified: short, foreign, newer-format, non-object, unknown-field,
 /// over-bound, overlapping and non-base64 blobs are each `Unreadable`; only
-/// a format past 4 counts as a newer Farhelm's (format 0 is corruption).
+/// a format past 5 counts as a newer Farhelm's (format 0 is corruption).
 #[test]
 fn malformed_blobs_are_unreadable() {
     let good = encode(mid_turn_core().checkpoint_body());
@@ -1095,12 +1105,12 @@ fn malformed_blobs_are_unreadable() {
     assert!(matches!(decode(b"FHD"), Err(Unreadable::Short(3))));
     assert!(matches!(decode(b"FHTS\x00\x01{}"), Err(Unreadable::Magic)));
     let mut newer = good.clone();
-    newer[5] = 5;
+    newer[5] = 6;
     let Err(refusal) = decode(&newer) else {
-        panic!("format 5 is unknown");
+        panic!("format 6 is unknown");
     };
-    assert_eq!(refusal, Unreadable::Format(5));
-    assert!(refusal.is_newer_format(), "format 5 is a newer writer's");
+    assert_eq!(refusal, Unreadable::Format(6));
+    assert!(refusal.is_newer_format(), "format 6 is a newer writer's");
     let mut ancient = good.clone();
     ancient[5] = 0;
     let Err(refusal) = decode(&ancient) else {
@@ -1220,6 +1230,7 @@ fn unreadable_events_become_one_notice_and_the_rest_are_kept() {
         { "t": "from_the_future", "x": 1 },
         { "t": "tool_call_started", "id": "", "kind": "edit", "title": "empty id is invalid" },
         snapshot,
+        { "t": "turn_uncertain", "turn": 1 },
         { "t": "thought_delta", "text": "also kept" },
         { "t": "assistant_text_delta", "text": "y".repeat(3 * MAX_EVENT_BYTES) },
     ]);
@@ -1227,6 +1238,7 @@ fn unreadable_events_become_one_notice_and_the_rest_are_kept() {
     assert_eq!(
         restored.transcript[0],
         DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: "kept".to_string()
         }
     );
@@ -1326,6 +1338,147 @@ fn a_hostile_driver_state_is_refused() {
         )
         .is_err()
     );
+}
+
+/// All four earlier formats have pending requests but no request time.
+/// Check the field itself, including null, against each real writer's
+/// bytes so a refusal can't be explained by other changes to the format.
+#[test]
+fn permission_times_require_format_five() {
+    for format in FORMAT_V1..=FORMAT_V4 {
+        let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
+        let pending = snapshot_of(&adopted(&golden)).pending_permissions;
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].requested_at_ms, None);
+        let mut body = body_of(&golden);
+        for value in [Value::Null, json!(1006)] {
+            body["driver"]["permissions"][0]["requested_at_ms"] = value;
+            assert!(
+                matches!(decode(&blob_in(format, &body)), Err(Unreadable::Body(_))),
+                "format {format}"
+            );
+        }
+    }
+    // The transcript may no longer contain the request at adoption.
+    let mut body = body_of(&encode(mid_turn_core().checkpoint_body()));
+    assert_eq!(body["driver"]["permissions"][0]["requested_at_ms"], 1006);
+    body["runtime"]["transcript"] = json!([]);
+    let pending = snapshot_of(&adopted(&blob_of(&body))).pending_permissions;
+    assert_eq!(pending[0].requested_at_ms, Some(1006));
+}
+
+/// Older supervisors could date a finish at reconnect. A failed load
+/// must restore the carried history with the same rules for finish
+/// times as the ordinary transcript, even after a supervisor restart.
+#[test]
+fn a_failed_load_restores_only_known_finish_times() {
+    use farhelm_proto::direct_agent::StopReason;
+    let (driver, protocol) = new_driver(
+        AgentKind::AntigravityAcp,
+        crate::direct_agent::TEST_RUN_TAG,
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("a direct kind");
+    let finish = |turn, finished_at_ms| DirectAgentOutput::TurnFinished {
+        turn,
+        stop_reason: StopReason::EndTurn,
+        finished_at_ms,
+    };
+    let mut core = Core::fresh(
+        LaunchPlan {
+            restart: true,
+            initial_prompt: None,
+            ..fixture_plan()
+        },
+        protocol,
+        driver,
+        vec![finish(1, Some(42))],
+    );
+    core.begin(50);
+    stdout(
+        &mut core,
+        &line(json!({"jsonrpc":"2.0", "id":0, "result":{
+            "agentCapabilities":{"loadSession":true}
+        }})),
+        51,
+    );
+    let mut body = body_of(&encode(core.checkpoint_body()));
+    assert_eq!(body["runtime"]["set_aside"], json!([finish(1, Some(42))]));
+    // Give the two histories different turn IDs so the replacement
+    // stays observable even when both timestamps disappear.
+    body["runtime"]["transcript"] = json!([finish(2, Some(61))]);
+    for format in FORMAT_V1..=FORMAT_V5 {
+        let blob = if format < FORMAT_V3 {
+            blob_in(format, &with_older_driver(body.clone()))
+        } else {
+            blob_in(format, &body)
+        };
+        let mut restored = adopted(&blob);
+        let observed = format == FORMAT_V5;
+        assert_eq!(
+            snapshot_of(&restored).transcript,
+            [finish(2, observed.then_some(61))]
+        );
+        stdout(
+            &mut restored,
+            &line(json!({"jsonrpc":"2.0", "id":1,
+                "error":{"code":-32000,"message":"no such conversation"}
+            })),
+            70,
+        );
+        let events = snapshot_of(&restored).transcript;
+        assert_eq!(events[0], finish(1, observed.then_some(42)));
+        assert!(matches!(
+            events.last(),
+            Some(DirectAgentOutput::Notice {
+                kind: NoticeKind::Error,
+                ..
+            })
+        ));
+    }
+}
+
+/// A format 4 writer could hold exactly 256 KiB of requests. Charging
+/// the snapshot array's punctuation too would strand such a host at
+/// adoption or after the next supervisor checkpoint.
+#[test]
+fn an_exact_fit_pair_survives_format_four_adoption() {
+    let golden = std::fs::read(golden_dir(FORMAT_V4).join("mid-turn.blob")).expect("golden");
+    let mut body = body_of(&golden);
+    // Two questions about the same call with distinct answer targets.
+    // As with a trimmed transcript, only the driver's copy survives.
+    body["runtime"]["transcript"] = json!([]);
+    let mut second = body["driver"]["permissions"][0].clone();
+    second["request_id"] = json!("p1");
+    second["rpc_id"] = json!("perm-2");
+    body["driver"]["permissions"]
+        .as_array_mut()
+        .expect("requests")
+        .push(second);
+    body["driver"]["next_permission"] = json!(2);
+    let mut expected = snapshot_of(&adopted(&blob_in(FORMAT_V4, &body))).pending_permissions;
+    assert_eq!(expected.len(), 2);
+    for (index, request) in expected.iter_mut().enumerate() {
+        let padding = 128 * 1024 - serde_json::to_vec(request).expect("request").len();
+        let ToolBody::Diff { new_text, .. } = &mut request.body[0] else {
+            panic!("the request carries a diff")
+        };
+        new_text.push_str(&"x".repeat(padding));
+        body["driver"]["permissions"][index]["details"]["body"][0]["new_text"] = json!(new_text);
+        assert_eq!(
+            serde_json::to_vec(request).expect("padded request").len(),
+            128 * 1024
+        );
+    }
+    assert_eq!(
+        serde_json::to_vec(&expected).expect("array").len(),
+        256 * 1024 + 3
+    );
+    let mut core = adopted(&blob_in(FORMAT_V4, &body));
+    assert_eq!(snapshot_of(&core).pending_permissions, expected);
+    let next = encode(core.checkpoint_body());
+    assert_eq!(next[..6], header(FORMAT_V5)[..]);
+    assert_eq!(snapshot_of(&adopted(&next)).pending_permissions, expected);
 }
 
 /// An older writer could never emit an override field, even with its
@@ -1433,7 +1586,7 @@ fn override_ids_must_fit_the_stream() {
 /// holds goes out on the stream again, so it must be one the stream can
 /// carry (R-77XBE).
 ///
-/// Specified: this build's mid-turn body decodes under format 3's header
+/// Specified: format 3's mid-turn body decodes under format 3's header
 /// and is refused under format 2's and format 1's; the same body with its
 /// driver state in format 2's shape decodes under format 2's and format
 /// 1's headers and is refused under format 3's. Refused too: that older
@@ -1446,7 +1599,8 @@ fn override_ids_must_fit_the_stream() {
 /// keeps, do not restore.
 #[test]
 fn a_driver_state_must_fit_its_headers_format() {
-    let body = body_of(&encode(mid_turn_core().checkpoint_body()));
+    let body =
+        body_of(&std::fs::read(golden_dir(FORMAT_V3).join("mid-turn.blob")).expect("golden"));
     let older = with_older_driver(body.clone());
     assert!(decode(&blob_in(FORMAT_V3, &body)).is_ok(), "premise");
     assert!(decode(&blob_in(FORMAT_V2, &older)).is_ok(), "premise");
@@ -1575,7 +1729,7 @@ fn a_driver_state_must_fit_its_headers_format() {
 /// running and a permission request pending about it, restores with the
 /// request still naming `call-1`; the agent's update completing `call-1`
 /// then finishes it under `call-1`; and the checkpoint this build writes
-/// next is in format 4 and remembers `call-1` under its own ID, ended.
+/// next is in format 5 and remembers `call-1` under its own ID, ended.
 #[test]
 fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
     let golden = std::fs::read(golden_dir(FORMAT_V2).join("mid-turn.blob")).expect("golden");
@@ -1622,7 +1776,7 @@ fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
         )]
     );
     let written = encode(core.checkpoint_body());
-    assert_eq!(written[..6], header(FORMAT_V4)[..]);
+    assert_eq!(written[..6], header(FORMAT_V5)[..]);
     assert_eq!(
         body_of(&written)["driver"]["calls"],
         json!([{ "key": "call-1", "id": "call-1", "running": false }])
@@ -1653,7 +1807,7 @@ fn a_request_adopted_without_its_action_offers_only_a_refusal() {
         .expect("premise: this build keeps the action");
     for (what, blob) in [
         ("format 2's golden", v2),
-        ("format 4 without the action", blob_of(&current)),
+        ("format 5 without the action", blob_of(&current)),
     ] {
         let restored = decode(&blob).expect("decodes");
         let (driver, protocol) = restore_driver(
@@ -2076,6 +2230,7 @@ fn an_older_checkpoints_large_tool_events_are_kept_fitted() {
     assert_eq!(
         transcript[5],
         DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: "after".to_string()
         }
     );

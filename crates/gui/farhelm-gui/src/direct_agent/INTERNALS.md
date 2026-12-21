@@ -680,7 +680,9 @@ one checks the guard against `cx.background_executor().now()`, the clock the tes
 current request and checks composition. Keys and clicks act only on that same connection, request, action details and
 ordered choices. Rebuild the option mapping and restart the 400 ms guard on any change to them. Identical redraws keep
 the guard. Refuse ambiguous or stale answers. A new connection that shows the identical request restarts the guard but
-keeps the highlighted answer; any change to the request puts the highlight back on its first answer.
+keeps the highlighted answer. A change to the request puts the highlight back on its first answer. The time the
+supervisor observed the request is display metadata (R-6A50T). Omitting it to fit a snapshot changes neither the answer
+target nor the options and must never move the highlight from Reject to Allow.
 
 Key each button and its label by request presentation and option identity (R-SAMRN). Keep ambiguous duplicates distinct
 and unanswerable. Help prefers below on hover and keyboard focus (R-RKT1Z).

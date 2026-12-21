@@ -172,13 +172,11 @@
 //!
 //! Keys and clicks answer only the request the bar shows, as it shows it. The bar keeps a record of the request it drew
 //! (`RenderedAsk`) and draws its buttons and hints from that same request; the keys and clicks read the record, and an
-//! answer goes only while the request waiting now is identical to it and came over the same connection (R-N40W8,
-//! R-K1HWE). Request and option IDs alone cannot say that: after a recovery the supervisor can give a different
-//! request, or the same one with its answers reordered, the IDs the bar already showed. Any change to what the bar
-//! shows makes a new record with the pick back on the first answer and a new guard from when it is shown. A new
-//! connection with the identical request makes a new record and guard too, but keeps the pick, so a reconnect that
-//! changes nothing never moves a highlighted Reject back to an Allow listed first; one that changes the request does
-//! put the pick back on the first answer, as any change does. An identical redraw keeps the record and its guard. The
+//! answer goes only while the pending request has the same content and came over the same connection (R-N40W8,
+//! R-K1HWE). The supervisor can reuse IDs for a different question or reordered answers after recovery. A change
+//! in content resets the pick to the first option and starts a new guard. A new connection always starts a new
+//! guard, but keeps the pick if the content still matches. Losing the request timestamp alone must never move
+//! a highlighted Reject back to an Allow listed first. An unchanged redraw keeps the record and its guard. The
 //! record goes as soon as an applied event leaves its request no longer waiting first, drawn or not, so a request
 //! resolved and then asked again identically under the same ID is a new record with a new guard, even within one
 //! delivery, and an answer given to the first no longer holds the second busy (R-K1HWE, R-9AFFA). A press from a
@@ -1097,16 +1095,15 @@ struct Chip {
     path: String,
 }
 
-/// The ask bar's request exactly as the bar draws it, and the only thing a key or a click answers (see "Answering by
-/// key"). The bar builds a new one, with a new guard, whenever the request on screen would differ in anything it shows
-/// or in the connection it came from; an identical redraw keeps it, guard and pick included (R-N40W8, R-K1HWE).
+/// The action and ordered choices a key or click would answer. The guard starts over when these, the request ID or
+/// the connection change (R-N40W8, R-K1HWE). Request time is display metadata. A reconnect can lose it without
+/// changing the question, in which case the new guard must still leave a highlighted Reject where the user put it.
 struct RenderedAsk {
     /// The view's [`DirectAgentView::connection`] this request came from. Request and option IDs are only unique
     /// within one connection's state: after a recovery the supervisor can give a different request the same IDs.
     connection: u64,
-    /// The whole request as drawn: its ID, title, locations, body and ordered options. The bar draws its buttons and
-    /// hints only while the waiting request equals it, and the keys and clicks answer from it, so no two of them can
-    /// disagree about what an answer means.
+    /// Keys and clicks answer from this record. The bar draws the buttons and hints from the waiting request,
+    /// so both must agree on the whole action and ordered options.
     request: PermissionRequest,
     /// This drawing's number, unique in the view, which each option button's click carries. A click handled after the
     /// bar was rebuilt names an older drawing and answers nothing, even when the new drawing has an option at the
@@ -2939,11 +2936,11 @@ impl DirectAgentView {
     /// A request that stays first, a reattach's snapshot listing it again included, keeps its drawing: the bar's
     /// next draw keeps the user's pick and restarts the guard for the new connection, as before.
     fn release_rendered_ask(&mut self) {
-        if self
-            .rendered_ask
-            .as_ref()
-            .is_some_and(|rendered| self.transcript.ask() != Some(&rendered.request))
-        {
+        if self.rendered_ask.as_ref().is_some_and(|rendered| {
+            self.transcript
+                .ask()
+                .is_none_or(|pending| !rendered.request.same_ask_content(pending))
+        }) {
             self.rendered_ask = None;
         }
     }
@@ -3479,11 +3476,10 @@ impl DirectAgentView {
         }
     }
 
-    /// Whether a key or a click may answer the waiting request now (R-N40W8, R-K1HWE). The bar's drawing must be of the
-    /// request waiting now, identical in everything it shows, from the current connection; its request ID must name
-    /// no other waiting request, since the supervisor answers the first with that ID; the surface must be able to
-    /// send with no answer on its way; and [`ASK_GUARD`] must have passed since the drawing was presented. A request
-    /// that changed since the bar last drew it is refused until the bar draws and presents it again. Whether the editor
+    /// Keys and clicks can answer only the waiting request (R-N40W8, R-K1HWE). The drawing must show the
+    /// same action and ordered choices on the current connection. The request ID must be unique since the supervisor
+    /// takes the first matching request. The surface must be able to send, have no answer in flight, and have waited
+    /// out [`ASK_GUARD`] since presentation. A changed request must be drawn and presented again. Whether the editor
     /// holds a draft ([`Self::has_draft`]) is the caller's to ask, since Alt with a digit and clicks answer past one.
     fn ask_ready(&self, cx: &App) -> bool {
         let Some(ask) = &self.rendered_ask else {
@@ -3493,7 +3489,10 @@ impl DirectAgentView {
             return false;
         };
         ask.connection == self.connection
-            && self.transcript.ask() == Some(&ask.request)
+            && self
+                .transcript
+                .ask()
+                .is_some_and(|pending| ask.request.same_ask_content(pending))
             && self.transcript.ask_unique()
             && self.is_live()
             && !self.inert
@@ -5557,27 +5556,19 @@ impl DirectAgentView {
     /// call before the request changed it (R-2G0T3). Its title alone can wrap past the bottom of the pane. Scroll it
     /// together with the whole action, keeping the answers and their keys in reach.
     ///
-    /// Record the request as drawn, which the keys and the buttons act on (see "Answering by key"). Any difference from
-    /// the last drawing, in the connection or in anything the bar shows, makes a new drawing: a new guard that starts
-    /// when its frame is presented and buttons whose clicks name the new drawing. The pick goes back to the first option
-    /// when the request changed, and stays where the user put it when only the connection did: the choices are the same
-    /// ones in the same order. An identical redraw keeps the drawing, so output elsewhere in the transcript never
-    /// restarts the guard (R-N40W8, R-K1HWE).
+    /// A new connection or changed request needs a fresh drawing and guard from presentation. Keep the pick
+    /// across a reconnect only for the same request. Ordinary redraws keep both pick and guard (R-N40W8, R-K1HWE).
     fn ask_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Some(ask) = self.transcript.ask().cloned() else {
             self.rendered_ask = None;
             return None;
         };
-        if self.rendered_ask.as_ref().is_none_or(|rendered| {
-            rendered.connection != self.connection || rendered.request != ask
-        }) {
-            // Only a request equal to the last drawing's, which leaves the same choices in the same order, keeps the
-            // user's pick; anything else starts at the first answer.
-            let pick = self
-                .rendered_ask
-                .as_ref()
-                .filter(|rendered| rendered.request == ask)
-                .map_or(0, |rendered| rendered.pick);
+        let same_request = self
+            .rendered_ask
+            .as_ref()
+            .filter(|rendered| rendered.request.same_ask_content(&ask));
+        if same_request.is_none_or(|rendered| rendered.connection != self.connection) {
+            let pick = same_request.map_or(0, |rendered| rendered.pick);
             let shown_at = Rc::new(Cell::new(None));
             let shown = shown_at.clone();
             crate::prompt::when_shown(window, move |cx| {

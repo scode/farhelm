@@ -140,6 +140,15 @@ impl Agent {
         self.take(out);
     }
 
+    /// Simulate the runtime observing a live input or output. During a
+    /// load the driver itself must discard this observation time.
+    fn live_step(&self) -> Effects {
+        Effects {
+            event_time: Some(self.now),
+            ..Effects::default()
+        }
+    }
+
     /// The agent writes one line.
     fn line(&mut self, line: Value) {
         self.line_at(line, 0);
@@ -149,7 +158,7 @@ impl Agent {
     /// by their order in the journal.
     fn line_at(&mut self, line: Value, end_offset: u64) {
         self.now += 1;
-        let mut out = Effects::default();
+        let mut out = self.live_step();
         let bytes = serde_json::to_vec(&line).expect("encodes");
         self.driver
             .on_line(&bytes, &self.plan, self.now, &mut out, end_offset);
@@ -157,7 +166,7 @@ impl Agent {
     }
 
     fn raw(&mut self, bytes: &[u8]) {
-        let mut out = Effects::default();
+        let mut out = self.live_step();
         self.driver
             .on_line(bytes, &self.plan, self.now, &mut out, 0);
         self.take(out);
@@ -165,20 +174,20 @@ impl Agent {
 
     fn input(&mut self, input: DirectAgentInput) -> Result<(), String> {
         self.now += 1;
-        let mut out = Effects::default();
+        let mut out = self.live_step();
         let result = self.driver.on_input(input, &self.plan, self.now, &mut out);
         self.take(out);
         result
     }
 
     fn gap(&mut self) {
-        let mut out = Effects::default();
+        let mut out = self.live_step();
         self.driver.on_gap(&[], &self.plan, self.now, &mut out);
         self.take(out);
     }
 
     fn end(&mut self) {
-        let mut out = Effects::default();
+        let mut out = self.live_step();
         self.driver.on_end(self.now, &mut out);
         self.take(out);
     }
@@ -969,6 +978,7 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
     agent.events.clear();
     agent.update(json!({ "sessionUpdate": "agent_message_chunk",
                           "content": { "type": "text", "text": "Hello" } }));
+    let reply_at = agent.now;
     agent.update(json!({ "sessionUpdate": "agent_thought_chunk",
                           "content": { "type": "text", "text": "hmm" } }));
     agent.update(
@@ -978,10 +988,12 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
                           "content": [ { "type": "diff", "path": "/work/a.rs",
                                          "oldText": "a", "newText": "b" } ] }),
     );
+    let started = agent.now;
     agent.update(
         json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
                           "status": "completed" }),
     );
+    let finished = agent.now;
     agent.update(json!({ "sessionUpdate": "plan", "entries": [
         { "content": "read", "status": "completed", "priority": "high" },
         { "content": "write", "status": "in_progress", "priority": "high" } ] }));
@@ -1001,6 +1013,7 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
     assert_eq!(
         agent.events[0],
         DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: Some(reply_at),
             text: "Hello".to_string()
         }
     );
@@ -1017,8 +1030,10 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
             title,
             locations,
             body,
+            started_at_ms,
         } => {
             assert_eq!(*id, call(0), "the run's first call");
+            assert_eq!(*started_at_ms, Some(started));
             assert_eq!(*kind, farhelm_proto::direct_agent::ToolKind::Edit);
             assert_eq!(title, "Edit a.rs");
             assert_eq!(locations[0].line, Some(3));
@@ -1036,6 +1051,7 @@ fn updates_map_onto_the_stream_and_unknown_ones_show_once() {
     assert_eq!(
         agent.events[3],
         DirectAgentOutput::ToolCallFinished {
+            finished_at_ms: Some(finished),
             id: call(0),
             outcome: ToolOutcome::Completed,
             body: None,
@@ -1211,6 +1227,7 @@ fn permission_answers_reach_the_request_with_the_option_shown() {
         agent
             .events
             .contains(&DirectAgentOutput::PermissionResolved {
+                resolved_at_ms: Some(agent.now),
                 request_id: request.request_id.clone(),
                 outcome: PermissionOutcome::Selected {
                     option_id: "o1".to_string()
@@ -1226,7 +1243,8 @@ fn permission_answers_reach_the_request_with_the_option_shown() {
 /// Specified: CancelTurn sends session/cancel and answers every pending
 /// request cancelled; the turn ends when the agent answers the prompt with
 /// `cancelled`. After a gap, pending requests are answered cancelled and
-/// resolved, and a cancel then ends the turn at once.
+/// resolved, and a cancel then ends the turn at once. Neither the turn
+/// nor an outstanding tool gets a finish time that could hide a lost end.
 #[test]
 fn cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_locally() {
     let mut agent = Agent::new(plan());
@@ -1273,6 +1291,7 @@ fn cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_loca
             attachments: Vec::new(),
         })
         .expect("prompt");
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"lost","status":"in_progress"}));
     agent.line(
         json!({ "jsonrpc": "2.0", "id": 100, "method": "session/request_permission",
         "params": { "options": [ { "optionId": "a", "name": "Allow", "kind": "allow_once" } ] } }),
@@ -1288,6 +1307,19 @@ fn cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_loca
         agent.driver.view().turn.is_none(),
         "an uncertain turn ends here"
     );
+    assert!(agent.events.iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::ToolCallFinished {
+            outcome: ToolOutcome::Cancelled,
+            finished_at_ms: None,
+            ..
+        }
+    )));
+    assert!(agent.events.contains(&DirectAgentOutput::TurnFinished {
+        turn: 2,
+        stop_reason: StopReason::Cancelled,
+        finished_at_ms: None
+    }));
 }
 
 /// Why: R-X3YRS/R-P951M: a session that switched to a mode running without
@@ -2319,7 +2351,7 @@ fn a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one() 
             DirectAgentOutput::TurnFinished {
                 turn: 1,
                 stop_reason: StopReason::EndTurn,
-                finished_at_ms: sent_at,
+                finished_at_ms: Some(sent_at),
             },
             DirectAgentOutput::UserPrompt {
                 text: "now check it".to_string(),
@@ -2347,6 +2379,7 @@ fn a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one() 
                           "status": "completed" }),
     );
     assert!(agent.events.contains(&DirectAgentOutput::ToolCallFinished {
+        finished_at_ms: Some(agent.now),
         id: call(0),
         outcome: ToolOutcome::Completed,
         body: None,
@@ -2358,7 +2391,7 @@ fn a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one() 
         Some(&DirectAgentOutput::TurnFinished {
             turn: 2,
             stop_reason: StopReason::EndTurn,
-            finished_at_ms: agent.now,
+            finished_at_ms: Some(agent.now),
         })
     );
 }
@@ -2381,7 +2414,7 @@ fn cancel_latest_prompt(agent: &mut Agent, turn: u64) {
     assert!(agent.events.contains(&DirectAgentOutput::TurnFinished {
         turn,
         stop_reason: StopReason::Cancelled,
-        finished_at_ms: agent.now,
+        finished_at_ms: Some(agent.now),
     }));
 }
 
@@ -2515,6 +2548,7 @@ fn a_turn_that_finishes_withdraws_its_leftover_permission_requests() {
         .position(|event| {
             event
                 == &DirectAgentOutput::PermissionResolved {
+                    resolved_at_ms: Some(agent.now),
                     request_id: request_id.clone(),
                     outcome: PermissionOutcome::Cancelled,
                 }
@@ -2632,6 +2666,7 @@ fn cancelling_after_a_mid_turn_prompt_ends_the_carried_commands() {
     agent.input(prompt("now check it")).expect("two");
     cancel_latest_prompt(&mut agent, 2);
     assert!(agent.events.contains(&DirectAgentOutput::ToolCallFinished {
+        finished_at_ms: None,
         id: call(0),
         outcome: ToolOutcome::Cancelled,
         body: None,
@@ -2718,6 +2753,7 @@ fn carried_commands_keep_their_own_identity_beside_a_colliding_id() {
     assert_eq!(
         events_since(&agent, from),
         [DirectAgentOutput::ToolCallFinished {
+            finished_at_ms: Some(agent.now),
             id: newer.clone(),
             outcome: ToolOutcome::Completed,
             body: None,
@@ -2735,6 +2771,7 @@ fn carried_commands_keep_their_own_identity_beside_a_colliding_id() {
     assert_eq!(
         endings,
         [DirectAgentOutput::ToolCallFinished {
+            finished_at_ms: None,
             id: carried.clone(),
             outcome: ToolOutcome::Cancelled,
             body: None,
@@ -2772,10 +2809,104 @@ fn a_call_started_again_with_its_ending_is_not_cancelled_with_its_turn() {
     assert_eq!(
         endings,
         [DirectAgentOutput::ToolCallFinished {
+            finished_at_ms: None,
             id: call(1),
             outcome: ToolOutcome::Cancelled,
             body: None,
         }]
+    );
+}
+
+/// A repeated start can finish a running call, but neither a repeat
+/// nor a first report already complete supplies a new start (R-5B6V2).
+/// A late duplicate finish has no new timing evidence either.
+#[test]
+fn only_the_first_start_and_first_separate_finish_date_a_call() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    let from = agent.events.len();
+    let start =
+        |status: &str| json!({"sessionUpdate":"tool_call","toolCallId":"t", "status":status});
+    agent.update(start("in_progress"));
+    let first = agent.now;
+    agent.update(start("in_progress"));
+    agent.update(start("completed"));
+    let finish = agent.now;
+    agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"t","status":"failed"}));
+    agent.update(start("completed"));
+    let times: Vec<_> = agent.events[from..]
+        .iter()
+        .map(|event| match event {
+            DirectAgentOutput::ToolCallStarted {
+                id, started_at_ms, ..
+            } => (id.clone(), "start", *started_at_ms),
+            DirectAgentOutput::ToolCallFinished {
+                id, finished_at_ms, ..
+            } => (id.clone(), "finish", *finished_at_ms),
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        times,
+        [
+            (call(0), "start", Some(first)),
+            (call(0), "start", None),
+            (call(0), "start", None),
+            (call(0), "finish", Some(finish)),
+            (call(0), "finish", None),
+            (call(1), "start", None),
+            (call(1), "finish", None),
+        ]
+    );
+}
+
+/// A live host can be replaying old history. The driver must suppress
+/// times on both text and calls until the load is answered (R-A6JEC).
+#[test]
+fn a_load_does_not_date_history_by_its_arrival() {
+    let mut agent = Agent::new(continuing(false));
+    agent.begin();
+    agent.answer(
+        "initialize",
+        json!({"agentCapabilities":{"loadSession":true}}),
+    );
+    agent.expect_request("session/load");
+    let reply = update_in(
+        "c-42",
+        json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}),
+    );
+    let from = agent.events.len();
+    agent.line(reply.clone());
+    agent.line(update_in(
+        "c-42",
+        json!({"sessionUpdate":"tool_call","toolCallId":"t", "status":"in_progress"}),
+    ));
+    agent.line(update_in(
+        "c-42",
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"t", "status":"completed"}),
+    ));
+    assert!(matches!(
+        &agent.events[from..],
+        [
+            DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
+                ..
+            },
+            DirectAgentOutput::ToolCallStarted {
+                started_at_ms: None,
+                ..
+            },
+            DirectAgentOutput::ToolCallFinished {
+                finished_at_ms: None,
+                ..
+            },
+        ]
+    ));
+    agent.answer("session/load", json!({}));
+    assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
+    agent.line(reply);
+    assert!(
+        matches!(agent.events.last(), Some(DirectAgentOutput::AssistantTextDelta {observed_at_ms: Some(time), ..}) if *time == agent.now)
     );
 }
 
@@ -3230,7 +3361,7 @@ fn prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent() {
     assert!(agent.events.contains(&DirectAgentOutput::TurnFinished {
         turn: 1,
         stop_reason: StopReason::EndTurn,
-        finished_at_ms: agent.now,
+        finished_at_ms: Some(agent.now),
     }));
 
     let second = agent.expect_request("session/prompt");
@@ -3274,7 +3405,7 @@ fn a_gap_releases_held_prompts_and_an_uncertain_turn_takes_one() {
         DirectAgentOutput::TurnFinished {
             turn: 1,
             stop_reason: StopReason::EndTurn,
-            ..
+            finished_at_ms: None,
         }
     )));
     agent.gap();
@@ -3486,6 +3617,48 @@ fn pending_permission_requests_have_a_byte_budget() {
         refused.contains("bytes of pending permission requests"),
         "{refused}"
     );
+}
+
+/// A new request can need even the space used by the first one's
+/// timestamp. At the exact object sum both requests must survive whole,
+/// while one byte more must refuse only the candidate and leave the old
+/// wait dated (R-2G0T3).
+#[test]
+fn exact_approval_content_takes_precedence_over_all_pending_times() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.line(ask("first", json!({"title":"first"})));
+    let mut expected = agent.driver.view().pending_permissions;
+    assert_eq!(expected.len(), 1);
+    let first = expected[0].clone();
+    assert_eq!(first.requested_at_ms, Some(agent.now));
+    expected[0].requested_at_ms = None;
+    let mut second = expected[0].clone();
+    second.request_id = format!("p{}", agent.driver.state.next_permission);
+    second.title.clear();
+    second.title = "x".repeat(
+        MAX_PENDING_PERMISSION_BYTES
+            - serde_json::to_vec(&expected[0]).unwrap().len()
+            - serde_json::to_vec(&second).unwrap().len(),
+    );
+    agent.line(ask(
+        "too-big",
+        json!({"title":format!("{}x", second.title)}),
+    ));
+    assert!(answered_cancelled(&agent, "too-big"));
+    assert_eq!(agent.driver.view().pending_permissions, [first]);
+
+    agent.line(ask("fits", json!({"title":second.title})));
+    expected.push(second);
+    assert_eq!(agent.driver.view().pending_permissions, expected);
+    assert!(!answered_cancelled(&agent, "fits"));
+    let restored = AcpDriver::restore(
+        &ADAPTER,
+        agent.driver.save(),
+        QueuedPromptIds::starting_at_one(),
+    )
+    .unwrap();
+    assert_eq!(restored.view().pending_permissions, expected);
 }
 
 /// Why: a launch can print to stdout before the agent speaks (a login
@@ -7182,6 +7355,7 @@ fn a_loaded_conversations_calls_lend_nothing_to_the_new_runs_requests() {
     agent.line(json!({ "jsonrpc": "2.0", "id": load, "result": {} }));
     assert!(
         events_since(&agent, from).contains(&DirectAgentOutput::ToolCallFinished {
+            finished_at_ms: None,
             id: replayed.clone(),
             outcome: ToolOutcome::Cancelled,
             body: None,
@@ -7327,6 +7501,7 @@ fn a_failed_resumes_requests_are_withdrawn_at_its_load_and_a_failed_start_report
     assert!(agent.driver.view().pending_permissions.is_empty());
     assert!(
         events_since(&agent, from).contains(&DirectAgentOutput::PermissionResolved {
+            resolved_at_ms: Some(agent.now),
             request_id: held[0].request_id.clone(),
             outcome: PermissionOutcome::Cancelled,
         })
@@ -7877,6 +8052,7 @@ fn a_request_restored_without_its_action_takes_only_a_refusal() {
     assert!(agent.driver.view().pending_permissions.is_empty());
     assert!(
         events_since(&agent, from).contains(&DirectAgentOutput::PermissionResolved {
+            resolved_at_ms: Some(agent.now),
             request_id: request.request_id,
             outcome: PermissionOutcome::Cancelled,
         }),

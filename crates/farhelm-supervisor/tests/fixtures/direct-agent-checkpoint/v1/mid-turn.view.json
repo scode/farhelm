@@ -135,8 +135,9 @@
     ],
     "turn": {
       "started_at_ms": 1004,
-      "turn": 1
+      "turn": 1,
+      "uncertain": false
     }
   },
-  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 1004 }), waiting: true, exit: None, error: None, last_activity_ms: 1006, conversation: Some(\"conv-1\"), yolo_latched: false, ended_before_opening: false }"
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 1004, uncertain: false }), waiting: true, exit: None, error: None, last_activity_ms: 1006, conversation: Some(\"conv-1\"), yolo_latched: false, ended_before_opening: false }"
 }

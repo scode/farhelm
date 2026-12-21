@@ -231,7 +231,7 @@ pub(crate) fn flatten(events: &[DirectAgentOutput]) -> String {
             DirectAgentOutput::UserPrompt { text, .. } => {
                 out.push_str(&format!("[user] {text}\n"));
             }
-            DirectAgentOutput::AssistantTextDelta { text } => out.push_str(text),
+            DirectAgentOutput::AssistantTextDelta { text, .. } => out.push_str(text),
             DirectAgentOutput::ThoughtDelta { text } => {
                 out.push_str(&format!("[thought] {text}\n"))
             }
