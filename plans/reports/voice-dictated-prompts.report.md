@@ -155,3 +155,114 @@ Separate spec reviews covered the changes to both PRs and a further review verif
 the approval layout rule. All four whole-stack spec reviews passed at 46c7f592. Gemini 4 Neon reviewed the in-app text
 at high effort. I corrected two messages and verified them locally. A failed microphone lookup no longer suggests
 choosing an input the picker can't list, and the recording error now mentions resuming a suspended host.
+
+### Landing
+
+#### Correction to a decision made for you: dictation can keep a sandbox billing with no time cap
+
+When the landing monitor answered this plan's first blocked question, it said keeping a sandbox awake during dictation
+would cost at most 10 more billed minutes. That was wrong. A hands-free recording left waiting for microphone
+permission, or for a replacement input after a microphone change fails, keeps the sandbox awake and billing for as long
+as the app stays connected. That lasts until you send or cancel the recording, the app disconnects or quits, or a newer
+connection from the app takes over. The executor's report already says a paused prompt can keep a billed sandbox awake
+indefinitely. The landing monitor accepted this on your behalf, wrote it into the idle auto-suspend rule as an accepted
+cost, and corrected the matching "Plan decisions to revisit" entry in TODO.md. A cap on that wait would be a follow-up.
+
+#### What else landed
+
+This plan was the only one in its round. Since the plan branched from main, main gained no product code and no spec
+change. It gained a change to the planning instructions about research plans and effort briefs, a periodic code review
+of main that added items to the review feedback queue, and TODO and plan queue bookkeeping. The rebase applied cleanly
+and left this plan's own changes unchanged.
+
+The landing monitor and an independent reviewer read the two sets of changes against each other. The new review queue
+items don't conflict with this plan. One older queue item is partly fixed by this plan: switching away from an
+Antigravity (ACP) session now clears a half-finished text selection and link hover, because the plan resets that
+session's view whenever you switch away from it. The landing narrowed that item to what remains (see "Fixes the landing
+made").
+
+#### The landing's spec review
+
+It ran in full on the rebased stack and found no rule edit that needed you. Every rule edit matches the plan's approved
+list or the landing monitor's answers to the plan's two blocked questions. That includes the rule that the recording bar
+shares the available space with a pending permission request and your draft, so neither falls out of view. It asked for
+wording repairs, which the landing made.
+
+#### Fixes the landing made
+
+Apart from the billing correction above, these are text-only and change no behavior. Two rounds of fresh review checked
+them. One of them edits a product rule file the plan had not touched before. The first round asked for three more
+corrections and the second for one more, all folded in below; the last was checked against the rules and code without
+another review round.
+
+- **Escape in the session list.** The rule said Escape there always clears the marked rows. During dictation Escape
+  cancels the recording instead and leaves the marks, as the plan decided, so the rule now says so. The code that
+  handles that Escape is now linked to the rule, so a later change there is checked against it.
+- **What Escape closes.** The plan rewrote the rule for what Escape closes and dropped the word "only". With Settings
+  and the microphone menu both open, a reader could have expected one Escape to close both. The rule says "only the
+  topmost" again, including the case where the topmost is a dropdown, like the launcher's folder list, which closes on
+  its own first. Its longer text also said dictation takes Escape only when no layer at all is open, which was wrong for
+  a menu that never takes focus, like the slash-command menu: there, as the plan decided and a test checks, Escape
+  cancels dictation and leaves the menu open. It also left out the tunnel list you tab through, which does keep Escape.
+  Both are corrected.
+- **Importing a configuration.** The import rule still said an import replaces all preferences, while the plan keeps
+  this machine's microphone choice. It now says the per-install preferences keep this machine's values, except tunnel
+  consent, which an import resets as before.
+- **The idle auto-suspend rule** now records the uncapped hold described above, and that a newer connection from the app
+  releases the hold, as the code does.
+- **A history entry.** A dated note in the spec history said Send on the recording bar always types into the terminal.
+  The answer to the second blocked question changed that (an agent that reads as waiting gets nothing typed), so the
+  note now points to the delivery rule.
+- **The review feedback queue.** The item about Antigravity sessions keeping state when you switch away was narrowed:
+  the selection and link-hover part is fixed by this plan. What remains is that when you come back to such a session,
+  the permission bar's short safety delay and Escape's guard can already have run out from before you left, so a key
+  could answer a permission request, or Escape could act, before the session is drawn again.
+
+#### Left for later
+
+None of these is recorded anywhere else; ask if you want one.
+
+- The recording timer on the recording bar has a screen-reader label but doesn't read out its time. A new review queue
+  item reports the same gap for two Settings notes, and about 50 other labels in the app have it. The landing left the
+  timer for one app-wide fix rather than fixing a single label here.
+- No test checks that marked rows survive an Escape that dictation takes. The reviewers suggested one. The landing added
+  none, because a new test would have meant changing and rerunning the plan's code checks for a rule the code already
+  follows by construction (dictation's Escape never reaches the list).
+- The reviewers suggested optional wording tidy-ups and one optional link between the code that shows the "recording
+  discarded" notice and the voice rule that requires it, plus two existing Escape tests the rule for what Escape closes
+  could also name. None makes a rule untrue, and each link would have needed another review round of its own.
+- The Settings, keyboard shortcuts and session guides still don't describe dictation. They wait for a docs refresh, as
+  the executor's report says.
+
+#### Checks
+
+Checks run now, on the rebased stack on the latest main. The runtime checks and Clippy ran before the landing's text
+fixes; the text-only checks ran again after them.
+
+- On an arm64 Linux test machine, `cargo clippy --locked --workspace --all-targets -- -D warnings` passed.
+- On the same machine, `cargo nextest run --locked -p farhelm-helm --lib` passed 2303 tests, 2 skipped by design (macOS
+  provisioning tests that need a real Mac) (run 8aec41f8-1f49-4725-9351-4b47dd3295af).
+- On the same machine, `cargo nextest run --locked -p farhelm-gui --lib` passed 4656 tests, 4 skipped by design (golden
+  generators that run through the golden script instead) (run d9f55047-6b88-4567-9fe3-3e2b1a16ec41).
+- Locally, `python3 scripts/check-gui-goldens.py` passed without updating any image: the plan's change to the voice
+  scene's code draws the same picture (run e8ffb6fa-52f6-4763-a2fa-f58d1a1a636f).
+- `cargo fmt --all -- --check`, `python3 scripts/check-test-sleeps.py` (no unexplained delays),
+  `python3 releasing/check-changelog.py format`, `python3 scripts/check-agents-md.py` (no errors; one pre-existing
+  warning about a heading cited from the triage archive) and `dprint check` on the changed Markdown, TOML and JSON files
+  passed.
+- After the text fixes: `python3 -B scripts/spec-for check` (no errors), `python3 -B scripts/todo-picker.py check` and
+  `dprint check` on the fixed files passed.
+
+After the merge, the landing monitor confirmed that main matches the final checked tree outside the plan queue's own
+files. That tree differs from the one the runtime checks and Clippy ran on only by the landing's text fixes.
+
+Reused: the executor's macOS results (native capture setup, keyboard support and the app smoke run) and its focused
+Linux runs, as its report lists. The landing did not repeat them: the rebase changed none of the plan's code, and the
+landing's own fixes changed only rule and bookkeeping text. As the executor's report says, those Mac results predate its
+final changes to the recording layout and messages; Linux tests cover those changes.
+
+Skipped: the full workspace suite and the desktop, protocol and helm-client library tests. Main gained no code since the
+plan branched, the landing's own fixes changed only text, and the executor's runs of those crates still apply. The
+landing reran the GUI and helm library suites as a check on the rebased tree. It ran no new Mac check, since no Mac with
+a microphone is available to it (the report names the manual check that remains). On-demand CI was not run; landing does
+not require it.
