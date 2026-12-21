@@ -29,8 +29,9 @@
 //!
 //! A session terminal sets [`TERMINAL_CONTEXT`] inside [`CONTEXT`]. GPUI matches key bindings before any key listener
 //! sees the key, so a binding anywhere in a terminal's context stack (Farhelm's Tab and Escape, Kit's Tab and Copy)
-//! would take the key from the terminal's program. R-Y35VV: "While a terminal has focus, Tab, Escape, Enter and
-//! ordinary keys go to its program." [`TERMINAL_KEYS`] names every chord whose owner is not simply the program:
+//! would take the key from the terminal's program. Voice dictation intercepts its configurable trigger and, while
+//! recording or opening the microphone, Escape before bindings run (R-Y35VV). Of the keys left for the keymap,
+//! [`TERMINAL_KEYS`] names every chord whose owner is not simply the program:
 //! Farhelm's own shortcuts that still work from a terminal, and the terminal's own commands. It also names the keys
 //! that some binding outside the terminal would otherwise catch, which [`install`] binds to GPUI's `NoAction` in the
 //! terminal's context so that they reach the terminal. Every key not in the table goes to the program. The keymap tests
@@ -120,6 +121,7 @@
 //! which the vendored GPUI's native-key layer adds (`vendor/README.md`). [`physical_key_at`] finds a row by key alone,
 //! and is public so the quick-launch sequence can recognize its bare number keys the same way.
 
+use crate::voice::{ModifierEdge, ModifierTracker, controller};
 use farhelm_input_mapping::Platform;
 use gpui::{
     Action, App, Global, KeyBinding, KeyContext, KeyDownEvent, KeybindingKeystroke, Keystroke,
@@ -128,6 +130,10 @@ use gpui::{
 
 /// The key context the root view sets, and the one every Farhelm binding is declared in.
 pub const CONTEXT: &str = "Farhelm";
+
+/// Marks the same subtree as the pane's passive key listener, including
+/// the header and bottom bar. It has no bindings of its own.
+pub(crate) const SESSION_PANE_CONTEXT: &str = "SessionPane";
 
 /// The platform this build runs on, in the terms the terminal's input mapping uses.
 pub const THIS_PLATFORM: Platform = if cfg!(target_os = "macos") {
@@ -601,8 +607,8 @@ fn install_interceptor(cx: &mut App) {
 }
 
 /// The keystroke interceptor, which sees every key before GPUI matches a binding for it: it hands the key to an armed
-/// key capture first, runs the shortcuts [`PHYSICAL_KEYS`] matches by position, and stops a held repeat of a key that
-/// would run a `ONCE_PER_PRESS` action.
+/// key capture first, runs the shortcuts [`PHYSICAL_KEYS`] matches by position, checks for the configurable voice
+/// trigger and active dictation's Escape, and stops a held repeat of a key that would run a `ONCE_PER_PRESS` action.
 ///
 /// The capture goes first so that it sees the number-key chords and Escape before their rows and bindings take them; a
 /// key it cancels on is judged by the rest as it would be with nothing armed (a held repeat stays a repeat).
@@ -617,18 +623,249 @@ fn install_interceptor(cx: &mut App) {
 /// platform to ask for it, dropping a listed shortcut's repeat would still be what R-QG05J wants.
 fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let Some(down) = &event.key_down else {
+        // GPUI synthesizes a logical modifier tap before delivering the
+        // release to on_modifiers_changed. Leave that event alone.
         return;
     };
     let swallowed = crate::focus::note_press(down, window, cx);
-    if captured(down, window, cx) || swallowed {
+    let consumed = captured(down, window, cx);
+    cancel_modifier_combo(window, cx);
+    if consumed || swallowed {
         cx.stop_propagation();
     } else if let Some(row) = physical_on(THIS_PLATFORM, down) {
         if !(down.is_held && once_per_press(row.action)) {
             window.dispatch_action(row.action.boxed_clone(), cx);
         }
         cx.stop_propagation();
+    } else if voice_key_down(down, window, cx) {
+        // Holding a shortcut from before the session began waiting
+        // gives no new evidence that the user saw it start waiting.
+        if !down.is_held {
+            voice_interaction(&event.context_stack, window, cx);
+        }
+        cx.stop_propagation();
     } else if down.is_held && runs_once_per_press(&down.keystroke, &event.context_stack, cx) {
         cx.stop_propagation();
+    }
+}
+
+// ---- Voice dictation ------------------------------------------------------------------------------------------------
+
+/// The pane's capture listener misses intercepted keys and never sees a
+/// modifier press. Use focus at the press, since the user can cancel
+/// dictation with Escape after moving elsewhere in the window.
+fn voice_interaction(path: &[KeyContext], window: &mut Window, cx: &mut App) {
+    if path
+        .iter()
+        .any(|context| context.contains(SESSION_PANE_CONTEXT))
+    {
+        controller::interacted(window, cx);
+    }
+}
+
+/// The press accepted in the session window. Match its release even if the
+/// preference changed in the meantime or a menu has since taken focus.
+#[derive(Default)]
+struct VoiceKeys {
+    modifiers: ModifierTracker,
+    lone: Option<LonePress>,
+    chord: Option<VoiceChord>,
+}
+
+impl Global for VoiceKeys {}
+
+/// Letting go of Control before J ends Ctrl+J, but J can keep repeating
+/// without Control. Keep swallowing those repeats until the key itself
+/// comes up or the next fresh press of it proves we missed that release.
+struct VoiceChord {
+    down: KeyDownEvent,
+    released: bool,
+}
+
+/// Starting has to happen on press to catch the first syllable. Sending
+/// an existing recording can wait for proof this was a lone modifier.
+enum LonePress {
+    Started,
+    StopOnRelease,
+}
+
+/// The same spelling for Settings capture, live matching and the helm's
+/// collision check on both platforms. Always unparse as Mac so the
+/// platform modifier stays `cmd` even when editing the shortcut on Linux.
+pub(crate) fn voice_chord(down: &KeyDownEvent) -> String {
+    let os = gpui::OperatingSystem::Mac;
+    if down.keystroke.modifiers.shift || down.native_key.as_ref().is_none_or(|key| !key.shift) {
+        return down.keystroke.unparse(os);
+    }
+    // GPUI folds Shift into the printed symbol. For the ASCII symbols
+    // representable in a binding, use the US base key and explicit Shift.
+    let mut stroke = down.keystroke.clone();
+    stroke.modifiers.shift = true;
+    if stroke.key.len() == 1
+        && let Some(index) = "~!@#$%^&*()_+{}|:\"<>?".find(stroke.key.as_str())
+    {
+        stroke.key = "`1234567890-=[]\\;',./"[index..=index].to_owned();
+    }
+    stroke.unparse(os)
+}
+
+/// A terminal mouse press (e.g. Option-drag) or a key consumed by an
+/// IME disqualifies a lone modifier just like an ordinary key-down.
+pub(crate) fn cancel_modifier_combo(window: &Window, cx: &mut App) {
+    if controller::owns(window, cx) && cx.default_global::<VoiceKeys>().modifiers.key_down() {
+        discard_lone_press(cx);
+    }
+}
+
+/// A chord invalidates only the gesture in progress. During hands-free
+/// recording that means forgetting a possible stop, leaving the recording
+/// running when the user types e.g. Option+Backspace.
+fn discard_lone_press(cx: &mut App) {
+    if let Some(LonePress::Started) = cx.default_global::<VoiceKeys>().lone.take() {
+        controller::cancel(cx);
+    }
+}
+
+/// A toggle leaves typing live. Only its trigger and a plain Escape
+/// outside focus-taking layers come here ahead of the editor or terminal.
+fn voice_key_down(down: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+    if !controller::owns(window, cx) {
+        return false;
+    }
+    let keys = cx.default_global::<VoiceKeys>();
+    if keys
+        .chord
+        .as_ref()
+        .is_some_and(|held| same_key(&held.down, down.native_key.as_ref(), &down.keystroke))
+    {
+        if down.is_held {
+            return true;
+        }
+        keys.chord = None;
+    }
+    if crate::layers::focus_layer_open(window, cx) {
+        return false;
+    }
+    if down.keystroke.key == "escape"
+        && !down.keystroke.modifiers.modified()
+        && controller::active(cx)
+    {
+        if !down.is_held {
+            // Consuming Escape here bypasses both sidebar drag handlers. A later
+            // mouse-up could otherwise commit the move or keep the swept marks.
+            crate::session_list::cancel_drag(window, cx);
+            controller::cancel(cx);
+            crate::focus::note_closing(false, window, cx);
+        }
+        return true;
+    }
+    // Only function keys can be bound without a modifier. Avoid looking
+    // up preferences for every character of ordinary typing.
+    if down.is_held
+        || !window.is_window_active()
+        || (!down.keystroke.modifiers.modified() && !down.keystroke.key.starts_with('f'))
+        || voice_chord(down) != controller::shortcut(cx)
+    {
+        return false;
+    }
+    if controller::press(window, cx) {
+        cx.default_global::<VoiceKeys>().chord = Some(VoiceChord {
+            down: down.clone(),
+            released: false,
+        });
+        return true;
+    }
+    false
+}
+
+/// Releasing Shift can change the printed key while the physical key
+/// stays down. Synthetic events have only the logical key.
+fn same_key(down: &KeyDownEvent, native: Option<&gpui::NativeKey>, stroke: &Keystroke) -> bool {
+    match (&down.native_key, native) {
+        (Some(a), Some(b)) => a.identity == b.identity,
+        (None, None) => down.keystroke.key == stroke.key,
+        _ => false,
+    }
+}
+
+/// End a chord on its key's release, irrespective of release-time modifiers.
+pub(crate) fn voice_key_up(up: &gpui::KeyUpEvent, window: &mut Window, cx: &mut App) {
+    if controller::owns(window, cx)
+        && cx
+            .default_global::<VoiceKeys>()
+            .chord
+            .take_if(|held| same_key(&held.down, up.native_key.as_ref(), &up.keystroke))
+            .is_some_and(|held| !held.released)
+    {
+        controller::release(window, cx);
+    }
+}
+
+/// Track every edge, including those outside the surface, so holding
+/// one modifier and pressing another cannot start a new gesture.
+pub(crate) fn voice_modifiers(
+    event: &gpui::ModifiersChangedEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if !controller::owns(window, cx) {
+        return;
+    }
+    let keys = cx.default_global::<VoiceKeys>();
+    let edge = keys.modifiers.changed(event);
+    // Releasing any required modifier ends the chord too, so releasing
+    // Command while still holding the other key also ends a hold.
+    if let Some(held) = &mut keys.chord
+        && !held.released
+        && (!held.down.keystroke.modifiers.is_subset_of(&event.modifiers)
+            || held.down.native_key.as_ref().is_some_and(|k| k.shift) && !event.modifiers.shift)
+    {
+        held.released = true;
+        controller::release(window, cx);
+        return;
+    }
+    match edge {
+        ModifierEdge::Pressed(side)
+            if window.is_window_active()
+                && !key_capture_armed(cx)
+                && !crate::layers::focus_layer_open(window, cx)
+                && side == controller::shortcut(cx) =>
+        {
+            let path = window.context_stack();
+            let press = if controller::active(cx) {
+                Some(LonePress::StopOnRelease)
+            } else {
+                controller::press(window, cx).then_some(LonePress::Started)
+            };
+            if press.is_some() {
+                voice_interaction(&path, window, cx);
+            }
+            // A press while Send drains the last buffer counts as an
+            // interaction but starts nothing. A subsequent chord must
+            // leave that earlier prompt alone.
+            let pending = press.filter(|_| controller::active(cx));
+            let keys = cx.default_global::<VoiceKeys>();
+            keys.chord = None;
+            keys.lone = pending;
+        }
+        ModifierEdge::Released(_) => match cx.default_global::<VoiceKeys>().lone.take() {
+            Some(LonePress::Started) => controller::release(window, cx),
+            Some(LonePress::StopOnRelease) if controller::active(cx) => {
+                controller::press(window, cx);
+            }
+            _ => {}
+        },
+        ModifierEdge::Cancelled => discard_lone_press(cx),
+        _ => {}
+    }
+}
+
+/// A background window can no longer pair presses with releases. A
+/// hands-free recording has no such dependency and can continue.
+pub(crate) fn voice_blur(window: &Window, cx: &mut App) {
+    if controller::owns(window, cx) {
+        *cx.default_global::<VoiceKeys>() = VoiceKeys::default();
+        controller::blur(cx);
     }
 }
 
@@ -730,6 +967,7 @@ pub fn key_capture_armed(cx: &App) -> bool {
 /// and menus, unsaved edits and half-typed launcher drafts are lost", and a half-typed sequence is
 /// one of those; a capture that outlived the reset would also go on eating keys after its holder's mode had ended.
 pub(crate) fn reset_key_capture(cx: &mut App) {
+    *cx.default_global::<VoiceKeys>() = VoiceKeys::default();
     let slot = cx.default_global::<KeyCapture>();
     let on_reset = match std::mem::take(slot) {
         KeyCapture::Idle => None,

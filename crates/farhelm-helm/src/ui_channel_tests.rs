@@ -345,6 +345,7 @@ async fn drive(routes: Arc<TestRoutes>) -> (Driven, ServerMessage) {
         test_router(routes),
         HeaderValue::from_static("Bearer test"),
         vec![test_collection()],
+        HostActivity::default(),
     );
     drive_channel(channel).await
 }
@@ -836,6 +837,7 @@ async fn a_mixed_backlog_shares_the_cap_and_cancels_held_unordered_work_on_exit(
         test_router(Arc::clone(&ordered)).nest("/api/other", test_router(Arc::clone(&unordered))),
         HeaderValue::from_static("Bearer test"),
         vec![test_collection()],
+        HostActivity::default(),
     );
     let (mut driven, _snapshot) = drive_channel(channel).await;
     let held = Some(serde_json::json!("held"));
@@ -946,6 +948,7 @@ async fn an_incoming_frame_does_not_interrupt_the_displacement_notice() {
         test_router(Arc::new(TestRoutes::default())),
         HeaderValue::from_static("Bearer test"),
         vec![test_collection()],
+        HostActivity::default(),
     );
     let (_feed, feed_rx) = watch::channel(0);
     let (to_helm, mut incoming) = mpsc::unbounded_channel();
@@ -1016,6 +1019,8 @@ enum Writes {
 /// A [`serve_socket`] running over the test routes, with an in-memory socket:
 /// frames the test sends in, frames the helm wrote out.
 struct Bridged {
+    /// The idle timer's view of work owned by this channel.
+    activity: HostActivity,
     to_helm: mpsc::UnboundedSender<Result<ws::Message, axum::Error>>,
     from_helm: mpsc::UnboundedReceiver<ws::Message>,
     /// Held so the feed stays open: a closed feed would end the channel on
@@ -1027,10 +1032,12 @@ struct Bridged {
 /// Bridge a channel over the test routes to an in-memory socket whose writes
 /// behave as `writes` says. `displaced` is the seat receiver the channel holds.
 fn bridge(routes: Arc<TestRoutes>, writes: Writes, displaced: oneshot::Receiver<()>) -> Bridged {
+    let activity = HostActivity::default();
     let channel = Channel::new(
         test_router(routes),
         HeaderValue::from_static("Bearer test"),
         vec![test_collection()],
+        activity.clone(),
     );
     let (to_helm, mut from_gui) = mpsc::unbounded_channel();
     let rx = futures_util::stream::poll_fn(move |cx| from_gui.poll_recv(cx));
@@ -1048,6 +1055,7 @@ fn bridge(routes: Arc<TestRoutes>, writes: Writes, displaced: oneshot::Receiver<
     let (feed, feed_rx) = watch::channel(0);
     let task = tokio::spawn(serve_socket(Box::pin(tx), rx, channel, displaced, feed_rx));
     Bridged {
+        activity,
         to_helm,
         from_helm,
         _feed: feed,
@@ -1056,6 +1064,13 @@ fn bridge(routes: Arc<TestRoutes>, writes: Writes, displaced: oneshot::Receiver<
 }
 
 impl Bridged {
+    /// A pong proves the loop consumed preceding control messages, even
+    /// when those have no reply of their own.
+    async fn heartbeat(&mut self, n: u64) {
+        self.send_text(&serde_json::to_string(&ClientMessage::Ping { n }).unwrap());
+        assert_eq!(self.next().await, ServerMessage::Pong { n });
+    }
+
     /// Send one text frame, as the GUI's socket would deliver it.
     fn send_text(&self, text: &str) {
         let _ = self
@@ -1076,6 +1091,87 @@ impl Bridged {
             other => panic!("expected a text frame, got {other:?}"),
         }
     }
+}
+
+/// Speaking can outlast the shortest idle timeout without producing any
+/// terminal input. The timer must see work in flight throughout, then a
+/// fresh idle interval even if the socket disappears without a stop.
+#[farhelm_testtrace::test]
+async fn voice_recording_blocks_idle_until_stop_or_disconnect() {
+    use tokio::time::{Instant, advance, pause};
+
+    pause();
+    let seat = UiSeat::default();
+    let mut socket = bridge(Arc::new(TestRoutes::default()), Writes::Accept, seat.take());
+    assert!(matches!(
+        socket.next().await,
+        ServerMessage::Snapshot { .. }
+    ));
+    let activity = socket.activity.clone();
+    assert_eq!(activity.snapshot(7).in_flight, 0);
+    let start = ClientMessage::VoiceRecording { host: Some(7) };
+    let stop = ClientMessage::VoiceRecording { host: None };
+
+    // Keep sending heartbeats so advancing time past five minutes can't
+    // trigger SILENCE_CLOSE and release the guard by disconnecting.
+    socket.send_text(&serde_json::to_string(&start).unwrap());
+    socket.heartbeat(0).await;
+    assert_eq!(activity.snapshot(7).in_flight, 1);
+    for n in 1..=11 {
+        advance(Duration::from_secs(30)).await;
+        socket.heartbeat(n).await;
+        assert_eq!(activity.snapshot(7).in_flight, 1);
+    }
+    socket.send_text(&serde_json::to_string(&stop).unwrap());
+    socket.heartbeat(12).await;
+    let stopped = activity.snapshot(7);
+    assert_eq!(stopped.in_flight, 0);
+    assert_eq!(stopped.last_activity, Some(Instant::now()));
+
+    socket.send_text(&serde_json::to_string(&start).unwrap());
+    socket.heartbeat(13).await;
+    assert_eq!(activity.snapshot(7).in_flight, 1);
+    advance(Duration::from_secs(30)).await;
+    drop(socket.to_helm);
+    tokio::time::timeout(NOTICE, socket.task)
+        .await
+        .expect("the socket reader should have seen EOF")
+        .unwrap();
+    let disconnected = activity.snapshot(7);
+    assert_eq!(disconnected.in_flight, 0);
+    assert_eq!(disconnected.last_activity, Some(Instant::now()));
+}
+
+/// A displaced window can no longer report that recording stopped. Taking
+/// its seat must restart the full idle interval without waiting for the
+/// old window to close its end of the socket.
+#[farhelm_testtrace::test]
+async fn displacement_releases_the_voice_recording_hold() {
+    use tokio::time::{Instant, advance, pause};
+
+    pause();
+    let seat = UiSeat::default();
+    let mut socket = bridge(Arc::new(TestRoutes::default()), Writes::Accept, seat.take());
+    assert!(matches!(
+        socket.next().await,
+        ServerMessage::Snapshot { .. }
+    ));
+    let start = ClientMessage::VoiceRecording { host: Some(7) };
+    socket.send_text(&serde_json::to_string(&start).unwrap());
+    socket.heartbeat(0).await;
+    assert_eq!(socket.activity.snapshot(7).in_flight, 1);
+
+    advance(Duration::from_secs(30)).await;
+    let takeover = Instant::now();
+    let _successor = seat.take();
+    assert_eq!(socket.next().await, ServerMessage::Displaced);
+    let released = socket.activity.snapshot(7);
+    assert_eq!(released.in_flight, 0);
+    assert_eq!(released.last_activity, Some(takeover));
+    tokio::time::timeout(NOTICE, socket.task)
+        .await
+        .expect("the displaced channel should close")
+        .unwrap();
 }
 
 /// A command whose path is not canonical does not decode, so it is never
@@ -1292,6 +1388,7 @@ async fn stalled_tab_requests_reply_before_the_ui_watchdog() {
         crate::api_router(Arc::clone(&harness.state)),
         HeaderValue::from_str(&format!("Bearer {secret}")).unwrap(),
         vec![],
+        harness.state.manager.activity().clone(),
     );
     let (mut driven, _) = drive_channel(channel).await;
     let session = harness.local_session_ref("sess-1");

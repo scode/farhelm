@@ -1,15 +1,18 @@
-# Parked direct-agent views keep escape_frame, rendered_ask, and drag/link state armed on return
+# Parked direct-agent views keep escape_frame and rendered_ask armed on return
 
 Reviewed commit: 930ba5d5143570a97a3b431d0746759f27aba642
 
 ## TLDR
 
-Switching away from a direct-agent session and coming back leaves Escape's presentation guard, the permission bar's
-timer, and text-selection or link hover/press state armed from before you left, so Escape or a click can act before the
-returned-to view has been drawn (borderline `highest`/`high`; overlaps `trailing-ask-bar-guard-arms-while-covered.md` on
-`rendered_ask`).
+Switching away from a direct-agent session and coming back leaves Escape's presentation guard and the permission bar's
+timer armed from before you left, so Escape or a key can act before the returned-to view has been drawn (borderline
+`highest`/`high`; overlaps `trailing-ask-bar-guard-arms-while-covered.md` on `rendered_ask`).
 
 ## Details
+
+Narrowed when `voice-dictated-prompts` landed: `SessionPane::park` now calls `view.tab_hidden(cx)` on every park, which
+cancels a selection drag and clears link hover and press state, so sub-part 3 below no longer holds. Sub-parts 1 and 2
+remain, and a fix that extends `tab_hidden` to clear `rendered_ask` and `escape_frame` now covers park as well.
 
 Bucket: `highest`. From the trailing review of
 `fca597bcf592c2bdb32b49cc7ac4c7c090312381..ed4d8a9e425a8ac22f1a643d9286606d8dddab8b` (run

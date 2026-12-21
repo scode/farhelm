@@ -1,6 +1,7 @@
 +++
 summary = "Vendored, patched upstream trees (alacritty_terminal, vte, GPUI crates, gpui-agent) and their patch layers."
 implements = ["terminal-core","desktop-chrome-and-ui"]
+implements_rules = ["R-6VHWT","R-AM5N4"]
 +++
 
 # Vendored crates: what their consumers get

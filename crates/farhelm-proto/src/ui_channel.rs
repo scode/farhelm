@@ -66,6 +66,10 @@ pub enum ClientMessage {
     /// number. It bypasses the command queue, so a long command never makes a
     /// live channel look dead to the GUI's watchdog.
     Ping { n: u64 },
+    /// Report the target host of the open recording, or `None` when it ends.
+    /// No reply (R-59V36). See R-2P4J5 for when to report a recording and
+    /// R-RVNEP for the lifetime of the helm's idle suspension hold.
+    VoiceRecording { host: Option<i64> },
 }
 
 /// One command: the HTTP request the helm should run on the GUI's behalf.
@@ -1719,6 +1723,21 @@ mod tests {
             assert_eq!(encoded.get("expected_identity"), Some(&identity));
         }
         assert!(serde_json::from_value::<SaveHostCredentials>(serde_json::json!({})).is_err());
+    }
+
+    /// A recording report carries only the host or an explicit release.
+    /// The audio belongs to the attachment upload and the channel owes no command reply.
+    #[test]
+    fn voice_recording_reports_only_the_host_or_null() {
+        for host in [Some(42), None] {
+            let message = ClientMessage::VoiceRecording { host };
+            let wire = serde_json::json!({"type": "voice_recording", "host": host});
+            assert_eq!(serde_json::to_value(&message).unwrap(), wire);
+            assert_eq!(
+                serde_json::from_value::<ClientMessage>(wire).unwrap(),
+                message
+            );
+        }
     }
 
     /// A command with the original envelope keeps ordered scheduling and its original wire shape.

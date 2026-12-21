@@ -122,7 +122,7 @@ parts = ["launch-agent-options","open-url-and-tunnels","agent-cli-core","agent-c
 
 [[docs]]
 page = "website/src/content/docs/docs/using/keyboard-shortcuts.mdx"
-parts = ["launcher-composer","templates-quick-launch","terminal-core","terminal-tabs","keyboard-focus","desktop-chrome-and-ui","sessions-delete","destructive-consent","attachments","direct-agents"]
+parts = ["launcher-composer","templates-quick-launch","terminal-core","terminal-tabs","keyboard-focus","desktop-chrome-and-ui","sessions-delete","destructive-consent","attachments","direct-agents","voice-dictation"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/launch-templates.mdx"
@@ -142,7 +142,7 @@ parts = ["hosts-ui","sessions-lifecycle","sessions-delete","checkouts-trash","se
 
 [[docs]]
 page = "website/src/content/docs/docs/using/settings.md"
-parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","sessions-delete","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences","direct-agents","harness-grok","agent-integration","open-url-and-tunnels","durability-and-upgrades","security","keyboard-focus","launcher-flow"]
+parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","sessions-delete","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences","direct-agents","harness-grok","agent-integration","open-url-and-tunnels","durability-and-upgrades","security","keyboard-focus","launcher-flow","voice-dictation"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/start-a-session.mdx"
@@ -162,7 +162,7 @@ parts = ["install-local","app-updates"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/work-in-a-session.mdx"
-parts = ["session-view","terminal-core","terminal-tabs","keyboard-focus","terminal-links","file-links","open-url-and-tunnels","attachments","helm-connection","sessions-delete","destructive-consent","direct-agents","checkouts"]
+parts = ["session-view","terminal-core","terminal-tabs","keyboard-focus","terminal-links","file-links","open-url-and-tunnels","attachments","helm-connection","sessions-delete","destructive-consent","direct-agents","checkouts","voice-dictation"]
 
 [[bookkeeping]]
 path = "website/docs-notes.d/"

@@ -13,6 +13,8 @@
 //!   this side only awaits the answer, so typing goes on meanwhile.
 //! - The path is typed when its upload completes, into whatever attachment is live then, as a paste (so the supervisor
 //!   brackets it for a program that asked) and shell-quoted ([`shell_safe_path`]), one word with a trailing space.
+//!   A dictated prompt shares the queue and failure reporting. It carries a [`SubmitGuard`] because its owner
+//!   also has to decide whether it can still submit the prompt.
 //! - Every failure is shown in the strip at the bottom right of the terminal ([`strip`]), which takes no room from the
 //!   grid, and says whether the upload was definitely not attached or its outcome cannot be told
 //!   ([`TransferError::upload_outcome`]). A failure stays until the next paste or drop this module acts on, never on a
@@ -145,7 +147,7 @@ pub(crate) enum Paste {
     Nothing,
 }
 
-/// One thing a paste offers to attach.
+/// One item offered to the upload queue. Only a local recording carries instructions for submitting a prompt.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Offered {
     /// A local file (or directory) the clipboard refers to.
@@ -156,6 +158,21 @@ pub(crate) enum Offered {
     /// typing: uploaded verbatim as its UTF-8 bytes under a generated `pasted-<n>.txt`, numbered with the pasted
     /// images. [`classify`] never makes one; only the terminal's owner turns a text paste into this.
     Text(String),
+    /// Snapshot the prompt and its destination when recording stops. Neither a later preference change nor a
+    /// second recording waiting behind this one should affect what happens when this upload lands.
+    VoiceWav {
+        bytes: Vec<u8>,
+        preamble: String,
+        submit_guard: SubmitGuard,
+    },
+}
+
+/// Each surface checks its own snapshot on completion. Keep it in the queue alongside the bytes so a failure,
+/// interruption or duplicate filename cannot shift it to the next upload.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum SubmitGuard {
+    Terminal(super::attached::VoiceGuard),
+    Direct(u64),
 }
 
 /// Classify the clipboard `item` a paste read: its files when it holds any, otherwise its images, otherwise its text
@@ -506,17 +523,39 @@ fn line_id() -> ElementId {
 
 // ---- The queue -------------------------------------------------------------------------------------------------------
 
-/// A finished upload, for the terminal's owner to type: [`Uploaded::typed`] at the cursor of the attachment live now,
-/// or, with none live, [`Attachments::not_typed`].
+/// A finished upload. The terminal's owner checks whether it can still insert [`Uploaded::typed`]
+/// at the cursor. Even a live attachment can be unsafe for a voice prompt (R-D30DP).
 #[derive(Clone, Debug)]
 pub(crate) struct Uploaded {
     /// The name the upload was shown under: the file's own, or the generated one.
     name: HostText,
     /// The attachment's host path, as the helm reported it.
     path: String,
+    voice: Option<(String, SubmitGuard)>,
 }
 
 impl Uploaded {
+    /// A file pasted from disk may have the same name as a recording. Only the recording gets a preamble.
+    pub(crate) fn voice_preamble(&self) -> Option<&str> {
+        self.voice.as_ref().map(|(text, _)| text.as_str())
+    }
+
+    /// The direct agent checks whether the user left its surface during this upload.
+    pub(crate) fn direct_guard(&self) -> Option<u64> {
+        match &self.voice {
+            Some((_, SubmitGuard::Direct(guard))) => Some(*guard),
+            _ => None,
+        }
+    }
+
+    /// Ordinary attachments have no guard and can still type into a reconnected terminal.
+    pub(super) fn terminal_guard(&self) -> Option<super::attached::VoiceGuard> {
+        match &self.voice {
+            Some((_, SubmitGuard::Terminal(guard))) => Some(*guard),
+            _ => None,
+        }
+    }
+
     /// What to type: the path shell-quoted, then the separator.
     pub(crate) fn typed(&self) -> String {
         shell_safe_path(&self.path) + PATH_SEPARATOR
@@ -669,8 +708,9 @@ pub(crate) struct Attachments {
     session: String,
     /// Where uploads go: the UI session's transfers, `None` only without a helm client ([`NO_HELM_CLIENT`]).
     transfers: Option<Transfers>,
-    /// The number the next pasted image's generated name takes.
+    /// Pasted images and text share a counter. Recordings have their own sequence.
     pasted: u64,
+    recordings: u64,
     queue: VecDeque<Queued>,
     /// The upload in flight.
     running: Option<Running>,
@@ -697,6 +737,7 @@ struct Queued {
     /// The name proposed to the host: the file's own, or the generated one; empty lets the supervisor choose.
     filename: String,
     source: Source,
+    voice: Option<(String, SubmitGuard)>,
 }
 
 /// The upload in flight.
@@ -752,6 +793,7 @@ impl Attachments {
             session,
             transfers,
             pasted: 0,
+            recordings: 0,
             queue: VecDeque::new(),
             running: None,
             lines: Vec::new(),
@@ -772,9 +814,9 @@ impl Attachments {
         self.queue.len() + usize::from(self.running.is_some())
     }
 
-    /// Attach what a paste or a drop offered, in order, behind any upload still waiting. The lines before it go: a line
-    /// stays on screen until the user does something that supersedes it, and offering files is that (the old `accept`).
-    /// A generated name (an image's, or text's pasted via file upload) is taken now, so names follow the order offered.
+    /// Queue a recording, paste or drop behind earlier uploads. The new offer supersedes the previous
+    /// failure lines (the old `accept`).
+    /// Take generated names now so they follow the order offered.
     pub(crate) fn attach(&mut self, offered: Vec<Offered>, cx: &mut Context<Self>) {
         if self.retired {
             return;
@@ -804,6 +846,7 @@ impl Attachments {
                         title: title.clone(),
                         filename,
                         source: Source::File(path),
+                        voice: None,
                     }
                 }
                 Offered::Image(image) => {
@@ -818,6 +861,7 @@ impl Attachments {
                         title: title.clone(),
                         filename,
                         source: Source::Bytes(image.bytes),
+                        voice: None,
                     }
                 }
                 Offered::Text(text) => {
@@ -830,6 +874,22 @@ impl Attachments {
                         title: title.clone(),
                         filename,
                         source: Source::Bytes(text.into_bytes()),
+                        voice: None,
+                    }
+                }
+                Offered::VoiceWav {
+                    bytes,
+                    preamble,
+                    submit_guard,
+                } => {
+                    self.recordings += 1;
+                    let filename = format!("voice-{}.wav", self.recordings);
+                    Queued {
+                        name: HostText::from_host(filename.clone()),
+                        title: title.clone(),
+                        filename,
+                        source: Source::Bytes(bytes),
+                        voice: Some((preamble, submit_guard)),
                     }
                 }
             };
@@ -882,6 +942,7 @@ impl Attachments {
             title,
             filename,
             source,
+            voice,
         } = queued;
         let shown = name.clone();
         let task = cx.spawn(async move |attachments, cx| {
@@ -912,7 +973,7 @@ impl Attachments {
                 }
             };
             let _ = attachments.update(cx, |attachments, cx| {
-                attachments.finished(name, outcome, cx)
+                attachments.finished(name, voice, outcome, cx)
             });
         });
         self.running = Some(Running {
@@ -934,10 +995,16 @@ impl Attachments {
     /// place (R-1S9PD). Keep this in the foreground task's own entity update. GPUI queues the `Uploaded` event
     /// and runs its subscriber when that outermost update finishes, before another input or clipboard task can
     /// observe the smaller outstanding count. Deferring the event to another task would open a slot in between.
-    fn finished(&mut self, name: HostText, outcome: Outcome, cx: &mut Context<Self>) {
+    fn finished(
+        &mut self,
+        name: HostText,
+        voice: Option<(String, SubmitGuard)>,
+        outcome: Outcome,
+        cx: &mut Context<Self>,
+    ) {
         self.running = None;
         match outcome {
-            Outcome::Uploaded(path) => cx.emit(Uploaded { name, path }),
+            Outcome::Uploaded(path) => cx.emit(Uploaded { name, path, voice }),
             Outcome::Directory => {
                 let line = HostSentence::new(line_id())
                     .host(&name)
@@ -950,8 +1017,8 @@ impl Attachments {
         self.next(cx);
     }
 
-    /// The owner had no live attachment to type `uploaded`'s path into: show the path instead, so the published file
-    /// is not lost from view.
+    /// Keep a published file within reach when the owner can't safely insert its path, including
+    /// when a terminal agent is waiting for an answer as a voice upload finishes.
     pub(crate) fn not_typed(&mut self, uploaded: &Uploaded, cx: &mut Context<Self>) {
         let path = HostText::from_host(uploaded.path.as_str());
         let line = HostSentence::new(line_id())

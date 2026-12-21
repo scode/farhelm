@@ -93,6 +93,8 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 
 ### R-K1MAG: The agent terminal is live
 
+Voice dictation targets only this main tab. A plain shell tab refuses it (R-6VHWT).
+
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_grid_client_attaches_a_host_agent_and_types_into_it,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agents_main_surface_is_its_transcript_and_its_tabs_stay_terminals,

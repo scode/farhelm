@@ -134,9 +134,8 @@ consequences.
   or another tab/parked session.
 
 - [`trailing-parked-direct-agent-keeps-armed-state.md`](trailing-parked-direct-agent-keeps-armed-state.md) —
-  `SessionPane::park` and `tab_hidden` never clear `escape_frame` or `rendered_ask` and `park` omits
-  `view.tab_hidden(cx)`, letting Escape cancel/pop unpresented state and preserving drag/link hover/press state across
-  session switches (borderline `highest`/`high`).
+  `SessionPane::park` and `tab_hidden` never clear `escape_frame` or `rendered_ask`, letting Escape cancel/pop
+  unpresented state across session switches (borderline `highest`/`high`).
 
 - [`trailing-refused-direct-agent-closed-flips-ended.md`](trailing-refused-direct-agent-closed-flips-ended.md) —
   `DirectStatus::agent_running()` (`direct_agent/runtime.rs:1931`) matches

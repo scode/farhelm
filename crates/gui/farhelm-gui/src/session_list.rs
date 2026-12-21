@@ -1443,14 +1443,24 @@ pub(crate) fn open_new(
 /// inside an update of the main view or the session list: it reads the one and updates the other, which GPUI refuses
 /// while either is already being updated.
 pub(crate) fn show_sessions(window: &mut Window, cx: &mut App) {
-    let Some(Some(root)) = window.root::<gpui_component::Root>() else {
-        return;
-    };
-    let Ok(main) = root.read(cx).view().clone().downcast::<MainView>() else {
-        return;
-    };
-    let list = main.read(cx).session_list().clone();
-    list.update(cx, |list, cx| list.hide_hosts(cx));
+    if let Some(list) = window_list(window, cx) {
+        list.update(cx, |list, cx| list.hide_hosts(cx));
+    }
+}
+
+/// Give an Escape intercepted ahead of Dismiss the same effect on a grip drag
+/// or a Shift sweep as one that reaches the list, including restoring the old marks.
+pub(crate) fn cancel_drag(window: &Window, cx: &mut App) {
+    if let Some(list) = window_list(window, cx) {
+        list.update(cx, SessionList::cancel_pin_drag);
+    }
+}
+
+/// Resolve the list from the event's window. Scenes without a main view have no sidebar.
+fn window_list(window: &Window, cx: &App) -> Option<Entity<SessionList>> {
+    let root = window.root::<gpui_component::Root>()??;
+    let main = root.read(cx).view().clone().downcast::<MainView>().ok()?;
+    Some(main.read(cx).session_list().clone())
 }
 
 /// The count's element id, for the count beside the title and the cut listing's warning alike (only one is drawn).

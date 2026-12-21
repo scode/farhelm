@@ -1370,6 +1370,51 @@ fn a_remembered_shell_tab_falls_back_after_a_retry_is_refused(cx: &mut TestAppCo
     assert_eq!(window.phase(shell), FakePhase::Attaching);
 }
 
+/// The agent stays attached behind a shell tab. Switching back before the upload completes must still
+/// leave the path in the strip, and the shell itself must never accept a dictation request.
+#[gpui::test]
+fn a_tab_switch_disarms_pending_voice_uploads(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&["t1"]), Some(handle));
+    let main = window.stream_of(None);
+    let shell = window.stream_of(Some("t1"));
+    window.go_live(main, "agent");
+    window.go_live(shell, "shell");
+    let set = window.set();
+    window.cx.update(|window, cx| {
+        let terminal = set.read(cx).shown().unwrap().clone();
+        terminal.update(cx, |owner, cx| {
+            owner.voice_ready(window, cx).unwrap();
+            owner.voice_attach(vec![1], "Listen.".into(), window, cx);
+        });
+    });
+    settle(window.cx);
+    let [FakeTransfer::Upload { answer, .. }]: [FakeTransfer; 1] =
+        transfers.take().try_into().unwrap()
+    else {
+        panic!("expected a recording upload");
+    };
+    click(window.cx, T1_TAB);
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
+    window.cx.update(|window, cx| {
+        let owner = set.read(cx).shown().unwrap().read(cx);
+        assert!(owner.is_live());
+        assert!(owner.voice_ready(window, cx).is_err());
+    });
+    click(window.cx, AGENT_TAB_ID);
+    assert_eq!(window.chosen(), None);
+    answer.answer(Ok("/state/voice.wav".into()));
+    settle(window.cx);
+    assert!(!window.typed_into(main));
+    assert!(!window.typed_into(shell));
+    assert!(
+        window
+            .upload_lines(None)
+            .iter()
+            .any(|line| line.contains("/state/voice.wav"))
+    );
+}
+
 /// Leave a sent upload waiting for an answer in the first shell tab. Its cancellation can then be distinguished
 /// from a queued upload that never reached the fake.
 fn pending_upload_in_first_tab(

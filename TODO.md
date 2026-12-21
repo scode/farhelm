@@ -39,8 +39,9 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   answered a block on your behalf. Idle auto-suspend did not count an open voice recording as activity, so a sandbox
   could suspend while the user was speaking and the recording was thrown away without a word. The plan now has the
   desktop app tell the helm while a recording is open, and idle auto-suspend waits until it ends. That costs a protocol
-  bump and up to 10 more billed minutes. The alternative was to accept the gap and only show a notice when a suspension
-  discards a recording. From plan `voice-dictated-prompts`.
+  bump and billed sandbox time with no limit of its own: a hands-free recording left waiting for microphone permission
+  or a replacement input keeps the sandbox awake until the user sends or cancels it. The alternative was to accept the
+  gap and only show a notice when a suspension discards a recording. From plan `voice-dictated-prompts`.
 
 - **Revisit showing a notice when a host suspension ends a voice recording.** On 2026-12-21 the landing monitor answered
   a block on your behalf. A suspension that still happens during a recording (the user's own Suspend, say) now ends it

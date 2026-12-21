@@ -1395,8 +1395,7 @@ impl TerminalSet {
         self.chosen.as_deref()
     }
 
-    /// Whether the set is inert ([`TerminalSet::set_inert`]), for tests.
-    #[cfg(test)]
+    /// An inert set keeps drawing its terminals but cannot be the target of a recording.
     pub fn is_inert(&self) -> bool {
         self.inert
     }
@@ -1484,13 +1483,16 @@ impl TerminalSet {
 
     /// Switch the drawn surface, including during automatic restoration. The transcript stays mounted behind a
     /// shell tab, but misses any mouse moves and releases there. End its gesture as soon as the choice changes.
+    /// A hidden terminal also stays live, so it must explicitly invalidate pending voice prompts.
     /// The caller notifies so the strip can reveal the chosen tab even when restoring a saved choice.
     fn show_tab(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        if self.chosen.is_none()
-            && id.is_some()
-            && let Some(view) = self.main.direct_agent()
-        {
-            view.update(cx, |view, cx| view.tab_hidden(cx));
+        if self.chosen.is_none() && id.is_some() {
+            match &self.main {
+                MainSurface::Terminal(terminal) => {
+                    terminal.update(cx, |terminal, cx| terminal.leave_voice_target(cx))
+                }
+                MainSurface::DirectAgent(view) => view.update(cx, |view, cx| view.tab_hidden(cx)),
+            }
         }
         self.chosen = id;
         self.chosen_reveal.set(ChosenReveal::Wanted);

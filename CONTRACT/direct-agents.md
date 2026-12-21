@@ -340,8 +340,9 @@ taken before the host saved the discard can bring those prompts back, but no vie
 never retries the command on a guess.
 
 In the menu, Up and Down move the highlight, Tab completes the highlighted command or choice into the editor, and Enter
-runs it; Esc closes the menu without clearing the draft or cancelling a turn. The status line under the editor shows the
-active model and effort alongside the mode when the agent advertises them.
+runs it. Esc closes the menu without clearing the draft or cancelling a turn. During voice dictation, Esc cancels
+dictation and leaves the menu open (R-Y35VV). The status line under the editor shows the active model and effort
+alongside the mode when the agent advertises them.
 
 `/model` and `/effort` change the session's advertised configuration options, and an unrecognized `/command` submitted
 with `Enter` is forwarded as a normal prompt. An accepted `/model` or `/effort` choice persists for that session across
@@ -381,6 +382,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::model_and_effort_drill_do
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_value_command_the_agent_does_not_offer_is_refused_with_a_note,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_unknown_slash_command_and_an_agent_command_go_out_as_prompts,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_closes_the_menu_and_keeps_the_draft_and_the_turn,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_leaves_the_slash_menu_open,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_menu_opens_above_the_editor_and_any_waiting_request,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_status_line_shows_the_model_and_effort_beside_the_mode,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_discards_the_queue_for_good_and_keeps_its_viewer,

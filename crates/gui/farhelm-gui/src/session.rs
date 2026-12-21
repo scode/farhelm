@@ -93,6 +93,8 @@ pub struct Connection {
 /// when drawing, and never keep a session or store handle across draws, so a view cannot go on drawing a retired
 /// session's data.
 pub struct UiSession {
+    /// One microphone per seat. Retirement drops the recording even if an old view keeps this session alive.
+    pub(crate) voice: Entity<crate::voice::controller::Controller>,
     store: Entity<HelmStore>,
     /// Work that finishes later (on sessions, hosts, templates, the preferences, launches), retired with the UI session.
     operations: Entity<Operations>,
@@ -255,6 +257,7 @@ fn receive(connection: &WeakEntity<Connection>, event: ChannelEvent, cx: &mut Ap
                 let direct_agents = connection.direct_agents.clone();
                 let transfers = connection.transfers.clone();
                 UiSession {
+                    voice: cx.new(|_| crate::voice::controller::Controller::default()),
                     store: cx.new(|cx| HelmStore::from_snapshot(&snapshot, cx)),
                     operations: cx.new(|_| Operations::new(handle.clone())),
                     handle,
@@ -514,6 +517,9 @@ fn follow_store<V: 'static>(
 fn retire(session: &Entity<UiSession>, cx: &mut App) {
     session.update(cx, |session, cx| {
         session.retired.set(true);
+        session
+            .voice
+            .update(cx, |voice, _| *voice = Default::default());
         session.pending.clear();
         session
             .operations
@@ -588,7 +594,25 @@ impl Connection {
     }
 }
 
+/// The controller holds this for the whole recording, including gaps between
+/// microphone streams. A reset drops the capture even if a view still holds
+/// the old UI session. See R-RVNEP for disconnects.
+pub(crate) struct RecordingActivity(ChannelHandle);
+
+impl Drop for RecordingActivity {
+    fn drop(&mut self) {
+        self.0.voice_recording(None);
+    }
+}
+
 impl UiSession {
+    /// Only the seat's single capture may hold the idle timer. A new
+    /// recording must wait for the previous one to release its hold.
+    pub(crate) fn recording_activity(&self, host: i64) -> RecordingActivity {
+        self.handle.voice_recording(Some(host));
+        RecordingActivity(self.handle.clone())
+    }
+
     /// This session's store.
     pub fn store(&self) -> &Entity<HelmStore> {
         &self.store

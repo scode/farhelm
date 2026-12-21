@@ -627,6 +627,11 @@ retired: R-976QA
   confirmed by the maintainer; source: maintainer decision on the 2026-12-12 triage page (submission 1), review finding
   `trailing-direct-agent-ime-and-escape-focus-bugs.md`, executed by plan direct-agent-surface-and-composer, PR 4.
 
+- 2026-12-20 (R-Y35VV, R-REG31, R-B6QNX, R-DBDAA, R-X7RG1): the maintainer confirmed the voice exception to R-Y35VV
+  during planning for `voice-dictated-prompts` (R-SMCM7). The shortcut and active dictation's Escape precede terminal or
+  editor input. Escape cancellation arms the same half-second guard as closing the last menu. Ordinary typing stays live
+  in toggle mode. Reconciled the guard, layer order and editor rules under R-4DGJ9.
+
 ## Input that arrives before the screen catches up
 
 - 2026-10-10 (R-5NHH8, R-G9KB0, R-MJERP, R-YT23K): the maintainer confirmed that early input in the sub-second window
@@ -1309,6 +1314,13 @@ retired: R-M5WZD
   breaks and indented wraps with a four-column margin. This covers programs that repaint each line separately. A host
   split over such a break can still read as the destination, as with a single hyperlink. Source: planning answers for
   `wrapped-link-underline`.
+
+- 2026-12-20 (R-E29QB): reconciled the no-send-button rule with the agreed toggle-to-talk control (R-4DGJ9). Send on the
+  transient voice pill finishes recording and uploads it; the voice delivery rule (R-D30DP) decides whether the preamble
+  and path are typed into the terminal. The program still owns the input line.
+
+- 2026-12-21 (R-174A5): aligned terminal pass-through with the user-configured shortcut exception in R-Y35VV. There is
+  still no interface zoom or default binding for these keys.
 
 ## Attachments, file links and downloads
 

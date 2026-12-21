@@ -2,6 +2,11 @@
 //! the audio format, and the decision to turn a recording into an attachment.
 //! A device switch ends one capture and starts another within the same prompt.
 
+// SessionPane::new must register the keyboard route only once the recording
+// indicator exists. Until then only the fake recorder fixture registers it.
+#[allow(dead_code)]
+pub(crate) mod controller;
+
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};

@@ -257,10 +257,10 @@ use farhelm_input_mapping::{
     Composition, Decision, KeyDown, NativeIdentity, NativeKey, Platform, Route, committed_text,
     map_key, pasted_text,
 };
-use farhelm_proto::DetachCode;
 use farhelm_proto::grid::{GridInput, MouseEventKind, MouseMode, TerminalState};
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences, SessionRow};
+use farhelm_proto::{DetachCode, SessionStatus};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Bounds, ClipboardItem, Context, DispatchPhase,
     ElementInputHandler, Entity, EntityInputHandler, ExternalPaths, FocusHandle, HoverListenerMode,
@@ -364,9 +364,24 @@ pub(super) enum InitialTabAttach {
 /// session view's terminal set hands it on to the terminals it is not drawing.
 pub type Measured = Rc<dyn Fn(Bounds<Pixels>, f32, &mut App)>;
 
+/// What must still be true when a recording lands. Losing the destination rules out even a paste. Typing or
+/// opening a dialog only rules out Enter. All three counts survive a change back before the upload completes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct VoiceGuard {
+    destination: u64,
+    input: u64,
+    window: gpui::AnyWindowHandle,
+    layer: Option<LayerId>,
+    can_submit: bool,
+}
+
 /// The owner of one attached terminal. See the module docs.
 pub struct AttachedTerminal {
     target: TerminalTarget,
+    /// A stream restart can reuse the old attachment number. Count interruptions here across streams.
+    voice_destination: u64,
+    user_inputs: u64,
+    _selection: Subscription,
     /// Holds back as much of the notices as it says; `None` holds nothing.
     hold: Option<NoticeHold>,
     metrics: CellMetrics,
@@ -640,6 +655,13 @@ impl AttachedTerminal {
             cx.observe_global::<super::text_size::State>(|owner, cx| owner.follow_text_size(cx));
         AttachedTerminal {
             target,
+            voice_destination: 0,
+            user_inputs: 0,
+            // Selection writes notify only on an actual switch. A view can still be alive when the selection
+            // has already moved on, e.g. while the last frame still holds it.
+            _selection: cx.observe_global::<crate::local_state::LocalState>(|owner, cx| {
+                owner.leave_voice_target(cx);
+            }),
             hold: None,
             metrics,
             opener: (!retired).then_some(open),
@@ -742,6 +764,7 @@ impl AttachedTerminal {
             return;
         }
         if inert {
+            self.leave_voice_target(cx);
             self.select = None;
             self.link_press = None;
             self.refusal_target = None;
@@ -1113,6 +1136,13 @@ impl AttachedTerminal {
         // ground and the exit line), so a live state change must redraw it: a program that exits while watched sends
         // nothing but a new state.
         if live && view.read(cx).state != state {
+            if view
+                .read(cx)
+                .state
+                .is_some_and(|state| state.exit.is_some())
+            {
+                self.leave_voice_target(cx);
+            }
             cx.notify();
             // Not left to the redraw: a hidden window draws no frame, and a program that starts asking for focus
             // reports there must hear that it is unfocused now, not when the window next draws.
@@ -1204,6 +1234,7 @@ impl AttachedTerminal {
         // An attachment going live starts a new one, because its replay rebuilds the grid from nothing.
         self.staging = None;
         self.live = false;
+        self.leave_voice_target(cx);
         if let StreamState::Attached(attachment) = state {
             self.attachment = Some(attachment);
             // A new attachment's program has heard nothing from this one, so it gets the current focus state again
@@ -1285,6 +1316,7 @@ impl AttachedTerminal {
         }
         self.staging = None;
         self.live = false;
+        self.leave_voice_target(cx);
         // A paste still reading the clipboard is stamped with this stream's attachment, and the next stream counts its
         // stamps from 1 again, so it could match the restart's attachment: drop it, as going inert does. Only review
         // checks this line so far; `simulate_foreign_clipboard` can now hold a test's read while the stream faults.
@@ -1384,6 +1416,7 @@ impl AttachedTerminal {
         if !self.is_live() || group.is_empty() || self.inert {
             return;
         }
+        self.user_inputs += 1;
         // Input clears the selection and brings the view to the bottom, where it lands, as in the old app.
         if let Some(view) = &self.committed {
             view.update(cx, |view, cx| {
@@ -1665,19 +1698,122 @@ impl AttachedTerminal {
         });
     }
 
-    /// An attachment's upload finished: type its host path, shell-quoted, at the program's cursor as it is now, as a
-    /// paste the supervisor brackets for a program that asked, through the attachment live now (R-FSQB0: "the path is
-    /// inserted at the cursor position current when the transfer completes"). With none live, or the terminal inert,
-    /// nothing could take it, so the attachments show the path instead of it going missing.
+    /// Only the grid itself can start a recording. A composing key belongs to the input method.
+    pub(crate) fn voice_focused(&self, window: &Window, _cx: &App) -> bool {
+        self.focus.is_focused(window) && self.marked.is_none()
+    }
+
+    /// Only a live agent terminal is a destination. Even the main tab can be a shell, and a retained
+    /// exit screen can still have a live stream. The raw status matters only at delivery (R-3N5WK).
+    fn voice_destination_status<'a>(&self, cx: &'a App) -> Option<&'a SessionStatus> {
+        if self.target.tab.is_some()
+            || !self.is_live()
+            || self.inert
+            || self.attachment.is_none()
+            || crate::local_state::selected(cx).as_ref() != Some(&self.target.session)
+            || self.committed.as_ref()?.read(cx).state?.exit.is_some()
+        {
+            return None;
+        }
+        let row = session::current_store(cx)?
+            .read(cx)
+            .collections()
+            .get::<SessionRow>(&self.target.session)?;
+        (!row.info.launch.is_shell()).then_some(&row.info.status)
+    }
+
+    /// The controller explains shell refusals. Check that the agent terminal can still take input.
+    pub(crate) fn voice_ready(&self, _window: &Window, cx: &App) -> Result<(), String> {
+        if self.voice_destination_status(cx).is_none() {
+            return Err("Voice dictation requires a connected, running agent.".into());
+        }
+        Ok(())
+    }
+
+    /// A tab switch, outage or lost session ends capture and permanently disqualifies uploads already in
+    /// progress. Those still go through the ordinary landed-path or interruption notice.
+    pub(super) fn leave_voice_target(&mut self, cx: &mut Context<Self>) {
+        self.voice_destination += 1;
+        crate::voice::controller::cancel_target(cx.entity_id(), cx);
+    }
+
+    /// Track intervening input and dialogs from before joining the queue. Time spent waiting behind a
+    /// file upload counts too. The agent can start asking a question at any point, so check its status
+    /// only when deciding what to type.
+    pub(crate) fn voice_attach(
+        &mut self,
+        bytes: Vec<u8>,
+        preamble: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.voice_destination_status(cx).is_none() {
+            self.attachments
+                .update(cx, |attachments, cx| attachments.refuse(self.inert, cx));
+            return;
+        }
+        let guard = VoiceGuard {
+            destination: self.voice_destination,
+            input: self.user_inputs,
+            window: window.window_handle(),
+            layer: layers::last_focus_layer(window, cx),
+            can_submit: !layers::focus_layer_open(window, cx) && self.marked.is_none(),
+        };
+        self.offer(
+            vec![Offered::VoiceWav {
+                bytes,
+                preamble,
+                submit_guard: attachments::SubmitGuard::Terminal(guard),
+            }],
+            cx,
+        );
+    }
+
+    /// One input group keeps Enter behind the complete paste on the same attachment. A waiting agent
+    /// might treat even the paste as an answer. Leave the path in the strip as for a changed destination.
+    fn upload_input(&self, uploaded: &Uploaded, cx: &mut App) -> Option<Vec<GridInput>> {
+        let Some(preamble) = uploaded.voice_preamble() else {
+            return Some(pasted_text(&uploaded.typed()));
+        };
+        let guard = uploaded.terminal_guard()?;
+        let status = self.voice_destination_status(cx)?;
+        if guard.destination != self.voice_destination || *status == SessionStatus::Waiting {
+            return None;
+        }
+        let mut group = pasted_text(&format!("{preamble} {}", uploaded.typed()));
+        // If we can't inspect the window, we can't rule out an intervening dialog. As with a known
+        // dialog, leave Enter to the user.
+        if *status != SessionStatus::Unknown
+            && guard.can_submit
+            && guard.input == self.user_inputs
+            && self.marked.is_none()
+            && guard
+                .window
+                .update(cx, |_, window, cx| {
+                    layers::last_focus_layer(window, cx) == guard.layer
+                        && !layers::focus_layer_open(window, cx)
+                })
+                .unwrap_or(false)
+        {
+            group.extend(committed_text("\r"));
+        }
+        Some(group)
+    }
+
+    /// Type at the current cursor (R-FSQB0). If the terminal can't take input or the voice prompt
+    /// would go to a different program or a waiting agent, show the landed path instead.
     fn attachment_uploaded(
         &mut self,
         attachments: Entity<Attachments>,
         uploaded: &Uploaded,
         cx: &mut Context<Self>,
     ) {
-        match self.attachment.filter(|_| self.is_live() && !self.inert) {
-            Some(attachment) => self.send_user(attachment, pasted_text(&uploaded.typed()), cx),
-            None => attachments.update(cx, |attachments, cx| attachments.not_typed(uploaded, cx)),
+        if let Some(attachment) = self.attachment.filter(|_| self.is_live() && !self.inert)
+            && let Some(group) = self.upload_input(uploaded, cx)
+        {
+            self.send_user(attachment, group, cx);
+        } else {
+            attachments.update(cx, |attachments, cx| attachments.not_typed(uploaded, cx));
         }
     }
 
@@ -3855,6 +3991,9 @@ impl AttachedTerminal {
     /// MIT, notices in `farhelm-input-mapping`'s LICENSE-PORTED). Under mouse reporting a press without the forcing
     /// modifier, of any button, is the running program's ([`AttachedTerminal::report_press`]) and selects nothing.
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Option can force a local selection on macOS. Only grid presses
+        // count here so the recording pill still gets its own clicks.
+        actions::cancel_modifier_combo(window, cx);
         // A refused click's explanation stays until the next press in the terminal, as the old app's did.
         self.refusal_line.hide(window, cx);
         if self.refusal.take().is_some() {

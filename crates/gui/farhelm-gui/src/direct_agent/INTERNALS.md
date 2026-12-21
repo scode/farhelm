@@ -9,10 +9,10 @@ links are found and followed.
 
 **Prompts**
 
-- R-DBDAA: Beyond R-ATSYP, fresh-press Escape in an empty editor retracts only the newest shown host-queued prompt,
-  restoring it on confirmation (stale press or one aimed at a prompt still on its way to the queue is a no-op); Ctrl+C
-  clears draft text first; else either cancels an active/in-flight/ready-relayed turn once or arms one startup-gap
-  interrupt (detail).
+- R-DBDAA: Beyond R-ATSYP, once past the guard and active dictation (R-Y35VV), fresh-press Escape in an empty editor
+  retracts only the newest shown host-queued prompt, restoring it on confirmation (stale press or one aimed at a prompt
+  still on its way to the queue is a no-op); Ctrl+C clears draft text first; else either cancels an
+  active/in-flight/ready-relayed turn once or arms one startup-gap interrupt (detail).
 
 **The transcript**
 
@@ -39,11 +39,13 @@ links are found and followed.
 - R-51AQN: Beyond R-QHC43, the never-focus slash popover opens only on user edits of a one-line `/` draft, separates
   Farhelm's built-ins from agent-advertised commands by origin (mark, section header, pill and accessible prefix) with
   Farhelm-first precedence on duplicate names, holds highlight by row identity, which the arrows move over the rows last
-  shown for the draft (else those drawn now) and pointer hover never moves, only shading a row for clicking (R-9GM3R);
-  it closes on Escape until next edit; built-ins never queue and `/clear` keeps chips (withdrawn, hidden, lost or unseen
-  default pick refusals, an agent command whose completion reads as a choice query, and a click cancelled before its
-  release, or by a reconnect, in detail). A recalled, put-back or retracted submitted prompt stays a prompt until its
-  leading name is edited or what is typed after it brings up Farhelm's `model` or `effort` choices.
+  shown for the draft (else those drawn now) and pointer hover never moves, only shading a row for clicking (R-9GM3R).
+  Escape closes the menu until the next edit. During dictation it cancels dictation and leaves the menu open. Built-ins
+  never queue and `/clear` keeps chips (withdrawn, hidden, lost or unseen default pick refusals, an agent command whose
+  completion reads as a choice query, and a click cancelled before its release, or by a reconnect, in detail). A
+  recalled, put-back or retracted submitted prompt stays a prompt until its leading name is edited or what is typed
+  after it brings up Farhelm's `model` or `effort` choices. The same holds for a voice preamble inserted into an empty
+  draft (R-27FD6).
 
 **Keys, attachments, drafts and copy**
 
@@ -74,6 +76,9 @@ links are found and followed.
 ## Rules
 
 ### R-DBDAA: What Escape and Ctrl+C take back
+
+While voice dictation is active (including a pending microphone retry), Escape cancels it before the editor can retract
+a prompt or interrupt a turn (R-Y35VV, R-X7RG1).
 
 The editor's keys keep their usual guards and menu priority (R-REG31, R-51AQN). The held prompts Escape reads are the
 snapshot's `queued_prompts`, replaced whole by each live queue update, which the supervisor sends for every change to
@@ -371,19 +376,23 @@ test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_
 
 ### R-51AQN: The slash-command menu's lifecycle
 
-Beyond R-QHC43: the menu is a never-focus popover (R-RWZ0K) of option rows, so the editor keeps focus and every key. A
-pointer over a row only shades it for clicking: hover never moves the highlight that Enter and Tab act on, so a pointer
-resting over the menu cannot redirect Enter (R-9GM3R). A click on a row keeps focus in the editor (R-1A6DV), or brings
-it back through `focus::focus_control` when it is elsewhere, as after Shift+Tab, which moves it to the transcript and
-leaves the menu open (R-7Q1B1, R-J71VR), and runs that row only if the same menu stays open, with the same row under the
-pointer and the draft unchanged, over the transcript of the same attachment (R-G9KB0), from press through release:
-closing the menu or editing the draft in between, Undo included, or another attachment's snapshot replacing the
-transcript the row was drawn over, cancels the press. It opens above one element holding the ask bar and the editor,
-capped to the room above it (R-JARBF), so it never covers a waiting request's details or options (R-N40W8), not even in
-the frame where a request's arrival raises the ask bar. Where not one row fits it is not drawn. Enter, Tab and the
-arrows then treat it as closed, except that Enter refuses a hidden agent `/clear` pick and never runs Farhelm's `/clear`
-in place of another hidden pick (a recalled or put-back prompt's own name aside, which Enter sends as that prompt).
-Escape closes it as it would a drawn menu. It closes when the editor goes (an inert, failed, lost or ended surface, or
+A voice preamble placed in an empty editor has the same protection as a restored prompt, including before its first
+submission (R-27FD6).
+
+The menu is a never-focus popover (R-RWZ0K) of option rows, so the editor keeps focus. Unlike a focus-taking menu, it
+stays open when Escape cancels voice dictation (R-Y35VV). The half-second guard then applies (R-REG31). A pointer over a
+row only shades it for clicking: hover never moves the highlight that Enter and Tab act on, so a pointer resting over
+the menu cannot redirect Enter (R-9GM3R). A click on a row keeps focus in the editor (R-1A6DV), or brings it back
+through `focus::focus_control` when it is elsewhere, as after Shift+Tab, which moves it to the transcript and leaves the
+menu open (R-7Q1B1, R-J71VR), and runs that row only if the same menu stays open, with the same row under the pointer
+and the draft unchanged, over the transcript of the same attachment (R-G9KB0), from press through release: closing the
+menu or editing the draft in between, Undo included, or another attachment's snapshot replacing the transcript the row
+was drawn over, cancels the press. It opens above one element holding the ask bar and the editor, capped to the room
+above it (R-JARBF), so it never covers a waiting request's details or options (R-N40W8), not even in the frame where a
+request's arrival raises the ask bar. Where not one row fits it is not drawn. Enter, Tab and the arrows then treat it as
+closed, except that Enter refuses a hidden agent `/clear` pick and never runs Farhelm's `/clear` in place of another
+hidden pick (a recalled or put-back prompt's own name aside, which Enter sends as that prompt). Escape that reaches the
+editor closes it as it would a drawn menu. It closes when the editor goes (an inert, failed, lost or ended surface, or
 one kept attached out of view while another session is shown, R-CZFGC). Automatic closure is no dismissal by the user.
 If a pick was lost (the row the menu showed highlighted, the user's arrow pick or the default), require a fresh choice
 before acting on a conflicting command, the cases the refusal below covers for a hidden pick, and leave the draft and
@@ -507,8 +516,9 @@ stretch goes in escaped, the user's own characters there included, and is sent a
 command spelled exactly so; once an edit or a paste inside the stretch ends that, the first-word reading of the text as
 shown takes over, so it stays a prompt while its first word is intact, and that word is sent as shown, never read back
 raw. Such a kept draft without a record of its own is the user's text: its first word is shown escaped only when it
-holds an invisible or direction-changing character, its arguments left as they were. Escape records a dismissal that
-holds until the next edit; the draft is not empty, so it never retracts a queued prompt or cancels the turn (R-DBDAA).
+holds an invisible or direction-changing character, its arguments left as they were. Closing the menu with Escape
+records a dismissal that holds until the next edit; the draft is not empty, so it never retracts a queued prompt or
+cancels the turn (R-DBDAA).
 
 A built-in (`/clear`, `/model <choice>`, `/effort <choice>`) runs only while the surface is live and connected (not
 ended, failed, lost or inert) and the agent is ready, and is never queued as a prompt is: while it is not, the draft
@@ -527,6 +537,7 @@ test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_
 test:tests.rs::a_click_on_a_slash_row_brings_focus_back_to_the_editor,
 test:tests.rs::a_refused_click_after_a_withdrawn_pick_retires_the_note_and_never_highlights_clear,
 test:tests.rs::escape_closes_the_menu_and_keeps_the_draft_and_the_turn,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_leaves_the_slash_menu_open,
 test:tests.rs::the_menu_opens_above_the_editor_and_any_waiting_request,
 test:tests.rs::a_restored_draft_and_a_history_walk_do_not_open_the_menu,
 test:tests.rs::clear_asks_for_a_new_conversation_and_keeps_the_attachments,

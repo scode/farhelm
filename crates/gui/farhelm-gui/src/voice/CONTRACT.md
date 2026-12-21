@@ -1,14 +1,24 @@
 +++
-summary = "The microphone recorder boundary, audio level, WAV framing and lone modifier tracking for voice prompts."
-depends = ["vendor","crates/gui/farhelm-gui/src/layers"]
-implements = ["desktop-chrome-and-ui"]
-implements_rules = ["R-07RYQ"]
+summary = "Recording a voice prompt for one live agent surface, from the trigger through handoff to the attachment queue."
+depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/layers","vendor"]
+implements = ["desktop-chrome-and-ui","voice-dictation"]
+implements_rules = ["R-07RYQ","R-8XZ82","R-46MDH","R-AM9XZ"]
 +++
 
 # Voice prompts
 
 The desktop app supplies `VoiceRecorder`. The GUI can exercise the same contract with a fake recorder, including when
 permission takes longer than the user holds the key.
+
+The UI session owns the controller. Keep the recording tied to the surface that started it, even while waiting for the
+final buffer. Switching inputs preserves samples already recorded and counts them against the same limit. Each new
+stream starts at Opening and has to supply its own first buffer. Once the controller hands off a WAV, the attachment
+queue owns progress and failures (R-MC1DX).
+
+Report activity to the helm from the start of the recording until cancellation or handoff. The recording keeps its host
+awake even while waiting for microphone permission or a replacement input. If the host suspends anyway, discard the
+audio and post a window notice. The stream can disconnect before the helm reports the suspension. In that case report
+the loss immediately and name suspension once confirmed (R-2P4J5).
 
 ## Summary
 

@@ -2,6 +2,7 @@
 summary = "The standalone installer install.sh: Farhelm.app assembly, handoff to older releases, the forwarder text, ownership record writes."
 depends = ["crates/farhelm-proto","crates/farhelm-supervisor"]
 implements = ["install-local","app-updates","durability-and-upgrades"]
+implements_rules = ["R-EF4P7"]
 
 [[owns]]
 path = "docs/install_uninstall.md"

@@ -38,9 +38,11 @@ the test in R-8E0C9.
   dialog is open (SSH question exceptions in R-2A0B1 and R-AMC9A).
 - R-54J4H: A waiting item is reached with the pointer or a shortcut that answers or focuses it (known gap: how each kind
   announces itself and which shortcuts reach it is not settled).
-- R-Y35VV: While a terminal has focus, Tab, Escape, Enter and ordinary keys go to its program, even while an item waits;
-  a waiting item takes none of a directly integrated agent's prompt editor's keys either (its own ask bar and open
-  slash-command menu aside: R-N40W8 and the direct-agents slash-command rule).
+- R-Y35VV: While a terminal has focus, Tab, Escape, Enter and ordinary keys go to its program, even while an item waits,
+  except the configured voice shortcut and plain Escape during active dictation. During opening, listening or a pending
+  microphone retry, Escape cancels dictation and arms the half-second guard. A waiting item takes none of a directly
+  integrated agent's prompt editor's keys either. Its own ask bar, open slash-command menu and active dictation still
+  take their keys (R-N40W8, R-QHC43, R-6VHWT).
 - R-2A0B1: An SSH question from a host's first connection attempt at startup may open its popover on the answer field,
   only before the first key or click after opening Farhelm.
 - R-AMC9A: SSH questions from later connection attempts wait in the sidebar, except a sign-in the user just started and
@@ -73,8 +75,8 @@ the test in R-8E0C9.
 - R-VHSJ2: The Restart with launcher starts on Cancel.
 - R-9K1CK: A held or composing Enter never answers a newly shown question or confirms a dialog; a fresh Enter goes to
   the new focus, whose control applies its own activation rules.
-- R-REG31: After Escape closes the last open dialog or menu, a held Escape or a second tap within half a second goes
-  nowhere; Enter after a close goes to whatever has focus.
+- R-REG31: After Escape closes the last open dialog or menu or cancels voice dictation, a held Escape or a second tap
+  within half a second goes nowhere. Enter after a close goes to whatever has focus.
 - R-RPNXY: While another dialog or menu is still open, a second Escape closes that one.
 - R-M8STH: Escape cancels the session header's Stop, Restart, Replace or Delete question and returns focus to the
   terminal (an explicit exception to R-DK175; Cancel follows R-DK175).
@@ -265,8 +267,12 @@ enforced_by: review
 
 ### R-Y35VV: A focused terminal keeps its keys
 
-A waiting item does not capture them: Escape typed into a terminal while a question waits on that session goes to the
-terminal's program, not to the question.
+A waiting item never gets Escape from a focused terminal. Normally the press goes to the terminal's program.
+
+The terminal and the direct-agent editor give the configured voice shortcut to dictation (R-6VHWT). While dictation is
+opening, listening or waiting for a replacement input (R-PPJJJ), plain Escape cancels dictation and arms the half-second
+guard (R-REG31). An open focus-taking dialog or menu still gets first refusal (R-RPNXY). Ordinary typing stays live in
+toggle mode.
 
 A directly integrated agent's surface stands where the agent's terminal would: it is the session's home surface for
 global and session shortcuts and for R-REG31's Escape guard, and its prompt editor, a text field, keeps Escape, Enter
@@ -408,7 +414,10 @@ review
 
 Why: so a double tap cannot interrupt an agent in its terminal.
 
-enforced_by:
+Cancelling voice dictation with Escape arms the same guard as closing the last dialog or menu. This also protects a
+directly integrated agent from an accidental retraction or interrupt.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interval,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::enter_after_answering_a_question_reaches_the_terminal
 

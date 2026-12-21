@@ -18,6 +18,8 @@ Rules for changing how the helm's channel finds and sends changes, runs commands
 
 **One UI**
 
+- R-RVNEP: Recording reports bypass both command lanes and replace the UI channel's one host activity guard. Stop,
+  disconnect or displacement releases it and restarts the full idle interval.
 - R-RZ0MY: Code adds no handling for several UIs, or several viewers of one session through one helm; a displaced window
   keeps no terminal screen.
 - R-ESV2F: The seat holder can lose a terminal only in the displacement race; it reattaches through the ordinary
@@ -50,6 +52,15 @@ the waiting attempt happen in one poll. That attempt owns forwarding the answer 
 handoff.
 
 enforced_by: test:crates/farhelm-helm/src/ui_channel_tests.rs::ssh_answers_reach_only_the_waiting_attempt, review
+
+### R-RVNEP: Recording keeps the host active
+
+Handle `VoiceRecording` alongside heartbeats so it needn't wait for an ordered command. The message replaces the
+channel's one recording guard (R-G5W07). Clearing it or losing the channel starts a full idle interval on that host
+(R-AM9XZ, R-2P4J5). No recording state survives a reconnect.
+
+enforced_by: test:crates/farhelm-helm/src/ui_channel_tests.rs::voice_recording_blocks_idle_until_stop_or_disconnect,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::displacement_releases_the_voice_recording_hold, review
 
 ### R-RZ0MY: Nothing for several UIs
 

@@ -1,7 +1,7 @@
 +++
 summary = "The desktop app process: embedded helm, the local supervisor it starts or adopts, startup refusals, window frame, native glue."
 depends = ["crates/farhelm-helm","crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-supervisor","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core/host_launch","crates/gui/farhelm-gui","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/voice"]
-implements_rules = ["R-WYD8B"]
+implements_rules = ["R-WYD8B","R-PPJJJ","R-EF4P7","R-2P4J5","R-MC1DX","R-6VHWT"]
 wire_depends = ["crates/farhelm","packaging/installer"]
 exports = ["crates/farhelm-desktop/src/updater"]
 implements = ["helm-connection","desktop-chrome-and-ui","durability-and-upgrades","install-local","session-creation","notifications-alerts","terminal-links","file-links","attachments","security","keyboard-focus","app-updates","notifications-notices"]

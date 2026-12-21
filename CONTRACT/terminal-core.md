@@ -18,8 +18,9 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 - R-G77EW: In v1 the agent's real TUI is the primary interaction surface: typing goes straight to its terminal, and what
   it renders is what the user sees. An experimental directly integrated agent's session is drawn by Farhelm instead
   (R-GB343).
-- R-E29QB: A terminal session has no composer, no message abstraction and no send button; only an experimental directly
-  integrated agent's surface has a prompt editor (R-P2FZ3).
+- R-E29QB: A terminal session has no composer, no message abstraction and no send button (the transient toggle-to-talk
+  voice pill's Send control aside); only an experimental directly integrated agent's surface has a prompt editor
+  (R-P2FZ3).
 - R-6GBV1: Terminal hosts and agent hosts (the processes that keep terminals and directly integrated agents) and their
   sockets are an implementation detail, not an interface, kept out of the user's way as far as practical.
 - R-EQ4P1: Interacting with a terminal host or agent host directly (talking to it, signalling it, removing its socket)
@@ -76,8 +77,8 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
   adds no tab stop.
 - R-WQ1JJ: While a terminal is open (a directly integrated agent's surface counts, R-Q52B9), the text size shortcut
   works wherever focus is and never reaches the terminal's program.
-- R-174A5: Cmd/Ctrl with = or − and no Shift are not app shortcuts and reach a focused terminal; there is no interface
-  zoom.
+- R-174A5: Cmd/Ctrl with = or − and no Shift reach a focused terminal unless configured for dictation (R-Y35VV). There
+  is no interface zoom.
 - R-Y5AV7: On Linux the size chord takes over Ctrl+Shift+− (Ctrl+_, undo in readline and emacs) inside the terminal
   (accepted).
 - R-B0PDJ: The text size keys are the physical keys at the US-layout positions of = and −.
@@ -190,6 +191,10 @@ enforced_by: review
 
 A raw terminal session's input is the program's own. The direct-agent surface's prompt editor is local to that surface
 and never appears in a terminal or a shell tab.
+
+The transient voice pill in toggle mode has a Send control. It ends recording and uploads `voice-<n>.wav`. The voice
+delivery rule (R-D30DP) determines whether Farhelm pastes the preamble and host path into the live terminal. The program
+still owns the input line.
 
 enforced_by: review
 
@@ -382,7 +387,8 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::every_physical_shortcut_runs_f
 
 ### R-174A5: No interface zoom
 
-They reach a focused terminal like any other key.
+Farhelm binds none of these chords by default. Like other keys they reach the focused terminal unless the user chooses
+one as the voice shortcut (R-Y35VV).
 
 enforced_by: review
 
