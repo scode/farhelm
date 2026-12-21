@@ -5224,7 +5224,7 @@ mod tests {
         async fn clean_recipe(
             &self,
             _: &str,
-            _: &crate::tensorlake::build::DeleteGuard,
+            _: &crate::environment::build::DeleteGuard,
         ) -> anyhow::Result<()> {
             unreachable!("observation fixture")
         }
@@ -5342,7 +5342,7 @@ mod tests {
             .await
             .ok()
             .expect("save fixture Tensorlake settings");
-        let mut recipe = crate::tensorlake::recipes::tests_support::save();
+        let mut recipe = crate::environment::recipes::tests_support::save();
         recipe.base = RecipeBase::TensorlakeImage {
             image: "example/systemd".into(),
         };

@@ -15,6 +15,8 @@
 //! - [`recipes::Recipe`] is the shared catalog definition. Its wire base decides
 //!   supported providers exhaustively. Tensorlake keeps its existing snapshot
 //!   state, with Podman artifacts keyed by place host in the same state_json.
+//!   [`recipes::RecipeState`] checks whether a proposed base refers to a
+//!   snapshot another recipe write can retire.
 //!   Shared state methods and the build registry's place projection decide
 //!   resource presence and freshness exhaustively over [`Place`]. These are
 //!   local facts; a projection never probes every place or exposes install paths.
@@ -23,7 +25,7 @@
 //!   and its bounded lifecycle polling in [`crate::tensorlake::lifecycle`].
 //!   [`podman`] owns rootless commands, image jobs and its Containers HTTP
 //!   adapter; the concrete HTTP handle is the same instance in the registry.
-//! - [`crate::tensorlake::build::RecipeBuilds`] admits or joins both providers'
+//! - [`build::RecipeBuilds`] admits or joins both providers'
 //!   work. Its recipe-wide deletion guard closes admission before providers
 //!   cancel/wait and clean resources; state remains until cleanup is confirmed.
 //!   Prepared artifacts carry source exclusion through create's first Running.
@@ -61,10 +63,12 @@
 //! registration/admission methods preserve each provider's durable facts.
 //! Public wording and marks remain the UI's exhaustive provider home. Text the
 //! helm writes itself is decided here instead, per provider: refusals over the
-//! handle, [`plain_stop_refusal`], [`suspended_refusal`], and
-//! the launch's progress step names over the place ([`LaunchStepNames`]).
+//! handle, [`plain_stop_refusal`], [`suspended_refusal`], the provider names a
+//! recipe cleanup refusal gives ([`cleanup_provider_name`]), and the launch's
+//! progress step names over the place ([`LaunchStepNames`]).
 
 pub(crate) mod auto_suspend;
+pub(crate) mod build;
 pub(crate) mod lifecycle;
 pub(crate) mod podman;
 pub(crate) mod podman_probe;
@@ -590,11 +594,7 @@ pub(crate) trait EnvironmentProvider: Send + Sync {
 
     /// Cleanup follows shared recipe-wide deletion admission. Each provider
     /// owns enumeration, cancellation and confirmed cleanup at all its places.
-    async fn clean_recipe(
-        &self,
-        name: &str,
-        deletion: &crate::tensorlake::build::DeleteGuard,
-    ) -> anyhow::Result<()>;
+    async fn clean_recipe(&self, name: &str, deletion: &build::DeleteGuard) -> anyhow::Result<()>;
     /// Read cached place availability and local account state only, never
     /// contacting a host. A launch refusal can reach an agent, so this
     /// projection must omit private command evidence.
@@ -679,13 +679,24 @@ pub(crate) struct Providers {
     tensorlake_test: Option<Arc<TestProvider>>,
 }
 
+/// Names used in both the cleanup error and the store's independent recheck.
+/// A recipe can still own resources on a provider its current base excludes.
+pub(crate) fn cleanup_provider_name(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::Tensorlake => "Tensorlake",
+        ProviderKind::Podman => "Podman",
+    }
+}
+
 impl Providers {
-    /// Try every installed provider under the one deletion guard; a failure
+    /// Try every installed provider under the one deletion guard. A failure
     /// retains its resources while independent places can finish cleanup.
+    /// Return every failure in the message and keep the first as the cause
+    /// for the caller's HTTP status and consent handling.
     pub(crate) async fn clean_recipe(
         &self,
         name: &str,
-        deletion: &crate::tensorlake::build::DeleteGuard,
+        deletion: &build::DeleteGuard,
     ) -> anyhow::Result<()> {
         #[cfg(not(test))]
         let Self { tensorlake, podman } = self;
@@ -695,13 +706,42 @@ impl Providers {
             podman,
             tensorlake_test: _,
         } = self;
-        let mut first = None;
-        for provider in [tensorlake, podman].into_iter().flatten() {
-            if let Err(error) = provider.clean_recipe(name, deletion).await {
-                first.get_or_insert(error);
+        let mut failures = Vec::new();
+        for (kind, provider) in [
+            (ProviderKind::Tensorlake, tensorlake),
+            (ProviderKind::Podman, podman),
+        ] {
+            if let Some(provider) = provider
+                && let Err(error) = provider.clean_recipe(name, deletion).await
+            {
+                failures.push((cleanup_provider_name(kind), error));
             }
         }
-        first.map_or(Ok(()), Err)
+        // Keep the first error in the chain so the HTTP layer still sees
+        // its status and, for a missing capture, its confirmation marker.
+        // A capture blocked behind another provider's failure will ask
+        // for confirmation on retry from its saved absence observation.
+        let mut failures = failures.into_iter();
+        let Some((first_name, first)) = failures.next() else {
+            return Ok(());
+        };
+        // Name every provider before any remote text. The late-failure
+        // log keeps only the first 400 characters of the response.
+        let mut names = vec![first_name];
+        let mut details = String::new();
+        for (provider, error) in failures {
+            names.push(provider);
+            details.push_str(&format!(" — {provider}: {error:#}"));
+        }
+        if !details.is_empty() {
+            // http_error uses {:#}, so anyhow appends the first cause
+            // and its separator after this provider's name.
+            details.push_str(&format!(" — {first_name}"));
+        }
+        Err(first.context(format!(
+            "Recipe cleanup failed on {}{details}",
+            names.join(" and ")
+        )))
     }
     /// Aggregate cached availability for the GUI only. Explicit field destructuring makes
     /// a new slot require a decision here as well as in ordinary dispatch.
@@ -850,11 +890,7 @@ impl EnvironmentProvider for TestProvider {
     ) -> anyhow::Result<()> {
         self.actual().rebuild_recipe(name, place, events).await
     }
-    async fn clean_recipe(
-        &self,
-        name: &str,
-        deletion: &crate::tensorlake::build::DeleteGuard,
-    ) -> anyhow::Result<()> {
+    async fn clean_recipe(&self, name: &str, deletion: &build::DeleteGuard) -> anyhow::Result<()> {
         self.actual().clean_recipe(name, deletion).await
     }
     async fn ensure_prepared(

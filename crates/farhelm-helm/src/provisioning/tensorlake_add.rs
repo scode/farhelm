@@ -11,6 +11,7 @@ use super::super::{
     plan::{PlanStep, PlanSteps},
 };
 use super::*;
+use crate::environment::recipes::Recipe as StoredRecipe;
 use crate::store::{NewHostEntry, NewTensorlakeHost};
 #[cfg(test)]
 use crate::tensorlake::api::{CreateSandbox, Resources};
@@ -19,7 +20,6 @@ use crate::tensorlake::{
     api::{SandboxSource, TensorlakeError},
     config::helm_tag,
     prepared::PreparedInstallFacts,
-    recipes::StoredRecipe,
 };
 
 /// A confirmed recipe and the name chosen before any request can create a
@@ -1249,8 +1249,8 @@ impl ProvisioningService {
         // A pending create's 404 does not yet prove absence. Keep the same
         // settle window as creation/deletion, before starting any billed build.
         let pending_create = binding.pending_create_at.is_some_and(|sent| {
-            crate::tensorlake::recipes::now_secs()
-                < sent + crate::tensorlake::build::CREATE_SETTLE_SECS
+            crate::environment::recipes::now_secs()
+                < sent + crate::environment::build::CREATE_SETTLE_SECS
         });
         let needs_snapshot = !sandbox_exists && binding.sandbox_id.is_none() && !pending_create;
         let saved_facts = self.store.tensorlake_prepared_install(host).await?;

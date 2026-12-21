@@ -14,8 +14,8 @@
 //! - [`ssh_key`]: Farhelm's own ssh key pair, generated when the user asks.
 //! - The [`Tensorlake`] service and the `/api/tensorlake` routes below, which
 //!   follow the ntfy settings' write-only rule: no reply ever carries the key.
-//! - [`recipes`]: the named recipes Farhelm creates sandboxes from, and their
-//!   `/api/tensorlake/recipes` routes.
+//! - [`crate::environment::recipes`] owns the shared catalog and its routes
+//!   under `/api/tensorlake/recipes`. The build route stays here.
 //! - [`build`]: snapshot builds of managed recipes, which run their scripts
 //!   ([`build_script`]) in a builder sandbox through [`shell`] over ssh with
 //!   Farhelm's Tensorlake ssh options ([`ssh`]).
@@ -45,7 +45,6 @@ mod http;
 pub(crate) mod lifecycle;
 pub(crate) mod orphans;
 pub(crate) mod prepared;
-pub(crate) mod recipes;
 pub(crate) mod shell;
 pub(crate) mod ssh;
 pub(crate) mod ssh_key;
@@ -54,6 +53,7 @@ pub(crate) mod tunnels;
 #[cfg(test)]
 mod tests;
 
+use crate::environment::build::RecipeBuilds;
 use crate::{AppState, store::HelmStore};
 use api::{ApiKey, Offline, TensorlakeApi, TensorlakeError, list_all_sandboxes_by};
 use axum::{
@@ -61,7 +61,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use build::{BuildTimings, RecipeBuilds};
+use build::BuildTimings;
 use config::{SaveError, helm_tag};
 use farhelm_proto::tensorlake::{SaveSettings, Settings, SshKeyStatus, TestResult};
 use shell::{OfflineShell, SandboxShell, SshSandboxShell};
@@ -85,7 +85,7 @@ struct Inner {
     /// so the test seams can rebuild the registry around a new API.
     #[cfg(test)]
     shell: Arc<dyn SandboxShell>,
-    /// The snapshot builds, which share this service's API and key.
+    /// The shared registry. Its snapshot jobs use this service’s API and key.
     builds: Arc<RecipeBuilds>,
     /// Kept when test seams replace API or shell; preparation must keep its
     /// selected backend instead of silently falling back to an offline installer.
@@ -258,7 +258,7 @@ impl Tensorlake {
         )))
     }
 
-    /// The helm's snapshot builds.
+    /// Podman and snapshot jobs use the same admission and deletion guards.
     pub(crate) fn builds(&self) -> &Arc<RecipeBuilds> {
         &self.0.builds
     }

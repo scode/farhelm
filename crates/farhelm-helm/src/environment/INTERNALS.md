@@ -86,7 +86,8 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
   all its places under that guard.
 - R-EGJ9Q: Recipe cleanup waits for active work and cancels only between commands, keeping recorded ownership of partial
   resources.
-- R-KHSX4: Recipe deletion attempts every installed provider; failures keep their records.
+- R-KHSX4: Recipe deletion attempts every installed provider. Failures keep their records. A cleanup refusal names the
+  providers whose resources remain.
 - R-CXHEN: The final store transaction rechecks recipe use and aggregate cleanup state before deleting the catalog row.
 
 **Environment history**
@@ -334,7 +335,7 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_recipe_checkout_binds_its_new_
 
 ### R-ZFHX4: One catalog, two writers
 
-enforced_by: test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::updates_write_the_spec_and_never_the_build_state
+enforced_by: test:crates/farhelm-helm/src/environment/recipes_tests.rs::updates_write_the_spec_and_never_the_build_state
 
 ### R-077A8: Compatibility with the Tensorlake storage
 
@@ -360,7 +361,7 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::migrating_from_v70_adds_the_
 Beyond R-ZFHX4: a recorded snapshot or builder ID is the only record of a billed Tensorlake resource, which is why no
 recipe edit may drop one.
 
-enforced_by: test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::updates_write_the_spec_and_never_the_build_state
+enforced_by: test:crates/farhelm-helm/src/environment/recipes_tests.rs::updates_write_the_spec_and_never_the_build_state
 
 ### R-99W16: A changed base keeps the snapshot
 
@@ -436,11 +437,11 @@ review
 
 ### R-KHSX4: Every provider is attempted
 
-enforced_by: review
+enforced_by: test:podman/failure_tests.rs::recipe_delete_names_each_failed_provider
 
 ### R-CXHEN: The final recheck
 
-enforced_by: review
+enforced_by: test:recipes_tests.rs::final_recipe_delete_names_remaining_providers, review
 
 ### R-A5HE0: Environment history admission
 

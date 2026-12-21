@@ -4,7 +4,7 @@
 //! never argv. Parse errors report the kind and location only (R-JS8RW).
 //! The parser's message can quote a token even when we omit the source line.
 
-use crate::tensorlake::recipes::ResolvedEndpoint;
+use crate::environment::recipes::ResolvedEndpoint;
 use farhelm_common::recipe_credentials::{
     CODEX_ENDPOINT_TOKEN_ENV, CodexEndpoint, RecipeCredentials,
 };

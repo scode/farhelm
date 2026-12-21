@@ -15,15 +15,10 @@
 //!
 //! Every builder and snapshot bills until deleted, so the engine's rule is
 //! that a durable record of each exists from the moment Tensorlake has it
-//! until it is gone, in the recipe's `state_json` ([`RecipeState`]).
+//! until it is gone, in the recipe's `state_json` ([`crate::environment::recipes::RecipeState`]).
 //!
 //! The shared state also holds Podman artifacts by place. Every Tensorlake
 //! read-modify-write preserves those fields in the same immediate transaction.
-//! This registry admits both engines: Tensorlake jobs remain recipe-scoped;
-//! Podman jobs join per recipe/place and cancel only between owned commands.
-//! One recipe-wide deletion guard excludes new work in either engine, while
-//! stable source locks protect selection through a clone's first Running.
-//!
 //!
 //! - the builder's sandbox ID is persisted right after create returns. Its
 //!   name alone is not enough: once terminated, a sandbox can no longer be
@@ -51,14 +46,6 @@
 //! not the HTTP request that started it. Progress is a `watch` channel the
 //! recipes GET reads, plus a feed bump per step so clients re-read.
 //!
-//! The UI channel pushes the recipes GET and the recipe places GET (both read
-//! this registry), re-reading them on every bump and after each of its own
-//! commands, so every change either shows outside a channel command must
-//! bump once it is in place. Podman place jobs therefore also bump
-//! when admitted and once their registry entry is gone
-//! ([`RecipeBuilds::start_podman`]); Tensorlake jobs bump after removing
-//! theirs.
-//!
 //! Deleting a recipe cancels its build and then cleans up. Cancellation is
 //! cooperative: only the waits on Tensorlake and on the sandbox (API calls,
 //! script runs, poll sleeps) are cancelled, never a state write, so a
@@ -75,17 +62,13 @@
 //! failure/retry behavior when source retirement overlaps them.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     future::Future,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
-use anyhow::Context as _;
-use farhelm_proto::tensorlake::recipes::{
-    BuildStep, BuildView, PrepareStep, PrepareView, PreparedSnapshotView, RecipeBase, RecipeSize,
-    SnapshotView,
-};
+use farhelm_proto::tensorlake::recipes::{BuildStep, PrepareStep, RecipeBase, RecipeSize};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
@@ -96,14 +79,32 @@ use super::api::{
 use super::build_script;
 use super::config::helm_tag;
 use super::prepared::{PreparedSnapshot, SnapshotPreparer};
-use super::recipes::{StoredRecipe, decode_spec, now_secs};
 use super::shell::{SandboxShell, ShellFailure, ShellOutput};
 use super::ssh::TensorlakeSshAccess;
 use super::ssh_key::SshKeyStore;
-use crate::{
-    feed::FleetEvents,
-    store::{HelmStore, HostRow},
+use crate::AppState;
+use crate::environment::{
+    build::{CONFIG_IMPORT_IN_PROGRESS, CREATE_SETTLE_SECS, DeleteGuard, RecipeBuilds},
+    recipes::{
+        Recipe as StoredRecipe, Refusal, now_secs, refusal_response, storage_failure, view_response,
+    },
 };
+use crate::{feed::FleetEvents, store::HelmStore};
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+
+/// The account adapter translates its own cleanup errors to HTTP failures.
+/// Only Tensorlake errors are safe to show verbatim.
+#[derive(Debug)]
+pub(super) enum CleanupRefusal {
+    Missing,
+    NoApiKey,
+    Tensorlake(String),
+    Storage(anyhow::Error),
+}
 
 /// The standard Tensorlake Ubuntu base. The one place its image
 /// is named: goal D1's fallback, should Tensorlake's ssh to CAS-format
@@ -129,17 +130,6 @@ pub(crate) fn preparer_name(tag: &str, recipe: &str) -> String {
 /// bounds how long it bills as a running sandbox before Tensorlake suspends
 /// it, leaving a suspend snapshot the next build sweeps.
 pub(crate) const BUILDER_IDLE_TIMEOUT_SECS: u64 = 900;
-
-/// How long after a create was sent a lookup of its pre-chosen name that
-/// finds nothing proves the create made nothing.
-///
-/// Right after a create whose answer was lost, an empty lookup proves
-/// little: the request may still be on its way or waiting at Tensorlake.
-/// The client gives up on a create after ten minutes, and Tensorlake makes a
-/// sandbox durable (and visible by name) before it waits for capacity, so a
-/// sandbox that does not answer to its name five minutes after that never
-/// will. Until then the pending record stays, and a delete is refused.
-pub(crate) const CREATE_SETTLE_SECS: i64 = 15 * 60;
 
 /// The builder sandbox's name for a recipe: `farhelm-build-<helm tag>-<recipe>`.
 ///
@@ -227,172 +217,7 @@ pub(crate) struct FailureRecord {
     pub(crate) at: i64,
 }
 
-// The build engine keeps its existing import path for shared recipe state.
-pub(crate) use crate::environment::recipes::RecipeState;
-
-/// Decode a stored state. A state that does not decode is an error rather
-/// than the default: the default would forget recorded IDs of billed
-/// resources.
-pub(super) fn decode_state(name: &str, json: &str) -> anyhow::Result<RecipeState> {
-    serde_json::from_str(json).map_err(|diagnostic| {
-        super::recipes::UnreadableRecipe {
-            name: name.into(),
-            part: "build state",
-            diagnostic,
-        }
-        .into()
-    })
-}
-
 impl HelmStore {
-    /// Every recipe with its build state, ordered by name.
-    pub(crate) async fn tensorlake_recipe_rows(
-        &self,
-    ) -> anyhow::Result<Vec<(String, StoredRecipe, RecipeState)>> {
-        self.conn()
-            .call("Tensorlake recipe state read task panicked", |conn| {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT name, spec_json, state_json FROM tensorlake_recipes ORDER BY name",
-                    )
-                    .context("preparing the Tensorlake recipe read")?;
-                let rows = stmt
-                    .query_map([], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, String>(2)?,
-                        ))
-                    })
-                    .context("reading Tensorlake recipes")?
-                    .collect::<Result<Vec<_>, _>>()
-                    .context("reading Tensorlake recipes")?;
-                rows.into_iter()
-                    .map(|(name, spec, state)| {
-                        let spec = decode_spec(&name, &spec)?;
-                        let state = decode_state(&name, &state)?;
-                        Ok((name, spec, state))
-                    })
-                    .collect()
-            })
-            .await
-    }
-
-    /// One recipe with its build state, `None` when no recipe has the name.
-    pub(crate) async fn tensorlake_recipe_row(
-        &self,
-        name: &str,
-    ) -> anyhow::Result<Option<(StoredRecipe, RecipeState)>> {
-        let name = name.to_string();
-        self.conn()
-            .call("Tensorlake recipe state read task panicked", move |conn| {
-                use rusqlite::OptionalExtension as _;
-                let row: Option<(String, String)> = conn
-                    .query_row(
-                        "SELECT spec_json, state_json FROM tensorlake_recipes WHERE name = ?1",
-                        [&name],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
-                    )
-                    .optional()
-                    .context("reading a Tensorlake recipe")?;
-                row.map(|(spec, state)| {
-                    Ok((decode_spec(&name, &spec)?, decode_state(&name, &state)?))
-                })
-                .transpose()
-            })
-            .await
-    }
-
-    /// Read-modify-write one recipe's `state_json` in an immediate
-    /// transaction, with its current spec for decisions that depend on it.
-    /// `None` when no recipe has the name. Never writes `spec_json`.
-    pub(crate) async fn update_tensorlake_recipe_state<T: Send + 'static>(
-        &self,
-        name: &str,
-        change: impl FnOnce(&StoredRecipe, &mut RecipeState) -> T + Send + 'static,
-    ) -> anyhow::Result<Option<T>> {
-        self.write_recipe_state(name, None, change).await
-    }
-
-    /// A place-backed engine records helper intent before run. Validate its
-    /// current place in that same write transaction, so place removal cannot
-    /// leave newly recorded ownership at an already forgotten endpoint. Entry
-    /// UUID, kind, destination and SSH mode bind the row paired with its
-    /// probe and commands. Aliases and supervisor install paths can change
-    /// independently of the Podman connection.
-    /// New helpers pass the exact identity they need to own. The same write
-    /// records a reference, after which another entry cannot take the claim.
-    pub(crate) async fn update_recipe_place_state<T: Send + 'static>(
-        &self,
-        name: &str,
-        place: &HostRow,
-        claim: Option<&crate::store::PodmanPlaceIdentity>,
-        change: impl FnOnce(&StoredRecipe, &mut RecipeState) -> T + Send + 'static,
-    ) -> anyhow::Result<Option<T>> {
-        self.write_recipe_state(name, Some((place.clone(), claim.cloned())), change)
-            .await
-    }
-
-    /// Definition and both providers' state still share one transactional
-    /// writer. Even legacy cleanup without a claim is bound to its observed
-    /// destination and SSH mode.
-    async fn write_recipe_state<T: Send + 'static>(
-        &self,
-        name: &str,
-        place: Option<(HostRow, Option<crate::store::PodmanPlaceIdentity>)>,
-        change: impl FnOnce(&StoredRecipe, &mut RecipeState) -> T + Send + 'static,
-    ) -> anyhow::Result<Option<T>> {
-        let name = name.to_string();
-        self.conn()
-            .call("Tensorlake recipe state write task panicked", move |conn| {
-                use rusqlite::OptionalExtension as _;
-                let tx = conn
-                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                    .context("starting the Tensorlake recipe state write")?;
-                if let Some((place, claim)) = place {
-                    let (kind, environment, provider, identity, destination, tailscale): (String, Option<String>, Option<String>, String, Option<String>, bool) = tx.query_row(
-                        "SELECT kind, tensorlake_sandbox, environment_provider, entry_uuid, destination, tailscale FROM hosts WHERE id = ?1",
-                        [place.id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
-                    ).context("the container place was removed before its ownership could be recorded")?;
-                    let kind = crate::store::HostKind::from_columns(&kind, environment.as_deref(), provider.as_deref())?;
-                    anyhow::ensure!(kind.can_host_environments() && kind == place.kind && identity == place.entry_uuid
-                        && destination == place.destination && tailscale == place.tailscale,
-                        "the container place changed before its ownership could be recorded; retry at the current place");
-                    if let Some(claim) = claim {
-                        anyhow::ensure!(
-                            crate::store::has_podman_place_claim(&tx, &place, &claim)?,
-                            "This container host lost its place claim before the build started. Press Refresh and try again."
-                        );
-                    }
-                }
-                let row: Option<(String, String)> = tx
-                    .query_row(
-                        "SELECT spec_json, state_json FROM tensorlake_recipes WHERE name = ?1",
-                        [&name],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
-                    )
-                    .optional()
-                    .context("reading a Tensorlake recipe")?;
-                let Some((spec, state)) = row else {
-                    return Ok(None);
-                };
-                let spec = decode_spec(&name, &spec)?;
-                let mut state = decode_state(&name, &state)?;
-                let result = change(&spec, &mut state);
-                let json =
-                    serde_json::to_string(&state).context("encoding Tensorlake build state")?;
-                tx.execute(
-                    "UPDATE tensorlake_recipes SET state_json = ?2 WHERE name = ?1",
-                    rusqlite::params![name, json],
-                )
-                .context("storing Tensorlake build state")?;
-                tx.commit()
-                    .context("committing the Tensorlake build state")?;
-                Ok(Some(result))
-            })
-            .await
-    }
-
     /// Both current snapshot layers are protected, whatever sandbox produced
     /// them. A builder sweep must not erase a separately recorded installation.
     async fn recorded_tensorlake_snapshots(&self) -> anyhow::Result<HashSet<String>> {
@@ -411,91 +236,20 @@ impl HelmStore {
     }
 }
 
-// ---------------------------------------------------------------------------
-// The registry
-// ---------------------------------------------------------------------------
-
 /// A running build's progress, as the GET reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Progress {
-    step: BuildStep,
-    started_at: i64,
+pub(crate) struct Progress {
+    pub(crate) step: BuildStep,
+    pub(crate) started_at: i64,
 }
 
-/// One running build.
-struct ActiveBuild {
-    progress: watch::Sender<Progress>,
+/// A running snapshot build. Delete must take and await its task before cleanup.
+pub(crate) struct ActiveBuild {
+    pub(crate) progress: watch::Sender<Progress>,
     /// Set to true to cancel the build at its next wait.
     cancel: watch::Sender<bool>,
     /// The build's task, taken by whoever waits for it to end (a delete).
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
-}
-
-#[derive(Default)]
-struct Registry {
-    active: HashMap<String, Arc<ActiveBuild>>,
-    preparing: HashMap<String, Arc<ActivePreparation>>,
-    /// Never remove a mutex while callers can retain its owned guard: a new
-    /// mutex for the same recipe would defeat source-retirement exclusion.
-    snapshot_use: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
-    /// Recipes a delete is cleaning up; no build may start for them.
-    deleting: HashSet<String>,
-    /// Place work shares deletion admission with Tensorlake. Job-owned watch
-    /// senders bound retained progress and let concurrent launches join one
-    /// outcome rather than starting another build after the first one fails.
-    podman_jobs: HashMap<(String, crate::store::HostId), PodmanJob>,
-    /// The latest failure of place work that had no recipe entry to keep it
-    /// in, such as a first Rebuild refused by the fresh Podman check. Writing
-    /// it to storage would create an empty build record for a place that
-    /// never owned anything. It lives only in this process: admitting the
-    /// next job for that recipe and place clears it, and so do admitting
-    /// the recipe's Delete and a configuration import (R-88QNM).
-    podman_failures: HashMap<(String, crate::store::HostId), String>,
-    /// A configuration import holds this while it replaces the recipe
-    /// catalog ([`RecipeBuilds::admit_config_import`]). Every admission
-    /// below (a build, a preparation, a place job, a Delete) refuses while it
-    /// is set, so no job can record artifacts into a recipe row the import is
-    /// about to replace, and none can start against a definition it is about
-    /// to discard.
-    importing: bool,
-}
-
-/// A Rebuild may accept launch joiners, while a preparation-only job cannot
-/// claim that a Rebuild click will replace software. Launches join before
-/// selecting a source because the old images stay recorded during a Rebuild.
-/// Cancellation is checked between commands so ownership can settle first.
-struct PodmanJob {
-    progress: watch::Receiver<PodmanProgress>,
-    rebuild: bool,
-    cancel: Arc<std::sync::atomic::AtomicBool>,
-}
-
-/// One owned place job's latest named step and eventual result.
-#[derive(Clone, Default)]
-pub(crate) struct PodmanProgress {
-    pub(crate) line: String,
-    pub(crate) result: Option<Result<crate::environment::recipes::PreparedImage, String>>,
-}
-
-/// A panic or runtime cancellation cannot leave admission permanently busy.
-/// Durable container/image ownership remains for explicit later cleanup.
-///
-/// Its drop is also where a job's end is announced: the place view reads
-/// `building` from this registry entry, so a bump before the entry goes (the
-/// job's own last bump, say) lets the re-read it wakes see a finished job
-/// still building, with nothing left to announce the change. Every drop
-/// removes the entry, so this bump is always a real change.
-struct PodmanJobAdmission {
-    owner: Arc<RecipeBuilds>,
-    key: (String, crate::store::HostId),
-    events: Arc<FleetEvents>,
-}
-
-impl Drop for PodmanJobAdmission {
-    fn drop(&mut self) {
-        self.owner.registry().podman_jobs.remove(&self.key);
-        self.events.bump();
-    }
 }
 
 /// Why a build did not start.
@@ -514,38 +268,16 @@ pub(crate) enum StartRefusal {
     Storage(anyhow::Error),
 }
 
-/// What a refusal because of a configuration import says, wherever a build,
-/// preparation, place job or Delete meets one. The import holds its barrier
-/// only for its own transaction, so trying again shortly is the right advice.
-pub(crate) const CONFIG_IMPORT_IN_PROGRESS: &str =
-    "a configuration import is replacing this Farhelm's configuration; try again when it finishes";
-
-/// Why a delete's cleanup did not finish.
-#[derive(Debug)]
-pub(crate) enum CleanupRefusal {
-    Missing,
-    /// Another delete of the same recipe is running.
-    Deleting,
-    /// A configuration import is replacing the recipe catalog right now.
-    ConfigImport,
-    NoApiKey,
-    /// Tensorlake refused or failed a deletion; the text is for display.
-    Tensorlake(String),
-    Storage(anyhow::Error),
-}
-
-/// Both recipe snapshot jobs share this registry, while retaining independent
-/// single-flight admission, progress and sandbox ownership. One per helm.
-pub(crate) struct RecipeBuilds {
-    store: HelmStore,
+/// Account handles and installer used only by the snapshot jobs. Keeping
+/// these together lets the shared registry own the jobs without performing
+/// any Tensorlake API or shell operations.
+pub(crate) struct SnapshotBuilder {
     api: Arc<dyn TensorlakeApi>,
     shell: Arc<dyn SandboxShell>,
     preparer: Arc<dyn SnapshotPreparer>,
-    helm_version: String,
     /// `None` for a helm without a state directory, which keeps no key.
     ssh_keys: Option<Arc<SshKeyStore>>,
     timings: BuildTimings,
-    registry: Mutex<Registry>,
     /// Makes the next write of a new builder's ID fail, for tests of the
     /// window between a create and its record.
     #[cfg(test)]
@@ -602,377 +334,6 @@ fn storage(step: BuildStep, error: anyhow::Error) -> Stop {
 }
 
 impl RecipeBuilds {
-    /// A job can be admitted before the provider records its first step. Keep
-    /// its place visible even if the cached provider list loses that place.
-    pub(crate) fn active_places(&self) -> HashMap<String, Vec<farhelm_proto::Place>> {
-        use farhelm_proto::Place;
-
-        let registry = self.registry();
-        let mut places = HashMap::new();
-        for recipe in registry.active.keys().chain(registry.preparing.keys()) {
-            places
-                .entry(recipe.clone())
-                .or_insert_with(|| vec![Place::TensorlakeAccount]);
-        }
-        for (recipe, host) in registry.podman_jobs.keys() {
-            places
-                .entry(recipe.clone())
-                .or_default()
-                .push(Place::PodmanHost(*host));
-        }
-        for entries in places.values_mut() {
-            entries.sort_by_key(|place| place.host());
-        }
-        places
-    }
-
-    /// Settings reads shared durable state and this registry synchronously.
-    /// The Place match and recipe-state layout are exhaustive provider homes;
-    /// image existence belongs to actual reuse, never a list's probe fan-out.
-    /// The cached place check qualifies the fallback wording while a container
-    /// host cannot launch, even if its image records are still fresh.
-    #[warn(clippy::wildcard_enum_match_arm)]
-    pub(crate) fn place_view(
-        &self,
-        name: &str,
-        state: &RecipeState,
-        place: farhelm_proto::Place,
-        unavailable_reason: Option<String>,
-    ) -> farhelm_proto::recipes::RecipePlaceView {
-        let (built_at, prepared_at, stale, present, building, step, failure, cleanup_pending) =
-            match place {
-                farhelm_proto::Place::TensorlakeAccount => {
-                    let (building, step) = {
-                        let registry = self.registry();
-                        let step = registry
-                            .active
-                            .get(name)
-                            .map(|job| job.progress.borrow().step.label().to_owned())
-                            .or_else(|| {
-                                registry
-                                    .preparing
-                                    .get(name)
-                                    .map(|job| job.progress.borrow().step.label().to_owned())
-                            });
-                        (
-                            registry.active.contains_key(name)
-                                || registry.preparing.contains_key(name),
-                            step,
-                        )
-                    };
-                    let stale = state.prepared.as_ref().and_then(|prepared| {
-                        prepared.stale_reason(
-                            now_secs(),
-                            &self.helm_version,
-                            state.snapshot.as_ref().map(|image| image.id.as_str()),
-                        )
-                    });
-                    let failure = state
-                        .last_prepare_failure
-                        .as_ref()
-                        .map(|failure| failure.message.clone())
-                        .or_else(|| {
-                            state
-                                .last_failure
-                                .as_ref()
-                                .map(|failure| failure.message.clone())
-                        });
-                    (
-                        state.snapshot.as_ref().map(|image| image.built_at),
-                        state.prepared.as_ref().map(|image| image.prepared_at),
-                        stale,
-                        state.prepared.is_some(),
-                        building,
-                        step,
-                        failure,
-                        self.view(name, state).2,
-                    )
-                }
-                farhelm_proto::Place::PodmanHost(host) => {
-                    let current = state.podman.get(&host);
-                    let (building, step) = {
-                        let registry = self.registry();
-                        let job = registry.podman_jobs.get(&(name.to_owned(), host));
-                        (
-                            job.is_some(),
-                            job.map(|job| job.progress.borrow().line.clone())
-                                .filter(|line| !line.is_empty()),
-                        )
-                    };
-                    let stale = current
-                        .and_then(|state| state.prepared.as_ref().map(|prepared| (state, prepared)))
-                        .and_then(|(state, prepared)| {
-                            crate::environment::recipes::prepared_stale_reason(
-                                prepared.prepared_at,
-                                &prepared.farhelm_version,
-                                &prepared.source_image,
-                                now_secs(),
-                                &self.helm_version,
-                                state.image.as_ref().map(|image| image.id.as_str()),
-                            )
-                        });
-                    let cleanup_pending = !building
-                        && current.is_some_and(|state| {
-                            state.builder_container_id.is_some()
-                                || state.preparer_container_id.is_some()
-                                || state.build_started_at.is_some()
-                                || state.prepare_started_at.is_some()
-                                || !state.retired_images.is_empty()
-                        });
-                    // A failure with no entry to keep it in comes from the
-                    // registry; it never had an image to fall back on.
-                    let failure = current
-                        .and_then(|state| {
-                            state.last_failure.as_ref().map(|reason| {
-                                if unavailable_reason.is_none()
-                                    && state.last_failure_from_rebuild
-                                    && state.image.is_some()
-                                    && state.prepared.is_some()
-                                    && stale.is_none()
-                                {
-                                    format!(
-                                        "Rebuild failed: {reason}. New sessions use the previous image."
-                                    )
-                                } else {
-                                    reason.clone()
-                                }
-                            })
-                        })
-                        .or_else(|| self.unrecorded_podman_failure(name, host));
-                    (
-                        current.and_then(|state| state.image.as_ref().map(|image| image.built_at)),
-                        current.and_then(|state| {
-                            state.prepared.as_ref().map(|image| image.prepared_at)
-                        }),
-                        stale,
-                        current.is_some_and(|state| state.prepared.is_some()),
-                        building,
-                        step,
-                        failure,
-                        cleanup_pending,
-                    )
-                }
-            };
-        let freshness = stale.map(|reason| {
-            match reason {
-                farhelm_proto::recipes::PreparedStaleReason::FarhelmUpdated => {
-                    "Farhelm updated; preparation runs at next launch"
-                }
-                farhelm_proto::recipes::PreparedStaleReason::SnapshotRebuilt => {
-                    "the software image changed; preparation runs at next launch"
-                }
-                farhelm_proto::recipes::PreparedStaleReason::Expired => {
-                    "preparation is more than 24 hours old; it runs at next launch"
-                }
-            }
-            .to_owned()
-        });
-        farhelm_proto::recipes::RecipePlaceView {
-            recipe: name.to_owned(),
-            place,
-            ready: built_at.is_some() && present && freshness.is_none(),
-            building,
-            reason: failure.or(freshness),
-            unavailable_reason,
-            built_at,
-            prepared_at,
-            step,
-            cleanup_pending,
-        }
-    }
-    /// Admit place work under the same lock as recipe deletion. The owned
-    /// task survives its initiating waiter, and every joiner observes its
-    /// actual outcome. A new later attempt may retry a finished failure.
-    ///
-    /// `events` is bumped when a new job is admitted and when it ends (see
-    /// [`PodmanJobAdmission`]), the two changes to the place view's
-    /// `building` that no step announces; `work` bumps for its own steps.
-    pub(crate) fn start_podman<F, Fut>(
-        self: &Arc<Self>,
-        name: &str,
-        place: crate::store::HostId,
-        rebuild: bool,
-        events: Arc<FleetEvents>,
-        work: F,
-    ) -> anyhow::Result<watch::Receiver<PodmanProgress>>
-    where
-        F: FnOnce(watch::Sender<PodmanProgress>, Arc<std::sync::atomic::AtomicBool>) -> Fut
-            + Send
-            + 'static,
-        Fut: Future<Output = anyhow::Result<crate::environment::recipes::PreparedImage>>
-            + Send
-            + 'static,
-    {
-        let key = (name.to_owned(), place);
-        let mut registry = self.registry();
-        anyhow::ensure!(
-            !registry.deleting.contains(name),
-            "the recipe is being deleted"
-        );
-        anyhow::ensure!(!registry.importing, CONFIG_IMPORT_IN_PROGRESS);
-        if let Some(job) = registry.podman_jobs.get(&key) {
-            anyhow::ensure!(
-                !rebuild || job.rebuild,
-                "the recipe is already preparing here; wait for it before rebuilding"
-            );
-            return Ok(job.progress.clone());
-        }
-        let (progress, receiver) = watch::channel(PodmanProgress::default());
-        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        // A new attempt replaces the previous one's unrecorded failure, the
-        // way a stored failure is cleared once preparation passes admission.
-        registry.podman_failures.remove(&key);
-        registry.podman_jobs.insert(
-            key.clone(),
-            PodmanJob {
-                progress: receiver.clone(),
-                rebuild,
-                cancel: cancel.clone(),
-            },
-        );
-        let owner = Arc::clone(self);
-        let ended = Arc::clone(&events);
-        tokio::spawn(async move {
-            let admission = PodmanJobAdmission {
-                owner,
-                key,
-                events: ended,
-            };
-            let result = work(progress.clone(), cancel).await.map_err(|error| {
-                crate::environment::podman_probe::shown_failure(&error.to_string())
-            });
-            // Owned work has settled. Retire admission before waking joiners
-            // so a new attempt can never join this job's terminal result.
-            drop(admission);
-            progress.send_modify(|view| view.result = Some(result));
-        });
-        // Bump with the registry unlocked: a bump observer runs inside the
-        // bump and may take it (`FleetEvents::observe_bumps`), as the re-read
-        // the bump wakes does later.
-        drop(registry);
-        events.bump();
-        Ok(receiver)
-    }
-
-    /// Keep a place job's failure that had no recipe entry to be stored in
-    /// (see [`Registry::podman_failures`]), for Settings to show.
-    ///
-    /// Nothing is kept while the recipe is being deleted. Delete clears the
-    /// recipe's failures when it is admitted and only then cancels its jobs,
-    /// so a job it cancels fails after that clear; keeping that failure would
-    /// show it on a recipe later created under the same name.
-    pub(crate) fn remember_podman_failure(
-        &self,
-        name: &str,
-        place: crate::store::HostId,
-        reason: String,
-    ) {
-        let mut registry = self.registry();
-        if !registry.deleting.contains(name) {
-            registry
-                .podman_failures
-                .insert((name.to_owned(), place), reason);
-        }
-    }
-
-    /// Whether this registry holds a failure for the place that its recipe
-    /// state does not record. Settings shows a place's card while this holds,
-    /// as it does for a stored failure ([`RecipeState::has_visible_state`]).
-    /// Tensorlake always stores its failures, so only Podman places answer
-    /// yes.
-    #[warn(clippy::wildcard_enum_match_arm)]
-    pub(crate) fn has_unrecorded_failure(&self, name: &str, place: farhelm_proto::Place) -> bool {
-        match place {
-            farhelm_proto::Place::TensorlakeAccount => false,
-            farhelm_proto::Place::PodmanHost(host) => {
-                self.unrecorded_podman_failure(name, host).is_some()
-            }
-        }
-    }
-
-    /// The failure [`Self::remember_podman_failure`] kept for this recipe and
-    /// place, if no later attempt or Delete has cleared it.
-    fn unrecorded_podman_failure(&self, name: &str, place: crate::store::HostId) -> Option<String> {
-        self.registry()
-            .podman_failures
-            .get(&(name.to_owned(), place))
-            .cloned()
-    }
-
-    /// Select/create and publication share stable place-specific source
-    /// exclusion. Deletion still keys by recipe across every provider/place.
-    pub(crate) async fn lock_podman_use(
-        &self,
-        name: &str,
-        place: crate::store::HostId,
-    ) -> anyhow::Result<tokio::sync::OwnedMutexGuard<()>> {
-        let guard = self
-            .snapshot_mutex(&format!("\0podman:{place}:{name}"))
-            .lock_owned()
-            .await;
-        anyhow::ensure!(
-            !self.registry().deleting.contains(name),
-            "the recipe is being deleted"
-        );
-        anyhow::ensure!(
-            self.store.tensorlake_recipe_row(name).await?.is_some(),
-            "the recipe no longer exists"
-        );
-        Ok(guard)
-    }
-
-    /// Deletion alone may acquire source exclusion after admission has closed.
-    /// A caller cannot turn this into a new launch by omitting the guard.
-    pub(crate) async fn lock_podman_cleanup(
-        &self,
-        name: &str,
-        place: crate::store::HostId,
-        deletion: &DeleteGuard,
-    ) -> anyhow::Result<tokio::sync::OwnedMutexGuard<()>> {
-        deletion.check(self, name)?;
-        Ok(self
-            .snapshot_mutex(&format!("\0podman:{place}:{name}"))
-            .lock_owned()
-            .await)
-    }
-
-    /// Source cleanup waits until each owned task's sender closes, including
-    /// its failure cleanup. Commands already running settle before cancellation.
-    pub(crate) async fn cancel_podman(
-        &self,
-        name: &str,
-        deletion: &DeleteGuard,
-    ) -> anyhow::Result<()> {
-        deletion.check(self, name)?;
-        let jobs: Vec<_> = self
-            .registry()
-            .podman_jobs
-            .iter()
-            .filter(|((recipe, _), _)| recipe == name)
-            .map(|(_, job)| {
-                job.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-                job.progress.clone()
-            })
-            .collect();
-        for mut job in jobs {
-            while job.changed().await.is_ok() {}
-        }
-        Ok(())
-    }
-
-    /// Subscribe to pending publication before selecting a Podman source.
-    /// Only jobs still doing owned work are discoverable. Existing receivers
-    /// get their result even after the job leaves the registry.
-    pub(crate) fn podman_job(
-        &self,
-        name: &str,
-        place: crate::store::HostId,
-    ) -> Option<watch::Receiver<PodmanProgress>> {
-        self.registry()
-            .podman_jobs
-            .get(&(name.to_owned(), place))
-            .map(|job| job.progress.clone())
-    }
     /// Inject the exact installer and version selected at helm assembly. Detached
     /// tests use an explicit unavailable installer; production has no late fallback.
     pub(crate) fn new(
@@ -984,128 +345,21 @@ impl RecipeBuilds {
         preparer: Arc<dyn SnapshotPreparer>,
         helm_version: String,
     ) -> Self {
-        Self {
+        Self::with_snapshots(
             store,
-            api,
-            shell,
-            ssh_keys,
-            timings,
-            preparer,
             helm_version,
-            registry: Mutex::new(Registry::default()),
-            #[cfg(test)]
-            fail_builder_record: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(test)]
-            fail_preparer_record: std::sync::atomic::AtomicBool::new(false),
-        }
-    }
-
-    fn registry(&self) -> std::sync::MutexGuard<'_, Registry> {
-        self.registry.lock().expect("build registry poisoned")
-    }
-
-    /// The build fields of a recipe's view: its snapshot, the live build or
-    /// how the last one ended, and whether something awaits deletion.
-    pub(crate) fn view(
-        &self,
-        name: &str,
-        state: &RecipeState,
-    ) -> (Option<SnapshotView>, BuildView, bool) {
-        let live = self
-            .registry()
-            .active
-            .get(name)
-            .map(|active| *active.progress.borrow());
-        let build = match (live, state.build_started_at, &state.last_failure) {
-            (Some(progress), _, _) => BuildView::Building {
-                step: progress.step,
-                started_at: progress.started_at,
+            SnapshotBuilder {
+                api,
+                shell,
+                ssh_keys,
+                timings,
+                preparer,
+                #[cfg(test)]
+                fail_builder_record: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(test)]
+                fail_preparer_record: std::sync::atomic::AtomicBool::new(false),
             },
-            (None, Some(started_at), _) => BuildView::Interrupted { started_at },
-            (None, None, Some(failure)) => BuildView::Failed {
-                step: failure.step,
-                message: failure.message.clone(),
-                at: failure.at,
-            },
-            (None, None, None) => BuildView::Idle,
-        };
-        let preparing = self.registry().preparing.contains_key(name);
-        let cleanup_pending = (live.is_none()
-            && (state.builder_sandbox_id.is_some() || state.pending_create_at.is_some()))
-            || (!preparing
-                && (state.preparer_sandbox_id.is_some()
-                    || state.prepare_pending_create_at.is_some()))
-            || (live.is_none() && !preparing && !state.retired_snapshots.is_empty());
-        let snapshot = state.snapshot.as_ref().map(|snapshot| SnapshotView {
-            id: snapshot.id.clone(),
-            built_at: snapshot.built_at,
-            base: snapshot.base.clone(),
-            disk_gb: snapshot.disk_gb,
-            packages: snapshot.packages.clone(),
-            claude_version: snapshot.claude_version.clone(),
-            codex_version: snapshot.codex_version.clone(),
-        });
-        (snapshot, build, cleanup_pending)
-    }
-
-    /// Whether a build of `name` is running.
-    pub(crate) fn is_building(&self, name: &str) -> bool {
-        self.registry().active.contains_key(name)
-    }
-
-    /// Whether a Delete of recipe `name` holds the shared deletion admission,
-    /// which it keeps until its cleanup ends, also after its route has
-    /// answered that the deletion carries on.
-    pub(crate) fn is_deleting(&self, name: &str) -> bool {
-        self.registry().deleting.contains(name)
-    }
-
-    /// Close every recipe admission for a configuration import, or name the
-    /// recipes whose work must finish first.
-    ///
-    /// The import replaces the recipe catalog wholesale, so it must not race
-    /// any job that records artifacts into a recipe row (a build, a
-    /// preparation, a place job) or a Delete still cleaning one up: such a job
-    /// would write its billed resources into a row the import is replacing,
-    /// or into the imported recipe of the same name, and nothing would ever
-    /// delete them. The check and the closing happen in one hold of the
-    /// registry lock, so no job can be admitted between them; the returned
-    /// [`ConfigImportAdmission`] keeps every admission closed until it is
-    /// dropped. Refusals are the recipe names, sorted and deduplicated, for
-    /// the import's busy report.
-    pub(crate) fn admit_config_import(
-        self: &Arc<Self>,
-    ) -> Result<ConfigImportAdmission, Vec<String>> {
-        let mut registry = self.registry();
-        let busy = Self::busy_recipes(&registry);
-        // A second import cannot overlap this one: the route serializes
-        // imports itself, but refusing here keeps the flag's owner unique.
-        if registry.importing || !busy.is_empty() {
-            return Err(busy);
-        }
-        registry.importing = true;
-        Ok(ConfigImportAdmission {
-            builds: Arc::clone(self),
-        })
-    }
-
-    /// The recipes [`Self::admit_config_import`] would refuse for right now,
-    /// for an import's inspection. Closes nothing.
-    pub(crate) fn config_import_busy_recipes(&self) -> Vec<String> {
-        Self::busy_recipes(&self.registry())
-    }
-
-    /// Every recipe with a build, preparation, place job or Delete in this
-    /// registry, sorted and deduplicated.
-    fn busy_recipes(registry: &Registry) -> Vec<String> {
-        let busy: std::collections::BTreeSet<&String> = registry
-            .active
-            .keys()
-            .chain(registry.preparing.keys())
-            .chain(registry.deleting.iter())
-            .chain(registry.podman_jobs.keys().map(|(recipe, _)| recipe))
-            .collect();
-        busy.into_iter().cloned().collect()
+        )
     }
 
     /// The saved API key, if any.
@@ -1136,7 +390,19 @@ impl RecipeBuilds {
         events: Arc<FleetEvents>,
         frozen: Option<StoredRecipe>,
     ) -> Result<(), StartRefusal> {
-        if self.is_building(name) {
+        // The job stays registered until its last provider call settles.
+        // A Delete can already have cancelled it, so even a join needs
+        // admission. Recheck after the asynchronous prerequisite reads.
+        let can_join = |registry: &crate::environment::build::Registry| {
+            if registry.is_deleting(name) {
+                return Err(StartRefusal::Deleting);
+            }
+            if registry.is_importing() {
+                return Err(StartRefusal::ConfigImport);
+            }
+            Ok(registry.active.contains_key(name))
+        };
+        if can_join(&self.registry())? {
             return Ok(());
         }
         let (stored, _) = self
@@ -1164,13 +430,7 @@ impl RecipeBuilds {
         );
 
         let mut registry = self.registry();
-        if registry.deleting.contains(name) {
-            return Err(StartRefusal::Deleting);
-        }
-        if registry.importing {
-            return Err(StartRefusal::ConfigImport);
-        }
-        if registry.active.contains_key(name) {
+        if can_join(&registry)? {
             return Ok(());
         }
         let started_at = now_secs();
@@ -1309,7 +569,7 @@ impl RecipeBuilds {
     /// Farhelm's ssh access, or why it has none. The key is never created
     /// here: creating it is the user's explicit action in Settings.
     async fn ssh_access(&self) -> Result<TensorlakeSshAccess, String> {
-        let Some(keys) = &self.ssh_keys else {
+        let Some(keys) = &self.snapshots.ssh_keys else {
             return Err("this helm keeps no SSH key for Tensorlake".into());
         };
         match keys.read().await? {
@@ -1356,7 +616,9 @@ impl RecipeBuilds {
                     // never terminate a sandbox nothing records.
                     let sweep = self.sweep_builder(&ctx.recipe, &ctx.key, id);
                     let problem =
-                        match tokio::time::timeout(self.timings.failure_sweep, sweep).await {
+                        match tokio::time::timeout(self.snapshots.timings.failure_sweep, sweep)
+                            .await
+                        {
                             Ok(Ok(())) => None,
                             Ok(Err(error)) => Some(error.to_string()),
                             Err(_) => Some("it did not finish in time".to_string()),
@@ -1429,7 +691,7 @@ impl RecipeBuilds {
             BuildStep::Packages,
             "packages",
             &build_script::packages(&ctx.packages),
-            self.timings.packages,
+            self.snapshots.timings.packages,
         )
         .await?;
 
@@ -1440,7 +702,7 @@ impl RecipeBuilds {
                 BuildStep::ClaudeCode,
                 "claude",
                 &build_script::claude_code(),
-                self.timings.agent,
+                self.snapshots.timings.agent,
             )
             .await?
             .last_line();
@@ -1452,7 +714,7 @@ impl RecipeBuilds {
                 BuildStep::Codex,
                 "codex",
                 &build_script::codex(),
-                self.timings.agent,
+                self.snapshots.timings.agent,
             )
             .await?
             .last_line();
@@ -1463,7 +725,7 @@ impl RecipeBuilds {
             BuildStep::Snapshotting,
             "prepare",
             &build_script::prepare(),
-            self.timings.prepare,
+            self.snapshots.timings.prepare,
         )
         .await?;
         let snapshot = self.take_snapshot(ctx, &id).await?;
@@ -1532,10 +794,10 @@ impl RecipeBuilds {
         {
             tracing::warn!(recipe = %ctx.recipe, "could not delete a retired snapshot: {error}");
         }
-        let deadline = tokio::time::Instant::now() + self.timings.name_free;
+        let deadline = tokio::time::Instant::now() + self.snapshots.timings.name_free;
         loop {
             match self
-                .remote(ctx, self.api.get_sandbox(&ctx.key, &ctx.builder))
+                .remote(ctx, self.snapshots.api.get_sandbox(&ctx.key, &ctx.builder))
                 .await?
             {
                 Err(TensorlakeError::NotFound { .. }) => return Ok(()),
@@ -1552,7 +814,7 @@ impl RecipeBuilds {
                     ),
                 ));
             }
-            self.pause(ctx, self.timings.poll).await?;
+            self.pause(ctx, self.snapshots.timings.poll).await?;
         }
     }
 
@@ -1612,7 +874,7 @@ impl RecipeBuilds {
             auto_resume: false,
             max_pending_secs: 900,
         };
-        let id = match self.api.create_sandbox(&ctx.key, &request).await {
+        let id = match self.snapshots.api.create_sandbox(&ctx.key, &request).await {
             Ok(created) => created.sandbox_id,
             Err(error) if create_was_refused(&error) => {
                 // Tensorlake answered and made nothing. If this write is
@@ -1625,7 +887,7 @@ impl RecipeBuilds {
                     .await;
                 return Err(failed(step, error));
             }
-            Err(error) => match self.api.get_sandbox(&ctx.key, &ctx.builder).await {
+            Err(error) => match self.snapshots.api.get_sandbox(&ctx.key, &ctx.builder).await {
                 Ok(found) => found.id,
                 _ => return Err(failed(step, error)),
             },
@@ -1641,6 +903,7 @@ impl RecipeBuilds {
     async fn record_builder(&self, recipe: &str, id: &str) -> anyhow::Result<()> {
         #[cfg(test)]
         if self
+            .snapshots
             .fail_builder_record
             .swap(false, std::sync::atomic::Ordering::SeqCst)
         {
@@ -1692,7 +955,7 @@ impl RecipeBuilds {
         if state.pending_create_at.is_none() {
             return Ok(());
         }
-        match self.api.get_sandbox(key, builder).await {
+        match self.snapshots.api.get_sandbox(key, builder).await {
             Ok(found) => {
                 self.record_builder(recipe, &found.id)
                     .await
@@ -1722,10 +985,10 @@ impl RecipeBuilds {
     /// Step 3: wait for the builder to run.
     async fn wait_running(&self, ctx: &BuildContext, id: &str) -> Result<(), Stop> {
         let step = BuildStep::Starting;
-        let deadline = tokio::time::Instant::now() + self.timings.start;
+        let deadline = tokio::time::Instant::now() + self.snapshots.timings.start;
         loop {
             let info = self
-                .remote(ctx, self.api.get_sandbox(&ctx.key, id))
+                .remote(ctx, self.snapshots.api.get_sandbox(&ctx.key, id))
                 .await?
                 .map_err(|error| failed(step, error))?;
             match info.status {
@@ -1751,11 +1014,11 @@ impl RecipeBuilds {
                     step,
                     format!(
                         "the build sandbox did not start within {} minutes{waiting}",
-                        self.timings.start.as_secs() / 60
+                        self.snapshots.timings.start.as_secs() / 60
                     ),
                 ));
             }
-            self.pause(ctx, self.timings.poll).await?;
+            self.pause(ctx, self.snapshots.timings.poll).await?;
         }
     }
 
@@ -1765,15 +1028,21 @@ impl RecipeBuilds {
     /// once, since retrying cannot register it.
     async fn connect(&self, ctx: &BuildContext) -> Result<(), Stop> {
         let step = BuildStep::Connecting;
-        let deadline = tokio::time::Instant::now() + self.timings.connect_window;
+        let deadline = tokio::time::Instant::now() + self.snapshots.timings.connect_window;
         loop {
             match self
-                .run_script(ctx, "ready", &build_script::ready(), self.timings.ready)
+                .run_script(
+                    ctx,
+                    "ready",
+                    &build_script::ready(),
+                    self.snapshots.timings.ready,
+                )
                 .await?
             {
                 Ok(_) => return Ok(()),
                 Err(ShellFailure::Unreachable(_)) if tokio::time::Instant::now() < deadline => {
-                    self.pause(ctx, self.timings.connect_pause).await?;
+                    self.pause(ctx, self.snapshots.timings.connect_pause)
+                        .await?;
                 }
                 Err(error) => return Err(failed(step, error)),
             }
@@ -1790,7 +1059,8 @@ impl RecipeBuilds {
     ) -> Result<Result<ShellOutput, ShellFailure>, Stop> {
         self.remote(
             ctx,
-            self.shell
+            self.snapshots
+                .shell
                 .run(&ctx.access, &ctx.builder, label, script, timeout),
         )
         .await
@@ -1821,16 +1091,17 @@ impl RecipeBuilds {
         let snapshot = self
             .remote(
                 ctx,
-                self.api
+                self.snapshots
+                    .api
                     .create_snapshot(&ctx.key, id, SnapshotType::Filesystem),
             )
             .await?
             .map_err(|error| failed(step, error))?
             .snapshot_id;
-        let deadline = tokio::time::Instant::now() + self.timings.snapshot;
+        let deadline = tokio::time::Instant::now() + self.snapshots.timings.snapshot;
         loop {
             let info = self
-                .remote(ctx, self.api.get_snapshot(&ctx.key, &snapshot))
+                .remote(ctx, self.snapshots.api.get_snapshot(&ctx.key, &snapshot))
                 .await?
                 .map_err(|error| failed(step, error))?;
             match info.status {
@@ -1845,11 +1116,11 @@ impl RecipeBuilds {
                     step,
                     format!(
                         "the snapshot did not complete within {} minutes",
-                        self.timings.snapshot.as_secs() / 60
+                        self.snapshots.timings.snapshot.as_secs() / 60
                     ),
                 ));
             }
-            self.pause(ctx, self.timings.poll).await?;
+            self.pause(ctx, self.snapshots.timings.poll).await?;
         }
     }
 
@@ -1891,7 +1162,7 @@ impl RecipeBuilds {
     ) -> Result<(), TensorlakeError> {
         let resources = async {
             let source = self.snapshot_mutex(recipe).lock_owned().await;
-            match self.api.terminate_sandbox(key, id).await {
+            match self.snapshots.api.terminate_sandbox(key, id).await {
                 Ok(()) | Err(TensorlakeError::NotFound { .. }) => {}
                 Err(error) => return Err(error),
             }
@@ -1905,12 +1176,12 @@ impl RecipeBuilds {
                         "Farhelm could not read its recorded snapshots".into(),
                     )
                 })?;
-            let snapshots = self.api.list_snapshots(key).await?;
+            let snapshots = self.snapshots.api.list_snapshots(key).await?;
             let mut first_error = None;
             for snapshot in snapshots.snapshots.iter().filter(|snapshot| {
                 snapshot.sandbox_id.as_deref() == Some(id) && !keep.contains(&snapshot.id)
             }) {
-                match self.api.delete_snapshot(key, &snapshot.id).await {
+                match self.snapshots.api.delete_snapshot(key, &snapshot.id).await {
                     Ok(()) | Err(TensorlakeError::NotFound { .. }) => {}
                     Err(error) => {
                         first_error.get_or_insert(error);
@@ -1967,7 +1238,7 @@ impl RecipeBuilds {
         };
         let mut first_error = None;
         for id in retired {
-            match self.api.delete_snapshot(key, &id).await {
+            match self.snapshots.api.delete_snapshot(key, &id).await {
                 Ok(()) | Err(TensorlakeError::NotFound { .. }) => {
                     let _ = self
                         .store
@@ -1996,42 +1267,17 @@ impl RecipeBuilds {
     /// The returned guard keeps builds of `name` from starting until it is
     /// dropped, so the caller can delete the row with nothing new recorded.
     #[cfg(test)]
-    pub(crate) async fn clean_for_delete(
-        self: &Arc<Self>,
-        name: &str,
-    ) -> Result<DeleteGuard, CleanupRefusal> {
-        let guard = self.begin_delete(name)?;
+    async fn clean_for_delete(self: &Arc<Self>, name: &str) -> Result<DeleteGuard, CleanupRefusal> {
+        let guard = self
+            .begin_delete(name, &FleetEvents::new())
+            .expect("test deletion admitted");
         self.clean_tensorlake(name, &guard).await?;
         Ok(guard)
     }
 
-    /// Admission is shared by every provider, before any cleanup observes work.
-    pub(crate) fn begin_delete(
-        self: &Arc<Self>,
-        name: &str,
-    ) -> Result<DeleteGuard, CleanupRefusal> {
-        let mut registry = self.registry();
-        if registry.importing {
-            return Err(CleanupRefusal::ConfigImport);
-        }
-        if !registry.deleting.insert(name.to_owned()) {
-            return Err(CleanupRefusal::Deleting);
-        }
-        // A recipe created again under this name starts with no failures.
-        registry
-            .podman_failures
-            .retain(|(recipe, _), _| recipe != name);
-        drop(registry);
-        Ok(DeleteGuard {
-            builds: Arc::clone(self),
-            name: name.to_owned(),
-            forget_missing_captures: false,
-        })
-    }
-
     /// Tensorlake keeps its current cancellation/reconciliation semantics under
     /// admission held by the common catalog deletion operation.
-    pub(crate) async fn clean_tensorlake(
+    pub(super) async fn clean_tensorlake(
         self: &Arc<Self>,
         name: &str,
         deletion: &DeleteGuard,
@@ -2136,17 +1382,17 @@ pub(crate) struct PrepareFailureRecord {
 /// Live task outcome includes persistence failure because that failure itself
 /// may be impossible to record in the recipe's durable failure history.
 #[derive(Clone, Copy)]
-struct PrepareProgress {
-    step: PrepareStep,
-    started_at: i64,
+pub(crate) struct PrepareProgress {
+    pub(crate) step: PrepareStep,
+    pub(crate) started_at: i64,
     /// A failed ownership write cannot always be persisted as last_failure.
     /// Carry that failure to live waiters rather than spinning lazy retries.
     persistence_failed: bool,
 }
 
 /// An owned preparation task; request cancellation only detaches its waiter.
-struct ActivePreparation {
-    progress: watch::Sender<PrepareProgress>,
+pub(crate) struct ActivePreparation {
+    pub(crate) progress: watch::Sender<PrepareProgress>,
     cancel: watch::Sender<bool>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -2191,98 +1437,6 @@ fn prepare_failed(step: PrepareStep, error: impl std::fmt::Display) -> PrepareSt
 }
 
 impl RecipeBuilds {
-    /// Obtain stable per-recipe exclusion without lending the registry mutex
-    /// across a wait. The unchecked form also serves deletion after admission.
-    fn snapshot_mutex(&self, name: &str) -> Arc<tokio::sync::Mutex<()>> {
-        Arc::clone(
-            self.registry()
-                .snapshot_use
-                .entry(name.to_string())
-                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
-        )
-    }
-
-    /// Protect selection and create through the clone's first Running observation.
-    /// Acquire only after ensuring/joining snapshots; publication needs this lock.
-    /// This is in-memory exclusion, not a crash-safe source dependency record.
-    pub(crate) async fn lock_snapshot_use(
-        &self,
-        name: &str,
-    ) -> anyhow::Result<tokio::sync::OwnedMutexGuard<()>> {
-        let guard = self.snapshot_mutex(name).lock_owned().await;
-        anyhow::ensure!(
-            !self.registry().deleting.contains(name),
-            "the recipe is being deleted"
-        );
-        anyhow::ensure!(
-            self.store.tensorlake_recipe_row(name).await?.is_some(),
-            "the recipe no longer exists"
-        );
-        Ok(guard)
-    }
-
-    /// Local-only reuse decision, also used while a consumer holds source exclusion.
-    /// Failure history does not add an invalidation rule to the three cache facts.
-    pub(crate) async fn fresh_prepared_snapshot(
-        &self,
-        name: &str,
-    ) -> anyhow::Result<Option<PreparedSnapshot>> {
-        anyhow::ensure!(
-            !self.registry().deleting.contains(name),
-            "the recipe is being deleted"
-        );
-        let (_, state) = self
-            .store
-            .tensorlake_recipe_row(name)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("the recipe no longer exists"))?;
-        let source = state.snapshot.as_ref().map(|snapshot| snapshot.id.as_str());
-        Ok(state
-            .prepared
-            .as_ref()
-            .filter(|snapshot| {
-                snapshot
-                    .stale_reason(now_secs(), &self.helm_version, source)
-                    .is_none()
-            })
-            .cloned())
-    }
-
-    /// Project preparation independently of explicit build progress. An old record
-    /// remains visible during renewal and after failure, with its real freshness.
-    pub(crate) fn preparation_view(
-        &self,
-        name: &str,
-        state: &RecipeState,
-    ) -> (Option<PreparedSnapshotView>, PrepareView) {
-        let live = self
-            .registry()
-            .preparing
-            .get(name)
-            .map(|active| *active.progress.borrow());
-        let preparation = match (live, state.prepare_started_at, &state.last_prepare_failure) {
-            (Some(p), _, _) => PrepareView::Preparing {
-                step: p.step,
-                started_at: p.started_at,
-            },
-            (None, Some(started_at), _) => PrepareView::Interrupted { started_at },
-            (None, None, Some(f)) => PrepareView::Failed {
-                step: f.step,
-                message: f.message.clone(),
-                at: f.at,
-            },
-            _ => PrepareView::Idle,
-        };
-        let source = state.snapshot.as_ref().map(|snapshot| snapshot.id.as_str());
-        (
-            state
-                .prepared
-                .as_ref()
-                .map(|snapshot| snapshot.view(now_secs(), &self.helm_version, source)),
-            preparation,
-        )
-    }
-
     /// Ensure a fresh installation checkpoint, joining one task per recipe.
     /// Rebuild remains separate: if it changes the source during installation,
     /// the completed checkpoint is recorded but renewed before returning to Add.
@@ -2405,10 +1559,7 @@ impl RecipeBuilds {
     ) -> anyhow::Result<watch::Receiver<PrepareProgress>> {
         {
             let registry = self.registry();
-            anyhow::ensure!(
-                !registry.deleting.contains(name),
-                "the recipe is being deleted"
-            );
+            anyhow::ensure!(!registry.is_deleting(name), "the recipe is being deleted");
             if let Some(active) = registry.preparing.get(name) {
                 return Ok(active.progress.subscribe());
             }
@@ -2419,11 +1570,8 @@ impl RecipeBuilds {
         let access = self.ssh_access().await.map_err(anyhow::Error::msg)?;
         let tag = helm_tag(&self.store.registry_namespace().await?);
         let mut registry = self.registry();
-        anyhow::ensure!(
-            !registry.deleting.contains(name),
-            "the recipe is being deleted"
-        );
-        anyhow::ensure!(!registry.importing, CONFIG_IMPORT_IN_PROGRESS);
+        anyhow::ensure!(!registry.is_deleting(name), "the recipe is being deleted");
+        anyhow::ensure!(!registry.is_importing(), CONFIG_IMPORT_IN_PROGRESS);
         if let Some(active) = registry.preparing.get(name) {
             return Ok(active.progress.subscribe());
         }
@@ -2515,7 +1663,7 @@ impl RecipeBuilds {
                             &ctx.key,
                             &id,
                             true,
-                            Some(self.timings.failure_sweep),
+                            Some(self.snapshots.timings.failure_sweep),
                         )
                         .await;
                 }
@@ -2556,10 +1704,10 @@ impl RecipeBuilds {
             .await
             .map_err(|error| prepare_failed(creating, error))?;
         let _ = self.delete_retired(&ctx.recipe, &ctx.key).await;
-        let deadline = tokio::time::Instant::now() + self.timings.name_free;
+        let deadline = tokio::time::Instant::now() + self.snapshots.timings.name_free;
         loop {
             match self
-                .prepare_remote(ctx, self.api.get_sandbox(&ctx.key, &ctx.sandbox))
+                .prepare_remote(ctx, self.snapshots.api.get_sandbox(&ctx.key, &ctx.sandbox))
                 .await?
             {
                 Err(TensorlakeError::NotFound { .. }) => break,
@@ -2573,7 +1721,7 @@ impl RecipeBuilds {
                 }
                 Err(error) => return Err(prepare_failed(creating, error)),
             }
-            self.prepare_remote(ctx, tokio::time::sleep(self.timings.poll))
+            self.prepare_remote(ctx, tokio::time::sleep(self.snapshots.timings.poll))
                 .await?;
         }
         let source_guard = self
@@ -2606,10 +1754,10 @@ impl RecipeBuilds {
         }
         let id = self.create_preparer(ctx, &source, sandbox).await?;
         ctx.enter(PrepareStep::Starting);
-        let deadline = tokio::time::Instant::now() + self.timings.start;
+        let deadline = tokio::time::Instant::now() + self.snapshots.timings.start;
         loop {
             let info = self
-                .prepare_remote(ctx, self.api.get_sandbox(&ctx.key, &id))
+                .prepare_remote(ctx, self.snapshots.api.get_sandbox(&ctx.key, &id))
                 .await?
                 .map_err(|error| prepare_failed(PrepareStep::Starting, error))?;
             match info.status {
@@ -2628,13 +1776,16 @@ impl RecipeBuilds {
                     "the preparation sandbox did not start in time",
                 ));
             }
-            self.prepare_remote(ctx, tokio::time::sleep(self.timings.poll))
+            self.prepare_remote(ctx, tokio::time::sleep(self.snapshots.timings.poll))
                 .await?;
         }
         drop(source_guard);
         ctx.enter(PrepareStep::Installing);
         let facts = self
-            .prepare_remote(ctx, self.preparer.prepare(&ctx.sandbox, &ctx.access))
+            .prepare_remote(
+                ctx,
+                self.snapshots.preparer.prepare(&ctx.sandbox, &ctx.access),
+            )
             .await?
             .map_err(|error| prepare_failed(PrepareStep::Installing, error))?;
         if facts.farhelm_version != self.helm_version
@@ -2651,16 +1802,17 @@ impl RecipeBuilds {
         let snapshot = self
             .prepare_remote(
                 ctx,
-                self.api
+                self.snapshots
+                    .api
                     .create_snapshot(&ctx.key, &id, SnapshotType::Filesystem),
             )
             .await?
             .map_err(|error| prepare_failed(PrepareStep::Snapshotting, error))?
             .snapshot_id;
-        let deadline = tokio::time::Instant::now() + self.timings.snapshot;
+        let deadline = tokio::time::Instant::now() + self.snapshots.timings.snapshot;
         loop {
             let info = self
-                .prepare_remote(ctx, self.api.get_snapshot(&ctx.key, &snapshot))
+                .prepare_remote(ctx, self.snapshots.api.get_snapshot(&ctx.key, &snapshot))
                 .await?
                 .map_err(|error| prepare_failed(PrepareStep::Snapshotting, error))?;
             match info.status {
@@ -2679,7 +1831,7 @@ impl RecipeBuilds {
                     "the prepared snapshot did not complete in time",
                 ));
             }
-            self.prepare_remote(ctx, tokio::time::sleep(self.timings.poll))
+            self.prepare_remote(ctx, tokio::time::sleep(self.snapshots.timings.poll))
                 .await?;
         }
         ctx.enter(PrepareStep::Finishing);
@@ -2747,7 +1899,7 @@ impl RecipeBuilds {
             auto_resume: false,
             max_pending_secs: 900,
         };
-        let id = match self.api.create_sandbox(&ctx.key, &request).await {
+        let id = match self.snapshots.api.create_sandbox(&ctx.key, &request).await {
             Ok(created) => created.sandbox_id,
             Err(error) if create_was_refused(&error) => {
                 let _ = self
@@ -2758,7 +1910,7 @@ impl RecipeBuilds {
                     .await;
                 return Err(prepare_failed(step, error));
             }
-            Err(error) => match self.api.get_sandbox(&ctx.key, &ctx.sandbox).await {
+            Err(error) => match self.snapshots.api.get_sandbox(&ctx.key, &ctx.sandbox).await {
                 Ok(found) => found.id,
                 _ => return Err(prepare_failed(step, error)),
             },
@@ -2774,6 +1926,7 @@ impl RecipeBuilds {
     async fn record_preparer(&self, recipe: &str, id: &str) -> anyhow::Result<()> {
         #[cfg(test)]
         if self
+            .snapshots
             .fail_preparer_record
             .swap(false, std::sync::atomic::Ordering::SeqCst)
         {
@@ -2807,7 +1960,7 @@ impl RecipeBuilds {
             self.sweep_owned_sandbox(recipe, key, &id, true).await?;
         }
         if let Some(sent) = state.prepare_pending_create_at {
-            match self.api.get_sandbox(key, name).await {
+            match self.snapshots.api.get_sandbox(key, name).await {
                 Ok(found) => {
                     self.record_preparer(recipe, &found.id).await?;
                     self.sweep_owned_sandbox(recipe, key, &found.id, true)
@@ -2858,65 +2011,44 @@ enum ReconcileFailure {
     Storage(anyhow::Error),
 }
 
-/// Holds off both snapshot jobs for a recipe being deleted; see
-/// [`RecipeBuilds::clean_for_delete`].
-pub(crate) struct DeleteGuard {
-    builds: Arc<RecipeBuilds>,
-    name: String,
-    forget_missing_captures: bool,
-}
-
-impl DeleteGuard {
-    /// Apply the recipe Delete request's explicit consent to settle an
-    /// unanswered capture if its image is still absent. All other callers
-    /// retain ordinary cleanup, including builds retiring incomplete work.
-    pub(crate) fn with_missing_capture_consent(mut self, confirmed: bool) -> Self {
-        self.forget_missing_captures = confirmed;
-        self
-    }
-
-    /// Consent applies only to a positively observed absent capture tag.
-    pub(crate) fn may_forget_missing_captures(&self) -> bool {
-        self.forget_missing_captures
-    }
-
-    /// A guard from another registry or recipe grants no cleanup authority.
-    pub(crate) fn check(&self, builds: &RecipeBuilds, name: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            std::ptr::eq(self.builds.as_ref(), builds) && self.name == name,
-            "recipe cleanup requires this recipe's shared deletion admission"
-        );
-        Ok(())
-    }
-}
-
-impl Drop for DeleteGuard {
-    fn drop(&mut self) {
-        self.builds.registry().deleting.remove(&self.name);
-    }
-}
-
-/// Every recipe admission held closed for a configuration import; see
-/// [`RecipeBuilds::admit_config_import`]. Dropping it reopens them, whether
-/// the import committed, was refused or panicked.
-pub(crate) struct ConfigImportAdmission {
-    builds: Arc<RecipeBuilds>,
-}
-
-impl ConfigImportAdmission {
-    /// Forget every place-check failure kept only in memory, once an import
-    /// has committed. Those failures are keyed by recipe name and host ID;
-    /// after an import both name another installation's recipes and hosts,
-    /// so a kept failure would show against an imported recipe that never
-    /// ran there (R-88QNM).
-    pub(crate) fn clear_unrecorded_failures(&self) {
-        self.builds.registry().podman_failures.clear();
-    }
-}
-
-impl Drop for ConfigImportAdmission {
-    fn drop(&mut self) {
-        self.builds.registry().importing = false;
+/// `POST /api/tensorlake/recipes/{name}/build`: start building the recipe's
+/// snapshot, or join the build already running. Build, Rebuild and Retry
+/// all land here. Answers 202 with the recipe's view, which shows the build
+/// running; progress then arrives through the feed and this list's GET.
+pub(crate) async fn build_recipe(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> Response {
+    let builds = Arc::clone(state.tensorlake.builds());
+    match builds
+        .start_or_join(&name, Arc::clone(state.manager.events()))
+        .await
+    {
+        Ok(()) => {
+            state.manager.events().bump();
+            view_response(&state, &name, StatusCode::ACCEPTED).await
+        }
+        Err(StartRefusal::Missing) => refusal_response(&name, Refusal::Missing),
+        Err(StartRefusal::UnsupportedBase) => (
+            StatusCode::BAD_REQUEST,
+            "this recipe's base cannot run on Tensorlake",
+        )
+            .into_response(),
+        Err(StartRefusal::NoApiKey) => (
+            StatusCode::BAD_REQUEST,
+            "save a Tensorlake API key in Settings first",
+        )
+            .into_response(),
+        Err(StartRefusal::NoSshKey(reason)) => (StatusCode::BAD_REQUEST, reason).into_response(),
+        Err(StartRefusal::Deleting) => (
+            StatusCode::CONFLICT,
+            format!("recipe {name} is being deleted"),
+        )
+            .into_response(),
+        Err(StartRefusal::ConfigImport) => {
+            (StatusCode::CONFLICT, CONFIG_IMPORT_IN_PROGRESS).into_response()
+        }
+        Err(StartRefusal::Storage(error)) => storage_failure("start the snapshot build", error),
     }
 }
 

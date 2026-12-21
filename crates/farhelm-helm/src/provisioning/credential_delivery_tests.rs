@@ -412,7 +412,7 @@ impl Fixture {
             })
             .await
             .unwrap();
-        let mut recipe = crate::tensorlake::recipes::tests_support::save();
+        let mut recipe = crate::environment::recipes::tests_support::save();
         recipe.claude = Some(endpoint("https://first.example/v1", "work"));
         recipe.codex = codex.then(|| endpoint("https://codex.example/v1", "work"));
         store
@@ -531,7 +531,7 @@ impl Fixture {
     /// Keep the endpoint constant while changing the GitHub selection, so a
     /// later failure cannot make already successful endpoint work run again.
     async fn select_github(&self, name: Option<&str>) {
-        let mut recipe = crate::tensorlake::recipes::tests_support::save();
+        let mut recipe = crate::environment::recipes::tests_support::save();
         recipe.claude = Some(endpoint("https://first.example/v1", "work"));
         recipe.github_token_credential = name.map(str::to_owned);
         self.store
@@ -564,7 +564,7 @@ impl Fixture {
     /// Change only Codex's endpoint selection, keeping Claude's endpoint and an
     /// optional GitHub slot available to exercise earlier/later partial successes.
     async fn select_codex(&self, api_endpoint: bool, github: bool) {
-        let mut recipe = crate::tensorlake::recipes::tests_support::save();
+        let mut recipe = crate::environment::recipes::tests_support::save();
         recipe.claude = Some(endpoint("https://first.example/v1", "work"));
         recipe.codex = api_endpoint.then(|| endpoint("https://codex.example/v1", "work"));
         recipe.github_token_credential = github.then(|| "git-work".into());
@@ -578,7 +578,7 @@ impl Fixture {
     /// Use real catalog admission and recipe writes so delivery's frozen
     /// binding can distinguish a pending mode edit from a value replacement.
     async fn select_claude(&self, api_endpoint: bool) {
-        let mut recipe = crate::tensorlake::recipes::tests_support::save();
+        let mut recipe = crate::environment::recipes::tests_support::save();
         recipe.claude = api_endpoint.then(|| endpoint("https://first.example/v1", "work"));
         self.store
             .update_tensorlake_recipe("recipe".into(), recipe)
@@ -989,7 +989,7 @@ async fn model_empty_claude_token(
 async fn schema_111_refreshes_tokenless_claude_on_recipe_hosts_once() {
     let f = Fixture::new(true).await;
     let url = "https://tokenless.example";
-    let mut recipe = crate::tensorlake::recipes::tests_support::save();
+    let mut recipe = crate::environment::recipes::tests_support::save();
     recipe.claude = Some(EndpointSave {
         base_url: url.into(),
         token_credential: None,
@@ -1037,7 +1037,7 @@ async fn schema_111_refreshes_tokenless_claude_on_recipe_hosts_once() {
 #[farhelm_testtrace::test]
 async fn schema_109_clears_an_unrecorded_claude_login_once_lookup_recovers() {
     let f = Fixture::new(true).await;
-    let mut recipe = crate::tensorlake::recipes::tests_support::save();
+    let mut recipe = crate::environment::recipes::tests_support::save();
     recipe.codex = Some(endpoint("https://codex.example/v1", "work"));
     f.store
         .update_tensorlake_recipe("recipe".into(), recipe)
@@ -1323,7 +1323,7 @@ async fn recreated_endpoint_names_do_not_match_a_previous_delivery() {
     let f = Fixture::new(true).await;
     let _lease = f.connected().await;
     let first = f.stamp("work", 1).await;
-    let empty = crate::tensorlake::recipes::tests_support::save();
+    let empty = crate::environment::recipes::tests_support::save();
     f.store
         .update_tensorlake_recipe("recipe".into(), empty)
         .await
@@ -1342,7 +1342,7 @@ async fn recreated_endpoint_names_do_not_match_a_previous_delivery() {
     assert_eq!(saved.revision, 1);
     let next = f.stamp("work", 1).await;
     assert_ne!(first.2, next.2);
-    let mut recipe = crate::tensorlake::recipes::tests_support::save();
+    let mut recipe = crate::environment::recipes::tests_support::save();
     recipe.claude = Some(endpoint("https://first.example/v1", "work"));
     recipe.codex = Some(endpoint("https://codex.example/v1", "work"));
     f.store
@@ -1632,7 +1632,7 @@ async fn endpoint_lookup_failures_preserve_the_shared_file_and_fail_dependent_pu
             .await
             .unwrap();
         f.github_credential().await;
-        let mut recipe = crate::tensorlake::recipes::tests_support::save();
+        let mut recipe = crate::environment::recipes::tests_support::save();
         recipe.claude = Some(endpoint("https://first.example/v1", "work"));
         recipe.codex = Some(endpoint("https://codex.example/v1", "codex-api"));
         recipe.github_token_credential = Some("git-work".into());
@@ -1760,7 +1760,7 @@ async fn claude_lookup_failure_leaves_github_available_and_reports_a_setup_notic
     const WARNING: &str = "could not resolve the recipe's Claude endpoint credential";
     let f = Fixture::new(false).await;
     f.github_credential().await;
-    let mut recipe = crate::tensorlake::recipes::tests_support::save();
+    let mut recipe = crate::environment::recipes::tests_support::save();
     recipe.claude = Some(endpoint("https://first.example/v1", "work"));
     recipe.github_token_credential = Some("git-work".into());
     let confirmed = f
@@ -1914,7 +1914,7 @@ async fn replacement_defers_recipe_edits_until_the_next_connection() {
         })
         .await
         .unwrap();
-    let mut changed = crate::tensorlake::recipes::tests_support::save();
+    let mut changed = crate::environment::recipes::tests_support::save();
     changed.claude = Some(endpoint("https://next.example/v1", "next"));
     f.store
         .update_tensorlake_recipe("recipe".into(), changed)
@@ -2306,7 +2306,7 @@ async fn tokenless_codex_waits_for_hello_and_keeps_unstamped_settings() {
         .unwrap();
     let personal = b"# Personal settings\nmodel = 'personal'\n";
     tokio::fs::write(&config, personal).await.unwrap();
-    let mut recipe = crate::tensorlake::recipes::tests_support::save();
+    let mut recipe = crate::environment::recipes::tests_support::save();
     recipe.claude = Some(endpoint("https://first.example/v1", "work"));
     recipe.codex = Some(EndpointSave {
         base_url: "https://tokenless.example/v1".into(),
@@ -2569,7 +2569,7 @@ impl EnvironmentProvider for HookGate {
     async fn clean_recipe(
         &self,
         _: &str,
-        _: &crate::tensorlake::build::DeleteGuard,
+        _: &crate::environment::build::DeleteGuard,
     ) -> anyhow::Result<()> {
         unreachable!("observation fixture")
     }

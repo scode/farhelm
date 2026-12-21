@@ -812,8 +812,8 @@ Recipes store credential names and endpoint URLs, never secret values, so JSON d
 stored rows are safe to surface.
 
 enforced_by:
-test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::an_unreadable_row_fails_the_listing_with_its_decode_diagnostic,
-test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::recipe_writes_report_the_json_error, review
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::an_unreadable_row_fails_the_listing_with_its_decode_diagnostic,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::recipe_writes_report_the_json_error, review
 
 ### R-5S7YT: Recipe writes notify
 

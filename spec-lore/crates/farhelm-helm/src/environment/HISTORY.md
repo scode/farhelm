@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-21 (R-GR406, R-KHSX4, R-G6YCY) The `recipe-place-readiness` plan calls for identifying every provider with
+  cleanup left. The shared catalog could report a Podman image as a Tensorlake resource, even when Tensorlake had
+  nothing to clean up.
+
 - 2026-12-20 (R-JKZVP) The maintainer confirmed that Missing, including a terminated sandbox, counts as `NotRunning`.
   The host still needs Delete. An unanswered status check leaves the resource's state uncertain.
 

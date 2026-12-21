@@ -132,7 +132,7 @@ impl HelmStore {
         // Names can be reused after deletion and revisions restart at one.
         // Delivery must distinguish that new credential from an old seed.
         let incarnation = uuid::Uuid::new_v4().to_string();
-        let now = crate::tensorlake::recipes::now_secs();
+        let now = crate::environment::recipes::now_secs();
         self.conn()
             .call("credential create", move |conn| {
                 let tx =
@@ -186,7 +186,7 @@ impl HelmStore {
                     };
                     tx.execute(
                         "UPDATE credentials SET secret = ?2, updated_at = ?3, revision = ?4 WHERE name = ?1",
-                        params![name, secret, crate::tensorlake::recipes::now_secs(), next],
+                        params![name, secret, crate::environment::recipes::now_secs(), next],
                     )?;
                 }
                 let row = read_metadata(&tx, &name)?;

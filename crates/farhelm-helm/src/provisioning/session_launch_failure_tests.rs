@@ -8,9 +8,9 @@ use crate::environment::podman::{
     failure_tests::{BACKEND_PHASES, COMMAND_PHASES, Commands, Progress},
 };
 use crate::environment::podman_probe::PodmanPlaces;
+use crate::environment::recipes::Recipe as StoredRecipe;
 use crate::environment::{EnvironmentProvider, PreparationProgress};
 use crate::rest_harness::{FleetBuilder, Harness};
-use crate::tensorlake::recipes::StoredRecipe;
 
 /// One real provider, registry, route cache and installer serve the whole
 /// fixture. The existing backend models remote install actions; Commands
@@ -47,7 +47,7 @@ impl Fixture {
             .add_ssh_host("place.example", None, None)
             .await
             .unwrap();
-        crate::tensorlake::recipes::tests_support::create(&store, "dev").await;
+        crate::environment::recipes::tests_support::create(&store, "dev").await;
         let recipe = store.tensorlake_recipe_row("dev").await.unwrap().unwrap().0;
         let tag = crate::tensorlake::config::helm_tag(&store.registry_namespace().await.unwrap());
         let commands = Commands::new(store.clone(), place, tag);
@@ -238,7 +238,7 @@ impl Fixture {
             .harness
             .state
             .recipe_builds()
-            .begin_delete("dev")
+            .begin_delete("dev", self.harness.manager.events())
             .map_err(|error| anyhow::anyhow!("{error:?}"))?;
         self.harness
             .manager

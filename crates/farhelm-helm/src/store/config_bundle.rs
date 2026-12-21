@@ -2763,7 +2763,7 @@ fn apply_contents(
     replaced: Vec<HostId>,
 ) -> Result<ConfigImportApplied, ApplyError> {
     let contents = &loaded.contents;
-    let now = crate::tensorlake::recipes::now_secs();
+    let now = crate::environment::recipes::now_secs();
 
     // Hosts: this machine's own row keeps its ID, identity and everything
     // filed under it; only its user choices change. Every ordinary SSH row is

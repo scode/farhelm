@@ -11,9 +11,9 @@ use super::podman_probe::{
 use super::recipes::{BuiltImage, PreparedImage, Recipe};
 use super::*;
 use crate::access::{BaseRoute, ContainerUser, RemoteCommand, RemoteRoute};
+use crate::environment::build::{PodmanProgress, RecipeBuilds};
 use crate::provisioning::{CommandResult, ProvisioningTarget};
 use crate::store::{HelmStore, PodmanPlaceIdentity};
-use crate::tensorlake::build::{PodmanProgress, RecipeBuilds};
 use anyhow::Context as _;
 use farhelm_proto::recipes::RecipeBase;
 use std::collections::{BTreeMap, HashSet};
@@ -1330,7 +1330,7 @@ impl EnvironmentProvider for Podman {
     async fn clean_recipe(
         &self,
         name: &str,
-        deletion: &crate::tensorlake::build::DeleteGuard,
+        deletion: &crate::environment::build::DeleteGuard,
     ) -> anyhow::Result<()> {
         self.clean_images(name, deletion).await
     }
@@ -1486,7 +1486,12 @@ impl EnvironmentProvider for Podman {
                 current.container_id.is_none(),
                 "the recorded container was deleted outside Farhelm; Delete its entry and launch again"
             );
-            anyhow::ensure!(current.pending_create_at.is_none_or(|sent| now() >= sent + crate::tensorlake::build::CREATE_SETTLE_SECS), "an unanswered container create may still be running; its row is retained for a later explicit retry");
+            anyhow::ensure!(
+                current.pending_create_at.is_none_or(
+                    |sent| now() >= sent + crate::environment::build::CREATE_SETTLE_SECS
+                ),
+                "an unanswered container create may still be running; its row is retained for a later explicit retry"
+            );
             let selected = selected
                 .as_ref()
                 .context("the container disappeared before setup; launch again")?;
@@ -1727,9 +1732,10 @@ impl EnvironmentProvider for Podman {
                 }
                 None => {
                     anyhow::ensure!(
-                        current.pending_create_at.is_some_and(
-                            |sent| now() >= sent + crate::tensorlake::build::CREATE_SETTLE_SECS
-                        ),
+                        current
+                            .pending_create_at
+                            .is_some_and(|sent| now()
+                                >= sent + crate::environment::build::CREATE_SETTLE_SECS),
                         "an unanswered container create may still be running; the row was retained"
                     );
                     return Ok(Destroyed::Podman(ContainerDeleted::attest(binding.host)));
@@ -1815,7 +1821,7 @@ impl EnvironmentProvider for Podman {
 }
 
 fn now() -> i64 {
-    crate::tensorlake::recipes::now_secs()
+    crate::environment::recipes::now_secs()
 }
 
 /// Only a completed nonzero engine exit can settle absent create/commit work.

@@ -2222,7 +2222,7 @@ async fn recipes_helm() -> (
         .production_podman()
         .start()
         .await;
-    crate::tensorlake::recipes::tests_support::create(&harness.store, "dev").await;
+    crate::environment::recipes::tests_support::create(&harness.store, "dev").await;
     let local = rest_harness::local_id(&harness.store).await;
     harness
         .await_state(local, |state| state.phase() == "unreachable-reprobing")
@@ -2333,7 +2333,7 @@ async fn a_place_jobs_admission_step_and_end_reach_the_connected_ui() {
 #[farhelm_testtrace::test]
 async fn recipe_places_keep_usable_history_and_single_provider_places() {
     use crate::environment::recipes::PodmanRecipeState;
-    use crate::tensorlake::recipes::tests_support::save;
+    use crate::environment::recipes::tests_support::save;
     use farhelm_proto::{Place, RecipePlaceView, recipes::RecipeBase};
 
     let (harness, commands, local, _ws, _) = recipes_helm().await;
@@ -2488,7 +2488,7 @@ async fn a_recipe_edit_reaches_the_connected_ui_and_the_reads_start_nothing() {
     let before: RecipeView = entry_of(snapshot_entries(&collections, Collection::Recipes), "dev");
     assert_eq!(before.packages, ["git", "ripgrep"], "premise");
 
-    let mut save = crate::tensorlake::recipes::tests_support::save();
+    let mut save = crate::environment::recipes::tests_support::save();
     save.packages.push("jq".into());
     let body = serde_json::to_value(&save).unwrap();
     let status = http(&harness, "PUT", "/api/tensorlake/recipes/dev", body).await;
@@ -3488,7 +3488,14 @@ async fn recipe_places_show_a_failure_kept_only_in_the_build_registry() {
     assert_eq!(shown.reason.as_deref(), Some(reason));
     assert!(shown.unavailable_reason.is_some(), "{shown:?}");
 
-    let deletion = builds.begin_delete("dev").expect("Delete is admitted");
+    // A client waiting for a push cannot discover the cleared failure by
+    // reading the route again unless admission itself wakes the channel.
+    let events = harness.manager.events();
+    let revision = events.revision();
+    let deletion = builds
+        .begin_delete("dev", events)
+        .expect("Delete is admitted");
+    assert!(events.revision() > revision);
     assert!(
         card(&listed().await).is_none(),
         "admitting Delete clears the kept failure"
@@ -3692,7 +3699,7 @@ async fn every_pushed_collection_round_trips_through_its_proto_type() {
     assert_eq!(run.host_id, host);
 
     // A Tensorlake-only base keeps its account place visible without a key.
-    let mut save = crate::tensorlake::recipes::tests_support::save();
+    let mut save = crate::environment::recipes::tests_support::save();
     save.base = farhelm_proto::recipes::RecipeBase::TensorlakeImage {
         image: "ubuntu:24.04".into(),
     };

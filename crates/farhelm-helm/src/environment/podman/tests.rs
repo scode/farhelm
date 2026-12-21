@@ -314,7 +314,7 @@ async fn fixture() -> (tempfile::TempDir, Podman, Arc<Commands>, HostId) {
 /// Build the command model without probing, so the caller can observe
 /// first contact or warm the route before testing a later boundary.
 async fn fixture_on(store: HelmStore, place: HostId) -> (Podman, Arc<Commands>) {
-    crate::tensorlake::recipes::tests_support::create(&store, "dev").await;
+    crate::environment::recipes::tests_support::create(&store, "dev").await;
     let tag = crate::tensorlake::config::helm_tag(&store.registry_namespace().await.unwrap());
     let commands = Arc::new(Commands {
         store: store.clone(),
@@ -1022,7 +1022,11 @@ async fn unresolved_commit_absence_retains_ownership_until_positive_identity() {
         provider.state("dev", place).await.unwrap().retired_images,
         [pending]
     );
-    let guard = provider.0.builds.begin_delete("dev").unwrap();
+    let guard = provider
+        .0
+        .builds
+        .begin_delete("dev", &crate::feed::FleetEvents::new())
+        .unwrap();
     let guard = guard.with_missing_capture_consent(true);
     let helm = provider.tag().await.unwrap();
     for (owner, using, retained) in [("foreign", false, pending), (helm.as_str(), true, ID)] {
@@ -1456,7 +1460,7 @@ async fn shared_admission_joins_lazy_work_and_deletion_waits_for_its_boundary() 
             })
             .is_err()
     );
-    let guard = Arc::new(builds.begin_delete("dev").unwrap());
+    let guard = Arc::new(builds.begin_delete("dev", &events).unwrap());
     assert!(builds.lock_podman_use("dev", place).await.is_err());
     assert!(
         builds
@@ -1678,7 +1682,7 @@ async fn a_first_rebuild_refused_at_admission_shows_its_reason_without_a_recipe_
     /// Run one Rebuild through the provider's entry point to its result.
     async fn rebuild(
         provider: &Podman,
-        builds: &crate::tensorlake::build::RecipeBuilds,
+        builds: &crate::environment::build::RecipeBuilds,
         events: &Arc<crate::feed::FleetEvents>,
         place: HostId,
     ) -> String {

@@ -162,7 +162,7 @@ impl EnvironmentProvider for Tensorlake {
                     }
                     StartRefusal::ConfigImport => (
                         ErrorKind::Conflict,
-                        super::build::CONFIG_IMPORT_IN_PROGRESS.into(),
+                        crate::environment::build::CONFIG_IMPORT_IN_PROGRESS.into(),
                     ),
                     StartRefusal::Storage(_) => (
                         ErrorKind::Internal,
@@ -176,17 +176,15 @@ impl EnvironmentProvider for Tensorlake {
     async fn clean_recipe(
         &self,
         name: &str,
-        deletion: &super::build::DeleteGuard,
+        deletion: &crate::environment::build::DeleteGuard,
     ) -> anyhow::Result<()> {
         self.builds().clean_tensorlake(name, deletion).await.map_err(|error| {
             use super::build::CleanupRefusal;
             let (kind, message) = match error {
                 CleanupRefusal::Missing => (ErrorKind::NotFound, "the recipe no longer exists".into()),
-                CleanupRefusal::Deleting => (ErrorKind::Conflict, "the recipe is already being deleted".into()),
-                CleanupRefusal::ConfigImport => (ErrorKind::Conflict, super::build::CONFIG_IMPORT_IN_PROGRESS.into()),
                 CleanupRefusal::NoApiKey => (ErrorKind::InvalidRequest, "this recipe has Tensorlake resources; save a Tensorlake API key to clean them up".into()),
                 CleanupRefusal::Tensorlake(reason) => (ErrorKind::Unavailable, reason),
-                CleanupRefusal::Storage(_) => (ErrorKind::Internal, "could not read or record recipe cleanup ownership".into()),
+                CleanupRefusal::Storage(_error) => (ErrorKind::Internal, "could not read or record recipe cleanup ownership".into()),
             };
             refusal(kind, message)
         })
@@ -417,8 +415,8 @@ impl Tensorlake {
                 anyhow::ensure!(
                     current
                         .pending_create_at
-                        .is_none_or(|sent| super::recipes::now_secs()
-                            >= sent + super::build::CREATE_SETTLE_SECS),
+                        .is_none_or(|sent| crate::environment::recipes::now_secs()
+                            >= sent + crate::environment::build::CREATE_SETTLE_SECS),
                     "a sandbox Farhelm asked Tensorlake for may still be starting; try setup or Delete again in a few minutes"
                 );
                 let resources = current
@@ -442,7 +440,7 @@ impl Tensorlake {
                         .store
                         .set_tensorlake_prepared_create(
                             binding.host,
-                            super::recipes::now_secs(),
+                            crate::environment::recipes::now_secs(),
                             facts,
                         )
                         .await?
@@ -451,7 +449,7 @@ impl Tensorlake {
                         .store
                         .set_tensorlake_pending_create(
                             binding.host,
-                            Some(super::recipes::now_secs()),
+                            Some(crate::environment::recipes::now_secs()),
                         )
                         .await?
                 };
@@ -616,7 +614,8 @@ impl Tensorlake {
                 }
                 Err(TensorlakeError::NotFound { .. }) => {
                     if binding.pending_create_at.is_some_and(|sent| {
-                        super::recipes::now_secs() < sent + super::build::CREATE_SETTLE_SECS
+                        crate::environment::recipes::now_secs()
+                            < sent + crate::environment::build::CREATE_SETTLE_SECS
                     }) {
                         return Err(refusal(ErrorKind::Unavailable,
                             "a sandbox Farhelm asked Tensorlake for may still be starting; the host stays in the list. Try Delete sandbox again in a few minutes".into()));

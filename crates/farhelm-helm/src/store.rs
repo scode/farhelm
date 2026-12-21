@@ -741,16 +741,12 @@ const LAUNCH_TEMPLATES_SCHEMA: &str = "CREATE TABLE launch_templates (
 /// The helm's Tensorlake recipes (schema 71): one row per immutably named
 /// recipe. Shared by the fresh schema and the 69→70 step so both produce the
 /// same DDL; the SQL that reads and writes it lives in
-/// `crate::tensorlake::recipes`.
+/// `crate::environment::recipes`.
 ///
-/// `spec_json` is the user's recipe, endpoint tokens included (unencrypted,
-/// like the ntfy token; never returned over HTTP). `state_json` is the helm's
-/// own snapshot-build bookkeeping, which the build feature fills in; nothing
-/// writes it before then, so it stays `{}`. They are separate columns because
-/// they have separate writers: a user's save replaces only the spec and a
-/// build only the state, so a recipe edit racing a build can never drop a
-/// recorded snapshot or builder ID, each of which is the only record of a
-/// billed Tensorlake resource. The name CHECK mirrors
+/// `spec_json` holds the user's choices, including the names of endpoint
+/// credentials. The tokens live in the credential store. Build jobs write
+/// `state_json` separately so a concurrent recipe save cannot discard the
+/// only record of a provider resource. The name CHECK mirrors
 /// `farhelm_proto::tensorlake::recipes::RECIPE_NAME_CAP`.
 const TENSORLAKE_RECIPES_SCHEMA: &str = "CREATE TABLE tensorlake_recipes (
                  name       TEXT NOT NULL PRIMARY KEY CHECK (length(name) BETWEEN 1 AND 32),
@@ -21557,7 +21553,7 @@ mod tests {
         }
         let store = HelmStore::open(&db_path).await.expect("migrate and open");
         assert!(store.tensorlake_recipes().await.unwrap().is_empty());
-        crate::tensorlake::recipes::tests_support::create(&store, "rust-dev").await;
+        crate::environment::recipes::tests_support::create(&store, "rust-dev").await;
         let listed = store.tensorlake_recipes().await.unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].0, "rust-dev");

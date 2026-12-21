@@ -60,7 +60,7 @@ async fn fixture(build_on_add: bool) -> Fixture {
         .await
         .ok()
         .unwrap();
-    let mut recipe: RecipeSave = crate::tensorlake::recipes::tests_support::save();
+    let mut recipe: RecipeSave = crate::environment::recipes::tests_support::save();
     if !build_on_add {
         recipe.base = RecipeBase::TensorlakeImage {
             image: "example/systemd".into(),
@@ -413,7 +413,7 @@ impl Fixture {
                     .expect("cache requires a built source");
                 state.prepared = Some(PreparedSnapshot {
                     id,
-                    prepared_at: crate::tensorlake::recipes::now_secs(),
+                    prepared_at: crate::environment::recipes::now_secs(),
                     farhelm_version: retained.farhelm_version.clone(),
                     source_snapshot: built.id.clone(),
                     disk_gb: built.disk_gb,
@@ -676,7 +676,7 @@ async fn recipe_session_consent_refuses_stale_size_before_allocating() {
         .await
         .unwrap()
         .unwrap();
-    let mut edit = crate::tensorlake::recipes::tests_support::save();
+    let mut edit = crate::environment::recipes::tests_support::save();
     edit.base = displayed.base;
     edit.size = displayed.size;
     edit.size.cpus += 1;
@@ -1308,7 +1308,7 @@ async fn credential_delivery_warning_does_not_abort_tensorlake_setup() {
         })
         .await
         .unwrap();
-    let mut recipe = crate::tensorlake::recipes::tests_support::save();
+    let mut recipe = crate::environment::recipes::tests_support::save();
     recipe.base = RecipeBase::TensorlakeImage {
         image: "example/systemd".into(),
     };
@@ -1385,7 +1385,7 @@ async fn credential_delivery_warning_does_not_abort_tensorlake_setup() {
 #[farhelm_testtrace::test]
 async fn codex_none_enters_setup_without_an_endpoint() {
     let f = fixture(false).await;
-    let mut recipe = crate::tensorlake::recipes::tests_support::save();
+    let mut recipe = crate::environment::recipes::tests_support::save();
     recipe.base = RecipeBase::TensorlakeImage {
         image: "example/systemd".into(),
     };
@@ -1471,7 +1471,7 @@ async fn claude_endpoint_setup_delivers_only_to_the_host_before_attach() {
     use farhelm_proto::credentials::{CreateCredential, CredentialKind};
     const TOKEN: &str = "fictional-setup-claude-endpoint-token";
     let f = fixture(false).await;
-    let mut recipe = crate::tensorlake::recipes::tests_support::save();
+    let mut recipe = crate::environment::recipes::tests_support::save();
     recipe.base = RecipeBase::TensorlakeImage {
         image: "example/systemd".into(),
     };
@@ -1551,7 +1551,7 @@ async fn github_only_setup_delivers_only_to_the_host_before_attach() {
             })
             .await
             .unwrap();
-        let mut recipe = crate::tensorlake::recipes::tests_support::save();
+        let mut recipe = crate::environment::recipes::tests_support::save();
         recipe.base = RecipeBase::TensorlakeImage {
             image: "example/systemd".into(),
         };
@@ -1704,7 +1704,7 @@ async fn tensorlake_probe_is_free_and_validates_outer_fields() {
 async fn container_recipe_probe_refuses_a_retained_tensorlake_checkpoint() {
     let f = fixture(false).await;
     f.seed_prepared().await;
-    let mut recipe = crate::tensorlake::recipes::tests_support::save();
+    let mut recipe = crate::environment::recipes::tests_support::save();
     recipe.base = RecipeBase::ContainerImage {
         reference: "example.test/team/dev:latest".into(),
         user: "dev".into(),
@@ -2815,7 +2815,7 @@ async fn rerun_of_an_existing_sandbox_skips_building_even_without_a_recipe_snaps
         let before = f.model();
         assert_eq!(before.live_sandboxes().len(), 1);
         let sandbox = before.live_sandboxes()[0].id.clone();
-        let mut recipe = crate::tensorlake::recipes::tests_support::save();
+        let mut recipe = crate::environment::recipes::tests_support::save();
         recipe.packages.clear();
         recipe.base = if lost_id {
             RecipeBase::TensorlakeSnapshot {
@@ -2845,7 +2845,7 @@ async fn rerun_of_an_existing_sandbox_skips_building_even_without_a_recipe_snaps
                 .call("forget fixture sandbox id", move |conn| {
                     conn.execute(
                         "UPDATE hosts SET tensorlake_sandbox_id = NULL, tensorlake_pending_create_at = ?2 WHERE id = ?1",
-                        rusqlite::params![host, crate::tensorlake::recipes::now_secs()],
+                        rusqlite::params![host, crate::environment::recipes::now_secs()],
                     )?;
                     Ok(())
                 })
@@ -2944,7 +2944,7 @@ async fn rerun_does_not_build_while_a_sandbox_is_unsettled_or_recorded_gone() {
             .unwrap();
         if !recorded {
             f.harness.store.conn().call("plant unsettled fixture create", move |conn| {
-                conn.execute("UPDATE hosts SET tensorlake_sandbox_id = NULL, tensorlake_pending_create_at = ?2 WHERE id = ?1", rusqlite::params![host, crate::tensorlake::recipes::now_secs()])?;
+                conn.execute("UPDATE hosts SET tensorlake_sandbox_id = NULL, tensorlake_pending_create_at = ?2 WHERE id = ?1", rusqlite::params![host, crate::environment::recipes::now_secs()])?;
                 Ok(())
             }).await.unwrap();
         }
@@ -3058,7 +3058,7 @@ async fn new_hosts_from_image_and_snapshot_bases_build_before_create() {
             serde_json::to_vec(&model).unwrap(),
         )
         .unwrap();
-        let mut recipe = crate::tensorlake::recipes::tests_support::save();
+        let mut recipe = crate::environment::recipes::tests_support::save();
         recipe.base = if snapshot_base {
             RecipeBase::TensorlakeSnapshot {
                 snapshot_id: users_snapshot.clone(),
@@ -3166,7 +3166,7 @@ async fn failed_prepare_keeps_ownership_and_rerun_continues_without_recreate() {
         .call("clear fixture sandbox id", move |conn| {
             conn.execute(
                 "UPDATE hosts SET tensorlake_sandbox_id = NULL, tensorlake_pending_create_at = ?2 WHERE id = ?1",
-                rusqlite::params![host, crate::tensorlake::recipes::now_secs()],
+                rusqlite::params![host, crate::environment::recipes::now_secs()],
             )?;
             Ok(())
         })
@@ -3451,8 +3451,8 @@ async fn settled_absence_and_definite_refusal_allow_delete() {
             status == 500
         );
         if status == 500 {
-            let settled = crate::tensorlake::recipes::now_secs()
-                - crate::tensorlake::build::CREATE_SETTLE_SECS;
+            let settled = crate::environment::recipes::now_secs()
+                - crate::environment::build::CREATE_SETTLE_SECS;
             f.harness
                 .store
                 .set_tensorlake_pending_create(row.id, Some(settled))

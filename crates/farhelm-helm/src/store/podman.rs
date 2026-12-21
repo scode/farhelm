@@ -1012,7 +1012,7 @@ mod tests {
             .await
             .unwrap();
         let place = store.add_ssh_host("build-box", None, None).await.unwrap();
-        crate::tensorlake::recipes::tests_support::create(&store, "dev").await;
+        crate::environment::recipes::tests_support::create(&store, "dev").await;
         let current = || async {
             store
                 .list_hosts()
