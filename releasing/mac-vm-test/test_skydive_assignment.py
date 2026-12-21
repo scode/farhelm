@@ -73,6 +73,22 @@ class Assignment(unittest.TestCase):
         with self.assertRaises(Refused):
             assignment(self.run, INSTALLER, 'current-id', list(checks(INSTALLER)))
 
+    def test_remote_reconnect(self):
+        """Only automatic Linux upgrades can explain the disconnect, even on a guest reused for P2."""
+        for pair, keys in [
+            (INSTALLER, ['old-fixture', 'remote-supervisor-upgrade']),
+            (INSTALLER, ['old-fixture', 'old-sessions', 'remote-supervisor-upgrade']),
+            ('upgrade-v1.2.2', list(checks('upgrade-v1.2.2'))),
+        ]:
+            text = self.render(pair, keys)
+            self.assertLess(text.index('waiting for supervisor'), text.index('/trial/pending'))
+            self.assertIn('closed before hello', text)
+            self.assertIn('automatic reconnection within the existing time limit', text)
+            self.assertIn('Report the message and recovery', text)
+        for pair in (FRESH, UPDATER, REMOTE_MAC_PASS, 'fresh'):
+            self.assertNotIn('waiting for supervisor', self.render(pair, list(checks(pair))))
+        self.assertNotIn('waiting for supervisor', self.render(INSTALLER, ['p2-feedback-send', 'p2-announcements']))
+
     def test_followup(self):
         """Authorize only one version-specific message, followed by the entire signed feed check."""
         self.run.data['plan']['candidate'] = 'v1.2.3-rc.1'

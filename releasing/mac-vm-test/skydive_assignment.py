@@ -240,6 +240,16 @@ def assignment(run, pair, task_id, checks):
     tags = [candidate] if pair in (FRESH, 'fresh', REMOTE_MAC_PASS) else [old, candidate]
     sources = ' and '.join(f'{ORIGIN}/{tag}/install.sh' for tag in tags)
     actions = '\n'.join(f'{i}. {step}' for i, step in enumerate(steps, 1))
+    # The old supervisor can exit before its replacement accepts connections.
+    # Only these batches have an automatic remote upgrade to observe.
+    if (pair == INSTALLER and not p2) or pair.startswith('upgrade-'):
+        actions = (
+            'Only during the automatic Linux update after Restart to update, the remote session may show '
+            '“waiting for supervisor” with no supervisor running or a connection closed before hello. '
+            'Treat this as connecting. Follow the scheduled steps and helper checks without retries or '
+            'manual remote Update. Require automatic reconnection within the existing time limit. '
+            'Report the message and recovery in your reply. Stop on timeout, any other error or uncertainty.\n\n'
+        ) + actions
     fields = '\n'.join(f'- {key} — {", ".join(states(pair, key))}' for key in checks if states(pair, key))
     # If the first fixture failed before dispatch, the next one still
     # needs the briefing. Don't spend a chat exchange acknowledging it.
