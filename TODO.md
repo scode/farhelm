@@ -39,14 +39,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Show the actual provider error reason on failed environment deletes in sidebar attention.** When deleting a
-  disposable environment fails (`HostStateView::Deleting { failure: Some(_) }`), the sidebar attention row currently
-  shows only **Delete failed** and leaves the provider's error reason in Hosts, even though `R-4S0RT` requires the
-  sidebar attention area to show the reason. Surface the actual failure reason directly in sidebar attention (no
-  redaction or hiding of why deletion failed) while keeping the link to Hosts (**Details**) for retry and preserving
-  `HostText` escaping (`R-07RYQ`). From plan `disposable-visibility-and-vocab`. Effort:
-  `efforts/disposable-environments-and-tensorlake-v1.md`. Plan: `plans/queue/sidebar-delete-error-reason.md`.
-
 - **Step 1c: auto-suspend idle billed environments.** Part of finishing Wave 1 in one planning sitting (order
   `(after 1b)` and `(after 1d)` so it builds directly on 1b's running-cost policy and cleaned-up `HostView` and covers
   both single and grouped Stop-and-suspend paths cleanly while keeping its safety review isolated). Automatically

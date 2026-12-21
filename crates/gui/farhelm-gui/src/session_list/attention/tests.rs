@@ -14,6 +14,7 @@
 //! draws and acts on what that module reads.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
@@ -23,15 +24,20 @@ use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, HostStateView, HostView, Preferences, SshQuestion,
 };
 use farhelm_proto::{LifecycleDirection, TunnelState, TunnelView};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    AppContext as _, HeadlessAppContext, Modifiers, TestAppContext, VisualTestContext, px, size,
+};
+use gpui_component::Root;
 use serde_json::{Value, json};
 
 use super::{Dismissal, Kind, Memory, REQUIRED, Shown, classify, problem_words};
 use crate::host_text::HostText;
+use crate::host_text::tests::{SPOOFING_CORPUS, paints_isolated};
 use crate::hosts::identity::tests::listed_environment;
 use crate::hosts::progress::tests::step;
 use crate::hosts::status::{Activity, HostStatus, Live, Steps, Urgency};
 use crate::hosts::tests::{aliased, connected, host, hosts, progress, run, skew};
+use crate::main_view::MainView;
 use crate::session_list::environment_tests::{
     Provider, changing, deleting, environment_host, suspended_at,
 };
@@ -41,6 +47,7 @@ use crate::session_list::host_rail::tests::{
 use crate::session_list::marking::{MENU_ID, MENU_TOGGLE_ID};
 use crate::session_list::tests::{Fixture, listing, open_main, preferences_state, session};
 use crate::test_support::{self, any_open, drawn, focused_id, frame, meta};
+use crate::{assets, bootstrap};
 
 // ---- Fixtures ------------------------------------------------------------------------------------------------------
 
@@ -578,6 +585,30 @@ fn environment_phases_have_their_rows_and_routine_ones_none() {
     assert_eq!(rows[1].steps, None, "a destruction has no steps to show");
 }
 
+/// Sign-in and live work can take the row even though the registry still reports a failed
+/// deletion. Showing that failure under the winning verb would blame the wrong operation.
+#[test]
+fn delete_failures_belong_only_to_problem_rows() {
+    let host = environment(2, "env", Provider::Sandbox, deleting(Some("access denied")));
+    let waiting = crate::sign_in::Status::Waiting;
+    let sign_in = HostStatus {
+        sign_in: Some(waiting),
+        ..idle()
+    };
+    let busy = HostStatus {
+        live: Some(Live {
+            activity: Activity::Update,
+            steps: None,
+        }),
+        ..idle()
+    };
+    for (status, kind) in [(sign_in, Kind::SignIn(waiting)), (busy, Kind::Working)] {
+        let rows = classify([(&host, &status)], false);
+        assert_eq!(rows[0].kind, kind);
+        assert_eq!(rows[0].delete_failure, None);
+    }
+}
+
 /// Why this matters: an agent in an environment whose credentials were not delivered, or whose recipe's forwards failed,
 /// may run without its keys or its inference endpoint while the connection looks fine, so the row says so beside
 /// whatever else is wrong; forwarding health is only current while the host is connected (the old `tunnels::failed`).
@@ -828,8 +859,8 @@ fn dismissal_hides_only_optional_updates_until_a_new_host_has_one() {
 /// Why this matters: the menus below the list close when the list moves them (R-M37S7: a change in what the list draws
 /// closes the session menus below it; a step or step-count progress tick does not), so what counts as a change decides
 /// whether a progress tick closes a menu the user is in. Specified: a working row's steps, step count and current step
-/// leave the key unchanged; its verb, a row's kind or words, Always update showing and the failure line showing each
-/// change it; buttons waiting for a launch do not.
+/// leave the key unchanged. Its verb, a row's kind or words, a deletion's reason, Always update showing and the
+/// failure line showing each change it. Buttons waiting for a launch do not.
 #[test]
 fn the_layout_key_follows_copy_and_buttons_but_not_progress() {
     let listed = [
@@ -890,6 +921,18 @@ fn the_layout_key_follows_copy_and_buttons_but_not_progress() {
         ..shown
     };
     assert_ne!(failed.layout_key(), key, "the failure line shows");
+
+    // The reason alone can change how much space the row takes above an open menu.
+    let deletion = |reason| {
+        let host = environment(4, "env", Provider::Container, deleting(Some(reason)));
+        Shown {
+            rows: classify([(&host, &idle())], false),
+            ..failed.clone()
+        }
+        .layout_key()
+    };
+    assert_ne!(deletion(""), deletion("access denied"));
+    assert_ne!(deletion("access denied"), deletion("connection timed out"));
 }
 
 // ---- The list in the window -------------------------------------------------------------------------------------------
@@ -1541,6 +1584,239 @@ fn many_rows_scroll_inside_a_bounded_list(cx: &mut TestAppContext) {
 }
 
 // ---- Sandbox and container hosts in the window ----------------------------------------------------------------------
+
+/// A long provider error can exceed the whole attention list. At minimum sidebar width
+/// it wraps below the state, fits beside Details and scrolls by keyboard to the last line without
+/// moving the heading. The bundled fonts give the test the app's actual line breaks.
+#[test]
+fn a_long_delete_failure_wraps_and_scrolls_in_a_narrow_sidebar() {
+    use farhelm_proto::ui_channel::SIDEBAR_WIDTH_RANGE;
+
+    let reason = "could not remove the volume because it was still in use ".repeat(10)
+        + "by another container";
+    let host = environment(2, "env", Provider::Container, deleting(Some(&reason)));
+    let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
+        assets::UI_FONT,
+    ));
+    let mut cx = HeadlessAppContext::with_asset_source(text_system, Arc::new(assets::Assets));
+    cx.update(bootstrap::install).unwrap();
+    let (mut fake, handle, events) = FakeHelm::new();
+    let _connection = cx.update(|cx| crate::session::start(handle, events, None, cx));
+    fake.connect(vec![
+        listing(&[], &[]),
+        preferences_state(Preferences {
+            sidebar_width: Some(*SIDEBAR_WIDTH_RANGE.start()),
+            welcome_seen: Some(true),
+            ..Preferences::default()
+        }),
+        hosts(&[host]),
+    ]);
+    cx.run_until_parked();
+    let window = cx
+        .open_window(size(px(1000.), px(600.)), |window, cx| {
+            let main = cx.new(|cx| MainView::new(window, cx));
+            cx.new(|cx| Root::new(main, window, cx))
+        })
+        .unwrap();
+    let draw = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.set_driver_enabled(true);
+            // The list asks for another frame for its height estimates.
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            window.driver_nodes().to_vec()
+        })
+        .unwrap()
+    };
+    let before = draw(&mut cx);
+    let bounds = |id| node(&before, id).unwrap().bounds;
+    assert_eq!(
+        bounds("sidebar").size.width,
+        px(*SIDEBAR_WIDTH_RANGE.start() as f32)
+    );
+    let body = bounds("host-attention-body");
+    let heading = bounds("host-attention-heading");
+    let list = bounds("host-attention-list");
+    assert!(
+        list.size.height <= px(280.)
+            && list.size.height <= bounds("session-list").size.height * 0.45,
+        "{list:?}"
+    );
+
+    // The driver records a soft-wrapped paragraph as one string with the height of all
+    // its lines. Its visible bounds are the part inside the scroll mask in this frame.
+    let text = |nodes: &[gpui::DriverNode], words: &str| {
+        texts_within(nodes, "host-attention-open-2")
+            .into_iter()
+            .find(|line| line.text.as_ref() == words)
+            .unwrap_or_else(|| panic!("missing text: {words}"))
+    };
+    let state = text(&before, "Delete failed");
+    let first = text(&before, &reason);
+    assert!(first.bounds.top() >= state.bounds.bottom());
+    assert!(first.bounds.size.height > body.size.height);
+    assert!(first.bounds.right() <= bounds("host-attention-details-2").left());
+    assert_eq!(first.visible_bounds.size.width, first.bounds.size.width);
+    assert_eq!(first.visible_bounds.top(), first.bounds.top());
+    assert!(first.visible_bounds.bottom() <= body.bottom());
+
+    // A single tall row has no later sibling to tab to. It must scroll from its own control.
+    let press = |cx: &mut HeadlessAppContext, key: &'static str| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        draw(cx)
+    };
+    let focused =
+        |nodes: &[gpui::DriverNode]| node(nodes, "host-attention-open-2").unwrap().flags.focused;
+    let mut frame = before;
+    for _ in 0..80 {
+        if focused(&frame) {
+            break;
+        }
+        frame = press(&mut cx, "tab");
+    }
+    assert!(focused(&frame));
+    assert!(text(&frame, &reason).bounds.bottom() > body.bottom());
+    let after = press(&mut cx, "end");
+    let last = text(&after, &reason);
+    assert!(
+        last.bounds.bottom() <= body.bottom() && last.bounds.bottom() > body.top(),
+        "{last:?} inside {body:?}"
+    );
+    assert_eq!(last.visible_bounds.bottom(), last.bounds.bottom());
+    assert!(focused(&after));
+    let home = press(&mut cx, "home");
+    assert_eq!(
+        text(&home, &reason).visible_bounds.top(),
+        first.bounds.top()
+    );
+    assert_eq!(
+        node(&after, "host-attention-heading").unwrap().bounds,
+        heading
+    );
+}
+
+/// A session-owned environment has no rail entry. Its attention row must show why deletion
+/// failed and take the user to the right host for Retry, whether they press Details or the row.
+#[gpui::test]
+fn failed_deletes_show_the_reason_and_open_hosts_for_retry(cx: &mut TestAppContext) {
+    let listed = [
+        environment(
+            2,
+            "sandbox",
+            Provider::Sandbox,
+            deleting(Some("access denied")),
+        ),
+        environment(
+            3,
+            "container",
+            Provider::Container,
+            deleting(Some("volume busy")),
+        ),
+    ];
+    let (mut fake, cx) = open(cx, &listed, &[], &[], true);
+    for (id, alias, reason, open, details, toggle) in [
+        (
+            2,
+            "sandbox",
+            "access denied",
+            "host-attention-open-2",
+            "host-attention-details-2",
+            "host-menu-toggle-2",
+        ),
+        (
+            3,
+            "container",
+            "volume busy",
+            "host-attention-open-3",
+            "host-attention-details-3",
+            "host-menu-toggle-3",
+        ),
+    ] {
+        assert_eq!(row_ids(cx), [2, 3]);
+        let nodes = frame(cx);
+        let words = texts_within(&nodes, &format!("host-attention-row-{id}"));
+        assert!(words.iter().any(|line| line.text == "Delete failed"));
+        assert!(words.iter().any(|line| line.text == reason));
+        assert!(!words.iter().any(|line| line.text == "Retry"));
+        assert_eq!(label(&nodes, details), "Details");
+        let name = format!("{alias}: Delete failed — {reason}; open Hosts for details");
+        assert_eq!(label(&nodes, open), name);
+        assert_eq!(hover_help(cx, open), Some(name));
+        for target in [details, open] {
+            test_support::click(cx, target);
+            test_support::settle(cx);
+            assert!(drawn(cx, "hosts-panel"));
+            assert_eq!(focused_id(cx).as_deref(), Some(toggle));
+            assert_eq!(sent(&mut fake), []);
+            test_support::click(cx, "hosts-panel-toggle");
+            test_support::settle(cx);
+        }
+    }
+}
+
+/// Provider errors are untrusted. The escaped reason must stay attached to the deletion
+/// even when a credential warning shares the row and follows it in the spoken and hover text.
+#[gpui::test]
+fn delete_failures_are_escaped_in_the_row_name_and_help(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open(cx, &[], &[], &[], true);
+    for &(raw, shown) in SPOOFING_CORPUS {
+        let host = troubled(2, deleting(Some(raw)), Some("delivery refused"), None);
+        push_hosts(&mut fake, &[host], &[], cx);
+        let open = "host-attention-open-2";
+        let nodes = frame(cx);
+        let name = format!(
+            "env: Delete failed — {shown}; Credentials not delivered; open Hosts for details"
+        );
+        assert_eq!(label(&nodes, open), name);
+        let painted = texts_within(&nodes, open);
+        let bounds = |text: &str| {
+            painted
+                .iter()
+                .find(|line| line.text.as_ref() == text)
+                .unwrap_or_else(|| panic!("missing text: {text}"))
+                .bounds
+        };
+        assert!(bounds("Delete failed").bottom() <= bounds(shown).top());
+        assert!(bounds(shown).bottom() <= bounds("Credentials not delivered").top());
+        assert_eq!(hover_help(cx, open), Some(name));
+        assert!(
+            texts_within(&frame(cx), "host-attention-help-2")
+                .iter()
+                .any(|line| paints_isolated(&line.text, shown)),
+            "{shown}"
+        );
+
+        // Start the next hover from outside the row, even if the next reason fits the same space.
+        let away = test_support::center(cx, crate::session_list::order::TITLE_ID);
+        cx.simulate_mouse_move(away, None, Modifiers::none());
+        test_support::advance(cx, crate::layers::HOVER_DELAY);
+    }
+}
+
+/// An empty error still means deletion failed. Keep Details available without adding an
+/// empty reason line or leaving a dangling separator in the row's name.
+#[gpui::test]
+fn blank_delete_failures_omit_the_reason_line(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open(cx, &[], &[], &[], true);
+    for blank in ["", " \t\n"] {
+        let host = environment(2, "env", Provider::Sandbox, deleting(Some(blank)));
+        let rows = classify([(&host, &idle())], false);
+        assert_eq!(rows[0].kind, Kind::Problem);
+        assert_eq!(rows[0].delete_failure, None);
+        push_hosts(&mut fake, &[host], &[], cx);
+        let nodes = frame(cx);
+        assert_eq!(
+            label(&nodes, "host-attention-open-2"),
+            "env: Delete failed; open Hosts for details"
+        );
+        assert_eq!(label(&nodes, "host-attention-details-2"), "Details");
+        assert_eq!(texts_within(&nodes, "host-attention-open-2").len(), 2);
+    }
+}
 
 /// The list must stop pointing at trouble once the machine recovers or goes away.
 /// A stopped container comes before a sandbox being deleted. Both rows use

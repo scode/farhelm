@@ -673,11 +673,10 @@ as problems, "Deleting" as work in progress, routine suspensions with no row),
 `credentials_and_tunnels_join_a_rows_words` (undelivered credentials and failed tunnels added to a row's words, tunnels
 only while connected), `environment_rows_offer_details_and_go_when_the_environment_recovers` and
 `failed_tunnels_show_only_while_the_host_reads_connected`. Details on a "Resume failed" or "Stopped" row reaches no
-Resume in Hosts yet, since Hosts' Resume is not ported (the session's own card offers one). R-4S0RT asks the attention
-area for a failed deletion's reason and Retry; the old row offered only Details with that sentence already in the
-product spec, so the GPUI migration's orchestrator decided on 2026-11-16 that the old app is its reference reading: the
-row shows the failure and leads to Hosts, which shows the reason and Retry, and the product spec's wording is to be
-revised to say so.
+Resume in Hosts yet, since Hosts' Resume is not ported (the session's own card offers one). The old row offered only
+Details for a failed deletion, and on 2026-11-16 the GPUI migration's orchestrator took that as the reference reading.
+The product spec kept R-4S0RT's wording instead: a "Delete failed" row shows the provider's reason on its own line and
+leads to Hosts for Retry (`failed_deletes_show_the_reason_and_open_hosts_for_retry`).
 
 ### `tests/work-start-order.spec.ts`
 
