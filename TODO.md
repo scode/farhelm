@@ -48,11 +48,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Vendor a microphone icon for the desktop app and use it on Settings → General → Voice.** Add a microphone glyph to
-  the desktop app's vendored icon set (updating `THIRD_PARTY_NOTICES.md` if required by the icon source's license) and
-  replace the placeholder `Icon::Metered` gauge icon on `Section::Voice` (`crates/gui/farhelm-gui/src/settings.rs`) and
-  any matching voice UI chrome. From plan `voice-dictated-prompts`. Plan: `plans/queue/voice-microphone-icon.md`.
-
 - **Wave 2: provider-neutral creation consent and proposed-work projection.** Move billed-create consent and
   proposed-work projection ahead of Wave 2 UX changes. Project proposed work for `(recipe, place, ownership)`
   (prerequisites, needed build or prepare, billing, applicable resources, confirmation), keep account reads and skip

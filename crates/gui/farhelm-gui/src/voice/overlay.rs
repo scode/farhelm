@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use super::controller::{self, Phase, Status};
+use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, MenuItem, Role, ScrollBox, Tier};
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
@@ -334,6 +335,7 @@ impl RenderOnce for Picker {
             |label| format!("Microphone: {label}"),
         );
         let mut button = Button::new(id, "Mic", HoverHelp::tooltip(name.clone()), Role::Button)
+            .icon(Icon::Microphone)
             .accessible_name(name)
             .expanded(opened.is_some())
             .focus(&opener)

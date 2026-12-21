@@ -769,7 +769,7 @@ impl Section {
             Section::Containers => Icon::EnvironmentContainer,
             Section::Credentials => Icon::Lock,
             Section::Terminal => Icon::Terminal,
-            Section::Voice => Icon::Metered,
+            Section::Voice => Icon::Microphone,
             Section::Checkouts => Icon::Branch,
             Section::Agent(harness) => crate::harness::icon(crate::harness::glyph(*harness)),
             Section::CustomAgent(_) | Section::AddCustomAgent => Icon::HarnessCustom,
