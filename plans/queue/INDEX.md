@@ -7,4 +7,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 07eda4] `antigravity-acp-interface-audit.md` — Audit Antigravity (ACP) adapter assumptions against documented interfaces
 - [pending] `antigravity-acp-turn-transcript.md` — Make Antigravity (ACP) turns easy to follow with active operation, grouped exploration, confirmed command folding, expandable drawers, and approval-draft co-visibility (after `antigravity-acp-interface-audit.md`)
 - [pending] `antigravity-acp-turn-timing.md` — Show per-block reply ages with local-time hover and live/frozen turn, tool, and approval durations across reattachment (after `antigravity-acp-turn-transcript.md`)
-- [in-flight 1636ef] `antigravity-subagent-event-contract.md` — Establish which documented Antigravity subagent events Farhelm can rely on before planning pinned rows
+- [complete] `antigravity-subagent-event-contract.md` — Establish which documented Antigravity subagent events Farhelm can rely on before planning pinned rows
