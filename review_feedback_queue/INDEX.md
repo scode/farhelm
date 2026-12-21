@@ -230,6 +230,11 @@ consequences.
   `.starts_on_cancel()` and `.wait_until_shown()`, letting an unpresented Enter/Space immediately stop agents and close
   terminal tabs across listed hosts (`R-DJG9G`, `R-XRNS6`, `R-MSEN9`).
 
+- [`trailing-terminal-voice-guard-after-drain.md`](trailing-terminal-voice-guard-after-drain.md) —
+  `AttachedTerminal::voice_attach` (`terminal/attached.rs:1743-1801`) snapshots `VoiceGuard` only after async CoreAudio
+  `Intent::Send` drains, so terminal typing, pastes, or dialogs during the drain window still receive auto-Enter (`\r`)
+  on upload completion (`R-D30DP`; borderline `highest`/`high`).
+
 ## High priority: material UX degradation
 
 - [`trailing-grok-enrichment-overwrites-resumable.md`](trailing-grok-enrichment-overwrites-resumable.md) —
@@ -374,6 +379,21 @@ consequences.
   `settings-idle-help` (`settings/choices.rs:144`) and `tensorlake-usage-note` (`settings/tensorlake.rs:280`) set
   `Role::Label` and `aria_label` without `aria_value`, leaving both billing/idle-timeout disclosures silent on macOS
   VoiceOver and Linux AT-SPI (`R-R6TZG`; borderline `high`/`other`).
+
+- [`trailing-macos-modifier-dedup-drops-post-focus-press.md`](trailing-macos-modifier-dedup-drops-post-focus-press.md) —
+  `MacWindowState::previous_modifier_flags` (`vendor/gpui-pre-macos/src/window.rs:3010`) is never cleared on
+  `windowDidResignKey:`/`windowDidBecomeKey:`, dropping the first lone-modifier press after losing and regaining focus
+  while that modifier was held (borderline `high`/`other`).
+
+- [`trailing-lone-modifier-chord-leaves-voice-error-pill.md`](trailing-lone-modifier-chord-leaves-voice-error-pill.md) —
+  `actions::voice_modifiers` (`actions.rs:846`) filters `keys.lone` on `controller::active(cx)`, clearing
+  `LonePress::Started` on synchronous refusals so lone-modifier chords or Option-drags in shell tabs or refused surfaces
+  leave an 8-second voice error pill on screen (`R-6VHWT`; borderline `high`/`other`).
+
+- [`trailing-voice-overlay-readiness-missing-aria-live.md`](trailing-voice-overlay-readiness-missing-aria-live.md) —
+  `voice-readiness` (`Role::Status`, `voice/overlay.rs:163`) omits `.aria_value` and `Live::Polite` (leaving readiness
+  transitions silent on macOS VoiceOver, `R-EF4P7`), and `voice-elapsed` (`Role::Label`, `voice/overlay.rs:234`) omits
+  `.aria_value` (borderline `high`/`other`, elevated from reviewer's `other`).
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
@@ -668,8 +688,9 @@ consequences.
   lacks a generation guard for in-flight spare/trust/hook reads.
 
 - [`trailing-config-update-clears-deferred-effort-unknown.md`](trailing-config-update-clears-deferred-effort-unknown.md)
-  — config_option_update during startup clears unknown on deferred launch effort before the model change answers,
-  letting effort be skipped.
+  — `reported_config_options` during startup (both async `config_option_update` and `#5860`'s mandatory Guarded
+  `session/set_config_option` reply, plus Guarded `/clear` omitting `configOptions`) clears `unknown` on deferred effort
+  before the model change answers, letting effort be skipped (`R-A6JEC`).
 
 - [`trailing-conversation-fits-allows-none-ready.md`](trailing-conversation-fits-allows-none-ready.md) —
   conversation_fits() returns true for session_id == None in Ready/Configuring, so a restored pre-#5556 session opened
@@ -1151,3 +1172,66 @@ consequences.
   and re-folding a member of an expanded direct-agent read/search group (`direct_agent/transcript.rs:1185-1225`) leaves
   a stale `self.groups` choice that permanently splits the re-folded item out as a lone row beside the collapsed group
   (`R-F20D9`).
+
+- [`trailing-macos-voice-devices-unfiltered-uids.md`](trailing-macos-voice-devices-unfiltered-uids.md) —
+  `mac::devices()` (`crates/farhelm-desktop/src/voice.rs:415`) does not filter empty, invalid (`VoiceInputDeviceUid`),
+  or duplicate CoreAudio UIDs before returning them to microphone pickers, colliding with Settings' `""` System Default
+  sentinel and menu `ElementId`/`FocusHandle`s.
+
+- [`trailing-voice-host-text-drops-bidi-isolation.md`](trailing-voice-host-text-drops-bidi-isolation.md) —
+  `voice/controller.rs:177,661-664` and `voice/overlay.rs:331-344,363-375,454,475-483` flatten `HostText` via
+  `HostSentence::accessible_name()` into plain strings concatenated with app prose, dropping LRI/PDI BiDi isolation in
+  picker tooltips and error banners (`R-7KPFS`, `R-BHA03`, `R-V21EK`, `R-N9C6S`, `R-95RYK`).
+
+- [`trailing-terminal-voice-fails-open-on-ended-status.md`](trailing-terminal-voice-fails-open-on-ended-status.md) —
+  `AttachedTerminal::voice_destination_status` and `upload_input` (`terminal/attached.rs:1707-1799`) do not check
+  `row.stale` or match `SessionStatus` exhaustively, failing open on `Exited`, `Error`, and `Interrupted` rows and
+  hiding the landed WAV path during exit races (`R-D30DP`).
+
+- [`trailing-direct-agent-clear-allows-voice-autosubmit.md`](trailing-direct-agent-clear-allows-voice-autosubmit.md) —
+  `DirectAgentView` `/clear` (`direct_agent/view.rs:4238-4269,4488-4559`) empties the editor without bumping
+  `voice_generation`, letting pre-`/clear` voice uploads auto-submit into the new conversation or cleared queue.
+
+- [`trailing-settings-voice-unavailable-placeholder-saves.md`](trailing-settings-voice-unavailable-placeholder-saves.md)
+  — Clicking the `"Saved microphone unavailable"` retained placeholder in Settings -> Voice (`settings/voice.rs:296`)
+  fires `Select::on_pick`, saving the missing UID and retrying the disconnected device during paused recording.
+
+- [`trailing-settings-voice-stacks-stale-refusal.md`](trailing-settings-voice-stacks-stale-refusal.md) — Settings ->
+  Voice shortcut and preamble (`settings/voice.rs:248,477`) stack an older helm `Draft::refusal()` beneath a newer local
+  validation error.
+
+- [`trailing-settings-voice-rebind-arms-without-focus.md`](trailing-settings-voice-rebind-arms-without-focus.md) —
+  `SettingsDialog::rebind` (`settings/voice.rs:146`) arms global key capture without verifying `focus_in_layer` moved
+  focus, breaking lone-modifier rebind and blur-cancel on macOS when an approval card over Settings holds focus.
+
+- [`trailing-acp-contentless-permission-omits-tool-start-time.md`](trailing-acp-contentless-permission-omits-tool-start-time.md)
+  — `AcpDriver::on_request` (`direct_agent/acp.rs:3625-3630`) pre-inserts a running `CallRef` on content-less permission
+  requests, making the first `start_tool` look repeated (`started_at_ms: None`) and emitting `finished_at_ms` when first
+  reported complete (`R-3WY57`, `R-MG4R6`).
+
+- [`trailing-acp-catchup-superseded-turn-omits-finish-time.md`](trailing-acp-catchup-superseded-turn-omits-finish-time.md)
+  — `AcpDriver::end_turn` (`direct_agent/acp.rs:3063-3069`) reads `out.event_time` instead of `now_ms` on
+  `TurnEnd::Superseded`, omitting `finished_at_ms` when a live turn started during `session/load` completion or journal
+  catch-up is immediately superseded (`R-6A50T`).
+
+- [`trailing-direct-agent-stopped-stream-keeps-ticking.md`](trailing-direct-agent-stopped-stream-keeps-ticking.md) —
+  `DirectAgentView` (`direct_agent/view.rs:5576-5625,6588-6713`) gates live work/approval timers on `!self.retired`
+  instead of `self.is_live()`, ticking turn/tool/approval elapsed counts at 1 Hz forever on detached, refused, faulted,
+  or reconnecting streams.
+
+- [`trailing-direct-agent-tab-hidden-leaks-ticker-clock.md`](trailing-direct-agent-tab-hidden-leaks-ticker-clock.md) —
+  `DirectAgentView::tab_hidden` (`direct_agent/view.rs:1705`) never clears `self.clock`, keeping the 1-second or
+  30-second ticker running indefinitely while hidden on a shell tab or parked (`R-F20D9`, `R-43P5B`).
+
+- [`trailing-acp-bare-mode-reply-omits-warning.md`](trailing-acp-bare-mode-reply-omits-warning.md) — `None if is_mode`
+  in `Call::SetConfig` (`direct_agent/acp.rs:3421`) emits no warning when a user mode switch gets a bare `{}` reply
+  omitting `configOptions` (`R-A6JEC`, `R-0GZCQ`).
+
+- [`trailing-acp-confirmed-withdrawn-bypass-skips-yolo.md`](trailing-acp-confirmed-withdrawn-bypass-skips-yolo.md) —
+  `AcpDriver::reported_config_options` (`direct_agent/acp.rs:2380`) discards send-time `requested_mode.unrestricted`
+  when `currentValue` is present, failing to latch YOLO on a confirmed switch to a withdrawn bypass-labeled mode while
+  an unconfirmed reply latches it.
+
+- [`trailing-acp-drift-test-requires-deprecated-modes.md`](trailing-acp-drift-test-requires-deprecated-modes.md) —
+  Maintainer drift test: `Wire::record` (`crates/farhelm/tests/e2e/real_agent_capture/drift/acp_base.rs:119`) still
+  requires deprecated `session/new` `modes.availableModes` instead of `configOptions` entry `mode` (`R-3CZP5`).
