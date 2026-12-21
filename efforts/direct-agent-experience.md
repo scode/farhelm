@@ -467,3 +467,33 @@ to the maintainer before planning it.
   delegation visible as a regular tool call, skip any best-effort hook-based activity strip, keep
   `antigravity-acp-turn-transcript` and `antigravity-acp-turn-timing` moving, and revisit pinned subagent rows when
   Google documents live child state and reconnect recovery (or ACP v2) or when direct Codex support is planned.
+
+## Review of antigravity-acp-turn-transcript
+
+- **Landed PRs:** [#5848](https://github.com/scode/farhelm/pull/5848/changes),
+  [#5849](https://github.com/scode/farhelm/pull/5849/changes).
+- **What was learned:** The protocol-neutral turn header, exploration grouping, inline drawer expansion, and
+  details-first approval/draft layout fit cleanly at the 720×560 minimum window with visible-only hotkey/click
+  enforcement. Completed Antigravity commands stay open by default because ACP does not guarantee exit code 0 on
+  completion (confirmed by the interface audit), while the confirmed-success folding path is ready for harnesses that
+  supply explicit exit confirmation. Voice dictation later integrated its recording bar into the same permission/draft
+  layout budget, so the brief's post-dictation voice-layout step is complete.
+- **Decision (2026-12-21):** **Continue** (`Status: open`) with no new TODOs yet. Let `antigravity-acp-mode-config`
+  land, then run the brief's opt-in live Antigravity trial before planning direct Codex support.
+
+## Review of antigravity-acp-turn-timing
+
+- **Landed PRs:** [#5855](https://github.com/scode/farhelm/pull/5855/changes),
+  [#5857](https://github.com/scode/farhelm/pull/5857/changes),
+  [#5858](https://github.com/scode/farhelm/pull/5858/changes).
+- **What was learned:** Per-block reply ages (with local-time hover) and live/frozen turn, tool, and approval durations
+  work cleanly across reattachment and supervisor restarts using checkpoint format 5 and protocol version 110, omitting
+  unavailable times on replay and lost-output turns. Active voice recording shares the view's one-second clock when
+  listening so its timer stays smooth beside a finished reply. Wall-clock elapsed durations still include time a
+  Tensorlake sandbox spends frozen during an idle suspension, and sessions restored from pre-format-5 supervisors that
+  dropped an oversized message mid-turn cannot reliably distinguish that loss from ordinary warnings.
+- **Decision (2026-12-21):** **Continue** (`Status: open`) with no new TODOs yet. After `antigravity-acp-mode-config` is
+  reviewed, run one opt-in live Antigravity trial (parallel tools, failed command, approval, `/clear`, reconnect) to
+  verify real-world event cadence, pacing, and mode confirmation, then plan direct Codex support in one sitting as
+  separate plans (core launch/interaction/recovery first, then richer Codex-specific activity/subagents). Keep pinned
+  subagent rows deferred as previously decided.
