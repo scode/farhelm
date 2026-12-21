@@ -37,6 +37,12 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Update the launcher's model catalog for Claude Opus 5.6 and Sonnet 5.6.** Anthropic announced Claude Opus 5.6 and
+  Claude Sonnet 5.6 on 2026-12-21 (https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6). The new API model IDs are
+  `claude-opus-5-6` and `claude-sonnet-5-6`. Pricing is unchanged from 5.5: Opus 5.6 costs $4/M input and $20/M output
+  tokens, Sonnet 5.6 $2/M input and $10/M output tokens. Both models use preserved thinking and support summarized
+  thinking. Thinking is always on, and a request that turns it off returns an error.
+
 ## Plan follow-ups
 
 - **Wave 2: provider-neutral creation consent and proposed-work projection.** Move billed-create consent and
