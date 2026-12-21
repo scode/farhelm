@@ -5,3 +5,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`voice-microphone-icon`](reports/voice-microphone-icon.report.md) landed 2026-12-21 in #5869: add a Farhelm-authored microphone icon for Settings → General → Voice and voice picker controls
 - [`voice-recording-suspend-cap`](reports/voice-recording-suspend-cap.report.md) landed 2026-12-21 in #5870: add a 10-minute wall-clock timeout on non-listening voice recording waits so stalled waits cannot keep billed sandboxes awake indefinitely
 - [`voice-cancel-hint`](reports/voice-cancel-hint.report.md) landed 2026-12-21 in #5877: Show how to cancel held dictation and keep the cancelling key from triggering other actions.
+- [`sandbox-idle-shells`](reports/sandbox-idle-shells.report.md) landed 2026-12-21 in #5879: Idle suspension and shell tabs.
