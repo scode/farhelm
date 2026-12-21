@@ -785,10 +785,10 @@ setting change the user asked for that the agent has not answered, with a warnin
 unknown: its answer may have been inside the gap, and while one waits a conversation clear is refused (R-BWGME), so an
 answer that never comes would refuse every later `/clear` until Restart. A late answer to a retired change is ignored by
 its ID, one read after the gap included (a reconnect's replayed tail, or the answer to a change not yet written when the
-gap came). A retired switch to a mode that does not ask therefore counts as made, with a second warning: the session
-shows the last such mode as current and the YOLO latch fires as it would had the retired switches been answered in order
-(R-3CZP5), since the agent may have made them. A clear's own setup steps are left to its recovery (R-BWGME). A stdout
-line the runtime drops for running past its 4 MiB bound can be lost output too: it may have been the answer a start or a
+gap came). A retired switch to a mode that does not ask therefore counts as made, with a second warning. The session
+records the last such mode ID as current (display as in R-3CZP5). The YOLO latch fires as if the agent had answered the
+retired switches in order, since it may have made them. A clear's setup steps follow R-BWGME instead. A stdout line the
+runtime drops for running past its 4 MiB bound can be lost output too: it may have been the answer a start or a
 conversation clear (R-BWGME) waits on, which would otherwise never come. Unless its first bytes show a notification (a
 JSON-RPC message with a method and no ID ahead of its payload), it is handled as a gap at that point in the stream,
 except that the transcript shows the warning that a message was ignored rather than a gap. A notification answers and
@@ -938,8 +938,10 @@ behind a model it changes: it is judged when its turn comes, against the configu
 launch's own selectors match by choice ID first, then by label ignoring ASCII case. Effort is sent although it looks
 current until that answer reports the options; one not offered then is a warning, leaving the agent's own. An answer to
 any setting change (a launch's or a clear's setup step, or the user's own) that reports the option at another value, or
-omits the option or the value, is a warning saying what the agent reports, and the session keeps what it reported; one
-that lists the option without a current value but still offers the value asked for is taken as having made it. A change
+omits the option or the value, is a warning saying what the agent reports, and the session keeps what it reported. For
+settings other than the permission mode, an answer that lists the option without a current value but still offers the
+requested value counts as accepting it. Guarded needs explicit confirmation (R-3CZP5). A permission mode change never
+saves the model and effort or triggers a fallback for that pair, whatever category the agent gives it. A change
 superseded by a later pending change of the same option is not judged. Answers are assumed to come in request order
 (accepted gap): one answered after a later change can warn about the later value. The launch's other modes are not set
 again: the new conversation starts in the agent's own. The runtime reports the new conversation for capture by the rule
@@ -991,6 +993,7 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversati
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::launch_settings_apply_one_at_a_time_before_the_initial_prompt,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_launch_effort_is_chosen_after_its_model,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_accepted_switch_saves_the_resulting_pair,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::guarded_mode_changes_leave_saved_choices_alone,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::saved_choices_keep_the_position_of_the_reply_that_settled_them,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_rejected_choice_updates_the_pair_only_after_setup,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_setting_answer_that_reports_another_value_warns,
@@ -1033,6 +1036,27 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_mode_reply_with_
 
 ### R-3CZP5: The YOLO latch and Guarded
 
+For Antigravity (ACP), read permission modes only from the `configOptions` entry with ID `mode`, regardless of its
+optional category. Use `session/set_config_option` for both mode and configuration inputs that change it. Ignore
+deprecated `modes` and `current_mode_update` silently. Finish any `SetMode` step or request an earlier supervisor saved
+in a checkpoint (R-AE47K). For that legacy request only, a successful `session/set_mode` reply confirms the requested
+mode even with an empty result.
+
+The opening reply (`session/new`, `session/resume` or `session/load`) establishes the starting mode. A
+`config_option_update` during opening can be replayed history, so it neither establishes Guarded nor latches YOLO.
+Subsequent configuration updates and `session/set_config_option` replies carrying `configOptions` replace the mode list,
+even when the change was to another setting. A list without the mode option leaves no modes. If a `/clear` opening omits
+`configOptions` altogether, keep the previous choices to try a switch. Never carry over the previous conversation's
+current mode.
+
+As a maintainer-confirmed exception to R-K9N6P, count a listed mode as unrestricted if its ID or name contains `yolo`,
+`bypass`, `skip` or `dangerous`, ignoring ASCII case. This rules it out for Guarded even if its ID otherwise qualifies.
+The observed YOLO mark is best effort and for display only (R-SGT28, R-9K96Q). If the user requests a switch to such a
+mode and the agent answers successfully with just `{}` or with `configOptions` listing `mode` without a current value,
+count the switch as made and record its ID as current unless a later pending change supersedes it (R-A6JEC). A
+replacement `configOptions` list that drops `mode` gives no such evidence. The status line shows the current mode only
+while the agent lists it (R-QHC43).
+
 The latch fires whether the agent or the user changed the mode (R-X3YRS), or lost output left a switch the user asked
 for unanswered (R-2G0T3), and holds for the rest of the run, a switch back included (R-P951M). The checkpoint saves it,
 and adopting the host again keeps it as saved: after a lost connection, and in the runtime a refused Restart reopens.
@@ -1042,24 +1066,30 @@ R-1PMHJ) keeps it as saved only when the mode the checkpoint records as current 
 unrestricted, and clears it otherwise (that mode asks, or none is recorded that the agent lists, so there is no definite
 sample). A reconnect before the host has stored a checkpoint that supervisor took clears it again the same way, so the
 cleared latch does not come back. A restart never sets a latch the run did not, since the run latches only on a switch,
-never on the mode its agent opened in. A later switch latches as usual once the agent's modes are known (a checkpoint
-whose meta this build cannot read leaves none until the agent's next session/new, load or resume reply lists them). A
-Restart's run starts with no latch.
+never on the mode its agent opened in. After a checkpoint with unreadable metadata, a later switch can latch as soon as
+an opening reply, configuration update or setting reply supplies the modes again. A Restart's run starts with no latch.
 
-Guarded (R-QJB3P) is the agent's own asking mode (Antigravity (ACP): `auto`, else `default`, excluding any listed mode
-classified as unrestricted so ID/name conflicts fail closed), applied before anything else. When it cannot be applied,
-because the agent offers no such mode or refuses the switch, and the agent is not already in one, the run never goes on
-unguarded: it ends as a failed start (R-N0Z5E) before its first turn, with an error naming the mode the agent runs in
-and saying that a YOLO launch runs it in that mode. The initial prompt is never sent (R-JE2Q9), nor the launch's model
-and effort; every later prompt, permission answer and mode or setting change is refused, and a permission request the
-agent makes is answered cancelled, so nothing the user does reaches the agent. A Restart of a Guarded session is held to
-the same. No latch is set, since the agent never works in that run. The agent's process stays, idle, with its host and
-transcript, until Stop, Restart, Replace or Delete ends it, as after any failed start. So does a Guarded launch whose
-agent, once in an asking mode, reports a mode that does not ask before its setup finishes (Guarded's own switch, the
-model or the effort still being set), even if it switches back before answering, and one resumed from a checkpoint with
-setup outstanding and no asking mode recorded. Only the opening reply says which mode a conversation opened in, never a
-mode a load replays before it. A switch seen while the launch is still being set up latches only once the run is ready;
-a failed start keeps no latch.
+Apply Guarded (R-QJB3P) first. For Antigravity (ACP), prefer `auto`, then `default`. Only those exact lowercase IDs,
+explicitly listed and free of the conflict above, count as asking modes. A missing, null or invalid `currentValue`
+leaves the current mode unknown for Guarded, even if the first choice or the requested mode would qualify.
+
+At launch and on `/clear`, a successful `session/set_config_option` reply to Guarded's switch must itself report a
+listed asking mode as `currentValue` in its returned `configOptions`. Even if the agent opened in an asking mode, a bare
+`{}`, a missing mode option or an unconfirmed asking mode fails setup. After an RPC error, setup can continue only if
+the agent is already in a listed asking mode. If lost output cuts a clear short before the reply arrives, R-BWGME
+applies. An asking mode reported at opening still counts unless a later report displaced it.
+
+If Guarded cannot be established, the run fails before its first turn (R-N0Z5E). The error names the agent's mode when
+known and says that a YOLO launch runs it in that mode. The launch sends neither the initial prompt (R-JE2Q9) nor the
+model and effort. Refuse every later prompt, permission answer and mode or setting change, and answer the agent's
+permission requests cancelled, so nothing the user does reaches the agent. A Restart of a Guarded session is held to the
+same rule. The agent's process stays idle with its host and transcript until Stop, Restart, Replace or Delete ends it,
+as after any failed start.
+
+Once in an asking mode, losing it during Guarded launch setup fails the run even if the agent switches back before
+answering. This applies while Guarded's own switch, the model or the effort is outstanding. A launch resumed from a
+checkpoint with setup outstanding and no asking mode recorded fails too. A switch seen during launch setup latches only
+once the run is ready. A failed start keeps no latch.
 
 A conversation clear (R-BWGME) of a Guarded launch applies the asking mode to the new conversation before anything else
 is sent to it. When that fails the same way, the run fails the same way: nothing more reaches the agent, and the error
@@ -1070,6 +1100,9 @@ repeats the mode already recorded is no switch and latches nothing.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_that_cannot_be_guarded_fails_the_run,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::guarded_requires_an_explicit_asking_mode_in_the_switch_reply,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::both_mode_inputs_latch_on_unrestricted_switches,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::guarded_reads_the_mode_beyond_the_config_menu_bound,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_keeps_the_runs_yolo_latch,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_repeated_report_of_the_mode_a_conversation_opened_in_latches_nothing,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run,
@@ -1247,8 +1280,8 @@ starting or failed, the snapshot reserves a bounded prefix within that bound for
 notices ahead of the newest-suffix transcript. When the state would take more than half the output bound, the commands,
 configuration choices other than the current ones, the plan's tail, modes other than the current one and the
 configuration options' tail give way, in that order; pending requests and held prompts never do. A mode the agent lists
-more than once is kept once, at the opening and when a run saved by an earlier build is restored, so the current mode is
-a single entry.
+more than once is kept once at opening, in configuration updates and replies, and when restoring a run saved by an
+earlier build, so the current mode is a single entry.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_viewer_attaches_a_direct_agent_and_drives_it,

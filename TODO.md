@@ -117,14 +117,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   and update `R-AM9XZ`, `R-0AT2H`, `R-655AB`, and in-app wording to match. Independent of the other Wave 2 plans. From
   plan `disposable-auto-suspend`. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
 
-- **Read and set Antigravity (ACP) permission modes through the non-deprecated `configOptions` `mode` option.** Migrate
-  Guarded setup and YOLO-latch mode observation/switching in `crates/farhelm-supervisor/src/direct_agent/acp.rs` and
-  `antigravity.rs` from relying solely on the deprecated `modes` / `session/set_mode` / `current_mode_update` interface
-  to ACP's documented `configOptions` (`id: "mode"`) mechanism and Google's documented mode IDs (keeping mid-turn
-  steering and `_meta.antigravity.systemPrompt.append` intact per the 2026-12-21 review decisions). From plan
-  `antigravity-acp-interface-audit`. Effort: `efforts/direct-agent-experience.md`. Plan:
-  `plans/queue/antigravity-acp-mode-config.md`.
-
 - **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated
   on Antigravity advertising standard `sessionCapabilities.systemPrompt` append support. Keep sending
   `_meta.antigravity.systemPrompt.append` until then so instruction delivery never breaks; once Antigravity supports the

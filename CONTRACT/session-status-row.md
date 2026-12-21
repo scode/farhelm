@@ -368,6 +368,11 @@ mode during the run latches the same evidence for the rest of that run, as does 
 was still unanswered when output was lost (R-2G0T3). Its hover and screen-reader text say the agent reported such a
 switch over its protocol, or was asked for one and some of its output was lost, and keep the launch description.
 
+When the user requests a switch to an unrestricted mode in Antigravity (ACP), count a bare acknowledgment or a
+successful reply listing the mode option without a current value as a reported switch for the shield unless a later
+pending change supersedes it (R-3CZP5). A replacement menu that drops the mode option gives no such evidence. This
+inference never confirms Guarded.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::status_line_evidence_escalates_the_shield_and_keeps_the_launch_described,
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::protocol_evidence_escalates_a_direct_agents_shield_and_keeps_its_launch_described,

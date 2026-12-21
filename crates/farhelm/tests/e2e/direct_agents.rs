@@ -379,8 +379,8 @@ fn tool_started(events: &[DirectAgentOutput], title: &str) -> Option<String> {
 
 /// Spec (R-GB343, R-D4659, R-N0Z5E): a create of an Antigravity (ACP)
 /// launch starts the agent in an agent host and opens its protocol session
-/// (`initialize`, `session/new`, Guarded applied as a mode); the initial
-/// prompt is the first turn; a viewer's attach catches up with it and then
+/// (`initialize`, `session/new`, Guarded selects Auto via configuration).
+/// The initial prompt is the first turn. A viewer catches up and then
 /// streams a scripted turn's thought, edit tool call, plan and text live; a
 /// prompt from another agent (`PromptSession`, `PromptDelivery::Direct`) is
 /// a turn the viewer sees as the user's; and the listing reads Idle between
@@ -399,7 +399,8 @@ async fn a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents
     assert!(!row.terminal_missing, "{row:?}");
     assert_eq!(fake.calls("initialize"), 1, "{}", fake.received());
     assert_eq!(fake.calls("session/new"), 1, "{}", fake.received());
-    assert!(fake.calls("session/set_mode") >= 1, "{}", fake.received());
+    assert_eq!(config_values_sent(&fake, "mode"), ["auto"]);
+    assert_eq!(fake.calls("session/set_mode"), 0, "{}", fake.received());
 
     let mut viewer = DirectViewer::connect(&h.sup).await;
     viewer.attach(&session.id, 2).await;
@@ -565,7 +566,7 @@ async fn a_clear_opens_a_fresh_conversation_on_the_running_agent() {
                 .any(|event| model_shown(event) == Some("pro"))
         })
         .await;
-    let modes_before = fake.calls("session/set_mode");
+    assert_eq!(config_values_sent(&fake, "mode"), ["auto"]);
 
     viewer.input(2, &DirectAgentInput::NewConversation).await;
     viewer
@@ -589,11 +590,8 @@ async fn a_clear_opens_a_fresh_conversation_on_the_running_agent() {
     assert_eq!(fake.calls("initialize"), 1, "{}", fake.received());
     assert_eq!(fake.calls("session/new"), 2, "{}", fake.received());
     assert_eq!(fake.calls("session/prompt"), 1, "{}", fake.received());
-    assert!(
-        fake.calls("session/set_mode") > modes_before,
-        "Guarded again: {}",
-        fake.received()
-    );
+    assert_eq!(config_values_sent(&fake, "mode"), ["auto", "auto"]);
+    assert_eq!(fake.calls("session/set_mode"), 0, "{}", fake.received());
     assert_eq!(processes_naming(&fake.marker), agents, "the same agent");
     let text = fresh.text(3);
     assert!(!text.contains("first-answer"), "{text}");
@@ -757,8 +755,9 @@ fn assert_settings(viewer: &DirectViewer, channel: u32, model: &str, effort: Opt
     assert_eq!(option_shown(event, "thinking"), effort, "{event:?}");
 }
 
-/// Restart must use the accepted pair even before a periodic commit. The
-/// harness has no ticker. The launch still describes what was requested at
+/// Restart must reapply Guarded and use the accepted model and effort
+/// even before a periodic commit. The harness has no ticker. The launch
+/// still describes what was requested at
 /// launch, and explicitly submitting that same launch clears both choices
 /// for this and later runs (R-QHC43, R-X68AF, R-SEM24).
 #[farhelm_testtrace::test]
@@ -782,6 +781,7 @@ async fn a_restart_keeps_the_viewers_model_and_effort() {
     let restarted = restart_and_attach(&h, &session).await;
     assert_settings(&restarted, 5, "pro", Some("high"));
     assert_eq!(fake.calls("session/resume"), 1, "{}", fake.received());
+    assert_eq!(config_values_sent(&fake, "mode"), ["auto", "auto"]);
     assert_eq!(config_values_sent(&fake, "model"), ["pro", "pro"]);
     assert_eq!(config_values_sent(&fake, "thinking"), ["high", "high"]);
     let listed = wait_for_status(&h, &session.id, SessionStatus::Idle).await;

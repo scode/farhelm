@@ -47,7 +47,10 @@ impl FakeAcp {
         }
     }
 
+    /// Check for an early exit before writing so the failure identifies
+    /// the agent's exit status instead of just reporting a broken pipe.
     fn send(&mut self, message: Value) {
+        assert_eq!(self.child.try_wait().expect("check agent"), None);
         writeln!(self.stdin, "{message}").expect("write to the agent");
         self.stdin.flush().expect("flush");
     }
@@ -113,12 +116,23 @@ fn texts(messages: &[Value]) -> Vec<String> {
         .collect()
 }
 
+/// Mode must be discoverable by ID even when the effort menu is absent
+/// and the positions of the remaining options change.
+fn mode_option(report: &Value) -> &Value {
+    report["configOptions"]
+        .as_array()
+        .expect("configuration menu")
+        .iter()
+        .find(|option| option["id"] == "mode")
+        .expect("permission mode")
+}
+
 /// Why: tests of a client's startup (noise before the first message,
 /// which continuation it picks) depend on what the agent advertises.
 ///
 /// Specified: `--noise` lines come first and are not JSON; `initialize`
 /// advertises load and resume unless switched off; `session/new` answers
-/// with the configured session id, modes and configuration options.
+/// with the configured session id and offers Auto through configuration alone.
 #[test]
 fn startup_noise_and_capabilities_follow_the_flags() {
     let mut agent = FakeAcp::start(&["--noise", "2", "--no-load"]);
@@ -132,8 +146,16 @@ fn startup_noise_and_capabilities_follow_the_flags() {
     agent.send(json!({ "jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {} }));
     let new = agent.message();
     assert_eq!(new["result"]["sessionId"], "fake-session-1");
-    assert!(new["result"]["modes"]["availableModes"].is_array());
-    assert!(new["result"]["configOptions"].is_array());
+    assert!(new["result"].get("modes").is_none());
+    let mode = mode_option(&new["result"]);
+    assert_eq!(mode["currentValue"], "default");
+    assert!(
+        mode["options"]
+            .as_array()
+            .expect("mode choices")
+            .iter()
+            .any(|choice| choice["value"] == "auto")
+    );
 }
 
 /// Why: the permission tests need the agent to wait for the answer and
@@ -362,11 +384,15 @@ fn directives_run_in_order_and_settings_echo() {
             "tool_call",
             "tool_call_update",
             "plan",
-            "current_mode_update",
+            "config_option_update",
             "fake_future_update"
         ]
     );
     assert_eq!(seen[1]["params"]["update"]["content"][0]["type"], "diff");
+    assert_eq!(
+        mode_option(&seen[4]["params"]["update"])["currentValue"],
+        "yolo"
+    );
     agent.prompt(3, "just a question");
     assert_eq!(texts(&agent.until_answer(3)), ["echo: just a question"]);
     agent.send(
@@ -375,6 +401,7 @@ fn directives_run_in_order_and_settings_echo() {
     );
     let reply = agent.message();
     assert_eq!(reply["result"]["configOptions"][0]["currentValue"], "pro");
+    assert_eq!(mode_option(&reply["result"])["currentValue"], "yolo");
 }
 
 /// Why: the `/clear` tests tell a fresh conversation from the old one by
@@ -382,7 +409,8 @@ fn directives_run_in_order_and_settings_echo() {
 /// if the fresh conversation does not keep the old one's.
 ///
 /// Specified: a second `session/new` answers `<session-id>-2`, with the
-/// model back at its default though the first conversation changed it.
+/// model and mode back at their defaults. The client sees a mode update
+/// before the reply confirming its switch in the first conversation.
 #[test]
 fn a_second_session_new_is_a_fresh_conversation() {
     let mut agent = FakeAcp::start(&[]);
@@ -395,10 +423,24 @@ fn a_second_session_new_is_a_fresh_conversation() {
         agent.message()["result"]["configOptions"][0]["currentValue"],
         "pro"
     );
-    agent.send(json!({ "jsonrpc": "2.0", "id": 3, "method": "session/new", "params": {} }));
+    agent.send(
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "session/set_config_option",
+                       "params": { "configId": "mode", "value": "auto" } }),
+    );
+    let notification = agent.message();
+    assert_eq!(notification["method"], "session/update");
+    let update = &notification["params"]["update"];
+    assert_eq!(update["sessionUpdate"], "config_option_update");
+    assert_eq!(mode_option(update)["currentValue"], "auto");
+    let reply = agent.message();
+    assert_eq!(reply["id"], 3);
+    assert_eq!(reply["result"]["configOptions"], update["configOptions"]);
+    assert_eq!(reply["result"]["configOptions"][0]["currentValue"], "pro");
+    agent.send(json!({ "jsonrpc": "2.0", "id": 4, "method": "session/new", "params": {} }));
     let new = agent.message();
     assert_eq!(new["result"]["sessionId"], "fake-session-1-2");
     assert_eq!(new["result"]["configOptions"][0]["currentValue"], "flash");
+    assert_eq!(mode_option(&new["result"])["currentValue"], "default");
 }
 
 /// Why: a process started by Restart resumes or loads the conversation it
@@ -407,7 +449,8 @@ fn a_second_session_new_is_a_fresh_conversation() {
 /// client refuses (direct-agent R-BWGME), which would make every Restart
 /// then `/clear` test fail for a reason no real agent shares.
 ///
-/// Specified: after `session/resume` or `session/load` of `--session-id`,
+/// Resume and load both offer Guarded the same mode option as a fresh
+/// start. After `session/resume` or `session/load` of `--session-id`,
 /// `session/new` answers `<session-id>-2`; after one of `<session-id>-2`
 /// (a Restart following a `/clear`), it answers `<session-id>-3`, never the
 /// `--session-id` an earlier process opened and the user cleared away.
@@ -424,7 +467,9 @@ fn session_new_never_answers_a_resumed_or_loaded_id() {
             agent.until_answer(0);
             agent.send(json!({ "jsonrpc": "2.0", "id": 1, "method": method,
                                "params": { "sessionId": resumed } }));
-            agent.until_answer(1);
+            let opened = agent.until_answer(1).pop().expect("opening reply");
+            assert_eq!(mode_option(&opened["result"])["currentValue"], "default");
+            assert!(opened["result"].get("modes").is_none());
             agent.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {} }));
             let new = agent.until_answer(2).pop().expect("the answer");
             assert_eq!(new["result"]["sessionId"], fresh, "{method} of {resumed}");

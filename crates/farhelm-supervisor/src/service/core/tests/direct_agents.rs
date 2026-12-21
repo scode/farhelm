@@ -1682,8 +1682,8 @@ async fn a_restart_never_carries_one_conversation_into_another() {
     // the capture takes only printable ASCII.
     let refused_id = "conversation-\u{e9}";
     let script = SH_AGENT.replacen(
-        "'{\"sessionId\":\"s1\",\"modes\"",
-        &format!("'{{\"sessionId\":\"{refused_id}\",\"modes\""),
+        "'{\"sessionId\":\"s1\"",
+        &format!("'{{\"sessionId\":\"{refused_id}\""),
         1,
     );
     assert_ne!(script, SH_AGENT, "premise: the agent names the refused ID");
@@ -3089,15 +3089,15 @@ fn agent_offering_models() -> String {
     with_models(SH_AGENT)
 }
 
-/// Keep the same model menu when the fixture also gates a clear.
+/// Offer the model beside the permission mode in both the opening
+/// and the reply to Guarded. Each menu replaces the previous one.
 #[cfg(target_os = "linux")]
 fn with_models(agent: &str) -> String {
-    let script = agent.replacen(
-        r#""modes":"#,
-        r#""configOptions":[{"id":"model","name":"Model","category":"model","currentValue":"flash","options":[{"value":"flash","name":"Flash"},{"value":"pro","name":"Pro"}]}],"modes":"#,
-        1,
+    let script = agent.replace(
+        r#"[{"id":"mode""#,
+        r#"[{"id":"model","name":"Model","type":"select","category":"model","currentValue":"flash","options":[{"value":"flash","name":"Flash"},{"value":"pro","name":"Pro"}]},{"id":"mode""#,
     );
-    assert_ne!(script, agent);
+    assert_eq!(script.matches(r#""id":"model""#).count(), 2);
     script
 }
 
