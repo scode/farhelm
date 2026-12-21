@@ -98,10 +98,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - **Show reply ages and elapsed work in Antigravity (ACP).** Distinguish time since a reply from time spent on the turn,
   a tool and an outstanding approval. Keep the times meaningful across reattachment and missing history. Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/antigravity-acp-turn-timing.md`.
-- **Establish which Antigravity subagent events Farhelm can rely on.** Check the documented ACP and hook contracts for
-  identity, attribution and lifecycle. Record the supported minimum and any gaps in the effort before planning pinned
-  rows. Don't install hooks during this investigation. Child history is out of scope. Effort:
-  `efforts/direct-agent-experience.md`. Plan: `plans/queue/antigravity-subagent-event-contract.md`.
 
 - **Make the main agent tab closeable like any other terminal tab.** Allow closing the main agent tab on its own while
   keeping the session and any open shell tabs alive, with Restart/Replace recreating the agent tab and its only special

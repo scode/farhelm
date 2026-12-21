@@ -288,3 +288,147 @@ Keep unknown outcomes visible and let each integration say what it can report (R
 an interrupt and report elapsed seconds in `tool_progress` independently of assistant text. Progress alone says nothing
 about exit status. Each provider needs its own evidence for permissions, identity, replay, settings, instructions, turn
 boundaries and command results.
+
+## Subagent event contract findings
+
+The supported minimum is the delegation tool call when reported (R-F20D9), alongside the session's own turn and
+permission state. A child can outlive the call and the parent's first reply. An open turn doesn't identify which
+children are still busy. Hold off on pinned rows.
+
+This review checked the rolling guides on 2026-12-20 against Antigravity CLI 1.6.1 (the trial version and latest entry
+checked in the [CLI changelog](https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md)). The trial
+establishes no contract (R-K9N6P). Google's [ACP guide](https://antigravity.google/docs/ide/extensions/acp/) documents
+`agy acp` over ACP v1. Farhelm's Guarded prefers `auto` when available and falls back to `default`
+(`direct_agent/antigravity.rs`). Auto allows edits and safe commands and asks about irreversible actions. CLI rules can
+also allow or deny without asking. YOLO (`--dangerously-skip-permissions`) auto-approves tool permission requests unless
+explicit CLI deny or ask rules apply (see "Launch and permissions" above). Neither mode promises a separate child event
+stream or reliable hook delivery.
+
+### What Google documents about background work
+
+The [CLI release notes](https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md) describe behavior
+relevant to the editor without specifying a child identity on the wire.
+
+- 1.5.15 keeps the prompt turn open across wake-ups for non-daemon background work and subagents. Daemons needn't hold
+  it open. This explains why the session can still show Running after a reply. Don't infer a child outcome from a turn
+  boundary, particularly when another prompt interrupts it (R-7SXR6).
+- 1.5.10 describes forwarding activity and permission requests after a turn and stopping background work and subagents
+  on prompt cancellation or session close. Neither operation supplies a per-child receipt.
+- 1.5.16 describes forwarding child approvals, forms and questions to the editor and routing answers back in `default`
+  and `accept-edits`. Don't extrapolate to `auto` or YOLO. The note doesn't say which session ID arrives. A request
+  relayed on the root alone can't identify the child. 1.6.0 mentions a 60-second permission timeout specifically for
+  `self` and hidden `run_workflow` workers. Don't use that as a general ACP deadline.
+
+### What a client can learn over ACP
+
+[Initialization](https://agentclientprotocol.com/protocol/v1/initialization) selects a major version.
+[Subagents](https://agentclientprotocol.com/protocol/v1/subagents) are optional even within v1. Farhelm's
+`direct_agent/acp.rs` omits `clientCapabilities.subagents`, so the server must withhold child announcements. In the
+separate trial the client sent `subagents: {}`. That lets the server expose children. It need never do so. There's no
+corresponding server flag. The first `subagent_update` is the evidence, and even then some work can stay on the parent.
+Google's [ACP server guide](https://antigravity.google/docs/cli/acp/) makes no commitment to expose children in either
+mode.
+
+For a server that exposes children, the protocol distinguishes ownership, assignments and activity.
+
+- An announcement's `params.sessionId` names the immediate parent. Its `update.sessionId` identifies a child
+  conversation that can take more work. This distinguishes siblings and preserves nesting. Tool updates can interleave
+  across sessions. A call ID is local to its session. A tool's optional `session` reference can link the operation to a
+  child, including a wait on an existing child. A role (`description`) or reference alone doesn't identify an
+  assignment. A `session_message` can name the parent as `senderSessionId` and link both views via `senderMessageId` and
+  `recipientMessageId`. Use only an explicit assignment link. Otherwise use a neutral label. Never match by timing,
+  order or spawn text.
+- The parent's update reports the child's foreground state when known. `running` can outlast a parent reply.
+  `requires_action` says someone needs to act. `idle` allows reuse and needn't give a reason. `unknown` reports lost
+  visibility. Attribute permission requests by their own session ID, including a parent's request to delegate. Keep the
+  original request with its source even across reuse. A state change grants no authority to answer or cancel.
+- On disconnect, drop any claim of current activity. Reconnect through the parent and discard old child state and
+  capabilities. With `session/load`, only updates after the successful response can confirm current state. With
+  `session/resume`, updates can be current even before the response, but discard them on failure. Restoration is
+  provider-dependent. Missing evidence leaves the outcome unknown.
+
+Advertising support would commit the client to handling child requests, session messages and method restrictions even
+outside a parent turn. No child history is needed for this investigation.
+
+### What the hooks add
+
+The ACP guide lists only workspace `.agents/hooks.json` and global `~/.gemini/config/hooks.json`. The
+[native hook reference](https://antigravity.google/docs/hooks/) explicitly includes custom ACP clients in the CLI's
+discovery and execution model, including installed plugins. The
+[CLI plugin guide](https://antigravity.google/docs/plugins/) lists `~/.gemini/config/plugins/`. The
+[discovery guide](https://antigravity.google/docs/customization-discovery/) also lists workspace `.agents/plugins/`. The
+ACP flag list gives no per-launch hook file. CLI settings aren't a hook location.
+
+- A delivered event identifies a conversation by UUID. From CLI 1.5.22, `rootConversationId` equals `conversationId` at
+  the root and identifies the top ancestor otherwise. Given a known root, distinct IDs can distinguish concurrent child
+  conversations even without an assignment. They don't tell us the immediate parent of a nested child, whether the child
+  is on its first assignment or which ACP session ID corresponds to the UUID.
+- Native `SessionStart` describes a new conversation without promising every child start or identifying reuse.
+  `PreToolUse` and `PostToolUse` can identify the reporting conversation's tool and arguments. One `invoke_subagent` can
+  take multiple prompts. Its call ID identifies the call. The post-hook result is replaceable text, with no documented
+  mapping from each prompt to a child UUID. Don't parse it. `send_message` doesn't specify a UUID format for
+  `Recipient`. `manage_subagents` can take `ConversationIds` for management operations, but its arguments don't confirm
+  delivery, reuse or termination.
+- A child's `Stop` reports the end of an execution loop. A hook can even request continuation. On the parent,
+  `fullyIdle: false` can mean a background command is still running. It doesn't identify a child. `true` covers the
+  agent, background commands and asynchronous tasks. The reference doesn't say whether that includes subagents. No hook
+  here identifies an outstanding approval. A tool about to run may never need one.
+- A timed-out user hook can lose an event while execution continues. The reference gives no complete roster, replay
+  guarantee or generation marker that would separate delayed reports from fresh work after a supervisor or app restart.
+  `executionNum` counts execution attempts. It cannot establish freshness across reconnects.
+
+Don't carry the native fields over to [portable plugin hooks](https://antigravity.google/docs/build-plugins/). Their
+`session_id` names the root even for a child's tool. They omit child starts and limit Stop to normal top-level
+completion.
+
+### Why the existing capture hook can't supply the rows
+
+Farhelm's opt-in Antigravity terminal integration installs a global plugin under `~/.gemini/config/plugins/farhelm/`
+(`agent_kind/antigravity.rs` and `persistent_hooks.rs`). SessionStart and Stop call the stable forwarder without
+`--announce`, credentials or a session ID in the files. Disabling setup leaves the files in place. A globally enabled
+plugin can therefore run outside the intended session. Launch must work without it.
+
+The reporter in `crates/farhelm/src/hook.rs` rejects marked children, but its Antigravity parser supplies no child
+marker and ignores the root ID. It answers with `{}` even on failure. The supervisor's `hook_report.rs` keeps only the
+latest Antigravity report per session. A same-process child can overwrite the parent's report before the terminal
+integration checks the transcript and rejects the child. A single slot can't preserve concurrent activity or recover
+missed events. Keep it separate. Direct sessions get their restart identity over the protocol and refuse hook capture
+even if that plugin runs.
+
+Farhelm currently ignores updates with a known different session ID and cancels such permission requests. Changing the
+initialization flag alone would lose child activity. Only an outstanding protocol permission request puts the ACP
+session in Waiting at the supervisor. The app separately shows blocked sessions as Waiting. Preserve the actual request
+and choices. Treat activity as untrusted display data, never as permission to act. Farhelm's own reattachment can
+recover recorded state, but cannot reconstruct events the agent never supplied.
+
+### What transfers to other harnesses
+
+The [Codex app-server](https://learn.chatgpt.com/docs/app-server) v2 API separates a collaboration call from the thread
+that can outlive it. Associate a prompt only with an explicit target or new thread ID. Loaded threads can report status
+changes without a message. Use the thread, turn and item on the approval request. After a gap, `thread/read` can check a
+known thread's status. `notLoaded` leaves its outcome unknown. With experimental APIs enabled, `thread/list` can filter
+by `parentThreadId` for children or `ancestorThreadId` for descendants. Resuming the parent alone doesn't guarantee that
+list or redelivery of child requests.
+
+The [Claude Agent SDK for TypeScript](https://code.claude.com/docs/en/agent-sdk/typescript) reports `local_agent` tasks.
+SDK 0.3.292+ distinguishes runs of one `task_id` by `run_id`. Use `tool_use_id` for the call link when present. A
+background task can outlive the call and report tools via `task_progress` without an assistant message. Use
+`canUseTool`'s optional `agentID` for permission origin. With that SDK and Claude Code 2.1.203+, `reinitialize()` on a
+running CLI can redeliver pending requests and refresh the background task set. The explicit pending-request list
+requires 2.1.268+. Deduplicate by request ID. The snapshot excludes foreground work. Reset the set on CLI restart.
+
+### Decisions before planning pinned rows
+
+Continue the transcript and timing work on their own evidence. Revisit rows when the target version exposes ACP children
+with current state. [Subagents stabilized](https://agentclientprotocol.com/announcements/subagents-stabilized) on
+2026-11-20. Reassess before negotiating [ACP v2 Preview](https://agentclientprotocol.com/announcements/acp-v2-preview),
+where clients must handle children even though agents still choose whether to expose them. Check support in the
+integration (R-48XTJ) and handle child requests before advertising the capability. Don't require assignment links to
+show a confirmed active child.
+
+The alternative for review is whether a best-effort record of observed child activity would be useful even though it
+can't say who's still working. The recommendation is to skip it. It would need an approved source of events. The
+terminal opt-in doesn't authorize ACP setup (R-C30Z4). No workspace writes, trust changes, new Settings switch,
+persistent plugin or edits to vendor configuration or records are authorized. A documented one-launch option that left
+vendor state alone would avoid persistent installation, but wouldn't fix lost events. Bring any new setup or exception
+to the maintainer before planning it.
