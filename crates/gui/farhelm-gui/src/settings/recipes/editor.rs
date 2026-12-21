@@ -1,4 +1,4 @@
-//! One recipe's editor, drawn in place of the Recipes list: Back, Name, Size, the Software base cards with each base's
+//! One recipe's editor, drawn in place of the Recipes list: Back, Name, Size when applicable, Software with each base's
 //! fields and the requirements note, Ubuntu packages and Tunnels; and its answers, Delete, Cancel and Save, which
 //! Settings pins at the bottom of its dialog rather than letting them scroll with the fields.
 //!
@@ -383,6 +383,7 @@ impl Editor {
         let codex = self.choices.drafted(Agent::Codex, cx);
         Draft {
             name: self.name.text(cx),
+            saved_size: self.baseline.saved_size,
             cpus: self.cpus.text(cx),
             memory_gb: self.memory_gb.text(cx),
             disk_gb: self.disk_gb.text(cx),
@@ -578,12 +579,25 @@ impl Editor {
         cx.notify();
     }
 
-    /// A Software card was chosen.
-    fn choose_base(&mut self, base: Base, cx: &mut Context<Self>) {
+    /// Keep valid size edits when hiding the card. If the edit was incomplete, switching back
+    /// should offer the saved size again (or the same editable defaults as a new recipe).
+    fn choose_base(&mut self, base: Base, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
         self.base = base;
+        let draft = self.draft(cx);
+        if !draft.recipe_base().requires_size() && draft.size().is_err() {
+            self.cpus
+                .state
+                .set_text(self.baseline.cpus.clone(), window, cx);
+            self.memory_gb
+                .state
+                .set_text(self.baseline.memory_gb.clone(), window, cx);
+            self.disk_gb
+                .state
+                .set_text(self.baseline.disk_gb.clone(), window, cx);
+        }
         cx.notify();
     }
 
@@ -948,8 +962,8 @@ impl Render for Editor {
                 )
                 .chosen(Some(self.base))
                 .disabled(busy)
-                .on_change(move |&base, _, cx| {
-                    let _ = weak.update(cx, |editor, cx| editor.choose_base(base, cx));
+                .on_change(move |&base, window, cx| {
+                    let _ = weak.update(cx, |editor, cx| editor.choose_base(base, window, cx));
                 })
         };
         let cards = if in_settings {
@@ -1103,6 +1117,7 @@ impl Render for Editor {
                 "Can't be changed later. Hosts refer to their recipe by name. Lowercase letters, digits and hyphens.",
                 cx,
             )));
+        let base = self.draft(cx).recipe_base();
         let size_heading = if in_settings {
             crate::settings::card::heading("Size", Some("Tensorlake sandboxes only"), None, cx)
         } else {
@@ -1132,7 +1147,7 @@ impl Render for Editor {
                 "Optional. Separated by spaces or new lines. Changes take effect at the next recipe build.",
                 cx,
             ))
-            .child(choices::help(environment_ui::recipe_build_help(&self.draft(cx).recipe_base()), cx)),
+            .child(choices::help(environment_ui::recipe_build_help(&base), cx)),
             in_settings, cx);
         let tunnels = editor_group(
             caption_with_dot(
@@ -1163,17 +1178,14 @@ impl Render for Editor {
                 cx,
             ))
             .child(name)
-            .child(size)
+            .children(base.requires_size().then_some(size))
             .child(software)
             .child(tunnels)
             .children(self.credential_blocks(cx))
-            .children(self.saved.is_some().then(|| {
-                choices::help(
-                    "Size changes apply to new Tensorlake sandboxes. Base and package changes take effect on the next \
-                     build. Tunnel, endpoint, and credential changes apply to existing sandboxes and containers the \
-                     next time they connect.",
-                    cx,
-                )
-            }))
+            .children(
+                self.saved
+                    .is_some()
+                    .then(|| choices::help(environment_ui::recipe_edit_help(&base), cx)),
+            )
     }
 }

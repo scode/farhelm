@@ -17143,14 +17143,27 @@ mod tests {
     /// one path that registers, builds and cleans up environments; an agent
     /// must not get a second, weaker implementation of it.
     ///
-    /// Spec: after Allow the task registers the environment, asks the
+    /// Spec: a container-only recipe needs no sandbox size, including on
+    /// the agent path. After Allow the task registers the environment, asks the
     /// provider to prepare the recipe (here refused by the stand-in), and on
     /// that failure removes the environment it registered and reports
     /// "Not launched." with the provider's reason to the agent.
     #[farhelm_testtrace::test]
     async fn an_allowed_environment_launch_runs_the_launch_task() {
         let (h, local, _, containers) = container_fleet().await;
-        put_recipe(&h, "dev").await;
+        let mut save = crate::environment::recipes::tests_support::save();
+        save.base = farhelm_proto::recipes::RecipeBase::ContainerImage {
+            reference: "example.test/team/dev".into(),
+            user: "dev".into(),
+        };
+        save.size = None;
+        let saved = h
+            .store
+            .create_tensorlake_recipe("dev".into(), save)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.size, None);
         let before = owned_rows(&h).await;
         let _gui = h.manager.ui_seat().hold();
         let handler = HelmAgentRequests::for_state(&h.state);
@@ -17505,7 +17518,7 @@ mod tests {
                 state.snapshot = Some(crate::tensorlake::build::BuiltSnapshot {
                     id: "fixture-snapshot".into(),
                     base: recipe.base.clone(),
-                    disk_gb: recipe.size.disk_gb,
+                    disk_gb: recipe.size.unwrap().disk_gb,
                     packages: recipe.packages.clone(),
                     ..Default::default()
                 });

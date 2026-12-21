@@ -288,6 +288,9 @@ where a later entry describes one of those decisions at more length, it repeats 
   suspend (Stop & suspend when narrow). While suspended, the toolbar and row menu keep that action visible but disabled
   beside Resume.
 
+- 2026-12-21 (R-BDE4P, R-RK2HF, R-X40DV, R-QRKZW) In the `recipe-place-readiness` plan's “Maintainer decisions” the
+  maintainer chose to hide sizing where it doesn't apply. A base that supports both providers still requires a size.
+
 ## Durability and upgrades
 
 - 2026-10-10 (R-XJFA6, R-5CAC5): confirmed that the cleanup and resume rules cover single ordinary failures, accepting

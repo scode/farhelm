@@ -237,6 +237,8 @@ impl ProviderHandle {
     }
 
     /// Register the launch's cleanup owner before preparation or creation.
+    /// Only sandbox registration consumes the validated recipe size. A
+    /// container has no allocation even when the recipe retains a size.
     /// Host-backed images have no observed account yet; their provider records
     /// it atomically with the selected install facts before sending run.
     pub(crate) async fn register_session(
@@ -244,7 +246,7 @@ impl ProviderHandle {
         name: String,
         recipe: String,
         place: Place,
-        size: farhelm_proto::recipes::RecipeSize,
+        size: Option<farhelm_proto::recipes::RecipeSize>,
         pin: Option<PlacePin>,
     ) -> anyhow::Result<HostId> {
         if let Some(pin) = &pin {
@@ -261,7 +263,8 @@ impl ProviderHandle {
                         entry: Default::default(),
                         sandbox: name,
                         recipe,
-                        resources: size,
+                        resources: size
+                            .ok_or_else(|| anyhow::anyhow!("the recipe has no sandbox size"))?,
                     })
                     .await
             }

@@ -142,9 +142,8 @@ fn new_sandbox_help_keeps_both_timeouts_and_deletion_visible() {
     });
 }
 
-/// R-X40DV: after New sandbox, "Recipe lists its options with a cube mark and CPU and memory size", and "A recipe
-/// without a built snapshot is disabled with No snapshot yet". A disabled option that could still be chosen would only
-/// lead to a refused press. Specified: in New sandbox with a usable account, the open Recipe list shows `plain` as
+/// R-X40DV. This recipe supports Tensorlake but has no snapshot yet. Letting the user choose it would only lead
+/// to a refused press. In New sandbox with a usable account, the open Recipe list shows `plain` as
 /// "plain · 2 CPUs · 4 GB memory · No snapshot yet", unavailable, and with the mark (how the select draws a mark and
 /// refuses an unavailable option is the component's, `components::tests::select`).
 #[gpui::test]
@@ -485,7 +484,8 @@ fn create_and_launch_sends_the_size_shown_before_a_catalog_edit(cx: &mut TestApp
             .size
     });
     assert_eq!(
-        live_size.cpus, 4,
+        live_size.unwrap().cpus,
+        4,
         "the pushed edit has reached the live catalog"
     );
     assert_eq!(

@@ -5679,11 +5679,11 @@ mod tests {
             "farhelm-sess-test-sealed".into(),
             "dev".into(),
             Place::TensorlakeAccount,
-            RecipeSize {
+            Some(RecipeSize {
                 cpus: 2,
                 memory_gb: 4,
                 disk_gb: 20,
-            },
+            }),
             None,
         )
         .await

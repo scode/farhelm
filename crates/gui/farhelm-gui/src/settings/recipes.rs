@@ -130,33 +130,35 @@ fn build_command(name: &str) -> Result<Command, PathError> {
 
 // ---- What a row says -----------------------------------------------------------------------------------------------
 
-/// The one-line summary under a recipe's name: size, base, package count, then the tunnel count only when there are
-/// tunnels, so choosing a recipe shows what its next build will contain. The old `recipe_summary`'s words, except that
-/// the managed base is "Managed Ubuntu", as the editor's card and R-Q2B1R name it: the old "Tensorlake Ubuntu" dated
-/// from before the base ran on Podman too, and read as Tensorlake-only on a recipe used for containers.
+/// Settings and Add host describe the same recipe. A saved size only appears if it could
+/// apply to a new sandbox. In particular, Add host can still have a recipe selected after
+/// its base has changed to a container image.
 pub(crate) fn summary(view: &RecipeView) -> String {
     let plural = |count: usize, one: &str, many: &str| {
         format!("{count} {}", if count == 1 { one } else { many })
     };
-    let mut parts = vec![
-        format!("{} CPU", view.size.cpus),
-        format!("{} GB RAM", view.size.memory_gb),
-        format!("{} GB disk", view.size.disk_gb),
-    ];
-    parts.push(match &view.base {
-        RecipeBase::ManagedUbuntu => "base: Managed Ubuntu".into(),
-        RecipeBase::TensorlakeImage { image } => format!("base: your image {image}"),
+    let mut parts = Vec::new();
+    if let Some(size) = view.applicable_size() {
+        parts.extend([
+            format!("{} CPU", size.cpus),
+            format!("{} GB RAM", size.memory_gb),
+            format!("{} GB disk", size.disk_gb),
+        ]);
+    }
+    let base: String = match &view.base {
+        RecipeBase::ManagedUbuntu => "Base: Managed Ubuntu".into(),
+        RecipeBase::TensorlakeImage { image } => format!("Base: your image {image}"),
         RecipeBase::TensorlakeSnapshot { snapshot_id } => {
-            format!("base: your snapshot {snapshot_id}")
+            format!("Base: your snapshot {snapshot_id}")
         }
         RecipeBase::ContainerImage { reference, user } => {
-            format!("base: container image {reference} as {user} (Podman only)")
+            format!("Base: container image {reference} as {user}")
         }
-    });
+    };
+    let providers = crate::environment_ui::recipe_providers(&view.base);
+    parts.push(format!("{base} ({providers})"));
     parts.push(plural(view.packages.len(), "package", "packages"));
-    if !view.tunnels.is_empty() {
-        parts.push(plural(view.tunnels.len(), "tunnel", "tunnels"));
-    }
+    parts.push(plural(view.tunnels.len(), "tunnel", "tunnels"));
     parts.join(" · ")
 }
 
@@ -381,7 +383,10 @@ pub(super) fn snapshot_status(
                 "Packages changed since this snapshot was built; rebuild it to apply them",
             ));
         }
-        if view.size.disk_gb < snapshot.disk_gb {
+        if view
+            .applicable_size()
+            .is_some_and(|size| size.disk_gb < snapshot.disk_gb)
+        {
             lines.push(Line::app("disk",
                 Tone::Warning,
                 format!(

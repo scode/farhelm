@@ -18,7 +18,8 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-X0WAW: Recipes live in one helm-wide catalog under Settings → **Recipes** and describe both session environments and
   Tensorlake sandboxes added as hosts.
 - R-BDE4P: A recipe has a base, optional Ubuntu packages, Claude Code and Codex auth choices, an optional named GitHub
-  token and outbound tunnels; its size applies only to Tensorlake.
+  token and outbound tunnels. Tensorlake-capable bases require a valid size. A container-only recipe needs no size. It
+  keeps any saved size for a later switch back. Podman ignores it.
 - R-88WM4: Base support: managed Ubuntu works on both providers; Tensorlake image/snapshot bases are Tensorlake-only;
   container images are Podman-only and offer no snapshot build; unsupported recipes show disabled.
 - R-SJ36M: Farhelm builds on every supported base, adding packages, Claude Code and Codex before saving the snapshot or
@@ -73,9 +74,10 @@ Tensorlake hosts in the tensorlake-hosts part.
 
 **The recipe editor**
 
-- R-RK2HF: The recipe editor keeps Name, Size, Software, Tunnels, GitHub and Agents in separate cards; Size is for
-  Tensorlake sandboxes (layout in detail).
-- R-KRYVV: Recipe size is labelled **Tensorlake sandboxes only**.
+- R-RK2HF: The editor keeps Name, Software, Tunnels, GitHub and Agents in separate cards. Show the separate Size card
+  only for Tensorlake-capable bases. Keep valid size edits across switches. Otherwise restore the saved size or editable
+  defaults when switching back (layout in detail).
+- R-KRYVV: When shown, the editor's Size card is labelled **Tensorlake sandboxes only**.
 - R-S9FHB: The editor's Software block offers managed Ubuntu, Tensorlake image and snapshot bases, and a container image
   with login user, each with its providers, plus packages.
 - R-XSY62: A custom base must run systemd as init, allow passwordless sudo, be Ubuntu or Debian with apt and include
@@ -111,8 +113,8 @@ Tensorlake hosts in the tensorlake-hosts part.
   and stops at the first missing base requirement (steps in detail).
 - R-1927H: While a build runs the recipe row names its step ("step 5 of 9"); afterwards it shows build time and agent
   versions, or the failed step and reason with Retry.
-- R-1Q83D: The recipe row warns when the base or packages changed since the build, and when the disk is now smaller than
-  the snapshot's.
+- R-1Q83D: The recipe row warns when the base or packages changed since the build. For a Tensorlake-capable base it also
+  warns when the disk is now smaller than the snapshot's.
 - R-9JRSS: A rebuild replaces the snapshot only once the new one is recorded, then deletes the old one; hosts already
   started from it keep running.
 - R-ZT96Z: A failed build leaves the previous snapshot in use and deletes its builder and the builder's snapshots.
@@ -199,10 +201,13 @@ review
 
 ### R-BDE4P: What a recipe holds
 
-The size is CPUs, memory in GB and disk in GB, all whole numbers.
+The size is CPUs, memory in GB and disk in GB, all whole numbers. Managed Ubuntu needs a size even if the user only
+launches containers. Switching to a container image keeps any saved size for a later switch back.
 
 enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::wire_shapes_are_tagged_and_saves_are_strict,
-test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::sizes_are_bounded_and_non_zero
+test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::sizes_are_bounded_and_non_zero,
+test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::recipe_size_follows_base_support,
+test:crates/farhelm-helm/src/store/config_bundle.rs::scrubbed_bundles_keep_optional_recipe_sizes
 
 ### R-88WM4: Which providers each base supports
 
@@ -404,6 +409,7 @@ The software choices are a two-by-two grid. Each agent's mark precedes the mode 
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::each_base_card_shows_its_fields_and_keeps_every_bases_text,
+test:crates/gui/farhelm-gui/src/settings/recipes/draft_tests.rs::container_sizes_survive_base_changes_without_inventing_one,
 review
 
 ### R-KRYVV: Size is Tensorlake-only

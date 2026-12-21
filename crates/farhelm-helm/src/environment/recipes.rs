@@ -151,14 +151,17 @@ pub(crate) struct ResolvedEndpoint {
 ///
 /// Never crosses the HTTP boundary; [`Self::view`] is the only way out.
 /// Rows are written only through [`Self::saved`], so a stored recipe has
-/// passed `check_recipe` with this build's or an older build's rules. Older
+/// passed `check_recipe` with this build's or an older build's rules.
+/// Reads recheck size against the current bounds. Tightening them would
+/// require migrating existing rows to keep the catalog readable. Older
 /// rows could also carry `claude_login_credential` / `codex_login_credential`;
 /// schema 107 strips both, and decoding ignores unknown fields regardless.
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Recipe {
-    /// Tensorlake alone uses these limits. A Podman build keeps the choice
-    /// intact for a later Tensorlake launch of the same shared recipe.
-    pub(crate) size: RecipeSize,
+    /// Only a container-only base may omit size. A Podman build ignores
+    /// any saved choice, which survives a later switch back to Tensorlake.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) size: Option<RecipeSize>,
     pub(crate) base: RecipeBase,
     pub(crate) packages: Vec<String>,
     pub(crate) claude: Option<StoredEndpoint>,
@@ -168,6 +171,17 @@ pub(crate) struct Recipe {
 }
 
 impl Recipe {
+    /// Builders and host plans need concrete resources. Base compatibility
+    /// is checked separately because recovery can still use a recorded host's
+    /// allocation after its recipe switches to a container image.
+    pub(crate) fn sandbox_size(&self) -> anyhow::Result<RecipeSize> {
+        let size = self
+            .size
+            .ok_or_else(|| anyhow::anyhow!("the recipe has no sandbox size"))?;
+        farhelm_proto::recipes::check_size(size).map_err(anyhow::Error::msg)?;
+        Ok(size)
+    }
+
     /// Validate and normalize choices without resolving secret values. The caller
     /// checks credential references inside its write transaction. Packages keep
     /// their given order with exact duplicates removed.
@@ -691,14 +705,25 @@ struct UnreadableRecipe {
 
 /// Identify the failed definition even when it is one row of a listing.
 fn decode_spec(name: &str, json: &str) -> anyhow::Result<Recipe> {
-    serde_json::from_str(json).map_err(|diagnostic| {
-        UnreadableRecipe {
-            name: name.into(),
-            part: "a definition",
-            diagnostic,
-        }
-        .into()
-    })
+    // Keep older definitions readable without applying today's entire save
+    // validator. Making size optional must still reject a missing allocation
+    // for a base that can launch a sandbox, including on the agent path.
+    serde_json::from_str::<Recipe>(json)
+        .and_then(|recipe| {
+            recipe
+                .base
+                .check_recipe_size(recipe.size)
+                .map_err(<serde_json::Error as serde::de::Error>::custom)?;
+            Ok(recipe)
+        })
+        .map_err(|diagnostic| {
+            UnreadableRecipe {
+                name: name.into(),
+                part: "a definition",
+                diagnostic,
+            }
+            .into()
+        })
 }
 
 impl HelmStore {
@@ -781,6 +806,7 @@ impl HelmStore {
     }
 
     /// Replace the definition of the existing recipe `name` with `save`.
+    /// An omitted size on a container-only base keeps the last saved size.
     ///
     /// Credential references are admitted in the same immediate transaction as
     /// the write. Only `spec_json` and `updated_at` change; the build state in `state_json`
@@ -807,11 +833,14 @@ impl HelmStore {
                 let Some(stored) = stored else {
                     return Ok(Err(Refusal::Missing));
                 };
-                decode_spec(&name, &stored)?;
-                let spec = match Recipe::saved(save) {
+                let previous = decode_spec(&name, &stored)?;
+                let mut spec = match Recipe::saved(save) {
                     Ok(spec) => spec,
                     Err(reason) => return Ok(Err(Refusal::Invalid(reason))),
                 };
+                // Only a container-only edit can omit size. Validate first so
+                // an old value cannot stand in for a required choice.
+                spec.size = spec.size.or(previous.size);
                 if let Some(refusal) = check_credentials(&tx, &spec)? {
                     return Ok(Err(refusal));
                 }
@@ -1254,11 +1283,11 @@ pub(crate) mod tests_support {
     /// A small valid Ubuntu recipe, with packages to witness layer preservation.
     pub(crate) fn save() -> RecipeSave {
         RecipeSave {
-            size: RecipeSize {
+            size: Some(RecipeSize {
                 cpus: 2,
                 memory_gb: 4,
                 disk_gb: 20,
-            },
+            }),
             base: RecipeBase::ManagedUbuntu,
             packages: vec!["git".into(), "ripgrep".into()],
             claude: None,

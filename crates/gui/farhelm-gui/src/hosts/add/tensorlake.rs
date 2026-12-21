@@ -82,7 +82,7 @@ const NOT_SENT: &str = "Not connected to the helm — couldn't load Tensorlake s
 /// the helm's rule allows no underscore in a recipe name (`farhelm_proto::recipes::check_recipe_name`).
 const NEW_RECIPE: &str = "__new__";
 
-/// The provider for this form. Availability here is determined by recipe base alone.
+/// A compatible recipe with a valid size can proceed even before it has a snapshot.
 const TENSORLAKE: ProviderUi = ProviderUi(ProviderKind::Tensorlake);
 /// A retained choice can outlive the catalog entry it came from.
 const MISSING_RECIPE: &str = "This recipe was removed. Choose another one.";
@@ -460,7 +460,7 @@ impl TensorlakeForm {
             .as_ref()
             .and_then(|store| store.read(cx).collections().get::<RecipeView>(name))
         {
-            Some(recipe) => TENSORLAKE.base_refusal(recipe),
+            Some(recipe) => TENSORLAKE.creation_refusal(recipe),
             None => Some(MISSING_RECIPE.to_owned()),
         }
     }
@@ -531,7 +531,7 @@ impl TensorlakeForm {
         .options(recipes.iter().map(|recipe| {
             // A recipe Tensorlake can run says what choosing it does; one it cannot names itself and shows the reason
             // beside its label, since "create the sandbox from" would promise something Continue then refuses.
-            match TENSORLAKE.base_refusal(recipe) {
+            match TENSORLAKE.creation_refusal(recipe) {
                 Some(reason) => SelectOption::new(
                     recipe.name.clone(),
                     recipe.name.clone(),

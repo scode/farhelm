@@ -17,7 +17,7 @@
 //! before a launch takes its pill's verb and every one of its failures from here (`wake_words`). Settings takes its
 //! provider lists from here too ([`skip_session_confirmations_help`] and [`IDLE_AUTO_SUSPEND`]).
 
-use farhelm_proto::recipes::{RecipeBase, RecipeView};
+use farhelm_proto::recipes::{RecipeBase, RecipeSize, RecipeView};
 use farhelm_proto::tensorlake::{Settings, SshKeyStatus};
 use farhelm_proto::ui_channel::HostView;
 use farhelm_proto::{LaunchTarget, LifecycleDirection, Place, ProviderKind, SuspendCause};
@@ -488,7 +488,7 @@ impl ProviderUi {
 
     /// Why the launcher cannot create this provider's environment from `recipe`, or `None` when it can, in the old
     /// app's order (`ProviderUi::recipe_refusal` and `sandbox_sessions::recipe_refusal` at the reference commit, worded
-    /// as they were): a base the provider cannot run, then what the provider's account still lacks, then what the
+    /// as they were): a base the provider cannot run or a missing required size, then what the account lacks, then what the
     /// recipe itself lacks. A Tensorlake sandbox needs an API key, Farhelm's local SSH key and a built snapshot ("No
     /// snapshot yet"); a container place builds a missing image on first launch, so Podman needs nothing more.
     ///
@@ -501,7 +501,7 @@ impl ProviderUi {
         recipe: &RecipeView,
         account: Result<&Settings, &str>,
     ) -> Option<String> {
-        self.base_refusal(recipe)
+        self.creation_refusal(recipe)
             .or_else(|| self.account_refusal(account))
             .or_else(|| self.artifact_refusal(recipe))
     }
@@ -511,7 +511,19 @@ impl ProviderUi {
     /// snapshot even while Farhelm's SSH key was missing, so the chosen recipe's refusal then names the key to create
     /// rather than leaving no recipe chosen (kept by the launcher area on 2026-11-16).
     pub(crate) fn recipe_pickable(self, recipe: &RecipeView) -> bool {
-        self.base_refusal(recipe).is_none() && self.artifact_refusal(recipe).is_none()
+        self.creation_refusal(recipe).is_none() && self.artifact_refusal(recipe).is_none()
+    }
+
+    /// Both Add host and a session launch need a complete definition before they can ask for
+    /// consent. Templates only name a base-compatible recipe for later.
+    pub(crate) fn creation_refusal(self, recipe: &RecipeView) -> Option<String> {
+        self.base_refusal(recipe).or_else(|| match self.0 {
+            ProviderKind::Tensorlake => recipe
+                .applicable_size()
+                .is_none()
+                .then(|| "Set a valid sandbox size in Settings → Recipes".to_owned()),
+            ProviderKind::Podman => None,
+        })
     }
 
     /// What this provider's account must hold before the launcher creates anything there. A sandbox needs the
@@ -580,18 +592,15 @@ impl ProviderUi {
         }
     }
 
-    /// How the launcher's Recipe select lists a recipe for this provider: with the provider's mark and the recipe's
-    /// CPU and memory, or by name alone (`None`). R-X40DV: after New sandbox, "Recipe lists options with cube
-    /// mark and size", which the old select did not draw; no rule names either for a container's
-    /// recipes, so they keep the old names alone. The size uses the words a sandbox host's details line uses.
+    /// New sandbox keeps the cube on disabled rows too, but a dormant size would suggest a
+    /// container image could run there. New container lists only names.
     pub(crate) fn recipe_listing(self, recipe: &RecipeView) -> Option<RecipeListing> {
         match self.0 {
             ProviderKind::Tensorlake => Some(RecipeListing {
                 mark: self.mark(),
-                size: format!(
-                    "{} CPUs · {} GB memory",
-                    recipe.size.cpus, recipe.size.memory_gb
-                ),
+                size: recipe
+                    .applicable_size()
+                    .map(|size| format!("{} CPUs · {} GB memory", size.cpus, size.memory_gb)),
             }),
             ProviderKind::Podman => None,
         }
@@ -623,9 +632,9 @@ impl ProviderUi {
         }
     }
 
-    /// What the launcher asks before it creates this provider's environment from `recipe`, or `None` when it creates
-    /// one without asking. The question discloses size, billing and deletion (R-1FQYB) and distinguishes
-    /// the two idle timers (R-NV79D).
+    /// What the launcher asks for a recipe that passed the creation checks. An unusable size
+    /// cannot yield a question or a confirmed request. The question discloses size, billing and
+    /// deletion (R-1FQYB) and distinguishes the two idle timers (R-NV79D).
     ///
     /// A sandbox bills from the moment it exists, so its question is asked unless `account`, as the launcher read it,
     /// has that setting on. The launcher may have read it a while ago: a setting turned off since is caught by the
@@ -642,11 +651,13 @@ impl ProviderUi {
                 if account.is_ok_and(|account| account.create_without_asking) {
                     return None;
                 }
+                let size = recipe.applicable_size()?;
                 Some(CreationQuestion {
                     title: "Create a sandbox for this session?",
+                    resources: size,
                     size: format!(
                         "{} CPU · {} GB memory · {} GB disk",
-                        recipe.size.cpus, recipe.size.memory_gb, recipe.size.disk_gb
+                        size.cpus, size.memory_gb, size.disk_gb
                     ),
                     consequence: "The sandbox bills while running. Suspend preserves its processes and files, and only \
                                   snapshot storage bills while suspended. While Farhelm is connected, it suspends idle \
@@ -1244,6 +1255,16 @@ pub(crate) fn skip_session_confirmations_help() -> &'static str {
     }
 }
 
+/// A recipe can support a provider even when there are no eligible hosts.
+/// Conversely, a host can still have images from a previous base.
+pub(crate) fn recipe_providers(base: &RecipeBase) -> &'static str {
+    match base.sole_provider() {
+        Some(ProviderKind::Tensorlake) => "Tensorlake only",
+        Some(ProviderKind::Podman) => "Podman only",
+        None => "Tensorlake and Podman",
+    }
+}
+
 /// The recipe editor's help under its packages for a recipe on `base`: what Farhelm adds and what the build leaves at
 /// each place that can run the base. Managed Ubuntu runs everywhere, so its words name both artifacts; a base only one
 /// provider runs takes that provider's words ([`ProviderUi::recipe_build_help`]). Decided here, with the provider
@@ -1259,6 +1280,20 @@ pub(crate) fn recipe_build_help(base: &RecipeBase) -> &'static str {
         }
         RecipeBase::ContainerImage { .. } => ProviderUi(ProviderKind::Podman).recipe_build_help(),
     }
+}
+
+/// A base change doesn't retire hosts made from the previous base. Keep the reconnection
+/// guidance for both kinds of hosts even when the editor no longer offers Size.
+pub(crate) fn recipe_edit_help(base: &RecipeBase) -> String {
+    let size = if base.requires_size() {
+        "Size changes apply to new Tensorlake sandboxes. "
+    } else {
+        ""
+    };
+    format!(
+        "{size}Base and package changes take effect on the next build. Tunnel, endpoint, and credential changes \
+         apply to existing sandboxes and containers the next time they connect."
+    )
 }
 
 /// What the launcher's footer and progress pill name a new environment by: [`target_label`], with a container host
@@ -1302,8 +1337,8 @@ pub(crate) struct LaunchPlaceNote {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RecipeListing {
     pub(crate) mark: Icon,
-    /// "2 CPUs · 4 GB memory".
-    pub(crate) size: String,
+    /// "2 CPUs · 4 GB memory" when this base has a usable size.
+    pub(crate) size: Option<String>,
 }
 
 /// The launcher's note on registering Farhelm's SSH key with the provider's account, as
@@ -1324,6 +1359,8 @@ pub(crate) struct RegistrationNote<'a> {
 /// is host text and so is not part of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CreationQuestion {
+    /// Exactly the allocation the answer authorizes, even after another catalog push.
+    pub(crate) resources: RecipeSize,
     /// The question's title and accessible name.
     pub(crate) title: &'static str,
     /// The recipe's size, "2 CPU · 4 GB memory · 20 GB disk", as the recipe stood when the question was worded.

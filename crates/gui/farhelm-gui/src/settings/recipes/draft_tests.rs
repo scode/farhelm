@@ -10,11 +10,11 @@ use super::*;
 fn saved_view() -> RecipeView {
     RecipeView {
         name: "rust-dev".into(),
-        size: RecipeSize {
+        size: Some(RecipeSize {
             cpus: 4,
             memory_gb: 8,
             disk_gb: 50,
-        },
+        }),
         base: RecipeBase::ManagedUbuntu,
         packages: vec!["git".into(), "ripgrep".into()],
         claude: Some(EndpointView {
@@ -52,6 +52,35 @@ fn reopening_a_container_base_preserves_its_reference_and_user() {
     let save = draft.to_save().unwrap();
     assert_eq!(save.base, view.base);
     assert_eq!(save.packages, ["git", "jq"]);
+}
+
+/// Container edits must neither erase an earlier allocation choice nor turn the editor's
+/// defaults into a stored choice. A switch to managed Ubuntu needs usable fields either way.
+#[test]
+fn container_sizes_survive_base_changes_without_inventing_one() {
+    let mut view = saved_view();
+    view.base = RecipeBase::ContainerImage {
+        reference: "ubuntu:24.04".into(),
+        user: "dev".into(),
+    };
+    for size in [view.size, Some(DEFAULT_SIZE), None] {
+        view.size = size;
+        let mut draft = Draft::from_view(&view);
+        draft.packages = "jq".into();
+        assert_eq!(draft.to_save().unwrap().size, size);
+        draft.base = Base::TensorlakeUbuntu;
+        assert_eq!(
+            draft.to_save().unwrap().size,
+            Some(size.unwrap_or(DEFAULT_SIZE))
+        );
+        draft.disk_gb = "70".into();
+        draft.base = Base::ContainerImage;
+        assert_eq!(draft.to_save().unwrap().size.unwrap().disk_gb, 70);
+        draft.disk_gb = "0".into();
+        assert_eq!(draft.to_save().unwrap().size, size);
+        draft.base = Base::TensorlakeUbuntu;
+        assert!(draft.to_save().is_err());
+    }
 }
 
 /// Edit followed by Save must be a no-op on the helm: a draft that lost a field on the way in would silently stop

@@ -26,8 +26,9 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 
 **Launching in a new sandbox**
 
-- R-X40DV: After New sandbox, Recipe lists options with cube mark and size; no snapshot, no API key or no readable SSH
-  key disables a recipe.
+- R-X40DV: After New sandbox, Recipe lists options with a cube mark. Show size only for Tensorlake-capable bases. No
+  snapshot, no API key or no readable SSH key disables a recipe. A container-only recipe stays unavailable with its
+  reason and no size.
 - R-DHHS2: Once Farhelm's SSH key exists, New sandbox shows the copyable key-registration command and says Farhelm
   cannot check registration.
 - R-8N38Y: A sandbox session launch never starts a missing software snapshot build; Add host keeps its build-if-missing
@@ -243,12 +244,13 @@ enforced_by: review
 
 ### R-X40DV: Choosing a recipe
 
-After **New sandbox** is chosen in the host picker, Recipe lists its options with a cube mark and CPU and memory size. A
-recipe without a built snapshot is disabled with **No snapshot yet**. A missing API key, or an absent or unreadable
-local Farhelm SSH key, also disables it.
+After **New sandbox** is chosen in the host picker, Recipe shows CPUs and memory for each base Tensorlake can run.
+Without a built snapshot such a recipe is disabled with **No snapshot yet**. A missing API key, or an absent or
+unreadable local Farhelm SSH key, also disables it. A saved size on a container-only recipe stays hidden.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::sandbox_recipes_are_listed_with_their_mark_size_and_refusal,
+test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_container_base_never_lists_sandbox_resources,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::entering_new_sandbox_chooses_the_first_built_recipe_and_names_the_missing_key,
 test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order
 

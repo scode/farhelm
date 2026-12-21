@@ -4215,11 +4215,11 @@ async fn lifecycle_holds_end_tunnels_and_resume_reads_the_recipe_again() {
         Arc::new(crate::tensorlake::prepared::UnavailablePreparer),
     )));
     let mut recipe = RecipeSave {
-        size: RecipeSize {
+        size: Some(RecipeSize {
             cpus: 2,
             memory_gb: 4,
             disk_gb: 20,
-        },
+        }),
         packages: vec![],
         base: RecipeBase::TensorlakeImage {
             image: "tensorlake/ubuntu-systemd".into(),

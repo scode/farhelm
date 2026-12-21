@@ -13,6 +13,8 @@
 //!   different credential selection is.
 //! - **Every base keeps its own text.** Switching bases never loses what was typed for another base; only the selected
 //!   base is sent. Packages belong to every base.
+//! - **Size can be dormant.** A container-only recipe keeps a valid size for later. Without one, the
+//!   defaults stay local until the user chooses a base that needs them or edits them.
 //! - **Each agent keeps its endpoint draft.** An agent's endpoint and its mode are separate fields, and only the
 //!   selected mode's choice is sent (R-R7KJH: switching between None and API endpoint retains the endpoint draft, but
 //!   saving persists only the selected choice). Credentials are names from the catalog; no secret is ever part of a
@@ -21,7 +23,7 @@
 //!   nothing the user did not touch, the credential choices included.
 
 use farhelm_proto::recipes::{
-    RecipeBase, RecipeSave, RecipeSize, RecipeView, check_recipe, parse_packages,
+    RecipeBase, RecipeSave, RecipeSize, RecipeView, check_recipe, check_size, parse_packages,
 };
 
 use crate::components::tunnel::TunnelDraft;
@@ -44,6 +46,9 @@ pub(in crate::settings) enum Base {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::settings) struct Draft {
     pub(in crate::settings) name: String,
+    /// The initial size can be absent even though the editor has filled in defaults. An unrelated
+    /// edit to a container recipe must preserve that absence as well as any saved dormant size.
+    pub(super) saved_size: Option<RecipeSize>,
     pub(in crate::settings) cpus: String,
     pub(in crate::settings) memory_gb: String,
     pub(in crate::settings) disk_gb: String,
@@ -61,15 +66,23 @@ pub(in crate::settings) struct Draft {
     pub(in crate::settings) tunnels: Vec<TunnelDraft>,
 }
 
+/// The same editable starting point for a new recipe and a saved one with no prior size.
+const DEFAULT_SIZE: RecipeSize = RecipeSize {
+    cpus: 2,
+    memory_gb: 4,
+    disk_gb: 20,
+};
+
 impl Draft {
     /// A new recipe's starting values: a small size inside the Usage Credits plan's limits, and Tensorlake Ubuntu with
     /// no extra packages.
     pub(in crate::settings) fn new_recipe() -> Self {
         Self {
             name: String::new(),
-            cpus: "2".into(),
-            memory_gb: "4".into(),
-            disk_gb: "20".into(),
+            saved_size: None,
+            cpus: DEFAULT_SIZE.cpus.to_string(),
+            memory_gb: DEFAULT_SIZE.memory_gb.to_string(),
+            disk_gb: DEFAULT_SIZE.disk_gb.to_string(),
             base: Base::TensorlakeUbuntu,
             packages: String::new(),
             image: String::new(),
@@ -90,9 +103,12 @@ impl Draft {
     pub(in crate::settings) fn from_view(view: &RecipeView) -> Self {
         let mut draft = Self::new_recipe();
         draft.name = view.name.clone();
-        draft.cpus = view.size.cpus.to_string();
-        draft.memory_gb = view.size.memory_gb.to_string();
-        draft.disk_gb = view.size.disk_gb.to_string();
+        draft.saved_size = view.size.filter(|size| check_size(*size).is_ok());
+        if let Some(size) = draft.saved_size {
+            draft.cpus = size.cpus.to_string();
+            draft.memory_gb = size.memory_gb.to_string();
+            draft.disk_gb = size.disk_gb.to_string();
+        }
         draft.packages = view.packages.join("\n");
         match &view.base {
             RecipeBase::ManagedUbuntu => {
@@ -121,12 +137,9 @@ impl Draft {
         draft
     }
 
-    /// The save request this draft describes, or the first problem a user can fix in the form, checked with the same
-    /// rules the helm applies. Only the selected base is sent; package text belongs to every base, while hidden image
-    /// and snapshot text stays local to the editing session. The name is not checked here: an existing recipe's never
-    /// changes, and the editor checks a new one first. Messages are lowercase like the helm's; the caller capitalizes
-    /// them.
-    pub(in crate::settings) fn to_save(&self) -> Result<RecipeSave, String> {
+    /// A complete size the editor can carry across a base change. Use the same bounds as Save so a
+    /// hidden field can't hold up a container edit with an error the user has no way to fix.
+    pub(super) fn size(&self) -> Result<RecipeSize, String> {
         let number = |text: &str, what: &str| {
             text.trim()
                 .parse::<u32>()
@@ -137,7 +150,25 @@ impl Draft {
             memory_gb: number(&self.memory_gb, "memory")?,
             disk_gb: number(&self.disk_gb, "disk")?,
         };
+        check_size(size)?;
+        Ok(size)
+    }
+
+    /// The save request this draft describes, or the first problem a user can fix in the form. The
+    /// editor checks a new name separately. Only the selected base's text goes on the wire.
+    /// A size the user changed can go dormant, but never persist untouched defaults for a recipe
+    /// with no size. Typing those same defaults counts as leaving them
+    /// untouched. An incomplete edit leaves the last saved size alone.
+    pub(in crate::settings) fn to_save(&self) -> Result<RecipeSave, String> {
         let base = self.recipe_base();
+        let size = if base.requires_size() {
+            Some(self.size()?)
+        } else {
+            self.size()
+                .ok()
+                .filter(|size| *size != DEFAULT_SIZE || self.saved_size.is_some())
+                .or(self.saved_size)
+        };
         let tunnels = self
             .tunnels
             .iter()

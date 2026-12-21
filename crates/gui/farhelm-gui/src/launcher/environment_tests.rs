@@ -720,13 +720,12 @@ fn in_sandbox(recipe: &str) -> LaunchDraft {
     draft
 }
 
-/// R-X40DV: "A recipe without a built snapshot is disabled with No snapshot yet. A missing API key, or an absent or
-/// unreadable local Farhelm SSH key, also disables it." A sandbox launched without them only fails minutes later at the
-/// helm, so each is said before the press, and one at a time in the old launcher's order, so the user fixes the first
-/// thing first. Specified: a sandbox of a built recipe says "Loading Tensorlake settings…" while the account read is
+/// R-X40DV. When several prerequisites are missing, keep the old launcher's refusal order so the user knows
+/// what to fix first. Waiting for the helm to refuse the launch can cost minutes.
+/// A sandbox of a built recipe says "Loading Tensorlake settings…" while the account read is
 /// out, the read's own words once it failed, the API key before the SSH key when both are missing, then "Create
 /// Farhelm's SSH key in Settings → Tensorlake", then the helm's reason for an unreadable key written escaped (it is the
-/// helm's text); with the key ready, an unbuilt recipe says "No snapshot yet", a base Tensorlake cannot run says so
+/// helm's text). With the key ready, an unbuilt recipe says "No snapshot yet", a base Tensorlake cannot run says so
 /// before any account reason, and a built recipe launches.
 #[test]
 fn a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order() {
@@ -819,6 +818,54 @@ fn the_registration_note_needs_a_readable_key() {
         ProviderUi(ProviderKind::Podman).registration_note(Some(&made)),
         None
     );
+}
+
+/// New sandbox still lists a container-only base with its mark and reason. Even a saved
+/// dormant size must not be shown or offered for confirmation.
+#[test]
+fn a_container_base_never_lists_sandbox_resources() {
+    let sandbox = ProviderUi(ProviderKind::Tensorlake);
+    let mut boxed = recipe(
+        "boxed",
+        json!({ "kind": "container_image", "reference": "ubuntu", "user": "dev" }),
+    );
+    assert!(boxed.size.is_some());
+    for size in [boxed.size, None] {
+        boxed.size = size;
+        assert_eq!(sandbox.recipe_listing(&boxed).unwrap().size, None);
+        assert_eq!(
+            sandbox
+                .recipe_refusal(&boxed, Err(LOADING_ACCOUNT))
+                .as_deref(),
+            Some("This recipe's base cannot run as a sandbox")
+        );
+        assert_eq!(
+            sandbox.creation_question(&boxed, Err(LOADING_ACCOUNT)),
+            None
+        );
+        assert!(ProviderUi(ProviderKind::Podman).recipe_pickable(&boxed));
+    }
+}
+
+/// A stale or incomplete catalog cannot authorize an allocation by falling through the
+/// ordinary skip path. Template authoring still needs only the name and compatible base.
+#[test]
+fn a_built_sandbox_recipe_needs_a_valid_size_before_consent() {
+    let sandbox = ProviderUi(ProviderKind::Tensorlake);
+    let mut ready = built("ready");
+    assert!(sandbox.recipe_pickable(&ready));
+    let mut invalid = ready.size.unwrap();
+    invalid.cpus = 0;
+    for size in [None, Some(invalid)] {
+        ready.size = size;
+        assert!(sandbox.base_refusal(&ready).is_none());
+        assert!(!sandbox.recipe_pickable(&ready));
+        assert!(sandbox.creation_refusal(&ready).unwrap().contains("size"));
+        assert_eq!(
+            sandbox.creation_question(&ready, Err(LOADING_ACCOUNT)),
+            None
+        );
+    }
 }
 
 /// R-H5QV0: launching a sandbox asks first, "Only "Create Tensorlake sandboxes without asking" skips the sandbox

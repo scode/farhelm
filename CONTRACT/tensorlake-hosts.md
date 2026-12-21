@@ -94,8 +94,9 @@ the environments-sandbox-sessions part.
   without an API key the form points to Settings → Tensorlake.
 - R-KVEEM: The inline recipe editor opens at **New recipe**, focuses Name, keeps Cancel and Save in the pinned footer,
   and has no Recipes back button.
-- R-QRKZW: Help under Name distinguishes the host name from the generated `farhelm-host-…` sandbox name; Recipe shows
-  the recipe's size, base, package and tunnel counts.
+- R-QRKZW: Help under Name distinguishes the host name from the generated `farhelm-host-…` sandbox name. Recipe shows
+  the base, package and tunnel counts, and size only for Tensorlake-capable bases. A container-only recipe stays
+  unavailable with its reason and no size.
 - R-HW2HV: Continue opens the setup confirmation **Create Tensorlake sandbox · <Name>** with size, numbered steps, Copy
   plan and a billing callout (contents in detail).
 - R-AFB81: **Back** returns to Name and Recipe without creating anything; the next Continue obtains a fresh plan.
@@ -426,10 +427,11 @@ test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::the_inline_editor
 
 ### R-QRKZW: Name help and the recipe summary
 
-Recipe uses the same control styling as Name; the summary sits beneath it.
+Recipe uses the same control styling as Name. The summary sits beneath it and omits any dormant size.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::the_recipe_choice_offers_the_catalog_shows_the_summary_and_keeps_a_vanished_choice,
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::an_incompatible_recipe_stays_visible_and_blocks_continue,
 review
 
 ### R-HW2HV: The sandbox setup confirmation

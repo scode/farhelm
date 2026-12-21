@@ -449,7 +449,7 @@ impl RecipeBuilds {
             builder: builder_name(&tag, name),
             key,
             access,
-            size: spec.size,
+            size: spec.sandbox_size().map_err(StartRefusal::Storage)?,
             base: spec.base,
             packages: spec.packages,
             events,
@@ -514,7 +514,7 @@ impl RecipeBuilds {
             && let Some(snapshot) = state.snapshot
         {
             anyhow::ensure!(
-                snapshot.disk_gb <= frozen.size.disk_gb,
+                snapshot.disk_gb <= frozen.sandbox_size()?.disk_gb,
                 "the recipe's snapshot needs a larger disk; increase the recipe's disk size or rebuild its snapshot"
             );
             return Ok(snapshot.id);
@@ -560,7 +560,7 @@ impl RecipeBuilds {
             anyhow::anyhow!("the snapshot build ended without a snapshot; run setup again")
         })?;
         anyhow::ensure!(
-            snapshot.disk_gb <= frozen.size.disk_gb,
+            snapshot.disk_gb <= frozen.sandbox_size()?.disk_gb,
             "the recipe's snapshot needs a larger disk; increase the recipe's disk size or rebuild its snapshot"
         );
         Ok(snapshot.id)
@@ -1592,7 +1592,7 @@ impl RecipeBuilds {
             sandbox: preparer_name(&tag, name),
             key,
             access,
-            size: frozen.size,
+            size: frozen.sandbox_size()?,
             events,
             progress,
             cancel: cancel_rx,
