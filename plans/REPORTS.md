@@ -2,4 +2,3 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`antigravity-subagent-event-contract`](reports/antigravity-subagent-event-contract.report.md) landed 2026-12-21 in #5844: Establish which documented Antigravity subagent events Farhelm can rely on before planning pinned rows
