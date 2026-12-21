@@ -37,6 +37,11 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Make research and investigation plans record findings in the effort brief by default.** Update
+  `plans/.agents/planning.md` and `plans/.agents/executing.md` so plans whose purpose is research or investigation write
+  their documented findings directly into the linked effort brief in their PR by default, rather than leaving the brief
+  untouched until plan review. Ordinary code plans keep leaving the brief to review.
+
 ## Plan follow-ups
 
 - **Step 1c: auto-suspend idle billed environments.** Part of finishing Wave 1 in one planning sitting (order
@@ -88,18 +93,18 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 - **Audit Antigravity (ACP) against its documented interfaces.** Check the existing adapter, including permission modes
   and prompts during a turn. Bring unsupported assumptions to the maintainer before changing behavior. Effort:
-  `efforts/direct-agent-experience.md`.
+  `efforts/direct-agent-experience.md`. Plan: `plans/queue/antigravity-acp-interface-audit.md`.
 - **Make an Antigravity (ACP) turn easy to follow.** Give the running operation one line, group routine exploration,
   show edits and command results compactly and leave failures visible. Preserve the reader's place and manual folds.
   Keep approvals and the draft visible together. Change the voice layout only after voice dictation lands. Effort:
-  `efforts/direct-agent-experience.md`.
+  `efforts/direct-agent-experience.md`. Plan: `plans/queue/antigravity-acp-turn-transcript.md`.
 - **Show reply ages and elapsed work in Antigravity (ACP).** Distinguish time since a reply from time spent on the turn,
   a tool and an outstanding approval. Keep the times meaningful across reattachment and missing history. Effort:
-  `efforts/direct-agent-experience.md`.
+  `efforts/direct-agent-experience.md`. Plan: `plans/queue/antigravity-acp-turn-timing.md`.
 - **Establish which Antigravity subagent events Farhelm can rely on.** Check the documented ACP and hook contracts for
   identity, attribution and lifecycle. Record the supported minimum and any gaps in the effort before planning pinned
   rows. Don't install hooks during this investigation. Child history is out of scope. Effort:
-  `efforts/direct-agent-experience.md`.
+  `efforts/direct-agent-experience.md`. Plan: `plans/queue/antigravity-subagent-event-contract.md`.
 
 - **Make the main agent tab closeable like any other terminal tab.** Allow closing the main agent tab on its own while
   keeping the session and any open shell tabs alive, with Restart/Replace recreating the agent tab and its only special
