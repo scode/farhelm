@@ -35,6 +35,26 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
+- **Revisit keeping a Tensorlake sandbox awake while a voice recording is open.** On 2026-12-21 the landing monitor
+  answered a block on your behalf. Idle auto-suspend did not count an open voice recording as activity, so a sandbox
+  could suspend while the user was speaking and the recording was thrown away without a word. The plan now has the
+  desktop app tell the helm while a recording is open, and idle auto-suspend waits until it ends. That costs a protocol
+  bump and up to 10 more billed minutes. The alternative was to accept the gap and only show a notice when a suspension
+  discards a recording. From plan `voice-dictated-prompts`.
+
+- **Revisit showing a notice when a host suspension ends a voice recording.** On 2026-12-21 the landing monitor answered
+  a block on your behalf. A suspension that still happens during a recording (the user's own Suspend, say) now ends it
+  with a notice saying it was discarded because the host was suspended. The alternative was to discard it silently, as
+  the plan's rules would otherwise have done. From plan `voice-dictated-prompts`.
+
+- **Revisit holding back voice prompts from a terminal agent whose status reads waiting or unknown.** On 2026-12-21 the
+  landing monitor answered a block on your behalf. After a voice upload, Farhelm pastes the prompt into a terminal agent
+  and presses Enter. If the agent opened its own permission prompt during the upload, that Enter could approve a tool
+  call the user never saw. The plan now types nothing when the session reads waiting (it shows the uploaded recording's
+  path instead) and pastes without Enter when it reads unknown, so agents whose status always reads unknown never get
+  the automatic Enter. The alternative was to keep the automatic Enter and record the gap as accepted. From plan
+  `voice-dictated-prompts`.
+
 ## Immediate
 
 - **Make research and investigation plans record findings in the effort brief by default.** Update
