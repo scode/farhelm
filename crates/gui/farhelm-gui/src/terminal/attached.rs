@@ -2341,7 +2341,23 @@ impl Render for AttachedTerminal {
         let tunnel_notice = tunnels::notice_line(&self.tunnels, window, cx);
         // The attachments' strip, over the bottom right of the grid's area: it takes no room, so it never resizes the
         // program, and no pointer, so the grid under it keeps every gesture.
-        let attachment_strip = self.attachments.read(cx).strip(cx);
+        // While dictating, stack both in the same absolute box. A failure
+        // can wrap to several lines and must not cover the Send button.
+        let voice = crate::voice::overlay::for_surface(cx.entity_id(), cx).filter(|_| !self.inert);
+        let attachment_strip = self.attachments.read(cx).strip(voice.is_some(), cx);
+        let bottom = match voice {
+            Some(status) => Some(
+                crate::voice::overlay::indicator(
+                    status,
+                    crate::voice::overlay::Placement::Terminal,
+                    window,
+                    cx,
+                )
+                .children(attachment_strip)
+                .into_any_element(),
+            ),
+            None => attachment_strip,
+        };
         // The refused click's explanation and the tunnel notice, stacked at the top of the grid's area so neither
         // hides the other. Drawn outside the grid's element: a press on the notice's Dismiss must not also be a press
         // on the terminal (a selection, a mouse report, a link under it), and its button must not sit inside the
@@ -2519,7 +2535,7 @@ impl Render for AttachedTerminal {
                     .children(self.frame.map(|color| host_frame(color, cx)))
                     .child(body)
                     .children(overlay)
-                    .children(attachment_strip),
+                    .children(bottom),
             )
             .children(placeholder)
             // Over the screen and the frame, and after the grid's area in Tab's order (see the module docs).

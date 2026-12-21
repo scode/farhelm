@@ -18,6 +18,96 @@ use std::cell::RefCell;
 
 use super::{SceneState, session_at_age};
 
+/// Freeze both sides of the first-buffer transition. The host band should
+/// remain visible around the glow and the toggle controls should fit beside
+/// the meter, including with a name long enough to truncate. A disconnected
+/// input must still offer the picker. The time limit leaves only a notice.
+pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyElement {
+    use crate::voice::{controller::Phase, overlay};
+    let listening = Phase::Listening {
+        since: ticker::wall_now(cx),
+        level: Default::default(),
+    };
+    let pane = |id: &'static str, phase: &Phase, audio: Option<(u64, f32)>| {
+        div()
+            .id(id)
+            .relative()
+            .flex_1()
+            .w_full()
+            .bg(theme::color(theme::DARK.bg_0))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .border(px(4.))
+                    .border_color(theme::color(theme::DARK.accent)),
+            )
+            .child(overlay::draw(
+                phase,
+                audio.is_some(),
+                match phase {
+                    Phase::Note(_) => None,
+                    Phase::Error(_) => Some("Unavailable".into()),
+                    Phase::Opening | Phase::Listening { .. } => {
+                        Some("Studio USB Microphone".into())
+                    }
+                },
+                overlay::Placement::Terminal,
+                1.,
+                audio,
+                cx,
+            ))
+    };
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(pane("opening", &Phase::Opening, None))
+        .child(pane("listening", &listening, Some((78, 0.25))))
+        .child(pane(
+            "disconnected",
+            &Phase::Error(
+                "Microphone disconnected. Choose another microphone or System Default.".into(),
+            ),
+            None,
+        ))
+        .child(pane(
+            "limit",
+            &Phase::Note("10-minute limit reached. Preparing your recording for upload.".into()),
+            None,
+        ))
+        // The direct agent reserves space in the column. Hands-free controls
+        // must fit there even before the first buffer gives us a meter.
+        .child(
+            div()
+                .id("above-composer")
+                .w_full()
+                .flex_none()
+                .bg(theme::color(theme::DARK.bg_0))
+                .child(overlay::draw(
+                    &Phase::Opening,
+                    true,
+                    Some("System Default".into()),
+                    overlay::Placement::AboveComposer {
+                        clock: None,
+                        asking: false,
+                    },
+                    1.,
+                    None,
+                    cx,
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .child(overlay::Picker(None)),
+        )
+        .into_any_element()
+}
+
 /// Keep the fake fleet and both columns alive for each capture. The scene view owns the window's focus and layers.
 struct WelcomePaneScene {
     sidebar: Entity<Sidebar>,

@@ -1,8 +1,8 @@
 //! The open session's details bar: the slim row under its terminal that names the session, with its status, title,
-//! host, age, managed-checkout mark, directory and command line, in that order.
+//! host, age, managed-checkout mark, directory, command line and (on macOS) microphone picker.
 //!
-//! R-F7DP1: "The bottom bar is about one tab-strip row high and shows status, session name, host, age, the branch mark
-//! when present, directory and command line, in that order", and "The branch mark is the managed-checkout branch mark."
+//! R-F7DP1 keeps the bar about one tab-strip row high. The microphone picker stays at the right edge even
+//! when the copy fields have given up all their width.
 //! Ported from the old app's `.session-details` (`session_view.rs` and `app.css` at the reference commit).
 //!
 //! Here's the TLDR of the rules:
@@ -53,7 +53,7 @@
 //!   checkout is, the session's own folder when it differs, and what happens to the checkout when its last session is
 //!   deleted.
 //! - **Keyboard order.** The bar is drawn after the terminal, so its two copy fields follow the top row and the
-//!   terminal in Tab's order, as R-HD5JQ asks. Nothing else in the bar takes focus.
+//!   terminal in Tab's order, as R-HD5JQ asks. On macOS the microphone picker follows both fields.
 //!
 //! What the bar shows is decided by [`Details::of`], a pure function of the session's row, the registry and the clock,
 //! so tests read it without a window; [`bar`] only lays it out. The one thing it keeps is the copy fields'
@@ -434,7 +434,10 @@ pub(crate) fn bar(details: Details, copies: &Copies, pulse: u64, cx: &App) -> Di
                 .checkout
                 .map(|checkout| checkout_mark(CHECKOUT_ID, checkout, palette)),
         )
-        .child(copy_fields(details.directory, details.command, copies));
+        .child(copy_fields(details.directory, details.command, copies))
+        .when(cfg!(target_os = "macos"), |row| {
+            row.child(crate::voice::overlay::Picker(None))
+        });
     div()
         .relative()
         .flex_none()

@@ -2238,8 +2238,6 @@ mod voice {
         cx.run_until_parked();
         let (main, cx) = test_support::open_view(cx, MainView::new);
         let pane = cx.update(|_, cx| main.read(cx).session_pane().clone());
-        // Only the fake recorder gets a trigger until the recording indicator ships.
-        cx.update(|window, cx| pane.update(cx, |_, cx| voice::controller::register(window, cx)));
         let mut fleet = Fleet {
             cx,
             helm,
@@ -2326,6 +2324,193 @@ mod voice {
         assert!(interactions(&mut fleet.helm).is_empty());
         assert!(fleet.input(0).is_empty());
         assert!(transfers.take().is_empty());
+    }
+
+    /// The pill must announce real readiness without resizing the PTY.
+    /// A refused choice leaves that same recording live and cancellable.
+    #[gpui::test]
+    fn voice_pill_waits_for_ready_and_keeps_the_mic_after_refusal(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        fleet.opened.borrow_mut()[0].0.received();
+        assert!(fleet.cx.update(controller::press));
+        fleet.cx.update(controller::release);
+        settle(fleet.cx);
+        assert_eq!(
+            test_support::label(fleet.cx, "voice-readiness").as_deref(),
+            Some("Opening microphone…")
+        );
+        assert!(test_support::label(fleet.cx, "voice-send").is_some());
+        assert!(
+            test_support::frame(fleet.cx)
+                .iter()
+                .any(|node| node.element_id.as_deref() == Some("voice-readiness")
+                    && node.role == Some(gpui::Role::Status))
+        );
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Ready)
+            .unwrap();
+        settle(fleet.cx);
+        assert_eq!(
+            test_support::label(fleet.cx, "voice-readiness").as_deref(),
+            Some("Listening — speak now")
+        );
+        assert!(
+            !fleet.opened.borrow_mut()[0]
+                .0
+                .received()
+                .iter()
+                .any(|r| matches!(r, FakeTerminalRequest::Resize { .. }))
+        );
+        // The preference write shares the ordered lane with opening the session.
+        crate::session_list::tests::acknowledge_commands(&mut fleet.helm);
+        settle(fleet.cx);
+        click(fleet.cx, "voice-input");
+        assert_eq!(
+            test_support::label(fleet.cx, "voice-device-usb").as_deref(),
+            Some("USB")
+        );
+        click(fleet.cx, "voice-device-usb");
+        settle(fleet.cx);
+        let (id, body) = test_support::one_command(
+            &mut fleet.helm,
+            farhelm_helm_client::Method::Put,
+            "/api/preferences",
+        );
+        assert_eq!(body, serde_json::json!({"voice_input_device_uid":"usb"}));
+        assert!(!mic.starts.borrow()[0].stopped.get());
+        fleet.helm.reply(id, 400, None);
+        settle(fleet.cx);
+        assert!(fleet.cx.update(|_, cx| {
+            crate::notices::posted(cx)
+                .iter()
+                .any(|notice| matches!(notice, crate::notices::Notice::VoiceInputFailed(_)))
+        }));
+        assert!(!mic.starts.borrow()[0].stopped.get());
+        click(fleet.cx, "voice-cancel");
+        settle(fleet.cx);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert!(test_support::label(fleet.cx, "voice-readiness").is_none());
+        assert!(transfers.take().is_empty());
+    }
+
+    /// Both pickers write the same preference. A push can arrive before the
+    /// reply, but only the successful reply to our choice may stop the old
+    /// stream and start another one on the chosen device.
+    fn check_live_switch(
+        cx: &mut TestAppContext,
+        choose: impl FnOnce(&mut VisualTestContext),
+    ) -> (Fleet<'_>, Rc<Mic>, FakeTransfers) {
+        let (mut fleet, mic, transfers) = live(cx);
+        fleet.cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        settle(fleet.cx);
+        assert!(fleet.cx.update(controller::press));
+        fleet.cx.update(controller::release);
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Ready)
+            .unwrap();
+        crate::session_list::tests::acknowledge_commands(&mut fleet.helm);
+        settle(fleet.cx);
+        assert_eq!(mic.starts.borrow()[0].uid, None);
+        assert_eq!(
+            test_support::label(fleet.cx, "voice-readiness").as_deref(),
+            Some("Listening — speak now")
+        );
+        choose(fleet.cx);
+        settle(fleet.cx);
+        let (id, body) = test_support::one_command(
+            &mut fleet.helm,
+            farhelm_helm_client::Method::Put,
+            "/api/preferences",
+        );
+        assert_eq!(body, serde_json::json!({"voice_input_device_uid":"usb"}));
+        let prefs = preferences_state(farhelm_proto::ui_channel::Preferences {
+            visit_history: vec!["a".into()],
+            welcome_seen: Some(true),
+            voice_input_device_uid: Some("usb".into()),
+            ..Default::default()
+        });
+        fleet.helm.push(CollectionChanges {
+            collection: Collection::Preferences,
+            meta: prefs.meta,
+            upsert: prefs.entries,
+            remove: Vec::new(),
+        });
+        settle(fleet.cx);
+        assert!(!mic.starts.borrow()[0].stopped.get());
+        fleet.helm.reply(id, 200, None);
+        settle(fleet.cx);
+        assert!(mic.starts.borrow()[0].stopped.get());
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Finished {
+                samples: vec![1],
+                capped: false,
+            })
+            .unwrap();
+        settle(fleet.cx);
+        assert_eq!(mic.starts.borrow().len(), 2);
+        assert_eq!(mic.starts.borrow()[1].uid.as_deref(), Some("usb"));
+        (fleet, mic, transfers)
+    }
+
+    /// The recording pill must switch the current prompt, even though
+    /// its menu has already closed by the time the save completes.
+    #[gpui::test]
+    fn voice_pill_switches_the_live_microphone_after_save(cx: &mut TestAppContext) {
+        let (fleet, _, _) = check_live_switch(cx, |cx| {
+            click(cx, "voice-input");
+            click(cx, "voice-device-usb");
+        });
+        fleet.cx.update(|_, cx| controller::cancel(cx));
+        settle(fleet.cx);
+    }
+
+    /// Settings takes focus from the terminal. Its microphone choice
+    /// still applies to a hands-free recording running behind the dialog,
+    /// including a retry of the same input after it failed to open.
+    #[gpui::test]
+    fn voice_settings_switches_the_live_microphone_after_save(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = check_live_switch(cx, |cx| {
+            click(cx, "app-settings-toggle");
+            click(cx, "settings-section-voice");
+            click(cx, "settings-voice-device");
+            click(cx, "settings-voice-device-option-usb");
+        });
+
+        // A saved device and an open device are different things. After a
+        // failed switch, choosing the saved input again must retry it and
+        // keep the first segment, even though the preference hasn't changed.
+        mic.starts.borrow()[1]
+            .events
+            .try_send(VoiceEvent::Failed("Disconnected.".into()))
+            .unwrap();
+        settle(fleet.cx);
+        click(fleet.cx, "settings-voice-device");
+        click(fleet.cx, "settings-voice-device-option-usb");
+        let (id, body) = test_support::one_command(
+            &mut fleet.helm,
+            farhelm_helm_client::Method::Put,
+            "/api/preferences",
+        );
+        assert_eq!(body, serde_json::json!({"voice_input_device_uid":"usb"}));
+        fleet.helm.reply(id, 200, None);
+        settle(fleet.cx);
+        assert_eq!(mic.starts.borrow().len(), 3);
+        assert_eq!(mic.starts.borrow()[2].remaining, MAX_SAMPLES - 1);
+        assert_eq!(mic.starts.borrow()[2].uid.as_deref(), Some("usb"));
+        mic.starts.borrow()[2]
+            .events
+            .try_send(VoiceEvent::Ready)
+            .unwrap();
+        settle(fleet.cx);
+        assert!(fleet.cx.update(|_, cx| {
+            let status = controller::status(cx).unwrap();
+            status.toggle && matches!(status.phase, controller::Phase::Listening { .. })
+        }));
+        fleet.cx.update(|_, cx| controller::cancel(cx));
+        settle(fleet.cx);
     }
 
     /// A held key can outlast the tap deadline before the device opens.
@@ -2546,10 +2731,8 @@ mod voice {
         }));
         agent.replay_complete();
         settle(cx);
-        let view = cx.update(|window, cx| {
+        let view = cx.update(|_, cx| {
             let pane = main.read(cx).session_pane().clone();
-            // As in live(), enable the shortcut for the fake recorder.
-            pane.update(cx, |_, cx| controller::register(window, cx));
             let (_, set) = pane.read(cx).voice_set(cx).unwrap();
             set.read(cx).main().direct_agent().unwrap().clone()
         });
@@ -3175,12 +3358,13 @@ mod voice {
     }
 
     /// A failed switch can hold real audio even with the microphone off.
-    /// Escape, blur and leaving the session must each remove the retry, so
-    /// choosing a device later cannot open it or send stale samples.
+    /// Offer Cancel but hide Send so a partial prompt can't be sent. Cancel, Escape,
+    /// blur and leaving the session must each remove the retry, so choosing
+    /// a device later cannot open it or send stale samples.
     #[gpui::test]
     fn voice_paused_audio_is_discarded_on_escape_blur_or_switch(cx: &mut TestAppContext) {
         let (fleet, mic, mut transfers) = live(cx);
-        for index in 0..3 {
+        for index in 0..4 {
             assert!(terminal_focused(fleet.cx));
             assert!(fleet.cx.update(controller::press));
             fleet.cx.update(controller::release);
@@ -3199,9 +3383,12 @@ mod voice {
                 controller::status(cx).unwrap().phase,
                 controller::Phase::Error(_)
             )));
+            assert!(fleet.cx.update(|_, cx| controller::active(cx)));
+            assert!(test_support::label(fleet.cx, "voice-send").is_none());
             match index {
                 0 => keys(fleet.cx, "escape"),
                 1 => fleet.cx.update(|_, cx| controller::blur(cx)),
+                2 => click(fleet.cx, "voice-cancel"),
                 _ => click(fleet.cx, "session-row-b"),
             }
             settle(fleet.cx);

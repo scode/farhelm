@@ -5908,9 +5908,9 @@ impl DirectAgentView {
         )
     }
 
-    /// Fit a long draft to the whole pane. Basing the cap on the remaining transcript height would make it
-    /// depend on the editor's own height. Changing it when a warning arrives could grow the transcript and
-    /// clamp a scrolled-up reader to the bottom (R-Q76YA).
+    /// Fit a long draft to the whole pane less any voice status. Basing the cap on the remaining transcript
+    /// height would make it depend on the editor's own height. Changing it when a warning arrives could grow
+    /// the transcript and clamp a scrolled-up reader to the bottom (R-Q76YA).
     fn fit_composer(&mut self, height: Pixels, cx: &mut Context<Self>) {
         let Some(composer) = &mut self.composer else {
             return;
@@ -6836,15 +6836,35 @@ impl Render for DirectAgentView {
         // even before the first warning. Growing a short transcript when the menu opens or an offer is refused can
         // clamp a scrolled-up reader to the bottom. The room is kept across the transcript and the upload strip
         // together, since the menu opens over the strip (see `STRIP_ROOM`).
-        let reserve = self.transcript.ask().is_some()
+        let asking = self.transcript.ask().is_some();
+        let reserve = asking
             && self
                 .composer
                 .as_ref()
                 .is_some_and(|editor| editor.room_for_menu);
+        // Keep the recording inside the slash menu's anchor so the menu can't cover its controls.
+        // Like the draft it stays in full view while the transcript and permission details shrink.
+        let voice = crate::voice::overlay::for_surface(cx.entity_id(), cx).filter(|_| !self.inert);
+        let voice_room = voice.as_ref().map_or(0., |status| {
+            crate::voice::overlay::composer_room(&status.phase, asking)
+        });
         let prompt_area = div()
             .flex()
             .flex_col()
             .min_h_0()
+            .children(voice.map(|status| {
+                crate::voice::overlay::indicator(
+                    status,
+                    crate::voice::overlay::Placement::AboveComposer {
+                        clock: self.clock.as_ref(),
+                        asking,
+                    },
+                    window,
+                    cx,
+                )
+                // Keep the indicator at the controls' line height even at maximum terminal zoom.
+                .line_height(px(17.))
+            }))
             .children(self.ask_bar(window, cx))
             .children(warnings)
             .children(self.clear_notes());
@@ -6882,7 +6902,7 @@ impl Render for DirectAgentView {
                 window.defer(cx, move |_, cx| {
                     let measured = view
                         .update(cx, |view, cx| {
-                            view.fit_composer(bounds.size.height, cx);
+                            view.fit_composer(bounds.size.height - px(voice_room), cx);
                             view.measured.clone()
                         })
                         .ok()

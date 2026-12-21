@@ -942,6 +942,12 @@ static SCENES: &[Scene] = &[
         setup: session_toolbar_setup,
     },
     Scene {
+        name: "voice-input",
+        size: (640., 600.),
+        draw: voice_input,
+        setup: no_setup,
+    },
+    Scene {
         name: "session-details-bar",
         size: (644., 368.),
         draw: session_details_bars,
@@ -1874,6 +1880,18 @@ static SCENES: &[Scene] = &[
         size: (800., 830.),
         draw: settings_edited,
         setup: settings_credential_editor_setup,
+    },
+    Scene {
+        name: "settings-voice",
+        size: (800., 830.),
+        draw: empty,
+        setup: settings_voice_setup,
+    },
+    Scene {
+        name: "settings-voice-rebinding",
+        size: (800., 830.),
+        draw: empty,
+        setup: settings_voice_rebinding_setup,
     },
     Scene {
         name: "settings-terminal",

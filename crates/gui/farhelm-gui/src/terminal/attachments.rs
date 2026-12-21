@@ -54,7 +54,7 @@ use gpui::{
     AnyElement, App, Bounds, ClipboardEntry, ClipboardItem, Context, Div, ElementId, EventEmitter,
     Global, Image, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task,
-    Window, canvas, div, fill, point, px, relative, size,
+    Window, canvas, div, fill, point, prelude::FluentBuilder as _, px, relative, size,
 };
 
 use crate::components::{Ring, Role, scroll_stop};
@@ -308,7 +308,12 @@ const INTERRUPTED_UNKNOWN_TEXT: &str =
 /// reason, which holds the same here). Bottom right and as wide as its text, at most 80% of the terminal, because the
 /// cursor's row is at the bottom and its right end is almost always empty. It takes no pointer input: it has no
 /// listener, so a selection dragged into its corner reaches the terminal, as the old `pointer-events: none` made it.
-fn strip(busy: Option<HostSentence>, lines: &[HostSentence], cx: &App) -> Option<AnyElement> {
+fn strip(
+    busy: Option<HostSentence>,
+    lines: &[HostSentence],
+    stacked: bool,
+    cx: &App,
+) -> Option<AnyElement> {
     if busy.is_none() && lines.is_empty() {
         return None;
     }
@@ -318,9 +323,7 @@ fn strip(busy: Option<HostSentence>, lines: &[HostSentence], cx: &App) -> Option
             .debug_selector(|| STRIP_ID.into())
             .role(Role::Status)
             .aria_label(strip_label(busy.as_ref(), lines))
-            .absolute()
-            .right_0()
-            .bottom_0()
+            .when(!stacked, |strip| strip.absolute().right_0().bottom_0())
             .max_w(relative(0.8))
             .px(STRIP_PADDING.1)
             .py(STRIP_PADDING.0)
@@ -1144,8 +1147,9 @@ impl Attachments {
     }
 
     /// The strip, for the owner to draw over the bottom of its terminal; `None` when there is nothing to say.
-    pub(crate) fn strip(&self, cx: &App) -> Option<AnyElement> {
-        strip(self.busy(), &self.sentences(), cx)
+    /// When stacked, the recording overlay supplies the absolute positioning.
+    pub(crate) fn strip(&self, stacked: bool, cx: &App) -> Option<AnyElement> {
+        strip(self.busy(), &self.sentences(), stacked, cx)
     }
 
     /// The strip as a row in the owner's layout, at most `max_height` tall, for a direct agent's surface, which places

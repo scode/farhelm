@@ -51,6 +51,8 @@ fn settings_scene(
 /// What a Settings scene's fake helm holds beyond [`settings_scene`]'s defaults.
 #[derive(Default)]
 struct SettingsFixture {
+    /// Show the longer instruction that replaces the saved shortcut during rebinding.
+    voice_rebinding: bool,
     /// The pushed recipe catalog's entries, as `GET /api/tensorlake/recipes` lists them; no recipes when empty.
     recipes: Vec<serde_json::Value>,
     /// The pushed recipe places' entries, as `GET /api/recipe-places` lists them; no places when empty.
@@ -116,6 +118,7 @@ fn settings_scene_with(
     cx: &mut App,
 ) {
     let SettingsFixture {
+        voice_rebinding,
         recipes,
         places,
         hosts,
@@ -140,7 +143,11 @@ fn settings_scene_with(
             meta: test_support::meta(&[PREFERENCES_KEY]),
             entries: vec![KeyedEntry {
                 key: PREFERENCES_KEY.into(),
-                value: serde_json::json!({}),
+                value: if section == crate::settings::Section::Voice {
+                    serde_json::json!({"voice_input_device_uid": "unplugged"})
+                } else {
+                    serde_json::json!({})
+                },
             }],
         },
         pushed_state(Collection::Recipes, recipes, |recipe| {
@@ -169,6 +176,11 @@ fn settings_scene_with(
         let _ = handle.update(cx, |_, window, cx| {
             let mark = Mark::take(cx);
             crate::settings::open_at(section.clone(), &opener, &mark, window, cx);
+            if voice_rebinding {
+                let dialog = crate::layers::last_opened::<crate::settings::SettingsDialog>(cx)
+                    .expect("Voice settings opened");
+                dialog.update(cx, |dialog, cx| dialog.show_rebinding_for_golden(cx));
+            }
             match recipe_editor {
                 Some(RecipeEditorFixture::New) => {
                     crate::settings::open_new_recipe_for_opened(window, cx);
@@ -952,6 +964,57 @@ pub(super) fn settings_credential_editor_setup(
         state,
         crate::settings::Section::Credentials,
         DraftStep::Edit,
+    );
+}
+
+/// A working microphone list with the saved input missing. A failed enumeration
+/// would add an unrelated error under the picker.
+struct VoiceInputs;
+
+impl crate::voice::VoiceRecorder for VoiceInputs {
+    fn devices(&self) -> Result<Vec<crate::voice::InputDevice>, String> {
+        Ok(vec![crate::voice::InputDevice {
+            uid: "usb".into(),
+            name: "Studio USB Microphone".into(),
+        }])
+    }
+
+    fn start(
+        &self,
+        _: Option<String>,
+        _: usize,
+        _: crate::voice::Level,
+        _: crate::voice::VoiceEvents,
+    ) -> Result<Box<dyn crate::voice::Recording>, String> {
+        panic!("opening Voice must not start a recording")
+    }
+
+    fn quit(&self) {}
+}
+
+/// An unplugged pin should stay visible alongside the shortcut and the
+/// wrapped default preamble, even with another input available.
+pub(super) fn settings_voice_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
+    crate::voice::install(Rc::new(VoiceInputs), cx);
+    settings_scene(state, crate::settings::Section::Voice, window, cx);
+}
+
+/// The longer prompt replaces the shortcut while the button owns key capture.
+pub(super) fn settings_voice_rebinding_setup(
+    state: &SceneState,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    crate::voice::install(Rc::new(VoiceInputs), cx);
+    settings_scene_with(
+        state,
+        crate::settings::Section::Voice,
+        SettingsFixture {
+            voice_rebinding: true,
+            ..Default::default()
+        },
+        window,
+        cx,
     );
 }
 

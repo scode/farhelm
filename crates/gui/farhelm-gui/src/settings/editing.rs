@@ -241,6 +241,7 @@ impl SaveReceipt {
 #[derive(Clone)]
 enum Edit {
     FileTypes(Entity<FileTypes>),
+    Preamble(Entity<super::voice::Preamble>),
     Alerts(Entity<NtfyAlerts>),
     Checkout(Entity<CheckoutField>),
     Key(Place, Entity<TensorlakeKey>),
@@ -286,6 +287,7 @@ impl Edit {
     /// Text fields that own secrets contribute only their revision and source identity.
     fn version(&self, cx: &App) -> EditVersion {
         match self {
+            Self::Preamble(view) => EditVersion::Input(view.read(cx).edit_revision()),
             Self::FileTypes(view) => EditVersion::Input(view.read(cx).edit_revision()),
             Self::Alerts(view) => EditVersion::Alerts(view.read(cx).edit_revision()),
             Self::Checkout(view) => EditVersion::Checkout(view.read(cx).edit_revision()),
@@ -298,6 +300,7 @@ impl Edit {
 
     fn id(&self) -> EntityId {
         match self {
+            Self::Preamble(view) => view.entity_id(),
             Self::FileTypes(view) => view.entity_id(),
             Self::Alerts(view) => view.entity_id(),
             Self::Checkout(view) => view.entity_id(),
@@ -312,6 +315,7 @@ impl Edit {
     fn section(&self) -> Section {
         match self {
             Self::FileTypes(_) => Section::Terminal,
+            Self::Preamble(_) => Section::Voice,
             Self::Alerts(_) => Section::Notifications,
             Self::Checkout(_) => Section::Checkouts,
             Self::Key(Place::Tensorlake, _) => Section::Tensorlake,
@@ -325,6 +329,7 @@ impl Edit {
     fn name(&self) -> &'static str {
         match self {
             Self::FileTypes(_) => "File types",
+            Self::Preamble(_) => "Voice preamble",
             // One form draws both cards, so a change to either one is this form's.
             Self::Alerts(_) => "Blocked agents and ntfy alerts",
             Self::Checkout(_) => "Checkout settings",
@@ -338,6 +343,7 @@ impl Edit {
 
     fn state(&self, cx: &App) -> EditState {
         match self {
+            Self::Preamble(view) => view.read(cx).edit_state(),
             Self::FileTypes(view) => view.read(cx).edit_state(),
             Self::Alerts(view) => view.read(cx).edit_state(),
             Self::Checkout(view) => view.read(cx).edit_state(),
@@ -371,6 +377,7 @@ impl Edit {
 
     fn close_armed(&self, cx: &App) -> bool {
         match self {
+            Self::Preamble(view) => view.read(cx).save_receipt.close_armed(),
             Self::FileTypes(view) => view.read(cx).save_receipt.close_armed(),
             Self::Alerts(view) => view.read(cx).save_receipt.close_armed(),
             Self::Checkout(view) => view.read(cx).save_receipt.close_armed(),
@@ -389,6 +396,9 @@ impl Edit {
         cx: &mut App,
     ) {
         match self {
+            Self::Preamble(view) => {
+                view.update(cx, |form, _| form.save_receipt.wait_close(press, then))
+            }
             Self::FileTypes(view) => {
                 view.update(cx, |form, _| form.save_receipt.wait_close(press, then))
             }
@@ -443,6 +453,10 @@ impl Edit {
             };
         }
         match self {
+            Self::Preamble(view) => {
+                settle_with!(view, |form: &mut super::voice::Preamble, cx| form
+                    .save(window, cx))
+            }
             Self::FileTypes(view) => {
                 settle_with!(view, |form: &mut FileTypes, cx| form.save(window, cx))
             }
@@ -465,6 +479,7 @@ impl Edit {
     /// The ordinary footer discards fields only. Editors keep their own Cancel and leave behavior.
     fn discard(&self, window: &mut Window, cx: &mut App) {
         match self {
+            Self::Preamble(view) => view.update(cx, |form, cx| form.discard(window, cx)),
             Self::FileTypes(view) => view.update(cx, |form, cx| form.discard(window, cx)),
             Self::Alerts(view) => view.update(cx, |form, cx| form.discard(window, cx)),
             Self::Checkout(view) => view.update(cx, CheckoutField::discard),
@@ -645,6 +660,7 @@ impl SettingsDialog {
     fn loaded(&self, cx: &App) -> Vec<Edit> {
         let mut edits = Vec::new();
         edits.extend(self.file_types.iter().cloned().map(Edit::FileTypes));
+        edits.extend(self.preamble.iter().cloned().map(Edit::Preamble));
         edits.extend(self.ntfy.iter().cloned().map(Edit::Alerts));
         if let Some(fields) = &self.checkout_fields {
             edits.push(Edit::Checkout(fields.folder.clone()));
@@ -1047,6 +1063,7 @@ impl SettingsDialog {
                     .then_some(CloseScroll { reveal: None })
             }
             Edit::FileTypes(_) => self.reveal_scroll(Target::FileTypes, cx),
+            Edit::Preamble(_) => self.reveal_scroll(Target::VoicePreamble, cx),
             Edit::Checkout(field) => {
                 let folder = self
                     .checkout_fields
@@ -1194,6 +1211,7 @@ impl SettingsDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Dismissal {
+        self.voice.disarm(cx);
         if let Some(press) = self
             .save_loop
             .as_ref()

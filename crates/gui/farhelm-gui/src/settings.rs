@@ -24,8 +24,9 @@
 //!   even on hidden pages. Saving from it waits for acknowledged writes before closing. Closing returns focus to where
 //!   it was before Settings opened (R-JAXZF: the gear only if it held focus then) and sets [`Closings`], so the trust
 //!   hint band can read the current trust setting.
-//! - **Saving a choice.** The preference switches, Appearance's choice, Terminal's link choice and Hosts' idle picker
-//!   save one field at once, with [`crate::drafts::save`] under [`OpKey::preferences`]. The workspace trust
+//! - **Saving a choice.** Voice's shortcut and microphone, the preference switches, Appearance's choice, Terminal's link
+//!   choice and Hosts' idle picker each save one field of the helm's preference row at once, with
+//!   [`crate::drafts::save`] under [`OpKey::preferences`]. The workspace trust
 //!   switches and Checkouts' spare switch save the same way through their own routes ([`configured`]). While the save
 //!   is in flight the control shows the value being saved (its draft); otherwise it shows what the helm stores, so a
 //!   refused save shows the stored value again, with the failure line under the control until its next save starts
@@ -35,7 +36,8 @@
 //!   user saves explicitly, a [`CheckoutField`] of its own. It discards a refused draft and reads back after either
 //!   a done or refused save ([`checkout_field`]). So are Notifications' ntfy alerts: a form the user saves
 //!   explicitly, a view of its own ([`ntfy`]). So is Terminal's file-types field, which saves its preference only when
-//!   the user presses Save, keeping a refused or malformed draft ([`file_types`]). So is Credentials, whose named
+//!   the user presses Save, keeping a refused or malformed draft ([`file_types`]). Voice's preamble works the same
+//!   way, with Reset to default treated as an edit ([`voice`]). So is Credentials, whose named
 //!   secrets each save under their own key, with the Tensorlake API key form above them ([`credentials`],
 //!   [`tensorlake_key`]). Tensorlake draws a second copy of that form over the same account, so a save in either shows
 //!   in both, and saves its create-without-asking switch through the account's route, showing only the choice the helm
@@ -103,6 +105,9 @@ mod recipe_place_tests;
 #[cfg(test)]
 mod recipe_tests;
 mod recipes;
+mod voice;
+#[cfg(test)]
+mod voice_tests;
 /// A recipe's one-line summary (size, base, packages, tunnels), which Add host's Tensorlake sandbox shows under its Recipe
 /// choice as Recipes shows it under the recipe's name, so one recipe never has two descriptions.
 pub(crate) use recipes::summary as recipe_summary;
@@ -636,6 +641,7 @@ pub(crate) enum Section {
     Containers,
     Credentials,
     Terminal,
+    Voice,
     Checkouts,
     Agent(LaunchHarness),
     /// The ID stays stable when the helm pushes a rename.
@@ -655,6 +661,7 @@ impl Section {
             Section::Sessions,
             Section::Appearance,
             Section::Terminal,
+            Section::Voice,
             Section::Notifications,
             Section::Credentials,
             Section::Transfer,
@@ -690,6 +697,7 @@ impl Section {
             | Section::Containers
             | Section::Credentials
             | Section::Terminal
+            | Section::Voice
             | Section::Checkouts
             | Section::Agent(_)
             | Section::CustomAgent(_)
@@ -717,6 +725,7 @@ impl Section {
             Section::Containers => "settings-section-containers",
             Section::Credentials => "settings-section-credentials",
             Section::Terminal => "settings-section-terminal",
+            Section::Voice => "settings-section-voice",
             Section::Checkouts => "settings-section-checkouts",
             Section::Agent(harness) => crate::harness::settings_button_id(*harness),
             Section::CustomAgent(_) => "settings-section-custom-agent",
@@ -738,6 +747,7 @@ impl Section {
             Section::Containers => "Containers",
             Section::Credentials => "Credentials",
             Section::Terminal => "Terminal",
+            Section::Voice => "Voice",
             Section::Checkouts => "Checkouts",
             Section::Agent(harness) => crate::harness::name(*harness),
             Section::CustomAgent(_) => "Custom agent",
@@ -759,6 +769,7 @@ impl Section {
             Section::Containers => Icon::EnvironmentContainer,
             Section::Credentials => Icon::Lock,
             Section::Terminal => Icon::Terminal,
+            Section::Voice => Icon::Metered,
             Section::Checkouts => Icon::Branch,
             Section::Agent(harness) => crate::harness::icon(crate::harness::glyph(*harness)),
             Section::CustomAgent(_) | Section::AddCustomAgent => Icon::HarnessCustom,
@@ -768,14 +779,14 @@ impl Section {
         }
     }
 
-    /// The control focus starts on when Settings opens at this section: its first switch. `None` for Appearance and
-    /// Terminal, whose first control is a radio group: its options' focus handles live in the component's own element
-    /// state, out of the dialog's reach, so opening there focuses the dialog itself (see [`open_at`]). Nothing in the
-    /// app opens Settings at either; only their goldens do. `None` for agent pages too, whose trust switch is
-    /// unavailable until the section's read answers ([`open_at_agent_trust`]), and for Checkouts, whose first control
-    /// is a text field that is read-only until its read answers, and Credentials, Recipes and Tensorlake, whose
-    /// controls wait for their reads too ([`credentials`], [`recipes`], [`tensorlake`]); only their goldens open at any
-    /// of these. `None` for Containers too, whose first control, Refresh, belongs to a view made as the section first
+    /// The control focus starts on when Settings opens at this section, if it starts on a switch. Voice has no
+    /// switch. Appearance and Terminal start with a radio group whose handles live in the component's own element
+    /// state, so opening there focuses the dialog itself (see [`open_at`]).
+    /// Agent pages return `None` too, since their trust switch is unavailable until the section's read answers
+    /// ([`open_at_agent_trust`]). Checkouts starts with a text field that stays read-only until its read answers.
+    /// Credentials, Recipes and Tensorlake also wait for their reads ([`credentials`], [`recipes`], [`tensorlake`]).
+    /// Only their goldens open at these sections.
+    /// `None` for Containers too, whose first control, Refresh, belongs to a view made as the section first
     /// shows ([`containers`]); only its golden opens there. `None` for Notifications too, although its first control,
     /// the waiting sound's switch, could take focus: nothing in the app opens Settings there (only its golden and its
     /// tests do), and the ntfy form's tests walk Tab from the dialog itself. `None` for App as well, whose switch is
@@ -790,6 +801,7 @@ impl Section {
             Section::Containers => None,
             Section::Credentials => None,
             Section::Terminal => None,
+            Section::Voice => None,
             Section::Checkouts => None,
             Section::Agent(_) => None,
             Section::CustomAgent(_) | Section::AddCustomAgent => None,
@@ -866,6 +878,9 @@ pub(crate) struct SettingsDialog {
     ntfy: Option<Entity<ntfy::NtfyAlerts>>,
     /// Terminal's file-types field, made the first time the section is shown in this opening ([`file_types`]).
     file_types: Option<Entity<file_types::FileTypes>>,
+    /// Keep draft text across navigation, but enumerate microphones each time the page opens.
+    voice: voice::Controls,
+    preamble: Option<Entity<voice::Preamble>>,
     /// The Containers section, made the first time it is shown in this opening, which is when it reads the helm's
     /// container hosts and leftovers.
     containers: Option<Entity<containers::Containers>>,
@@ -989,6 +1004,8 @@ impl SettingsDialog {
             spare_focus: cx.focus_handle().tab_stop(true),
             ntfy: None,
             file_types: None,
+            voice: voice::Controls::new(window, cx),
+            preamble: None,
             containers: None,
             app: app::AppUpdates::new(cx),
             _updater: crate::desktop::updates::entity(cx)
@@ -1001,7 +1018,10 @@ impl SettingsDialog {
             custom_agents: std::collections::BTreeMap::new(),
             focus_on: None,
             layer: None,
-            _closing: cx.on_release(|_: &mut SettingsDialog, cx| cx.set_global(Closings)),
+            _closing: cx.on_release(|dialog: &mut SettingsDialog, cx| {
+                dialog.voice.disarm(cx);
+                cx.set_global(Closings)
+            }),
             refused: Refused::default(),
             platform: crate::actions::THIS_PLATFORM,
         }
@@ -1045,6 +1065,12 @@ impl SettingsDialog {
             self.page_scroll.set_offset(gpui::Point::default());
         }
         self.shown = section.clone();
+        self.voice.disarm(cx);
+        if section == Section::Voice {
+            self.voice.refresh(cx);
+            self.preamble
+                .get_or_insert_with(|| cx.new(|cx| voice::Preamble::new(window, cx)));
+        }
         if let Some(key) = section.custom_agent_key() {
             self.open_custom_editor(key, window, cx);
         }
@@ -1205,6 +1231,16 @@ impl SettingsDialog {
                 terminal::shown_on(self.platform).then(|| self.tunnels.focus.clone())
             }
             Target::FileTypes => Some(self.file_types.as_ref()?.read(cx).search_focus(cx)),
+            Target::VoiceShortcut => Some(self.voice.shortcut_focus.clone()),
+            Target::VoiceDevice => Some(self.voice.device_focus.clone()),
+            Target::VoicePreamble => Some(
+                self.preamble
+                    .as_ref()?
+                    .read(cx)
+                    .input
+                    .input()
+                    .focus_handle(cx),
+            ),
             Target::CheckoutFolder => Some(
                 self.checkout_fields
                     .as_ref()?
@@ -1242,6 +1278,7 @@ impl SettingsDialog {
     fn search_edited(&mut self, cx: &mut Context<Self>) {
         self.close_scroll = None;
         self.search.edited(cx);
+        self.voice.disarm(cx);
         if self.search.active()
             && self.shown == Section::Recipes
             && let Some(recipes) = &self.recipes
@@ -1386,7 +1423,7 @@ impl SettingsDialog {
         clippy::too_many_arguments,
         reason = "each argument names one part of the choice; a struct would only rename them"
     )]
-    fn save_choice<T: Clone + PartialEq + std::fmt::Debug + 'static>(
+    fn save_choice<T: Clone + PartialEq + 'static>(
         &mut self,
         control: &'static str,
         target: Option<editing::RefusedControl>,
@@ -1404,12 +1441,23 @@ impl SettingsDialog {
                 command,
                 cx,
                 move |dialog, settled, cx| {
+                    // Only an acknowledged choice may change a live stream. The draft
+                    // refuses edits and pushes while saving, and settle calls us before
+                    // another edit can run, so its value is still the UID we sent.
+                    if section == Section::Voice
+                        && control == voice::DEVICE
+                        && matches!(settled.outcome, Outcome::Done(_))
+                    {
+                        crate::voice::controller::switch(dialog.voice.device.value().clone(), cx);
+                    }
                     dialog.switch_settled(section, target, &settled.outcome, cx)
                 },
             );
             self.refused.record(control, &started);
             if let Err(not_started) = started {
-                tracing::debug!(control, value = ?field(self).value(), ?not_started, "preference not saved");
+                // Values can include a microphone's hardware UID. The control
+                // and the reason suffice to identify a blocked save.
+                tracing::debug!(control, ?not_started, "preference not saved");
             }
         } else {
             self.refused.refuse(control);
@@ -1668,6 +1716,7 @@ impl SettingsDialog {
                 .iter()
                 .map(|section| section.clone().into_any_element())
                 .collect(),
+            Section::Voice => self.voice_page(preferences, cx),
             Section::Terminal => {
                 let weak = cx.weak_entity();
                 let mut body = vec![
@@ -1921,6 +1970,8 @@ impl SettingsDialog {
         self.spare = Configured::new();
         self.ntfy = None;
         self.file_types = None;
+        self.preamble = None;
+        self.voice.clear(cx);
         self.containers = None;
         self.credentials = None;
         self.tensorlake = None;

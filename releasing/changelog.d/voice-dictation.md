@@ -1,6 +1,22 @@
 ---
-kind: none
+kind: added
 ---
 
-Dictation can now turn a recording into a prompt for a terminal or direct agent. The desktop shortcut stays disabled
-until the microphone indicator is available.
+On macOS, hold Right Option to record a prompt or tap it to record hands-free. Wait for **Listening — speak now**.
+Farhelm uploads the recording to the session's host and sends the agent a WAV file with a short prompt. Use a model
+that understands audio. You can switch microphones while recording and change the shortcut or prompt in Settings →
+General → Voice. For models that can't listen to audio, use your desktop's regular dictation software instead.
+
+The draft names macOS because microphone capture is available only there. It also calls out the signal to start
+speaking so users know when the microphone is ready.
+
+Automatic submission depends on the terminal agent's reported status when the upload finishes. If its status reads
+**Waiting**, Farhelm shows the uploaded file's path and types nothing. If the status is unknown, Farhelm pastes the
+prompt and leaves Enter to you. Farhelm can miss a permission question, in which case the automatic Enter can still
+approve an action you didn't intend to allow. For a directly integrated agent, a pending permission request leaves
+the prompt in your draft.
+
+An open recording keeps the session's Tensorlake sandbox awake, even while the microphone opens or you choose a
+replacement input. Ending or cancelling the recording restarts the full idle interval, which can add to your bill.
+The recording stops counting as activity if the app disconnects or quits. If you suspend the host yourself or it
+suspends outside Farhelm, Farhelm discards the recording and tells you why.

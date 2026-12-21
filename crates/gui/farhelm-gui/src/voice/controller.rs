@@ -174,6 +174,8 @@ pub(crate) struct Status {
     pub target: EntityId,
     pub toggle: bool,
     pub uid: Option<String>,
+    /// Empty until we try to open an input. A refusal before then says
+    /// nothing about whether the user's microphone is available.
     pub label: String,
     /// Gives a replacement stream its own meter even if Opening lasted less than a frame.
     pub stream: u64,
@@ -277,6 +279,27 @@ pub(crate) fn status(cx: &App) -> Option<Status> {
     state.message.as_ref().map(|(status, _)| status.clone())
 }
 
+/// Surface layout tests mount the editor without the session pane that routes microphone events.
+/// Use the transient status slot so they can draw the full hands-free controls without a live stream.
+#[cfg(test)]
+pub(crate) fn show_listening(target: EntityId, cx: &mut App) {
+    let status = Status {
+        target,
+        toggle: true,
+        uid: None,
+        label: "Studio USB Microphone with a long device name".into(),
+        stream: 1,
+        phase: Phase::Listening {
+            since: ticker::wall_now(cx),
+            level: Level::default(),
+        },
+    };
+    current(cx).unwrap().update(cx, |state, cx| {
+        state.message = Some((status, ticker::after(Duration::from_secs(8), cx, |_| {})));
+        App::notify(cx, target);
+    });
+}
+
 /// Escape also discards the completed segments kept for a microphone retry.
 pub(crate) fn active(cx: &App) -> bool {
     current(cx).is_some_and(|c| {
@@ -325,7 +348,7 @@ pub(crate) fn press(window: &mut Window, cx: &mut App) -> bool {
     let status = Status {
         target: surface.id(),
         stream: 0,
-        label: "Unavailable".into(),
+        label: String::new(),
         toggle: false,
         phase: Phase::Opening,
         uid: preference(cx, |p| p.voice_input_device_uid.clone()),

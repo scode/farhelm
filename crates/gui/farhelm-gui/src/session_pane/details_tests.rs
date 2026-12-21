@@ -604,7 +604,7 @@ fn an_oversized_title_is_clipped_and_the_mark_and_age_stay_whole() {
 /// title was cut too, and this bar follows R-2RQ74 there instead (the parity doc records it). Text width decides
 /// this, so it runs with the real text system. Specified: in a 700-pixel pane, a running session titled `Refactor the
 /// API client` on `buildbox`, launched with a command far too long for the bar, draws its title and host whole and its
-/// command cut short with `…`.
+/// command cut short with `…`. On a Mac the picker must still show its full label.
 #[test]
 fn the_copy_fields_give_way_before_the_title_and_host() {
     let command = "/home/user/.cargo/bin/farhelm-fixtures fake-agent --script basic --transcript \
@@ -613,6 +613,11 @@ fn the_copy_fields_give_way_before_the_title_and_host() {
         .title("Refactor the API client")
         .invocation(command);
     let nodes = real_layout(700., row);
+    let mic = crate::voice::overlay::DETAILS_ID;
+    assert_eq!(node(&nodes, mic).is_some(), cfg!(target_os = "macos"));
+    if cfg!(target_os = "macos") {
+        assert_eq!(painted_within(&nodes, mic), ["Mic"]);
+    }
     assert_eq!(
         painted_within(&nodes, TITLE_ID),
         ["Refactor the API client"]
@@ -654,8 +659,8 @@ fn the_directory_folds_its_home_unless_the_fold_hides_a_character() {
     assert_eq!(directory_label("/tmp/work"), "/tmp/work");
 }
 
-/// R-F7DP1: the bar ends with "the managed-checkout branch mark when present, directory, and command line", the two
-/// last as muted click-to-copy buttons (their order is the `session-details-bar` golden's). Each field shows its value
+/// R-F7DP1: the directory and command line are muted click-to-copy buttons
+/// (their order is the `session-details-bar` golden's). Each field shows its value
 /// (the directory folded), is named by it, and its hover help is the whole recorded value with "— click to copy", as
 /// the old tooltip and accessible description were. A click copies the recorded bytes, not what the field shows (the
 /// old `header.spec.ts` "copy full values" case), and an ordinary value has nothing hidden to warn about. Specified,
@@ -875,7 +880,8 @@ fn the_checkout_mark_names_the_repository_and_explains_the_checkout(cx: &mut Tes
 /// its copy fields come after it in Tab's order, the directory first. (The terminal keeps Tab itself for its program,
 /// so the walk is driven by the focus coordinator's own step actions, which Tab and Option-Tab dispatch elsewhere.)
 /// Specified: with the open session's terminal focused, the next control is the directory field, the one after it the
-/// command field, and stepping back twice returns to the terminal.
+/// command field. On Mac the microphone picker follows the command field. From the command field, two steps
+/// back return to the terminal on either platform.
 #[gpui::test]
 fn the_copy_fields_follow_the_terminal_in_tab_order(cx: &mut TestAppContext) {
     let (_fake, cx) = open_main(cx, snapshot(&[active("a", 120)], Vec::new()));
@@ -887,6 +893,15 @@ fn the_copy_fields_follow_the_terminal_in_tab_order(cx: &mut TestAppContext) {
     assert_eq!(test_support::focused_id(cx).as_deref(), Some(DIRECTORY_ID));
     cx.dispatch_action(FocusNextControl);
     assert_eq!(test_support::focused_id(cx).as_deref(), Some(COMMAND_ID));
+    if cfg!(target_os = "macos") {
+        cx.dispatch_action(FocusNextControl);
+        assert_eq!(
+            test_support::focused_id(cx).as_deref(),
+            Some(crate::voice::overlay::DETAILS_ID)
+        );
+        cx.dispatch_action(FocusPreviousControl);
+        assert_eq!(test_support::focused_id(cx).as_deref(), Some(COMMAND_ID));
+    }
     cx.dispatch_action(FocusPreviousControl);
     cx.dispatch_action(FocusPreviousControl);
     let _ = frame(cx);

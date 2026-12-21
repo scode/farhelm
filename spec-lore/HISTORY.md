@@ -241,6 +241,8 @@ where a later entry describes one of those decisions at more length, it repeats 
   section under General, always listed with this helm as its scope, rather than placing it under App, which stays
   limited to an active desktop updater; the same change reconciled the rule with the shipped **Custom agents** group;
   source: planning questions page of the `config-export-import` plan
+- 2026-12-20 (R-AP3N5) The maintainer confirmed in the `voice-dictated-prompts` plan that **Voice** belongs under
+  **General** in Settings, between **Terminal** and **Notifications**.
 - 2026-12-19 (R-GTD84, R-CC2S1, R-NQMYN, R-MXNY1): in the `ssh-host-outbound-tunnels` plan the maintainer confirmed that
   an ordinary SSH host's outbound tunnels grant access to services from the helm's machine. Saving checks the
   installation identity and adoption clears the grant. Export leaves it behind unless the user opts in separately after

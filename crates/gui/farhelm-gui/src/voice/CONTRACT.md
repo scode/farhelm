@@ -1,8 +1,9 @@
 +++
-summary = "Recording a voice prompt for one live agent surface, from the trigger through handoff to the attachment queue."
-depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/layers","vendor"]
+summary = "Recording a voice prompt for one live agent surface, from the trigger through handoff to the attachment queue. Owns the recording indicator and the microphone menu shared by the pill and session details bar."
+depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/settings","vendor"]
+wire_depends = ["crates/farhelm-helm","crates/farhelm-helm/src/preferences"]
 implements = ["desktop-chrome-and-ui","voice-dictation"]
-implements_rules = ["R-07RYQ","R-8XZ82","R-46MDH","R-AM9XZ"]
+implements_rules = ["R-07RYQ","R-8XZ82","R-46MDH","R-AM9XZ","R-GP73S","R-MX3GK","R-ZAXXN","R-9VCZC","R-R6TZG","R-DK175","R-E29QB","R-F7DP1","R-W4PPP","R-N40W8"]
 +++
 
 # Voice prompts
@@ -14,6 +15,10 @@ The UI session owns the controller. Keep the recording tied to the surface that 
 final buffer. Switching inputs preserves samples already recorded and counts them against the same limit. Each new
 stream starts at Opening and has to supply its own first buffer. Once the controller hands off a WAV, the attachment
 queue owns progress and failures (R-MC1DX).
+
+`overlay.rs` draws the recording indicator and owns the microphone menu shared by the pill and the session details bar.
+The menu saves the choice through the helm's preferences. A live recording switches inputs only after the helm confirms
+the save. The menu closes before the reply arrives, so failures appear in a window notice (R-GP73S).
 
 Report activity to the helm from the start of the recording until cancellation or handoff. The recording keeps its host
 awake even while waiting for microphone permission or a replacement input. If the host suspends anyway, discard the

@@ -36,7 +36,7 @@
 //! - **No state of its own** but whether its list is open: its owner says which value is chosen and hears each choice
 //!   ([`Select::on_choose`]), as with the checkbox, so a refused change can put the old value back by drawing it. A
 //!   choice of the option already chosen closes the list and tells the owner nothing, as a native select fired no
-//!   change for it.
+//!   change for it. A control that treats a repeat choice as an explicit retry uses [`Select::on_pick`].
 //!
 //! An option can be unavailable ([`SelectOption::unavailable`]): drawn dimmed with its reason after its label (" · " and
 //! the reason, the old options' wording), which is also its accessible description, and impossible to choose; the arrow
@@ -147,7 +147,9 @@ pub struct Select {
     placeholder: Option<SharedString>,
     disabled: bool,
     on_choose: Option<OnChoose>,
+    include_reselection: bool,
     on_enter: Option<MainAction>,
+    before_open: Option<MainAction>,
     focus: Option<FocusHandle>,
     look: SelectLook,
 }
@@ -182,10 +184,21 @@ impl Select {
             placeholder: None,
             disabled: false,
             on_choose: None,
+            include_reselection: false,
             on_enter: None,
+            before_open: None,
             focus: None,
             look: SelectLook::Standard,
         }
+    }
+
+    /// Refresh a changing list (e.g. attached microphones) on either keyboard or pointer open.
+    /// The list picks its initial focus from the previous frame's choices. The owner's
+    /// next draw updates the open list before it paints. Handles follow values, so use
+    /// `retained()` to keep the focus target if the chosen device disappeared.
+    pub(crate) fn before_open(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.before_open = Some(Rc::new(handler));
+        self
     }
 
     /// The options, in the order the list shows them.
@@ -240,6 +253,18 @@ impl Select {
         handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_choose = Some(Rc::new(handler));
+        self.include_reselection = false;
+        self
+    }
+
+    /// Report every explicit pick, even of the saved value. A microphone
+    /// can become available again without the preference ever changing.
+    pub(crate) fn on_pick(
+        mut self,
+        handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_choose = Some(Rc::new(handler));
+        self.include_reselection = true;
         self
     }
 
@@ -331,6 +356,7 @@ struct Choices {
     entries: Vec<SelectOption>,
     chosen: Option<SharedString>,
     on_choose: Option<OnChoose>,
+    include_reselection: bool,
 }
 
 impl Choices {
@@ -368,6 +394,7 @@ impl RenderOnce for Select {
             entries: self.entries(),
             chosen: self.chosen.clone(),
             on_choose: self.on_choose.clone(),
+            include_reselection: self.include_reselection,
         };
 
         // The list follows what its owner draws now. Written without a notify: the list is drawn later in this same
@@ -484,6 +511,7 @@ impl RenderOnce for Select {
         }
 
         let opening = Rc::new(Opening {
+            before_open: self.before_open.clone(),
             state,
             anchor: anchor.clone(),
             choices,
@@ -514,6 +542,7 @@ impl RenderOnce for Select {
 
 /// Everything the closed control needs to open its list: its state, its anchor and what the list shows.
 struct Opening {
+    before_open: Option<MainAction>,
     state: Entity<SelectState>,
     anchor: Anchor,
     choices: Choices,
@@ -560,6 +589,9 @@ impl Opening {
             return;
         }
         let mark = Mark::take(cx);
+        if let Some(refresh) = &self.before_open {
+            refresh(window, cx);
+        }
         let list = cx.new(|cx| SelectList::new(self.choices.clone(), cx));
         // A select with no options opens nothing, as there is nowhere for focus to go.
         let Some(start) = list.read(cx).start() else {
@@ -693,7 +725,7 @@ impl Render for SelectList {
 }
 
 /// The user chose `value` in `list`: close the list, which returns focus to the closed control, then tell the owner,
-/// unless `value` is the chosen one already or cannot be chosen.
+/// skipping unchanged values unless the owner asked for every pick. An unavailable choice does neither.
 fn choose(list: &WeakEntity<SelectList>, value: &SharedString, window: &mut Window, cx: &mut App) {
     let Some(list) = list.upgrade() else {
         return;
@@ -711,7 +743,7 @@ fn choose(list: &WeakEntity<SelectList>, value: &SharedString, window: &mut Wind
     if let Some(layer) = layer {
         layers::close(layer, window, cx);
     }
-    if choices.chosen.as_ref() != Some(value)
+    if (choices.include_reselection || choices.chosen.as_ref() != Some(value))
         && let Some(on_choose) = &choices.on_choose
     {
         on_choose(value, window, cx);

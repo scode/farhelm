@@ -40,10 +40,12 @@ error rule and its full list of best-effort exceptions are in the global part.
   logged, not surfaced; the choice lasts until the next helm read.
 - R-WTXW1: Sidebar width, terminal text size and navigation rail expansion save best effort; if the latest save fails
   the control falls back to the saved value.
-- R-GP73S: Failed newest saves of quick-launch naming, frame colors, link-click behavior, trust-hint visibility, host
-  confirmations, idle auto-suspend and opt-out-on revert and show an adjacent error (exceptions in detail).
-- R-MX3GK: For naming, frame colors and link clicks a failed newest save also reverts the shared choice used by mounted
-  terminals and later actions.
+- R-GP73S: The voice shortcut and microphone choice save immediately. Like quick-launch naming, frame colors, link
+  clicks, trust-hint visibility, host confirmations, idle auto-suspend and opt-out-on, they revert and show an adjacent
+  error if the newest save fails. The recording and bottom-bar pickers use a window notice instead (exceptions in
+  detail).
+- R-MX3GK: A failed newest save of naming, frame colors, link clicks, the voice shortcut or microphone choice also
+  reverts the shared choice used by mounted terminals and later actions.
 - R-FN7TM: A superseded save result neither reports an error nor reverts a newer choice.
 - R-P8E54: A trust-hint choice copied into a reopened Settings or another mounted hint stops being current when its save
   fails; reopening never inherits the failed choice or alert.
@@ -77,9 +79,9 @@ error rule and its full list of best-effort exceptions are in the global part.
 
 - R-EV4ZQ: Settings keeps unsaved fields, outcome lines and pending saves across section switches, dots each edited
   field and section, and keeps its footer visible; section buttons follow the platform's normal Tab rules.
-- R-2743Q: Switches outside forms and the Hosts idle auto-suspend picker save at once (presets, default and exact custom
-  durations in detail). Forms have one footer Save and Discard on pages with unsaved changes (the recipe and credential
-  editors' actions too). Checkouts saves folder then command.
+- R-2743Q: Switches outside forms, the Voice shortcut and microphone choice and the Hosts idle auto-suspend picker save
+  at once (presets, default and exact custom durations in detail). Forms have one footer Save and Discard on pages with
+  unsaved changes (the recipe and credential editors' actions too). Checkouts saves folder then command.
 - R-NR1D5: Closing Settings first waits for an outstanding save, Test, Clear or Delete, or a configuration export or
   import inspection; a refusal keeps it open, and any input meanwhile cancels the close (exceptions in detail).
 - R-NS0X3: Closing Settings with unsaved changes asks once, naming the affected forms, with **Keep editing**,
@@ -224,7 +226,12 @@ test:crates/gui/farhelm-gui/src/session_list/host_rail/expansion/tests.rs::a_ref
 
 When the newest save fails, these settings put back the saved choice and show an adjacent error: quick-launch naming,
 terminal-frame colors, terminal link-click behavior, trust-hint visibility, the host setup and removal confirmation
-choices, idle auto-suspend and turning the session-confirmation opt-out on.
+choices, idle auto-suspend, turning the session-confirmation opt-out on, the voice shortcut and the microphone choice.
+
+Changing the voice shortcut or choosing a microphone saves immediately. Settings shows the error under the control. The
+session's bottom bar and recording pill keep the previous input on failure and show the reason in a dismissible window
+notice. The picker closes on selection and the recording may have ended before the reply arrives. The preamble is a
+separate form (R-2743Q).
 
 Exceptions: a trust hint's Don't show again save that fails after its session has left the screen is best effort and
 surfaces no error (R-CJ2QS).
@@ -240,8 +247,9 @@ review
 
 ### R-MX3GK: A failed newest save reverts the shared choice
 
-For quick-launch naming, terminal-frame colors and terminal link clicks, a failed newest save also reverts the shared
-(app-wide) choice, so mounted terminals and later actions cannot keep using a failed save.
+For quick-launch naming, terminal-frame colors, terminal link clicks, the voice shortcut and the microphone choice, a
+failed newest save also reverts the shared (app-wide) choice. Mounted terminals and later actions cannot keep using a
+failed save. In particular, all three microphone pickers agree again on the helm's saved choice (R-KJ5VF).
 
 enforced_by: review
 
@@ -265,11 +273,11 @@ enforced_by: review
 ### R-AP3N5: The Settings sections
 
 The gear at the foot of the host rail opens a settings dialog. Its left sidebar groups **Sessions**, **Appearance**,
-**Terminal**, **Notifications**, **Credentials**, **Export & import** and **App** under **General**; App appears only in
-a desktop app whose updater is active. **Where sessions run** holds **Hosts**, **Checkouts**, **Containers**,
-**Recipes** and **Tensorlake**. **Agents** has a page for every launch agent, and an agent without controls has a page
-that says so. Bash and Zsh are shell choices, not agent pages. **Custom agents** has a page for each registered custom
-agent and **+ Add custom agent**.
+**Terminal**, **Voice**, **Notifications**, **Credentials**, **Export & import** and **App** under **General**. App
+appears only in a desktop app whose updater is active. **Where sessions run** holds **Hosts**, **Checkouts**,
+**Containers**, **Recipes** and **Tensorlake**. **Agents** has a page for every launch agent, and an agent without
+controls has a page that says so. Bash and Zsh are shell choices, not agent pages. **Custom agents** has a page for each
+registered custom agent and **+ Add custom agent**.
 
 Why: an agent without controls still has a page so users looking for that agent can find it and know they have reached
 the right place.
@@ -328,6 +336,7 @@ or "folder trust" finds the waiting alert under **Notifications** before the tru
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/search/tests.rs::settings_search_narrows_sections_and_reports_their_match_counts,
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::voice_search_targets_each_control,
 test:crates/gui/farhelm-gui/src/settings/search/tests.rs::waiting_search_finds_the_supported_prompts,
 test:crates/gui/farhelm-gui/src/settings/search/tests.rs::waiting_prompt_prefixes_keep_omp_out_of_the_waiting_results,
 test:crates/gui/farhelm-gui/src/settings/search/tests.rs::folder_trust_finds_the_waiting_alert_before_agent_settings,
@@ -371,6 +380,7 @@ The idle auto-suspend picker in **Hosts** saves immediately. It offers **Off**, 
 hour**, **2 hours** and **4 hours**. It shows the default of **30 minutes** when unset and the exact number of minutes
 for a custom duration saved through the API.
 
+On **Voice**, the shortcut and microphone choice save immediately (R-GP73S). The preamble saves with the footer's Save.
 The recipe and credential editors place their own actions in the footer as well. For Checkouts, the same Save writes the
 changed folder and command in order.
 

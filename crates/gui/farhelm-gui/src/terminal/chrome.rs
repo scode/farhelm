@@ -95,7 +95,7 @@ const STATUS_RECONNECT_HELP: &str = "Reconnect to this session";
 pub(crate) const HOST_FRAME_ID: &str = "terminal-host-frame";
 
 /// The frame's width (`box-shadow: inset 0 0 0 4px`), inside the pane's padding.
-const HOST_FRAME_WIDTH: f32 = 4.;
+pub(crate) const HOST_FRAME_WIDTH: f32 = 4.;
 
 /// The inert surface's veil's element id, and the bridge's selector for it.
 pub(crate) const INERT_SCRIM_ID: &str = "terminal-inert-scrim";
