@@ -356,7 +356,7 @@ fn said(events: &[DirectAgentOutput]) -> String {
     for event in events {
         match event {
             DirectAgentOutput::Snapshot(snapshot) => out.push_str(&said(&snapshot.transcript)),
-            DirectAgentOutput::AssistantTextDelta { text } => out.push_str(text),
+            DirectAgentOutput::AssistantTextDelta { text, .. } => out.push_str(text),
             _ => {}
         }
     }
@@ -388,7 +388,8 @@ fn tool_started(events: &[DirectAgentOutput], title: &str) -> Option<String> {
 ///
 /// Why: this is the path every direct agent session takes, and the one place
 /// the create, the launch chain, the runtime and the stream are exercised
-/// together over the real wire.
+/// together over the real wire. The second prompt starts after replay, so
+/// the supervisor must date its reply and both ends of the scripted edit.
 #[farhelm_testtrace::test]
 async fn a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents() {
     let h = direct_harness().await;
@@ -430,6 +431,7 @@ async fn a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents
             event,
             DirectAgentOutput::ToolCallStarted {
                 kind: ToolKind::Edit,
+                started_at_ms: Some(_),
                 ..
             }
         )),
@@ -443,6 +445,26 @@ async fn a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents
     let text = flatten(live);
     assert!(text.contains("[thought] pondering"), "{text}");
     assert!(said(live).contains("second-answer"), "{text}");
+    assert!(
+        live.iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::ToolCallFinished {
+                finished_at_ms: Some(_),
+                ..
+            }
+        )),
+        "{live:?}"
+    );
+    assert!(
+        live.iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: Some(_),
+                ..
+            }
+        )),
+        "{live:?}"
+    );
 
     h.client
         .prompt_session(&session.id, "text from-another-agent")

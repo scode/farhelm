@@ -310,7 +310,8 @@ const PERMISSION_REQUEST: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":\"ask-1\",\"meth
 /// that empties the queue (taken off it before sending, which is what
 /// supersedes the old turn), the old turn's `TurnFinished`, the prompt's
 /// `UserPrompt`, then its `TurnStarted`, leaving the status on the new turn
-/// and the next snapshot no longer listing it.
+/// and the next snapshot no longer listing it. The permission resolution
+/// and the old turn's end share the live answer's observation time.
 #[test]
 fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
     let mut core = core();
@@ -372,6 +373,13 @@ fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
     )
     .expect("answer");
     let fresh = core.take_fresh();
+    assert!(fresh.iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::PermissionResolved {
+            resolved_at_ms: Some(6),
+            ..
+        }
+    )));
     let sent = fresh
         .iter()
         .position(
@@ -386,7 +394,11 @@ fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
             )
             && matches!(
                 fresh[sent - 1],
-                DirectAgentOutput::TurnFinished { turn: 1, .. }
+                DirectAgentOutput::TurnFinished {
+                    turn: 1,
+                    finished_at_ms: Some(6),
+                    ..
+                }
             ),
         "the queue empties, then the old turn ends, right before it: {fresh:?}"
     );
@@ -1248,6 +1260,7 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
         },
         DirectAgentOutput::AssistantTextDelta {
             text: "earlier reply".to_string(),
+            observed_at_ms: None,
         },
     ];
     let (driver, protocol) = new_driver(
@@ -1560,6 +1573,7 @@ fn a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay() {
         notice("updating the checkout"),
         DirectAgentOutput::AssistantTextDelta {
             text: "earlier reply".to_string(),
+            observed_at_ms: None,
         },
     ];
 
@@ -1692,6 +1706,7 @@ fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
     let events = core.transcript_events();
     let reply = DirectAgentOutput::AssistantTextDelta {
         text: "earlier reply".to_string(),
+        observed_at_ms: None,
     };
     let typed = DirectAgentOutput::UserPrompt {
         text: "typed meanwhile".to_string(),
@@ -1805,7 +1820,7 @@ fn a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot() {
         core
     };
     let replayed = |event: &DirectAgentOutput| match event {
-        DirectAgentOutput::AssistantTextDelta { text } => text[..4].parse::<usize>().ok(),
+        DirectAgentOutput::AssistantTextDelta { text, .. } => text[..4].parse::<usize>().ok(),
         _ => None,
     };
 
@@ -2109,6 +2124,7 @@ fn a_resumed_runs_request_under_an_earlier_tool_id_shows_only_its_own_action() {
     let carried = vec![
         DirectAgentOutput::ToolCallStarted {
             id: "t1".to_string(),
+            started_at_ms: None,
             kind: ToolKind::Edit,
             title: "Edit a.rs".to_string(),
             locations: vec![ToolLocation {
@@ -2734,6 +2750,188 @@ fn from_checkpoint(body: CheckpointV1Out, offset: u64) -> Core {
     )
     .expect("a driver");
     Core::restore(restored, offset, driver, protocol)
+}
+
+// ---- Observation times across recovery -------------------------------------------
+
+/// The host may combine old and live bytes into one record. The line
+/// ending at Info.end is still history, but the next one is live, even
+/// if its first bytes were journaled before adoption. Re-reading a record
+/// after backpressure must make the same distinction.
+#[test]
+fn reply_times_follow_the_journal_boundary_inside_a_record() {
+    for deferred in [false, true] {
+        let mut original = ready_core();
+        all_written(&mut original);
+        let at = original.offset();
+        let mut core = from_checkpoint(original.checkpoint_body(), at);
+        let mut bytes = if deferred {
+            flood("r", MAX_INTENTS - core.driver.step_bound().messages + 1)
+        } else {
+            vec![]
+        };
+        let first = at + bytes.len() as u64;
+        bytes.extend(agent_says("old"));
+        bytes.push(b'\n');
+        let end = at + bytes.len() as u64;
+        bytes.extend(agent_says("new"));
+        bytes.push(b'\n');
+        let info = adoption_info(end, None);
+        core.reconcile(&info);
+        core.on_output(at, Stream::Stdout, &bytes, 10);
+        if deferred {
+            assert!(core.deferred());
+            assert_eq!(core.offset(), first);
+            assert!(!core.caught_up_with(&info));
+            all_written(&mut core);
+            assert!(core.deferral_can_end());
+            core.reconcile(&adoption_info(end + 2, None));
+            core.resume_output();
+            core.on_output(at, Stream::Stdout, &bytes, 20);
+        }
+        assert!(core.caught_up_with(&info));
+        let events = core.take_fresh();
+        let replies: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                DirectAgentOutput::AssistantTextDelta {
+                    text,
+                    observed_at_ms,
+                } => Some((text.as_str(), *observed_at_ms)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            replies,
+            [("old", None), ("new", Some(if deferred { 20 } else { 10 }))]
+        );
+    }
+}
+
+/// A replayed answer can release a queued prompt. Only the dispatch
+/// happened now, even though all three events come from one driver step.
+#[test]
+fn a_prompt_dispatched_by_history_starts_now() {
+    let mut original = ready_core();
+    queue_behind_question(&mut original);
+    all_written(&mut original);
+    let at = original.offset();
+    let mut core = from_checkpoint(original.checkpoint_body(), at);
+    let answer = b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"stopReason\":\"end_turn\"}}\n";
+    core.reconcile(&adoption_info(at + answer.len() as u64, None));
+    assert_eq!(snapshot_queue(&core), ["held"]);
+    stdout(&mut core, answer, 100);
+    let events = core.take_fresh();
+    assert!(events.iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::PermissionResolved {
+            resolved_at_ms: None,
+            ..
+        }
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::TurnFinished {
+            turn: 1,
+            finished_at_ms: None,
+            ..
+        }
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::TurnStarted {
+            turn: 2,
+            started_at_ms: 100
+        }
+    )));
+    assert_eq!(prompts_in_record(&core), ["held"]);
+    assert_eq!(core.last_activity_ms, 100);
+}
+
+/// An exit record has no bytes of its own. With the same output offset,
+/// only an exit first seen live can date the interrupted turn's end.
+#[test]
+fn an_exit_reported_at_adoption_has_no_observation_time() {
+    for replay in [false, true] {
+        let mut core = ready_core();
+        queue_behind_question(&mut core);
+        let exit = ChildExit::Code(0);
+        core.reconcile(&adoption_info(core.offset(), replay.then_some(exit)));
+        core.on_exited(exit, 40);
+        assert!(core.take_fresh().iter().any(|event| matches!(event,
+            DirectAgentOutput::TurnFinished { finished_at_ms, .. }
+                if *finished_at_ms == (!replay).then_some(40))));
+    }
+}
+
+/// Once the warning and start have trimmed out, a journal gap, a dropped
+/// answer and ordinary trimming leave identical rows. Only the first two
+/// invalidate timing, through adoption and finish.
+#[test]
+fn snapshots_distinguish_a_trimmed_gap_from_trimming_alone() {
+    let mut suffix = None;
+    for (gap, oversized) in [(false, false), (true, false), (false, true)] {
+        let uncertain = gap || oversized;
+        let mut core = ready_core();
+        core.on_input(
+            DirectAgentInput::SendPrompt {
+                text: "go".into(),
+                attachments: vec![],
+            },
+            3,
+        )
+        .expect("prompt");
+        all_written(&mut core);
+        assert_eq!(core.status().turn.expect("running").started_at_ms, 3);
+        core.take_fresh();
+        if uncertain {
+            if gap {
+                core.on_gap(core.offset(), core.offset() + 10, 4);
+            } else {
+                stdout(
+                    &mut core,
+                    &overlong_reply(2, "\"stopReason\":\"end_turn\""),
+                    4,
+                );
+            }
+            assert!(
+                core.take_fresh()
+                    .contains(&DirectAgentOutput::TurnUncertain { turn: 1 })
+            );
+            assert!(
+                !core
+                    .transcript_events()
+                    .contains(&DirectAgentOutput::TurnUncertain { turn: 1 })
+            );
+        }
+        for _ in 0..crate::direct_agent::transcript::TRANSCRIPT_EVENTS {
+            core.notice(NoticeKind::Info, "later".into());
+        }
+        let mut adopted = from_checkpoint(core.checkpoint_body(), core.offset());
+        let DirectAgentOutput::Snapshot(snapshot) = adopted.snapshot() else {
+            panic!("a snapshot")
+        };
+        assert!(snapshot.earlier_omitted && !snapshot.transcript.is_empty());
+        assert!(
+            snapshot.transcript.iter().all(
+                |event| matches!(event, DirectAgentOutput::Notice {text, ..} if text == "later")
+            )
+        );
+        let turn = snapshot.turn.expect("still running");
+        assert_eq!((turn.started_at_ms, turn.uncertain), (3, uncertain));
+        if let Some(first) = suffix {
+            assert_eq!(snapshot.transcript, first);
+        }
+        suffix = Some(snapshot.transcript);
+        stdout(
+            &mut adopted,
+            b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"stopReason\":\"end_turn\"}}\n",
+            9,
+        );
+        assert!(adopted.take_fresh().iter().any(|event| matches!(event,
+            DirectAgentOutput::TurnFinished { finished_at_ms, .. }
+                if *finished_at_ms == (!uncertain).then_some(9))));
+    }
 }
 
 // ---- Write-ahead delivery across disconnects (R-650Q4) ---------------------------
@@ -4714,7 +4912,7 @@ fn warnings(events: &[DirectAgentOutput]) -> Vec<String> {
         .iter()
         .filter_map(|event| match event {
             DirectAgentOutput::Notice {
-                kind: NoticeKind::Warning,
+                kind: NoticeKind::Warning | NoticeKind::OutputLost,
                 text,
             } => Some(text.clone()),
             _ => None,
@@ -5365,7 +5563,8 @@ fn an_overlong_update_during_a_load_only_warns() {
 /// an overlong `session/update` warns that a message was ignored and
 /// nothing else, and the request still waits unanswered; an overlong
 /// request from the agent then withdraws it, answering it cancelled, and
-/// warns that output was lost.
+/// warns that output was lost. Only the latter invalidates the turn's
+/// timing, even though neither produces an output-gap row.
 #[test]
 fn an_overlong_update_mid_turn_keeps_the_waiting_question() {
     let mut core = ready_core();
@@ -5383,7 +5582,10 @@ fn an_overlong_update_mid_turn_keeps_the_waiting_question() {
     let before = core.intents.len();
 
     stdout(&mut core, &overlong_update(), 5);
-    let said = warnings(&core.take_fresh());
+    let fresh = core.take_fresh();
+    assert!(!fresh.contains(&DirectAgentOutput::TurnUncertain { turn: 1 }));
+    assert!(!core.status().turn.expect("running").uncertain);
+    let said = warnings(&fresh);
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("longer than"), "{said:?}");
     assert!(core.status().waiting, "the question still waits");
@@ -5396,7 +5598,23 @@ fn an_overlong_update_mid_turn_keeps_the_waiting_question() {
     .expect("encodes");
     request.push(b'\n');
     stdout(&mut core, &request, 6);
-    let said = warnings(&core.take_fresh());
+    let fresh = core.take_fresh();
+    assert!(fresh.contains(&DirectAgentOutput::TurnUncertain { turn: 1 }));
+    // Reattachment needs the position of the loss as well as the turn's uncertainty.
+    assert!(core.transcript.events().any(|event| matches!(
+        event,
+        DirectAgentOutput::Notice {
+            kind: NoticeKind::OutputLost,
+            ..
+        }
+    )));
+    assert!(core.status().turn.expect("still running").uncertain);
+    assert!(
+        !fresh
+            .iter()
+            .any(|event| matches!(event, DirectAgentOutput::OutputGap { .. }))
+    );
+    let said = warnings(&fresh);
     assert!(
         said.iter().any(|text| text.contains("output was lost")),
         "{said:?}"
@@ -6522,7 +6740,7 @@ pub(crate) fn said(events: &[DirectAgentOutput]) -> String {
     events
         .iter()
         .filter_map(|event| match event {
-            DirectAgentOutput::AssistantTextDelta { text } => Some(text.as_str()),
+            DirectAgentOutput::AssistantTextDelta { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect()
@@ -6691,7 +6909,9 @@ async fn until_host_info(socket: &std::path::Path, what: &str, ready: impl Fn(&I
 /// all of it journaled). The runtime's first Connected status already
 /// reads Waiting; a `/clear` then is refused as waiting for a permission
 /// answer, and a viewer attaching gets a snapshot with the request
-/// pending. Only the first check can catch a runtime that publishes
+/// pending. Both the request and the preceding reply remain undated,
+/// since adoption time says nothing about when either arrived.
+/// Only the first check can catch a runtime that publishes
 /// before catching up, and on most runs rather than every one, since it
 /// depends on when this task reads the status; the run of chunks before
 /// the request widens that window. The `/clear` and attach checks pin the
@@ -6753,6 +6973,16 @@ async fn a_permission_request_journaled_before_adoption_holds_from_the_first_con
         ["Run it"],
         "the request is still pending, not cancelled by the clear"
     );
+    assert_eq!(state.pending_permissions[0].requested_at_ms, None);
+    let replayed = "earlier".repeat(chunks);
+    assert!(state.transcript.iter().any(|event| matches!(event,
+        DirectAgentOutput::AssistantTextDelta { observed_at_ms: None, text }
+            if text == &replayed
+    )));
+    assert!(state.transcript.iter().any(|event| matches!(event,
+        DirectAgentOutput::AssistantTextDelta { observed_at_ms: Some(4), text }
+            if text == "old reply"
+    )));
     handle.close();
     drop(host.dir);
 }
@@ -7214,18 +7444,28 @@ async fn adopts_golden_mid_turn(format: u16) {
     .await;
     let (snapshot, _) = handle.attach().expect("attach");
     assert!(said(&transcript_of(&snapshot)).contains("I'll edit lib.rs."));
+    let DirectAgentOutput::Snapshot(state) = &snapshot else {
+        panic!("a snapshot")
+    };
+    assert_eq!(
+        state.pending_permissions[0].requested_at_ms,
+        (format >= 5).then_some(1_006)
+    );
+    assert!(state.transcript.iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::AssistantTextDelta { observed_at_ms, text }
+            if text == "I'll edit lib.rs." && *observed_at_ms == (format >= 5).then_some(1_005)
+    )));
     if format >= 3 {
         let minted = "c0123456789abcdef-0";
-        let DirectAgentOutput::Snapshot(state) = &snapshot else {
-            panic!("a snapshot")
-        };
         assert_eq!(
             state.pending_permissions[0].tool_call.as_deref(),
             Some(minted)
         );
         assert!(transcript_of(&snapshot).iter().any(|event| matches!(
             event,
-            DirectAgentOutput::ToolCallStarted { id, .. } if id == minted
+            DirectAgentOutput::ToolCallStarted { id, started_at_ms, .. }
+                if id == minted && *started_at_ms == (format >= 5).then_some(1_005)
         )));
     }
     handle.close();
@@ -7316,8 +7556,9 @@ async fn format_two_golden_checkpoints_are_adopted() {
 async fn adopts_golden_launches_and_clears(format: u16) {
     let conversation =
         |handle: &DirectAgentHandle| handle.status().core.and_then(|core| core.conversation);
-    let old_reply = DirectAgentOutput::AssistantTextDelta {
-        text: "I fixed the build.".to_string(),
+    let old_reply = |event: &DirectAgentOutput| {
+        matches!(event,
+        DirectAgentOutput::AssistantTextDelta { text, .. } if text == "I fixed the build.")
     };
 
     adopts_golden_initial(golden_blob(format, "initial")).await;
@@ -7342,7 +7583,7 @@ async fn adopts_golden_launches_and_clears(format: u16) {
     .await;
     let (snapshot, mut live) = handle.attach().expect("attach");
     let transcript = transcript_of(&snapshot);
-    assert!(!transcript.contains(&old_reply), "{transcript:?}");
+    assert!(!transcript.iter().any(old_reply), "{transcript:?}");
     // `s1` shows once the checkpoint naming it is saved (R-BWGME), while
     // Guarded's mode and the carried model are still being set; a prompt
     // waits until that setup ends, so its turn ending says the clear finished.
@@ -7368,7 +7609,7 @@ async fn adopts_golden_launches_and_clears(format: u16) {
         transcript.extend(events_until(&mut live, finished).await);
     }
     assert_eq!(conversation(&handle).as_deref(), Some("conv-2"));
-    assert!(!transcript.contains(&old_reply), "{transcript:?}");
+    assert!(!transcript.iter().any(old_reply), "{transcript:?}");
     assert!(
         transcript.contains(&DirectAgentOutput::UserPrompt {
             text: "after the clear".to_string(),
@@ -7435,7 +7676,62 @@ async fn format_three_golden_checkpoints_are_adopted() {
 #[tokio::test(flavor = "multi_thread")]
 async fn format_four_golden_checkpoints_are_adopted() {
     adopts_golden_launches_and_clears(4).await;
-    let switched = host("exec cat >/dev/null", golden_blob(4, "switched")).await;
+    adopts_golden_settings(4).await;
+}
+
+/// An adoption must keep the exact observations in a format 5 checkpoint.
+/// The mid-turn agent says nothing so it cannot refresh the reply or ask.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_five_golden_checkpoints_are_adopted() {
+    adopts_golden_launches_and_clears(5).await;
+    adopts_golden_settings(5).await;
+}
+
+/// Format 5's accepted switch names the journal position of the reply.
+/// A launch checkpoint at offset zero would correctly fail adoption as
+/// a choice from the future. Give the host a prefix long enough for that
+/// position and store the unchanged golden at its end. The runtime never
+/// reads the padding, only the checkpoint that supersedes it.
+async fn switched_host(format: u16) -> Host {
+    use crate::hosts::agent_client::{AgentEvent, CheckpointReply};
+
+    let blob = golden_blob(format, "switched");
+    if format == 4 {
+        return host("exec cat >/dev/null", blob).await;
+    }
+    let switched = host("printf '%4096s' ' '; exec cat >/dev/null", launch(None)).await;
+    let (mut writer, _) =
+        AgentConnection::connect_with(&switched.config.socket, ClientDeadlines::default())
+            .await
+            .expect("connect to the fixture host");
+    writer.start_read(0).await.expect("read the prefix");
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let AgentEvent::Output { offset, data, .. } =
+                writer.next_event().await.expect("journal prefix")
+                && offset + data.len() as u64 == 4096
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the host journaled the whole prefix");
+    let stored = writer
+        .checkpoint(4096, blob, &mut |_| {})
+        .await
+        .expect("store the switch");
+    assert!(
+        matches!(stored, CheckpointReply::Accepted { .. }),
+        "{stored:?}"
+    );
+    switched
+}
+
+/// Exercise both an accepted switch and ones whose replies arrive only
+/// after adoption, from every format that can store those choices.
+async fn adopts_golden_settings(format: u16) {
+    let switched = switched_host(format).await;
     let handle = DirectAgentHandle::start(switched.config.clone());
     until(&handle, "the switched conversation", |status| {
         status.link == Link::Connected && session(status) == SessionStatus::Idle
@@ -7456,7 +7752,7 @@ async fn format_four_golden_checkpoints_are_adopted() {
         let agent = host(
             r#"echo '{"jsonrpc":"2.0","id":2,"result":{}}'
 exec cat >/dev/null"#,
-            golden_blob(4, name),
+            golden_blob(format, name),
         )
         .await;
         let handle = DirectAgentHandle::start(agent.config.clone());

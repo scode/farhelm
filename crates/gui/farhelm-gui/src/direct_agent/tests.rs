@@ -254,6 +254,7 @@ fn snapshot(
 /// Turn 1, started at the epoch.
 fn turn_one() -> Option<ActiveTurn> {
     Some(ActiveTurn {
+        uncertain: false,
         turn: 1,
         started_at_ms: 0,
     })
@@ -469,7 +470,7 @@ fn turn_one_done() -> DirectAgentOutput {
     DirectAgentOutput::TurnFinished {
         turn: 1,
         stop_reason: StopReason::EndTurn,
-        finished_at_ms: 1,
+        finished_at_ms: Some(1),
     }
 }
 
@@ -491,9 +492,11 @@ fn prompts_prose_and_diffs_are_drawn_escaped(cx: &mut TestAppContext) {
                 attachments: Vec::new(),
             },
             DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
                 text: "line one\nline \u{202e}two".into(),
             },
             DirectAgentOutput::ToolCallStarted {
+                started_at_ms: None,
                 id: "e1".into(),
                 kind: ToolKind::Edit,
                 title: "src/\u{202e}a.rs".into(),
@@ -545,6 +548,7 @@ fn the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed(
 ) {
     let mut h = harness(cx);
     let ask = PermissionRequest {
+        requested_at_ms: None,
         request_id: "r1".into(),
         tool_call: None,
         title: "rm \u{202e}x".into(),
@@ -595,6 +599,7 @@ fn the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed(
         )]
     );
     h.send(DirectAgentOutput::PermissionResolved {
+        resolved_at_ms: None,
         request_id: "r1".into(),
         outcome: PermissionOutcome::Selected {
             option_id: "o-reject".into(),
@@ -698,7 +703,7 @@ fn a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one(cx: &mut TestA
     h.fake().output(DirectAgentOutput::TurnFinished {
         turn: 2,
         stop_reason: StopReason::EndTurn,
-        finished_at_ms: 1,
+        finished_at_ms: Some(1),
     });
     h.send(user_prompt("second"));
     assert!(h.in_flight().is_empty());
@@ -867,6 +872,7 @@ fn escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt(cx: &m
         "the premise: the frame on screen shows no queue"
     );
     h.send(DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
         text: "still working".into(),
     });
     // Raw input again: the press beats the frame that draws the new text.
@@ -4333,6 +4339,7 @@ fn a_drawer_the_user_folded_stays_folded_when_its_call_finishes(cx: &mut TestApp
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::ToolCallStarted {
+            started_at_ms: None,
             id: "e1".into(),
             kind: ToolKind::Edit,
             title: "src/a.rs".into(),
@@ -4357,6 +4364,7 @@ fn a_drawer_the_user_folded_stays_folded_when_its_call_finishes(cx: &mut TestApp
     h.click_drawer(head);
     assert_eq!(h.rows().len(), 1, "folded to its head");
     h.send(DirectAgentOutput::ToolCallFinished {
+        finished_at_ms: None,
         id: "e1".into(),
         outcome: ToolOutcome::Completed,
         body: None,
@@ -4374,6 +4382,7 @@ fn an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line(cx: &mut Tes
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: "done".into(),
         }],
         None,
@@ -4405,6 +4414,7 @@ fn an_event_before_the_snapshot_restarts_the_stream(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.fake().attach();
     h.send(DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
         text: "too early".into(),
     });
     assert!(
@@ -4576,6 +4586,7 @@ fn three_way_ask(request_id: &str, tool_call: Option<&str>) -> PermissionRequest
         kind,
     };
     PermissionRequest {
+        requested_at_ms: None,
         request_id: request_id.into(),
         tool_call: tool_call.map(Into::into),
         title: "Run make".into(),
@@ -4607,6 +4618,7 @@ fn answered(request_id: &str, option_id: &str) -> (DirectAgentInput, bool) {
 /// The supervisor resolves request `request_id` with `option_id`.
 fn resolved(request_id: &str, option_id: &str) -> DirectAgentOutput {
     DirectAgentOutput::PermissionResolved {
+        resolved_at_ms: None,
         request_id: request_id.into(),
         outcome: PermissionOutcome::Selected {
             option_id: option_id.into(),
@@ -4818,6 +4830,7 @@ fn ask_options_past_the_ninth_show_no_key_hint(cx: &mut TestAppContext) {
         Vec::new(),
         turn_one(),
         vec![PermissionRequest {
+            requested_at_ms: None,
             request_id: "r1".into(),
             tool_call: None,
             title: "Pick one".into(),
@@ -5072,6 +5085,7 @@ fn ask_offering(
     options: &[(&str, &str, PermissionOptionKind)],
 ) -> PermissionRequest {
     PermissionRequest {
+        requested_at_ms: None,
         request_id: request_id.into(),
         tool_call: None,
         title: title.into(),
@@ -5110,6 +5124,35 @@ fn reattach_undrawn(h: &mut Harness<'_>, snapshot: DirectAgentOutput) {
         h.read(|view, _| view.is_live()),
         "the premise: the new connection is live"
     );
+}
+
+/// A reconnect can drop the request time to make room for another pending action. Enter must still answer
+/// with the highlighted Reject after the new presentation's guard, even though Allow is listed first.
+/// The reordered case below checks that the same index cannot carry over to a different list of options.
+#[gpui::test]
+fn losing_the_request_time_on_reconnect_keeps_reject_highlighted(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let allow = ("o-allow", "Allow", PermissionOptionKind::AllowOnce);
+    let reject = ("o-reject", "Reject", PermissionOptionKind::RejectOnce);
+    let mut ask = ask_offering("r1", "Run make", &[allow, reject]);
+    ask.requested_at_ms = Some(1_000);
+    h.attach(snapshot(Vec::new(), turn_one(), vec![ask.clone()]));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    assert!(h.read(|view, _| view.rendered_request() == Some(&ask)));
+    keys(h.cx, "down");
+    h.present();
+    assert!(h.sent().is_empty(), "Down only moves the highlight");
+
+    ask.requested_at_ms = None;
+    reattach_undrawn(&mut h, snapshot(Vec::new(), turn_one(), vec![ask.clone()]));
+    h.present();
+    assert!(h.read(|view, _| view.rendered_request() == Some(&ask)));
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "the new connection restarts the guard");
+    advance(h.cx, ASK_GUARD);
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [answered("r1", "o-reject")]);
 }
 
 /// Why: after a recovery the supervisor can hand back a request under an ID the bar already showed with its answers in
@@ -5264,6 +5307,7 @@ fn a_changed_request_restarts_the_guard_and_an_unchanged_redraw_does_not(cx: &mu
     );
     advance(h.cx, ASK_GUARD / 2);
     h.send(DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
         text: "still here".into(),
     });
     h.present();
@@ -5922,6 +5966,7 @@ fn the_ask_bar_shows_the_whole_call_it_asks_about() {
 fn the_ask_bar_shows_the_requests_own_details_never_a_drawers() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let command = |output: &str| DirectAgentOutput::ToolCallStarted {
+            started_at_ms: None,
             id: "t1".into(),
             kind: ToolKind::Execute,
             title: "make".into(),
@@ -5943,6 +5988,7 @@ fn the_ask_bar_shows_the_requests_own_details_never_a_drawers() {
             vec![
                 command("EARLIER"),
                 DirectAgentOutput::ToolCallFinished {
+                    finished_at_ms: None,
                     id: "t1".into(),
                     outcome: ToolOutcome::Completed,
                     body: None,
@@ -5989,6 +6035,7 @@ fn the_ask_bar_shows_the_requests_own_details_never_a_drawers() {
         assert!(!showing(&shown, "LATER"), "{shown:?}");
 
         h.send(DirectAgentOutput::PermissionResolved {
+            resolved_at_ms: None,
             request_id: "r1".into(),
             outcome: PermissionOutcome::Cancelled,
         });
@@ -6007,6 +6054,7 @@ fn the_ask_bar_shows_the_requests_own_details_never_a_drawers() {
 /// entire pane to itself.
 fn long_edit() -> DirectAgentOutput {
     DirectAgentOutput::ToolCallStarted {
+        started_at_ms: None,
         id: "t1".into(),
         kind: ToolKind::Edit,
         title: "Edit notes.md".into(),
@@ -6133,6 +6181,7 @@ fn a_waiting_request_outlives_trims(
     h.choose();
     h.show(false);
     h.send(DirectAgentOutput::ToolCallStarted {
+        started_at_ms: None,
         id: "t1".into(),
         kind: ToolKind::Edit,
         title: "Edit notes.txt".into(),
@@ -7813,6 +7862,7 @@ fn markdown_spans_are_drawn_without_markers_and_still_escaped(cx: &mut TestAppCo
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: "# Plan\n**bold \u{202e}x** and `rm \u{202e}y`\n".into(),
         }],
         None,
@@ -7843,6 +7893,7 @@ fn markdown_spans_are_drawn_without_markers_and_still_escaped(cx: &mut TestAppCo
 fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let read = DirectAgentOutput::ToolCallStarted {
+        started_at_ms: None,
         id: "t1".into(),
         kind: ToolKind::Read,
         title: "src/main.rs".into(),
@@ -7852,11 +7903,13 @@ fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
         }],
     };
     let done = DirectAgentOutput::ToolCallFinished {
+        finished_at_ms: None,
         id: "t1".into(),
         outcome: ToolOutcome::Completed,
         body: None,
     };
     let reply = DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
         text: "It **works**".into(),
     };
     h.attach(snapshot(vec![read, done, reply], None, Vec::new()));
@@ -7921,6 +7974,7 @@ impl Harness<'_> {
 fn a_selection_goes_when_the_rows_above_it_change(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let read = DirectAgentOutput::ToolCallStarted {
+        started_at_ms: None,
         id: "t1".into(),
         kind: ToolKind::Read,
         title: "src/main.rs".into(),
@@ -7930,6 +7984,7 @@ fn a_selection_goes_when_the_rows_above_it_change(cx: &mut TestAppContext) {
         }],
     };
     let reply = DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
         text: "one\ntwo".into(),
     };
     h.attach(snapshot(vec![read, reply], None, Vec::new()));
@@ -7953,6 +8008,7 @@ fn a_selection_goes_when_the_rows_above_it_change(cx: &mut TestAppContext) {
         "the premise: the copy key copies the selection"
     );
     h.send(DirectAgentOutput::ToolCallFinished {
+        finished_at_ms: None,
         id: "t1".into(),
         outcome: ToolOutcome::Completed,
         body: None,
@@ -8013,6 +8069,7 @@ fn the_edit_menus_copy_copies_selected_rows_from_the_transcripts_stop(cx: &mut T
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: "one\ntwo".into(),
         }],
         None,
@@ -8055,6 +8112,7 @@ fn a_selection_left_in_a_hidden_editor_does_not_block_copying_the_rows(cx: &mut 
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: "one\ntwo".into(),
         }],
         None,
@@ -8107,6 +8165,7 @@ fn a_selection_left_in_an_unfocused_editor_does_not_block_copying_the_rows(
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: "one\ntwo".into(),
         }],
         None,
@@ -8313,6 +8372,7 @@ impl Harness<'_> {
 /// A reply naming a web address and a file path, as an agent writes them in prose.
 fn reply_with_links() -> DirectAgentOutput {
     DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
         text: "See https://example.com/docs and notes/plan.md for details".into(),
     }
 }
@@ -8530,6 +8590,7 @@ fn a_link_inside_escaped_text_stays_escaped_and_plain(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: "bad https://evil.example/\u{202e}gro and good https://ok.example/".into(),
         }],
         None,
@@ -8564,6 +8625,7 @@ fn markdown_styles_do_not_cut_web_addresses_or_paths_short(cx: &mut TestAppConte
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: "# **https://one.example**.two.example/docs\n\
                    **https://one.example**:bad/docs file:**/tmp/no** //`no.txt`\n\
                    é \u{202e} **notes/plan**`.md`:12:3.\n\
@@ -8612,6 +8674,7 @@ fn markdown_styles_do_not_cut_web_addresses_or_paths_short(cx: &mut TestAppConte
 /// delta grows that row rather than starting one.
 fn long_reply(lines: usize) -> DirectAgentOutput {
     DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
         text: (1..=lines)
             .map(|line| format!("line {line}"))
             .collect::<Vec<_>>()
@@ -8641,6 +8704,7 @@ fn a_row_growing_at_the_bottom_stays_in_view(cx: &mut TestAppContext) {
     assert_eq!(offset, -max, "the premise: it follows the bottom");
     let rows = h.rows().len();
     h.send(DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
         text: "word ".repeat(800),
     });
     assert_eq!(h.rows().len(), rows, "the premise: no row was added");
@@ -8733,6 +8797,7 @@ fn heavy_thought(n: usize) -> DirectAgentOutput {
 /// A ten-line reply whose lines read `a<n> line <k>`, so each row can be found by its text.
 fn tagged_reply(n: usize) -> DirectAgentOutput {
     DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
         text: (1..=10)
             .map(|line| format!("a{n} line {line}"))
             .collect::<Vec<_>>()
@@ -8790,6 +8855,7 @@ fn a_trim_keeps_a_scrolled_up_readers_rows_and_counts_only_new_ones(cx: &mut Tes
 /// never a link's.
 fn running_read(id: &str) -> DirectAgentOutput {
     DirectAgentOutput::ToolCallStarted {
+        started_at_ms: None,
         id: id.into(),
         kind: ToolKind::Read,
         title: "the plan".into(),
@@ -8803,6 +8869,7 @@ fn running_read(id: &str) -> DirectAgentOutput {
 /// The read call `id` finishing as completed, its body unchanged.
 fn read_finished(id: &str) -> DirectAgentOutput {
     DirectAgentOutput::ToolCallFinished {
+        finished_at_ms: None,
         id: id.into(),
         outcome: ToolOutcome::Completed,
         body: None,
@@ -9442,6 +9509,7 @@ fn a_drawers_head_says_what_a_click_does(cx: &mut TestAppContext) {
     h.attach(snapshot(
         vec![
             DirectAgentOutput::ToolCallStarted {
+                started_at_ms: None,
                 id: "t1".into(),
                 kind: ToolKind::Read,
                 title: "src/main.rs".into(),
@@ -9449,6 +9517,7 @@ fn a_drawers_head_says_what_a_click_does(cx: &mut TestAppContext) {
                 body: Vec::new(),
             },
             DirectAgentOutput::ToolCallFinished {
+                finished_at_ms: None,
                 id: "t1".into(),
                 outcome: ToolOutcome::Completed,
                 body: None,
@@ -10330,6 +10399,7 @@ impl Harness<'_> {
     fn reply_printing(&mut self, urls: &[&str]) -> Vec<gpui::Point<gpui::Pixels>> {
         self.attach(snapshot(
             vec![DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
                 text: format!("serving {}", urls.join(" ")),
             }],
             None,
@@ -10526,6 +10596,7 @@ fn a_loopback_click_needs_a_successful_tunnel_read(cx: &mut TestAppContext) {
     // Keep the link clear of the failure notice and the previous click's explanation.
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: format!("1\n\n2\n\n3\n\n4\n\n5\n\n6\n\n{LOOPBACK_URL}"),
         }],
         None,
@@ -10777,6 +10848,7 @@ fn a_cmd_click_needs_the_whole_unescaped_markdown_address(cx: &mut TestAppContex
     h.tunnel_consent(true);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: format!(
                 "# **{LOOPBACK_URL}**\u{202e}\n# \u{202e}`{LOOPBACK_URL}`\n# **http://localhost**:5173/app?x=1"
             ),
@@ -11465,6 +11537,7 @@ fn a_link_refusal_and_the_tunnel_notice_are_drawn_together(cx: &mut TestAppConte
     // takes a hover.
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: format!("serving {LOOPBACK_URL}\n\n1\n\n2\n\n3\n\n4\n\n5\n\n6\n\nand {OTHER}"),
         }],
         None,
@@ -11589,6 +11662,7 @@ fn a_newer_file_status_replaces_a_link_refusal(cx: &mut TestAppContext) {
     h.on_a_mac();
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: format!("serving {LOOPBACK_URL} from notes/plan.md"),
         }],
         None,
@@ -11758,7 +11832,10 @@ fn a_refusal_hold_ends_when_its_row_is_rebuilt_with_another_link(cx: &mut TestAp
         raised_over_the_card(h.cx),
         "the premise: its explanation is raised"
     );
-    h.send(DirectAgentOutput::AssistantTextDelta { text: "1".into() });
+    h.send(DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
+        text: "1".into(),
+    });
     test_support::redraw(h.cx);
     test_support::show_next_frame(h.cx);
     assert!(
@@ -11809,6 +11886,7 @@ impl Harness<'_> {
         let lines: Vec<String> = (1..=16).map(|line| line.to_string()).collect();
         h.attach(snapshot(
             vec![DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
                 text: format!("{}\n\n{LOOPBACK_URL}", lines.join("\n\n")),
             }],
             None,
@@ -11940,6 +12018,7 @@ fn a_sequence_pill_over_a_remote_loopback_display_refuses_the_click(cx: &mut Tes
         .collect();
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: lines.join("\n\n"),
         }],
         None,
@@ -12017,6 +12096,7 @@ fn a_sequence_pill_over_a_remote_loopback_display_refuses_the_click(cx: &mut Tes
 fn lines_then_loopback(lines: usize) -> DirectAgentOutput {
     let numbered: Vec<String> = (1..=lines).map(|line| format!("line {line}")).collect();
     DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
         text: format!("{}\nserving {LOOPBACK_URL}", numbered.join("\n")),
     }
 }
@@ -12656,6 +12736,7 @@ fn a_selection_goes_when_the_view_goes_inert(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: "one\ntwo".into(),
         }],
         None,
@@ -12702,6 +12783,7 @@ fn a_drag_on_the_frame_before_the_veil_selects_nothing(cx: &mut TestAppContext) 
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: "one\ntwo".into(),
         }],
         None,
@@ -15867,7 +15949,7 @@ fn typed_or_pasted_text_naming_an_agent_command_goes_out_as_written(cx: &mut Tes
         h.send(DirectAgentOutput::TurnFinished {
             turn,
             stop_reason: StopReason::EndTurn,
-            finished_at_ms: 1,
+            finished_at_ms: Some(1),
         });
     };
     let paste = |h: &mut Harness<'_>, text: &str| {
@@ -15943,7 +16025,7 @@ fn a_paste_over_a_completed_agent_command_goes_out_as_written(cx: &mut TestAppCo
         h.send(DirectAgentOutput::TurnFinished {
             turn,
             stop_reason: StopReason::EndTurn,
-            finished_at_ms: 1,
+            finished_at_ms: Some(1),
         });
     };
     let complete = |h: &mut Harness<'_>| {
@@ -16311,7 +16393,7 @@ fn a_recalled_literal_prompt_never_takes_a_lookalikes_raw_name(cx: &mut TestAppC
         h.send(DirectAgentOutput::TurnFinished {
             turn,
             stop_reason: StopReason::EndTurn,
-            finished_at_ms: 1,
+            finished_at_ms: Some(1),
         });
     };
     let paste = |h: &mut Harness<'_>, text: &str| {
@@ -16428,7 +16510,7 @@ fn look_alike_command_names_recall_and_clear_as_themselves(cx: &mut TestAppConte
         h.send(DirectAgentOutput::TurnFinished {
             turn,
             stop_reason: StopReason::EndTurn,
-            finished_at_ms: 1,
+            finished_at_ms: Some(1),
         });
     };
     let shows = |h: &mut Harness<'_>, expected: &str, label: &str| {
@@ -22778,6 +22860,7 @@ fn the_startup_header_and_catch_up_line_reach_assistive_technology(cx: &mut Test
 fn the_turn_header_names_the_latest_action_across_prompts(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let command = DirectAgentOutput::ToolCallStarted {
+        started_at_ms: None,
         id: "command".into(),
         kind: ToolKind::Execute,
         title: "one\t\u{202e}two\nthree".into(),
@@ -22815,12 +22898,14 @@ fn the_turn_header_names_the_latest_action_across_prompts(cx: &mut TestAppContex
     )));
     assert_eq!(name(&mut h), "turn 2 · waiting for your answer");
     h.send(DirectAgentOutput::PermissionResolved {
+        resolved_at_ms: None,
         request_id: "r".into(),
         outcome: PermissionOutcome::Cancelled,
     });
     h.send(read_finished("b"));
     assert_eq!(name(&mut h), "turn 2 · run one     <U+202E>two");
     h.send(DirectAgentOutput::ToolCallFinished {
+        finished_at_ms: None,
         id: "command".into(),
         outcome: ToolOutcome::Completed,
         body: None,
@@ -22832,6 +22917,7 @@ fn the_turn_header_names_the_latest_action_across_prompts(cx: &mut TestAppContex
     assert_eq!(name(&mut h), "turn 2 · thinking");
     // A blank first line leaves the action alone, without a separator or a later line of host text.
     h.send(DirectAgentOutput::ToolCallStarted {
+        started_at_ms: None,
         id: "blank".into(),
         kind: ToolKind::Read,
         title: "\nsecond line".into(),
@@ -22875,6 +22961,7 @@ fn the_turn_header_reserves_room_for_the_count_clock_and_plan() {
                 running_read("b"),
             ],
             Some(ActiveTurn {
+                uncertain: false,
                 turn: 1,
                 started_at_ms,
             }),
@@ -23272,7 +23359,7 @@ fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut Test
                 DirectAgentOutput::TurnFinished {
                     turn: 8,
                     stop_reason: StopReason::EndTurn,
-                    finished_at_ms: 3,
+                    finished_at_ms: Some(3),
                 },
                 DirectAgentOutput::Exited {
                     code: Some(0),
@@ -23906,6 +23993,7 @@ fn the_ready_cue_shows_after_a_loads_replay(cx: &mut TestAppContext) {
             vec![
                 user_prompt("an earlier prompt"),
                 DirectAgentOutput::AssistantTextDelta {
+                    observed_at_ms: None,
                     text: "an earlier reply".into(),
                 },
             ],
@@ -23934,7 +24022,7 @@ fn a_finished_turn_whose_start_was_cut_away_ends_the_ready_cue(cx: &mut TestAppC
         vec![DirectAgentOutput::TurnFinished {
             turn: 3,
             stop_reason: StopReason::EndTurn,
-            finished_at_ms: 1,
+            finished_at_ms: Some(1),
         }],
         None,
         Vec::new(),
@@ -23970,6 +24058,7 @@ fn a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text(cx: &mut TestAp
     h.send(user_prompt("held two"));
     h.send(user_prompt("mine"));
     h.send(DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
         text: "an earlier reply".into(),
     });
     assert_eq!(
@@ -24089,6 +24178,7 @@ fn drawer_ids_follow_the_call_across_regrouping(cx: &mut TestAppContext) {
     use super::view::{DRAWER_ID, SELECTION_ID};
     let mut h = harness(cx);
     let repeated = DirectAgentOutput::ToolCallStarted {
+        started_at_ms: None,
         id: "same".into(),
         kind: ToolKind::Read,
         title: "shared\nlink https://example.org".into(),
@@ -24141,6 +24231,7 @@ fn drawer_ids_follow_the_call_across_regrouping(cx: &mut TestAppContext) {
 fn collapsing_a_body_keeps_the_following_reply_in_place(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let command = DirectAgentOutput::ToolCallStarted {
+        started_at_ms: None,
         id: "x".into(),
         kind: ToolKind::Execute,
         title: "command".into(),
@@ -24179,6 +24270,7 @@ fn collapsing_a_body_keeps_the_following_reply_in_place(cx: &mut TestAppContext)
 fn a_command_copies_only_the_visible_body(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let command = DirectAgentOutput::ToolCallStarted {
+        started_at_ms: None,
         id: "x".into(),
         kind: ToolKind::Execute,
         title: "command".into(),
@@ -24231,6 +24323,7 @@ fn a_command_copies_only_the_visible_body(cx: &mut TestAppContext) {
 fn a_ready_frame_expansion_preserves_the_reader_and_count(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let command = DirectAgentOutput::ToolCallStarted {
+        started_at_ms: None,
         id: "command".into(),
         kind: ToolKind::Execute,
         title: "build".into(),

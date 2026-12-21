@@ -68,6 +68,12 @@
 //! cannot read leaves the host unavailable and intact (R-HADPJ): the task
 //! never sends it anything that changes it, and never stops it.
 //!
+//! The agent host's journal has no clock (R-BEYC2). Publication alone therefore cannot tell us
+//! when to start dating events. A deferred read can still be replaying
+//! history, and the last record read before publication can already have
+//! live lines. [`Core::output_effects`] checks each line against the end
+//! reported by the host when we connected.
+//!
 //! ## Publishing a cleared conversation (R-BWGME)
 //!
 //! A `/clear` ends when the agent names the new conversation, and the core
@@ -650,6 +656,13 @@ pub(crate) struct Core {
     /// taken meanwhile stands at the same offset, and defers again on the
     /// same line if it still has no room.
     deferred: bool,
+    /// Bytes through this offset were already in the journal at the last
+    /// Read. A new connection supplies its own boundary, including when
+    /// this core survives a deferral. Neither observation is checkpointed.
+    replay_end: u64,
+    /// Exit consumes no output bytes and can follow the last byte later.
+    /// Only Info can tell us the child had already exited at adoption.
+    replay_exit: bool,
 }
 
 impl std::fmt::Debug for Core {
@@ -728,6 +741,8 @@ impl Core {
             unsaved_opening: None,
             before_clear: None,
             deferred: false,
+            replay_end: 0,
+            replay_exit: false,
         };
         core.told_phase = core.direct_agent_phase();
         core.pin_if_starting();
@@ -802,6 +817,8 @@ impl Core {
             repeat_recovery_warnings: Vec::new(),
             unsaved_opening: None,
             deferred: false,
+            replay_end: offset,
+            replay_exit: false,
         };
         // The phase viewers were last told is the restored run's own, before
         // the driver's restore effects apply: told from the placeholder, a
@@ -1053,6 +1070,17 @@ impl Core {
         }
     }
 
+    /// Date a message when it becomes observable as a whole. One Output
+    /// can straddle Info.end, even inside a line (agent host R-00SKY).
+    /// Like caught_up_with, wait for a previously reported exit too.
+    fn output_effects(&self, now_ms: u64) -> Effects {
+        if self.offset > self.replay_end && !self.replay_exit {
+            Effects::observed(now_ms)
+        } else {
+            Effects::default()
+        }
+    }
+
     fn on_stdout_line(&mut self, line: &[u8], now_ms: u64) {
         if line.iter().all(u8::is_ascii_whitespace) {
             return;
@@ -1062,7 +1090,7 @@ impl Core {
             tap(DirectWireDirection::FromAgent, line);
         }
         self.last_activity_ms = self.last_activity_ms.max(now_ms);
-        let mut out = Effects::default();
+        let mut out = self.output_effects(now_ms);
         // A single host record can contain several replies. Each needs
         // its own position, stable even if replay splits the record.
         self.driver
@@ -1142,7 +1170,7 @@ impl Core {
         };
         self.emit(DirectAgentOutput::OutputGap { omitted: None });
         let unsent = self.unsent_through(to);
-        let mut out = Effects::default();
+        let mut out = self.output_effects(now_ms);
         self.driver.on_gap(&unsent, &self.plan, now_ms, &mut out);
         self.apply(out, now_ms);
     }
@@ -1155,7 +1183,7 @@ impl Core {
     /// already admitted the step ([`Self::step_room`]) and warned viewers.
     fn dropped_line(&mut self, head: &[u8], start: u64, now_ms: u64) {
         let unsent = self.unsent_through(start);
-        let mut out = Effects::default();
+        let mut out = self.output_effects(now_ms);
         self.driver
             .on_dropped(head, &unsent, &self.plan, now_ms, &mut out);
         self.apply(out, now_ms);
@@ -1209,7 +1237,12 @@ impl Core {
             DriverPhase::NotStarted | DriverPhase::Starting => true,
             DriverPhase::Ready | DriverPhase::Failed(_) => false,
         };
-        self.end_driver(now_ms);
+        let out = if self.replay_exit {
+            Effects::default()
+        } else {
+            Effects::observed(now_ms)
+        };
+        self.end_driver(now_ms, out);
         if ended_before_opening && self.error.is_none() {
             self.error = Some(ENDED_BEFORE_OPENING.to_string());
         }
@@ -1313,7 +1346,7 @@ impl Core {
         }
         self.error = Some("the agent closed its output while still running".to_string());
         self.dirty = true;
-        self.end_driver(now_ms);
+        self.end_driver(now_ms, Effects::default());
         self.notice(NoticeKind::Error, self.error.clone().unwrap_or_default());
     }
 
@@ -1378,12 +1411,13 @@ impl Core {
         }
         self.error = Some(INPUT_CLOSED_BEFORE_OPENING.to_string());
         self.dirty = true;
-        self.end_driver(now_ms);
+        self.end_driver(now_ms, Effects::default());
         self.notice(NoticeKind::Error, self.error.clone().unwrap_or_default());
     }
 
-    fn end_driver(&mut self, now_ms: u64) {
-        let mut out = Effects::default();
+    /// Grace expiry closes the session locally, so only a live child
+    /// exit supplies an observed endpoint for unfinished work.
+    fn end_driver(&mut self, now_ms: u64, mut out: Effects) {
         self.driver.on_end(now_ms, &mut out);
         self.apply(out, now_ms);
         // Nothing unwritten can reach the agent any more.
@@ -1445,7 +1479,7 @@ impl Core {
     /// something asks for a checkpoint, through `apply`.
     pub(crate) fn on_input(&mut self, input: DirectAgentInput, now_ms: u64) -> Result<(), String> {
         if let DirectAgentInput::RetractQueued { .. } = input {
-            let mut out = Effects::default();
+            let mut out = Effects::observed(now_ms);
             self.driver.on_input(input, &self.plan, now_ms, &mut out)?;
             debug_assert!(
                 out.outbound.is_empty(),
@@ -1479,7 +1513,7 @@ impl Core {
         {
             self.before_clear = Some(pair);
         }
-        let mut out = Effects::default();
+        let mut out = Effects::observed(now_ms);
         self.driver.on_input(input, &self.plan, now_ms, &mut out)?;
         self.apply(out, now_ms);
         self.urgent = true;
@@ -1709,6 +1743,7 @@ impl Core {
 
     fn apply(&mut self, out: Effects, _now_ms: u64) {
         let Effects {
+            event_time: _,
             outbound,
             events,
             rehydrate,
@@ -1965,8 +2000,11 @@ impl Core {
     // ---- The write-ahead record ---------------------------------------------
 
     /// Settle the record against an adopted host's `Info` (module docs,
-    /// "Delivery of outbound messages").
+    /// "Delivery of outbound messages") and mark output already journaled
+    /// so neither adoption nor a deferred re-read dates it by receipt.
     pub(crate) fn reconcile(&mut self, info: &Info) {
+        self.replay_end = info.end;
+        self.replay_exit = info.child_exit.is_some();
         let accepted = info.input_accepted;
         let written = info.input_written;
         let mut kept = VecDeque::new();

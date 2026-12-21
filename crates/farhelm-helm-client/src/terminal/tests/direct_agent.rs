@@ -39,9 +39,12 @@ fn snapshot(reply: &str) -> DirectAgentOutput {
     })
 }
 
-/// A piece of the agent's reply.
+/// Use a known observation so the codec checks catch timing lost in transit.
 fn delta(text: &str) -> DirectAgentOutput {
-    DirectAgentOutput::AssistantTextDelta { text: text.into() }
+    DirectAgentOutput::AssistantTextDelta {
+        text: text.into(),
+        observed_at_ms: Some(1_723_456_789_000),
+    }
 }
 
 /// A prompt as the composer sends it.

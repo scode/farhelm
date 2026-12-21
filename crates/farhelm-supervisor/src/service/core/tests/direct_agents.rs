@@ -1810,7 +1810,9 @@ fn separator() -> DirectAgentOutput {
 /// open calls (one reported started twice), a metadata update, a plan
 /// update and an exit keeps every other event in order, drops the metadata
 /// and plan updates, and ends with one cancelled finish per open call, in
-/// the order the calls started, and then the Restart separator.
+/// the order the calls started, and then the Restart separator. Only the
+/// observed finish carries a timestamp. Dating the synthetic cancellations
+/// would charge time up to Restart to tools that might have ended earlier.
 #[farhelm_testtrace::test]
 fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates() {
     use crate::direct_agent::runtime::CarriedRun;
@@ -1818,17 +1820,20 @@ fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates
     use farhelm_proto::direct_agent::{SessionMeta, ToolKind, ToolOutcome};
 
     let started = |id: &str| DirectAgentOutput::ToolCallStarted {
+        started_at_ms: Some(10),
         id: id.to_string(),
         kind: ToolKind::Execute,
         title: format!("call {id}"),
         locations: Vec::new(),
         body: Vec::new(),
     };
-    let finished = |id: &str, outcome: ToolOutcome| DirectAgentOutput::ToolCallFinished {
-        id: id.to_string(),
-        outcome,
-        body: None,
-    };
+    let finished =
+        |id: &str, outcome: ToolOutcome, finished_at_ms| DirectAgentOutput::ToolCallFinished {
+            finished_at_ms,
+            id: id.to_string(),
+            outcome,
+            body: None,
+        };
     let exited = DirectAgentOutput::Exited {
         code: Some(0),
         signal: None,
@@ -1838,7 +1843,7 @@ fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates
             started("open-1"),
             DirectAgentOutput::SessionMetaUpdated(SessionMeta::default()),
             started("done"),
-            finished("done", ToolOutcome::Completed),
+            finished("done", ToolOutcome::Completed, Some(20)),
             DirectAgentOutput::PlanUpdated {
                 entries: Vec::new(),
             },
@@ -1856,12 +1861,12 @@ fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates
         vec![
             started("open-1"),
             started("done"),
-            finished("done", ToolOutcome::Completed),
+            finished("done", ToolOutcome::Completed, Some(20)),
             started("open-2"),
             started("open-1"),
             exited,
-            finished("open-1", ToolOutcome::Cancelled),
-            finished("open-2", ToolOutcome::Cancelled),
+            finished("open-1", ToolOutcome::Cancelled, None),
+            finished("open-2", ToolOutcome::Cancelled, None),
             separator(),
         ]
     );
@@ -8166,6 +8171,7 @@ fn each_run_s_host_starts_with_a_tag_of_its_own() {
             .expect("a direct agent"),
     );
     let carried = vec![DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
         text: "the earlier run's reply".to_string(),
     }];
     let restart = tag(

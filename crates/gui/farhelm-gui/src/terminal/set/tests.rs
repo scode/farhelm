@@ -6575,6 +6575,7 @@ fn direct_with_link(
     choose_direct(&mut window, &view);
     agents.borrow_mut()[0].0.output(
         farhelm_proto::direct_agent::DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
             text: REPLY_URL.into(),
         },
     );

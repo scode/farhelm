@@ -486,9 +486,9 @@ consequences.
   resolution with Run 1's title/option (`direct-agent-startup-and-replay.md` PR 07 clears only `seen_asks`, not `asks`).
 
 - [`trailing-fit-event-omits-json-envelope-headroom.md`](trailing-fit-event-omits-json-envelope-headroom.md) —
-  `fit_event` (`direct_agent/transcript.rs:241`) chunks text at `MAX_EVENT_BYTES / 6` without subtracting JSON envelope
-  headroom, so control-character-heavy text/thought/notice/prompt events exceed `MAX_EVENT_BYTES` and drop on checkpoint
-  restore.
+  `fit_event` (`direct_agent/transcript.rs`) chunks thought, notice and prompt text at `MAX_EVENT_BYTES / 6` without
+  subtracting JSON envelope headroom, so control-character-heavy events of those kinds exceed `MAX_EVENT_BYTES` and drop
+  on checkpoint restore (reply text was fixed).
 
 - [`trailing-template-editor-paste-leaves-hidden-chars-unescaped.md`](trailing-template-editor-paste-leaves-hidden-chars-unescaped.md)
   — `Editor::typed` (`templates/editor.rs:466`) leaves pasted hidden characters in template Custom permission flags (or
