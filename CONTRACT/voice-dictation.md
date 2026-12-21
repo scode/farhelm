@@ -69,7 +69,9 @@ on release, with its side and no other key pressed. Also accept a modifier with 
 typing keys and collisions with fixed Farhelm shortcuts. Escape cancels capture and leaves Settings open. The macOS
 Keyboard shortcuts dialog reflects the saved preference.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/settings/voice_tests.rs::escape_cancels_rebinding_without_closing_settings,
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::voice_search_targets_each_control,
+test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::voice_shows_the_configured_shortcut_only_on_the_mac,
 test:crates/gui/farhelm-gui/src/actions_tests.rs::voice_reservations_cover_fixed_shortcuts_on_both_platforms, review
 
 ### R-PPJJJ: Choosing an input
@@ -85,6 +87,9 @@ the earlier completed segments and show that recording is paused. Only an explic
 hands-free. Escape, losing window activation or losing the target discards the saved segments.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_switch_keeps_the_audio_and_the_limit,
+test:crates/gui/farhelm-gui/src/settings/voice_tests.rs::opening_the_list_refreshes_inputs_and_a_refusal_restores_the_pin,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_switches_the_live_microphone_after_save,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_settings_switches_the_live_microphone_after_save,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_failed_switch_waits_for_a_device_before_resuming,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_paused_audio_is_discarded_on_escape_blur_or_switch, review
 
@@ -100,6 +105,7 @@ Accept up to 2,000 ASCII characters, at least one other than space. Only letters
 Import keeps the receiving helm's microphone choice. A pinned device UID never goes into an export (R-YDKKK).
 
 enforced_by: test:crates/farhelm-proto/src/voice.rs::preamble_is_one_bounded_line_of_prose,
+test:crates/gui/farhelm-gui/src/settings/voice_tests.rs::a_failed_preamble_save_keeps_the_draft,
 test:crates/farhelm-helm/src/preferences.rs::voice_preferences_validate_and_clear_independently, review
 
 ### R-EF4P7: When to speak
@@ -117,6 +123,7 @@ shared one-second clock for elapsed time. Animate only in active windows, at mos
 under reduced motion.
 
 enforced_by: check:scripts/test-install-sh.sh,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_waits_for_ready_and_keeps_the_mic_after_refusal,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_then_hands_off_one_wav, review
 
 ### R-2P4J5: Discarding a recording

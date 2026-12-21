@@ -123,7 +123,7 @@ filters in the session-list part, and the terminal's own behavior in the termina
 **The bottom bar**
 
 - R-F7DP1: The bottom bar is about one tab-strip row high and shows status, session name, host, age, the branch mark
-  when present, directory and command line, in that order.
+  when present, directory, command line, and (on macOS) the compact microphone picker button, in that order.
 - R-TTZPZ: The bar's host icon follows the session list's rules and shows the full display name; a missing host name
   omits the host; the home directory shows as `~`.
 - R-HD5JQ: Keyboard order is top row, terminal, then bottom bar; the terminal loses no height in the steady state.
@@ -533,10 +533,13 @@ test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_with_choices_a
 
 ### R-F7DP1: The bottom bar
 
-The branch mark is the managed-checkout branch mark.
+The branch mark is the managed-checkout branch mark. Only macOS shows the microphone picker (R-VZAZZ). It stays pinned
+at full width as the directory and command line ellipsize (R-2RQ74) and follows them in Tab order (R-HD5JQ).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_bar_draws_status_title_host_and_age_in_order_for_each_kind_of_status,
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_copy_fields_follow_the_terminal_in_tab_order,
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_copy_fields_give_way_before_the_title_and_host,
 test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_checkout_mark_names_the_repository_and_explains_the_checkout
 
 ### R-TTZPZ: The host and directory in the bar

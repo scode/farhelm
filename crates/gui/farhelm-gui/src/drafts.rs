@@ -313,6 +313,20 @@ impl DraftInput {
         self.follow_after_refusal(window, cx);
     }
 
+    /// Count a user-requested replacement (Reset to default) as an edit. Setting the text alone
+    /// deliberately raises no change event, so a queued Save could otherwise spend the wrong revision.
+    pub(crate) fn replace<V: 'static>(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) {
+        if !self.draft.is_saving() {
+            self.input.set_text(text.to_owned(), window, cx);
+            self.edited(window, cx);
+        }
+    }
+
     /// The user changed the field: mirror it into the draft. While a save is in flight the field is read-only, so an
     /// edit arrives then only if it was queued before the field became read-only; the draft refuses it
     /// ([`Draft::edit`]) and the field is put back to the value being saved. That moves the caret to the end and clears

@@ -446,8 +446,9 @@ changed lines of inline edits (R-BGGMT). The same control returns to the preview
 selection and copying (R-NZ6AQ).
 
 At every supported text size down to a 720×560 window, keep the exact permission request above the draft (R-N40W8).
-Allow for chips, warnings, uploads and the slash menu. Shrink the scrollable details first so ordinary lists of answers
-still fit when they wrap. Only when the answers still overflow do they scroll separately (R-7Q1B1).
+Allow for chips, warnings, uploads, the voice dictation status and the slash menu. Shrink the scrollable details first
+so ordinary lists of answers still fit when they wrap. Only when the answers still overflow do they scroll separately
+(R-7Q1B1).
 
 Once the user answers a permission request, the ask bar goes and the transcript keeps one line recording the answer. A
 prompt the host holds shows as queued, apart from the prompts already sent, until it goes, is discarded or taken back,
@@ -492,7 +493,9 @@ test:tests.rs::the_turn_header_reserves_room_for_the_count_clock_and_plan,
 test:transcript.rs::thinking_tracks_the_newest_activity_even_when_a_finish_edits_an_earlier_row,
 test:transcript.rs::the_latest_unfinished_call_needs_evidence_after_a_gap,
 test:tests.rs::ask_details_shrink_before_wrapped_buttons_in_a_minimum_window,
+test:tests.rs::ask_details_shrink_before_wrapped_buttons_while_recording,
 test:tests.rs::a_startup_ask_fits_beside_both_draft_warnings,
+test:tests.rs::a_startup_ask_fits_beside_both_draft_warnings_while_recording,
 test:tests.rs::ask_oversized_answer_stays_readable_without_blocking_the_other_answers,
 test:transcript.rs::tool_completion_alone_never_confirms_command_success,
 test:transcript.rs::a_restart_closes_the_earlier_runs_open_tool_calls,

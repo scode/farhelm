@@ -102,14 +102,15 @@ test:tests.rs::a_refused_switch_save_keeps_a_waiting_close_open_on_its_page
 ### R-FCTN5: A refusal met while closing keeps Settings open
 
 Scroll to the refusal that stopped the close, even if the page already shows another error. Reveal a refused switch, the
-Terminal link choice or the Hosts idle auto-suspend picker with its failure line under it. A form whose words sit in the
-page (the file types list, a checkout field, a Tensorlake key) has its field revealed. ntfy's refusal and a failed Send
-test take the page's bottom, and a failed export or inspection on Export & import reveals the Import button from there,
-with the outcome line under it. The recipe, credential and custom agent editors pin their refusals by the footer and
-scroll nothing. A credential save that a close sent or waits on and that missed hosts moves no focus into the page,
-where revealing a control could scroll the missed-host lines at the overview's top away: focus stays where it was, or
-goes to the footer's Close when it was in the closing editor, unless the user moved on since the close's latest press
-(R-8E0C9): the Close or Escape that asked, the question's Save, or a Close or Escape pressed again while it waits.
+Terminal link choice, the Voice shortcut or microphone choice, or the Hosts idle auto-suspend picker with its failure
+line under it. A form whose words sit in the page (the file types list, the Voice preamble, a checkout field, a
+Tensorlake key) has its field revealed. ntfy's refusal and a failed Send test take the page's bottom, and a failed
+export or inspection on Export & import reveals the Import button from there, with the outcome line under it. The
+recipe, credential and custom agent editors pin their refusals by the footer and scroll nothing. A credential save that
+a close sent or waits on and that missed hosts moves no focus into the page, where revealing a control could scroll the
+missed-host lines at the overview's top away: focus stays where it was, or goes to the footer's Close when it was in the
+closing editor, unless the user moved on since the close's latest press (R-8E0C9): the Close or Escape that asked, the
+question's Save, or a Close or Escape pressed again while it waits.
 
 enforced_by: test:credential_tests.rs::missed_hosts_reported_while_closing_keep_settings_on_the_overview,
 test:credential_tests.rs::missed_hosts_from_a_close_stay_in_view_in_a_short_window,

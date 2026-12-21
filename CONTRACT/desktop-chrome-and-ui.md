@@ -143,11 +143,11 @@ keyboard-focus part; the session list's own rows and filters are in the session-
   program); not while another modal is open or before preferences load; physical Slash, no extra modifiers, no repeats,
   and composition blocks it (one Linux exception in detail).
 - R-XAED1: Keyboard shortcuts is also available from the ? menu, whose item shows its shortcut.
-- R-8SP9C: Keyboard shortcuts lists every app-wide shortcut, paste via file upload and the quick-launch sequence keys in
-  Sessions, Launching and Terminal groups (omissions in detail).
+- R-8SP9C: Keyboard shortcuts lists every app-wide shortcut, paste via file upload, the quick-launch sequence keys and
+  (on macOS) the configured voice-dictation trigger in Sessions, Launching and Terminal groups (omissions in detail).
 - R-YHJA3: In the Keyboard shortcuts dialog, New appears only in the Mac desktop app.
-- R-1W0T8: Each shortcut is shown only in the form this client handles: operating-system-following ones vs
-  Command-only-on-Mac ones (list in detail).
+- R-1W0T8: Each shortcut is shown only in the form this client handles, including shortcuts that follow the operating
+  system, those that use Command only on Mac and the macOS-only configurable voice-dictation trigger (list in detail).
 - R-36F9B: The dialog names the current ⚡ template (or says none) and lists assigned number keys, refreshing them once
   per opening; a failed read keeps cached names.
 - R-N66ZJ: Escape, Close or a click outside closes Keyboard shortcuts and restores the opener's focus (such as the
@@ -623,10 +623,11 @@ test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::the_menu_item_opens_the_over
 
 ### R-8SP9C: What the dialog lists
 
-Action names sit beside key chips. The terminal's other keys (paste, copy, select all and paging) are not listed, nor
-are keys used only inside other dialogs.
+Action names sit beside key chips. On macOS the **Sessions** group shows the current voice shortcut and follows changes
+the helm pushes while the dialog is open (R-A39SS). The terminal's other keys (paste, copy, select all and paging) are
+not listed, nor are keys used only inside other dialogs.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::voice_shows_the_configured_shortcut_only_on_the_mac,
 test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::every_chord_the_table_shows_runs_the_action_its_row_names, review
 
 ### R-YHJA3: New in the dialog
@@ -640,9 +641,10 @@ test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::each_platform_shows_only_its
 
 The quick switcher, the template list, ⚡, terminal text size, terminal tab switching, paste via file upload and this
 dialog follow the operating system (Cmd on macOS, the Linux chord on Linux). New, Delete, Rename, the number keys and
-the sequence prefix use Command only in the Mac desktop app.
+the sequence prefix use Command only in the Mac desktop app. The voice shortcut shows the configured key or chord on
+macOS (Right Option by default). Linux omits the row.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::voice_shows_the_configured_shortcut_only_on_the_mac,
 test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone
 
 ### R-36F9B: Template keys in the dialog

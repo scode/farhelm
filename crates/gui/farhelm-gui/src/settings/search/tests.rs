@@ -1043,3 +1043,44 @@ fn enter_after_a_catalog_push_opens_the_kept_result(cx: &mut TestAppContext) {
         "Enter opened the picked result's section"
     );
 }
+
+/// Each result needs its own focus target so a keyboard user can reach
+/// a specific control even if the page opens scrolled elsewhere.
+#[gpui::test]
+fn voice_search_targets_each_control(cx: &mut TestAppContext) {
+    let (_helm, cx, _) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    for (term, id, target) in [
+        (
+            "voice shortcut",
+            "settings-result-voice-settings-voice-shortcut",
+            Target::VoiceShortcut,
+        ),
+        (
+            "microphone",
+            "settings-result-voice-settings-voice-device",
+            Target::VoiceDevice,
+        ),
+        (
+            "voice preamble",
+            "settings-result-voice-settings-voice-preamble",
+            Target::VoicePreamble,
+        ),
+    ] {
+        focus_search(cx);
+        type_query(cx, term);
+        assert!(result_ids(cx).iter().any(|result| result == id));
+        click(cx, id);
+        assert_eq!(heading(cx).as_deref(), Some("Voice"));
+        cx.update(|window, cx| {
+            let dialog = layers::last_opened::<SettingsDialog>(cx).unwrap();
+            assert!(
+                dialog
+                    .read(cx)
+                    .search_target(target, cx)
+                    .unwrap()
+                    .is_focused(window)
+            );
+        });
+    }
+}

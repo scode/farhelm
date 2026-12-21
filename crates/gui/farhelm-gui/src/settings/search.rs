@@ -42,6 +42,9 @@ pub(super) enum Target {
     AppCheck,
     Tunnels,
     FileTypes,
+    VoiceShortcut,
+    VoiceDevice,
+    VoicePreamble,
     CheckoutFolder,
     PostClone,
     SpareCheckout,
@@ -184,6 +187,11 @@ impl Entry {
             (Section::Containers, _) => "podman",
             (Section::Credentials, _) => "token secret api key login",
             (Section::Terminal, Target::Tunnels) => "tunnel",
+            (Section::Voice, Target::VoiceShortcut) => {
+                "dictation key binding rebind push to talk toggle"
+            }
+            (Section::Voice, Target::VoiceDevice) => "dictation input device audio",
+            (Section::Voice, Target::VoicePreamble) => "dictation",
             (Section::Terminal, Target::Top) if self.id == terminal::ID => "links browser",
             (Section::Checkouts, _) => "clone git",
             (
@@ -397,6 +405,27 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                         file_types::OTHER_HEADING,
                         &[file_types::OTHER_TEXT],
                         Target::Top,
+                    ),
+                ]);
+            }
+            Section::Voice => {
+                use super::voice::{
+                    DEVICE, DEVICE_HELP, DEVICE_LABEL, PREAMBLE, PREAMBLE_HELP, PREAMBLE_LABEL,
+                    SHORTCUT, SHORTCUT_HELP, SHORTCUT_LABEL,
+                };
+                entries.extend([
+                    add(
+                        SHORTCUT,
+                        SHORTCUT_LABEL,
+                        &[SHORTCUT_HELP],
+                        Target::VoiceShortcut,
+                    ),
+                    add(DEVICE, DEVICE_LABEL, &[DEVICE_HELP], Target::VoiceDevice),
+                    add(
+                        PREAMBLE,
+                        PREAMBLE_LABEL,
+                        &[PREAMBLE_HELP, "Reset to default"],
+                        Target::VoicePreamble,
                     ),
                 ]);
             }

@@ -36,6 +36,7 @@ impl Group {
             Section::Sessions
             | Section::Appearance
             | Section::Terminal
+            | Section::Voice
             | Section::Notifications
             | Section::Credentials
             | Section::Transfer
@@ -80,9 +81,11 @@ enum Scope {
 impl Scope {
     fn of(section: &Section, cx: &gpui::App) -> Self {
         match section {
-            Section::Recipes | Section::Tensorlake | Section::Credentials | Section::Transfer => {
-                Self::Helm
-            }
+            Section::Voice
+            | Section::Recipes
+            | Section::Tensorlake
+            | Section::Credentials
+            | Section::Transfer => Self::Helm,
             Section::App if section.has_live_choices(cx) => Self::DeviceAndHelm,
             Section::App => Self::Device,
             Section::Sessions
@@ -123,6 +126,7 @@ impl Section {
             Self::Sessions => "Confirmations, quick-launch naming, and terminal frames",
             Self::Appearance => "The interface colors",
             Self::Terminal => "Links and files clicked in a terminal",
+            Self::Voice => "Voice dictation on macOS",
             Self::Notifications => "Sounds, push alerts and Farhelm announcements",
             Self::App => "Version and automatic updates",
             Self::Hosts => "Host updates, confirmations and auto-suspend",
@@ -160,6 +164,7 @@ impl Section {
             Self::Sessions
             | Self::Appearance
             | Self::Terminal
+            | Self::Voice
             | Self::Notifications
             | Self::Hosts
             | Self::Checkouts

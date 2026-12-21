@@ -1484,6 +1484,7 @@ fn the_dialog_lists_only_the_sections_this_build_has(cx: &mut TestAppContext) {
             ("Sessions".to_string(), Some(Toggled::True)),
             ("Appearance".to_string(), Some(Toggled::False)),
             ("Terminal".to_string(), Some(Toggled::False)),
+            ("Voice".to_string(), Some(Toggled::False)),
             ("Notifications".to_string(), Some(Toggled::False)),
             ("Credentials".to_string(), Some(Toggled::False)),
             ("Export & import".to_string(), Some(Toggled::False)),
@@ -1533,6 +1534,7 @@ fn app_is_listed_under_general_while_the_desktop_updater_runs(cx: &mut TestAppCo
             "Sessions",
             "Appearance",
             "Terminal",
+            "Voice",
             "Notifications",
             "Credentials",
             "Export & import",
@@ -4150,7 +4152,7 @@ pub(super) fn show_checkouts(
     spare: bool,
 ) {
     open_settings(cx);
-    click(cx, section_button(Section::Checkouts));
+    click_section(cx, Section::Checkouts);
     let reads = sent_reads(helm);
     let paths: Vec<&str> = reads.iter().map(|(_, path)| path.as_str()).collect();
     assert_eq!(
@@ -4902,7 +4904,7 @@ fn close_save_stops_at_the_first_failure_and_shows_that_page(cx: &mut TestAppCon
     cx.simulate_resize(size(px(720.), px(560.)));
     show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
     fill(cx, Field::PostClone.selector(), "make setup");
-    click(cx, section_button(Section::Notifications));
+    click_section(cx, Section::Notifications);
     let reads = sent_reads(&mut helm);
     assert_eq!(reads.len(), 1);
     assert_eq!(reads[0].1, "/api/ntfy-alerts");
@@ -4913,7 +4915,7 @@ fn close_save_stops_at_the_first_failure_and_shows_that_page(cx: &mut TestAppCon
     );
     settle(cx);
     fill(cx, "ntfy-topic", "edited");
-    click(cx, section_button(Section::Sessions));
+    click_section(cx, Section::Sessions);
     assert_eq!(heading(cx).as_deref(), Some("Sessions"));
     click(cx, "settings-footer-close");
     assert_eq!(
@@ -4935,7 +4937,7 @@ fn close_save_stops_at_the_first_failure_and_shows_that_page(cx: &mut TestAppCon
         "the refusal is visible without scrolling"
     );
     assert_eq!(sent(&mut helm), [], "the other page sent no write");
-    click(cx, section_button(Section::Checkouts));
+    click_section(cx, Section::Checkouts);
     assert_eq!(text(cx, Field::PostClone), "make setup");
 }
 
@@ -4955,7 +4957,7 @@ fn a_refused_checkout_command_is_scrolled_into_view_when_it_stops_a_close(cx: &m
         "the premise: from its top, Checkouts ends above the command field"
     );
     fill(cx, Field::PostClone.selector(), "make setup");
-    click(cx, section_button(Section::Sessions));
+    click_section(cx, Section::Sessions);
     click(cx, "settings-footer-close");
     click(cx, "prompt-confirm");
     let (save, _) = one_put(&mut helm, Field::PostClone.path());

@@ -23,7 +23,7 @@
 //!   ask the keymap how to spell a chord: the keymap's tables are rules other features are judged by, and growing a
 //!   display form there for one reader would change them. A test checks instead that every chord the table shows is
 //!   bound, on its platform, to the action its row names, so the two cannot drift apart unnoticed.
-//! - **Bindings from the store.** The ⚡ row and the number-key rows come from the helm's pushed preferences, read each
+//! - **Bindings from the store.** The voice, ⚡ and number-key rows come from the helm's pushed preferences, read each
 //!   time the dialog draws ([`Bindings::current`]), so they are current at every opening and follow a change made
 //!   elsewhere while the dialog is open, as the old dialog followed its shared preferences.
 //!
@@ -89,21 +89,27 @@ struct Chord {
 impl Chord {
     /// The chip's text, spelled as the old app's `modifier_label` spelled it: Command alone is a bare `⌘` before the
     /// key (`⌘K`), and any other set joins its names with `+` in the order ⌘, Ctrl, Alt, Shift and ends in one
-    /// (`⌘+Shift+−`, `Ctrl+Shift+K`, `Ctrl+Alt+V`). Every chord in the table holds at least one modifier.
+    /// (`⌘+Shift+−`, `Ctrl+Shift+K`, `Ctrl+Alt+V`).
     fn label(self) -> String {
-        let parts: Vec<&str> = [
-            self.modifiers.command.then_some("⌘"),
-            self.modifiers.control.then_some("Ctrl"),
-            self.alt.then_some("Alt"),
-            self.modifiers.shift.then_some("Shift"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        match parts.as_slice() {
-            ["⌘"] => format!("⌘{}", self.key),
-            parts => format!("{}+{}", parts.join("+"), self.key),
-        }
+        chord_label(self.modifiers, self.alt.then_some("Alt"), self.key)
+    }
+}
+
+/// Voice can also bind a bare function key and calls the Mac's Alt key Option.
+fn chord_label(modifiers: ChordModifiers, alt: Option<&str>, key: &str) -> String {
+    let parts: Vec<&str> = [
+        modifiers.command.then_some("⌘"),
+        modifiers.control.then_some("Ctrl"),
+        alt,
+        modifiers.shift.then_some("Shift"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    match parts.as_slice() {
+        [] => key.to_owned(),
+        ["⌘"] => format!("⌘{key}"),
+        parts => format!("{}+{key}", parts.join("+")),
     }
 }
 
@@ -147,6 +153,8 @@ enum Keys {
     /// Keys typed inside an armed quick-launch sequence, which no binding takes (the sequence's key capture reads
     /// them), spelled as the old rows spelled them: "Space", "1–9, 0".
     Typed(&'static str),
+    /// The pushed binding may be a lone modifier. It has no fixed keymap row.
+    Voice(String),
 }
 
 /// One row of the table: an action and its keys.
@@ -166,9 +174,9 @@ struct Section {
 /// The overview's groups and rows on `platform`, with the ⚡ row and the assigned number keys from `bindings`: the old
 /// `rows`, row for row. Keys used only inside other dialogs are not listed (R-8SP9C).
 ///
-/// Every app shortcut is Command on a Mac and Ctrl+Shift on Linux. In the desktop app the old split between chords that
-/// follow the operating system and chords that follow the build (R-1W0T8: "Each shortcut is shown only in the form
-/// this client handles") comes to the same thing, since a Mac build runs only on a Mac. Three rows differ: New exists
+/// Voice is configurable and Mac-only. Fixed app shortcuts generally use Command on a Mac and Ctrl+Shift on Linux.
+/// The old split between chords that follow the operating system and chords that follow the build (R-1W0T8) comes
+/// to the same thing in the desktop app, since a Mac build runs only on a Mac. Three rows differ: New exists
 /// in the Mac app only (R-8CDKF: "the Linux app has no New shortcut"; decided for the overview by the migration's
 /// orchestrator on 2026-11-13); Delete is Cmd+W on a Mac and Ctrl+Shift+Backspace on Linux, the one shortcut whose key
 /// differs; and terminal text size takes Shift on a Mac too, where unshifted Command was the old web page's own zoom.
@@ -180,7 +188,7 @@ struct Section {
 /// The number keys get one generic row whatever is assigned ("Launch a numbered template", since an unassigned key
 /// still opens Templates with a binding hint), then one row per assigned key in the keys' own order, 1 to 9 then 0.
 /// A binding to a name no template has any more is listed as stored: the store says what the key would try to start.
-fn sections(platform: Platform, bindings: &Bindings) -> Vec<Section> {
+fn sections(platform: Platform, bindings: &Bindings, voice: &str) -> Vec<Section> {
     let mac = matches!(platform, Platform::Mac);
     let app = |key: &'static str| {
         let modifiers = ChordModifiers {
@@ -201,6 +209,7 @@ fn sections(platform: Platform, bindings: &Bindings) -> Vec<Section> {
     let mut sessions = Vec::new();
     if mac {
         sessions.push(words("New session", app("N")));
+        sessions.push(words("Dictate a prompt", Keys::Voice(voice_label(voice))));
     }
     sessions.extend([
         words("Quick switcher", app("K")),
@@ -303,7 +312,7 @@ pub(crate) fn open_from_chord(window: &mut Window, cx: &mut App) {
         return;
     }
     let mark = Mark::take(cx);
-    let _ = open(ReturnTo::Opener, &mark, window, cx);
+    let _ = open(THIS_PLATFORM, ReturnTo::Opener, &mark, window, cx);
 }
 
 /// Open the overview from the `?` menu. `opener` is the `?` button, which closing returns focus to when it held focus
@@ -316,7 +325,13 @@ pub(crate) fn open_from_menu(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<LayerId> {
-    open(ReturnTo::Control(opener.clone()), mark, window, cx)
+    open(
+        THIS_PLATFORM,
+        ReturnTo::Control(opener.clone()),
+        mark,
+        window,
+        cx,
+    )
 }
 
 /// Whether the chord has the helm preferences it needs. The Help menu uses this same condition to advertise the
@@ -334,8 +349,15 @@ pub(crate) fn preferences_arrived(cx: &App) -> bool {
 /// Open the dialog, with closing returning focus as `returns_to` says. Focus starts on Close, as the old dialog's did,
 /// and a press on the veil closes it the way Escape does (R-N66ZJ: "Escape, Close or a click outside closes
 /// Keyboard shortcuts").
-fn open(returns_to: ReturnTo, mark: &Mark, window: &mut Window, cx: &mut App) -> Option<LayerId> {
+fn open(
+    platform: Platform,
+    returns_to: ReturnTo,
+    mark: &Mark,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<LayerId> {
     let dialog = cx.new(|cx| KeyboardShortcuts {
+        platform,
         close: cx.focus_handle().tab_stop(true),
         layer: None,
     });
@@ -368,9 +390,10 @@ fn open(returns_to: ReturnTo, mark: &Mark, window: &mut Window, cx: &mut App) ->
 
 // ---- The dialog -----------------------------------------------------------------------------------------------------
 
-/// The open overview: Close's focus handle (where it starts) and its layer. It keeps no copy of the bindings; each draw
-/// reads them from the store.
+/// The platform determines which rows to show. Each draw reads the bindings from the store so a change
+/// from elsewhere reaches the open dialog.
 struct KeyboardShortcuts {
+    platform: Platform,
     close: FocusHandle,
     /// Set right after the layer opens; every way of closing goes through the layer manager's dismissal.
     layer: Option<LayerId>,
@@ -422,6 +445,7 @@ fn row(entry: Row, palette: &Palette) -> Div {
     let keys: SharedString = match entry.keys {
         Keys::Chord(chord) => chord.label().into(),
         Keys::Typed(keys) => keys.into(),
+        Keys::Voice(label) => label.into(),
     };
     div()
         .flex()
@@ -444,9 +468,13 @@ impl Render for KeyboardShortcuts {
             // `.keyboard-shortcuts-dialog`'s text size, over the frame's smaller default.
             .text_size(metrics::TEXT_MD)
             .children(
-                sections(THIS_PLATFORM, &bindings)
-                    .into_iter()
-                    .map(|group| section(group, palette)),
+                sections(
+                    self.platform,
+                    &bindings,
+                    &crate::voice::controller::shortcut(cx),
+                )
+                .into_iter()
+                .map(|group| section(group, palette)),
             );
         let close = Button::new(
             "keyboard-shortcuts-close",
@@ -483,4 +511,54 @@ impl Render for KeyboardShortcuts {
             // table in a short window still scrolls from the keyboard.
             .scroll_stop(TITLE)
     }
+}
+
+/// Spell the live preference identically in Settings and Keyboard shortcuts.
+/// Strip prefixes instead of splitting on every dash because minus is itself a key.
+pub(crate) fn voice_label(mut key: &str) -> String {
+    if let Some((side @ ("left" | "right"), modifier)) = key.split_once('-')
+        && matches!(modifier, "option" | "command" | "control" | "shift")
+    {
+        let side = if side == "left" { "Left" } else { "Right" };
+        let name = match modifier {
+            "option" => "Option",
+            "command" => "Command",
+            "control" => "Control",
+            _ => "Shift",
+        };
+        return format!("{side} {name}");
+    }
+    // Read modifiers in R-TQJ0F order. The chips put Command first.
+    let mut take = |prefix: &str| {
+        if let Some(rest) = key.strip_prefix(prefix) {
+            key = rest;
+            true
+        } else {
+            false
+        }
+    };
+    let control = take("ctrl-");
+    let option = take("alt-").then_some("Option");
+    let command = take("cmd-");
+    let shift = take("shift-");
+    let label = match key {
+        "pageup" => "PageUp".to_owned(),
+        "pagedown" => "PageDown".to_owned(),
+        _ => {
+            let mut label = key.to_owned();
+            if let Some(first) = label.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            label
+        }
+    };
+    chord_label(
+        ChordModifiers {
+            command,
+            control,
+            shift,
+        },
+        option,
+        &label,
+    )
 }

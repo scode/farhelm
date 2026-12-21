@@ -350,10 +350,10 @@ stop's name. While its lines overflow, a thumb at its right edge shows that ther
 sits. An inert surface draws it as the same status without a stop (R-40VYY).
 
 GPUI orders tab stops as they are drawn. From the prompt editor, Shift+Tab (repeated as needed) passes any attachment
-and permission buttons in the tab order, then the "Permission details" stop when a request is pending, then the upload
-strip's stop while it shows, and reaches "Transcript". This works even with the slash-command menu open. Plain Tab from
-the editor then completes the highlighted row (R-Y35VV, R-51AQN). With the menu closed it goes on to whatever the window
-draws next.
+and permission buttons in the tab order, then the "Permission details" stop when a request is pending, the voice
+indicator's controls while it shows, and the upload strip's stop while it shows, before reaching "Transcript". This
+works even with the slash-command menu open. Plain Tab from the editor then completes the highlighted row (R-Y35VV,
+R-51AQN). With the menu closed it goes on to whatever the window draws next.
 
 The surface's own focus handle is the programmatic home that R-40VYY hands on to the editor. Making it a tab stop would
 hand Shift+Tab straight back to the editor and trap it there.
@@ -370,6 +370,7 @@ test:tests.rs::an_overflowing_upload_strip_is_a_named_tab_stop_the_scroll_keys_s
 test:tests.rs::a_new_upload_failure_scrolls_into_view_in_a_full_strip,
 test:tests.rs::the_upload_strip_is_no_tab_stop_while_the_view_is_inert,
 test:tests.rs::shift_tab_passes_the_permission_details_and_the_upload_strip_on_its_way_to_the_transcript,
+test:tests.rs::shift_tab_passes_recording_controls_before_the_upload_strip,
 test:tests.rs::the_ask_bar_shows_the_whole_call_it_asks_about,
 test:tests.rs::a_reader_scrolled_up_stays_put_and_the_pill_counts_what_arrived,
 test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_transcript

@@ -100,7 +100,7 @@ fn shows(cx: &mut VisualTestContext, text: &str) -> bool {
 
 /// Each row of `platform`'s table as (group, what it names, its chip), with a template's name raw.
 fn table(platform: Platform, bindings: &Bindings) -> Vec<(String, String, String)> {
-    sections(platform, bindings)
+    sections(platform, bindings, "right-option")
         .into_iter()
         .flat_map(|section| {
             section.rows.into_iter().map(move |Row { name, keys }| {
@@ -110,6 +110,7 @@ fn table(platform: Platform, bindings: &Bindings) -> Vec<(String, String, String
                 let keys = match keys {
                     Keys::Chord(chord) => chord.label(),
                     Keys::Typed(keys) => keys.to_owned(),
+                    Keys::Voice(label) => label,
                 };
                 (section.title.to_owned(), name, keys)
             })
@@ -196,6 +197,7 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
 
     let mut mac = owned(&[
         ("Sessions", "New session", "⌘N"),
+        ("Sessions", "Dictate a prompt", "Right Option"),
         ("Sessions", "Quick switcher", "⌘K"),
         ("Sessions", "Delete session", "⌘W"),
         ("Sessions", "Rename session", "⌘L"),
@@ -512,7 +514,7 @@ fn every_chord_the_table_shows_runs_the_action_its_row_names(cx: &mut TestAppCon
     cx.update(|cx| {
         for platform in [Platform::Mac, Platform::Linux] {
             let mut chords = 0;
-            for section in sections(platform, &bindings) {
+            for section in sections(platform, &bindings, "right-option") {
                 for row in section.rows {
                     if let Keys::Chord(chord) = row.keys {
                         chords += 1;
@@ -812,4 +814,54 @@ fn the_menu_item_opens_the_overview_and_every_close_returns_focus_where_it_was(
         assert!(!any_open(main.cx), "{how} closed the overview");
         assert_eq!(focused_id(main.cx), before, "{how}");
     }
+}
+
+/// Settings and the dialog share the same label. The stored modifier order differs from the chip's,
+/// and splitting on every dash would lose the minus key.
+#[test]
+fn voice_chords_use_the_same_spelling_as_fixed_shortcuts() {
+    for (binding, label) in [
+        ("alt--", "Option+-"),
+        ("cmd-shift-f8", "⌘+Shift+F8"),
+        ("ctrl-alt-cmd-shift-x", "⌘+Ctrl+Option+Shift+X"),
+        ("cmd-f8", "⌘F8"),
+        ("ctrl-space", "Ctrl+Space"),
+        ("ctrl-pageup", "Ctrl+PageUp"),
+        ("alt-backspace", "Option+Backspace"),
+        ("f12", "F12"),
+    ] {
+        assert_eq!(super::voice_label(binding), label, "{binding}");
+    }
+}
+
+/// An imported shortcut replaces Right Option while the Mac overview is still open.
+/// Linux can't record, so it must never advertise the imported shortcut.
+#[gpui::test]
+fn voice_shows_the_configured_shortcut_only_on_the_mac(cx: &mut TestAppContext) {
+    let binding = "cmd-shift-f8";
+    let mut main = open_main(cx, fleet(Preferences::default()));
+    // Exercise the Mac dialog on Linux too, without depending on the host's keymap.
+    main.cx.update(|window, cx| {
+        let mark = super::Mark::take(cx);
+        assert!(super::open(Platform::Mac, super::ReturnTo::Opener, &mark, window, cx).is_some());
+    });
+    settle(main.cx);
+    assert!(open(main.cx));
+    assert!(shows(main.cx, "Right Option"));
+    push_preferences(
+        &mut main,
+        Preferences {
+            voice_shortcut: Some(binding.to_owned()),
+            ..Preferences::default()
+        },
+    );
+    assert!(open(main.cx));
+    assert!(shows(main.cx, "⌘+Shift+F8"));
+    assert!(!shows(main.cx, "Right Option"));
+    assert!(
+        sections(Platform::Linux, &Bindings::default(), binding)
+            .into_iter()
+            .flat_map(|group| group.rows)
+            .all(|row| !matches!(row.keys, Keys::Voice(_)))
+    );
 }

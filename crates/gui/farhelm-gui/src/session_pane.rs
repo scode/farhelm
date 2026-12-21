@@ -472,6 +472,7 @@ impl SessionPane {
     /// The pane in `window`, which follows the selection, the user's choices and the connection from here on, and
     /// mounts the selected session's terminal once the window's first frame exists.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::voice::controller::register(window, cx);
         let mut observing = vec![
             cx.observe_global_in::<LocalState>(window, Self::sync),
             cx.observe_global_in::<Chosen>(window, Self::sync),
