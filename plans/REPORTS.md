@@ -4,4 +4,3 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`antigravity-acp-interface-audit`](reports/antigravity-acp-interface-audit.report.md) landed 2026-12-21 in #5845: Audit Antigravity (ACP) adapter assumptions against documented interfaces
 - [`antigravity-subagent-event-contract`](reports/antigravity-subagent-event-contract.report.md) landed 2026-12-21 in #5844: Establish which documented Antigravity subagent events Farhelm can rely on before planning pinned rows
-- [`disposable-auto-suspend`](reports/disposable-auto-suspend.report.md) landed 2026-12-21 in #5834, #5837, #5840: Auto-suspend idle billed environments and persist provider-neutral suspension cause
