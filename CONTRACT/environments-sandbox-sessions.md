@@ -70,10 +70,10 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 
 **Idling and suspension**
 
-- R-AM9XZ: While connected, Farhelm automatically suspends an idle billed sandbox (session-owned or standalone) after
-  the configured timeout (default 30 minutes, adjustable or off in Preferences) and a fresh live check (blocking
-  activity and timer resets in detail). After disconnect Tensorlake's idle timeout still applies (30 minutes for session
-  sandboxes, 24 hours for standalone on Usage Credits).
+- R-AM9XZ: While connected, Farhelm automatically suspends an idle billed sandbox (session-owned or standalone)
+  regardless of jobs in extra shell tabs, after the configured timeout (default 30 minutes, adjustable or off in
+  Preferences) and a fresh live check (blocking activity and timer resets in detail). After disconnect Tensorlake's idle
+  timeout still applies (30 minutes for session sandboxes, 24 hours for standalone on Usage Credits).
 - R-G76VW: If the helm vanishes while the gateway keeps the connection open, the environment's remote helper exits so a
   leaked SSH session cannot keep the sandbox running.
 - R-D7275: Ordinary SSH hosts without configured outbound tunnels have no input-silence deadline. Older helms that omit
@@ -83,6 +83,8 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   automatically.
 - R-0AT2H: Status decides manual Suspend's activity question and feeds the live auto-suspend check. A wrong reading can
   skip or add that question, or suspend an active session after the idle timeout. Suspend preserves frozen processes.
+  Even with correct status, idle suspension can freeze running commands in extra shell tabs until Resume, and Settings →
+  Hosts warns about it.
 
 **Templates, Clone, Restart and Replace**
 
@@ -416,10 +418,10 @@ The full interval must pass after blocking activity clears. A disconnected host,
 listing, provisioning, an in-flight session mutation (including an attachment upload, launch and single or grouped Stop
 and suspend) or an approval pending for an agent on this host prevents auto-suspend. A pending approval counts on the
 asking host only. The helm checks again with a fresh, complete supervisor listing before suspending. Running and Unknown
-block, even if the session is marked blocked. Waiting, Idle, Exited, Error and Interrupted permit suspension. An extra
-shell tab blocks when it has a running child or the supervisor cannot verify that it has none. Idle tabs and a host with
-zero sessions are eligible. Traffic through outbound or localhost tunnels and file downloads are not activity signals,
-so a sandbox used only through them can be suspended; its tunnel listeners stay and work again after Resume (R-8K2DW).
+block, even if the session is marked blocked. Waiting, Idle, Exited, Error and Interrupted permit suspension. Input in
+extra shell tabs still resets the timer. Processes in those tabs do not block suspension. A host with zero sessions
+remains eligible. Traffic through outbound or localhost tunnels and file downloads are not activity signals, so a
+sandbox used only through them can be suspended; its tunnel listeners stay and work again after Resume (R-8K2DW).
 
 An open voice recording counts on the target host just like an upload (R-2P4J5). The desktop app tells the helm when the
 recording opens and ends. Opening the microphone, listening and waiting for a replacement input all block idle
@@ -439,6 +441,8 @@ Farhelm's timer off.
 
 enforced_by:
 test:crates/farhelm-helm/src/environment/auto_suspend.rs::the_live_listing_decides_whether_to_freeze_the_host,
+test:crates/farhelm-helm/src/terminal.rs::term_ws_with_tab_and_lease_together_carries_both_on_one_attach,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_shell_job_changes_no_row_and_earns_no_hint,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::voice_recording_blocks_idle_until_stop_or_disconnect,
 test:crates/farhelm-helm/src/environment/auto_suspend.rs::late_activity_or_disabling_cancels_a_clean_listing,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_opening_times_out_in_an_inactive_window,
@@ -474,11 +478,15 @@ enforced_by: test:crates/farhelm-helm/src/manager.rs::a_suspended_sandbox_is_nev
 Manual Suspend can ask unnecessarily or skip a question on a mistaken reading. Even a fresh live listing can misclassify
 a working agent as idle. The helm resets the timer on user input, but a quiet active session can still freeze. Resume
 continues the frozen processes (R-S5M76). This risk is accepted. Conversely, a reading stuck at Running or Unknown keeps
-the sandbox running and billing while connected until the reading changes or the user suspends it.
+the sandbox running and billing while connected until the reading changes or the user suspends it. The activity check
+uses session status, including for a shell session. It does not sample jobs in extra tabs. Settings → Hosts says beside
+the idle timeout that a command in an extra shell tab, even a quiet foreground one, can pause until the sandbox is
+resumed.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::suspend_asks_when_a_session_works_or_its_activity_is_unknown,
-test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::suspend_goes_at_once_when_every_session_there_is_idle
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::suspend_goes_at_once_when_every_session_there_is_idle,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::idle_auto_suspend_saves_only_minutes_and_blocks_import_and_close
 
 ### R-43XN2: Recipe targets in templates
 

@@ -7920,7 +7920,6 @@ master.touch()
         session.status = status;
         session.tabs = (0..tabs)
             .map(|index| farhelm_proto::TabInfo {
-                has_running_children: false,
                 id: format!("{title}-tab-{index}"),
             })
             .collect();

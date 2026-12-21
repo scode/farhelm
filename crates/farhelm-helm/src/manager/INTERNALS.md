@@ -92,8 +92,8 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
 - R-7TRZ7: A hint stays pending until a refresh that started after it completes; while one is pending, a refresh the
   helm discarded because one of its own seeded writes overtook it is retried as soon as the gap allows, not left to the
   poll.
-- R-9HWHF: The 30-second backstop poll raises an event only on change. It picks up shell activity sampled on demand
-  (R-MQYER), missed hints (bugs) and hints delayed by saturation (accepted gap, R-B18YY).
+- R-9HWHF: The 30-second backstop poll raises an event only on change. It picks up missed hints (bugs) and hints delayed
+  by saturation (accepted gap, R-B18YY).
 - R-611TM: A refresh that fails while a hint is pending retries after 3 seconds, a waiting session's ntfy alert gets a
   refresh at its deadline (R-49RWM), and enabling waiting alerts refreshes every host at once (R-KBGC5).
 - R-68S0P: A supervisor that stays connected but stops answering is caught only when a refresh runs: up to about a
@@ -417,9 +417,8 @@ test:crates/farhelm-helm/src/manager.rs::a_hint_sent_during_the_handshake_is_sti
 
 ### R-9HWHF: The backstop poll
 
-Shell children are sampled on demand (R-MQYER), so their activity can change between polls without a hint. For changes
-that require a hint, a missing hint is a bug. Terminal output can keep an owed hint waiting on a saturated connection.
-The poll then brings the list up to date, up to about 30 seconds late (R-B18YY).
+For changes that require a hint, a missing hint is a bug. Terminal output can keep an owed hint waiting on a saturated
+connection. The poll then brings the list up to date, up to about 30 seconds late (R-B18YY).
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_periodic_refresh_replaces_the_cached_list_wholesale, review
 

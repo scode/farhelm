@@ -197,11 +197,10 @@ pub(crate) struct HostTab {
 }
 
 impl HostTab {
-    /// Leave the activity flag false here for the listing pass (R-A6F63).
+    /// The ID belongs to the tab and stays the same as its shell starts and ends jobs.
     pub(crate) fn tab_info(&self) -> TabInfo {
         TabInfo {
             id: self.tab_id.clone(),
-            has_running_children: false,
         }
     }
 

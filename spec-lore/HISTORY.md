@@ -9,6 +9,13 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-21 (R-AM9XZ, R-0AT2H, R-655AB, R-QC2AG): In the `sandbox-idle-shells` plan the maintainer superseded only the
+  extra shell tab check from December 20. While connected, the helm may use the saved Tensorlake API key to auto-suspend
+  either kind of billed sandbox after the configured idle interval even when a command is running in an extra shell tab
+  or its activity is unknown. The command freezes until Resume. Settings → Hosts warns beside the idle timeout that even
+  a quiet foreground command in an extra shell tab can pause until Resume. Input in that tab still resets the timer. The
+  fresh complete listing, session status, recording, approval and operation checks, manual consent and disconnected
+  timeouts remain unchanged.
 - 2026-12-21 (R-6VHWT, R-EF4P7, R-Y35VV, R-N40W8, R-ATSYP, R-869QJ, R-174A5, R-W8J6F, R-VM3S6, R-X3S14, R-JV4T2,
   R-SSWX3, R-RSZ8T, R-WTM2M, R-NV6YA): In `voice-cancel-hint` the maintainer confirmed that a user holding a lone
   modifier to dictate can cancel one-handed with any nearby key. Show how during the hold. Farhelm consumes the

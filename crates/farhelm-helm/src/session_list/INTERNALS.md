@@ -146,7 +146,8 @@ direct Error can lack a run identity. It still lists as Error and any action req
 the user acts on a row with one (R-399SH).
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::a_session_cached_with_terminal_kinds_still_decodes,
-test:crates/farhelm-proto/src/lib.rs::a_direct_error_requires_positive_evidence_of_the_same_failed_run
+test:crates/farhelm-proto/src/lib.rs::a_direct_error_requires_positive_evidence_of_the_same_failed_run,
+test:crates/farhelm-helm/src/store.rs::cached_tabs_survive_removal_of_child_samples
 
 ### R-S3SEB: Rows from the profile era still list
 

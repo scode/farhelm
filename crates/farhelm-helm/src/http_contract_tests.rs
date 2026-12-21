@@ -73,7 +73,6 @@ fn session_list_body() -> SessionListBody {
         annotation: Some("left a note".to_string()),
         restart_offer: RestartOffer::Resume,
         tabs: vec![TabInfo {
-            has_running_children: false,
             id: "tab-1".to_string(),
         }],
         github_repo: Some(repo.clone()),

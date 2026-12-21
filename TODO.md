@@ -72,15 +72,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   failing until a manual snapshot rebuild. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan:
   `plans/queue/recipe-maintenance.md`.
 
-- **Wave 2: base idle auto-suspend on the agent, not extra shell-tab child processes.** Stop treating running child
-  processes in extra shell tabs as an idle auto-suspend inhibitor so a background loop in a shell tab does not keep a
-  billed sandbox awake; judge session activity from the actual agent sessions (plus active typing, pending approvals,
-  and host operations). Remove the supervisor shell-tab child-process sampling (`TabInfo.has_running_children`,
-  `procs::tab_snapshot`, `tab_children_accounted_for`, `shell_idle`) and its Linux `CONFIG_PROC_CHILDREN` dependency,
-  and update `R-AM9XZ`, `R-0AT2H`, `R-655AB`, and in-app wording to match. Independent of the other Wave 2 plans. From
-  plan `disposable-auto-suspend`. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan:
-  `plans/queue/sandbox-idle-shells.md`.
-
 - **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated
   on Antigravity advertising standard `sessionCapabilities.systemPrompt` append support. Keep sending
   `_meta.antigravity.systemPrompt.append` until then so instruction delivery never breaks; once Antigravity supports the

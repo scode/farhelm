@@ -1838,7 +1838,6 @@ mod tests {
                 req_id: 10,
                 tab: farhelm_proto::TabInfo {
                     id: "t1".to_string(),
-                    has_running_children: false,
                 },
             },
             ControlMsg::TabClosed { req_id: 11 },

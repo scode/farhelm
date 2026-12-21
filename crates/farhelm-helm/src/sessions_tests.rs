@@ -7636,14 +7636,8 @@ async fn get_session_passes_a_non_empty_tabs_list_through() {
         claude_trust_prompt: false,
         workspace_trust_prompt: false,
         tabs: vec![
-            farhelm_proto::TabInfo {
-                has_running_children: false,
-                id: "tab-1".into(),
-            },
-            farhelm_proto::TabInfo {
-                has_running_children: true,
-                id: "tab-2".into(),
-            },
+            farhelm_proto::TabInfo { id: "tab-1".into() },
+            farhelm_proto::TabInfo { id: "tab-2".into() },
         ],
         ..rest_harness::session("sess-1", 1_700_000_000)
     }])
@@ -7666,8 +7660,8 @@ async fn get_session_passes_a_non_empty_tabs_list_through() {
     assert_eq!(
         value["tabs"],
         serde_json::json!([
-            {"id": "tab-1", "has_running_children": false},
-            {"id": "tab-2", "has_running_children": true},
+            {"id": "tab-1"},
+            {"id": "tab-2"},
         ])
     );
     assert_eq!(
@@ -8804,10 +8798,7 @@ async fn rename_session_forwards_the_title_verbatim() {
             status: SessionStatus::Running,
             annotation: None,
             restart_offer: RestartOffer::Resume,
-            tabs: vec![TabInfo {
-                has_running_children: false,
-                id: "tab-1".into(),
-            }],
+            tabs: vec![TabInfo { id: "tab-1".into() }],
             github_repo: None,
             working_copy: None,
             notifications: Vec::new(),
@@ -9150,10 +9141,7 @@ async fn open_tab_happy_path_returns_200_with_tab() {
         writer
             .write_control(&ControlMsg::TabOpened {
                 req_id,
-                tab: TabInfo {
-                    has_running_children: false,
-                    id: "tab-1".into(),
-                },
+                tab: TabInfo { id: "tab-1".into() },
             })
             .await
             .unwrap();

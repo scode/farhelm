@@ -13836,6 +13836,41 @@ mod tests {
         }
     }
 
+    /// A host can stay offline across a helm upgrade. Reading its cached
+    /// tabs must ignore the old child samples without losing the session,
+    /// changing its status or reordering the tabs.
+    #[farhelm_testtrace::test]
+    async fn cached_tabs_survive_removal_of_child_samples() {
+        let (dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "cache.example", "identity-a").await;
+        let mut expected = session("cached", 100);
+        let mut old = serde_json::to_value(&expected).unwrap();
+        old["tabs"] = serde_json::json!([
+            {"id": "tab-2", "has_running_children": true},
+            {"id": "tab-1", "has_running_children": false}
+        ]);
+        let inserted = store
+            .conn
+            .lock()
+            .execute(
+                "INSERT INTO session_cache (host_id, session_id, created_at, info_json)
+                 VALUES (?1, 'cached', 100, ?2)",
+                rusqlite::params![host, old.to_string()],
+            )
+            .unwrap();
+        assert_eq!(inserted, 1);
+        drop(store);
+
+        let store = HelmStore::open_fixture(&dir.path().join("helm.db"))
+            .await
+            .unwrap();
+        expected.tabs = vec![
+            farhelm_proto::TabInfo { id: "tab-2".into() },
+            farhelm_proto::TabInfo { id: "tab-1".into() },
+        ];
+        assert_eq!(store.cached_sessions(host).await.unwrap(), vec![expected]);
+    }
+
     /// A host may be offline for the entire upgrade. Its cached Cursor
     /// sessions must still show up beside other sessions, with their last
     /// status and original permissions. An omitted permission still counts
