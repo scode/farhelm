@@ -1,8 +1,8 @@
 +++
 summary = "The GPUI desktop GUI: bootstrap and quit, window root and main view, sidebar frame, assets, the test harness and screenshot goldens; INTERNALS holds how the foundation children fit together and the GPUI cookbook."
-depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-input-mapping"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/ntfy","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/voice","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/layers"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
-exports = ["crates/gui/farhelm-gui/src/desktop"]
+exports = ["crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/voice"]
 implements = ["helm-connection","desktop-chrome-and-ui","security","keyboard-focus","session-view","hosts-ui","terminal-tabs","direct-agents","launcher-flow","terminal-core","templates-quick-launch"]
 mixed = ["crates/gui/farhelm-gui/src","crates/gui/farhelm-gui/src/announcements","crates/gui/farhelm-gui/src/feedback","crates/gui/farhelm-gui/src/help_menu","crates/gui/farhelm-gui/src/marks","crates/gui/farhelm-gui/src/notices_bell","crates/gui/farhelm-gui/src/permission","crates/gui/farhelm-gui/src/rail_notices","crates/gui/farhelm-gui/src/shortcuts","crates/gui/farhelm-gui/src/sign_in","crates/gui/farhelm-gui/src/sounds","crates/gui/farhelm-gui/src/sounds/owner","crates/gui/farhelm-gui/src/trash","crates/gui/farhelm-gui/src/trash/cue","crates/gui/farhelm-gui/src/trash/dialog","crates/gui/farhelm-gui/src/trash/listing","crates/gui/farhelm-gui/src/update_readout","crates/gui/farhelm-gui/src/update_readout/view","crates/gui/farhelm-gui/src/welcome","crates/gui/farhelm-gui/src/whats_new","crates/gui/farhelm-gui/tests/fixtures/terminal"]
 

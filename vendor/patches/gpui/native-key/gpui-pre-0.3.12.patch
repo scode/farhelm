@@ -14,6 +14,26 @@ index 0eef28a..5673673 100644
  [[example]]
  name = "a11y"
  path = "examples/a11y.rs"
+diff --git a/src/app/test_context.rs b/src/app/test_context.rs
+index d1797d5..a68665d 100644
+--- a/src/app/test_context.rs
++++ b/src/app/test_context.rs
+@@ -996,6 +996,7 @@ impl VisualTestContext {
+     /// Simulate a modifiers changed event
+     pub fn simulate_modifiers_change(&mut self, modifiers: Modifiers) {
+         self.simulate_event(ModifiersChangedEvent {
++            native_key: None,
+             modifiers,
+             capslock: Capslock { on: false },
+         })
+@@ -1004,6 +1005,7 @@ impl VisualTestContext {
+     /// Simulate a capslock changed event
+     pub fn simulate_capslock_change(&mut self, on: bool) {
+         self.simulate_event(ModifiersChangedEvent {
++            native_key: None,
+             modifiers: Modifiers::none(),
+             capslock: Capslock { on },
+         })
 diff --git a/src/app.rs b/src/app.rs
 index 5052bf4..02c8651 100644
 --- a/src/app.rs
@@ -55,10 +75,67 @@ index 5052bf4..02c8651 100644
      pub keystroke: Keystroke,
  
 diff --git a/src/elements/div.rs b/src/elements/div.rs
-index 5c0b382..6e8278b 100644
+index 5c0b382..4cbf563 100644
 --- a/src/elements/div.rs
 +++ b/src/elements/div.rs
-@@ -5545,6 +5545,7 @@ mod tests {
+@@ -1221,6 +1221,16 @@ pub trait InteractiveElement: Sized {
+         self
+     }
+
++    /// Observe an IME-consumed key in capture, before a modifier release
++    /// could end a gesture. The IME has already handled the key.
++    fn capture_ime_consumed_key(
++        mut self,
++        listener: impl Fn(&crate::ImeConsumedKeyEvent, &mut Window, &mut App) + 'static,
++    ) -> Self {
++        self.interactivity().ime_consumed_listeners.push(Box::new(listener));
++        self
++    }
++
+     /// Bind the given callback to modifiers changing events.
+     /// The fluent API equivalent to [`Interactivity::on_modifiers_changed`].
+     ///
+@@ -1833,6 +1843,8 @@ pub(crate) type KeyDownListener =
+ pub(crate) type KeyUpListener =
+     Box<dyn Fn(&KeyUpEvent, DispatchPhase, &mut Window, &mut App) + 'static>;
+
++pub(crate) type ImeConsumedListener = Box<dyn Fn(&crate::ImeConsumedKeyEvent, &mut Window, &mut App)>;
++
+ pub(crate) type ModifiersChangedListener =
+     Box<dyn Fn(&ModifiersChangedEvent, &mut Window, &mut App) + 'static>;
+
+@@ -2224,6 +2236,7 @@ pub struct Interactivity {
+     pub(crate) back_gesture_listeners: Vec<BackGestureListener>,
+     pub(crate) key_down_listeners: Vec<KeyDownListener>,
+     pub(crate) key_up_listeners: Vec<KeyUpListener>,
++    pub(crate) ime_consumed_listeners: Vec<ImeConsumedListener>,
+     pub(crate) modifiers_changed_listeners: Vec<ModifiersChangedListener>,
+     pub(crate) action_listeners: Vec<(TypeId, ActionListener)>,
+     pub(crate) drop_listeners: Vec<(TypeId, DropListener)>,
+@@ -2371,6 +2384,7 @@ impl Interactivity {
+                     || !self.mouse_pressure_listeners.is_empty(),
+                 keys: !self.key_down_listeners.is_empty()
+                     || !self.key_up_listeners.is_empty()
++                    || !self.ime_consumed_listeners.is_empty()
+                     || !self.action_listeners.is_empty(),
+                 hover: self.hover_style.is_some()
+                     || self.group_hover_style.is_some()
+@@ -3386,6 +3400,14 @@ impl Interactivity {
+             })
+         }
+
++        for listener in mem::take(&mut self.ime_consumed_listeners) {
++            window.on_key_event(move |event: &crate::ImeConsumedKeyEvent, phase, window, cx| {
++                if phase.capture() {
++                    listener(event, window, cx);
++                }
++            })
++        }
++
+         for listener in modifiers_changed_listeners {
+             window.on_modifiers_changed(move |event: &ModifiersChangedEvent, window, cx| {
+                 listener(event, window, cx);
+@@ -5545,6 +5567,7 @@ mod tests {
          cx.update_window(window, |_, window, cx| {
              window.dispatch_event(
                  KeyDownEvent {
@@ -66,7 +143,7 @@ index 5c0b382..6e8278b 100644
                      keystroke,
                      is_held: false,
                      prefer_character_input: false,
-@@ -5560,7 +5561,14 @@ mod tests {
+@@ -5560,7 +5583,14 @@ mod tests {
          let os = cx.read(|cx| cx.platform_info().os);
          let keystroke = Keystroke::parse_with_os(key, os).unwrap();
          cx.update_window(window, |_, window, cx| {
@@ -83,7 +160,7 @@ index 5c0b382..6e8278b 100644
          .unwrap();
      }
 diff --git a/src/interactive.rs b/src/interactive.rs
-index cfb1410..5012865 100644
+index cfb1410..1cf05d2 100644
 --- a/src/interactive.rs
 +++ b/src/interactive.rs
 @@ -1,6 +1,6 @@
@@ -141,6 +218,67 @@ index cfb1410..5012865 100644
      /// The keystroke that was released.
      pub keystroke: Keystroke,
  }
+@@ -57,9 +87,27 @@ impl InputEvent for KeyUpEvent {
+ }
+ impl KeyEvent for KeyUpEvent {}
+
++/// The macOS input method took a key before GPUI could dispatch it.
++/// A listener tracking a lone modifier needs to know another key was
++/// pressed, but the key and any text it produced belong to the IME.
++#[derive(Clone, Debug)]
++pub struct ImeConsumedKeyEvent;
++
++impl Sealed for ImeConsumedKeyEvent {}
++impl InputEvent for ImeConsumedKeyEvent {
++    fn to_platform_input(self) -> PlatformInput {
++        PlatformInput::ImeConsumedKey(self)
++    }
++}
++impl KeyEvent for ImeConsumedKeyEvent {}
++
+ /// The modifiers changed event equivalent for the platform.
+ #[derive(Clone, Debug, Default)]
+ pub struct ModifiersChangedEvent {
++    /// The key that changed on macOS. Both Option keys set the same alt flag,
++    /// so the flags alone cannot identify which one the user pressed or released.
++    /// Linux and synthetic modifier changes leave this unset.
++    pub native_key: Option<NativeKeyIdentity>,
+     /// The new state of the modifier keys
+     pub modifiers: Modifiers,
+     /// The new state of the capslock key
+@@ -794,6 +842,8 @@ pub enum PlatformInput {
+     KeyDown(KeyDownEvent),
+     /// A key was released.
+     KeyUp(KeyUpEvent),
++    /// Another key was pressed during a gesture, with no keystroke to match.
++    ImeConsumedKey(ImeConsumedKeyEvent),
+     /// The keyboard modifiers were changed.
+     ModifiersChanged(ModifiersChangedEvent),
+     /// The mouse was pressed.
+@@ -828,6 +878,7 @@ impl PlatformInput {
+         match self {
+             PlatformInput::KeyDown { .. } => None,
+             PlatformInput::KeyUp { .. } => None,
++            PlatformInput::ImeConsumedKey(_) => None,
+             PlatformInput::ModifiersChanged { .. } => None,
+             PlatformInput::MouseDown(event) => Some(event),
+             PlatformInput::MouseUp(event) => Some(event),
+@@ -848,6 +899,7 @@ impl PlatformInput {
+         match self {
+             PlatformInput::KeyDown(event) => Some(event),
+             PlatformInput::KeyUp(event) => Some(event),
++            PlatformInput::ImeConsumedKey(event) => Some(event),
+             PlatformInput::ModifiersChanged(event) => Some(event),
+             PlatformInput::MouseDown(_) => None,
+             PlatformInput::MouseUp(_) => None,
+@@ -870,6 +922,7 @@ impl PlatformInput {
+         match self {
+             PlatformInput::KeyDown(_) => "key_down",
+             PlatformInput::KeyUp(_) => "key_up",
++            PlatformInput::ImeConsumedKey(_) => "ime_consumed_key",
+             PlatformInput::ModifiersChanged(_) => "modifiers_changed",
+             PlatformInput::MouseDown(_) => "mouse_down",
+             PlatformInput::MouseUp(_) => "mouse_up",
 diff --git a/src/key_dispatch.rs b/src/key_dispatch.rs
 index e4bce61..d514bc3 100644
 --- a/src/key_dispatch.rs
@@ -154,7 +292,7 @@ index e4bce61..d514bc3 100644
                          key_char: Some("ą".into()),
                          ..Keystroke::parse("ctrl-alt-a").expect("valid keystroke")
 diff --git a/src/window.rs b/src/window.rs
-index c795300..e9a7d5c 100644
+index c795300..52c32a2 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -2790,9 +2790,12 @@ impl Window {
@@ -209,7 +347,25 @@ index c795300..e9a7d5c 100644
                  keystroke: keystroke.clone(),
                  is_held: false,
                  prefer_character_input: false,
-@@ -6538,6 +6549,7 @@ impl Window {
+@@ -6177,6 +6188,7 @@ impl Window {
+                 PlatformInput::BackGesture(back)
+             }
+             PlatformInput::KeyDown(_) | PlatformInput::KeyUp(_) => event,
++            PlatformInput::ImeConsumedKey(_) => event,
+         };
+
+         if let Some(any_mouse_event) = event.mouse_event() {
+@@ -6508,6 +6520,9 @@ impl Window {
+                 self.pending_modifier.saw_other_input = true
+             }
+             self.pending_modifier.modifiers = event.modifiers
++        } else if event.is::<crate::ImeConsumedKeyEvent>() {
++            // Releasing the modifier after an IME chord is no longer a tap.
++            self.pending_modifier.saw_other_input = true;
+         } else if let Some(key_down_event) = event.downcast_ref::<KeyDownEvent>() {
+             self.pending_modifier.saw_other_input = true;
+             keystroke = Some(key_down_event.keystroke.clone());
+@@ -6538,6 +6553,7 @@ impl Window {
          cx.propagate_event = true;
          self.dispatch_keystroke_interceptors(
              &keystroke,
@@ -217,7 +373,7 @@ index c795300..e9a7d5c 100644
              input_preference,
              self.context_stack(),
              cx,
-@@ -6618,6 +6630,7 @@ impl Window {
+@@ -6618,6 +6634,7 @@ impl Window {
                  if !cx.propagate_event {
                      self.dispatch_keystroke_observers(
                          &keystroke,
@@ -225,7 +381,7 @@ index c795300..e9a7d5c 100644
                          input_preference,
                          Some(binding.action.as_ref()),
                          match_result.context_stack,
-@@ -6704,7 +6717,14 @@ impl Window {
+@@ -6704,7 +6721,14 @@ impl Window {
          }
  
          if let Some(keystroke) = recognized_keystroke {
@@ -241,7 +397,7 @@ index c795300..e9a7d5c 100644
          }
      }
  
-@@ -6897,6 +6917,7 @@ impl Window {
+@@ -6897,6 +6921,7 @@ impl Window {
  
          'replay: for replay in replays {
              let event = KeyDownEvent {
@@ -249,7 +405,7 @@ index c795300..e9a7d5c 100644
                  keystroke: replay.keystroke.clone(),
                  is_held: false,
                  prefer_character_input: true,
-@@ -6908,6 +6929,7 @@ impl Window {
+@@ -6908,6 +6933,7 @@ impl Window {
                  if !cx.propagate_event {
                      self.dispatch_keystroke_observers(
                          &replay.keystroke,
@@ -257,7 +413,7 @@ index c795300..e9a7d5c 100644
                          InputPreference::KeyBindings,
                          Some(binding.action.as_ref()),
                          Vec::default(),
-@@ -9555,6 +9577,7 @@ mod tests {
+@@ -9555,6 +9581,7 @@ mod tests {
              window.draw(cx).clear(cx);
              window.dispatch_event(
                  PlatformInput::KeyDown(KeyDownEvent {
@@ -267,10 +423,10 @@ index c795300..e9a7d5c 100644
                      prefer_character_input: false,
 diff --git a/tests/native_key_metadata.rs b/tests/native_key_metadata.rs
 new file mode 100644
-index 0000000..557ca69
+index 0000000..53e3f6e
 --- /dev/null
 +++ b/tests/native_key_metadata.rs
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,330 @@
 +//! Focused native-origin dispatch tests using the public fake-platform API.
 +
 +use gpui::{
@@ -291,6 +447,8 @@ index 0000000..557ca69
 +    focus_handle: FocusHandle,
 +    downs: Rc<RefCell<Vec<KeyDownEvent>>>,
 +    ups: Rc<RefCell<Vec<gpui::KeyUpEvent>>>,
++    modifiers: Rc<RefCell<Vec<Option<gpui::NativeKeyIdentity>>>>,
++    ime_consumed: Rc<Cell<usize>>,
 +    actions: Rc<Cell<usize>>,
 +}
 +
@@ -301,6 +459,8 @@ index 0000000..557ca69
 +        use gpui::{InteractiveElement as _, Styled as _};
 +        let downs = self.downs.clone();
 +        let ups = self.ups.clone();
++        let modifiers = self.modifiers.clone();
++        let ime_consumed = self.ime_consumed.clone();
 +        let actions = self.actions.clone();
 +        gpui::div()
 +            .key_context("Terminal")
@@ -308,6 +468,10 @@ index 0000000..557ca69
 +            .size_full()
 +            .on_key_down(move |event, _, _| downs.borrow_mut().push(event.clone()))
 +            .on_key_up(move |event, _, _| ups.borrow_mut().push(event.clone()))
++            .on_modifiers_changed(move |event, _, _| {
++                modifiers.borrow_mut().push(event.native_key.clone())
++            })
++            .capture_ime_consumed_key(move |_, _, _| ime_consumed.set(ime_consumed.get() + 1))
 +            .on_action(move |_: &TestAction, _, _| actions.set(actions.get() + 1))
 +    }
 +}
@@ -323,6 +487,8 @@ index 0000000..557ca69
 +        focus_handle: cx.focus_handle(),
 +        downs: Rc::default(),
 +        ups: Rc::default(),
++        modifiers: Rc::default(),
++        ime_consumed: Rc::default(),
 +        actions: Rc::default(),
 +    });
 +    let focus = cx.update(|_, cx| view.read(cx).focus_handle.clone());
@@ -541,4 +707,53 @@ index 0000000..557ca69
 +        intercepted.borrow().last().unwrap().is_none(),
 +        "a modifier tap is not an original Down"
 +    );
++}
++
++/// A listener must see both sides of an Option chord even while alt stays
++/// set. A synthetic release must not inherit the previous key's identity.
++#[gpui::test]
++fn modifier_changes_keep_each_events_own_identity(cx: &mut TestAppContext) {
++    use gpui::NativeKeyIdentity::Mac;
++    let (view, cx) = native_input_view(cx, []);
++    let right = Mac(61);
++    let left = Mac(58);
++    for key in [right.clone(), left.clone(), left.clone()] {
++        cx.simulate_event(gpui::ModifiersChangedEvent {
++            native_key: Some(key),
++            modifiers: Modifiers::alt(),
++            ..Default::default()
++        });
++    }
++    cx.simulate_modifiers_change(Modifiers::none());
++    view.read_with(cx, |view, _| {
++        assert_eq!(
++            &*view.modifiers.borrow(),
++            &[Some(right), Some(left.clone()), Some(left), None]
++        );
++    });
++}
++
++/// The modifier can be released before the other key comes up. Gestures
++/// need the notification immediately, without a fabricated Down or tap.
++#[gpui::test]
++fn ime_consumption_interrupts_a_modifier_tap_without_a_keystroke(cx: &mut TestAppContext) {
++    let (view, cx) = native_input_view(cx, []);
++    let count = Rc::new(Cell::new(0));
++    let _interceptor = cx.update(|_, cx| {
++        let count = count.clone();
++        cx.intercept_keystrokes(move |_, _, _| count.set(count.get() + 1))
++    });
++    cx.simulate_modifiers_change(Modifiers::alt());
++    cx.simulate_event(gpui::ImeConsumedKeyEvent);
++    view.read_with(cx, |view, _| {
++        assert_eq!(view.ime_consumed.get(), 1);
++        assert!(view.downs.borrow().is_empty());
++    });
++    cx.simulate_modifiers_change(Modifiers::none());
++    assert_eq!(count.get(), 0);
++
++    // A subsequent plain tap still reaches the interceptor.
++    cx.simulate_modifiers_change(Modifiers::alt());
++    cx.simulate_modifiers_change(Modifiers::none());
++    assert_eq!(count.get(), 1);
 +}

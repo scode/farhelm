@@ -2,5 +2,4 @@
 kind: none
 ---
 
-The installer now supplies the microphone permission text, and the helm can save dictation preferences. Recording
-isn't available yet.
+The app can open a microphone and distinguish the two Option keys. The dictation shortcut isn't wired up yet.

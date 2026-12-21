@@ -14,7 +14,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 
 **Platforms and launch**
 
-- R-VZAZZ: The desktop app has the same capabilities on macOS and Linux (list in detail).
+- R-VZAZZ: The desktop app has the same core capabilities on macOS and Linux (list in detail; voice-dictated prompts are
+  macOS-only in v1).
 - R-KGYTX: A second Linux app launch that reaches the open app on the same state directory raises its window and exits;
   one that cannot reach it refuses at the app lock.
 - R-XQ4XS: Without a Wayland session (X11-only included) the Linux desktop app prints a stderr line and exits 1 before
@@ -197,7 +198,10 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 ### R-VZAZZ: One set of capabilities
 
 The shared capabilities are the terminal, attachments, lifecycle operations, host registration, and launch-template
-management in the helm-owned catalog.
+management in the helm-owned catalog. Voice-dictated prompts are macOS-only in v1. On Linux the app omits the microphone
+picker from the session details bar. It cannot distinguish left from right modifier keys, so it does not recognize Right
+Option (the default) or any other lone modifier as a dictation shortcut. The app explains that dictation requires macOS
+(R-EF0DR) only when the user presses a configured function key or chord in an eligible session.
 
 enforced_by: review
 

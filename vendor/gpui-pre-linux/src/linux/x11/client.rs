@@ -1134,6 +1134,7 @@ impl X11Client {
                     let focused_window = self.get_window(focused_window_id)?;
                     focused_window.handle_input(PlatformInput::ModifiersChanged(
                         ModifiersChangedEvent {
+                            native_key: None,
                             modifiers,
                             capslock,
                         },

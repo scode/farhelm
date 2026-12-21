@@ -1012,6 +1012,7 @@ impl VisualTestContext {
     /// Simulate a modifiers changed event
     pub fn simulate_modifiers_change(&mut self, modifiers: Modifiers) {
         self.simulate_event(ModifiersChangedEvent {
+            native_key: None,
             modifiers,
             capslock: Capslock { on: false },
         })
@@ -1020,6 +1021,7 @@ impl VisualTestContext {
     /// Simulate a capslock changed event
     pub fn simulate_capslock_change(&mut self, on: bool) {
         self.simulate_event(ModifiersChangedEvent {
+            native_key: None,
             modifiers: Modifiers::none(),
             capslock: Capslock { on },
         })

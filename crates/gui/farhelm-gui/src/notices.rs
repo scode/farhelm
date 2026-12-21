@@ -51,6 +51,9 @@ pub enum Notice {
     InterruptedUpload(Rc<InterruptedUploads>),
     /// The helm refused an explicit Don't show again after the highlights dialog closed.
     UpgradeHighlightsOptOutFailed,
+    /// Picker errors and failures to confirm microphone shutdown can
+    /// outlive the recording that caused them.
+    VoiceInputFailed(SharedString),
 }
 
 impl Notice {
@@ -91,6 +94,7 @@ impl Notice {
                     .into()
             }
             Notice::InterruptedUpload(upload) => upload.sentence().accessible_name(),
+            Notice::VoiceInputFailed(message) => message.clone(),
             Notice::UpgradeHighlightsOptOutFailed => {
                 "Couldn't turn off What's new popups. Try again under Settings → App.".into()
             }

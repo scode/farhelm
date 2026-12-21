@@ -127,6 +127,7 @@ pub mod theme;
 pub mod ticker;
 pub mod trash;
 pub mod update_readout;
+pub mod voice;
 pub mod welcome;
 mod whats_new;
 

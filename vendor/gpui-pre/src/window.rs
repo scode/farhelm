@@ -6215,6 +6215,7 @@ impl Window {
                 PlatformInput::BackGesture(back)
             }
             PlatformInput::KeyDown(_) | PlatformInput::KeyUp(_) => event,
+            PlatformInput::ImeConsumedKey(_) => event,
         };
 
         if let Some(any_mouse_event) = event.mouse_event() {
@@ -6546,6 +6547,9 @@ impl Window {
                 self.pending_modifier.saw_other_input = true
             }
             self.pending_modifier.modifiers = event.modifiers
+        } else if event.is::<crate::ImeConsumedKeyEvent>() {
+            // Releasing the modifier after an IME chord is no longer a tap.
+            self.pending_modifier.saw_other_input = true;
         } else if let Some(key_down_event) = event.downcast_ref::<KeyDownEvent>() {
             self.pending_modifier.saw_other_input = true;
             keystroke = Some(key_down_event.keystroke.clone());

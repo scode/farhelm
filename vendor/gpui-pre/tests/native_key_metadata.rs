@@ -19,6 +19,8 @@ struct NativeInputTestView {
     focus_handle: FocusHandle,
     downs: Rc<RefCell<Vec<KeyDownEvent>>>,
     ups: Rc<RefCell<Vec<gpui::KeyUpEvent>>>,
+    modifiers: Rc<RefCell<Vec<Option<gpui::NativeKeyIdentity>>>>,
+    ime_consumed: Rc<Cell<usize>>,
     actions: Rc<Cell<usize>>,
 }
 
@@ -29,6 +31,8 @@ impl Render for NativeInputTestView {
         use gpui::{InteractiveElement as _, Styled as _};
         let downs = self.downs.clone();
         let ups = self.ups.clone();
+        let modifiers = self.modifiers.clone();
+        let ime_consumed = self.ime_consumed.clone();
         let actions = self.actions.clone();
         gpui::div()
             .key_context("Terminal")
@@ -36,6 +40,10 @@ impl Render for NativeInputTestView {
             .size_full()
             .on_key_down(move |event, _, _| downs.borrow_mut().push(event.clone()))
             .on_key_up(move |event, _, _| ups.borrow_mut().push(event.clone()))
+            .on_modifiers_changed(move |event, _, _| {
+                modifiers.borrow_mut().push(event.native_key.clone())
+            })
+            .capture_ime_consumed_key(move |_, _, _| ime_consumed.set(ime_consumed.get() + 1))
             .on_action(move |_: &TestAction, _, _| actions.set(actions.get() + 1))
     }
 }
@@ -51,6 +59,8 @@ fn native_input_view(
         focus_handle: cx.focus_handle(),
         downs: Rc::default(),
         ups: Rc::default(),
+        modifiers: Rc::default(),
+        ime_consumed: Rc::default(),
         actions: Rc::default(),
     });
     let focus = cx.update(|_, cx| view.read(cx).focus_handle.clone());
@@ -269,4 +279,53 @@ fn native_key_metadata_synthetic_and_replay_absence(cx: &mut TestAppContext) {
         intercepted.borrow().last().unwrap().is_none(),
         "a modifier tap is not an original Down"
     );
+}
+
+/// A listener must see both sides of an Option chord even while alt stays
+/// set. A synthetic release must not inherit the previous key's identity.
+#[gpui::test]
+fn modifier_changes_keep_each_events_own_identity(cx: &mut TestAppContext) {
+    use gpui::NativeKeyIdentity::Mac;
+    let (view, cx) = native_input_view(cx, []);
+    let right = Mac(61);
+    let left = Mac(58);
+    for key in [right.clone(), left.clone(), left.clone()] {
+        cx.simulate_event(gpui::ModifiersChangedEvent {
+            native_key: Some(key),
+            modifiers: Modifiers::alt(),
+            ..Default::default()
+        });
+    }
+    cx.simulate_modifiers_change(Modifiers::none());
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            &*view.modifiers.borrow(),
+            &[Some(right), Some(left.clone()), Some(left), None]
+        );
+    });
+}
+
+/// The modifier can be released before the other key comes up. Gestures
+/// need the notification immediately, without a fabricated Down or tap.
+#[gpui::test]
+fn ime_consumption_interrupts_a_modifier_tap_without_a_keystroke(cx: &mut TestAppContext) {
+    let (view, cx) = native_input_view(cx, []);
+    let count = Rc::new(Cell::new(0));
+    let _interceptor = cx.update(|_, cx| {
+        let count = count.clone();
+        cx.intercept_keystrokes(move |_, _, _| count.set(count.get() + 1))
+    });
+    cx.simulate_modifiers_change(Modifiers::alt());
+    cx.simulate_event(gpui::ImeConsumedKeyEvent);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.ime_consumed.get(), 1);
+        assert!(view.downs.borrow().is_empty());
+    });
+    cx.simulate_modifiers_change(Modifiers::none());
+    assert_eq!(count.get(), 0);
+
+    // A subsequent plain tap still reaches the interceptor.
+    cx.simulate_modifiers_change(Modifiers::alt());
+    cx.simulate_modifiers_change(Modifiers::none());
+    assert_eq!(count.get(), 1);
 }

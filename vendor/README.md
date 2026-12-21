@@ -1255,8 +1255,9 @@ These trees came from a private GPUI prototype of Farhelm, which built and measu
 re-derived. They are the prototype's trees minus its two measurement-only layers (per-draw CPU attribution and a
 frame-wake counter for one test), plus the change notices below, Farhelm's `frame-source`, `no-kde-blur`,
 `wayland-drop-position`, `hitbox-occlusion`, `mixed-font-ellipsis`, `zoomed-open` and `reduce-motion-observer` layers,
-and two additions to prototype layers: an element's selected state in the bridge layer, and the attachment-clipboard
-layer's split into a text read and a payload read, with Wayland's synchronous read limited to this app's own copy.
+and three additions to prototype layers. The bridge reports an element's selected state, native-key identifies macOS
+modifier keys, and attachment-clipboard splits into a text read and a payload read, with Wayland's synchronous read
+limited to this app's own copy.
 
 ### What is here
 
@@ -1316,7 +1317,7 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | `bridge`                 | gpui-pre 480 / 4, gpui-pre-linux 30 / 1, gpui-pre-wgpu 147 / 101, gpui-agent 22 / 1 | Hooks the automation bridge reads; window screenshots       |
 | `capture-alpha`          | gpui-pre-wgpu 6 / 1                                                                 | Screenshot colors on premultiplied-alpha surfaces           |
 | `gpui-agent`             | gpui-agent 11 / 11, 29 / 11 and a lockfile refresh                                  | Build the bridge against these gpui-pre 0.3.12 trees        |
-| `native-key`             | gpui-pre 354 / 11, gpui-pre-linux 89 / 4, gpui-pre-macos 27 / 17                    | Physical key identity and the original Shift on key events  |
+| `native-key`             | gpui-pre 464 / 11, gpui-pre-linux 91 / 4, gpui-pre-macos 43 / 34                    | Physical key identity and the original Shift on key events  |
 | `attachment-clipboard`   | gpui-pre 131 / 0, gpui-pre-linux 614 / 18, gpui-pre-macos 93 / 0                    | Text-first and files-first async paste; no blocking read    |
 | `activation-token`       | gpui-pre 13 / 0, gpui-pre-linux 9 / 0                                               | Activate a window with another client's Wayland token       |
 | `frame-source`           | gpui-pre-macos 10 / 1                                                               | Keep the lower-latency frame source on macOS 14 and later   |
@@ -1328,7 +1329,7 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | `zoomed-open`            | gpui-pre 11 / 1, gpui-pre-macos 15 / 5                                              | Restore maximized Mac windows before they appear            |
 | `reduce-motion-observer` | gpui-pre 54 / 0                                                                     | Notify animation drivers when the motion preference changes |
 
-Without the bridge's own patches and the notices, the GPUI changes come to 2,388 added and 249 removed lines, tests
+Without the bridge's own patches and the notices, the GPUI changes come to 2,516 added and 266 removed lines, tests
 included.
 
 - **bridge.** The bridge records what each frame drew (elements, text, accessibility roles and names, focus and input
@@ -1357,8 +1358,13 @@ included.
   symbols. The terminal needs both to send the right bytes on non-US layouts. Logical key matching is unchanged. Parsed
   or injected keys, ASCII input-method commits and replayed keystrokes carry no native identity. On macOS the forwarded
   original key-down keeps its repeat flag where upstream forced it off, so held-key filters can behave differently. The
-  layer adds fields to `KeyDownEvent` and `KeyUpEvent`, so the unpatched `gpui-pre-windows` and `gpui-pre-web` crates
-  would not compile against it; neither is a Farhelm target.
+  layer also carries the virtual keycode on macOS `ModifiersChangedEvent` so a shortcut can distinguish Right Option
+  from Left Option. The duplicate event check compares the full AppKit flags because pressing both keys in succession
+  leaves the logical Option flag set. Linux and synthetic modifier changes carry no keycode. When the macOS input method
+  consumes a key before GPUI sees it, `capture_ime_consumed_key` reports that a key interrupted the gesture. The
+  notification carries no text and runs no bindings. A command returned to GPUI still dispatches its original key once.
+  The new fields on `KeyDownEvent`, `KeyUpEvent` and `ModifiersChangedEvent` mean the unpatched `gpui-pre-windows` and
+  `gpui-pre-web` crates would not compile against this layer. Neither is a Farhelm target.
 - **attachment-clipboard.** Two async clipboard reads, one per kind of paste. `read_from_clipboard_payload_async`, a
   `Platform` method the layer adds for a paste that can attach files or an image (the terminal's), gives local files
   first priority on Wayland and macOS, then images, then text; elsewhere it is the text read. On Wayland, a URI list

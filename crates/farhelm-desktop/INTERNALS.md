@@ -1,16 +1,15 @@
 # The desktop app process: internals
 
-Rules for changing the desktop crate outside its updater: where native code goes, startup, replacing the local
-supervisor, the saved window frame, and quit. The window side of the frame is the GUI's
-(`crates/gui/farhelm-gui/src/desktop.rs`); the supervisor record and its identity-checked stop are
-`crates/farhelm-supervisor/src/managed_supervisor.rs`, which this crate drives.
+This file covers native integration, startup, supervisor replacement, the saved window frame and quit. The GUI owns the
+window side of the frame (`crates/gui/farhelm-gui/src/desktop.rs`). This crate drives the supervisor record and
+identity-checked stop in `crates/farhelm-supervisor/src/managed_supervisor.rs`.
 
 ## Summary
 
 **Where code goes**
 
-- R-1CMFX: Native glue GPUI does not provide (status sounds, the Mac keyboard-navigation preference, opening a saved
-  download through GIO) lives in this crate, kept deliberately thin.
+- R-1CMFX: This crate supplies thin native glue missing from GPUI (status sounds, Mac keyboard navigation preference,
+  macOS microphone capture with CoreAudio, AudioToolbox and AVFoundation, GIO download opening).
 - R-YS429: The GUI's window side only forwards what the window reports and when it settles; the saved-frame rules live
   in this crate's `FrameKeeper`.
 - R-EFNDQ: The desktop shell's native glue is the acknowledged manual-test gap; everything else must be coverable by
@@ -97,7 +96,10 @@ supervisor, the saved window frame, and quit. The window side of the frame is th
 
 ### R-1CMFX: Native glue lives here, thin
 
-The status sounds go through AppKit's `NSSound` on the Mac; opening a saved download through GIO is the Linux case.
+Mac status sounds use AppKit's `NSSound`. Linux opens saved downloads through GIO.
+
+On macOS, AVFoundation handles microphone permission, CoreAudio lists inputs and AudioToolbox captures audio for the
+GUI's `VoiceRecorder`. Linux refuses capture (R-VZAZZ).
 
 enforced_by: review
 
