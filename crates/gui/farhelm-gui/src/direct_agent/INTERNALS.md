@@ -23,7 +23,7 @@ links are found and followed.
   regrouping (gaps in detail).
 - R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping newest and shown startup notices,
   excluding waiting permission requests). Count rows lost from the grouped layout. Rebuild rows on generation bumps,
-  reusing unchanged index entries (detail).
+  reusing unchanged index entries. Clock ticks leave generation, row identity and selection alone (detail).
 
 **Focus**
 
@@ -61,9 +61,9 @@ links are found and followed.
   into the draft and the slash-command menu's pick over it, and a view made again opens on them; a history walk keeps
   the draft it set aside, never the entry it shows, and leaving a walk without restoring it saves a non-empty set-aside
   draft to the view's prompt history (detail).
-- R-NZ6AQ: Select whole rows and copy displayed sentences/stats via tracked clipboard write (on a Mac from anywhere in
-  the surface, unless a drawn, focused editor has its own selection); drop selection on rebuild, fold, going inert, or
-  edits up to the last selected row (detail).
+- R-NZ6AQ: Select whole rows and copy displayed sentences, stats and visible times via tracked clipboard write (on a Mac
+  from anywhere in the surface, unless a drawn, focused editor has its own selection). Drop selection on rebuild, fold,
+  going inert, or edits up to the last selected row (detail).
 
 **Links**
 
@@ -290,14 +290,18 @@ resolution is applied, whether or not the surface is drawn then, so nothing of t
 its one record line among the bounded items.
 
 Laying out rows, building their host sentences and finding their links is the costly part of a frame. The model counts a
-generation that every change to what it shows bumps (an applied event, a fold toggled, a trim), and the view lays its
+generation that every change to the model's rows bumps (an applied event, a fold toggled, a trim), and the view lays its
 rows out again only when that generation moves. Even then the rows themselves are made again from the whole model, but a
 row equal to the row at the same index before keeps its sentence and link targets, which are made for that index, so
 while a reply streams only its last row's sentence is built and its links found again. Scrolling changes none of it;
 GPUI's own scroll handling redraws the view, so the view adds no notify of its own. The selection is dropped when the
 rows up to its last row change, since its indices would then name other rows.
 
+Keep the timing metadata on the stable row. Format ages and elapsed times at draw time outside `RowCache`. A clock tick
+redraws the visible values without bumping `Transcript::generation`, changing row identity or clearing selection.
+
 enforced_by: test:transcript.rs::the_model_drops_its_oldest_items_past_its_bounds_and_says_so,
+test:tests.rs::a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times,
 test:tests.rs::ready_regrouping_and_a_partial_group_trim_keep_the_reader_in_place,
 test:transcript.rs::a_trim_keeps_the_current_runs_startup_notices_while_they_show,
 test:tests.rs::a_selection_goes_when_the_rows_above_it_change,
@@ -841,14 +845,16 @@ test:tests.rs::ctrl_c_over_an_empty_recalled_entry_keeps_the_walk
 Beyond R-Z6HX9: selection is by whole rows, by index into the view's cached rows, and is dropped when a snapshot
 rebuilds the rows, a fold opens or closes, the surface goes inert (R-NFHM0), or the rows it covers change (R-9AFFA). The
 copy joins each selected row's sentence as `HostSentence::shown_text` gives it (the same builder the row draws with, so
-markdown markers are gone and host values are escaped), plus its stat, and writes it with `components::write_clipboard`,
-which counts the write (R-1JGRX).
+markdown markers are gone and host values are escaped), plus its stat and visible timing. Use the row's timing metadata
+and the clock reading from the draw so a copy between ticks matches the display. Omit the gutter and hover-only text.
+Write with `components::write_clipboard`, which counts the write (R-1JGRX).
 
 On a Mac, the Edit menu's Copy and Cmd+C copy them from anywhere in the surface (R-C65ZF, R-KJ5VF). Either copies the
 editor's own text selection instead while the editor is drawn, holds focus and has text selected. A selection Kit kept
 in an editor that lost focus or is not drawn never takes precedence.
 
 enforced_by: test:tests.rs::a_drag_across_rows_copies_what_they_show,
+test:tests.rs::a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times,
 test:tests.rs::a_selection_goes_when_the_rows_above_it_change,
 test:tests.rs::the_edit_menus_copy_copies_selected_rows_from_the_transcripts_stop,
 test:tests.rs::a_selection_left_in_a_hidden_editor_does_not_block_copying_the_rows,

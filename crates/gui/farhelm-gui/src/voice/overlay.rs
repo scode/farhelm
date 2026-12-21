@@ -48,8 +48,9 @@ impl Meter {
     }
 }
 
-/// The direct-agent view can already have the turn's one-second clock.
-/// Reuse it while present so a single tick wakes the surface only once.
+/// The direct-agent view holds one one-second clock for its live counts,
+/// this recording's included, and lends it here. Reuse it while present so
+/// a single tick wakes the surface only once.
 pub(crate) enum Placement<'a> {
     Terminal,
     AboveComposer {

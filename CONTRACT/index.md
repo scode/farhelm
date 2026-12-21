@@ -216,7 +216,12 @@ reason = "114 rules, one per reviewable promise; 50.9 KB, over the 25.0 KB budge
 [[allowance]]
 file = "CONTRACT/direct-agents.md"
 kind = "size"
-reason = "13 rules whose details carry the slash-command, mid-turn and queued-prompt cases whole, and the ask bar's (R-N40W8) answer guard, connection and draft obligations with their enforcing tests; about 28 KB, over the 25 KB part budget; not folded to fit"
+reason = "The slash-command, mid-turn and queued-prompt cases, the ask bar's guard and draft obligations and the timing rules across gaps and reattachment with their enforcing tests exceed the 25 KB part budget."
+
+[[allowance]]
+file = "CONTRACT/direct-agents.md"
+kind = "summary"
+reason = "The summary exceeds 5 KB to keep the reply boundary, the three elapsed times and when to omit them visible alongside the existing command, queue and approval exceptions."
 
 [[allowance]]
 file = "CONTRACT/checkouts.md"

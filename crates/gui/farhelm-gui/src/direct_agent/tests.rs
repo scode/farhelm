@@ -25068,3 +25068,381 @@ fn a_closed_surface_shows_both_the_dropped_prompt_and_the_file_refusal() {
         );
     });
 }
+
+// ---- Reply ages and elapsed work -----------------------------------------------------------------------------------
+
+impl Harness<'_> {
+    /// Anchor the host events to the test executor. Pin a non-UTC viewer so a UTC hover would disagree.
+    fn pin_timing(&mut self) -> u64 {
+        self.cx.update(|_, cx| {
+            crate::local_time::pin(19_800, cx);
+            let now = crate::ticker::wall_now(cx)
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap();
+            u64::try_from(now.as_millis()).unwrap()
+        })
+    }
+
+    /// Count only this surface's live subscriptions. The same app can have other views on either clock.
+    fn clock_handles(&mut self) -> (usize, usize) {
+        let id = self.view.entity_id();
+        self.read(|_, cx| crate::ticker::clock_holders(id, cx))
+    }
+
+    /// Each displayed time has a name a screen reader can query, on a label with its own ID. Also check the
+    /// status names separately, since a second copy there would announce every tick.
+    fn check_times(&mut self, expected: &[(&str, &str)]) {
+        let nodes = test_support::frame(self.cx);
+        let labels: Vec<_> = nodes
+            .iter()
+            .filter(|node| node.role == Some(gpui::Role::Label) && node.element_id.is_some())
+            .filter_map(|node| node.label.as_deref())
+            .collect();
+        let painted: Vec<&str> = nodes
+            .iter()
+            .flat_map(|node| &node.texts)
+            .map(|text| text.text.as_ref())
+            .collect();
+        for &(value, label) in expected {
+            assert!(
+                labels.contains(&label),
+                "missing {label:?} among {labels:?}"
+            );
+            assert!(
+                painted.iter().any(|text| text.contains(value)),
+                "missing {value:?} among {painted:?}"
+            );
+            for status in nodes
+                .iter()
+                .filter(|node| node.role == Some(gpui::Role::Status))
+            {
+                assert!(
+                    !status
+                        .label
+                        .as_deref()
+                        .is_some_and(|name| name.contains(value)),
+                    "{value} in live status {:?}",
+                    status.label
+                );
+            }
+        }
+    }
+}
+
+/// Give the read a known start so a live duration can be distinguished from the turn's, and a line
+/// count so copying the duration in place of the existing stat fails too.
+fn timed_read(id: &str, start: u64) -> DirectAgentOutput {
+    let mut read = running_read(id);
+    let DirectAgentOutput::ToolCallStarted { started_at_ms, .. } = &mut read else {
+        unreachable!()
+    };
+    *started_at_ms = Some(start);
+    read
+}
+
+/// The first second crosses the reply's minute boundary while a read and a permission request are open.
+/// The visible counts and their accessible names advance together. An immediate Enter still answers with the
+/// highlighted choice, since redrawing the wait must leave both the choice and its 400 ms guard alone.
+/// Once resolved the three durations stay frozen, including on the clipboard.
+#[gpui::test]
+fn elapsed_work_and_reply_age_are_readable_without_announcing_ticks(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let now = h.pin_timing();
+    let started_at_ms = now - 70_000;
+    let reply = now - 59_000;
+    let stamp = crate::local_time::stamp(
+        i64::try_from(reply / 1000).unwrap(),
+        crate::local_time::Zone::fixed(19_800),
+    );
+    let request = PermissionRequest {
+        requested_at_ms: Some(now - 3_000),
+        ..three_way_ask("r1", None)
+    };
+    h.attach(snapshot(
+        vec![
+            DirectAgentOutput::TurnStarted {
+                turn: 1,
+                started_at_ms,
+            },
+            DirectAgentOutput::AssistantTextDelta {
+                text: "I will check".into(),
+                observed_at_ms: Some(reply),
+            },
+            timed_read("a", now - 22_000),
+            DirectAgentOutput::PermissionRequested(request.clone()),
+        ],
+        Some(ActiveTurn {
+            turn: 1,
+            started_at_ms,
+            uncertain: false,
+        }),
+        vec![request],
+    ));
+    h.choose();
+    assert!(h.editor_focused());
+    h.check_times(&[
+        ("1:10", "Turn elapsed 1:10"),
+        ("0:22", "Tool elapsed 0:22"),
+        ("waiting 0:03", "Approval waiting 0:03"),
+        ("<1m", &format!("Reply age <1m · {stamp}")),
+    ]);
+    assert_eq!(h.clock_handles(), (1, 0));
+    advance(h.cx, ASK_GUARD);
+    keys(h.cx, "down down");
+    advance(h.cx, Duration::from_secs(1) - ASK_GUARD);
+    h.check_times(&[
+        ("1:11", "Turn elapsed 1:11"),
+        ("0:23", "Tool elapsed 0:23"),
+        ("waiting 0:04", "Approval waiting 0:04"),
+        ("1m", &format!("Reply age 1m · {stamp}")),
+    ]);
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [answered("r1", "o-no")]);
+
+    let end = now + 1_000;
+    h.send(DirectAgentOutput::PermissionResolved {
+        request_id: "r1".into(),
+        outcome: PermissionOutcome::Selected {
+            option_id: "o-no".into(),
+        },
+        resolved_at_ms: Some(end),
+    });
+    h.send(DirectAgentOutput::ToolCallFinished {
+        id: "a".into(),
+        outcome: ToolOutcome::Completed,
+        body: None,
+        finished_at_ms: Some(end),
+    });
+    h.send(DirectAgentOutput::TurnFinished {
+        turn: 1,
+        stop_reason: StopReason::EndTurn,
+        finished_at_ms: Some(end),
+    });
+    h.present();
+    assert_eq!(h.clock_handles(), (0, 1));
+    advance(h.cx, crate::ticker::CLOCK_PERIOD);
+    h.check_times(&[
+        ("1:11", "Turn duration 1:11"),
+        ("0:23", "Tool duration 0:23"),
+        ("waited 0:04", "Approval waited 0:04"),
+        ("1m", &format!("Reply age 1m · {stamp}")),
+    ]);
+    h.drag_rows("I will check", "Turn complete");
+    assert_eq!(
+        h.cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(
+            "I will check  1m\nread the plan  5 lines  0:23\nasked: Run make → Reject  waited 0:04\nTurn complete  1:11"
+        )
+    );
+    let age = h.row_bounds(&format!("Reply age 1m · {stamp}"));
+    h.rest_on(age.center());
+    advance(h.cx, crate::layers::HOVER_DELAY);
+    let help =
+        h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+            .unwrap();
+    assert!(help.text.contains(&stamp), "{}", help.text);
+}
+
+/// A ticking row must keep its selection even when the reply above it crosses an age bucket. A fresh
+/// copy must include the new values and no hover text. No model edit is needed to make that happen.
+#[gpui::test]
+fn a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let now = h.pin_timing();
+    h.attach(snapshot(
+        vec![
+            DirectAgentOutput::AssistantTextDelta {
+                text: "The **plan**".into(),
+                observed_at_ms: Some(now - 59_000),
+            },
+            timed_read("a", now - 9_999),
+        ],
+        None,
+        vec![],
+    ));
+    h.choose();
+    assert!(h.editor_focused());
+    h.drag_rows("The plan", "read the plan");
+    let copied = |h: &mut Harness<'_>| {
+        h.cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap()
+    };
+    assert_eq!(
+        copied(&mut h),
+        "The plan  <1m\nread the plan  5 lines · running  0:09"
+    );
+    let generation = h.read(|view, _| view.transcript().generation());
+    assert_eq!(h.clock_handles(), (1, 0), "the tool alone needs seconds");
+    // Cross the tool's whole-second boundary before the next draw. Reading the wall clock
+    // in the copy handler would put 0:10 on the clipboard while the screen still says 0:09.
+    h.cx.write_to_clipboard(ClipboardItem::new_string("other".into()));
+    h.cx.update(|_, cx| crate::render_count::reset(cx));
+    advance(h.cx, Duration::from_millis(1));
+    let view = h.view.clone();
+    h.cx.update(|_, cx| {
+        assert_eq!(crate::render_count::count("direct-agent", cx), 0);
+        view.update(cx, |view, cx| view.copy_before_draw(cx));
+    });
+    assert!(copied(&mut h).ends_with("0:09"));
+    advance(h.cx, Duration::from_millis(999));
+    h.present();
+    assert_eq!(h.read(|view, _| view.transcript().generation()), generation);
+    h.copy_key();
+    assert_eq!(
+        copied(&mut h),
+        "The plan  1m\nread the plan  5 lines · running  0:10"
+    );
+}
+
+/// A visible inactive window still needs fresh times. Check the actual subscriptions at every transition,
+/// since a forced test redraw alone would show current values even if the clock never woke the view.
+#[gpui::test]
+fn an_inactive_surface_switches_between_one_clock_and_none(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let now = h.pin_timing();
+    // An observation that rounds down to the epoch has no usable local timestamp.
+    // Its reply alone must leave the view without an age subscription.
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: "Undated".into(),
+            observed_at_ms: Some(999),
+        }],
+        None,
+        vec![],
+    ));
+    h.cx.deactivate_window();
+    settle(h.cx);
+    assert!(
+        !h.cx
+            .update(|window, cx| crate::ticker::is_active(window, cx))
+    );
+    assert_eq!(h.clock_handles(), (0, 0));
+    h.send(DirectAgentOutput::PermissionRequested(PermissionRequest {
+        requested_at_ms: Some(now),
+        ..three_way_ask("r1", None)
+    }));
+    h.present();
+    assert_eq!(h.clock_handles(), (1, 0), "approval alone needs seconds");
+    let tick = |h: &mut Harness<'_>, period| {
+        h.cx.update(|_, cx| crate::render_count::reset(cx));
+        advance(h.cx, period);
+        assert!(h.cx.update(|_, cx| crate::render_count::count("direct-agent", cx)) > 0);
+    };
+    tick(&mut h, Duration::from_secs(1));
+    h.check_times(&[("waiting 0:01", "Approval waiting 0:01")]);
+    h.send(resolved("r1", "o-no"));
+    h.present();
+    assert_eq!(h.clock_handles(), (0, 0));
+    h.send(turn_one_started());
+    h.send(DirectAgentOutput::AssistantTextDelta {
+        text: "Ready".into(),
+        observed_at_ms: Some(now),
+    });
+    h.send(turn_one_done());
+    h.present();
+    assert_eq!(h.clock_handles(), (0, 1));
+    assert!(h.paints("now"));
+    tick(&mut h, crate::ticker::CLOCK_PERIOD);
+    assert!(h.paints("<1m"));
+    h.send(DirectAgentOutput::TurnStarted {
+        turn: 2,
+        started_at_ms: now + 31_000,
+    });
+    h.present();
+    assert_eq!(h.clock_handles(), (1, 0), "seconds replace the age clock");
+    h.send(DirectAgentOutput::TurnUncertain { turn: 2 });
+    h.present();
+    assert_eq!(h.clock_handles(), (0, 1), "only the reply can still tick");
+    assert!(!h.header_painted().contains(':'));
+    h.send(timed_read("live", now + 28_000));
+    h.present();
+    h.check_times(&[("0:03", "Tool elapsed 0:03")]);
+    h.helm.break_channel();
+    settle(h.cx);
+    assert!(h.cx.update(|_, cx| h.session.read(cx).is_retired()));
+    h.present();
+    assert_eq!(h.clock_handles(), (0, 0), "even while the reply remains");
+    assert!(
+        !h.paints("0:03"),
+        "an unfinished tool has no frozen duration"
+    );
+}
+
+/// A dictation count above the composer is a running count like any other, so it must join the view's one
+/// clock rather than start its own beside the 30-second age clock (R-S3PJN, R-EF4P7). Reply ages and
+/// dictation came from separate plans; combined, the view first kept the age clock while the recording
+/// started a second, one-second clock. Since the view lends its one-second clock to the recording, the
+/// view holding exactly that clock is what keeps the recording from taking another.
+#[gpui::test]
+fn a_recording_beside_reply_ages_shares_the_one_second_clock(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let now = h.pin_timing();
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.send(turn_one_started());
+    h.send(DirectAgentOutput::AssistantTextDelta {
+        text: "Ready".into(),
+        observed_at_ms: Some(now),
+    });
+    h.send(turn_one_done());
+    h.present();
+    assert_eq!(h.clock_handles(), (0, 1), "ages alone use the age clock");
+    h.show_recording();
+    assert_eq!(
+        h.clock_handles(),
+        (1, 0),
+        "the recording's count moves the view to the one-second clock"
+    );
+}
+
+/// Two reads minutes apart must never give the intervening idle time to an exploration group. Only the
+/// disclosed calls show and copy their individual durations, and no frozen span should subscribe to a clock.
+#[gpui::test]
+fn only_disclosed_reads_show_their_durations(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let now = h.pin_timing();
+    let done = |id: &str, end| DirectAgentOutput::ToolCallFinished {
+        id: id.into(),
+        outcome: ToolOutcome::Completed,
+        body: None,
+        finished_at_ms: Some(end),
+    };
+    h.attach(snapshot(
+        vec![
+            timed_read("a", now - 180_000),
+            done("a", now - 175_000),
+            timed_read("b", now - 7_000),
+            done("b", now),
+            long_reply(1),
+        ],
+        None,
+        vec![],
+    ));
+    assert_eq!(h.rows().len(), 2);
+    assert!(
+        !h.painted()
+            .1
+            .iter()
+            .any(|name| name.starts_with("Tool duration"))
+    );
+    h.drag_rows("2 reads", "line 1");
+    let copied = |h: &mut Harness<'_>| {
+        h.cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap()
+    };
+    assert_eq!(copied(&mut h), "2 reads\nline 1");
+    h.click_drawer(0);
+    h.check_times(&[
+        ("0:05", "Tool duration 0:05"),
+        ("0:07", "Tool duration 0:07"),
+    ]);
+    assert_eq!(h.clock_handles(), (0, 0));
+    h.drag_rows("2 reads", "line 1");
+    assert_eq!(
+        copied(&mut h),
+        "2 reads\nread the plan  5 lines  0:05\nread the plan  5 lines  0:07\nline 1"
+    );
+}

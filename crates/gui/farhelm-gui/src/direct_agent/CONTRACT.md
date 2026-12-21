@@ -66,7 +66,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   group (R-W4Y0S). Other calls stay open. Click to expand or collapse a 12-line preview. Answered asks leave one line,
   queued/`sending…` rows show host-queued and in-flight prompts, startup notices hide on ready/lost, and closed surfaces
   replace the editor with a calm status line. A ready agent's running turn shows the current operation on one line.
-  Shrink permission details before scrolling options to keep the draft visible.
+  Shrink permission details before scrolling options to keep the draft visible. For R-3WY57's reply ages and live and
+  frozen turn, tool and approval times, use one shared clock at a time and expose values on demand (detail).
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9: on macOS, remote loopback links require visible tunnel hover at press (a click
@@ -485,10 +486,29 @@ Only for a ready agent with a running turn, show the operation on one line in th
   interrupt a thought.
 - With only the open turn known, show `working`.
 
+Show each completed reply block's age (R-3WY57) with the session list's buckets and its last text observation as hover
+help via `components::with_hover_help`. Use `local_time::stamp` with whole Unix seconds and the viewer's zone read once
+per draw (R-SAQ39, R-Y3VKS).
+
+Show elapsed turn time in the running header and freeze it on the completion row. Show each tool's time on its drawer,
+including inside an expanded group, with no group timer. The ask bar shows `waiting` with the time since the request and
+the one-line answer or withdrawal shows `waited` with the frozen duration. Use `m:ss` or `h:mm:ss` throughout. Apply
+R-3WY57's omissions for unavailable times, backwards endpoints, lost continuity and calls first seen complete. A trim
+matters only if it costs a needed observation. Ticks leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
+
+Hold one `ticker::Clock` for the view (R-6JJR1, R-S3PJN). Use `every_second` while showing any running count (a
+listening dictation's included, R-EF4P7), refreshing reply ages with it. Otherwise use the 30-second `clock` while
+showing ages. Hold neither for frozen durations alone or once retired. Give each time an accessible label with its kind
+and current value, including the exact local time alongside a reply age. Keep ticks out of live announcements (R-R6TZG).
+
 Closing (R-0HQSX): once the agent has ended, could not be set up to take prompts or lost its connection, a calm line
 replaces the prompt editor and says which of the three happened, without blame and without promising a way back.
 
 enforced_by: test:transcript.rs::an_answered_ask_leaves_one_record_line,
+test:tests.rs::elapsed_work_and_reply_age_are_readable_without_announcing_ticks,
+test:tests.rs::an_inactive_surface_switches_between_one_clock_and_none,
+test:tests.rs::a_recording_beside_reply_ages_shares_the_one_second_clock,
+test:tests.rs::only_disclosed_reads_show_their_durations,
 test:tests.rs::the_turn_header_names_the_latest_action_across_prompts,
 test:tests.rs::the_turn_header_reserves_room_for_the_count_clock_and_plan,
 test:transcript.rs::thinking_tracks_the_newest_activity_even_when_a_finish_edits_an_earlier_row,

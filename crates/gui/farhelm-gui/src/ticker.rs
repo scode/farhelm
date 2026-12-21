@@ -332,8 +332,8 @@ impl Pulsing {
 /// an inactive window and under reduced motion too. The view reads the time to draw from [`wall_now`] when it renders;
 /// the handle carries no time of its own. One handle serves everything the view draws, so a list keeps one for all its
 /// rows: a row that is not a view of its own holds none, and nothing runs a timer per row. While a view holds the
-/// one-second clock its ages stay fresh too, but a view that also shows ages keeps its 30-second handle, since it holds
-/// the one-second one only while a count shows and its ages would freeze once the count goes. Every handle of a clock
+/// one-second clock it refreshes its ages on the same tick. When the last count goes, switch back to the
+/// 30-second clock if any ages remain, or drop the handle altogether. Every handle of a clock
 /// shares that clock's one cadence, so a new handle's first notification may come sooner than a whole period after it
 /// was made, and a count of seconds turns over up to a second after the moment it counts from does. A view that draws
 /// an age or a count is drawn uncached: the cache wrapper cannot see the time, so a cached row would replay
@@ -658,4 +658,19 @@ pub(crate) fn animation_subscribers(cx: &App) -> usize {
 )]
 fn timer(executor: &gpui::BackgroundExecutor, duration: Duration) -> gpui::Task<()> {
     executor.timer(duration)
+}
+
+/// Live seconds and age handles for this view alone. A redraw count can miss two notifications coalesced into
+/// one frame, and the registry keeps dropped handles until their clock next wakes.
+#[cfg(test)]
+pub(crate) fn clock_holders(view: EntityId, cx: &App) -> (usize, usize) {
+    let count = |clock: &ClockLoop| {
+        clock
+            .holders
+            .iter()
+            .filter(|holder| holder.view == view && holder.alive.strong_count() > 0)
+            .count()
+    };
+    let ticker = installed::<Ticker>(cx).expect("ticker installed by the test harness");
+    (count(&ticker.seconds), count(&ticker.ages))
 }

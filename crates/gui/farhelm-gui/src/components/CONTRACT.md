@@ -110,7 +110,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-YHQG8: Periodic animation ticks come at most 10 times a second and only to active windows.
 - R-XNP4W: The ticker stops the animation loop while motion is reduced and restarts it when motion returns.
 - R-2HHWP: One-shot deadlines fire on time regardless of window activity or motion.
-- R-6JJR1: Age text is refreshed by one shared 30-second clock, in every window, under any motion setting.
+- R-6JJR1: Ages use the shared 30-second clock unless the view itself holds the one-second clock for a live count. That
+  handle refreshes both. Switch back if only ages remain, even in inactive windows and under reduced motion.
 - R-43P5B: Counts of whole seconds use one shared one-second clock on its own loop.
 - R-S3PJN: A view holds one clock handle for all its rows; a view showing an age or count draws uncached; no row or view
   runs a timer of its own.
@@ -509,16 +510,17 @@ test:crates/gui/farhelm-gui/src/ticker_tests.rs::a_deadline_fires_on_time_whatev
 
 ### R-6JJR1: The 30-second age clock
 
-Wall-clock time is for text that says how long ago something happened (a session row's age, the details bar's, the
-stopped card's). The ticker reads the time of day from GPUI's scheduler, which tests advance like every other clock, and
-one shared 30-second clock notifies each view that shows such text, whether or not its window is active and whatever the
-reduced-motion setting.
+The ticker reads the time of day from GPUI's scheduler, which tests advance like every other clock. One shared 30-second
+clock refreshes ages in session rows, the details bar, the stopped card and direct-agent replies. A view that itself
+holds the one-second clock (R-43P5B) for a live count uses that handle alone for both. When the last count goes, switch
+back to the 30-second clock if ages remain. This applies in active and inactive windows under any motion setting.
 
 Why: an age is information rather than motion, and an inactive window is often still on screen.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/ticker_tests.rs::a_clock_redraws_its_view_every_period_in_an_inactive_window_until_the_view_goes,
-test:crates/gui/farhelm-gui/src/ticker_tests.rs::the_wall_clock_follows_the_executors_clock
+test:crates/gui/farhelm-gui/src/ticker_tests.rs::the_wall_clock_follows_the_executors_clock,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_inactive_surface_switches_between_one_clock_and_none
 
 ### R-43P5B: The one-second clock
 
@@ -659,8 +661,8 @@ enforced_by: review
 ### R-SAQ39: Clock times are local
 
 The surfaces: a session's last activity and start, when a credential was saved, when a snapshot was built or prepared,
-an archived checkout's times, a host's suspension, "None found · checked HH:MM". Local time
-(`crates/gui/farhelm-gui/src/local_time.rs`) is the one place an instant becomes clock text.
+an archived checkout's times, a host's suspension, a directly integrated agent's reply timestamp hover and "None found ·
+checked HH:MM". Local time (`crates/gui/farhelm-gui/src/local_time.rs`) is the one place an instant becomes clock text.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/local_time_tests.rs::an_offset_moves_the_time_and_the_date_across_midnight_both_ways,

@@ -1582,8 +1582,9 @@ impl Transcript {
                 elapsed,
                 ..
             } => match stop_reason {
-                // An ordinary end says nothing: the reply above is the answer.
-                StopReason::EndTurn => {}
+                // An ordinary finish needs a row only when there's a turn duration to show.
+                // The last reply can precede the finish by minutes if a command keeps running.
+                StopReason::EndTurn if elapsed.is_none() => {}
                 other => rows.push(
                     Row::app(Mark::None, stop_tone(*other), stop_words(*other))
                         .timed(elapsed.map(Timing::Turn)),
@@ -2005,10 +2006,10 @@ pub(crate) fn spans(line: &str) -> Vec<Span> {
 /// escaping only ever meets characters that are not layout (see "Rows" in the module docs).
 pub(crate) use farhelm_proto::direct_agent::layout_lines;
 
-/// What a turn that ended for any reason but its reply finishing says.
+/// Name the outcome independently of the duration, which can be missing even on failure.
 fn stop_words(reason: StopReason) -> &'static str {
     match reason {
-        StopReason::EndTurn => "",
+        StopReason::EndTurn => "Turn complete",
         StopReason::MaxTokens => "The turn ended at the model's output limit",
         StopReason::MaxTurnRequests => "The turn ended at the agent's request limit",
         StopReason::Refusal => "The model refused to continue",
