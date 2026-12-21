@@ -80,7 +80,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - **Make research and investigation plans record findings in the effort brief by default.** Update
   `plans/.agents/planning.md` and `plans/.agents/executing.md` so plans whose purpose is research or investigation write
   their documented findings directly into the linked effort brief in their PR by default, rather than leaving the brief
-  untouched until plan review. Ordinary code plans keep leaving the brief to review.
+  untouched until plan review. Ordinary code plans keep leaving the brief to review. Plan:
+  `plans/queue/research-plans-write-effort-brief.md`.
 
 ## Plan follow-ups
 
@@ -126,7 +127,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   `antigravity.rs` from relying solely on the deprecated `modes` / `session/set_mode` / `current_mode_update` interface
   to ACP's documented `configOptions` (`id: "mode"`) mechanism and Google's documented mode IDs (keeping mid-turn
   steering and `_meta.antigravity.systemPrompt.append` intact per the 2026-12-21 review decisions). From plan
-  `antigravity-acp-interface-audit`. Effort: `efforts/direct-agent-experience.md`.
+  `antigravity-acp-interface-audit`. Effort: `efforts/direct-agent-experience.md`. Plan:
+  `plans/queue/antigravity-acp-mode-config.md`.
 
 - **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated
   on Antigravity advertising standard `sessionCapabilities.systemPrompt` append support. Keep sending
