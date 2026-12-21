@@ -59,7 +59,7 @@ the environments-sandbox-sessions part.
 - R-HBM0E: Suspension preserves running processes and sessions; a session on a suspended host says it continues on
   resume and offers **Resume host**.
 - R-655AB: Farhelm automatically suspends idle standalone and session-owned Tensorlake sandboxes after the timeout in
-  Preferences, unless turned off (blocking activity in R-AM9XZ).
+  Preferences, unless turned off, even with running jobs in extra shell tabs (blocking activity in R-AM9XZ).
 - R-6HA0W: Farhelm shows **Suspending…** with a spinner and elapsed time until confirmation, then **Suspended** with
   completion time and recorded cause. An early failure reconnects and shows its error for an interactive request,
   logging only for idle auto-suspend. A suspension found underway shows when Farhelm noticed it without attribution.
@@ -308,7 +308,8 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_suspend_resume
 
 ### R-655AB: Automatic suspension
 
-R-AM9XZ applies to both kinds of sandbox, including a standalone host with no sessions.
+R-AM9XZ applies to both kinds of sandbox, including a standalone host with no sessions. Typing in extra shell tabs still
+resets the timer.
 
 enforced_by: review
 

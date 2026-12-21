@@ -2,7 +2,7 @@
 summary = "The helm-supervisor wire protocol (hello and skew, framing, multiplexing and flow control, request/reply and upcall vocabulary, TCP relay and file-read channels, session identity types, the rule that every wire type exists once, here) and the disposable-environment vocabulary (ProviderKind static policy, recipe shapes and validation grammar)."
 depends = ["crates/farhelm-proto/src/launch","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-helm/src/environment"]
-implements_rules = ["R-E7RV8","R-GY219","R-8XZ82","R-J2P84"]
+implements_rules = ["R-E7RV8","R-GY219","R-8XZ82","R-J2P84","R-W8CDF"]
 exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]
 implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core","direct-agents","session-view","sessions-restart","sessions-lifecycle","session-list","session-status-row","sessions-delete","destructive-consent","harness-grok","agent-integration","notifications-notices","hosts-provisioning"]
 mixed = ["crates/farhelm-proto/src","crates/farhelm-proto/src/ui_channel"]
@@ -154,8 +154,6 @@ supervisor use the protocol; they live here because both ends must agree on them
 
 **Session fields**
 
-- R-DPFP7: Since protocol 108, a fresh `SessionList` reports `TabInfo.has_running_children` for each shell tab. True
-  includes tabs whose activity the supervisor could not verify.
 - R-399SH: `DeleteSession.guard` is always required; Stop and Delete independently guard tabs and either an ended agent
   or (for a non-ended direct Error) the displayed failed run (never both); hello excludes peers lacking the guard (flag
   mapping in detail).
@@ -507,16 +505,6 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/connection.rs::drain_writer_aborts_and_awaits_on_sustained_no_progress,
 test:crates/farhelm-supervisor/src/service/connection.rs::drain_writer_waits_through_progress_and_returns_on_completion,
 review
-
-### R-DPFP7: Shell children on the wire
-
-Only a fresh listing can establish that a tab has no running children. Other replies leave the field false. Cached rows
-without the field decode as false so they stay readable across upgrades. The hello excludes older supervisors (R-BHMV9)
-because interpreting that default as a fresh sample could suspend a busy shell.
-
-enforced_by: test:crates/farhelm-proto/src/lib.rs::session_info_tabs_json_shape_is_pinned,
-test:crates/farhelm-proto/src/lib.rs::a_session_cached_with_terminal_kinds_still_decodes,
-test:crates/farhelm-proto/src/lib.rs::tab_open_and_close_json_shapes_are_pinned
 
 ### R-399SH: Delete guard
 

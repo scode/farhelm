@@ -488,13 +488,14 @@ fn ended_agent_with_tab(host: HostTerminal) -> SessionEntry {
     entry
 }
 
-/// A shell at a prompt and one waiting for a job can look equally quiet.
-/// Exercise the real tab host and process table on both sides of a fork.
+/// A job starting in an extra shell leaves the listed tab and session status
+/// unchanged. Neither listing should trigger another refresh, but closing
+/// the tab must still tell the helm to refresh.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
-async fn listing_samples_shell_children() {
+async fn a_shell_job_changes_no_row_and_earns_no_hint() {
     let state = StateDir::new();
     let launcher = state.path().join("launcher");
-    // The tab shell blocks in a builtin until we have its idle listing.
+    // The tab shell blocks in a builtin until we have the first listing.
     // Its child announces itself only after the fork, then stays alive.
     std::fs::write(
         &launcher,
@@ -535,7 +536,10 @@ exec sleep 300
         .unwrap()
         .id;
     let tab = sup.open_tab(&id).await.unwrap();
-    assert!(!tab.has_running_children);
+    // The sender starts here. Drain the coalesced create and open marks
+    // before checking the reads in isolation (no ticker in this fixture).
+    let mut hints = crate::service::hints::test_support::HintProbe::attach(&sup).await;
+    hints.expect_hint("session and tab created").await;
     let host = sup.tab_host_for_test(&id, &tab.id).await.unwrap();
     wait_for(&host, "shell ready", |host| {
         host.screen_tail(4096).contains("ready")
@@ -543,50 +547,27 @@ exec sleep 300
     .await;
     let list = async || {
         let reply = crate::service::listing::list_all(&sup).await.unwrap();
-        let tabs = &reply.sessions[0].tabs;
-        assert_eq!(tabs.len(), 1);
-        assert_eq!(tabs[0].id, tab.id);
-        tabs[0].has_running_children
+        assert_eq!(reply.sessions.len(), 1);
+        let row = &reply.sessions[0];
+        assert_eq!(row.id, id);
+        assert_eq!(row.tabs.as_slice(), std::slice::from_ref(&tab));
+        row.clone()
     };
-    assert!(!list().await);
+    let before = list().await;
     assert!(matches!(host.liveness(), Liveness::Running { .. }));
     host.send_input(b"go\r").await.unwrap();
     wait_for(&host, "child running", |host| {
         host.screen_tail(4096).contains("child-started")
     })
     .await;
-    // A failed walk also reports busy. Check that a complete walk sees
-    // the child and the listing's classifier rejects that very sample.
-    let shell = host.status().anchor().unwrap();
-    let (table, errors) = crate::procs::tab_snapshot([shell.pid].into_iter()).unwrap();
-    assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(Some(table[&shell.pid].1), shell.start);
-    assert!(table.values().any(|&(parent, _)| parent == shell.pid));
-    assert!(!crate::service::listing::shell_idle(
-        shell,
-        &table,
-        crate::procs::tab_child
-    ));
-    // Model a setuid child without needing privileges. Even if the
-    // supervisor's process table omits it, the shell still reports it.
-    #[cfg(target_os = "linux")]
-    {
-        assert!(crate::procs::tab_children_accounted_for(shell.pid, &table));
-        let mut filtered = table;
-        filtered.retain(|_, (parent, _)| *parent != shell.pid);
-        assert!(crate::service::listing::shell_idle(
-            shell,
-            &filtered,
-            |_| unreachable!()
-        ));
-        assert!(!crate::procs::tab_children_accounted_for(
-            shell.pid, &filtered
-        ));
-    }
-    assert!(list().await);
+    assert!(matches!(host.liveness(), Liveness::Running { .. }));
+    assert_eq!(list().await, before);
+    hints
+        .expect_no_hint(farhelm_proto::SESSIONS_CHANGED_MIN_GAP * 3, "listing a tab")
+        .await;
     let entry = sup.sessions.lock().await[&id].clone();
-    assert!(!crate::service::status::entry_info(&entry).tabs[0].has_running_children);
     sup.close_tab(&id, &tab.id).await.unwrap();
+    hints.expect_hint("tab closed").await;
     assert!(
         sup.teardown_session(&entry, &id, test_admission(&sup).await)
             .await
@@ -594,10 +575,10 @@ exec sleep 300
     );
 }
 
-/// A placeholder is still an open tab. Its inaccessible shell must inhibit
-/// suspension even when the agent has already exited.
+/// An unreadable tab still needs an ID for the open-tab guards. Its
+/// placeholder must leave the main terminal's recorded exit intact.
 #[farhelm_testtrace::test]
-async fn listing_counts_an_unavailable_tab_as_busy() {
+async fn listing_keeps_an_unavailable_tab_beside_an_exited_agent() {
     let state = StateDir::new();
     let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
         .await
@@ -614,7 +595,10 @@ async fn listing_counts_an_unavailable_tab_as_busy() {
         .await
         .insert(entry.info.id.clone(), entry);
     let reply = crate::service::listing::list_all(&sup).await.unwrap();
-    assert!(reply.sessions[0].tabs[0].has_running_children);
+    let row = &reply.sessions[0];
+    assert_eq!(row.tabs.len(), 1);
+    assert_eq!(row.tabs[0].id, "t1");
+    assert_eq!(row.status, SessionStatus::Exited { exit_code: Some(0) });
 }
 
 /// A host agent's exit is recorded as soon as its runtime announces it,

@@ -36,3 +36,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   termination bounds, wire-order validation) was removed by decision, recorded with the product's session list rules:
   the fleet this product serves fits in one reply, and the paging machinery was the largest source of incidental
   complexity in the codebase. The whole list has been served since protocol 14; source: I0358.3
+- 2026-12-21 (R-A6F63, R-MQYER): the maintainer confirmed that a job in an extra shell tab, even one the supervisor
+  cannot verify, should no longer keep a sandbox awake. Listings stopped sampling shell children, removing the only
+  listed value that could change without earning a hint. Opening and closing tabs still earn hints. Source: maintainer
+  decision in the sandbox-idle-shells plan.
+
+retired: R-A6F63

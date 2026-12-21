@@ -1199,11 +1199,15 @@ pub(crate) struct IdleSuspendWords {
 }
 
 /// Revisit the list when adding a provider, even if it opts out like Podman.
+/// Keep the extra-tab warning in the visible help. A command can freeze even when Farhelm has read
+/// the agent's status correctly (R-0AT2H).
 pub(crate) const IDLE_AUTO_SUSPEND: IdleSuspendWords = match ProviderKind::Tensorlake {
     ProviderKind::Tensorlake | ProviderKind::Podman => IdleSuspendWords {
         label: "Auto-suspend idle Tensorlake sandboxes",
         help: "Your choice saves immediately. While Farhelm is connected, it suspends an idle Tensorlake sandbox \
-               after this delay. Waiting agents and idle shell tabs count as idle. You can resume later. \
+               after this delay. Waiting agents count as idle. Typing in any terminal on the sandbox resets the timer. \
+               Commands in extra shell tabs don't keep the sandbox awake. Even a quiet foreground command \
+               pauses until you resume the sandbox. \
                Snapshot storage still bills while suspended.",
         tooltip: "Choose how long a Tensorlake sandbox can stay idle before Farhelm suspends it",
     },

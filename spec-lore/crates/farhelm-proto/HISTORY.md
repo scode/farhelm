@@ -207,3 +207,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   optional live observations. Neither host protocol changed. During planning of `antigravity-acp-turn-timing`, the
   maintainer confirmed the optional turn finish time, the protocol bump and clearing turn finish times from checkpoints
   older than format 5.
+- 2026-12-21 (R-DPFP7, R-BHMV9, R-AM9XZ): During planning of `sandbox-idle-shells`, the maintainer confirmed that jobs
+  in extra shell tabs no longer block idle suspension. Protocol 111 removes `TabInfo.has_running_children`. The hello
+  excludes peers that would read the missing field as evidence of an idle shell. The helm still reads cached listings
+  with the field. This supersedes the shell check from December 20 and leaves recording activity alone.
+
+retired: R-DPFP7

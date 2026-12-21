@@ -2768,7 +2768,8 @@ fn idle_value(cx: &mut VisualTestContext) -> String {
         .to_string()
 }
 
-/// The picker names the affected provider and exposes the billing warning independently of its short tooltip.
+/// The picker names the affected provider. Screen readers must get both warnings without the short tooltip.
+/// A running command in an extra tab can pause, and suspension still incurs storage charges.
 /// Turning off the idle timer must leave other preferences intact. The pending write blocks configuration
 /// replacement and holds a close until the helm acknowledges it.
 #[gpui::test]
@@ -2785,6 +2786,9 @@ fn idle_auto_suspend_saves_only_minutes_and_blocks_import_and_close(cx: &mut Tes
     );
     let help = label(cx, "settings-idle-help").expect("the full note is accessible");
     assert!(help.contains("saves immediately"));
+    assert!(help.contains("Typing in any terminal on the sandbox resets the timer"));
+    assert!(help.contains("Commands in extra shell tabs don't keep the sandbox awake"));
+    assert!(help.contains("Even a quiet foreground command pauses until you resume the sandbox"));
     assert!(help.contains("Snapshot storage still bills while suspended"));
     click(cx, IDLE_ID);
     let labels: Vec<_> = frame(cx)

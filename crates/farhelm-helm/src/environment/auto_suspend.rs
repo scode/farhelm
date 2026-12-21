@@ -15,7 +15,11 @@ use tokio::task::{Id, JoinSet};
 use tokio::time::{self, Instant};
 use tracing::{debug, info, warn};
 
-/// Running, Unknown or a tab reporting children vetoes suspension of the whole host.
+/// A Running or Unknown session keeps the whole host awake. This includes
+/// shell sessions. Typing in extra tabs resets the timer separately.
+/// Jobs there can freeze, even a command running in the foreground
+/// (R-AM9XZ, R-0AT2H).
+///
 /// Both the ordinary refresh and the final read use the supervisor's own
 /// statuses. Unknown can inherit an old Idle in the cache, and the GUI
 /// may show a blocked Running session as waiting.
@@ -26,7 +30,7 @@ pub(crate) fn sessions_block_idle<'a>(sessions: impl IntoIterator<Item = &'a Ses
         | SessionStatus::Idle
         | SessionStatus::Exited { .. }
         | SessionStatus::Error { .. }
-        | SessionStatus::Interrupted => session.tabs.iter().any(|tab| tab.has_running_children),
+        | SessionStatus::Interrupted => false,
     })
 }
 
@@ -468,30 +472,40 @@ mod tests {
         drop(held);
     }
 
-    /// The cached list stays empty throughout. Running (even if the GUI
-    /// marks it blocked), Unknown, active tabs and incomplete replies all
-    /// veto Suspend. Waiting with an idle shell is eligible.
+    /// The cache still shows an empty host. Only a fresh, complete list
+    /// can authorize suspension. A second Running or Unknown session must
+    /// veto it even when the first is waiting with an extra shell tab.
     #[farhelm_testtrace::test]
     async fn the_live_listing_decides_whether_to_freeze_the_host() {
-        for (status, busy_tab, truncated, eligible) in [
-            (SessionStatus::Running, false, false, false),
-            (SessionStatus::Unknown, false, false, false),
-            (SessionStatus::Idle, true, false, false),
-            (SessionStatus::Waiting, false, true, false),
-            (SessionStatus::Waiting, false, false, true),
+        for (status, truncated, eligible) in [
+            (SessionStatus::Running, false, false),
+            (SessionStatus::Unknown, false, false),
+            (SessionStatus::Idle, false, true),
+            (SessionStatus::Waiting, true, false),
+            (SessionStatus::Waiting, false, true),
+            (SessionStatus::Exited { exit_code: Some(0) }, false, true),
+            (
+                SessionStatus::Error {
+                    detail: "failed".into(),
+                    failed_run: None,
+                    agent_ended: false,
+                },
+                false,
+                true,
+            ),
+            (SessionStatus::Interrupted, false, true),
         ] {
             // A second half-hour on one fixture would also wake the
             // harness's hourly refresh, racing the deliberate stale cache.
             let (helm, host) = running_sandbox().await;
             let requests = helm.fleet.host_requests(host);
             helm.fleet.edit(host, |script| {
-                let mut agent = session("session", 100);
-                agent.status = status;
-                agent.tabs.push(TabInfo {
-                    id: "shell".into(),
-                    has_running_children: busy_tab,
-                });
-                script.sessions = vec![agent];
+                let mut waiting = session("waiting", 100);
+                waiting.status = SessionStatus::Waiting;
+                waiting.tabs.push(TabInfo { id: "shell".into() });
+                let mut other = session("other", 101);
+                other.status = status.clone();
+                script.sessions = vec![waiting, other];
                 script.truncated = truncated;
             });
             let mut checks = JoinSet::new();
@@ -500,7 +514,8 @@ mod tests {
             assert_eq!(helm.fleet.host_requests(host), requests + 1);
             assert_eq!(
                 matches!(helm.manager.state(host), Some(HostState::Suspended { .. })),
-                eligible
+                eligible,
+                "live listing with {status:?}, truncated={truncated}"
             );
         }
     }
@@ -591,7 +606,8 @@ mod tests {
 
     /// A mutation that both starts and finishes while the list is out is
     /// just as important as one still outstanding. Input has no fleet wake,
-    /// and turning the feature off must also revoke the pending decision.
+    /// but must still restart the full idle interval. Turning the feature
+    /// off must also revoke the pending decision.
     #[farhelm_testtrace::test]
     async fn late_activity_or_disabling_cancels_a_clean_listing() {
         for action in ["input", "mutation", "off", "raised", "lowered"] {
@@ -623,6 +639,16 @@ mod tests {
                 &mut checks,
             );
             match action {
+                "input" => {
+                    let input_at = helm
+                        .manager
+                        .activity()
+                        .snapshot(host)
+                        .last_activity
+                        .unwrap();
+                    assert!(input_at > start);
+                    assert!(next.unwrap() >= input_at + DEFAULT);
+                }
                 "raised" => assert_eq!(next, Some(start + DEFAULT * 2)),
                 "lowered" => {
                     assert_eq!(checks.len(), 1);

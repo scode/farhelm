@@ -2364,7 +2364,8 @@ mod tests {
     /// covers each field in isolation, which would not catch a
     /// regression where handling one query param clobbers the other
     /// (e.g. an extractor path that overwrites `terminal` and forgets to
-    /// also thread `lease`, or vice versa).
+    /// also thread `lease`, or vice versa). Typing on that attachment
+    /// must reset host idle time even though jobs in the tab don't.
     #[farhelm_testtrace::test]
     async fn term_ws_with_tab_and_lease_together_carries_both_on_one_attach() {
         use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
@@ -2399,11 +2400,17 @@ mod tests {
                 })
                 .await
                 .unwrap();
+            writer
+                .write_control(&ControlMsg::ReplayComplete { channel })
+                .await
+                .unwrap();
+            (reader, writer, channel)
         });
 
         let mut harness = rest_harness::spliced_helm(client_side).await;
+        let host = rest_harness::local_id(&harness.store).await;
         let addr = harness.serve().await;
-        let (_ws, peer) = tokio::join!(
+        let (mut ws, peer) = tokio::join!(
             connect_session(
                 &harness,
                 addr,
@@ -2411,7 +2418,35 @@ mod tests {
             ),
             peer
         );
-        peer.unwrap();
+        let (mut reader, _writer, channel) = peer.unwrap();
+        let (opcode, marker) = tokio::time::timeout(Duration::from_secs(5), ws.recv())
+            .await
+            .expect("tab replay never completed")
+            .expect("socket closed before tab replay completed");
+        assert_eq!(opcode, 1);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&marker).unwrap(),
+            serde_json::json!({"type": "replay_complete"})
+        );
+        let generation = || harness.manager.activity().snapshot(host).generation;
+        let before = generation();
+        // The relay counts input after forwarding it. Seeing the next
+        // frame proves it has handled the keystroke. Focus itself doesn't
+        // count, so it can't stand in for a missed reset.
+        for payload in [
+            br#"{"t":"text","data":"a"}"#.as_slice(),
+            br#"{"t":"focus","focused":true}"#.as_slice(),
+        ] {
+            ws.send(2, payload).await;
+            let frame = tokio::time::timeout(Duration::from_secs(5), reader.read_frame())
+                .await
+                .expect("tab input never reached the supervisor")
+                .unwrap()
+                .expect("connection closed during tab input");
+            assert_eq!(frame.channel, channel);
+            assert_eq!(frame.body, payload);
+        }
+        assert_eq!(generation(), before + 1);
     }
 
     /// An unknown `?tab=` id must surface on the WebSocket exactly like

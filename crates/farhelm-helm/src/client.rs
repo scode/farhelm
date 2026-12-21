@@ -7921,7 +7921,6 @@ mod tests {
                 .write_control(&ControlMsg::TabOpened {
                     req_id,
                     tab: farhelm_proto::TabInfo {
-                        has_running_children: false,
                         id: "t1".to_string(),
                     },
                 })

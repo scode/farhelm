@@ -13936,8 +13936,7 @@ impl Supervisor {
             // Hold the availability of the terminal being replaced. The last
             // listing can predate its loss, and the entry's row is a snapshot.
             held.terminal_missing = super::status::agent_terminal_missing(entry.terminal.as_ref());
-            // Include tabs opened since the last listing so the held row
-            // covers them too (R-A6F63).
+            // Tabs survive Restart. The last listing may predate an open or close.
             held.tabs = self.session_tabs(entry);
             self.restarting_rows
                 .lock()

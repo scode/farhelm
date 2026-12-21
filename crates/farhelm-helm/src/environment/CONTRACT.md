@@ -763,7 +763,9 @@ enforced_by: test:crates/farhelm-helm/src/environment/auto_suspend.rs::idle_elig
 The helm keeps a monotonic clock per eligible host in memory. The feed wakes the timer on preference or connection
 changes. Changing the timeout applies to elapsed idle time even during a check. Off discards it even when re-enabled
 before the timer wakes. Each new connection starts fresh, as does the end of any inhibitor in R-AM9XZ. Ordinary
-refreshes check the raw listing before the cache can carry status forward.
+refreshes check the raw listing before the cache can carry status forward. Both that check and the live check at expiry
+use session status, including for shell sessions. Input in an extra shell tab resets the clock. A running command in
+that tab does not keep the host awake.
 
 Each expired host has its own task, at most one at a time. Under the ordinary provisioning lock it checks the current
 preference, connection and refresh health, counted input, outstanding mutations and pending approvals before and after a
@@ -778,6 +780,7 @@ without the helm recording its cause (R-GF62C).
 enforced_by:
 test:crates/farhelm-helm/src/environment/auto_suspend.rs::an_idle_host_suspends_while_another_check_waits_until_shutdown,
 test:crates/farhelm-helm/src/environment/auto_suspend.rs::the_live_listing_decides_whether_to_freeze_the_host,
+test:crates/farhelm-helm/src/terminal.rs::term_ws_with_tab_and_lease_together_carries_both_on_one_attach,
 test:crates/farhelm-helm/src/environment/auto_suspend.rs::late_activity_or_disabling_cancels_a_clean_listing,
 test:crates/farhelm-helm/src/environment/auto_suspend.rs::activity_or_a_completed_save_still_cancels_during_validation,
 test:crates/farhelm-helm/src/uploads.rs::upload_attachment_cancelled_handler_still_aborts_upstream,

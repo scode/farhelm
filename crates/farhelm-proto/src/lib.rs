@@ -295,7 +295,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// remembered launcher defaults never travel here: the helm resolves them
 /// into a concrete launch bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_110` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_111` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -306,7 +306,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 110;
+pub const PROTOCOL_VERSION: u32 = 111;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -2305,10 +2305,10 @@ pub enum TerminalSelector {
     Tab { id: String },
 }
 
-/// One terminal tab as the supervisor reports it (PLAN_M4.md item 2). Not
-/// durable metadata — R-W8CDF says tabs are gone after a reboot or
-/// archive and nothing recreates them — so this is a live fact read from
-/// the tab's terminal host, never a stored row.
+/// The supervisor reports a tab's identity for as long as its shell survives (R-W8CDF).
+/// The helm caches the last listing, so an id in a cached row doesn't establish
+/// that the tab still exists. Keep decoding tolerant of the shell activity
+/// field in older rows (R-W8FW7).
 ///
 /// Deliberately minimal: R-1TMAS gives tabs no names and close is their
 /// only operation, so an id is the whole identity. Clients derive their
@@ -2325,11 +2325,6 @@ pub struct TabInfo {
     /// (`TerminalSelector::Tab`, `ControlMsg::CloseTab`) and never parse
     /// it.
     pub id: String,
-    /// Only a fresh SessionList reports shell activity. True includes
-    /// unverifiable tabs. Single-session replies and older cached rows
-    /// default to false and cannot establish that a shell is idle.
-    #[serde(default)]
-    pub has_running_children: bool,
 }
 
 /// Ceiling for one attachment-upload data frame's body (PLAN_M4.md item
@@ -6471,10 +6466,7 @@ mod tests {
         assert!(row.bulk_replace_refusal(None).is_some());
         row.terminal_missing = true;
         assert_eq!(row.bulk_replace_refusal(Some(DeleteGuard::NoTabs)), None);
-        row.tabs.push(TabInfo {
-            id: "t".into(),
-            has_running_children: false,
-        });
+        row.tabs.push(TabInfo { id: "t".into() });
         assert!(
             row.bulk_replace_refusal(Some(DeleteGuard::NoTabs))
                 .is_some()
@@ -6495,10 +6487,7 @@ mod tests {
             row.bulk_replace_refusal(Some(DeleteGuard::AgentEnded))
                 .is_some()
         );
-        row.tabs.push(TabInfo {
-            id: "t".into(),
-            has_running_children: false,
-        });
+        row.tabs.push(TabInfo { id: "t".into() });
         assert_eq!(
             row.bulk_replace_refusal(Some(DeleteGuard::AgentEnded)),
             None
@@ -6543,10 +6532,7 @@ mod tests {
         assert!(row.bulk_replace_refusal(Some(missing)).is_some());
         row.status = failed(2);
         assert!(row.bulk_replace_refusal(Some(shown)).is_some());
-        row.tabs.push(TabInfo {
-            id: "tab".into(),
-            has_running_children: false,
-        });
+        row.tabs.push(TabInfo { id: "tab".into() });
         let with_tabs = DeleteGuard::for_session(&row);
         assert_eq!(with_tabs.failed_run(), Some(FailedRun::Id([2; 16])));
         assert!(!with_tabs.refuse_if_tabs_open());
@@ -6626,10 +6612,7 @@ mod tests {
             .failed_run_refusal(&row)
             .is_some()
         );
-        row.tabs.push(TabInfo {
-            id: "tab".into(),
-            has_running_children: false,
-        });
+        row.tabs.push(TabInfo { id: "tab".into() });
         assert_eq!(DeleteGuard::for_session(&row), DeleteGuard::AgentEnded);
         assert!(
             row.bulk_replace_refusal(Some(drawn_while_running))
@@ -7179,6 +7162,8 @@ mod tests {
     /// Older viewers require that time and cannot decode the live
     /// `turn_uncertain` event. Snapshots now require the same uncertainty
     /// information on an active turn even after the gap has trimmed away.
+    /// Version 111 removes the shell child sample. A helm expecting the
+    /// sample would read its absence as proof that the shell is idle.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -7189,8 +7174,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_110() {
-        assert_eq!(PROTOCOL_VERSION, 110);
+    fn protocol_version_is_pinned_at_111() {
+        assert_eq!(PROTOCOL_VERSION, 111);
     }
 
     /// Discovery is a read-only relay with a fixed reply tag and only the fields needed to choose
@@ -9277,15 +9262,9 @@ mod tests {
         assert_eq!(info.effective_work_started_at(), 42);
     }
 
-    /// PLAN_M4.md item 2's `SessionInfo::tabs` addition, golden-pinned
-    /// with tabs actually present — the sibling test above only pins the
-    /// empty-tabs case alongside `annotation`/`restart_offer`. `TabInfo`'s
-    /// own wire shape (an id and activity flag, no `kind` tag, unlike
-    /// `TerminalSelector`) is pinned here with a LIST of them; it also
-    /// appears as a single value nested in `ControlMsg::TabOpened`, which
-    /// `tab_open_and_close_json_shapes_are_pinned` pins separately — no
-    /// standalone `TabInfo`-only test exists because both call sites
-    /// already golden-pin its shape.
+    /// A listing carries just the tab ids in creation order. Clients use
+    /// that order for labels. A round trip alone would miss an extra field
+    /// or a changed spelling on the wire.
     #[farhelm_testtrace::test]
     fn session_info_tabs_json_shape_is_pinned() {
         let info = SessionInfo {
@@ -9312,11 +9291,9 @@ mod tests {
             tabs: vec![
                 TabInfo {
                     id: "t1".to_string(),
-                    has_running_children: false,
                 },
                 TabInfo {
                     id: "t2".to_string(),
-                    has_running_children: true,
                 },
             ],
             github_repo: None,
@@ -9325,20 +9302,14 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&info).unwrap()["tabs"],
-            serde_json::json!([{"id": "t1", "has_running_children": false}, {"id": "t2", "has_running_children": true}])
+            serde_json::json!([{"id": "t1"}, {"id": "t2"}])
         );
     }
 
-    /// Spec: a `SessionInfo` written before protocol 77, still carrying
-    /// `agent_terminal`, `supervisor_creates_host_terminals` and a tab's
-    /// `kind`, decodes to the same session with those keys ignored, and a
-    /// session of this protocol never writes them.
-    ///
-    /// Why: the helm keeps the last listing of each host in `helm.db` as
-    /// `SessionInfo` JSON, so a helm upgraded past protocol 77 reads rows
-    /// that still hold the removed keys until each host lists again; the
-    /// decode must stay tolerant of them (no `deny_unknown_fields`) or every
-    /// cached session would vanish until then.
+    /// Cached sessions keep their tabs across the removal of terminal kinds
+    /// (protocol 77) and shell activity (111). The helm reads the last listing
+    /// from `helm.db` even when a host needs an update. Rejecting the old keys
+    /// would hide those sessions until the host can list again.
     #[test]
     fn a_session_cached_with_terminal_kinds_still_decodes() {
         let info = SessionInfo {
@@ -9364,11 +9335,9 @@ mod tests {
             restart_offer: RestartOffer::default(),
             tabs: vec![
                 TabInfo {
-                    has_running_children: false,
                     id: "t1".to_string(),
                 },
                 TabInfo {
-                    has_running_children: false,
                     id: "t2".to_string(),
                 },
             ],
@@ -9382,16 +9351,25 @@ mod tests {
         }
         assert_eq!(
             json["tabs"],
-            serde_json::json!([{"id": "t1", "has_running_children": false}, {"id": "t2", "has_running_children": false}])
+            serde_json::json!([{"id": "t1"}, {"id": "t2"}])
         );
 
-        let mut cached = json;
+        let mut cached = json.clone();
         cached["agent_terminal"] = serde_json::json!("host");
         cached["supervisor_creates_host_terminals"] = serde_json::json!(true);
         cached["tabs"] =
             serde_json::json!([{"id": "t1", "kind": "tmux"}, {"id": "t2", "kind": "host"}]);
         let decoded: SessionInfo =
             serde_json::from_value(cached).expect("a cached session with terminal kinds decodes");
+        assert_eq!(decoded, info);
+
+        // Rows cached while listings included shell activity survive an
+        // upgrade too. Neither value may change tab identity or order.
+        let mut cached = json;
+        cached["tabs"][0]["has_running_children"] = serde_json::json!(true);
+        cached["tabs"][1]["has_running_children"] = serde_json::json!(false);
+        let decoded: SessionInfo =
+            serde_json::from_value(cached).expect("a cached session with shell activity decodes");
         assert_eq!(decoded, info);
     }
 
@@ -9597,15 +9575,12 @@ mod tests {
             sessions[0].tabs,
             vec![
                 TabInfo {
-                    has_running_children: false,
                     id: "t1".to_string(),
                 },
                 TabInfo {
-                    has_running_children: false,
                     id: "t2".to_string(),
                 },
                 TabInfo {
-                    has_running_children: false,
                     id: "t3".to_string(),
                 },
             ],
@@ -10588,14 +10563,13 @@ mod tests {
                 ControlMsg::TabOpened {
                     req_id: 20,
                     tab: TabInfo {
-                        has_running_children: false,
                         id: "t1".to_string(),
                     },
                 },
                 serde_json::json!({
                     "type": "tab_opened",
                     "req_id": 20,
-                    "tab": { "id": "t1", "has_running_children": false },
+                    "tab": { "id": "t1" },
                 }),
             ),
             (
@@ -10639,7 +10613,6 @@ mod tests {
             ControlMsg::TabOpened {
                 req_id: 1,
                 tab: TabInfo {
-                    has_running_children: false,
                     id: "t1".to_string(),
                 },
             },

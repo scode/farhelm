@@ -420,8 +420,8 @@ linux/settings-goose--dark.png a29334e0f8c8f46ec684cecc6452eefbac927d5f
 linux/settings-goose--light.png cae460237af1ac2b9941d1346167dbdca3df501b
 linux/settings-grok--dark.png bed8def2bf5fd057c7a93b78c48f64beb404bb7f
 linux/settings-grok--light.png 1c353735c8d832b2db698e7a86e24a18e5799030
-linux/settings-hosts--dark.png c7c50e2bc945fc54262a70f151221cd5018a70ac
-linux/settings-hosts--light.png 7c9e5da85ac48b98771d3e6a1b81ed39a44226f6
+linux/settings-hosts--dark.png b900d5577df52aeac694d2b574360b05832cdf6b
+linux/settings-hosts--light.png 7667e1cf43df66eed67c490e6297c72aecd99119
 linux/settings-import-clears-tunnels--dark.png ac444694f5c8d14e669cc9b23b00312a31a644da
 linux/settings-import-clears-tunnels--light.png eeb0365520e5c4e89d70a79f7730563ed4c6abce
 linux/settings-import-question--dark.png 95b7b4c0d7820cd1a1bf5c15e6b359a59c6becb9

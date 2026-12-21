@@ -149,11 +149,10 @@ pub const REPROBE_INTERVAL: Duration = Duration::from_secs(45);
 /// How often a CONNECTED host's session list is drained into the cache when
 /// nothing asked for it sooner: the BACKSTOP poll.
 ///
-/// A supervisor sends a content-free change hint
-/// (`ControlMsg::SessionsChanged`) when something a user can see changes, and
+/// On receipt of `ControlMsg::SessionsChanged` (R-7P9NS),
 /// `HostActor::serve` refreshes that host at once, at most once per
-/// `SESSIONS_CHANGED_MIN_GAP`. R-9HWHF covers what the poll picks up between
-/// hints. Thirty seconds is the maintainer's choice for that role (2026-11-26):
+/// `SESSIONS_CHANGED_MIN_GAP`. The poll catches missing or delayed hints
+/// (R-9HWHF). Thirty seconds is the maintainer's choice for that role (2026-11-26):
 /// each poll re-reads and re-decodes the host's whole session list, which at
 /// fleet scale was a large share of an idle helm's CPU
 /// (`lore/2026-11-26-desktop-idle-cpu.md`).
@@ -15156,11 +15155,14 @@ mod tests {
 
     /// Unknown must inhibit suspension even when the cache keeps showing
     /// Idle. A second Idle then starts a new interval without needing a
-    /// visible change to the cached row.
+    /// visible change to the cached row. Keeping a shell tab open throughout
+    /// must not prevent the clock from restarting.
     #[farhelm_testtrace::test]
     async fn raw_unknown_breaks_idle_even_when_the_cache_keeps_idle() {
         let mut idle = session("one", 100);
         idle.status = SessionStatus::Idle;
+        idle.tabs
+            .push(farhelm_proto::TabInfo { id: "shell".into() });
         let harness = crate::rest_harness::helm_listing(vec![idle]).await;
         let host = crate::rest_harness::local_id(&harness.store).await;
         let activity = || harness.manager.activity().snapshot(host);

@@ -1,7 +1,6 @@
 +++
 summary = "The only process-table reader (Linux /proc, macOS sysctl): snapshot, one pid, exec-time environ, start identity as an opaque token; plus the attribution corridors (positional default, Grok backend ownership proof, OMP launch-shape proof)."
 depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/launch"]
-implements_rules = ["R-AM9XZ"]
 implements = ["process-cleanup","sessions-restart","harness-claude","harness-muse","harness-grok","harness-omp","harness-codex","harness-custom","harness-antigravity"]
 
 [[owns]]
