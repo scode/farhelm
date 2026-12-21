@@ -37,6 +37,9 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- When you hold down the voice dictation button, nothing in the UI tells you how to cancel. Make it obvious that you can
+  keep holding the button and press any other key to cancel. Work out the UI details during planning.
+
 ## Plan follow-ups
 
 - **Wave 2: provider-neutral creation consent and proposed-work projection.** Move billed-create consent and
