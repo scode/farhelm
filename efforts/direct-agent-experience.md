@@ -1,14 +1,92 @@
 # Make a direct agent turn easy to follow
 
-Status: paused
+Status: open
 
 When I return to a session, I want to see what the agent is doing, who needs me and how long I've been waiting. Start
 with Antigravity (ACP). Once the basic experience works there, add direct Codex support to the same surface. Keep the
 existing terminal modes available. Claude Code informs design decisions only. A direct Claude Code integration and child
 conversation history are out of scope.
 
-Use [the animated turn](https://snippets.scode.org/s/agent-turn/) to judge density and pacing. The choices here override
-the demo, including its expandable child conversations. The recording, example agents and timings are illustrative.
+Use [the animated turn](https://snippets.scode.org/s/agent-turn/) as the visual target for the direct-agent pane. The
+decisions here take precedence over the demo. Keep pinned children deferred on Antigravity and omit child history. The
+recording, example agents and timings are illustrative.
+
+## Visual redesign before Codex
+
+**Resumed 2026-12-21.** In real use, two short exchanges were dominated by turn labels, a protocol notice, the dictation
+instructions and three copies of a long audio path. The transcript and timing plans delivered the interactions. Their
+tests didn't establish whether the conversation looked like the proposal.
+
+Plan all three pieces in one sitting. The layout establishes the visual target. The voice work needs information that
+today's prompts don't retain, while reply formatting can proceed without it. Give each its own plan and make both
+follow-ups depend on the layout with `(after …)`. Carry the visual target and comparison below into each goal. The
+maintainer wants the whole phase to run without intermediate visual sign-off. Don't hold a plan for a layout review.
+Have the reviewers compare the rendered result with the mock and correct discrepancies as the work lands.
+
+### Conversation and activity
+
+- Match the mock's terminal pane, excluding the replay controls. Give each prompt a subtle full-width tint, a strong
+  leading mark and breathing room. Let the reply stand out. Separate exchanges more than adjacent lines within one. Keep
+  the monospace grid. Make secondary text quieter through weight, size and spacing while keeping it legible.
+- Give current work a distinct one-line header, with plan progress and elapsed time. Keep reply ages and durations
+  visually aligned with what they measure. Keep the frozen duration on a quiet completion row. Drop redundant turn
+  dividers and the repeated “turn N done” header. Keep cancellations, refusals, limits and recovery states unmistakable.
+- A folded thought or tool gets one visual line even with a long title. Make disclosure obvious. Nest expanded output
+  under the action with an indented rule. Use restrained color for changed lines and a clear failure marker. Keep failed
+  and unknown command outcomes open. Preserve access to the full retained details, manual folds and scrollback.
+- Retain the quiet experimental notice (R-X7A0R). Handle the documented session information update quietly at its source
+  so new turns don't show `unhandled session_info_update`. Preserve notices for genuinely unknown updates (R-GB1W8),
+  older history, actionable errors and lost-output warnings.
+- Separate the composer and its hints from the conversation with thin rules. Check the transition from idle through
+  listening and upload, including the meter, timer and input picker. Keep the exact approval and draft usable together.
+  Preserve the existing approval safeguards and dictation send policy.
+
+### Sent voice prompts
+
+- Show a sent recording as one expandable prompt, e.g. `Voice prompt · voice-1.wav · 0:06` when duration is known. Put
+  the generated instruction and full attachment path inside. Keep the user's own text visible. Fold only what Farhelm
+  knows it generated. Never guess from a filename or matching prose. Leave the editable draft and the prompt sent to the
+  harness intact.
+- Plan for the origin of the generated instruction and the recording duration to survive queueing, retraction, recall,
+  reattachment and supervisor restart. Today's prompt records contain only text and attachment paths. Check protocol and
+  checkpoint compatibility. Show edited instructions and anything of uncertain origin in full, including older or
+  replayed prompts without that information.
+
+### Formatted replies and paths
+
+- In the attachment row, tool title and reply, shorten long paths in the middle to keep the filename visible. Preserve
+  the full text on expansion. Don't infer that a relative path and a file URI refer to the same file.
+- Show Markdown quotes, emphasis, code and links readably, including the agent's quoted interpretation of a recording. A
+  compact label can disclose the full target. It can't open a hidden destination. Keep `file://` links inert. Preserve
+  existing checks on fully displayed web addresses and file paths, escaping and copy of visible text (R-Z6HX9). Keep
+  approval details exact throughout.
+
+### How to judge the result
+
+At planning, save fixed reference frames from Prompt, Thinking, Approval, Voice + approval, Failure, Edit and Reply. Use
+the following expected differences. Antigravity leaves commands without confirmed exit status open with the existing
+preview, shows only available edit details and has no pinned children. Identify any required changes to the transcript
+defaults and startup rules (R-F20D9, R-0STE1) before execution.
+
+Start the layout plan with reproducible scenes in the real desktop renderer using synthetic data. Capture the current
+pane before changing it. Reuse the scenes across plans and for future visual regression checks.
+
+1. Recreate the reported case. A typed “Testing, testing.” gets a short reply after a long thought and two reads. A
+   voice prompt follows, then a read of a deeply nested WAV and a reply containing a Markdown file link and quote.
+   Include the routine session update. At a glance the reader should find both prompts and answers. Expand the audio row
+   and verify that the original instruction and path are still available.
+2. Recreate the mock's busy turn with supported events. Capture thinking, overlapping tools, grouped reads, an approval
+   with a draft and recording, a failed command, an edit and the final reply. Check the transition back to idle, a
+   reconnect and the aged reply. Look for jumps, clipping and controls obscuring the conversation.
+
+Each plan must show the affected scenes before and after alongside the reference frames at comparable pane widths.
+Include a normal window and the 720×560 minimum. Inspect the rendered result for hierarchy, contrast, spacing and
+density. Exercise transitions in the app with a simulated agent. Stage recording states for screenshots and reserve real
+microphone checks for macOS. Record the comparison, where to see the images and deliberate differences in the report. A
+passing layout test or an updated screenshot baseline alone cannot establish visual fidelity.
+
+Once all three pieces land, show the combined result to the maintainer for tweaks before planning direct Codex. Check
+the remaining live behavior with opt-in as described below.
 
 ## What the turn should feel like
 
@@ -70,6 +148,9 @@ trust setup and a Settings switch. Keep the checkout untouched (R-GQKEJ). Only a
 session in Waiting (R-CGZ9J). Raise any proposed exception with the maintainer before planning it.
 
 ## How far to plan
+
+The first Antigravity round below has landed. The visual redesign above is next. The later review decisions supersede
+the original sequence where they differ.
 
 Start the first planning round with an audit of the existing Antigravity adapter against R-K9N6P. In particular, the
 adapter cites observations or assumptions for mid-turn prompts (R-7SXR6), Guarded mode IDs and how to detect a
