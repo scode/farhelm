@@ -254,16 +254,11 @@
 //! other's instincts is the mistake this section exists to prevent.
 //!
 //! Capture's uncertainty is unrecoverable (resuming the wrong conversation
-//! is silent and permanent), so it accepts only explicit reports. A screen reader's uncertainty is a badge in a
-//! list: R-HSP22 fixes the waiting/idle boundary as heuristic BY CONTRACT
-//! and R-4MQ7F keeps the user's terminal input independent of status, so a
-//! reader that misses a prompt costs a session that reads idle while it
-//! waits, and one that fires early costs the reverse. Agent-requested prompt
-//! delivery is the narrow exception: it refuses waiting or unknown readings
-//! so injected text is not knowingly sent into a question or approval dialog.
+//! is silent and permanent), so it accepts only explicit reports. A screen
+//! reading is heuristic (R-HSP22). R-4MQ7F limits which decisions may use it.
 //!
-//! The reader itself must remain independent of request I/O and admission;
-//! delivery consumes its stored observation. The properties that guarantee
+//! The reader itself must remain independent of request I/O and admission.
+//! Prompt delivery consumes its stored observation. The properties that guarantee
 //! that separation are worth stating exactly rather than loosely. A
 //! [`screen_reader::ScreenReader`] takes plain strings and returns a
 //! reading: it performs no I/O, awaits nothing, acquires no admission

@@ -1818,6 +1818,45 @@ async fn helm_with_sandbox_host(
     sandbox_helm(api, false).await
 }
 
+/// The idle timer tests need both halves of a working host, a supervisor to
+/// ask about activity and a provider which really changes its reported state.
+pub(crate) async fn running_sandbox() -> (crate::rest_harness::Harness, HostId) {
+    let api = FakeApi::default()
+        .with_sandbox(
+            "sbx-1",
+            "farhelm-host-k7q2-gpu-dev-m3x9",
+            SandboxStatus::Running,
+        )
+        .with_sandbox(
+            "sbx-2",
+            "farhelm-host-k7q2-other-m3x9",
+            SandboxStatus::Running,
+        );
+    let (helm, host) = sandbox_helm(&api, true).await;
+    helm.await_refreshed(host).await;
+    (helm, host)
+}
+
+/// Register the second resource on the same helm so both timers share
+/// a scheduler while their supervisors and provider transitions stay independent.
+pub(crate) async fn add_second_sandbox(helm: &crate::rest_harness::Harness) -> HostId {
+    let host = plant(
+        &helm.store,
+        "other",
+        "farhelm-host-k7q2-other-m3x9",
+        "other",
+        Some("sbx-2"),
+    )
+    .await;
+    helm.store
+        .admit_tensorlake_install(host, "/fixture/farhelm", "/fixture/state")
+        .await
+        .unwrap();
+    helm.manager.sync_registry().await.unwrap();
+    helm.await_refreshed(host).await;
+    host
+}
+
 /// Preserve removal tests' API-call isolation while lifecycle tests opt into
 /// the actor's status seam. Both use the same registration and saved key.
 async fn sandbox_helm(
@@ -4094,7 +4133,8 @@ mod grouped {
 
     /// Spend part of the reply budget on the first Stop and hold the
     /// second past the original deadline. A fresh budget for each Stop
-    /// would answer late. The last Stop and Suspend must still run.
+    /// would answer late. Both the outstanding Stop and the group must
+    /// still inhibit idle suspension while the last operations run.
     #[farhelm_testtrace::test]
     async fn grouped_stop_has_one_reply_bound_and_keeps_working() {
         let api = running();
@@ -4115,6 +4155,11 @@ mod grouped {
         }
         tokio::time::resume();
         assert_no_suspend_asked(&api);
+        assert_eq!(
+            harness.manager.activity().snapshot(host).in_flight,
+            2,
+            "the second Stop and its group outlive the reply"
+        );
         peer.send(&StopAnswer::Clean.reply(second).unwrap()).await;
         let third = expect_stop(&harness, host, &mut peer, &sessions[2]).await;
         assert_no_suspend_asked(&api);

@@ -166,10 +166,10 @@ enforced_by: review
 
 ### R-X1JQC: Clients and the helm are disposable
 
-Beyond R-AM9XZ (an open supervisor connection counts as Tensorlake activity): clients and the helm can close, crash or
-restart freely (closing the app, network loss, Mac sleep, a helm upgrade) and sessions keep running, local and remote.
-The explicit exception is sandbox sessions: after the remote connection ends, Tensorlake's 30-minute idle timeout
-freezes their processes until the sandbox is resumed.
+Clients and the helm can close, crash or restart freely (closing the app, network loss, Mac sleep, a helm upgrade) and
+sessions keep running, local and remote. Idle billed sandboxes can freeze until resumed (R-AM9XZ). Farhelm times idle
+while connected, starting afresh on restart. After disconnection Tensorlake's fallback is 30 minutes for session
+sandboxes and 24 hours on Usage Credits for standalone hosts.
 
 enforced_by: review
 

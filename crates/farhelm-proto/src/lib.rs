@@ -834,17 +834,8 @@ impl Frame {
 ///
 /// Two consequences a reader must hold onto:
 ///
-/// - **The user's typing stays independent of status.** The waiting/idle
-///   boundary is heuristic by contract. Typing into a misclassified session
-///   works untouched. Agent-requested prompt delivery is a narrow exception:
-///   the owning supervisor refuses waiting or unknown readings rather than
-///   knowingly typing into a question or approval dialog. Consumers may render
-///   a status and may filter by one; the lifecycle decision that depends on
-///   these three is whether Restart asks before stopping a live agent
-///   (asked only for `Running`; R-ZHVGQ), where a
-///   wrong reading costs at most a skipped or extra confirmation. Beyond
-///   those named exceptions, the question consumers may branch on is live-versus-
-///   ended, which is what every consumer's own liveness predicate answers.
+/// - **Screen readings are heuristic.** Use the liveness predicate unless
+///   the decision needs an activity reading under R-4MQ7F.
 /// - **Replacement, not addition.** `Alive` is gone from the wire, so this
 ///   is a removal alongside three new tagged variants — the two cases
 ///   `PROTOCOL_VERSION`'s own docs say can never be additive, in one
@@ -864,7 +855,7 @@ impl Frame {
 /// waiting session must have been running within N seconds" — would be
 /// building on something no version of this protocol guarantees. The
 /// guarantees are the ones above: all three mean alive, and their distinction
-/// controls only the named admission/confirmation rules and presentation.
+/// controls only the decisions in R-4MQ7F and presentation.
 ///
 /// No longer `Copy` as of `Error { detail: String }`: an owned `String`
 /// cannot be duplicated bit-for-bit, so `Copy` and `String` are mutually
@@ -1018,9 +1009,7 @@ pub enum SessionStatus {
 impl SessionStatus {
     /// Whether the agent behind this session is still there — the question
     /// a consumer of this enum branches behavior on (see the type's own
-    /// docs: the live statuses differ cosmetically, nothing about
-    /// interaction may wait on which one it is, and the one exception is
-    /// whether Restart asks first).
+    /// docs for where a consumer needs the activity distinction too).
     ///
     /// Exists because `PROTOCOL_VERSION` 10 turned "is this session live"
     /// from an equality against a single variant into a three-way question,

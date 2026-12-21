@@ -14,6 +14,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 - 2026-12-20 (R-K9N6P): The maintainer requires documented interfaces intended for the integration across all direct
   harnesses, even when that leaves a feature unavailable. Audit existing Antigravity assumptions in the first planning
   round and bring unsupported behavior back to the maintainer before changing it.
+- 2026-12-20 (R-QC2AG, R-4MQ7F, R-0AT2H, R-AM9XZ, R-655AB): The maintainer approved connected idle auto-suspend for both
+  standalone and session-owned billed sandboxes, including the background Tensorlake API call with the saved key. The
+  timeout defaults to 30 minutes and can be changed or disabled. A fresh host-wide read checks raw status and shell
+  children. Waiting, idle tabs and zero sessions permit suspension. Pending approvals inhibit the asking host. Active
+  input resets the timer, but a wrong status can still freeze a working agent until Resume. Source:
+  `disposable-auto-suspend` planning decisions.
 - 2026-12-20 (R-PKRT6, R-K8ZS0): The maintainer chose a count below the notices bell and above Hosts for all registered
   billed environments running or possibly billing, including standalone hosts. A press goes to Hosts. There is no
   separate popover or second set of controls. Source: `disposable-visibility-and-vocab`.

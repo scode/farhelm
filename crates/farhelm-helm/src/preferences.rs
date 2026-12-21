@@ -123,7 +123,7 @@ pub(crate) async fn put_preferences(
         || patch.antigravity_hook_hint_dismissed.is_some();
     let tunnel_consent_changed = patch.tunnel_consent.is_some();
     let auto_update_changed = patch.auto_update_remote_hosts.is_some();
-    let idle_timeout_changed = patch.idle_auto_suspend_minutes.is_some();
+    let idle_timeout = patch.idle_auto_suspend_minutes;
     let auto_update_disabled = patch.auto_update_remote_hosts == Some(Some(false));
     if let Some(Some(version)) = &patch.last_whats_new_release
         && semver::Version::parse(version).is_err()
@@ -298,6 +298,9 @@ pub(crate) async fn put_preferences(
                 None
             };
             state.store.update_preferences(patch).await?;
+            if let Some(minutes) = idle_timeout {
+                state.idle_policy.saved(minutes);
+            }
             if auto_update_disabled {
                 state.provisioning.cancel_automatic_sign_ins();
             }
@@ -319,7 +322,7 @@ pub(crate) async fn put_preferences(
         .await
         .map_err(anyhow::Error::from)
         .and_then(|result| result)
-    } else if agent_hint_changed || auto_update_changed || idle_timeout_changed {
+    } else if agent_hint_changed || auto_update_changed || idle_timeout.is_some() {
         // Keep the write-plus-hint sub-operation owned independently of its
         // response conversion, like consent above. The helm's automatic
         // update and idle suspend listeners need the wake after commit even
@@ -332,6 +335,9 @@ pub(crate) async fn put_preferences(
                 None
             };
             state.store.update_preferences(patch).await?;
+            if let Some(minutes) = idle_timeout {
+                state.idle_policy.saved(minutes);
+            }
             if auto_update_disabled {
                 state.provisioning.cancel_automatic_sign_ins();
             }

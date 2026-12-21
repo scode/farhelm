@@ -400,12 +400,14 @@ fn user_stopped(recorded: &LastOutcome) -> bool {
 /// A reloaded terminal has no such fresh launch evidence, so it reports
 /// `Unknown` while the helm retains the preceding cached status.
 ///
-/// ## Bounds this is deliberately allowed to violate cosmetically
+/// ## Stale readings this deliberately allows
 ///
 /// A newly launched session that never gets sampled — because its screen
 /// cannot be read on any tick — stays `Running`. A reloaded one stays
 /// provisional instead. Both answers can remain stale while capture fails;
-/// neither changes whether the terminal can be used.
+/// neither changes whether the terminal can be used. They are not purely
+/// cosmetic, though (R-4MQ7F): the helm's idle auto-suspend reads them, so
+/// a stuck reading keeps a sandbox awake.
 /// Agent-requested prompt delivery is the narrow admission exception: after
 /// probing its own live terminal, it refuses a Waiting or Unknown reading to avoid
 /// knowingly typing into a dialog. The user's own terminal input stays ungated.
@@ -432,7 +434,7 @@ pub(crate) fn live_status(entry: &SessionEntry) -> SessionStatus {
         ScreenState::Idle => SessionStatus::Idle,
         // Never stored: the sampler keeps the previous reading when a
         // screen says nothing about the agent. Mapped anyway so the match
-        // stays total without a panic on a cosmetic path.
+        // stays total without a panic.
         ScreenState::Unknown => SessionStatus::Unknown,
     }
 }

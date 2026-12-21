@@ -434,6 +434,11 @@ struct AppState {
     /// Own the event-driven updater independently of any connected interface.
     /// Dropping application state requests cancellation of its listener.
     _automatic_updates: provisioning::AutomaticUpdates,
+    /// The last preference read before auto-suspend can precede asynchronous
+    /// provider setup. A timeout save invalidates the read before answering
+    /// the caller. A check racing the database commit can still win until
+    /// the writer publishes this revision.
+    idle_policy: environment::auto_suspend::Policy,
     /// A desktop-only capability, supplied by the window that embeds this
     /// helm; tests may leave it `None`.
     link_opener: Option<LinkOpener>,
@@ -559,6 +564,7 @@ impl AppState {
         AppState {
             podman_places,
             _automatic_updates: provisioning::AutomaticUpdates::start(&provisioning),
+            idle_policy: Default::default(),
             ntfy: manager.ntfy.clone(),
             // No state directory reaches this seam, so no ssh key and no
             // API; `new` replaces it with the production service.
@@ -1661,6 +1667,7 @@ async fn serve_with_ready(
     // field of. A seal noted before this point is kept and acted on at once.
     let _seal_finisher = sessions::spawn_seal_finisher(Arc::clone(&state));
     let mute_expiry = session_mute::ExpiryTask::start(&state);
+    let mut idle_checks = tokio::task::JoinSet::new();
     let app = build_router(Arc::clone(&state), addr.port());
 
     // Establish the configuration baseline before announcing readiness or
@@ -1687,8 +1694,11 @@ async fn serve_with_ready(
             &state.store, state.manager.events(), args.check_announcements,
             args.announcements_path.as_deref(),
         ) => unreachable!("announcement watcher runs until serving ends"),
+        () = environment::auto_suspend::run(&state, &mut idle_checks) => unreachable!("the idle timer runs until shutdown"),
         () = requested_shutdown => Ok(())
     };
+    // No expiry check may outlive the host connections it was judging.
+    idle_checks.shutdown().await;
     drop(mute_expiry);
     state._automatic_updates.stop();
     state.tunnels.shutdown().await;

@@ -5540,8 +5540,8 @@ pub struct Supervisor {
     /// flight the ticker would take the eighth, the next control request
     /// would park inside `handle_control`, and `handle_connection`'s read
     /// loop — the same loop that dispatches keystrokes — would stop
-    /// draining. R-4MQ7F is absolute that status detection
-    /// must never gate or delay interaction with the terminal, so no
+    /// draining. R-4MQ7F forbids status detection from gating or
+    /// delaying the user's typing, so no
     /// sampling policy may be able to reach the input path at all, however
     /// indirectly. A separate semaphore makes that structural rather than
     /// a matter of tuning the permit count.
