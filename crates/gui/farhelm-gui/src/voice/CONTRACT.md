@@ -3,7 +3,7 @@ summary = "Recording a voice prompt for one live agent surface, from the trigger
 depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/settings","vendor"]
 wire_depends = ["crates/farhelm-helm","crates/farhelm-helm/src/preferences"]
 implements = ["desktop-chrome-and-ui","voice-dictation"]
-implements_rules = ["R-07RYQ","R-8XZ82","R-46MDH","R-AM9XZ","R-GP73S","R-MX3GK","R-ZAXXN","R-9VCZC","R-R6TZG","R-DK175","R-E29QB","R-F7DP1","R-W4PPP","R-N40W8"]
+implements_rules = ["R-07RYQ","R-8XZ82","R-46MDH","R-AM9XZ","R-GP73S","R-MX3GK","R-ZAXXN","R-9VCZC","R-R6TZG","R-DK175","R-Y35VV","R-E29QB","R-F7DP1","R-W4PPP","R-N40W8"]
 +++
 
 # Voice prompts
@@ -21,16 +21,21 @@ The menu saves the choice through the helm's preferences. A live recording switc
 the save. The menu closes before the reply arrives, so failures appear in a window notice (R-GP73S).
 
 Report activity to the helm from the start of the recording until cancellation or handoff. The recording keeps its host
-awake even while waiting for microphone permission or a replacement input. If the host suspends anyway, discard the
-audio and post a window notice. The stream can disconnect before the helm reports the suspension. In that case report
-the loss immediately and name suspension once confirmed (R-2P4J5).
+awake even while waiting for microphone permission or a replacement input. Cancel after ten minutes opening a microphone
+(including a live switch) or ten minutes paused waiting for another input (R-22S1P). If the host suspends anyway,
+discard the audio and post a window notice. The stream can disconnect before the helm reports the suspension. In that
+case report the loss immediately and name suspension once confirmed (R-2P4J5).
 
 ## Summary
 
 - R-WJQ5D: Query inputs on demand and at start. Resolve System Default or match the pinned UID. Report a missing or lost
   device without switching inputs. Display names follow R-07RYQ.
 - R-22S1P: Only the first nonempty PCM buffer signals readiness, even if silent. Publish RMS atomically without
-  per-buffer redraws. Report input loss. Cancellation discards audio and prevents a late grant from starting capture.
+  per-buffer redraws. Report input loss. Bound each opening (including live switches) and paused retry with a ten-minute
+  `ticker::Deadline` that survives Send during opening. On expiry cancel, release `RecordingActivity` immediately and
+  post a persistent, actionable `Notice::VoiceInputFailed` even in an inactive window. Cancellation discards all audio
+  and prevents a late grant or callback from starting, reviving or affecting capture. Preserve shutdown warnings
+  (R-2P4J5).
 - R-EX0PX: Frame mono 16 kHz signed 16-bit little-endian PCM in memory with a 44-byte WAV header. Keep the first
   9,600,000 samples and signal when the ten-minute cap is reached.
 - R-QSGV2: Track the configured physical side through release. Any intervening key immediately cancels the gesture and
@@ -50,9 +55,20 @@ enforced_by: review
 
 A successful permission request or queue start says nothing about whether samples are arriving. A buffer of silence
 counts. Publish the latest RMS level through an atomic slot so the GUI can sample it without a redraw per buffer. Report
-failure if the input goes away. Cancelling must also prevent a late permission grant from starting a recording.
+failure if the input goes away.
 
-enforced_by: test:tests.rs::level_tracks_only_latest_buffer, review
+Each entry into Opening (including a live switch) or a pause waiting for another input gets a fresh ten-minute
+`ticker::Deadline` on the capture. Clear it when the current stream enters Listening. Send during opening keeps the
+original deadline until completion or cancellation. The deadline must run even in an inactive window. On expiry cancel
+the whole recording, including earlier segments, release `RecordingActivity` immediately and post a persistent
+`Notice::VoiceInputFailed` with a next step (R-2P4J5). After any cancellation, a late grant or stream callback must
+never start capture, revive it or affect a later recording. Still report a warning if macOS cannot confirm shutdown.
+
+enforced_by: test:tests.rs::level_tracks_only_latest_buffer,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_send_cannot_extend_a_stalled_opening,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_retry_gets_a_full_opening_wait,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_opening_times_out_in_an_inactive_window,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_listening_outlasts_the_opening_deadline, review
 
 ### R-EX0PX: One format and one duration limit
 

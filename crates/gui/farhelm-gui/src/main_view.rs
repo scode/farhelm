@@ -590,8 +590,15 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
         // Plain notices offer only Dismiss. Late answers are drawn in the approval region (see [`is_banner`]).
         Notice::ConnectionLost
         | Notice::UpgradeHighlightsOptOutFailed
-        | Notice::VoiceInputFailed(_)
         | Notice::LateAnswer { .. } => Banner::new(notice.text()),
+        // A voice notice usually outlives the recording pill (a timeout
+        // always does), so give its explanation a screen-reader node of
+        // its own. Notices deduplicate by message, so a shutdown warning
+        // can coexist with it.
+        Notice::VoiceInputFailed(message) => Banner::new(gpui::Text::new(
+            SharedString::from(format!("voice-notice-{message}")).into(),
+            message.clone(),
+        )),
         // R-1ZYR9, R-JEQ5E: a refused launch the user had moved on from is offered by a notice, "and the launcher
         // returns when the user opens that notice".
         Notice::LaunchNotStarted => open_launcher_banner(

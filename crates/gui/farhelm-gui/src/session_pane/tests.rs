@@ -2576,6 +2576,222 @@ mod voice {
         assert_eq!(*bytes, voice::wav(&[17, -1]));
     }
 
+    /// Leave the first buffer outstanding. A tap lets the user leave the
+    /// window without cancelling on blur as a held key would.
+    fn hands_free_opening(fleet: &mut Fleet<'_>) {
+        assert!(fleet.cx.update(controller::press));
+        fleet.cx.update(controller::release);
+        settle(fleet.cx);
+        let status = fleet.cx.update(|_, cx| controller::status(cx).unwrap());
+        assert!(status.toggle && matches!(status.phase, controller::Phase::Opening));
+        assert_eq!(fleet.helm.recording_host(), Some(2));
+    }
+
+    /// Check both sides of the deadline. An expired pill alone wouldn't
+    /// tell us whether the helm can restart its idle interval.
+    fn expire_wait(fleet: &mut Fleet<'_>, remaining: Duration, expected: &str) {
+        let last_second = Duration::from_secs(1);
+        test_support::advance(fleet.cx, remaining - last_second);
+        assert!(fleet.cx.update(|_, cx| controller::active(cx)));
+        assert_eq!(fleet.helm.recording_host(), Some(2));
+        test_support::advance(fleet.cx, last_second);
+        assert!(!fleet.cx.update(|_, cx| controller::active(cx)));
+        assert_eq!(fleet.helm.recording_host(), None);
+        assert_timeout_notice(fleet.cx, expected);
+    }
+
+    /// The user may only see the window notice after coming back.
+    fn assert_timeout_notice(cx: &mut VisualTestContext, expected: &str) {
+        let posted = cx.update(|_, cx| notices::posted(cx));
+        assert!(
+            matches!(posted.as_slice(), [Notice::VoiceInputFailed(message)]
+            if message.contains("10 minutes") && message.contains("discarded") && message.contains(expected)),
+            "{posted:?}"
+        );
+    }
+
+    /// A forgotten permission prompt must release the host even while the
+    /// window is inactive. A late grant can't revive the recording and
+    /// the explanation must outlast the eight-second pill.
+    #[gpui::test]
+    fn voice_opening_times_out_in_an_inactive_window(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        hands_free_opening(&mut fleet);
+        fleet.cx.deactivate_window();
+        settle(fleet.cx);
+        assert!(!fleet.cx.update(|window, _| window.is_window_active()));
+        assert!(!mic.starts.borrow()[0].events.is_closed());
+        expire_wait(&mut fleet, Duration::from_secs(600), "microphone access");
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert!(
+            mic.starts.borrow()[0]
+                .events
+                .try_send(VoiceEvent::Ready)
+                .is_err()
+        );
+        test_support::advance(fleet.cx, Duration::from_secs(9));
+        assert_timeout_notice(fleet.cx, "microphone access");
+        assert!(!fleet.cx.update(|_, cx| controller::active(cx)));
+        assert_eq!(fleet.helm.recording_host(), None);
+        assert!(transfers.take().is_empty());
+    }
+
+    /// Send hides the pill immediately. A blocked native start may never
+    /// answer the stop request, so the original deadline still has to
+    /// release the hold even if a late Ready arrives in the meantime.
+    #[gpui::test]
+    fn voice_send_cannot_extend_a_stalled_opening(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        hands_free_opening(&mut fleet);
+        // Skip unrelated active-window animation frames during the wait.
+        fleet.cx.deactivate_window();
+        settle(fleet.cx);
+        test_support::advance(fleet.cx, Duration::from_secs(540));
+        fleet.cx.update(|_, cx| controller::send(cx));
+        assert!(mic.starts.borrow()[0].stopped.get());
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Ready)
+            .unwrap();
+        settle(fleet.cx);
+        assert!(!fleet.cx.update(|_, cx| controller::active(cx)));
+        test_support::advance(fleet.cx, Duration::from_secs(59));
+        assert_eq!(fleet.helm.recording_host(), Some(2));
+        test_support::advance(fleet.cx, Duration::from_secs(1));
+        assert_eq!(fleet.helm.recording_host(), None);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert_timeout_notice(fleet.cx, "microphone access");
+        assert!(transfers.take().is_empty());
+    }
+
+    /// Five minutes opening and eight listening exceed the opening deadline.
+    /// The controller must keep listening until the recorder reports the
+    /// sample limit or the user ends the recording.
+    #[gpui::test]
+    fn voice_listening_outlasts_the_opening_deadline(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        hands_free_opening(&mut fleet);
+        // A hands-free recording keeps listening in the background. Avoid
+        // drawing thirteen minutes of meter and cursor updates.
+        fleet.cx.deactivate_window();
+        settle(fleet.cx);
+        test_support::advance(fleet.cx, Duration::from_secs(5 * 60));
+        assert!(fleet.cx.update(|_, cx| matches!(
+            controller::status(cx).unwrap().phase,
+            controller::Phase::Opening
+        )));
+        assert_eq!(mic.starts.borrow()[0].remaining, MAX_SAMPLES);
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Ready)
+            .unwrap();
+        settle(fleet.cx);
+        test_support::advance(fleet.cx, Duration::from_secs(8 * 60));
+        assert!(fleet.cx.update(|_, cx| matches!(
+            controller::status(cx).unwrap().phase,
+            controller::Phase::Listening { .. }
+        )));
+        assert!(!mic.starts.borrow()[0].stopped.get());
+        assert_eq!(fleet.helm.recording_host(), Some(2));
+        assert!(transfers.take().is_empty());
+    }
+
+    /// Leave a saved segment and a replacement mic that hasn't produced
+    /// audio yet. Draining the first mic takes a second of the switch's
+    /// ten minutes, so a fresh deadline on its final buffer would be late.
+    fn switch_with_audio(fleet: &mut Fleet<'_>, mic: &Mic) {
+        hands_free_opening(fleet);
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Ready)
+            .unwrap();
+        settle(fleet.cx);
+        // Separate the original opening deadline from the switch's.
+        test_support::advance(fleet.cx, Duration::from_secs(2));
+        fleet
+            .cx
+            .update(|_, cx| controller::switch(Some("usb".into()), cx));
+        assert!(mic.starts.borrow()[0].stopped.get());
+        test_support::advance(fleet.cx, Duration::from_secs(1));
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Finished {
+                samples: vec![4],
+                capped: false,
+            })
+            .unwrap();
+        settle(fleet.cx);
+        assert_eq!(mic.starts.borrow()[1].remaining, MAX_SAMPLES - 1);
+        assert!(fleet.cx.update(|_, cx| matches!(
+            controller::status(cx).unwrap().phase,
+            controller::Phase::Opening
+        )));
+    }
+
+    /// A stalled switch discards earlier audio immediately. Another paused
+    /// retry would leave the host awake for a second interval.
+    #[gpui::test]
+    fn voice_live_switch_opening_times_out(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        switch_with_audio(&mut fleet, &mic);
+        expire_wait(&mut fleet, Duration::from_secs(599), "microphone access");
+        // Dismiss alone tells a screen reader nothing about the lost audio.
+        let explanation = fleet.cx.update(|_, cx| notices::posted(cx)[0].text());
+        assert!(frame(fleet.cx).iter().any(|node| {
+            node.role == Some(gpui::Role::Label) && node.value.as_ref() == Some(&explanation)
+        }));
+        assert!(mic.starts.borrow()[1].events.is_closed());
+        fleet.cx.update(|_, cx| controller::switch(None, cx));
+        assert_eq!(mic.starts.borrow().len(), 2);
+        assert!(transfers.take().is_empty());
+    }
+
+    /// A device error after the first segment leaves audio worth saving
+    /// and starts the wait for the user's choice of replacement.
+    fn pause_after_switch(fleet: &mut Fleet<'_>, mic: &Mic) {
+        switch_with_audio(fleet, mic);
+        mic.starts.borrow()[1]
+            .events
+            .try_send(VoiceEvent::Failed("Disconnected.".into()))
+            .unwrap();
+        settle(fleet.cx);
+        assert!(fleet.cx.update(|_, cx| matches!(
+            controller::status(cx).unwrap().phase,
+            controller::Phase::Error(_)
+        )));
+    }
+
+    /// The user gets a full ten minutes from the failure to retry. After
+    /// that, choosing an input can't resume or send the saved segment.
+    #[gpui::test]
+    fn voice_paused_retry_times_out(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        pause_after_switch(&mut fleet, &mic);
+        expire_wait(
+            &mut fleet,
+            Duration::from_secs(600),
+            "replacement microphone",
+        );
+        fleet.cx.update(|_, cx| controller::switch(None, cx));
+        assert_eq!(mic.starts.borrow().len(), 2);
+        assert!(transfers.take().is_empty());
+    }
+
+    /// Time spent choosing a replacement must not shorten the next
+    /// opening attempt. The paused deadline would fire halfway through.
+    #[gpui::test]
+    fn voice_retry_gets_a_full_opening_wait(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        pause_after_switch(&mut fleet, &mic);
+        test_support::advance(fleet.cx, Duration::from_secs(300));
+        fleet.cx.update(|_, cx| controller::switch(None, cx));
+        settle(fleet.cx);
+        assert_eq!(mic.starts.borrow().len(), 3);
+        assert_eq!(mic.starts.borrow()[2].remaining, MAX_SAMPLES - 1);
+        expire_wait(&mut fleet, Duration::from_secs(600), "microphone access");
+        assert!(transfers.take().is_empty());
+    }
+
     /// The second mic must earn its own green indicator. The first segment
     /// still counts against the ten minutes and is the first part of the WAV.
     #[gpui::test]

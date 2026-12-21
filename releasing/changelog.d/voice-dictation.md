@@ -17,6 +17,8 @@ approve an action you didn't intend to allow. For a directly integrated agent, a
 the prompt in your draft.
 
 An open recording keeps the session's Tensorlake sandbox awake, even while the microphone opens or you choose a
-replacement input. Ending or cancelling the recording restarts the full idle interval, which can add to your bill.
+replacement input. If the microphone takes 10 minutes to open or you spend 10 minutes waiting to replace a failed
+input, Farhelm discards the recording, including any audio from before the switch, and shows a notice.
+Ending or cancelling the recording restarts the full idle interval, which can add to your bill.
 The recording stops counting as activity if the app disconnects or quits. If you suspend the host yourself or it
 suspends outside Farhelm, Farhelm discards the recording and tells you why.

@@ -200,6 +200,9 @@ enum Intent {
 }
 
 const TAP: Duration = Duration::from_millis(300);
+/// Waiting for input consumes none of the sample budget, but the sandbox
+/// can still be billing for the entire wait (R-AM9XZ).
+const NON_LISTENING_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 /// While stored in Controller, a missing stream means that a failed switch
 /// left earlier audio waiting for the user to choose an input or discard it.
@@ -213,6 +216,9 @@ struct Capture {
     intent: Intent,
     stream: Option<Stream>,
     tap: Option<ticker::Deadline>,
+    /// Each opening or pause gets one deadline. Switching starts it
+    /// before the old input drains. Entering Listening cancels it.
+    wait_timeout: Option<ticker::Deadline>,
     destination: Destination,
     // A stream can come and go several times while the same prompt is open.
     _activity: session::RecordingActivity,
@@ -403,6 +409,7 @@ pub(crate) fn press(window: &mut Window, cx: &mut App) -> bool {
                 intent: Intent::Record,
                 stream: None,
                 tap: Some(tap),
+                wait_timeout: None,
                 destination,
                 _activity: session.read(cx).recording_activity(host),
             },
@@ -529,8 +536,8 @@ pub(crate) fn send(cx: &mut App) {
 /// push alone must never open a microphone. Changing the pin after a failed
 /// initial start clears the error and leaves recording off until the next
 /// gesture. Resume paused audio only on its original surface. If we can't
-/// resolve it, keep the audio and activity hold until another explicit
-/// choice or cancellation. Target loss has its own cancellation path.
+/// resolve it, leave the paused recording and its original deadline alone.
+/// Target loss has its own cancellation path.
 pub(crate) fn switch(uid: Option<String>, cx: &mut App) {
     if let Some(c) = current(cx) {
         c.update(cx, |state, cx| {
@@ -538,6 +545,9 @@ pub(crate) fn switch(uid: Option<String>, cx: &mut App) {
                 if capture.stream.is_some() {
                     if capture.intent != Intent::Send && capture.status.uid != uid {
                         capture.status.uid = uid;
+                        // Opening includes draining the old stream. Its final
+                        // buffer mustn't start a second ten-minute wait.
+                        capture.wait_timeout = Some(wait_deadline(cx));
                         capture.stop(Intent::Switch, cx);
                     }
                 } else if let Some((surface, Some(_))) = Surface::shown(cx)
@@ -548,6 +558,7 @@ pub(crate) fn switch(uid: Option<String>, cx: &mut App) {
                     // audio nor leave a hold waiting for a second release.
                     capture.status.toggle = true;
                     capture.status.phase = Phase::Opening;
+                    capture.wait_timeout = None;
                     capture.status.uid = uid;
                     state.open(capture, route.window, cx);
                     return;
@@ -560,9 +571,36 @@ pub(crate) fn switch(uid: Option<String>, cx: &mut App) {
     }
 }
 
+/// Each wait owns its cancellation through Capture. Replacing or dropping
+/// the deadline cancels the callback even if a later recording uses the
+/// same surface. The wait can also span a change of stream serial.
+fn wait_deadline(cx: &mut Context<Controller>) -> ticker::Deadline {
+    let owner = cx.weak_entity();
+    ticker::after(NON_LISTENING_TIMEOUT, cx, move |cx| {
+        let _ = owner.update(cx, |state, cx| {
+            let Some(capture) = state.capture.take() else {
+                return;
+            };
+            let message = if capture.stream.is_none() {
+                "Recording discarded after 10 minutes waiting for a replacement microphone. Choose a microphone and record again."
+            } else {
+                "Recording discarded because the microphone wasn't ready after 10 minutes. Check microphone access in macOS or choose another input and record again."
+            };
+            App::notify(cx, capture.status.target);
+            // Release the activity hold and discard the native stream before
+            // posting. A hands-free user may be away longer than the pill's
+            // eight seconds, so leave a notice they can read on return.
+            drop(capture);
+            notices::post(Notice::VoiceInputFailed(message.into()), cx);
+        });
+    })
+}
+
 impl Capture {
     /// Send wins over a switch already draining its final buffer. In either
-    /// order each native stream gets exactly one stop request.
+    /// order each native stream gets exactly one stop request. Keep any
+    /// opening deadline until completion. A blocked native start can't
+    /// observe the stop request, even after the controls disappear.
     fn stop(&mut self, intent: Intent, cx: &mut App) {
         let Some(stream) = &self.stream else {
             return;
@@ -631,6 +669,7 @@ impl Controller {
     /// Only completed segments can be recovered. A failed stream supplies
     /// no samples, and a failed first start leaves no recording to resume.
     /// Keep a partial recording off the upload path until an explicit retry.
+    /// The user gets a full ten minutes to choose a replacement input.
     /// A failure can mean macOS couldn't confirm shutdown. Describe what
     /// happened to the recording without claiming the microphone is off.
     fn failed(&mut self, mut capture: Capture, reason: String, cx: &mut Context<Self>) {
@@ -640,6 +679,7 @@ impl Controller {
         }
         capture.stream = None;
         capture.tap = None;
+        capture.wait_timeout = Some(wait_deadline(cx));
         capture.intent = Intent::Record;
         capture.status.toggle = false;
         capture.status.phase = Phase::Error(format!(
@@ -669,7 +709,11 @@ impl Controller {
     /// Re-enumerate for every segment. A pinned input is an explicit choice,
     /// even if the system would happily start another input in its place.
     /// A switch starts a new receiver with only the remaining sample budget.
+    /// Keep the switch's deadline so draining the old stream counts too.
     fn open(&mut self, mut capture: Capture, window: AnyWindowHandle, cx: &mut Context<Self>) {
+        capture
+            .wait_timeout
+            .get_or_insert_with(|| wait_deadline(cx));
         let (tx, rx) = super::events(cx);
         let level = Level::default();
         let status = &mut capture.status;
@@ -757,6 +801,7 @@ impl Controller {
         match event {
             VoiceEvent::Ready => {
                 if capture.intent == Intent::Record {
+                    capture.wait_timeout = None;
                     let prior = Duration::from_secs_f64(
                         capture.samples.len() as f64 / f64::from(SAMPLE_RATE),
                     );
