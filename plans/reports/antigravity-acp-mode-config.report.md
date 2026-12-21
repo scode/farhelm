@@ -72,3 +72,62 @@ coverage. I kept the existing lost-output recovery rule described above. Both sp
 be lost in long labels or an intervening menu update. A fresh delta review verified the fixes. I corrected the warning
 about withdrawn modes locally. The Gemini 4 Neon high wording review led to four further wording corrections, including
 distinguishing an unconfirmed switch from a refusal.
+
+### Landing
+
+#### What else landed
+
+This plan was the only one in its round. Since it branched, main gained only the queue's own records of this plan (its
+claim and its delivery), so nothing else could interact with it. The rebase onto the latest main left the plan's change
+exactly as the executor delivered it.
+
+#### The landing's spec review
+
+Skipped, because every condition for skipping it held: the executor's final whole-change review had finished with
+nothing unresolved, this was the round's only plan, main gained only plan-queue bookkeeping since the plan's base, and
+the rebase changed nothing in the plan's own diff (checked by comparing the two diffs). For the same reason there was
+nothing for the cross-plan review to read the change against.
+
+#### Fixes the landing made
+
+None.
+
+#### Left for later
+
+Nothing new from the landing. The executor's recommendation stands, and the executor left it open because live trials
+spend vendor turns and were outside this plan: one real Antigravity session should confirm that current Antigravity
+builds report the permission mode the way Guarded now requires. Until then, a build that offers only the older interface
+can fail Guarded setup (see the report's "Things you should know").
+
+#### Checks
+
+Checks run now, on the rebased stack tip 181f14d0 on the latest main:
+
+- On an arm64 Linux test machine, `cargo clippy --locked --workspace --all-targets -- -D warnings` passed.
+- On the same machine, `cargo nextest run --locked -p farhelm-supervisor --lib` passed 2158 tests, 12 skipped by design
+  (golden generators and helper child processes) (run 99d9de45-1f0a-47e4-a26b-76f51f9773c0). The executor had run only
+  the direct-agent part of this suite.
+- On the same machine, `cargo nextest run --locked -p farhelm-fixtures` passed 31 tests, including the fake Antigravity
+  agent's own tests (run 3ba20798-7732-4353-ae11-9d0e66809485).
+- On the same machine, the end-to-end direct-agent tests (`cargo nextest run --locked -p farhelm --test e2e`, filtered
+  to the `direct_agents::` tests) passed 30 tests through a real supervisor (run e5bc98ed-47b7-463d-844c-2c23cb442a00).
+  The login-shell check skipped itself because the machine has no zsh.
+- On the same machine, the three other end-to-end tests the executor's selection covered (attaching a direct agent to a
+  terminal session that is already held, refusing a plain Restart of a stored direct-agent session with no conversation,
+  and the check that every direct agent has a base drift case) passed (run 5718d1bf-dade-461e-a076-e4db0159192c).
+- `cargo fmt --all -- --check`, `python3 scripts/check-test-sleeps.py` (no unexplained delays),
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/spec-for check` (no errors),
+  `python3 -B scripts/todo-picker.py check` and `dprint check` on the changed Markdown and Rust files passed.
+
+After the merge, the landing monitor confirmed that main matches the final checked tree outside the plan queue's own
+files.
+
+Reused: the executor's login-shell end-to-end check under zsh (run 1dec429d-93f0-4dbc-b205-6623b714dd15, and its
+435-test run ac1b6482-555c-446d-b5d9-447927ac2075 on 4a6f087f), because the test machine has no zsh. Its coverage still
+applies: the executor's later edits changed only warnings, comments and assertions, and the landing's rebase changed
+nothing in the plan's own diff. Everything else the executor's focused runs selected, the landing reran.
+
+Skipped: the full workspace suite, the GUI, helm and protocol suites, and the GUI screenshot comparison. The plan
+changes only the supervisor's direct-agent code, the fake agent, their tests and specs, and no shared message or saved
+format the other crates read; the desktop app shows the YOLO shield from the same evidence it already received.
+On-demand CI was not run; landing does not require it.
