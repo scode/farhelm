@@ -38,3 +38,51 @@ None.
 Opus 5.5 high found no correctness issues. I kept the wrap described above and clarified the icon documentation. The
 combined PR and whole-stack spec review was clean at `946ede6b`. No in-app wording changed, so the wording review did
 not apply.
+
+### Landing
+
+#### What else landed
+
+This plan landed first in a round shared with voice-recording-suspend-cap, which landed after it and adds a ten-minute
+limit on waiting for a microphone. Since this plan branched, main gained only the plan queue's own records. The landing
+monitor and a separate reviewer each read the two changes against each other and found no interaction. The other plan
+does not touch the picker or the Settings section list. None of its tests look at the picker's contents. The new voice
+error notice it draws appears in no screenshot. The rebase left this plan's change exactly as the executor delivered it.
+
+#### The landing's spec review
+
+It ran, because a second plan landed in the same round, and came back clean with nothing to fix.
+
+#### Fixes the landing made
+
+None.
+
+#### Left for later
+
+Nothing.
+
+#### Checks
+
+Checks run now, on the round's combined tip (this plan and voice-recording-suspend-cap stacked on the latest main,
+810ace6d):
+
+- On an arm64 Linux test machine, `cargo clippy --locked --workspace --all-targets -- -D warnings` passed.
+- On the same machine, the whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`, passed
+  4676 tests (run fac5c6d6-fe70-4a90-a501-db91665e3db2). Each executor had run only a filtered part of it. The four
+  skipped tests are the screenshot comparisons, which need the reference pictures and ran separately below, and the
+  agent-mark image writer, which runs only on request.
+- On the landing machine, the full Linux screenshot comparison, `python3 scripts/check-gui-goldens.py`, passed all four
+  jobs against the manifest the microphone icon plan updated (run a77fd81e-53b2-44c9-bace-8feb6daf4aac).
+- `cargo fmt --all --check`, `python3 scripts/check-test-sleeps.py` (319 delays, none without a reason),
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/spec-for check` (no errors),
+  `python3 -B scripts/todo-picker.py check` and `dprint check` on every changed Markdown file passed. A repository-wide
+  `dprint check` fails only on the frozen triage archive, which neither plan touches and which was already in that state
+  on main.
+
+Reused: none of the executors' runs; the landing reran everything above on the combined tip.
+
+Skipped: the helm, supervisor, protocol and end-to-end suites, because neither plan changes code outside the desktop
+app, and the second plan stops keeping the sandbox awake through a message the helm already handles. A native macOS
+build and capture were skipped too: the details bar's Mic button is drawn only on macOS and has no screenshot, but it is
+the same button the recording pill uses, which the Linux screenshots cover. On-demand CI was not run; landing does not
+require it.
