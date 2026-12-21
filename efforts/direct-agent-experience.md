@@ -432,3 +432,38 @@ terminal opt-in doesn't authorize ACP setup (R-C30Z4). No workspace writes, trus
 persistent plugin or edits to vendor configuration or records are authorized. A documented one-launch option that left
 vendor state alone would avoid persistent installation, but wouldn't fix lost events. Bring any new setup or exception
 to the maintainer before planning it.
+
+## Review of antigravity-acp-interface-audit
+
+- **Landed PRs:** [#5845](https://github.com/scode/farhelm/pull/5845/changes).
+- **What was learned:** Completed ACP `execute` tool calls do not guarantee exit code 0 (only that the tool call
+  finished), so `antigravity-acp-turn-transcript` keeps completed commands expanded by default. The audit also found
+  that Farhelm's Antigravity adapter watches only the deprecated `modes` interface while ignoring ACP's newer
+  `configOptions` `mode` option, sends mid-turn steering prompts by synthesizing a turn split and ignoring the earlier
+  reply, and delivers Farhelm's system instructions through the undocumented `_meta.antigravity.systemPrompt.append`
+  key.
+- **Decision (2026-12-21):** **Continue** (`Status: open`), keeping `antigravity-acp-turn-transcript` and
+  `antigravity-acp-turn-timing` moving, with explicit maintainer-approved exceptions to preserve working functionality:
+  - **Keep mid-turn steering:** Do not remove mid-turn steering or switch to queueing prompts. Accept the discarded
+    earlier prompt reply and mid-turn clock split until ACP v2 provides proper turn steering.
+  - **Keep `_meta.antigravity.systemPrompt.append`:** Keep sending Farhelm's system instructions this way so basic
+    instruction delivery does not break; migrate to standard ACP `systemPrompt` append later once Antigravity actually
+    advertises support for it (tracked in `TODO.md` under `## Plan follow-ups`, outside this effort).
+  - **Migrate mode observation/switching to `configOptions`:** Capture one focused TODO in `TODO.md`
+    (`## Plan follow-ups`, linked to this effort) to read and set Antigravity permission modes through the
+    non-deprecated `configOptions` (`id: "mode"`) interface instead of relying solely on deprecated `modes`.
+  - **Ignore hypothetical defensive checks:** Do not spend work on the four non-active defensive items (reopen
+    `sessionId` mismatch, `initialize` `protocolVersion` assertion, live-vs-capture conversation ID format gap, and
+    missing-`currentValue` fallback).
+
+## Review of antigravity-subagent-event-contract
+
+- **Landed PRs:** [#5844](https://github.com/scode/farhelm/pull/5844/changes).
+- **What was learned:** Neither ACP v1 nor Antigravity hooks support reliable live subagent tracking today: Google makes
+  no commitment to emit ACP child updates even when opted in, and hooks can drop events on timeout, cannot attribute
+  children to delegation prompts without parsing free text, offer no way to recover active children after reconnect or
+  restart, and would require an unauthorized ACP hook setup (`R-C30Z4`).
+- **Decision (2026-12-21):** **Continue** (`Status: open`) with no new subagent TODOs. Keep Antigravity subagent
+  delegation visible as a regular tool call, skip any best-effort hook-based activity strip, keep
+  `antigravity-acp-turn-transcript` and `antigravity-acp-turn-timing` moving, and revisit pinned subagent rows when
+  Google documents live child state and reconnect recovery (or ACP v2) or when direct Codex support is planned.

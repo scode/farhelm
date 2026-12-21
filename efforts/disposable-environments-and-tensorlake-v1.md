@@ -211,6 +211,10 @@ enough, otherwise split to a later sitting — recipe-aligned agent selection.
   before changing keys referenced by hosts/templates/credentials), deletion blocked by referencing/suspended sandboxes
   (preserving transactional credential safety on Resume), and disk shrinks below the existing snapshot size failing
   until a manual snapshot rebuild.
+- **Simplify idle auto-suspend to check only the actual agent, not extra shell-tab processes (added during Step 1c
+  review, 2026-12-21).** Drop extra shell-tab child-process inhibition (`TabInfo.has_running_children` and supervisor
+  shell-tab process sampling) so a background loop in an extra shell tab does not keep a sandbox billing and the check
+  no longer depends on Linux's `CONFIG_PROC_CHILDREN`. Independent of the other Wave 2 plans.
 
 ### Wave 3 — Session launcher polish
 
@@ -370,3 +374,23 @@ if the recipe editor layout is already clear).
   - **Wave 2: handle unbuilt recipes and surface Prepare progress in the session launcher.** (`## Plan follow-ups`.)
   - **Wave 2: reduce recipe maintenance friction (labels/retirement, deletion with referencing sandboxes, disk
     shrinks).** (`## Plan follow-ups`.)
+
+## Review of disposable-auto-suspend
+
+- **Landed PRs:** [#5834](https://github.com/scode/farhelm/pull/5834/changes),
+  [#5837](https://github.com/scode/farhelm/pull/5837/changes),
+  [#5840](https://github.com/scode/farhelm/pull/5840/changes).
+- **What was learned:** Helm-owned idle auto-suspend for both session-owned and standalone Tensorlake sandboxes (default
+  30 minutes, configurable or off in **Settings → Hosts**, leaving Podman containers out) and provider-neutral
+  suspension timestamp/cause persistence (`environment_suspended_at`, `environment_suspend_cause`) complete Wave 1
+  alongside `sidebar-delete-error-reason` (#5832). Reviewing the Linux shell-tab child-process check
+  (`/proc/<pid>/task/<tid>/children`, which requires `CONFIG_PROC_CHILDREN` and fails closed as busy when missing)
+  surfaced a simpler product call: users do not expect a background loop in an extra shell tab to keep a billed sandbox
+  awake, and dropping shell-tab child sampling removes both that surprise and the supervisor process-sampling complexity
+  and kernel dependency.
+- **Decision (2026-12-21):** **Continue** (`Status: open`). Fold the shell-tab simplification into Wave 2 (rather than
+  reopening Wave 1, since neither Wave 1's shared abstractions nor the other five Wave 2 plans depend on it) as an
+  independent sixth Wave 2 TODO in `TODO.md` (`## Plan follow-ups`), alongside the five Wave 2 TODOs already captured
+  under `## Review of sidebar-delete-error-reason`:
+  - **Wave 2: base idle auto-suspend on the agent, not extra shell-tab child processes.** (`## Plan follow-ups`,
+    independent of the other Wave 2 plans.)
