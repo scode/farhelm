@@ -6,4 +6,3 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 9c8db7] `voice-dictated-prompts.md` — Add macOS voice-dictated prompts (Right Option hold/tap, Option A readiness indicator, live CoreAudio device picker, WAV upload and auto-submit)
 - [pending] `antigravity-acp-turn-transcript.md` — Make Antigravity (ACP) turns easy to follow with active operation, grouped exploration, confirmed command folding, expandable drawers, and approval-draft co-visibility (after `antigravity-acp-interface-audit.md`)
 - [pending] `antigravity-acp-turn-timing.md` — Show per-block reply ages with local-time hover and live/frozen turn, tool, and approval durations across reattachment (after `antigravity-acp-turn-transcript.md`)
-- [landing 561de0] `antigravity-subagent-event-contract.md` — Establish which documented Antigravity subagent events Farhelm can rely on before planning pinned rows
