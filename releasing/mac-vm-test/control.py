@@ -19,8 +19,10 @@ import shlex
 import socket
 import subprocess
 import sys
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 
@@ -67,6 +69,9 @@ sandbox for arbitrary commands supplied by another party.
         # Retain a spawned child before startup validation can fail. Callers must
         # keep supervising these handles even when start() never returns one.
         self.processes = []
+        # locked() excludes other invocations. Both boot workers share that
+        # lease and the same manifest, including its temporary file.
+        self._registration = threading.Lock()
 
     def command(self, *args, **kwargs):
         """Use the same Tart home for inspection and mutations, with pruning off."""
@@ -142,6 +147,16 @@ belongs in the run directory, whose location is recorded as an evidence label.
         self.record('result', event, display, 'Command exited 0; operation-specific poststate still applies.')
         return result
 
+    def listed(self, name):
+        """Check for an exact local name without probing every guest's disk.
+
+        Tart's JSON inventory includes disk sizes. Asking for names alone
+        avoids scanning unrelated disks and contending with ASIF startup.
+        Ownership and stopped state still need separate checks.
+        """
+        output = self.command('list', '--source', 'local', '--quiet', capture_output=True).stdout
+        return name.encode() in output.splitlines()
+
     def clone(self, role, source):
         """Create one fresh clone, refusing collisions and unfinished attempts.
 
@@ -154,8 +169,7 @@ an agent must reconcile an interrupted clone rather than guess what happened.
         if role in self.data['vms']:
             raise Refused('role already recorded; use a new run for a fresh pass')
         name = f'fh-{self.data["run_id"]}-{role}'
-        listed = json.loads(self.command('list', '--source', 'local', '--format', 'json', capture_output=True).stdout)
-        if any(item['Name'] == name for item in listed):
+        if self.listed(name):
             raise Refused('name already exists; no ownership claimed')
         self.data['vms'][role] = {'name': name, 'source': source, 'phase': 'creating'}
         self.save()
@@ -194,9 +208,10 @@ raises, so callers can keep supervising a failed start. No timeout force-stops i
         try:
             child_env = dict(os.environ, TART_HOME=str(self.tart_home), TART_NO_AUTO_PRUNE='1')
             process = spawner(argv, env=child_env)
-            self.processes.append(process)
-            self.data['vms'][role]['run_pid'] = process.pid
-            self.save()
+            with self._registration:
+                self.processes.append(process)
+                self.data['vms'][role]['run_pid'] = process.pid
+                self.save()
             # Even for State alone, tart get queries disk capacity. On ASIF
             # that can take the lock the hypervisor needs to open the image.
             # Wait for a guest round trip before inspecting the disk. The
@@ -264,6 +279,62 @@ into the historical journal. GUI screenshots remain a separate required check.
             time.sleep(min(0.5, max(0, deadline - time.monotonic())))
         raise Refused(f'{role}: readiness timed out ({last}); collect guest diagnostics')
 
+    @staticmethod
+    def _parallel(roles, operation):
+        """Join both workers before surfacing failure or releasing the pair lock.
+
+        A failed boot can leave a live sibling. The foreground owner needs
+        every handle before it can take over supervision, even on the error path.
+        """
+        if len(set(roles)) != len(roles):
+            raise Refused('duplicate guest role')
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            pending = [workers.submit(operation, role) for role in roles]
+            for future in pending:
+                future.result()
+
+    def start_pair(self, roles, headless=False, already_started=()):
+        """Under locked(), overlap independent boots and recheck any warm peer.
+
+        The caller keeps the warm peer's original owner alive. Only the
+        primary Mac can open a window, and it always starts here.
+        """
+        if 'mac' in already_started or not set(already_started).issubset(roles):
+            raise Refused('only a peer of this pair can already be running')
+
+        def boot(role):
+            """Both paths must prove guest readiness before SSH pairing."""
+            if role in already_started:
+                if self.state(role)['State'] != 'running':
+                    raise Refused('prepared peer is no longer running')
+            else:
+                self.start(role, headless=headless or role != 'mac')
+            self.ready(role, 120)
+
+        self._parallel(roles, boot)
+
+    def retire_pair(self, roles):
+        """Under locked(), wait for both shutdowns before deleting either disk.
+
+        Keep deletion serial so each verified absence is durable before
+        the next delete. A retry can skip a disk already recorded as gone.
+        """
+        # A failed second clone can leave the first disk fully owned.
+        # Release it, but never turn a partial claim into deletion authority.
+        phases = {role: self.data['vms'].get(role, {}).get('phase') for role in roles}
+        remaining = [role for role in roles if phases[role] == 'ready']
+
+        def stop(role):
+            """A guest can already be stopped after an interrupted cleanup."""
+            if self.state(role)['State'] != 'stopped':
+                self.shutdown(role)
+
+        self._parallel(remaining, stop)
+        for role in remaining:
+            self.delete(role)
+        if any(phase not in ('ready', 'deleted') for phase in phases.values()):
+            raise Refused('incomplete clone ownership, reconcile the unresolved guest')
+
     def run_foreground(self, role, headless=False, spawner=subprocess.Popen):
         """Own every spawned Tart child through startup failure and guest shutdown.
 
@@ -292,8 +363,7 @@ the foreground session until its child ends; a saved numeric PID is no substitut
         if self.state(role)['State'] != 'stopped':
             raise Refused('guest must be shut down before deletion')
         self.mutate(['delete', name], 'Delete stopped owned clone after evidence export.')
-        listed = json.loads(self.command('list', '--source', 'local', '--format', 'json', capture_output=True).stdout)
-        if any(item['Name'] == name for item in listed):
+        if self.listed(name):
             raise Refused('delete command exited but VM is still listed')
         self.data['vms'][role]['phase'] = 'deleted'
         self.save()

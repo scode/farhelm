@@ -333,7 +333,7 @@ class FakeTart:
         action = argv[1]
         result = b''
         if action == 'list':
-            result = json.dumps([{'Name': name} for name in self.states]).encode()
+            result = ('\n'.join(self.states) + '\n').encode()
         elif action == 'get':
             if self.fail_start_probe and self.states[argv[2]] == 'running':
                 raise Refused('injected post-spawn probe failure')
@@ -552,8 +552,8 @@ class WorkflowTests(unittest.TestCase):
         children = []
         with self.run.locked(), self.assertRaisesRegex(Refused, 'post-spawn probe failure'):
             self.run.prepare('fresh', children)
-        self.assertEqual(len(children), 1)
-        self.assertEqual(children, self.model.children)
+        self.assertEqual(len(children), 2)
+        self.assertCountEqual(children, self.model.children)
         self.assertTrue(all(child.poll() is None for child in children))
         with self.run.locked():
             self.assertEqual(self.run.selected('fresh')['phase'], 'failed')

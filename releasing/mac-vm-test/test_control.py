@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock
 import uuid
@@ -46,7 +47,8 @@ class OwnershipTests(unittest.TestCase):
         self.calls.append(argv)
         action = argv[1]
         if action == 'list':
-            return subprocess.CompletedProcess(argv, 0, json.dumps(self.listed).encode())
+            self.assertEqual(argv[2:], ['--source', 'local', '--quiet'])
+            return subprocess.CompletedProcess(argv, 0, b''.join(row['Name'].encode() + b'\n' for row in self.listed))
         if action == 'get':
             return subprocess.CompletedProcess(argv, 0, json.dumps({'State': self.state}).encode())
         if action == 'delete':
@@ -54,6 +56,14 @@ class OwnershipTests(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, argv)
             self.listed = []
         return subprocess.CompletedProcess(argv, 0, b'')
+
+    def test_failed_peer_clone_does_not_strand_owned_primary(self):
+        """A partial pair still owes cleanup of the first disk, never the uncertain second one."""
+        self.control.data['vms']['linux'] = {'phase': 'creating', 'name': 'uncertain'}
+        with self.assertRaisesRegex(Refused, 'incomplete clone'):
+            self.control.retire_pair(('mac', 'linux'))
+        self.assertEqual(self.control.data['vms']['mac']['phase'], 'deleted')
+        self.assertEqual([c[2] for c in self.calls if c[1] == 'delete'], [self.name])
 
     def test_replaced_vm_is_not_deleted(self):
         """A familiar name must not authorize deletion after hardware identity changes."""
@@ -108,6 +118,21 @@ class OwnershipTests(unittest.TestCase):
         stored = json.loads(self.control.manifest_path.read_text())
         self.assertEqual(stored['vms']['mac']['phase'], 'deleted')
         self.assertEqual(self.listed, [])
+
+    def test_successful_delete_command_cannot_hide_still_listed_clone(self):
+        """Switching to names alone must still detect a failed postcondition."""
+        def retained(argv, **kwargs):
+            """Let the command succeed without touching the inventory."""
+            if argv[1] == 'delete':
+                return subprocess.CompletedProcess(argv, 0)
+            return self.fake(argv, **kwargs)
+
+        self.control.runner = retained
+        self.assertTrue(self.control.listed(self.name))
+        self.assertFalse(self.control.listed(self.name[:-1]))
+        with self.assertRaisesRegex(Refused, 'still listed'):
+            self.control.delete('mac')
+        self.assertEqual(self.control.data['vms']['mac']['phase'], 'ready')
 
     def test_pending_clone_cannot_be_deleted(self):
         """Interrupted clone attempts require reconciliation instead of guessed authority."""
@@ -206,6 +231,81 @@ class OwnershipTests(unittest.TestCase):
 
         self.control.start('mac', spawner=spawn)
         self.assertEqual(probes, ['exec', 'exec', 'get'])
+
+    def test_pair_boot_overlaps_and_retains_both_children_on_failure(self):
+        """A readiness failure must leave both spawned processes under supervision.
+
+        Require both spawns before either returns. Rendezvous again at
+        readiness to catch a serialized wait after concurrent startup.
+        """
+        peer = f'fh-{self.run_id}-linux'
+        directory = self.home / 'vms' / peer
+        directory.mkdir()
+        identity = '02:00:00:00:00:02'
+        atomic_json(directory / 'config.json', {'macAddress': identity})
+        self.control.data['vms']['linux'] = {'name': peer, 'mac_address': identity, 'phase': 'ready'}
+        self.control.save()
+        self.assertEqual(self.control.owned('linux'), peer)
+        children = {self.name: Mock(pid=11, poll=lambda: None), peer: Mock(pid=12, poll=lambda: None)}
+        state = {self.name: 'stopped', peer: 'stopped'}
+        together = threading.Barrier(2, timeout=5)
+        start = self.control.start
+
+        def spawn(argv, **kwargs):
+            """Each guest needs an independent observed transition to running."""
+            name = argv[-1]
+            self.assertEqual('--no-graphics' in argv, name == peer)
+            self.assertEqual(state[name], 'stopped')
+            state[name] = 'running'
+            together.wait()
+            return children[name]
+
+        def ready(role, timeout):
+            """Fail after both startup probes, while both children are live."""
+            together.wait()
+            if role == 'mac':
+                raise Refused('desktop unavailable')
+
+        self.control.start = lambda role, headless: start(role, headless, spawner=spawn)
+        self.control.state = lambda role: {'State': state[self.control.owned(role)]}
+        self.control.ready = ready
+        with self.control.locked(), self.assertRaisesRegex(Refused, 'desktop unavailable'):
+            self.control.start_pair(('mac', 'linux'))
+        self.assertCountEqual(self.control.processes, children.values())
+        saved = json.loads(self.control.manifest_path.read_text())['vms']
+        self.assertEqual({role: entry['run_pid'] for role, entry in saved.items()}, {'mac': 11, 'linux': 12})
+
+    def test_pair_rechecks_warm_peer_without_a_second_start(self):
+        """A supervised headless peer still has to answer at activation."""
+        self.control.start = Mock()
+        self.control.ready = Mock()
+        self.control.state = Mock(return_value={'State': 'running'})
+        self.control.start_pair(('mac', 'remote-mac'), already_started=('remote-mac',))
+        self.control.start.assert_called_once_with('mac', headless=False)
+        self.control.state.assert_called_once_with('remote-mac')
+        self.control.ready.assert_any_call('remote-mac', 120)
+        self.control.ready.assert_any_call('mac', 120)
+
+    def test_pair_shutdown_overlaps_and_preserves_disks_on_failure(self):
+        """A failed shutdown fences deletion of both guests until reconciliation."""
+        together = threading.Barrier(2, timeout=5)
+        stopped = []
+
+        def shutdown(role):
+            """The primary cannot complete until the peer is shutting down too."""
+            together.wait()
+            if role == 'linux':
+                raise Refused('peer stayed running')
+            stopped.append(role)
+
+        self.control.state = Mock(return_value={'State': 'running'})
+        self.control.data['vms']['linux'] = {'phase': 'ready'}
+        self.control.shutdown = shutdown
+        self.control.delete = Mock()
+        with self.assertRaisesRegex(Refused, 'peer stayed running'):
+            self.control.retire_pair(('mac', 'linux'))
+        self.assertEqual(stopped, ['mac'])
+        self.control.delete.assert_not_called()
 
     def test_remote_mac_starts_headless_and_needs_only_background_readiness(self):
         """A remote peer must boot without a GUI login and have its own SSH and user domain."""
