@@ -881,3 +881,86 @@ that.
    if any rendered scene changes.
 6. Optional, if the app's vendored icon set has a microphone glyph: give the Settings Voice page a microphone icon. It
    currently shows a gauge, which does not suggest voice.
+
+## Blocked
+
+Blocked while landing on 2026-12-21 (claim 0ea822).
+
+### Blocked at landing: the recording bar and the new permission layout, plus two smaller calls
+
+The landing monitor blocked this plan at its second landing. Nothing merged; main holds none of the plan's four PRs. The
+answers to the earlier block are built as decided: an open recording keeps a billed sandbox awake, and no automatic
+Enter goes to a terminal agent whose status reads waiting or unknown. The stack rebased onto main and its checks passed
+(below). What blocks it is one interaction with work that landed meanwhile, two smaller behavior calls, and spec wording
+the landing review found untrue.
+
+#### What landed meanwhile
+
+The `antigravity-acp-turn-transcript` plan reworked the view of a directly integrated agent session (the kind
+Antigravity sessions use). A pending permission request now stays on screen above your draft even in the smallest
+supported window (720×560, at any text size): the request's details shrink first, its answer buttons scroll only after
+that, and an answer counts only when its button is fully on screen (R-F20D9). The view keeps that promise by setting
+aside room for the warnings, attachment chips, upload strip and slash menu.
+
+#### The problem
+
+The promise above does not hold while you record. Terminal sessions are not affected.
+
+This plan shows the voice recording bar (amber or green, with the microphone picker, Cancel and Send) between the
+transcript and the permission request. The room the view sets aside does not include it. You can start recording while a
+request is up, and a request can arrive while you record. In the smallest window with warnings and attachments showing,
+the bar takes 60 to 125 pixels (depending on how its controls wrap) from the request and the draft:
+
+- the answer buttons start scrolling sooner than the layout promises, and the draft can be pushed down;
+- in the fullest case (every warning, attachments, an upload, a request and a recording at once), the request and the
+  editor are pushed below the window's lower edge. The "fully visible" check looks only inside the answers' own scroll
+  area, so pressing an answer's key could still approve an answer you cannot see.
+
+Is that acceptable until a follow-up, or must it be fixed before landing?
+
+#### Options
+
+1. **Count the recording bar in the set-aside room while it shows.** In a small window, a recording during a request
+   takes its room from the transcript and the request's details instead. In the fullest case the answers scroll in their
+   own area, which the layout already allows, but they never go off screen. Add smallest-window tests with a recording,
+   and name the bar in the layout rule. Recording stays allowed while a request waits. Recommended: it keeps both
+   features, and only a crowded small window changes.
+2. **Hide or refuse recording while a permission request waits.** Simpler layout, but you could no longer dictate while
+   the agent waits for your answer, which the plan allows today.
+3. **Land as is and fix later.** Voice dictation reaches main now, with a way to approve an off-screen answer by
+   keyboard in the fullest case.
+
+#### Two smaller behavior calls
+
+- **Linux and the default shortcut.** The plan's decisions said Linux refuses dictation clearly. With the default
+  shortcut (Right Option) nothing happens at all on Linux, because the Linux build cannot tell which modifier key was
+  pressed (the plan chose not to add that). Only a configured key or chord shows the "requires macOS" message.
+  Recommendation: accept, and correct the Linux sentence in the desktop rule (R-VZAZZ) and in the voice shortcut rule.
+- **Status right after a supervisor restart.** The automatic Enter follows the status the session list shows. After a
+  supervisor restart the list keeps the agent's last status instead of showing "unknown" (R-PR742). So an agent last
+  shown as idle still gets the Enter, even if it is now asking something. Recommendation: accept and say so beside the
+  existing gap that status detection is a heuristic (R-4MQ7F). The alternative is to read the restarted supervisor's own
+  provisional status, which withholds the Enter until the agent is read again.
+
+#### Spec wording to align with the code (for the executor)
+
+- The direct-agent Shift+Tab order (R-7Q1B1) leaves out the recording bar's controls, which come after "Permission
+  details" and before the upload strip.
+- Escape while the slash menu is open during dictation cancels the dictation and leaves the menu open (the plan puts
+  dictation's Escape after only the focus-taking layers, and the slash menu does not take focus). The direct-agents menu
+  detail (R-QHC43) and the slash-menu rule (R-51AQN) still say Escape closes the menu.
+- The supervisor's typing rule (R-76E2N) reads as if no typing path checks status. The supervisor's still does not; the
+  desktop app's check before typing a voice prompt is separate.
+- The harness submit rule (R-D8ZF7) implies other prompt routes would use each harness's own submit key. Voice delivery
+  sends Enter for every harness, as decided.
+- The terminal paste rule (R-E29QB) says the recording is pasted. When the agent reads waiting, nothing is typed.
+- A doc comment on the new recording message in the protocol crate restates the helm's release guarantee instead of
+  citing its rule.
+
+#### Checks
+
+On the rebased stack, on an arm64 Linux test machine: `cargo clippy --workspace --all-targets -- -D warnings` passed.
+`cargo nextest run --lib` passed for `farhelm-helm` (2302 tests, run 7700d7b2-6123-405d-9be3-0f6021e043fa),
+`farhelm-proto` (382, run 11c84ffc-2405-4d78-9d02-5f4d08509f56) and `farhelm-gui` (4652, run
+08de84dd-ec1d-4d4d-b28a-3895883d64ea). The rebase conflicted only in the direct-agent module's spec summary list, where
+the landing kept both plans' text.
