@@ -2670,7 +2670,10 @@ fn a_retired_surface_drops_its_waiting_paste_and_its_clock(cx: &mut TestAppConte
         h.cx.update(|_, cx| crate::render_count::count("direct-agent", cx))
     };
     let idle = redraws(&mut h);
-    h.send(turn_one_started());
+    h.send(DirectAgentOutput::TurnStarted {
+        turn: 1,
+        started_at_ms: 1_000,
+    });
     assert!(
         redraws(&mut h) > idle,
         "the premise: the running turn's clock redraws the view"
@@ -2682,7 +2685,11 @@ fn a_retired_surface_drops_its_waiting_paste_and_its_clock(cx: &mut TestAppConte
     assert!(!h.read(|view, _| view.is_live()));
     assert_eq!(
         h.read(|view, _| view.transcript().turn()),
-        turn_one(),
+        Some(ActiveTurn {
+            turn: 1,
+            started_at_ms: 1_000,
+            uncertain: false
+        }),
         "the premise: the turn still reads as running"
     );
     assert_eq!(redraws(&mut h), idle, "no clock redraws a retired view");
@@ -4536,17 +4543,20 @@ fn undecodable_first_messages_end_in_the_red_band(cx: &mut TestAppContext) {
     h.ended_on_the_undecodable_band();
 }
 
-/// Why: the turn header's elapsed time is the user's sense of how long the agent has been at it; it must read as a
-/// clock, not a raw count, and survive a host clock that runs ahead of this one.
-///
-/// Spec: `m:ss` under an hour, `h:mm:ss` from an hour, and `0:00` for a start in the future.
+/// A running clock counts whole seconds since the actual start, even across an hour boundary.
+/// Skew between machines can give a live reading of zero. Missing time on either side must stay
+/// distinguishable from that reading so an undated turn never looks like it just started.
 #[test]
 fn elapsed_time_reads_as_a_clock() {
     use std::time::{Duration, UNIX_EPOCH};
     let at = |seconds| UNIX_EPOCH + Duration::from_secs(seconds);
-    assert_eq!(elapsed(0, at(42)), "0:42");
-    assert_eq!(elapsed(0, at(61 * 60 + 5)), "1:01:05");
-    assert_eq!(elapsed(10_000, at(1)), "0:00");
+    assert_eq!(elapsed(1_001, at(3_601)).as_deref(), Some("59:59"));
+    assert_eq!(elapsed(1_000, at(3_601)).as_deref(), Some("1:00:00"));
+    assert_eq!(elapsed(1_000, at(86_401)).as_deref(), Some("24:00:00"));
+    assert_eq!(elapsed(10_000, at(1)).as_deref(), Some("0:00"));
+    assert_eq!(elapsed(0, at(42)), None);
+    assert_eq!(elapsed(1_000, UNIX_EPOCH), None);
+    assert_eq!(elapsed(1_000, UNIX_EPOCH - Duration::from_secs(1)), None);
 }
 
 // ---- Answering by key ----------------------------------------------------------------------------------------------
@@ -7962,6 +7972,38 @@ impl Harness<'_> {
             },
         );
     }
+}
+
+/// A new item seals a streaming reply and gives it an age. The text the user selected still occupies
+/// the same rows, so the copy key must keep working after that transition.
+#[gpui::test]
+fn sealing_a_reply_preserves_the_selected_text(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.send(turn_one_started());
+    h.send(DirectAgentOutput::AssistantTextDelta {
+        text: "one\ntwo".into(),
+        observed_at_ms: Some(1_000),
+    });
+    let from = h.row_bounds("one").center();
+    let to = h.row_bounds("two").center();
+    h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    h.send(DirectAgentOutput::ToolCallStarted {
+        started_at_ms: None,
+        id: "t1".into(),
+        kind: ToolKind::Read,
+        title: "src/main.rs".into(),
+        locations: Vec::new(),
+        body: Vec::new(),
+    });
+    let count = |h: &mut Harness<'_>| h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    let before = count(&mut h);
+    h.copy_key();
+    assert_ne!(count(&mut h), before);
 }
 
 /// Why: R-9AFFA and R-NZ6AQ: a selection is a range of row indices, so when rows above it change (a drawer folds as its
@@ -22813,7 +22855,10 @@ fn the_startup_header_and_catch_up_line_reach_assistive_technology(cx: &mut Test
         h.exposed(TURN_HEADER_ID),
         Some((Some(gpui::Role::Label), Some(HEADER_READY.words.to_owned())))
     );
-    h.send(turn_one_started());
+    h.send(DirectAgentOutput::TurnStarted {
+        turn: 1,
+        started_at_ms: 1_000,
+    });
     h.send(DirectAgentOutput::PlanUpdated {
         entries: vec![
             PlanEntry {

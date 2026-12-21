@@ -2,5 +2,5 @@
 kind: none
 ---
 
-The supervisor records when it sees direct-agent events so the desktop can distinguish live work from replayed
-history. The display follows separately.
+The desktop tracks the times the supervisor observed and leaves gaps in replayed history undated.
+The new timing labels follow separately.

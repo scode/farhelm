@@ -69,7 +69,7 @@ use gpui::{
 };
 
 use crate::assets::{self, Icon};
-use crate::components::{Button, HoverHelp, StatusMark, Tier};
+use crate::components::{Button, HoverHelp, StatusMark, Tier, elapsed_clock as clock};
 use crate::host_text::{self, HostSentence, HostText};
 use crate::operations::Work;
 use crate::session;
@@ -365,17 +365,6 @@ pub(crate) fn counts(run: &ProvisioningView) -> (usize, Option<HostText>) {
         .find(|step| step.status == StepStatus::Running)
         .map(|step| HostText::from_host(step.name.as_str()));
     (done, current)
-}
-
-/// An elapsed time as the old status showed it: `m:ss`, or `h:mm:ss` from an hour on, never capped.
-pub(crate) fn clock(elapsed: Duration) -> String {
-    let seconds = elapsed.as_secs();
-    let (hours, minutes, seconds) = (seconds / 3_600, (seconds / 60) % 60, seconds % 60);
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
-    } else {
-        format!("{minutes}:{seconds:02}")
-    }
 }
 
 /// Host `id`'s inline status (`.host-update-running`): drawn under `host-status-<id>` like the phase words it replaces,
