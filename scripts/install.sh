@@ -440,6 +440,8 @@ FORWARDER_EOF
   }
 
   # Writes the app's Info.plist to $1, naming $VERSION_NUM.
+  # macOS needs the microphone usage description even to ask for permission.
+  # Without it, requesting access can terminate the app.
   #
   # Info.plist is launch configuration: its LSEnvironment key can set
   # DYLD_INSERT_LIBRARIES or FARHELM_* for the app, so whoever can write
@@ -473,6 +475,8 @@ FORWARDER_EOF
 	<string>11.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Farhelm records your voice prompts and sends the audio to the host running your session.</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
 </dict>

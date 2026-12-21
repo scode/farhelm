@@ -1069,7 +1069,12 @@ pub(crate) mod tests {
             let mut conn = db.lock();
             conn.execute_batch(&format!(
                 "DROP TABLE notices; {LATE_DELETE_SCHEMA}
+                 -- Rewind the later preferences too so the migration restores column order.
                  ALTER TABLE preferences DROP COLUMN check_announcements;
+                 ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
+                 ALTER TABLE preferences DROP COLUMN voice_shortcut;
+                 ALTER TABLE preferences DROP COLUMN voice_preamble;
+                 ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
                  PRAGMA user_version = 100;"
             ))
             .unwrap();

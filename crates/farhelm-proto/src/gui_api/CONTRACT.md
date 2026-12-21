@@ -89,6 +89,11 @@ reason = "UI channel wire types; belongs at src/gui_api/ui_channel.rs"
 path = "crates/farhelm-proto/src/ui_channel/path.rs"
 tag = "move"
 reason = "ApiPath trust boundary; belongs at src/gui_api/ui_channel/path.rs"
+
+[[owns]]
+path = "crates/farhelm-proto/src/voice.rs"
+tag = "move"
+reason = "voice preference grammar shared by the helm and GUI"
 +++
 
 # The helm-GUI API surface
@@ -138,6 +143,8 @@ calls. The UI channel's wire types are in `crates/farhelm-proto/src/ui_channel.r
 - R-1Z8ZE: Only ordinary SSH hosts carry their own outbound tunnel list and separate live status. Save requires the
   identity seen at open and the whole list, rejecting unknown fields. Export defaults off independently of credentials.
   Inspection and import count tunnels and affected hosts from the database (wire defaults in detail).
+- R-TQJ0F: Preferences carry optional voice shortcut, preamble and input device UID strings. The helm and GUI share
+  their validators, independent of the platform and which devices are connected.
 - R-X423Y: `farhelm_proto::gui_api::config_bundle` is the single shared home for the non-secret configuration-bundle
   JSON bodies; the manifest is decoded strictly, and a layout change bumps `FORMAT_VERSION`, which a reader refuses
   unless it equals its own (detail).
@@ -305,3 +312,27 @@ override (R-8AK1X). The bundle manifest is decoded strictly: an unknown field is
 build would misread bumps `FORMAT_VERSION`, which a reader refuses unless it equals its own.
 
 enforced_by: review
+
+### R-TQJ0F: Voice preferences
+
+`ui_channel::Preferences` omits unset strings on output and reads missing or null strings as unset.
+`farhelm_proto::voice` defines the checks for the three fields.
+
+- `voice_shortcut` (`VoiceShortcut`) defaults to Right Option. A lone modifier names the side (`left-` or `right-`) and
+  one of `option`, `command`, `control`, `shift`. A chord names its modifiers once each in `ctrl-alt-cmd-shift` order,
+  then the key, e.g. `ctrl-alt-k`. F5 through F12 also work alone. Bare printable keys, Shift alone with a printable key
+  and fixed shortcuts on either platform are reserved. An explicit Option or Control chord can take precedence over
+  typing a character or a terminal control sequence.
+- `voice_preamble` (`VoicePreamble`) defaults to `DEFAULT_VOICE_PREAMBLE`. It allows at most 2,000 ASCII letters,
+  digits, spaces and punctuation from `. , : ; ! ? ' " - _ ( ) /` in total and must contain at least one non-space. The
+  check includes leading and trailing bytes.
+- `voice_input_device_uid` (`VoiceInputDeviceUid`) is a nonempty CoreAudio UID of at most 512 bytes without control
+  characters. Unset follows the system default. A disconnected device keeps its UID.
+
+These fields belong to the embedded helm's GUI channel. They change neither the supervisor protocol nor the
+configuration bundle layout (R-X423Y).
+
+enforced_by: test:crates/farhelm-proto/src/voice.rs::voice_preferences_are_optional_strings,
+test:crates/farhelm-proto/src/voice.rs::shortcuts_preserve_typing_and_fixed_bindings,
+test:crates/farhelm-proto/src/voice.rs::preamble_is_one_bounded_line_of_prose,
+test:crates/farhelm-proto/src/voice.rs::device_uids_are_bounded_and_opaque, review

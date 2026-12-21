@@ -387,9 +387,10 @@ const HOST_COLUMNS: &[(&str, Column)] = &[
 
 /// The shared preference row's columns. The `Reset` ones are per-install or
 /// retired: what this machine last selected and visited, its last container
-/// host, its What's new baseline, its welcome, the retired workspace-trust
-/// memory, and tunnel consent, which each machine must give for itself
-/// (R-NM54E). [`write_preferences`] destructures [`Preferences`] the same way.
+/// host, its pinned microphone, its What's new baseline, its welcome, the
+/// retired workspace-trust memory, and tunnel consent, which each machine
+/// must give for itself (R-NM54E). [`write_preferences`] destructures
+/// [`Preferences`] the same way.
 const PREFERENCE_COLUMNS: &[(&str, Column)] = &[
     ("singleton", Carried),
     ("list_sort", Carried),
@@ -432,6 +433,9 @@ const PREFERENCE_COLUMNS: &[(&str, Column)] = &[
     ("antigravity_hook_hint_dismissed", Carried),
     ("check_announcements", Carried),
     ("idle_auto_suspend_minutes", Carried),
+    ("voice_shortcut", Carried),
+    ("voice_preamble", Carried),
+    ("voice_input_device_uid", Reset("NULL")),
 ];
 
 /// How a configuration bundle treats one registry row.
@@ -1040,6 +1044,15 @@ fn scrub(conn: &mut Connection, request: ExportConfigRequest) -> anyhow::Result<
             }
         }
     }
+    // A later release can reserve a shortcut that used to be available.
+    // Export the choices this build actually uses so it can import its own
+    // file. Read the scrubbed copy, where per-install values are already gone.
+    let mut preferences = read_preferences(&tx)?;
+    super::unset_invalid_voice_preferences(&mut preferences);
+    tx.execute(
+        "UPDATE preferences SET voice_shortcut = ?1, voice_preamble = ?2 WHERE singleton = 1",
+        params![preferences.voice_shortcut, preferences.voice_preamble],
+    )?;
     tx.commit()?;
     Ok(local_host_templates)
 }
@@ -2092,6 +2105,26 @@ fn decode_preferences(conn: &Connection) -> Result<Preferences, ConfigBundleErro
         )?;
         preferences.open_extensions = Some(list.normalized());
     }
+    // Validate the stored strings before the live reader's fallback to
+    // defaults can hide an invalid binding or preamble. A microphone UID
+    // belongs to one installation and a scrubbed bundle never carries one.
+    if let Some(raw) = &preferences.voice_shortcut {
+        refuse(
+            farhelm_proto::voice::VoiceShortcut::parse(raw),
+            "the bundle's voice dictation shortcut is not valid",
+        )?;
+    }
+    if let Some(raw) = &preferences.voice_preamble {
+        refuse(
+            farhelm_proto::voice::VoicePreamble::parse(raw),
+            "the bundle's voice dictation preamble is not valid",
+        )?;
+    }
+    if preferences.voice_input_device_uid.is_some() {
+        return Err(ConfigBundleError::Invalid(
+            "the bundle contains a pinned microphone",
+        ));
+    }
     let mut names = BTreeSet::new();
     if !preferences.template_shortcuts.iter().all(|(key, name)| {
         key.len() == 1
@@ -2718,7 +2751,7 @@ const PREFERENCES_UPDATE: &str = "UPDATE preferences SET tunnel_consent = NULL, 
      open_extensions = ?20, quick_launch_template = ?21, template_shortcuts = ?22, feedback_contact = ?23, \
      terminal_link_click = ?24, appearance = ?25, sidebar_width = ?26, host_rail_open = ?27, \
      sound_waiting = ?28, sound_approval = ?29, sound_turn_finished = ?30, terminal_text_size = ?31, \
-     sound_ssh_sign_in = ?32, idle_auto_suspend_minutes = ?33 WHERE singleton = 1";
+     sound_ssh_sign_in = ?32, idle_auto_suspend_minutes = ?33, voice_shortcut = ?34, voice_preamble = ?35 WHERE singleton = 1";
 
 /// Replace the destination's portable configuration with `loaded`'s inside
 /// `tx`. The caller has checked the blockers in the same transaction and
@@ -3006,6 +3039,7 @@ fn write_preferences(tx: &Transaction<'_>, preferences: Preferences) -> Result<(
         visit_history: _,
         welcome_seen: _,
         last_whats_new_release: _,
+        voice_input_device_uid: _,
         // Retired: never written by any patch.
         remembered_workspace_trust: _,
         // Each machine consents for itself (R-NM54E); reset below.
@@ -3046,6 +3080,8 @@ fn write_preferences(tx: &Transaction<'_>, preferences: Preferences) -> Result<(
         terminal_text_size,
         sound_ssh_sign_in,
         idle_auto_suspend_minutes,
+        voice_shortcut,
+        voice_preamble,
     } = preferences;
     tx.execute(PREFERENCES_ROW_INSERT, [])?;
     tx.execute(
@@ -3084,6 +3120,8 @@ fn write_preferences(tx: &Transaction<'_>, preferences: Preferences) -> Result<(
             terminal_text_size,
             sound_ssh_sign_in,
             idle_auto_suspend_minutes,
+            voice_shortcut,
+            voice_preamble,
         ],
     )?;
     Ok(())
@@ -3213,6 +3251,7 @@ mod tests {
                      idle_auto_suspend_minutes = 43,
                      feedback_contact = 'me@example.com', template_shortcuts = '{{\"1\":\"local-run\"}}',
                      quick_launch_template = 'local-run', last_selected = 'selected-SENTINEL',
+                     voice_shortcut = 'f8', voice_preamble = 'Listen carefully:', voice_input_device_uid = 'mic-SENTINEL',
                      visit_history = '[\"visit-SENTINEL\"]', tunnel_consent = 1, welcome_seen = 1,
                      last_whats_new_release = 'release-SENTINEL', last_container_host = {environment},
                      remembered_workspace_trust = 1 WHERE singleton = 1;
@@ -3251,6 +3290,10 @@ mod tests {
                 uuid::Uuid::new_v4(),
                 uuid::Uuid::new_v4(),
             ),
+        );
+        assert_eq!(
+            one::<String>(store, "SELECT voice_input_device_uid FROM preferences"),
+            "mic-SENTINEL"
         );
         SourceIds { ssh }
     }
@@ -3383,6 +3426,7 @@ mod tests {
                      VALUES ('dest-token', '\"github_token\"', 'dest-secret', 1, 1, 1, '{}');
                  INSERT OR IGNORE INTO preferences (singleton) VALUES (1);
                  UPDATE preferences SET list_sort = 'created', last_selected = 'dest-selected',
+                     voice_input_device_uid = 'dest-mic',
                      visit_history = '[\"dest-visit\"]', tunnel_consent = 1, welcome_seen = 1,
                      last_whats_new_release = '1.2.3', last_container_host = 99, remembered_workspace_trust = 0
                      WHERE singleton = 1;
@@ -4108,13 +4152,49 @@ mod tests {
         assert_eq!(kept, (1, 1));
     }
 
-    /// Why: some preferences describe this machine rather than the user's
-    /// choices (what it last showed, its What's new baseline, its welcome), and
-    /// tunnel consent must be given on each machine (R-NM54E).
-    /// Portable preferences including a custom idle timeout arrive. Last selection, visit history,
-    /// last container host, What's new baseline, welcome and the retired
-    /// workspace-trust column keep the destination's values; tunnel consent is
-    /// reset; automatic updates being off is reported for the caller.
+    /// A shortcut may have become reserved since the user saved it.
+    /// The live helm falls back to defaults for rejected settings. Its
+    /// own export must still import with those defaults, leaving the
+    /// original row intact.
+    #[farhelm_testtrace::test]
+    async fn export_carries_effective_voice_preferences() {
+        let (_source_dir, source) = store().await;
+        populate_source(&source);
+        exec(
+            &source,
+            "UPDATE preferences SET voice_shortcut = 'cmd-n', voice_preamble = 'bad' || char(10)",
+        );
+        let raw = || read_preferences(&source.conn().lock()).expect("stored preferences");
+        let stored = raw();
+        assert_eq!(stored.voice_shortcut.as_deref(), Some("cmd-n"));
+        assert_eq!(stored.voice_preamble.as_deref(), Some("bad\n"));
+        let live = source.preferences().await.expect("live preferences");
+        assert_eq!(live.voice_shortcut, None);
+        assert_eq!(live.voice_preamble, None);
+
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
+        let (_dest_dir, destination) = store().await;
+        import(&destination, &bundle.bytes).await;
+        let imported = destination
+            .preferences()
+            .await
+            .expect("imported preferences");
+        assert_eq!(imported.voice_shortcut, live.voice_shortcut);
+        assert_eq!(imported.voice_preamble, live.voice_preamble);
+        let after = raw();
+        assert_eq!(after.voice_shortcut, stored.voice_shortcut);
+        assert_eq!(after.voice_preamble, stored.voice_preamble);
+    }
+
+    /// The dictation shortcut and preamble travel with other portable
+    /// preferences, including a custom idle timeout. The microphone UID identifies local hardware, so the
+    /// destination keeps its own pin along with its last selection, visits,
+    /// last container host, What's new baseline, welcome and retired trust
+    /// memory. Tunnel consent resets (R-NM54E) and the caller learns that
+    /// automatic updates are off.
     #[farhelm_testtrace::test]
     async fn import_keeps_per_install_preferences_and_resets_tunnel_consent() {
         let moved = moved(false, Some("dest-identity")).await;
@@ -4123,6 +4203,15 @@ mod tests {
         assert_eq!(preferences.list_sort.as_deref(), Some("title"));
         assert_eq!(preferences.compact, Some(true));
         assert_eq!(preferences.idle_auto_suspend_minutes, Some(43));
+        assert_eq!(preferences.voice_shortcut.as_deref(), Some("f8"));
+        assert_eq!(
+            preferences.voice_preamble.as_deref(),
+            Some("Listen carefully:")
+        );
+        assert_eq!(
+            preferences.voice_input_device_uid.as_deref(),
+            Some("dest-mic")
+        );
         assert_eq!(
             preferences.feedback_contact.as_deref(),
             Some("me@example.com")
@@ -4719,6 +4808,7 @@ mod tests {
     /// own credential choices) loads, imports its hosts and preferences, and
     /// the imported host has no credential choices or outbound tunnels.
     /// A bundle predating idle auto-suspend leaves its timeout unset.
+    /// The missing voice settings restore defaults and leave the local mic pinned.
     #[farhelm_testtrace::test]
     async fn an_older_bundle_is_migrated_on_a_temporary_copy() {
         let (_source_dir, source) = store().await;
@@ -4729,7 +4819,10 @@ mod tests {
             .expect("export");
         let older = rewrite(&bundle.bytes, |conn, manifest| {
             conn.execute_batch(
-                "ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
+                "ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
+                 ALTER TABLE preferences DROP COLUMN voice_preamble;
+                 ALTER TABLE preferences DROP COLUMN voice_shortcut;
+                 ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
                  ALTER TABLE hosts RENAME COLUMN environment_suspended_at TO tensorlake_suspended_at;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts DROP COLUMN tunnels_json;
@@ -4746,8 +4839,20 @@ mod tests {
         drop(conn);
 
         let destination = destination(Some("dest-identity")).await;
+        exec(
+            &destination.store,
+            "UPDATE preferences SET voice_shortcut = 'f8', voice_preamble = 'Old prompt:'",
+        );
+        let before = destination.store.preferences().await.expect("preferences");
+        assert_eq!(before.voice_shortcut.as_deref(), Some("f8"));
+        assert_eq!(before.voice_preamble.as_deref(), Some("Old prompt:"));
+        assert_eq!(before.voice_input_device_uid.as_deref(), Some("dest-mic"));
         import(&destination.store, &older).await;
         let store = &destination.store;
+        let after = store.preferences().await.expect("preferences");
+        assert_eq!(after.voice_shortcut, None);
+        assert_eq!(after.voice_preamble, None);
+        assert_eq!(after.voice_input_device_uid, before.voice_input_device_uid);
         // Read before the query below: it holds the connection's lock.
         assert_eq!(
             store.preferences().await.unwrap().idle_auto_suspend_minutes,
@@ -5124,12 +5229,10 @@ mod tests {
         }
     }
 
-    /// Why: a refusal is shown to the user and logged, and the value that
-    /// failed may be a secret or untrusted text; decoder messages quote what
-    /// they read (R-TD045, R-B0G9T).
-    /// Specifies: a bundle whose credential secret, ntfy token, template field
-    /// name or feedback contact is invalid is refused as invalid, and the
-    /// refusal's text contains none of the planted value.
+    /// A refusal reaches the user and the log. Decoder messages can quote
+    /// secrets or other untrusted text (R-TD045, R-B0G9T). Reject invalid
+    /// credentials, ntfy tokens, template fields, voice settings and
+    /// feedback contacts without repeating the planted value.
     #[farhelm_testtrace::test]
     async fn refusals_never_echo_bundle_values() {
         let (_source_dir, source) = store().await;
@@ -5141,33 +5244,52 @@ mod tests {
             })
             .await
             .expect("export");
-        let edits: [(&str, &str); 4] = [
+        let edits = [
+            (
+                "voice shortcut",
+                "UPDATE preferences SET voice_shortcut = 'SECRET-planted'",
+                "the bundle's voice dictation shortcut is not valid",
+            ),
+            (
+                "voice preamble",
+                "UPDATE preferences SET voice_preamble = 'SECRET-planted' || char(10)",
+                "the bundle's voice dictation preamble is not valid",
+            ),
+            (
+                "pinned microphone",
+                "UPDATE preferences SET voice_input_device_uid = 'SECRET-planted'",
+                "the bundle contains a pinned microphone",
+            ),
             (
                 "credential",
                 "UPDATE credentials SET secret = 'bad SECRET-planted'",
+                "a credential in the bundle has a value that is not valid",
             ),
             (
                 "ntfy token",
                 "UPDATE ntfy_alerts SET config = json_set(config, '$.token', 'bad SECRET-planted')",
+                "the bundle's ntfy settings are not valid",
             ),
             (
                 "template",
                 "UPDATE launch_templates SET fields_json = '{\"SECRET-planted\":1}' WHERE name = 'retired'",
+                "the bundle's launch templates could not be read",
             ),
             (
                 "feedback contact",
                 "UPDATE preferences SET feedback_contact = 'SECRET-planted' || hex(zeroblob(4096))",
+                "the bundle's feedback contact is too long",
             ),
         ];
-        for (case, sql) in edits {
+        for (case, sql, expected) in edits {
             let bad = rewrite(&bundle.bytes, |conn, _| {
-                conn.execute_batch(sql).expect("plant")
+                assert!(conn.execute(sql, []).expect("plant") > 0, "{case}");
             });
             let error = refusal(load(&source, &bad).await);
-            assert!(
-                matches!(error, ConfigBundleError::Invalid(_)),
-                "{case}: expected an invalid-configuration refusal, got {error:?}"
-            );
+            match error {
+                ConfigBundleError::Invalid(message) => assert_eq!(message, expected, "{case}"),
+                other => panic!("{case}: expected an invalid-configuration refusal, got {other:?}"),
+            }
             assert!(
                 !error.to_string().contains("SECRET-planted"),
                 "{case}: the refusal echoed the planted value"

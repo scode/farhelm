@@ -119,8 +119,9 @@ session-confirmation opt-out; the quick-launch naming choice; terminal-frame col
 types; automatic remote-host updates; and whether host setup or host removal confirmation should be skipped after an
 explicit permanent answer. The idle auto-suspend timeout for billed environments is shared too. Appearance, sidebar
 width, terminal text size, rail expansion, the sound switches, Announcements and upgrade-highlight dismissals are shared
-helm preferences too (their own parts). The list is not exhaustive: a feature part that makes a choice a helm preference
-adds it.
+helm preferences too (their own parts). Voice dictation shares its shortcut, preamble and pinned microphone through the
+helm. Only the shortcut and preamble travel in a configuration export (R-CC2S1). The list is not exhaustive: a feature
+part that makes a choice a helm preference adds it.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,

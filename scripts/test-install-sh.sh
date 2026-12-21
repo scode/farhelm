@@ -624,6 +624,20 @@ check "Linux refusal matches the approved text" [ "$ERR" = "$LINUX_REFUSAL" ]
 # ===========================================================================
 MAC_TOOLS="$TOOLCHAIN_FULL"
 
+# macOS needs a nonempty string to show in the permission prompt. Parse
+# the installed plist so a stray key or a value of the wrong type fails.
+assert_microphone_description() {
+  python3 - "$1/Contents/Info.plist" <<'PY'
+import plistlib
+import sys
+
+with open(sys.argv[1], "rb") as source:
+    description = plistlib.load(source).get("NSMicrophoneUsageDescription")
+if not isinstance(description, str) or not description.strip():
+    sys.exit(f"Missing or invalid microphone usage description in {sys.argv[1]}")
+PY
+}
+
 # assert_current_record HOME -- the app's ownership record starts with what
 # older installers read ("farhelm-app-v2", NUL, the canonical path of HOME's
 # Terminal link, NUL) and then says the installation is complete: a 32-digit
@@ -788,6 +802,7 @@ check "fresh install: Info.plist points CFBundleExecutable at farhelm-desktop" \
   contains "$(cat "$APP1/Contents/Info.plist")" "<key>CFBundleExecutable</key>
 	<string>farhelm-desktop</string>"
 check "fresh install: Info.plist carries the version" contains "$(cat "$APP1/Contents/Info.plist")" "<string>1.2.3</string>"
+check "fresh install: Info.plist explains microphone use" assert_microphone_description "$APP1"
 check "fresh install: the icon is the archive's" \
   [ "$(cat "$APP1/Contents/Resources/Farhelm.icns")" = "fake icns: farhelm-desktop 1.2.3" ]
 check "fresh install: the ownership record names the Terminal link" assert_current_record "$HOME1"
@@ -860,6 +875,21 @@ echo
 echo "== update: a new release, side by side =="
 APP1_DESKTOP_INODE=$(stat -c %i "$APP1/Contents/MacOS/farhelm-desktop")
 APP1_INODES="$(stat -c %i "$APP1") $(stat -c %i "$APP1/Contents")"
+# Model an upgrade from before voice prompts. Otherwise an update that
+# preserved the old usage description could pass without writing one.
+check "new-release update: start without a microphone key" python3 - "$APP1/Contents/Info.plist" <<'PY'
+import plistlib
+import sys
+
+with open(sys.argv[1], "rb") as source:
+    info = plistlib.load(source)
+del info["NSMicrophoneUsageDescription"]
+with open(sys.argv[1], "wb") as target:
+    plistlib.dump(info, target)
+with open(sys.argv[1], "rb") as source:
+    if "NSMicrophoneUsageDescription" in plistlib.load(source):
+        sys.exit("Fixture still has a microphone usage description")
+PY
 run_install "$MAC_TOOLS" "$HOME1" "$BASE/good-v2" 1.2.4
 check "new-release update exits 0" [ "$RC" -eq 0 ]
 check "new-release update reports ready" contains "$OUT" "Farhelm 1.2.4 is ready."
@@ -874,6 +904,7 @@ check "new-release update: the app folder itself is never replaced" \
 check "new-release update: the main program was renamed over, not rewritten" \
   [ "$(stat -c %i "$APP1/Contents/MacOS/farhelm-desktop")" != "$APP1_DESKTOP_INODE" ]
 check "new-release update: Info.plist names the new version" contains "$(cat "$APP1/Contents/Info.plist")" "<string>1.2.4</string>"
+check "new-release update: Info.plist explains microphone use" assert_microphone_description "$APP1"
 check "new-release update: the icon is the new release's" \
   [ "$(cat "$APP1/Contents/Resources/Farhelm.icns")" = "fake icns: farhelm-desktop 1.2.4" ]
 check "new-release update: the Terminal reaches the new version" \

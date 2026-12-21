@@ -373,7 +373,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 113;
+pub(crate) const SCHEMA_VERSION: i64 = 114;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -476,6 +476,26 @@ fn add_suspension_columns(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> 
     )?;
     if !present {
         tx.execute_batch("ALTER TABLE preferences ADD COLUMN idle_auto_suspend_minutes INTEGER;")?;
+    }
+    Ok(())
+}
+
+/// The voice dictation choices, all unset until the user picks one. Both
+/// schema paths append them after the idle timeout, so a fresh database and
+/// an upgraded one order the preference columns alike, which bundle import
+/// requires. Some historical fixtures rewind only the version, so a column
+/// that is already present keeps its stored choice.
+fn add_voice_columns(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
+    for name in ["voice_shortcut", "voice_preamble", "voice_input_device_uid"] {
+        let present: bool = tx.query_row(
+            "SELECT count(*) != 0 FROM pragma_table_info('preferences') WHERE name = ?1",
+            [name],
+            |row| row.get(0),
+        )?;
+        if !present {
+            tx.execute_batch(&format!("ALTER TABLE preferences ADD COLUMN {name} TEXT;"))
+                .with_context(|| format!("adding preferences.{name}"))?;
+        }
     }
     Ok(())
 }
@@ -2155,6 +2175,27 @@ pub struct PreferencePatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub idle_auto_suspend_minutes: Option<Option<i64>>,
+    /// Clearing the trigger restores the desktop's platform default.
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub voice_shortcut: Option<Option<String>>,
+    /// Null follows the product default even if a later release changes the wording.
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub voice_preamble: Option<Option<String>>,
+    /// Null follows the system default. A pin survives a disconnected microphone.
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub voice_input_device_uid: Option<Option<String>>,
     #[serde(
         default,
         deserialize_with = "double_option",
@@ -3464,6 +3505,7 @@ pub struct HelmStore {
 /// - 111: refresh tokenless Claude endpoints on both recipe and ordinary SSH hosts.
 /// - 112: ordinary SSH hosts' outbound tunnels. See [`HOST_TUNNELS_COLUMN`].
 /// - 113: shared suspension time and cause, and a portable idle timeout.
+/// - 114: voice dictation preferences, all unset on upgrade.
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -3817,7 +3859,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 113;",
+              PRAGMA user_version = 114;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -3843,6 +3885,8 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         add_missing_host_columns(&tx, &[HOST_TUNNELS_COLUMN])
             .context("adding ordinary SSH host outbound tunnels")?;
         add_suspension_columns(&tx)?;
+        // After the idle timeout, matching schema 114's migration order.
+        add_voice_columns(&tx)?;
         tx.execute_batch(repository_history::SCHEMA)
             .context("creating global repository history")?;
         tx.execute(
@@ -5999,6 +6043,12 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
             .context("migrating helm.db to schema version 113")?;
         version = 113;
     }
+    if version == 113 {
+        add_voice_columns(&tx)?;
+        tx.execute_batch("PRAGMA user_version = 114;")
+            .context("migrating helm.db to schema version 114")?;
+        version = 114;
+    }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
         // release the write lock cleanly rather than leaving it to an
@@ -6903,25 +6953,54 @@ impl HelmStore {
     /// "Unset" and "absent row" deliberately read the same: a client seeds
     /// its list order and auto-select from whatever comes back. A new release
     /// installation starts with an upgrade highlights baseline in the row.
+    /// Each invalid voice choice reads as unset independently so a stale
+    /// shortcut, for example, cannot silently unpin a microphone.
     pub async fn preferences(&self) -> anyhow::Result<Preferences> {
-        self.conn
+        let mut prefs = self
+            .conn
             .call(
                 "preference read task panicked",
                 move |conn: &mut Connection| read_preferences(conn),
             )
-            .await
+            .await?;
+        unset_invalid_voice_preferences(&mut prefs);
+        Ok(prefs)
     }
 }
 
-/// The preference row as [`HelmStore::preferences`] reads it, from any
-/// connection holding this schema: the live store's, and a configuration
-/// bundle's temporary copy (`config_bundle`). A bundle can require stricter
-/// validation before this read turns an invalid value into an unset field.
+/// Live reads and exports leave each invalid voice field unset so the client
+/// can supply its default. A shortcut can become reserved after an upgrade.
+/// Exporting it verbatim would make this build refuse its own export.
+fn unset_invalid_voice_preferences(prefs: &mut Preferences) {
+    use farhelm_proto::voice::{VoiceInputDeviceUid, VoicePreamble, VoiceShortcut};
+
+    prefs.voice_shortcut = prefs
+        .voice_shortcut
+        .take()
+        .filter(|value| VoiceShortcut::parse(value).is_ok());
+    prefs.voice_preamble = prefs
+        .voice_preamble
+        .take()
+        .filter(|value| VoicePreamble::parse(value).is_ok());
+    prefs.voice_input_device_uid = prefs
+        .voice_input_device_uid
+        .take()
+        .filter(|value| VoiceInputDeviceUid::parse(value).is_ok());
+}
+
+/// The stored preference row, from any connection holding this schema: the
+/// live store's, and a configuration bundle's temporary copy
+/// (`config_bundle`). The live helm and bundle import share the same
+/// fallbacks for unknown words so import can't accept a choice the live
+/// reader would misinterpret. A bundle can require stricter validation before
+/// this read turns an invalid value into an unset field. Keep the voice fields
+/// verbatim here: import must reject invalid values before
+/// [`unset_invalid_voice_preferences`] could hide them.
 fn read_preferences(conn: &Connection) -> anyhow::Result<Preferences> {
     conn
                 .query_row(
                     "SELECT list_sort, last_selected, compact, remembered_permissions, codex_trust_hint_dismissed, skip_host_remove_confirmation, skip_host_setup_confirmation, feedback_contact, terminal_link_click, skip_session_confirmations, quick_launch_template, template_shortcuts, welcome_seen, claude_trust_hint_dismissed, tunnel_consent, name_session_on_quick_launch, muse_trust_hint_dismissed, pi_trust_hint_dismissed, color_terminal_frames, remembered_wrapper_prefixes, open_extensions, visit_history, auto_update_remote_hosts, last_container_host, \
-                            appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements, idle_auto_suspend_minutes \
+                            appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements, idle_auto_suspend_minutes, voice_shortcut, voice_preamble, voice_input_device_uid \
                      FROM preferences WHERE singleton = 1",
                     [],
                     |row| {
@@ -6965,6 +7044,9 @@ fn read_preferences(conn: &Connection) -> anyhow::Result<Preferences> {
                             antigravity_hook_hint_dismissed: row.get(36)?,
                             check_announcements: row.get(37)?,
                             idle_auto_suspend_minutes: row.get::<_, Option<i64>>(38)?.and_then(idle_auto_suspend_minutes),
+                            voice_shortcut: row.get(39)?,
+                            voice_preamble: row.get(40)?,
+                            voice_input_device_uid: row.get(41)?,
                             list_sort: row.get(0)?,
                             last_selected: row.get(1)?,
                             visit_history: serde_json::from_str(&row.get::<_, String>(21)?)
@@ -7145,8 +7227,8 @@ impl HelmStore {
                 .execute(
                     "INSERT INTO preferences \
                          (singleton, list_sort, last_selected, compact, remembered_permissions, codex_trust_hint_dismissed, skip_host_remove_confirmation, skip_host_setup_confirmation, feedback_contact, terminal_link_click, skip_session_confirmations, quick_launch_template, template_shortcuts, welcome_seen, claude_trust_hint_dismissed, tunnel_consent, name_session_on_quick_launch, muse_trust_hint_dismissed, pi_trust_hint_dismissed, color_terminal_frames, open_extensions, visit_history, auto_update_remote_hosts, \
-                          appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements, idle_auto_suspend_minutes) \
-                     VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?19, ?21, ?23, ?25, ?27, ?29, ?31, ?33, ?35, ?37, ?39, ?41, ?42, ?44, ?46, ?48, ?50, ?52, ?54, ?56, ?58, ?60, ?62, ?64, ?66, ?68, ?70, ?72) \
+                          appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements, idle_auto_suspend_minutes, voice_shortcut, voice_preamble, voice_input_device_uid) \
+                     VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?19, ?21, ?23, ?25, ?27, ?29, ?31, ?33, ?35, ?37, ?39, ?41, ?42, ?44, ?46, ?48, ?50, ?52, ?54, ?56, ?58, ?60, ?62, ?64, ?66, ?68, ?70, ?72, ?74, ?76, ?78) \
                      ON CONFLICT (singleton) DO UPDATE SET \
                          list_sort = CASE WHEN ?10 THEN excluded.list_sort ELSE list_sort END, \
                          last_selected = CASE WHEN ?11 THEN excluded.last_selected \
@@ -7189,7 +7271,10 @@ impl HelmStore {
                          grok_hook_hint_dismissed = CASE WHEN ?67 THEN excluded.grok_hook_hint_dismissed ELSE grok_hook_hint_dismissed END, \
                          antigravity_hook_hint_dismissed = CASE WHEN ?69 THEN excluded.antigravity_hook_hint_dismissed ELSE antigravity_hook_hint_dismissed END, \
                          check_announcements = CASE WHEN ?71 THEN excluded.check_announcements ELSE check_announcements END, \
-                         idle_auto_suspend_minutes = CASE WHEN ?73 THEN excluded.idle_auto_suspend_minutes ELSE idle_auto_suspend_minutes END",
+                         idle_auto_suspend_minutes = CASE WHEN ?73 THEN excluded.idle_auto_suspend_minutes ELSE idle_auto_suspend_minutes END, \
+                         voice_shortcut = CASE WHEN ?75 THEN excluded.voice_shortcut ELSE voice_shortcut END, \
+                         voice_preamble = CASE WHEN ?77 THEN excluded.voice_preamble ELSE voice_preamble END, \
+                         voice_input_device_uid = CASE WHEN ?79 THEN excluded.voice_input_device_uid ELSE voice_input_device_uid END",
                     rusqlite::params![
                         sort,
                         selected,
@@ -7264,6 +7349,12 @@ impl HelmStore {
                         patch.check_announcements.is_some(),
                         patch.idle_auto_suspend_minutes.flatten(),
                         patch.idle_auto_suspend_minutes.is_some(),
+                        patch.voice_shortcut.as_ref().and_then(|v| v.as_deref()),
+                        patch.voice_shortcut.is_some(),
+                        patch.voice_preamble.as_ref().and_then(|v| v.as_deref()),
+                        patch.voice_preamble.is_some(),
+                        patch.voice_input_device_uid.as_ref().and_then(|v| v.as_deref()),
+                        patch.voice_input_device_uid.is_some(),
                     ],
                 )
                 .context("writing the client preference")?;
@@ -16241,6 +16332,9 @@ mod tests {
                 show_whats_new: None,
                 check_announcements: None,
                 idle_auto_suspend_minutes: None,
+                voice_shortcut: None,
+                voice_preamble: None,
+                voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
@@ -16294,6 +16388,9 @@ mod tests {
                 show_whats_new: None,
                 check_announcements: None,
                 idle_auto_suspend_minutes: None,
+                voice_shortcut: None,
+                voice_preamble: None,
+                voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
@@ -16346,6 +16443,9 @@ mod tests {
                 show_whats_new: None,
                 check_announcements: None,
                 idle_auto_suspend_minutes: None,
+                voice_shortcut: None,
+                voice_preamble: None,
+                voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
@@ -16447,6 +16547,9 @@ mod tests {
                 show_whats_new: None,
                 check_announcements: None,
                 idle_auto_suspend_minutes: None,
+                voice_shortcut: None,
+                voice_preamble: None,
+                voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
@@ -19660,7 +19763,10 @@ mod tests {
         {
             let conn = store.conn.lock();
             conn.execute_batch(
-                "ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
+                "ALTER TABLE preferences DROP COLUMN voice_shortcut;
+                 ALTER TABLE preferences DROP COLUMN voice_preamble;
+                 ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
+                 ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts RENAME COLUMN environment_suspended_at TO tensorlake_suspended_at;
                  PRAGMA user_version = 112;",
@@ -19756,6 +19862,75 @@ mod tests {
         assert_eq!(pair(), (Some(20), Some("idle".into())));
         assert!(store.set_environment_suspension(host, None).await.unwrap());
         assert_eq!(pair(), (None, None));
+    }
+
+    /// An upgrade must leave all three choices at their defaults without
+    /// losing other preferences. Bundle import requires the resulting schema
+    /// to match one created from scratch, including column order.
+    #[farhelm_testtrace::test]
+    async fn schema_114_adds_unset_voice_preferences() {
+        let (dir, store) = fresh_store().await;
+        store
+            .update_preferences(PreferencePatch {
+                compact: Some(Some(true)),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let before = store.preferences().await.unwrap();
+        assert_eq!(before.compact, Some(true));
+        assert_eq!(before.voice_shortcut, None);
+        assert_eq!(before.voice_preamble, None);
+        assert_eq!(before.voice_input_device_uid, None);
+        let schema = schema_objects(&store.conn.lock());
+        {
+            let conn = store.conn.lock();
+            conn.execute_batch(
+                "ALTER TABLE preferences DROP COLUMN voice_shortcut;
+                 ALTER TABLE preferences DROP COLUMN voice_preamble;
+                 ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
+                 PRAGMA user_version = 113;",
+            )
+            .unwrap();
+            let columns: i64 = conn.query_row(
+                "SELECT count(*) FROM pragma_table_info('preferences') WHERE name GLOB 'voice_*'",
+                [],
+                |row| row.get(0),
+            ).unwrap();
+            assert_eq!(columns, 0);
+        }
+        drop(store);
+        let migrated = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        assert_eq!(migrated.schema_version, SCHEMA_VERSION);
+        assert_eq!(schema_objects(&migrated.conn.lock()), schema);
+        assert_eq!(migrated.preferences().await.unwrap(), before);
+    }
+
+    /// A value left by a different build may fail today's validation. The
+    /// client must still get the rest of the row, while the bundle validator
+    /// needs the original values so it can refuse a bad import.
+    #[farhelm_testtrace::test]
+    async fn invalid_voice_preferences_read_as_unset() {
+        let (_dir, store) = fresh_store().await;
+        store
+            .update_preferences(PreferencePatch {
+                compact: Some(Some(true)),
+                voice_shortcut: Some(Some("x".into())),
+                voice_preamble: Some(Some("unsafe\ntext".into())),
+                voice_input_device_uid: Some(Some("bad\tuid".into())),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let raw = read_preferences(&store.conn.lock()).unwrap();
+        assert_eq!(raw.voice_shortcut.as_deref(), Some("x"));
+        assert_eq!(raw.voice_preamble.as_deref(), Some("unsafe\ntext"));
+        assert_eq!(raw.voice_input_device_uid.as_deref(), Some("bad\tuid"));
+        let live = store.preferences().await.unwrap();
+        assert_eq!(live.compact, Some(true));
+        assert_eq!(live.voice_shortcut, None);
+        assert_eq!(live.voice_preamble, None);
+        assert_eq!(live.voice_input_device_uid, None);
     }
 
     /// An upgrade must never give an existing host access to a local service.
@@ -20346,6 +20521,9 @@ mod tests {
              ALTER TABLE preferences DROP COLUMN antigravity_hook_hint_dismissed;
              ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
              ALTER TABLE preferences DROP COLUMN check_announcements;
+             ALTER TABLE preferences DROP COLUMN voice_shortcut;
+             ALTER TABLE preferences DROP COLUMN voice_preamble;
+             ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
              ALTER TABLE checkout_config DROP COLUMN grok_hook_setup;
              ALTER TABLE checkout_config DROP COLUMN antigravity_hook_setup;",
         )
@@ -21931,6 +22109,9 @@ mod tests {
                 show_whats_new: None,
                 check_announcements: None,
                 idle_auto_suspend_minutes: None,
+                voice_shortcut: None,
+                voice_preamble: None,
+                voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
@@ -22034,6 +22215,9 @@ mod tests {
                 show_whats_new: None,
                 check_announcements: None,
                 idle_auto_suspend_minutes: None,
+                voice_shortcut: None,
+                voice_preamble: None,
+                voice_input_device_uid: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,

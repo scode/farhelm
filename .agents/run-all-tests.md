@@ -108,7 +108,7 @@ second clippy run on floating stable is needed.
   sweep runs `test-install-sh.sh` only under the host's GNU userland). Both runs include the installer's scenario-scoped
   request counts and diagnostics for unexpected requests in refused `/latest` cases, plus legacy upgrade-floor refusal,
   dedicated status propagation, preservation of the old app and command files, and a start witness for custom report
-  forwarding after the version claim succeeds.
+  forwarding after the version claim succeeds. Both check the microphone usage description on fresh install and update.
 - `dprint check`
 - `python3 -B deflake/test-deflake.py` (deflake tooling, including state-root ownership and sweep base ancestry). The
   recorder's own tests are listed below.

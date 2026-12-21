@@ -81,8 +81,8 @@ what it holds, and how durable a write is once it returns.
   schema 0 or newer, and refuses with fixed text that names no bundle value but the manifest's validated version
   (detail).
 - R-YQD2C: An import replaces portable configuration, including validated ordinary SSH host outbound tunnels, in one
-  transaction, keeping this installation's identity, own host and its grants, and per-install state; environment hosts,
-  recipe artifacts or live work block it (detail).
+  transaction, keeping this installation's identity, own host and its grants, and per-install state except tunnel
+  consent, which it resets; environment hosts, recipe artifacts or live work block it (detail).
 
 ## Rules
 
@@ -200,9 +200,10 @@ Never exported: the registry namespace, the creation build, entry UUIDs, the exp
 permission grants, credential incarnations, sign-in, session, viewer-state, launch, folder and environment history,
 Podman claim, notice and announcement rows, environment hosts, recipe state, provider and delivery columns, and the
 per-install preferences (last selection, visit history, last container host, What's new baseline, welcome, the retired
-workspace-trust memory and tunnel consent). SSH hosts keep their identities, so the importing helm verifies each and
-offers Take over. A template bound to an environment host is bound to the unmatchable `host-not-exported`. App-level
-files and the Tensorlake SSH key are never part of a bundle. An export over the import caps is refused.
+workspace-trust memory, pinned voice input device and tunnel consent). SSH hosts keep their identities, so the importing
+helm verifies each and offers Take over. A template bound to an environment host is bound to the unmatchable
+`host-not-exported`. App-level files and the Tensorlake SSH key are never part of a bundle. An export over the import
+caps is refused.
 
 Unless the user opts into exporting ordinary SSH host outbound tunnels, the scrub sets `hosts.tunnels_json` to NULL.
 This leaves the mappings in recipes alone.
@@ -255,8 +256,9 @@ review
 
 ### R-YQD2C: Importing replaces the configuration
 
-One immediate transaction at FULL sync (R-7D4YH) replaces preferences, every ordinary SSH host, checkout settings and
-overrides, launch templates, custom agents, credentials, recipes, ntfy and Tensorlake settings and recent GitHub
+One immediate transaction at FULL sync (R-7D4YH) replaces preferences other than the per-install ones R-YDKKK lists
+(those keep this installation's values, except that tunnel consent is reset), every ordinary SSH host, checkout settings
+and overrides, launch templates, custom agents, credentials, recipes, ntfy and Tensorlake settings and recent GitHub
 repositories. This machine's own row keeps its ID, entry UUID, identity and permission grants (they judged another
 install, R-SFYZQ) and takes the bundle's alias and appearance. An automatic remote update choice the bundle leaves unset
 keeps the destination's (R-6V7AK). Replaced SSH hosts take their dependent rows with them, and groups they empty are
