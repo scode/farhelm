@@ -9,6 +9,9 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-20 (R-K9N6P): The maintainer requires documented interfaces intended for the integration across all direct
+  harnesses, even when that leaves a feature unavailable. Audit existing Antigravity assumptions in the first planning
+  round and bring unsupported behavior back to the maintainer before changing it.
 - 2026-12-20 (R-PKRT6, R-K8ZS0): The maintainer chose a count below the notices bell and above Hosts for all registered
   billed environments running or possibly billing, including standalone hosts. A press goes to Hosts. There is no
   separate popover or second set of controls. Source: `disposable-visibility-and-vocab`.
