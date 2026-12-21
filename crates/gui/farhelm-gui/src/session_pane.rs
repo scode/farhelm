@@ -124,7 +124,9 @@
 //!   session open is not evidence, so nothing is sent until the user does something; nor is anything sent for events
 //!   elsewhere in the window, behind a dialog over the pane, or in another window. The listeners are passive: they run
 //!   in the capture phase, before the terminal (whose wheel handler stops propagation) sees the event, and take
-//!   nothing from it. They are throttled per session to one signal every [`INTERACTION_GAP`], trailing edge: a burst
+//!   nothing from it. Dictation can consume the shortcut and Escape before capture, and a lone modifier never
+//!   generates a key-down. For these presses the voice handlers check the pane's key context and report here too.
+//!   All sources share one throttle per session, one signal every [`INTERACTION_GAP`], trailing edge: a burst
 //!   (a trackpad scroll, typing) costs one request now and at most one more at the end of the gap. The window's
 //!   activity and the open session are checked when the event happens; the trailing signal then goes for that session
 //!   even if the user has since left the window or opened another, so a withdrawal is delayed, not swallowed by the
@@ -539,6 +541,7 @@ impl SessionPane {
         self.prune_parked(cx);
         let mounted = self.mounted.current(cx);
         if mounted.as_ref().map(|mounted| &mounted.key) != wanted.as_ref() {
+            crate::voice::controller::cancel(cx);
             // The old terminals go with this assignment, and their streams with them, unless a directly integrated
             // agent among them holds submitted work, which parks them (`park`). A session opened on a host the helm
             // cannot reach gets no new terminals, whatever its last status says (stale beats interrupted): there is
@@ -573,6 +576,7 @@ impl SessionPane {
             // a card whose host drops away mounts nothing, since the terminal is gone there too. The card's question
             // goes either way. A retired session's row arriving after its terminals were made drops them the same way,
             // and nothing ever mounts new ones for it.
+            crate::voice::controller::cancel(cx);
             mounted.set = if card || retired {
                 None
             } else {
@@ -619,6 +623,9 @@ impl SessionPane {
         if let Some(mounted) = mounted.as_ref()
             && let Some(set) = &mounted.set
         {
+            if unavailable {
+                crate::voice::controller::cancel(cx);
+            }
             set.update(cx, |set, cx| set.set_inert(unavailable, cx));
         }
         // The host answering again ends every reconnect wait (the module docs, "The unavailable card"). An attempt
@@ -685,6 +692,8 @@ impl SessionPane {
         // A note naming a prompt whose only copy is the surface counts too, already when the switch comes: the prompt
         // history the note points to is the surface's own, so dropping the set would lose the prompt. Not on a run
         // that takes no prompts, whose note no send can clear: that one parks only until the user has seen it.
+        // A voice upload can finish while this surface is parked, or after a switch back.
+        view.update(cx, |view, cx| view.tab_hidden(cx));
         if !view.read(cx).parks_on_switch() {
             return;
         }
@@ -799,7 +808,16 @@ impl SessionPane {
         }
     }
 
-    /// The open session's terminal set, if one is mounted: none while no session is open or no terminal can show.
+    /// Voice input requires the mounted session to match the selection even during a handoff.
+    pub(crate) fn voice_set(&self, cx: &App) -> Option<(String, Entity<TerminalSet>)> {
+        let mounted = self.mounted.read(cx)?.as_ref()?;
+        if local_state::selected(cx).as_ref() != Some(&mounted.key) {
+            return None;
+        }
+        Some((mounted.key.clone(), mounted.set.clone()?))
+    }
+
+    /// The mounted set for tab shortcuts, including when a card has made it inert.
     fn mounted_set(&self, cx: &App) -> Option<Entity<TerminalSet>> {
         self.mounted
             .read(cx)
@@ -850,7 +868,7 @@ impl SessionPane {
     /// The user pressed a key, or pressed or scrolled the pointer, inside the pane: if the window is active and the
     /// open session reads as waiting, send the interaction signal for it, now or at the end of the throttle's gap (the
     /// module docs, "Interaction is attention").
-    fn interacted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn interacted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !ticker::is_active(window, cx) {
             return;
         }
@@ -1116,6 +1134,7 @@ impl Render for SessionPane {
             .flex()
             .flex_col()
             .size_full()
+            .key_context(crate::actions::SESSION_PANE_CONTEXT)
             .capture_key_down(cx.listener(|pane, _: &KeyDownEvent, window, cx| {
                 pane.interacted(window, cx);
             }))

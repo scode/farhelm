@@ -3,7 +3,7 @@ summary = "The desktop app's connection to its helm: UI channel client (heartbea
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-helm","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","terminal-core","attachments","file-links","direct-agents"]
-implements_rules = ["R-GTD84","R-D49ES","R-CC2S1","R-2CQ24","R-5YFKT"]
+implements_rules = ["R-GTD84","R-D49ES","R-CC2S1","R-2CQ24","R-5YFKT","R-2P4J5","R-AM9XZ"]
 
 [[allowance]]
 file = "CONTRACT.md"
@@ -23,7 +23,8 @@ side of the UI channel is the helm's.
 
 - R-APDH7: All GUI network I/O (the UI channel's socket, terminal streams, HTTP transfers) lives in the helm client, a
   framework-free crate outside `crates/gui/` that owns the async runtime and its threads and hands results over through
-  GPUI's executor.
+  GPUI's executor. Report recording activity without a reply only on the connection the GUI saw open. Never keep it
+  alive or replay the hold on reconnect.
 - R-VJ8GN: The GUI's channel, terminal and HTTP clients never send an `Origin` header; a client library that adds one by
   default is configured not to.
 
@@ -71,7 +72,12 @@ Network I/O (the UI channel's socket, terminal streams, HTTP transfers) lives in
 outside `crates/gui/`. It is the one runtime owner, owning the async runtime and its threads, and it hands results to
 the GUI through GPUI's executor. The GUI's side of this boundary is R-S6WTM and R-MMSW3.
 
-enforced_by: lint:crates/gui/clippy.toml::tokio::task::spawn, review
+The GUI reports the host of its one open recording and the end of that recording on the UI channel (R-AM9XZ, R-2P4J5).
+These updates expect no reply. They go only to the connection the GUI saw open. A handle surviving a reset neither keeps
+the old connection open nor replays a recording on reconnect.
+
+enforced_by: lint:crates/gui/clippy.toml::tokio::task::spawn,
+test:crates/farhelm-helm-client/src/channel/tests.rs::voice_activity_belongs_to_the_connection_the_gui_has_seen, review
 
 ### R-VJ8GN: No Origin header
 

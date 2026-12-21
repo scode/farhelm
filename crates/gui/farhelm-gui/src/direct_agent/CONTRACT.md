@@ -1,9 +1,9 @@
 +++
 summary = "A directly integrated agent's surface: the transcript view a session's terminal set shows in place of its main terminal, its own direct-agent stream, the prompt editor and what it shows of the host's prompt queue, the ask bar, and the escaping of everything the agent wrote."
-depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-input-mapping"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/direct_agent"]
 implements = ["direct-agents","security","session-view","attachments","keyboard-focus","desktop-chrome-and-ui","file-links","terminal-links","open-url-and-tunnels","helm-connection","notifications-alerts","session-status-row","terminal-core","templates-quick-launch","harness-antigravity","checkouts","sessions-restart"]
-implements_rules = ["R-SD8RV", "R-DKAHM", "R-M0DN7"]
+implements_rules = ["R-SD8RV", "R-DKAHM", "R-M0DN7", "R-6VHWT", "R-EF4P7", "R-2P4J5", "R-MC1DX", "R-27FD6"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/direct_agent.rs"
@@ -56,11 +56,11 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 - R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
   from a harness's name.
 - R-P8XKC: Enter sends the prompt (completed attachments alone count), runs a closed-menu built-in (Tab-completed agent
-  commands and recalled or put-back prompts normally go to the agent while the name stays intact, with exceptions for
-  other picks, withdrawals and Farhelm's model or effort choices in R-51AQN), runs the open menu's pick (R-51AQN
-  exceptions in detail, such as a hidden pick or unseen default; a pick lost when the editor goes, the view is remade or
-  a history walk closes a hidden menu never authorizes `/clear` in its place), or answers a waiting request when empty;
-  Shift+Enter breaks the line; the key hint names the menu's keys while it is drawn.
+  commands, voice preambles and recalled or put-back prompts normally go to the agent while the name stays intact, with
+  exceptions for other picks, withdrawals and Farhelm's model or effort choices in R-51AQN), runs the open menu's pick
+  (R-51AQN exceptions in detail, such as a hidden pick or unseen default; a pick lost when the editor goes, the view is
+  remade or a history walk closes a hidden menu never authorizes `/clear` in its place), or answers a waiting request
+  when empty; Shift+Enter breaks the line; the key hint names the menu's keys while it is drawn.
 - R-F20D9: By default fold thoughts, completed or cancelled read/search/fetch/think calls and completed commands with
   documented exit zero. Group only adjacent successful reads and searches within a turn. Manually opened calls break the
   group (R-W4Y0S). Other calls stay open. Click to expand or collapse a 12-line preview. Answered asks leave one line,
@@ -343,7 +343,10 @@ draft cleared with Ctrl+C or saved on leaving a history walk comes back as the t
 its name (R-51AQN). Only with neither draft text nor completed attachments does Enter answer a waiting permission
 request with the option Up and Down picked (R-N40W8). A completed attachment alone is a prompt for Enter, sent as above.
 
-enforced_by: test:tests.rs::enter_sends_and_shift_enter_breaks_the_line,
+Farhelm inserts a voice preamble as literal prompt text (R-27FD6). Its unchanged leading name has the same protection as
+a put-back prompt. Automatic submission bypasses the command menu entirely, even for `/clear`.
+
+enforced_by: test:tests.rs::enter_sends_and_shift_enter_breaks_the_line, test:tests.rs::voice_sends_clear_as_a_prompt,
 test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin, test:tests.rs::hidden_clear_history_returns_to_the_draft,
 test:tests.rs::a_pick_withdrawn_before_it_was_shown_is_refused,
 test:tests.rs::a_default_the_wheel_scrolled_out_of_view_is_not_run,

@@ -49,7 +49,7 @@ sessions-lifecycle, and the main pane in session-view.
 - R-83Z5B: Only a complete authoritative listing prunes vanished marked session keys; a partial, filtered, failed or
   non-authoritative reply does not.
 - R-14JB5: Escape clears marks only from the session list, without preventing default handling, and yields to a menu,
-  dialog or terminal that owns the key.
+  dialog or terminal that owns the key, and to active voice dictation (R-2P4J5).
 - R-H7KEC: Quick switching and shortcuts keep their meaning: session shortcuts act only on the open session, whatever is
   marked.
 - R-YDSK5: Each row's own menu acts only on its own row (the combined marked menu of R-3VDST is not a row's own menu).

@@ -1530,7 +1530,11 @@ pub struct DirectAgentView {
     _store: session::ObservingCurrent,
     _size_steps: Subscription,
     _tunnels: Subscription,
-    _attachments: [Subscription; 2],
+    _attachments: Subscription,
+    /// Uploads start from controls on a drawn surface. Their completion needs the window to update Kit's editor.
+    _uploaded: Option<Subscription>,
+    /// A parked set stays live. Even a switch away and back during upload must revoke permission to auto-send.
+    voice_generation: u64,
 }
 
 impl DirectAgentView {
@@ -1571,13 +1575,7 @@ impl DirectAgentView {
             cx.new(|cx| Attachments::new(target.session.clone(), false, transfers, cx));
         // The text size shortcut steps while this surface is open, a session with no shell tab included.
         text_size::enroll(cx.weak_entity(), cx);
-        let attachment_watch = [
-            cx.observe(&attachments, |_, _, cx| cx.notify()),
-            cx.subscribe(
-                &attachments,
-                |view: &mut Self, _, uploaded: &Uploaded, cx| view.uploaded(uploaded, cx),
-            ),
-        ];
+        let attachment_watch = cx.observe(&attachments, |_, _, cx| cx.notify());
         let mut view = DirectAgentView {
             frame: chrome::frame_color(&target.session, cx),
             experimental: is_experimental(&target.session, cx),
@@ -1651,6 +1649,8 @@ impl DirectAgentView {
             _size_steps: size_steps,
             _tunnels: tunnel_watch,
             _attachments: attachment_watch,
+            _uploaded: None,
+            voice_generation: 0,
         };
         view.open(cx);
         view
@@ -1699,9 +1699,10 @@ impl DirectAgentView {
         self.measured = Some(measured);
     }
 
-    /// The set chose a shell tab. Withdraw the row probes until the next draw so even a press dispatched to
-    /// the old frame cannot start another gesture. The agent and the prompts on their way stay live in the background.
+    /// The set chose a shell tab or the session pane parked this set. Withdraw the row probes until the next
+    /// draw and disarm dictation. The agent and the prompts on their way stay live in the background.
     pub(crate) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
+        self.cancel_voice(cx);
         self.cancel_gesture(cx);
         self.links.drawn(Vec::new(), cx);
     }
@@ -1720,6 +1721,7 @@ impl DirectAgentView {
         }
         self.inert = inert;
         if inert {
+            self.cancel_voice(cx);
             self.cancel_on_start = false;
             // An inert surface takes no paste, as an inert terminal takes none: a read still in flight goes nowhere.
             self.paste = None;
@@ -2265,7 +2267,11 @@ impl DirectAgentView {
         {
             self.answering = None;
         }
+        let was_open = self.closed().is_none();
         self.transcript.apply(output);
+        if was_open && self.closed().is_some() {
+            self.cancel_voice(cx);
+        }
         self.release_rendered_ask();
         if let Some((before, retracted)) = queue_update {
             self.queue_updated(&before, retracted);
@@ -2717,6 +2723,9 @@ impl DirectAgentView {
 
     /// The stream moved to `state`. The recovery bookkeeping is the attached terminal's (`stream_changed` there).
     fn stream_changed(&mut self, state: StreamState, cx: &mut Context<Self>) {
+        if self.live {
+            self.cancel_voice(cx);
+        }
         self.live = false;
         self.cancel_on_start = false;
         self.caught_up = false;
@@ -2771,6 +2780,7 @@ impl DirectAgentView {
     /// error with Reconnect, as the terminal does for a message its grid model refused (R-48NJ4). The transcript stays
     /// as it was until the restart's snapshot replaces it.
     fn fail(&mut self, error: &str, cx: &mut Context<Self>) {
+        self.cancel_voice(cx);
         let failed = self.recovery.is_some();
         if let Some(handle) = self.handle.take() {
             handle.close();
@@ -2828,6 +2838,7 @@ impl DirectAgentView {
             return;
         }
         self.retired = true;
+        self.cancel_voice(cx);
         self.cancel_on_start = false;
         self.opener = None;
         if let Some(handle) = self.handle.take() {
@@ -4404,11 +4415,66 @@ impl DirectAgentView {
         cx.notify();
     }
 
+    /// Losing the surface cancels recording immediately. A WAV already handed to Attachments can still land,
+    /// but the resulting chip belongs to the draft even if the user gets back before the upload finishes.
+    fn cancel_voice(&mut self, cx: &mut Context<Self>) {
+        self.voice_generation = self.voice_generation.wrapping_add(1);
+        crate::voice::controller::cancel_target(cx.entity_id(), cx);
+    }
+
+    /// Only the editor takes the trigger. The session pane checks composition before routing it here.
+    pub(crate) fn voice_focused(&self, window: &Window, cx: &App) -> bool {
+        self.composer_state()
+            .is_some_and(|state| state.focus_handle(cx).is_focused(window))
+    }
+
+    /// Check before opening the mic so the user doesn't dictate a prompt we already know won't fit.
+    /// This reserves nothing. A paste during recording can take the last slot, so `offer` checks again.
+    pub(crate) fn voice_ready(&self, _window: &Window, cx: &App) -> Result<(), String> {
+        if let Some(closed) = self.closed() {
+            return Err(closed.line().into());
+        }
+        if !self.is_live() || self.inert || self.composer.is_none() {
+            return Err("Not connected to the agent. Try again once it reconnects.".into());
+        }
+        if self.free_attachment_slots(cx) == 0 {
+            return Err(format!(
+                "All {DIRECT_AGENT_MAX_ATTACHMENTS} attachment slots are in use. Remove an attachment before recording."
+            ));
+        }
+        Ok(())
+    }
+
+    /// Use the same queue as a paste, including its visible refusal if the surface changed during capture.
+    pub(crate) fn voice_attach(
+        &mut self,
+        bytes: Vec<u8>,
+        preamble: String,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.offer(
+            vec![Offered::VoiceWav {
+                bytes,
+                preamble,
+                submit_guard: attachments::SubmitGuard::Direct(self.voice_generation),
+            }],
+            cx,
+        );
+    }
+
+    /// Count each file once, from admission through chip removal or submission.
+    fn free_attachment_slots(&self, cx: &App) -> usize {
+        DIRECT_AGENT_MAX_ATTACHMENTS
+            .saturating_sub(self.chips.len())
+            .saturating_sub(self.attachments.read(cx).outstanding())
+    }
+
     /// Take over the slot `offer` counted for this upload, even if the surface cannot send right now: an agent that
     /// closed since the offer still gets the chip, drawn beside its closed line ([`Self::closed_chips`]). Keep this
     /// synchronous with the `Uploaded` event (see `Attachments::finished`). The bound here is defensive. By now the
     /// file is on the host, so a refusal must say that it was uploaded.
-    fn uploaded(&mut self, uploaded: &Uploaded, cx: &mut Context<Self>) {
+    fn uploaded(&mut self, uploaded: &Uploaded, window: &mut Window, cx: &mut Context<Self>) {
         if self.chips.len() >= DIRECT_AGENT_MAX_ATTACHMENTS {
             self.refuse_attachment(
                 AttachmentRefusal::Limit(format!(
@@ -4419,8 +4485,77 @@ impl DirectAgentView {
             return;
         }
         self.add_chip(uploaded.name().clone(), uploaded.path().to_owned());
+        if let Some(preamble) = uploaded.voice_preamble() {
+            self.voice_prompt(
+                preamble,
+                uploaded.direct_guard() == Some(self.voice_generation),
+                window,
+                cx,
+            );
+        }
         self.keep_draft(cx);
         cx.notify();
+    }
+
+    /// A voice prompt is literal prompt text, even when the user configured "/clear". Go straight to
+    /// `send_prompt` for its normal queue and wire limits. Prepare the draft first so any refusal leaves the
+    /// preamble and chip together, with the same protection against built-ins as a recalled prompt.
+    fn voice_prompt(
+        &mut self,
+        preamble: &str,
+        same_surface: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self
+            .composer
+            .as_ref()
+            .map(|composer| composer.state.clone())
+        else {
+            return;
+        };
+        let (text, completed) =
+            slash::put_back(preamble, slash::Sent::Typed, self.transcript.meta());
+        if let Some(walk) = &mut self.history {
+            // The recalled entry may itself be empty. Leave the walk on that entry and update the user's
+            // actual draft, which Down and a remount must both recover.
+            if walk.draft.is_empty() {
+                walk.completed = completed;
+            } else {
+                walk.draft.push('\n');
+            }
+            walk.draft.push_str(&text);
+            walk.lost = None;
+            return;
+        }
+        if state.holds_marked_text(window, cx) {
+            // Replacing Kit's text now would discard the input method's uncommitted edit.
+            self.refusal = Some(ViewRefusal::Static(
+                "Audio attached without a preamble. Finish typing.",
+            ));
+            return;
+        }
+        let draft = state.text(cx);
+        let send = same_surface
+            && self.is_live()
+            && !self.inert
+            && self.closed().is_none()
+            && !crate::layers::focus_layer_open(window, cx)
+            && draft.is_empty()
+            && self.chips.len() == 1
+            && self.attachments.read(cx).outstanding() == 0
+            && self.transcript.ask().is_none();
+        if draft.is_empty() {
+            self.slash.completed = completed;
+            state.set_text_at_end(text.clone(), window, cx);
+        } else {
+            // A new line also prevents a preamble appended to "/model" becoming a setting change.
+            state.set_text_at_end(format!("{draft}\n{text}"), window, cx);
+        }
+        self.follow_slash(false, window, cx);
+        if send {
+            self.send_prompt(text, None, &state, window, cx);
+        }
     }
 
     /// Admit a whole drop or paste at once (R-1S9PD). Uploading only what fits could leave the user thinking all
@@ -4445,9 +4580,7 @@ impl DirectAgentView {
             });
             return;
         }
-        let available = DIRECT_AGENT_MAX_ATTACHMENTS
-            .saturating_sub(self.chips.len())
-            .saturating_sub(self.attachments.read(cx).outstanding());
+        let available = self.free_attachment_slots(cx);
         let count = offered.len();
         if count > available {
             let files = if count == 1 { "file" } else { "files" };
@@ -6317,6 +6450,13 @@ impl Render for DirectAgentView {
         render_count::record("direct-agent", cx);
         if self.focus_in.is_none() {
             self.focus_in = Some(cx.on_focus(&self.focus, window, Self::forward_focus));
+            self._uploaded = Some(cx.subscribe_in(
+                &self.attachments,
+                window,
+                |view, _, uploaded, window, cx| {
+                    view.uploaded(uploaded, window, cx);
+                },
+            ));
         }
         // The elapsed time ticks only while a turn runs, and never on a retired view, whose stream will tell it no
         // more of the turn ([`Self::retire`]).

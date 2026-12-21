@@ -3,7 +3,7 @@ summary = "The helm-GUI API surface: UI channel envelopes, lanes and pushed coll
 depends = ["crates/farhelm-proto/src/launch"]
 wire_depends = ["website","crates/farhelm-helm/src/environment"]
 implements = ["helm-connection","hosts-connection","hosts-provisioning","tensorlake-hosts","agent-cli-approvals","agent-cli-core","notifications-alerts","notifications-notices","environments-credentials","environments-recipes","hosts-ui","file-links","attachments","destructive-consent","settings-and-preferences","feedback-announcements-help","session-identity","agent-cli-environments","agent-cli-launch","agent-integration","desktop-chrome-and-ui","launch-agent-options","launcher-flow","session-creation","session-list","sessions-lifecycle","session-status-row","session-view","terminal-core","environments-containers","environments-sandbox-sessions","checkouts","open-url-and-tunnels"]
-implements_rules = ["R-GTD84","R-CC2S1"]
+implements_rules = ["R-GTD84","R-CC2S1","R-6VHWT","R-2P4J5","R-AM5N4","R-CTAZT","R-PPJJJ"]
 
 [[allowance]]
 file = "CONTRACT.md"
@@ -98,18 +98,16 @@ reason = "voice preference grammar shared by the helm and GUI"
 
 # The helm-GUI API surface
 
-The types the helm and the GUI share outside the supervisor protocol: the UI channel's envelopes and lanes, the command
-path type that is a trust boundary, the terminal socket's control vocabulary, and the bodies of the HTTP routes the GUI
-calls. The UI channel's wire types are in `crates/farhelm-proto/src/ui_channel.rs` and its path type in
-`crates/farhelm-proto/src/ui_channel/path.rs`.
+See `crates/farhelm-proto/src/ui_channel.rs` and its `path` module for the channel envelopes and command paths.
 
 ## Summary
 
 **The UI channel**
 
-- R-59V36: Each UI talks to its helm through one WebSocket UI channel at `GET /api/ui` that carries commands, replies
-  and pushed state (a full snapshot of the pushed collections when it opens, then changes per collection) in one stream,
-  plus terminal streams and plain HTTP for transfers.
+- R-59V36: One WebSocket per UI (`GET /api/ui`) carries commands, replies, recording activity and pushed collections
+  (full snapshot on open, then changes per collection). Terminals stream separately and transfers use plain HTTP.
+  Recording reports bypass both command lanes without a reply and replace or clear the channel's one hold, which ends on
+  disconnect.
 - R-17MA0: Commands are ordered by default: each ordered command starts only after the preceding ordered command
   replies, so a launch cannot overtake its template save.
 - R-YYTPX: The GUI may mark independent commands Unordered; those start on arrival and may answer in any order,
@@ -153,11 +151,11 @@ calls. The UI channel's wire types are in `crates/farhelm-proto/src/ui_channel.r
 
 ### R-59V36: One UI channel per UI
 
-The route is `farhelm_proto::ui_channel::UI_CHANNEL_PATH`. The channel's stream holds the GUI's commands, the helm's
-replies and the state the helm pushes: a full snapshot of the pushed collections when the channel opens, then changes
-per collection. Terminal streams and file transfers travel beside it (R-GTBE3, R-EKDXV).
+On `farhelm_proto::ui_channel::UI_CHANNEL_PATH`, `voice_recording` bypasses both command lanes without a reply. Its
+numeric `host` replaces this channel's one idle suspension hold (R-AM9XZ, R-2P4J5). Null or disconnect releases it.
+Separate streams and transfers follow R-GTBE3 and R-EKDXV.
 
-enforced_by:
+enforced_by: test:crates/farhelm-proto/src/ui_channel.rs::voice_recording_reports_only_the_host_or_null,
 test:crates/farhelm-helm-client/tests/real_helm.rs::a_command_s_changes_are_applied_before_its_reply_resolves,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::the_snapshot_on_open_holds_every_collection_as_served, review
 

@@ -1,7 +1,7 @@
 //! The UI channel client: commands, heartbeats, the watchdog, and reconnecting.
 //!
 //! One task owns the channel and is the only thing that ever connects, so there is never more than one connection
-//! attempt at a time. The GUI talks to it through a [`ChannelHandle`] (commands and the few explicit user decisions)
+//! attempt at a time. The GUI talks to it through a [`ChannelHandle`] (commands, recording activity and user decisions)
 //! and hears from it through [`ChannelEvents`] (state changes and pushed collections).
 //!
 //! Here's the TLDR of the state machine:
@@ -40,7 +40,7 @@ use std::time::Duration;
 use farhelm_proto::ui_channel::{ClientMessage, Collection, Command, Reply, ServerMessage};
 use futures_util::future::BoxFuture;
 use serde_json::Value;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep_until};
 
 use crate::collections::{PushedChanges, PushedState, decode_changes, decode_state};
@@ -142,8 +142,14 @@ pub(crate) enum Request {
     HelmEnded,
 }
 
-/// One item on the event queue: an event for the GUI, or a command completion to fire when the GUI reaches it.
+/// Only the channel task keeps the link alive. A queued event or a handle surviving a reset must never keep a
+/// recording's host awake by holding the old socket open.
+type VoiceLink = mpsc::WeakUnboundedSender<ClientMessage>;
+
+/// One event or completion in delivery order. Connected carries the writer so that the GUI sees the new recording
+/// destination in step with the event, even if the channel task has already reconnected.
 pub(crate) enum Item {
+    Connected(VoiceLink),
     Event(ChannelEvent),
     Complete(Completion, Result<Reply, CommandError>),
 }
@@ -152,11 +158,29 @@ pub(crate) enum Item {
 #[derive(Clone)]
 pub struct ChannelHandle {
     requests: mpsc::UnboundedSender<Request>,
+    voice: watch::Receiver<Option<VoiceLink>>,
 }
 
 impl ChannelHandle {
-    pub(crate) fn new(requests: mpsc::UnboundedSender<Request>) -> ChannelHandle {
-        ChannelHandle { requests }
+    /// Pair the event feed with the handles that follow its connection.
+    pub(crate) fn pair(
+        requests: mpsc::UnboundedSender<Request>,
+        items: mpsc::UnboundedReceiver<Item>,
+    ) -> (ChannelHandle, ChannelEvents) {
+        let (publish, voice) = watch::channel(None);
+        (
+            ChannelHandle { requests, voice },
+            ChannelEvents { items, publish },
+        )
+    }
+
+    /// Report the one host kept awake by dictation, from opening the microphone through any input switches.
+    /// Send `None` when recording ends. These updates have no reply and go straight to this connection's writer.
+    /// The ordinary request queue can outlive the connection and deliver a stale start to the next one.
+    pub fn voice_recording(&self, host: Option<i64>) {
+        if let Some(tx) = self.voice.borrow().as_ref().and_then(VoiceLink::upgrade) {
+            let _ = tx.send(ClientMessage::VoiceRecording { host });
+        }
     }
 
     /// Send one ordered command. The future resolves with the helm's reply (including 202 for accepted work)
@@ -232,21 +256,32 @@ impl Future for CommandFuture {
 /// select over both, as the tests do).
 pub struct ChannelEvents {
     items: mpsc::UnboundedReceiver<Item>,
+    publish: watch::Sender<Option<VoiceLink>>,
 }
 
 impl ChannelEvents {
-    pub(crate) fn new(items: mpsc::UnboundedReceiver<Item>) -> ChannelEvents {
-        ChannelEvents { items }
+    /// Make the new link available only as the GUI takes its Connected event. Even a nonblocking read between
+    /// the snapshot and that event must leave the old UI session unable to start a hold on the new link.
+    fn deliver(&self, item: Item) -> Option<ChannelEvent> {
+        match item {
+            Item::Connected(link) => {
+                self.publish.send_replace(Some(link));
+                Some(ChannelEvent::State(ChannelState::Connected))
+            }
+            Item::Event(event) => Some(event),
+            Item::Complete(done, result) => {
+                let _ = done.send(result);
+                None
+            }
+        }
     }
 
     /// The next event, firing every completion queued before it. `None` once the channel is gone.
     pub async fn recv(&mut self) -> Option<ChannelEvent> {
         loop {
-            match self.items.recv().await? {
-                Item::Event(event) => return Some(event),
-                Item::Complete(done, result) => {
-                    let _ = done.send(result);
-                }
+            let item = self.items.recv().await?;
+            if let Some(event) = self.deliver(item) {
+                return Some(event);
             }
         }
     }
@@ -254,11 +289,9 @@ impl ChannelEvents {
     /// The next event if one is queued, without waiting. For synchronous test drivers.
     pub fn try_recv(&mut self) -> Option<ChannelEvent> {
         loop {
-            match self.items.try_recv().ok()? {
-                Item::Event(event) => return Some(event),
-                Item::Complete(done, result) => {
-                    let _ = done.send(result);
-                }
+            let item = self.items.try_recv().ok()?;
+            if let Some(event) = self.deliver(item) {
+                return Some(event);
             }
         }
     }
@@ -293,10 +326,7 @@ pub fn spawn_channel(
         state: None,
     };
     tokio::spawn(task.run());
-    (
-        ChannelHandle::new(requests_tx),
-        ChannelEvents::new(items_rx),
-    )
+    ChannelHandle::pair(requests_tx, items_rx)
 }
 
 // ---------------------------------------------------------------------------
@@ -475,7 +505,8 @@ impl Task {
                         self.emit(ChannelEvent::Snapshot(decoded));
                         if !up {
                             up = true;
-                            self.set_state(ChannelState::Connected);
+                            self.state = Some(ChannelState::Connected);
+                            let _ = self.items.send(Item::Connected(link.tx.downgrade()));
                         }
                     }
                     Some(ServerMessage::Changes(changes)) => {

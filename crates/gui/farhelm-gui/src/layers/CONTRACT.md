@@ -93,8 +93,10 @@ bell, the host rail's notices panel, status sounds).
 - R-MRDFC: An overlay placed against page content (popover, menu, anchored question, cue, tooltip, pill) is anchored to
   an element, never to coordinates alone (pointer-opened context menus stay at their opening point while anchored to
   their row's button, detail); dialogs and the launch pill are placed against the window.
-- R-X7RG1: Escape from a focused terminal goes to its program; otherwise it closes only the topmost layer (exceptions in
-  detail).
+- R-X7RG1: Armed keyboard capture takes Escape first. Otherwise, while a focus-taking layer is open, Escape closes only
+  the topmost layer (a never-focus popover over it closes alone first, R-RWZ0K), unless the topmost dialog's dismissal
+  hook or focus on an approval card prevents it. With no focus-taking layer, active dictation takes plain Escape after
+  the half-second guard; otherwise a focused terminal keeps Escape (exceptions in detail).
 - R-DBKX9: The topmost dialog's dismissal hook decides each dismissal; an editor with a save in flight or an unsaved
   draft stays (an unsaved draft asks first).
 - R-6E7NY: A question drawn inline in a dialog takes Escape first while focus is in it, as its Cancel.
@@ -145,7 +147,8 @@ bell, the host rail's notices panel, status sounds).
 - R-0FVHQ: The approvals feature installs the region once per window; it is not a layer.
 - R-8JN3P: The region's view occludes what it draws and draws nothing with a size or listener when empty.
 - R-EN4P4: Approval cards over a dialog keep their presses and focus; Tab goes from a card into the dialog only.
-- R-P1QYF: Escape on an approval card does nothing.
+- R-P1QYF: An approval card ignores Escape and prevents dismissal behind it. Without a layer, active dictation can still
+  take Escape (R-X7RG1).
 - R-B9746: A view reading `drawn_bounds` picks its anchor from its own state, not from `None`.
 - R-B0G0D: A card's hitbox covers a link disclosure; the raised refusal may cover the card's top.
 - R-4PRNS: The tunnel warning's box is raised above the approval region however it was asked.
@@ -167,8 +170,8 @@ bell, the host rail's notices panel, status sounds).
 - R-FJ226: A costly card help view is made when the tooltip shows and dropped when it hides.
 - R-KYSGE: A re-render refreshes a hovered control's help but never makes the view or changes a showing tooltip.
 - R-AXZPT: Hover help also shows when the keyboard moves focus onto a control, after the same delay.
-- R-MJM9P: Escape with no layer open, or a press, puts focus help away until focus next lands (except an Escape a
-  direct-agent prompt editor keeps, R-X7RG1).
+- R-MJM9P: Escape with no layer open, or a press, puts focus help away until focus next lands (except an Escape taken by
+  active dictation or a direct-agent prompt editor, R-X7RG1).
 - R-42WBP: Pointer and focus share one tooltip and the latest call wins.
 - R-GXHZE: Focus and hover help use the same placement; keyboard help uses the control's own stop.
 - R-8JZA6: Every keyboard focus landing shows help; a quiet landing (ring without help) is not built (known gap).
@@ -246,7 +249,13 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_menu_at_a_press_opens_there_a
 
 ### R-X7RG1: What Escape closes
 
-Beyond R-Y35VV (a focused terminal keeps Escape and its other keys): otherwise Escape closes only the topmost layer.
+An armed `arm_key_capture` handler gets Escape first (R-ZTWH0). It cancels a quick-launch sequence (R-APRGK) without
+cancelling dictation, or cancels shortcut rebinding without dismissing Settings. Next, while a focus-taking layer is
+open (a dialog, a menu such as the microphone picker, or the tab-through tunnel list, R-HW2AY), Escape closes only the
+topmost layer, which may be a never-focus popover over it that closes alone (R-RWZ0K, R-NE0C2), one layer per press
+(R-RPNXY). Once clear of capture, focus-taking layers and the after-close guard, plain Escape while dictation is active
+(including a pending microphone retry) cancels dictation and arms the 500 ms guard, leaving any never-focus popover open
+(R-Y35VV, R-B6QNX, R-QHC43). Otherwise a focused terminal keeps Escape.
 
 Exceptions: while a mode the product says captures the keyboard (the quick-launch sequence) is armed, or while the
 topmost dialog's dismissal hook keeps it open, Escape closes nothing, not even a tooltip. Escape also passes over the
@@ -256,7 +265,7 @@ host's (a stale press), every Escape that sends or arms an interrupt, and every 
 closes a tooltip nor puts focus help away; only an idle press, with nothing queued shown or waiting and no turn to
 interrupt, goes on (R-DBDAA).
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
 test:crates/gui/farhelm-gui/src/actions_tests.rs::escape_in_a_terminal_goes_to_the_program_and_leaves_a_tooltip_open,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::escape_closes_a_menu_over_a_dialog_and_leaves_the_dialog,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_that_may_not_be_dismissed_ignores_escape,
@@ -609,7 +618,8 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::focus_on_an_approval_card_outli
 
 ### R-P1QYF: Escape on a card
 
-Escape on a card does nothing, so it cannot close the dialog behind it.
+The card itself ignores Escape and prevents it from closing a dialog behind the card. With no focus-taking layer open,
+active dictation can still take Escape (R-X7RG1).
 
 enforced_by: review
 
@@ -757,8 +767,8 @@ test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::keyboard_focus_s
 ### R-MJM9P: Putting focus help away
 
 Escape with no layer open, or a press, puts focus help away until focus next lands on a control, the same one included.
-With a layer open, Escape closes the layer instead. Exception: an Escape that a direct-agent prompt editor keeps for
-itself (R-X7RG1, R-DBDAA) leaves focus help up.
+With a layer open, Escape goes to the layer instead. An Escape taken by active dictation or by a direct-agent prompt
+editor (R-X7RG1, R-DBDAA) leaves focus help up.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::focus_help_goes_with_focus_and_escape_keeps_it_down_until_focus_moves

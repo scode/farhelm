@@ -124,8 +124,8 @@ admission decides is in this module's `INTERNALS.md`.
   paste on.
 - R-E4NJS: (Dormant) Prompts have no receipt store or idempotency key, and those typed into a terminal no queue; a lost
   or failed reply may follow partial or complete input, so a retry is a new send.
-- R-76E2N: Ordinary attached-client typing is never status-gated; the status check belongs only to the agent-requested
-  prompt.
+- R-76E2N: The supervisor checks status for agent-requested prompts and never gates attached-client typing on status.
+  The desktop app separately checks status before typing a voice prompt (R-D30DP).
 
 **Claiming the state directory**
 

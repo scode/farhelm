@@ -90,6 +90,7 @@ fn peer(answer_pings: bool) -> (Link, Peer) {
                     let _ = pong.send(ServerMessage::Pong { n });
                 }
                 ClientMessage::Ping { .. } => {}
+                ClientMessage::VoiceRecording { .. } => panic!("unexpected voice update"),
                 ClientMessage::Command(command) => {
                     let _ = commands_tx.send(command);
                 }
@@ -207,6 +208,43 @@ fn path() -> ApiPath {
 // ---------------------------------------------------------------------------
 // Ordering
 // ---------------------------------------------------------------------------
+
+/// A fast reconnect can finish while the GUI is still handling the previous session. A late recording start
+/// must never keep the next connection's host awake. The old writer must also close without waiting for the GUI.
+#[tokio::test(start_paused = true)]
+async fn voice_activity_belongs_to_the_connection_the_gui_has_seen() {
+    let mut harness = start();
+    for (host, state) in [
+        (17, ChannelState::Connecting),
+        (42, ChannelState::Reconnecting),
+    ] {
+        let (tx, mut wire) = mpsc::unbounded_channel();
+        let (helm, rx) = mpsc::unbounded_channel();
+        harness.results.send(Ok(Link { tx, rx })).unwrap();
+        helm.send(snapshot()).unwrap();
+        assert_eq!(
+            harness.events.recv().await,
+            Some(ChannelEvent::State(state))
+        );
+        assert!(matches!(
+            harness.events.recv().await.unwrap(),
+            ChannelEvent::Snapshot(_)
+        ));
+
+        // The task has accepted the snapshot, but the GUI hasn't seen Connected yet.
+        harness.handle.voice_recording(Some(99));
+        harness.until_state(ChannelState::Connected).await;
+        for expected in [Some(host), None, Some(host)] {
+            harness.handle.voice_recording(expected);
+            assert!(matches!(
+                wire.try_recv().unwrap(),
+                ClientMessage::VoiceRecording { host } if host == expected
+            ));
+        }
+        drop(helm);
+        assert!(wire.recv().await.is_none());
+    }
+}
 
 /// The helm pushes a command's effects before its reply so the GUI can read the new state when the reply lands. Two
 /// separate channels (one for events, one for the reply) would lose that order, so this pins that a reply resolves

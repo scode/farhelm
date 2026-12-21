@@ -1,9 +1,9 @@
 +++
 summary = "The pane beside the list: header, details bar, interrupted/retired/unavailable cards, hook band and the workspace trust hint band, around the session's terminal set."
-depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/approvals","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/launcher/launch","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/approvals","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/launcher/launch","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/ui_channel"]
 implements = ["session-view","launch-agent-options","agent-integration","sessions-restart","terminal-tabs","keyboard-focus","desktop-chrome-and-ui","destructive-consent","sessions-delete","durability-and-upgrades","notifications-alerts","session-status-row","direct-agents","harness-cursor","harness-grok","sessions-lifecycle","helm-connection","hosts-ui","environments-sandbox-sessions","environments-containers","tensorlake-hosts","attachments","settings-and-preferences","open-url-and-tunnels"]
-implements_rules = ["R-07RYQ","R-SD8RV","R-9AFPY","R-1DB87","R-ETMN8","R-0762X","R-S5F31","R-G2CDR"]
+implements_rules = ["R-07RYQ","R-SD8RV","R-9AFPY","R-1DB87","R-ETMN8","R-0762X","R-S5F31","R-G2CDR","R-6VHWT","R-2P4J5","R-D30DP","R-27FD6"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/session_pane.rs"
@@ -35,9 +35,9 @@ The header, menus, cards and Delete shortcut share session action availability w
 
 **Attention signals**
 
-- R-0Y33Y: The `interaction` signal comes from the pane's passive listeners: key-downs inside the pane, and pointer
-  presses and wheel steps only over the pane's own last-drawn hitbox; it is sent only while the window is active and the
-  open row reads as waiting.
+- R-0Y33Y: Report interaction only in the active window while the open row reads as waiting. Count key-downs inside the
+  pane, including fresh dictation presses but ignoring swallowed dictation repeats, and pointer presses and wheel steps
+  over the pane's own last-drawn hitbox.
 - R-11XY6: Interaction signals are throttled per session to one per two seconds on a trailing edge, so a withdrawal is
   delayed but not swallowed (it is dropped only once the session no longer reads as waiting).
 
@@ -90,7 +90,12 @@ seen window-wide in the capture phase (the terminal's wheel handler stops propag
 the pane draws over itself, last, is hovered (for a scroll, would handle it), which keeps out events elsewhere and under
 a dialog.
 
+The pane's key listener never sees a key the dictation shortcut consumes or a lone modifier press. Count those presses
+through the same throttle when dictation handles them, including Escape to cancel. Ignore swallowed repeats. Check the
+pane's key context at the press. Cancelling a recording from the sidebar says nothing about attention inside the pane.
+
 enforced_by: test:interaction_tests.rs::acting_inside_a_waiting_open_session_tells_the_helm,
+test:tests.rs::voice_keys_report_attention_only_inside_the_waiting_pane,
 test:interaction_tests.rs::no_interaction_signal_outside_a_waiting_session_or_an_active_window, review
 
 ### R-11XY6: Interaction signals are throttled on a trailing edge

@@ -24,7 +24,9 @@ pub mod transfers;
 
 use std::collections::{BTreeMap, VecDeque};
 
-use farhelm_proto::ui_channel::{CollectionChanges, CollectionState, HelmMarker, Reply};
+use farhelm_proto::ui_channel::{
+    ClientMessage, CollectionChanges, CollectionState, HelmMarker, Reply,
+};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
@@ -56,12 +58,20 @@ pub enum FakeDecision {
 pub struct FakeHelm {
     requests: mpsc::UnboundedReceiver<Request>,
     items: mpsc::UnboundedSender<Item>,
-    connected: bool,
+    connection: Option<FakeConnection>,
     next_id: u64,
     /// Commands the test has read and not answered, with the same reply rules as the real channel.
     ordered: VecDeque<(u64, Completion)>,
     unordered: BTreeMap<u64, Completion>,
     decisions: Vec<FakeDecision>,
+}
+
+/// Keep the writer alive exactly while connected, so a GUI still draining old events cannot send a recording
+/// update to the replacement connection.
+struct FakeConnection {
+    _writer: mpsc::UnboundedSender<ClientMessage>,
+    updates: mpsc::UnboundedReceiver<ClientMessage>,
+    recording: Option<i64>,
 }
 
 impl FakeHelm {
@@ -72,18 +82,15 @@ impl FakeHelm {
         let fake = FakeHelm {
             requests,
             items,
-            connected: false,
+            connection: None,
             next_id: 1,
             ordered: VecDeque::new(),
             unordered: BTreeMap::new(),
             decisions: Vec::new(),
         };
         fake.state(ChannelState::Connecting);
-        (
-            fake,
-            ChannelHandle::new(requests_tx),
-            ChannelEvents::new(items_rx),
-        )
+        let (handle, events) = ChannelHandle::pair(requests_tx, items_rx);
+        (fake, handle, events)
     }
 
     /// Open (or reopen) the channel with this snapshot: the GUI sees the snapshot, then `Connected`. Panics when an
@@ -100,15 +107,32 @@ impl FakeHelm {
             .collect::<Result<Vec<_>, _>>()
             .expect("the fake helm's snapshot decodes");
         self.event(ChannelEvent::Snapshot(decoded));
-        self.state(ChannelState::Connected);
-        self.connected = true;
+        let (writer, updates) = mpsc::unbounded_channel();
+        let _ = self.items.send(Item::Connected(writer.downgrade()));
+        self.connection = Some(FakeConnection {
+            _writer: writer,
+            updates,
+            recording: None,
+        });
+    }
+
+    /// Which host this connection currently keeps awake. Observing it leaves the command queue alone.
+    pub fn recording_host(&mut self) -> Option<i64> {
+        let connection = self.connection.as_mut()?;
+        while let Ok(update) = connection.updates.try_recv() {
+            let ClientMessage::VoiceRecording { host } = update else {
+                unreachable!("only voice updates go directly to the fake writer")
+            };
+            connection.recording = host;
+        }
+        connection.recording
     }
 
     /// Push one collection's changes. Panics, like [`FakeHelm::connect`], when an entry does not decode, and when the
     /// channel is not connected: the real channel never delivers changes outside a connection.
     pub fn push(&mut self, changes: CollectionChanges) {
         assert!(
-            self.connected,
+            self.connection.is_some(),
             "the fake helm pushes changes only while connected"
         );
         #[expect(
@@ -187,7 +211,7 @@ impl FakeHelm {
 
     fn disconnect(&mut self, state: ChannelState) {
         self.drain();
-        self.connected = false;
+        self.connection = None;
         self.state(state);
         for done in self
             .ordered
@@ -204,7 +228,7 @@ impl FakeHelm {
     /// Settle requests that arrived while not connected, so they fail as of the state they were sent in. Commands
     /// sent while connected stay queued for [`FakeHelm::commands`].
     fn drain(&mut self) {
-        if self.connected {
+        if self.connection.is_some() {
             return;
         }
         let mut ignored = Vec::new();
@@ -222,7 +246,7 @@ impl FakeHelm {
                 lane,
                 done,
             } => {
-                if !self.connected {
+                if self.connection.is_none() {
                     let _ = self
                         .items
                         .send(Item::Complete(done, Err(CommandError::Reset)));

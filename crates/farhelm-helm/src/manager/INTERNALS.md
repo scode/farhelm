@@ -369,9 +369,10 @@ blocks idle suspension before the cache can substitute an older status for Unkno
 refresh blocks until a healthy, complete listing clears the condition. A failed, incomplete, sealed or active live check
 at idle expiry blocks the same way until the actor sees a clean listing (R-4EN7D).
 
-Counted input postpones the next deadline without waking the timer (R-QFDQ8). Session mutations, provisioning and
-approval waits keep guards for the lifetime of the work. A group keeps its own across the gaps between Stops. Ending the
-last guard or clearing a listing inhibitor wakes the timer even when nothing changed on the fleet feed.
+Counted input postpones the next deadline without waking the timer (R-QFDQ8). Session mutations, provisioning, approval
+waits and open voice recordings (R-RVNEP) keep guards for the lifetime of the work. A group keeps its own across the
+gaps between Stops. Ending the last guard or clearing a listing inhibitor wakes the timer even when nothing changed on
+the fleet feed.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::raw_unknown_breaks_idle_even_when_the_cache_keeps_idle,
 test:crates/farhelm-helm/src/manager.rs::idle_recheck_excludes_provisioning_without_extending_idle_time,

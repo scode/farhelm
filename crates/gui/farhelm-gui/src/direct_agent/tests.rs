@@ -7484,6 +7484,145 @@ fn a_closed_surface_with_chips_still_refuses_a_new_file(cx: &mut TestAppContext)
 
 // ---- Attachments ---------------------------------------------------------------------------------------------------
 
+impl Harness<'_> {
+    /// Stop at the recorder's handoff to the direct agent. Hold the actual upload so the test can change the
+    /// draft or the surface before the host replies.
+    fn voice_upload(&mut self, preamble: &str) -> FakeAnswer<String> {
+        let view = self.view.clone();
+        self.cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                assert!(view.voice_focused(window, cx));
+                assert_eq!(view.voice_ready(window, cx), Ok(()));
+                view.voice_attach(b"audio".to_vec(), preamble.into(), window, cx);
+            })
+        });
+        settle(self.cx);
+        self.upload(UploadSource::Bytes(b"audio".to_vec()))
+    }
+}
+
+/// A preamble can be the exact spelling of a destructive built-in. Even with a running turn, the one input
+/// must be the prompt and its raw attachment path. No slash dispatch and no second send on redraw.
+#[gpui::test]
+fn voice_sends_clear_as_a_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    let upload = h.voice_upload("/clear");
+    assert!(h.sent().is_empty());
+    upload.answer(Ok("/srv/voice 1.wav".into()));
+    h.present();
+    assert_eq!(
+        h.sent(),
+        [send_prompt_with("/clear", &["/srv/voice 1.wav"])]
+    );
+    assert!(h.read(|view, _| view.chips()).is_empty());
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+}
+
+/// A waiting permission request keeps the recording in the editor. A later explicit Enter still sends a
+/// literal prompt, since the user never typed a slash command or picked an answer.
+#[gpui::test]
+fn voice_during_an_ask_only_prepares_the_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, vec![three_way_ask("r1", None)]));
+    h.choose();
+    assert!(h.read(|view, _| view.transcript().ask().is_some()));
+    h.voice_upload("/clear").answer(Ok("/srv/one.wav".into()));
+    h.present();
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt_with("/clear", &["/srv/one.wav"])]);
+}
+
+/// Typing during upload cannot authorize sending that text. The user gets both parts and can remove the WAV
+/// without losing either.
+#[gpui::test]
+fn voice_appends_to_a_late_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    let upload = h.voice_upload("Listen");
+    h.type_in("mine");
+    upload.answer(Ok("/srv/one.wav".into()));
+    h.present();
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+    click(h.cx, "direct-agent-chip-0");
+    assert!(h.read(|view, _| view.chips()).is_empty());
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("mine\nListen")
+    );
+}
+
+/// A history walk can show an empty prompt of attachments alone. The preamble belongs with the draft Down
+/// restores, even when nothing in the editor would otherwise prevent an automatic send.
+#[gpui::test]
+fn voice_preserves_the_draft_set_aside_during_a_walk(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::UserPrompt {
+            text: String::new(),
+            attachments: vec!["/srv/previous".into()],
+        }],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    let upload = h.voice_upload("Listen");
+    h.type_in("mine");
+    keys(h.cx, "up");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    upload.answer(Ok("/srv/one.wav".into()));
+    h.present();
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
+    keys(h.cx, "down");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("mine\nListen")
+    );
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+}
+
+/// A parked surface still receives upload completions. Even a return to the same live editor before the
+/// answer must leave the decision to submit with the user.
+#[gpui::test]
+fn voice_loses_auto_send_when_the_view_is_hidden(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    let upload = h.voice_upload("Listen");
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, DirectAgentView::tab_hidden));
+    assert!(h.read(|view, _| view.is_live()));
+    upload.answer(Ok("/srv/one.wav".into()));
+    h.present();
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("Listen"));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+}
+
+/// The microphone preflight has to count pending transfers as well as chips. A full draft should refuse
+/// before the user speaks even if the last file has yet to appear in the editor.
+#[gpui::test]
+fn voice_checks_attachment_slots_before_capture(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.live_draft("", 31);
+    let upload = h.voice_upload("Listen");
+    let view = h.view.clone();
+    let refusal =
+        h.cx.update(|window, cx| view.read(cx).voice_ready(window, cx));
+    assert!(refusal.unwrap_err().contains("32"));
+    upload.answer(Ok("/srv/last.wav".into()));
+    h.present();
+    assert_eq!(h.read(|view, _| view.chips()).len(), 32);
+    assert!(h.sent().is_empty());
+}
+
 /// A real file of this checkout, so the attachments' directory check finds a regular file; the fake never reads it.
 fn real_file() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))

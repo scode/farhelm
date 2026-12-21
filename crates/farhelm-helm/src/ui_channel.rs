@@ -10,7 +10,8 @@
 //! - **Ordered commands are admitted in receive order.** [`run`] starts one
 //!   after the previous ordered command replies, so a quick launch cannot
 //!   overtake its template save. The GUI can mark independent work unordered
-//!   to let it run concurrently. Heartbeats bypass both lanes.
+//!   to let it run concurrently. Heartbeats and voice recording state bypass
+//!   both lanes so a host wait can't delay the start of a recording's idle hold.
 //! - **There are no reads to race.** The GUI never polls. After every command
 //!   and every fleet feed bump, the channel re-runs each pushed collection's
 //!   existing GET handler in process and sends what differs from what it last
@@ -59,6 +60,7 @@
 //! "accepted" (202) and reports its outcome as pushed state.
 
 use crate::AppState;
+use crate::manager::activity::HostActivity;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{State, WebSocketUpgrade, ws};
 use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
@@ -563,6 +565,9 @@ pub(crate) struct Channel {
     /// with, so every routed request passes the same authentication.
     authorization: HeaderValue,
     collections: Vec<CollectionSpec>,
+    /// Shared with the idle timer. A recording has no routed request to
+    /// keep its host busy until the upload starts.
+    activity: HostActivity,
     /// The session list's query: its filters come from the GUI's
     /// [`SESSION_QUERY_PATH`] command, and so does its sort while that
     /// command names one; otherwise the sort follows the stored list order
@@ -605,11 +610,13 @@ impl Channel {
         router: axum::Router,
         authorization: HeaderValue,
         collections: Vec<CollectionSpec>,
+        activity: HostActivity,
     ) -> Channel {
         Channel {
             router,
             authorization,
             collections,
+            activity,
             query: SessionQuery::default(),
             sort_follows_preference: true,
             sent: BTreeMap::new(),
@@ -1021,6 +1028,9 @@ pub(crate) async fn run(
     let mut ordered_queue: VecDeque<Command> = VecDeque::new();
     let mut ordered_in_flight: Option<InFlight> = None;
     let mut unordered = FuturesUnordered::<InFlight>::new();
+    // The connection owns the recording. Dropping this future on a socket
+    // error must start a fresh idle interval just as an explicit stop does.
+    let mut recording = None;
     loop {
         while ordered_in_flight.is_none() {
             let Some(command) = ordered_queue.pop_front() else {
@@ -1038,11 +1048,15 @@ pub(crate) async fn run(
         tokio::select! {
             biased;
             _ = &mut displaced => {
+                drop(recording);
                 let _ = outgoing.send(ServerMessage::Displaced).await;
                 return;
             }
             message = incoming.recv() => match message {
                 None => return,
+                Some(ClientMessage::VoiceRecording { host }) => {
+                    recording = host.map(|id| channel.activity.mutation(id));
+                }
                 Some(ClientMessage::Ping { n }) => {
                     if outgoing.send(ServerMessage::Pong { n }).await.is_err() {
                         return;
@@ -1140,6 +1154,7 @@ pub(crate) async fn ui_ws(
         crate::api_router(Arc::clone(&state)),
         authorization,
         production_collections(),
+        state.manager.activity().clone(),
     );
     let feed = state.manager.events().subscribe();
     upgrade

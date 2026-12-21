@@ -198,3 +198,6 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 - 2026-12-20 (R-DPFP7, R-BHMV9): Protocol 108 adds `TabInfo.has_running_children` to distinguish an idle shell from one
   with work in progress. Older cached rows still decode. The helm needs a supervisor that supplies the sample before it
   can safely suspend idle environments. The terminal-host and agent-host protocols stay unchanged.
+- 2026-12-21 (R-59V36, R-AM9XZ, R-HECB1): Protocol 109 marks the recording activity report. Only the window and embedded
+  helm exchange that message. The landing monitor's answer on the maintainer's behalf for `voice-dictated-prompts`
+  explicitly requested a bump, so the hello still excludes older supervisors.

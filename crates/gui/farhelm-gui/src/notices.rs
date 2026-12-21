@@ -51,8 +51,10 @@ pub enum Notice {
     InterruptedUpload(Rc<InterruptedUploads>),
     /// The helm refused an explicit Don't show again after the highlights dialog closed.
     UpgradeHighlightsOptOutFailed,
-    /// Picker errors and failures to confirm microphone shutdown can
-    /// outlive the recording that caused them.
+    /// Picker errors, unconfirmed microphone shutdown and the reason
+    /// a recording was discarded can outlive the recording. The text
+    /// identifies the notice to withdraw when the host confirms a
+    /// suspension after the session disconnected.
     VoiceInputFailed(SharedString),
 }
 

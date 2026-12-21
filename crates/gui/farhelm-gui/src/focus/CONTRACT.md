@@ -1,7 +1,8 @@
 +++
 summary = "Keyboard and focus: the focus coordinator (the only code that moves focus; homes, traps, opener records, press-to-focus, reveal) and actions and keymap (actions declared once, the terminal pass-through table, physical keys, the one keystroke interceptor and capture slot)."
-depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/settings"]
+depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/voice","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/session_list","vendor"]
 implements = ["keyboard-focus","desktop-chrome-and-ui","terminal-core","terminal-tabs","attachments","templates-quick-launch","direct-agents","helm-connection","open-url-and-tunnels"]
+implements_rules = ["R-6VHWT","R-AM5N4","R-2P4J5","R-7PYY6","R-AE8SZ","R-14JB5","R-8XZ82","R-46MDH"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/actions_tests.rs"
@@ -77,7 +78,8 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
 
 - R-VWZ6A: All GUI actions are declared in one place, the actions module.
 - R-BKMZE: Buttons, menu items and keys that do the same thing dispatch the same action.
-- R-R3P45: A terminal pass-through table in the actions module lists the keys the terminal always receives.
+- R-R3P45: The actions module's pass-through table protects the terminal's keys from bindings. The configured voice
+  shortcut and plain Escape during dictation are intercepted before bindings run (R-Y35VV).
 - R-834EB: No key context containing a terminal holds a multi-key chord prefix.
 - R-AMSNJ: A bare printable key is never bound in a text field.
 - R-17VXP: The shortcuts that ignore repeat list their actions in one place in the actions module; a key that ignores
@@ -87,7 +89,8 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
 - R-VDCN9: Session Delete and Rename check whether the shown surface holds focus with marked text (a terminal, or a
   directly integrated agent's drawn prompt editor) before acting.
 - R-XQ00Q: Shortcuts matched by key position are rows of one physical-key table.
-- R-54985: A mode that takes every key without taking focus arms the one key capture slot.
+- R-54985: A mode that takes every key without taking focus arms the one key capture slot. Changing sections or closing
+  Settings disarms its recorder. Active dictation leaves the slot free.
 - R-ZTWH0: An armed capture slot gets every key-down first, held repeats included.
 - R-08A13: The capture handler answers consumed or cancel; modifiers alone never reach it.
 - R-KMZ31: Arming an armed slot is refused; the holder disarms, and a reset disarms and tells the holder.
@@ -306,6 +309,9 @@ enforced_by: review
 
 ### R-R3P45: The terminal pass-through table
 
+The table applies to keys that reach the keymap. Dictation takes its shortcut (R-6VHWT) and can take plain Escape while
+opening, listening or waiting for a replacement input (R-2P4J5). Ordinary typing still reaches the terminal.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/actions_tests.rs::every_key_the_terminal_or_its_program_owns_reaches_the_terminal
 
@@ -372,8 +378,8 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::every_physical_row_answers_its
 
 ### R-54985: Modes that take every key arm the slot
 
-A mode that takes every key without taking focus (the product's quick-launch sequence) arms the one app-wide key capture
-slot in the actions module.
+Quick launch and the Settings shortcut recorder use the one app-wide capture slot. Changing sections or closing Settings
+disarms the recorder (R-KMZ31). Active dictation leaves the slot free so ordinary typing still works.
 
 enforced_by: review
 

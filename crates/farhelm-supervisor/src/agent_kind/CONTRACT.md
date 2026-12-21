@@ -126,8 +126,8 @@ run. The map of where each per-harness answer lives is the module docs of
 
 **Running-agent prompt delivery (dormant)**
 
-- R-D8ZF7: (Dormant) Claude's submit is CR and Codex's is Tab, at both Running and Idle; another delivery route goes
-  behind the same per-kind strategy seam.
+- R-D8ZF7: Supervisor terminal prompt routes share one per-kind strategy (Claude CR, Codex Tab, Running or Idle). The
+  desktop app submits voice prompts with Enter for every terminal harness.
 
 **Claude workspace trust**
 

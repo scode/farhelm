@@ -21,8 +21,11 @@ use farhelm_helm_client::fake::terminal::{FakeTerminal, FakeTerminalRequest};
 use farhelm_helm_client::fake::transfers::{FakeAnswer, FakeTransfer, FakeTransfers};
 use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_input_mapping::Platform;
+use farhelm_proto::SessionStatus;
 use farhelm_proto::grid::GridInput;
-use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry, PREFERENCES_KEY};
+use farhelm_proto::ui_channel::{
+    Collection, CollectionChanges, CollectionState, KeyedEntry, PREFERENCES_KEY,
+};
 use gpui::{
     AppContext as _, ClipboardString, Context, Entity, ExternalPaths, FileDropEvent, FocusHandle,
     ImageFormat, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, ParentElement, Render, Styled,
@@ -413,6 +416,46 @@ fn lines_of(cx: &mut VisualTestContext, owner: &Entity<AttachedTerminal>) -> Vec
 }
 
 impl Harness<'_> {
+    /// Push the agent's status independently of the terminal stream, as the helm does. The shared
+    /// HTTP fixture starts with an exited session, so establish a running agent before dictating.
+    fn agent_status(&mut self, status: SessionStatus) {
+        let mut entry = test_support::session_entry("s1");
+        entry.value["status"] = serde_json::json!(status);
+        entry.value["blocked"] = false.into();
+        self.helm.push(CollectionChanges {
+            collection: Collection::Sessions,
+            meta: test_support::meta(&["s1", "s2"]),
+            upsert: vec![entry],
+            remove: Vec::new(),
+        });
+        settle(self.cx);
+        self.cx.update(|_, cx| {
+            let store = session::current_store(cx).unwrap();
+            let row = store
+                .read(cx)
+                .collections()
+                .get::<SessionRow>("s1")
+                .unwrap();
+            assert_eq!(row.info.status, status);
+        });
+    }
+
+    /// Stop just after the first recording reaches the fake transfer client. The answer stays under test
+    /// control so input and connection changes happen strictly inside the upload window.
+    fn record(&mut self) -> FakeAnswer<String> {
+        self.agent_status(SessionStatus::Running);
+        self.cx.update(|window, cx| {
+            self.owner.update(cx, |owner, cx| {
+                assert!(owner.voice_focused(window, cx));
+                owner.voice_ready(window, cx).unwrap();
+                owner.voice_attach(b"recording".to_vec(), "Listen.".into(), window, cx);
+            });
+        });
+        settle(self.cx);
+        assert!(self.sent().is_empty());
+        self.upload(UploadSource::Bytes(b"recording".to_vec()), "voice-1.wav")
+    }
+
     /// Attach the stream (again, after a dropped link) and replay a blank screen, which makes the terminal live.
     fn attach(&mut self) {
         let (owner, stream) = (self.owner.clone(), self.stream.clone());
@@ -572,6 +615,147 @@ fn typed(data: &str) -> GridInput {
 /// A real file of this checkout, so the directory check finds a regular file; the fake transfers never read it.
 fn real_file() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
+}
+
+// ---- Dictation -------------------------------------------------------------------------------------------------------
+
+/// The agent needs the entire path before Enter arrives. Even a path with spaces rides the same closed
+/// paste as the preamble, and only the separate carriage return submits it.
+#[gpui::test]
+fn a_voice_upload_pastes_the_prompt_and_then_submits(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    assert!(h.lines().iter().any(|line| line.contains("voice-1.wav")));
+    h.answer(answer, Ok("/state/voice one.wav".into()));
+    assert_eq!(
+        h.sent(),
+        [
+            (typed("Listen. '/state/voice one.wav' "), true),
+            (GridInput::Text { data: "\r".into() }, true),
+        ]
+    );
+}
+
+/// A permission question can appear after recording stops. Hold back even the paste, show where the
+/// audio landed and keep the terminal open for the user's own response.
+#[gpui::test]
+fn a_voice_upload_shows_the_path_instead_of_answering_a_waiting_agent(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    h.agent_status(SessionStatus::Waiting);
+    h.answer(answer, Ok("/state/voice.wav".into()));
+    assert!(h.sent().is_empty());
+    assert!(
+        h.lines()
+            .iter()
+            .any(|line| line.contains("/state/voice.wav"))
+    );
+    h.paste(vec![text("reply")]);
+    assert_eq!(h.sent(), [(typed("reply"), true)]);
+}
+
+/// Losing the status reading during upload leaves the prompt at the cursor. An automatic Enter
+/// could answer a question the reader hasn't recognized yet.
+#[gpui::test]
+fn a_voice_upload_leaves_enter_to_the_user_for_unknown_status(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    h.agent_status(SessionStatus::Unknown);
+    h.answer(answer, Ok("/state/voice.wav".into()));
+    assert_eq!(h.sent(), [(typed("Listen. /state/voice.wav "), true)]);
+}
+
+/// Enter would submit the user's intervening edits too. They must reach the terminal immediately and
+/// the prompt must still land at the cursor when its upload completes.
+#[gpui::test]
+fn typing_during_a_voice_upload_keeps_the_paste_but_suppresses_enter(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    keys(h.cx, "x");
+    let key = GridInput::Key {
+        key: "x".into(),
+        code: String::new(),
+        kc: 88,
+        mods: 0,
+        mac: THIS_PLATFORM == Platform::Mac,
+    };
+    assert_eq!(h.sent(), [(key, true)]);
+    h.answer(answer, Ok("/state/a".into()));
+    assert_eq!(h.sent(), [(typed("Listen. /state/a "), true)]);
+}
+
+/// A clipboard paste can edit the prompt without a single key reaching the terminal. Its contents
+/// must stay unsubmitted just like typed text.
+#[gpui::test]
+fn pasting_during_a_voice_upload_also_suppresses_enter(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    h.paste(vec![text("draft")]);
+    assert_eq!(h.sent(), [(typed("draft"), true)]);
+    h.answer(answer, Ok("/state/a".into()));
+    assert_eq!(h.sent(), [(typed("Listen. /state/a "), true)]);
+}
+
+/// Looking only at the currently open dialogs would miss a dialog the user already dismissed.
+/// Returning focus to the grid must still leave submission to the user.
+#[gpui::test]
+fn a_dialog_opened_and_closed_during_a_voice_upload_suppresses_enter(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    let start = test_support::handle(h.cx);
+    let (id, _, _) = test_support::open_dialog(h.cx, vec![("inside", start.clone())], &start);
+    assert!(test_support::is_open(h.cx, id));
+    keys(h.cx, "escape");
+    assert!(!test_support::is_open(h.cx, id));
+    assert!(h.cx.update(|window, cx| h.owner.read(cx).voice_focused(window, cx)));
+    h.answer(answer, Ok("/state/a".into()));
+    assert_eq!(h.sent(), [(typed("Listen. /state/a "), true)]);
+}
+
+/// A reconnect can replace the program receiving input. Even a successful replay before the upload
+/// answers must leave the landed path in the strip and the new program untouched.
+#[gpui::test]
+fn a_voice_upload_never_types_through_a_reconnect(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    h.drop_link();
+    h.attach();
+    h.answer(answer, Ok("/state/a".into()));
+    assert!(h.sent().is_empty());
+    assert!(h.lines().iter().any(|line| line.contains("/state/a")));
+}
+
+/// The unreachable-host veil can come and go without changing the stream. A session switch can also
+/// leave an old terminal alive briefly. Neither may restore submission authority for an earlier recording.
+#[gpui::test]
+fn a_voice_upload_stays_disarmed_after_the_veil_lifts_or_selection_returns(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    h.owner.update(h.cx, |owner, cx| {
+        owner.set_inert(true, cx);
+        owner.set_inert(false, cx);
+    });
+    h.answer(answer, Ok("/state/a".into()));
+    assert!(h.sent().is_empty());
+    assert!(h.lines().iter().any(|line| line.contains("/state/a")));
+
+    h.cx.update(|window, cx| {
+        h.owner.update(cx, |owner, cx| {
+            owner.voice_ready(window, cx).unwrap();
+            owner.voice_attach(vec![2], "Again.".into(), window, cx);
+        });
+    });
+    settle(h.cx);
+    let answer = h.upload(UploadSource::Bytes(vec![2]), "voice-2.wav");
+    h.cx.update(|_, cx| {
+        assert!(local_state::select("s2", cx));
+        assert!(local_state::select("s1", cx));
+    });
+    h.answer(answer, Ok("/state/b".into()));
+    assert!(h.sent().is_empty());
+    assert!(h.lines().iter().any(|line| line.contains("/state/b")));
 }
 
 // ---- Pastes ----------------------------------------------------------------------------------------------------------

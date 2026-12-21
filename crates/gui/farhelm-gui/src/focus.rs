@@ -224,7 +224,7 @@ impl Global for MovedOn {}
 /// at `24bc0580`), which ended a repeat only once more than that had passed (`now - previous.at > SUBMIT_REPEAT_MS`).
 const CLOSING_REPEAT: Duration = Duration::from_millis(500);
 
-/// Escape gets a short guard after closing the last layer so tapping it twice cannot interrupt an agent in the
+/// Escape gets a short guard after closing the last layer or cancelling dictation so tapping it twice cannot interrupt an agent in the
 /// terminal. The guard runs from the first tap ([`CLOSING_REPEAT`]). A fresh Enter goes straight to the new focus. For
 /// Enter and the remaining keys only a held repeat is swallowed, so the auto-repeat of the Enter that answered a question
 /// or pressed Launch never types into the terminal focus returns to. The following handoffs also keep only held repeats:
@@ -265,6 +265,8 @@ impl Closing {
 /// after the closed layers have left the stack, so [`layers::focus_layer_open`] says whether a layer holding focus is
 /// still open. `held_only` is whether the closer asked to swallow only the press's held repeats (Tab out of a caret
 /// menu). Only Escape gets fresh-press suppression. Enter goes directly to the new focus ([`Closing`]).
+/// Cancelling dictation with Escape arms this same guard, since another tap
+/// would otherwise reach the agent just as it would after a dialog closed.
 ///
 /// The press is the last one, not one known to be in flight: GPUI has no hook at the end of a key's handling, and a
 /// close the key causes may run later in the same update (an event a control emits). A layer that closes on its own
@@ -532,6 +534,7 @@ pub struct Attachment {
     root: FocusHandle,
     _state: Entity<WindowFocus>,
     _lost: Subscription,
+    _activation: Subscription,
 }
 
 /// Attach the coordinator to the root view's window. Every root view does this once, from its constructor, through
@@ -576,6 +579,13 @@ pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Attachmen
         root,
         _state: state,
         _lost: lost,
+        // A release can go to another application. Never carry a held
+        // dictation key across that gap.
+        _activation: cx.observe_window_activation(window, |_, window, cx| {
+            if !window.is_window_active() {
+                actions::voice_blur(window, cx);
+            }
+        }),
     }
 }
 
@@ -963,6 +973,11 @@ fn settle_home(frame_focus: Option<FocusHandle>, window: &mut Window, cx: &mut A
 /// pointer.
 pub fn root(element: Div, attachment: &Attachment) -> Div {
     track_raw(element.key_context(actions::CONTEXT), &attachment.root)
+        // A menu can take focus between pressing and releasing the trigger.
+        // Its release still belongs to the window that started recording.
+        .capture_key_up(actions::voice_key_up)
+        .on_modifiers_changed(actions::voice_modifiers)
+        .capture_ime_consumed_key(|_, window, cx| actions::cancel_modifier_combo(window, cx))
         // A press that no control took (the page's empty space) leaves nothing focused, as a click on a web page's
         // background did, and then focus rests where it rests: home if there is one. GPUI would otherwise focus the root
         // itself, and home would never get focus back. A dialog's veil keeps such presses from reaching here.

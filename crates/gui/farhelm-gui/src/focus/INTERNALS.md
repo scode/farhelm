@@ -16,8 +16,8 @@ guards around closing layers, how the keystroke interceptor orders its work, and
 - R-MC09V: Tab reach follows macOS's Keyboard navigation setting, read on every press; on Linux Tab reaches every
   control.
 - R-X3YRT: Key presses count toward "the user moved on" before any binding runs.
-- R-B6QNX: After Escape closes the last layer, the keystroke interceptor swallows a second Escape within a 500 ms window
-  that includes its endpoint; a fresh Escape still dismisses a layer that stayed open or opened in the meantime.
+- R-B6QNX: After Escape closes the last layer or cancels voice dictation, the interceptor swallows a second Escape
+  within 500 ms inclusive. A fresh Escape can still dismiss a layer that stayed open or opened in the meantime.
 - R-TJPYT: A held key's repeat never crosses a focus handoff; a fresh press or a click ends the guard.
 - R-WDPFA: A key press is recorded before anything acts on it.
 - R-A1GBA: GPUI's own `last_input_was_keyboard` does not decide the ring or focus help.
@@ -115,11 +115,14 @@ enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::what_counts_as_the_
 
 ### R-B6QNX: The after-close Escape guard
 
+When Escape cancels active dictation (including a pending microphone retry), arm the same guard as when it closes the
+last layer.
+
 Beyond R-REG31 (the half-second Escape guard): the keystroke interceptor swallows the second tap, and the 500 ms window
 (`CLOSING_REPEAT`) includes its endpoint. A fresh Escape can still dismiss the next layer if one stayed open or opened
 in the meantime.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interval,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_held_escape_closes_one_layer_and_a_second_press_the_next
 
@@ -138,7 +141,8 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::another_key_ends_the_escape_guar
 The coordinator records a key press (`note_press`) before anything acts on the key. A layer that the key capture closes
 (its handler runs inside the keystroke interceptor) is therefore taken as closed by that press, which the after-close
 guards (R-B6QNX, R-TJPYT) depend on. GPUI shows no key release before bindings run, and the interceptor needs none: a
-held repeat is marked as one, and only a fresh press follows a release, so nothing here waits for a key release.
+held repeat is marked as one, and only a fresh press follows a release, so the guards need no key release. Voice
+dictation observes window key-up and `ModifiersChangedEvent` separately to distinguish a tap from a hold.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_layer_the_key_capture_closes_is_taken_as_closed_by_that_press

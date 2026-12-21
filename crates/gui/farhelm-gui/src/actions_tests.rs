@@ -40,6 +40,89 @@ use farhelm_input_mapping::Platform;
 
 actions!(keymap_tests, [Probe]);
 
+/// A binding can travel between platforms. Reserve both sets of shortcuts
+/// at the helm, including the physical rows GPUI's keymap never sees.
+/// Using the real US key-downs also exercises Shift folded into a symbol.
+#[test]
+fn voice_reservations_cover_fixed_shortcuts_on_both_platforms() {
+    use crate::actions::voice_chord;
+    use farhelm_proto::voice::RESERVED_VOICE_SHORTCUTS;
+    use std::collections::BTreeSet;
+
+    // Include shortcuts without app or terminal command rows, among
+    // them clipboard keys, Settings search, a row's context menu and
+    // direct-agent permission answers.
+    let mut expected: BTreeSet<_> = [
+        "cmd-f",
+        "ctrl-f",
+        "shift-enter",
+        "shift-f10",
+        "ctrl-shift-c",
+        "ctrl-enter",
+        "cmd-enter",
+        "ctrl-v",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    expected.extend((1..=9).map(|n| format!("alt-{n}")));
+    // The direct-agent editor keeps the same Control keys as other text
+    // fields (R-RSZ8T), even though a terminal passes them to its program.
+    for binding in TextInput::control_key_bindings() {
+        let [stroke] = binding.keystrokes() else {
+            panic!("expected a single editing chord")
+        };
+        expected.insert(voice_chord(&down(stroke.inner().clone())));
+    }
+    for platform in [Platform::Mac, Platform::Linux] {
+        for chord in TERMINAL_KEYS.iter().filter_map(|row| row.chord(platform)) {
+            // Include the inspector even though only debug builds bind it.
+            if !matches!(chord, "tab" | "escape") {
+                expected.insert(voice_chord(&down(parse(chord))));
+            }
+        }
+        for row in PHYSICAL_KEYS {
+            expected.insert(voice_chord(&us_down(platform, row, false)));
+        }
+    }
+    assert_eq!(
+        expected,
+        RESERVED_VOICE_SHORTCUTS
+            .iter()
+            .copied()
+            .map(String::from)
+            .collect()
+    );
+}
+
+/// Paging still scrolls the terminal with other modifiers held. A
+/// shortcut that would steal that chord must be refused even on import.
+#[test]
+fn voice_shortcuts_leave_modified_shift_paging_to_the_terminal() {
+    use crate::actions::voice_chord;
+    use farhelm_proto::voice::VoiceShortcut;
+    for key in ["pageup", "pagedown"] {
+        for mask in 0..8 {
+            let mut stroke = parse(key);
+            stroke.modifiers = gpui::Modifiers {
+                control: mask & 1 != 0,
+                alt: mask & 2 != 0,
+                platform: mask & 4 != 0,
+                shift: true,
+                ..Default::default()
+            };
+            let chord = voice_chord(&down(stroke));
+            assert!(VoiceShortcut::parse(&chord).is_err(), "{chord}");
+        }
+    }
+    // Check modifier order against the accepted grammar too. An invalid
+    // spelling would otherwise make every refusal above pass.
+    let allowed = voice_chord(&down(parse("shift-alt-ctrl-cmd-f8")));
+    assert_eq!(allowed, "ctrl-alt-cmd-shift-f8");
+    assert!(VoiceShortcut::parse(&allowed).is_ok());
+    assert!(VoiceShortcut::parse("ctrl-alt-cmd-pageup").is_ok());
+}
+
 // ---- Harness ---------------------------------------------------------------------------------------------------------
 
 /// The scene's root view: a button (somewhere for Tab to go) and the terminal stand-in, wired through [`root`] like the
