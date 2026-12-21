@@ -724,114 +724,160 @@ on the fly without restarting, uploads the audio file to the session's host, and
 agent can hear and act on it directly. This is meant for models that can multimodally interpret voice in the context of
 your session; otherwise, using your desktop's regular voice dictation software is usually a better choice.
 
-## Blocked
+## Decisions
 
-Blocked while landing on 2026-12-21 (claim 4acbf0).
+### 2026-12-21: answer to a blocked question
 
-### Blocked at landing: two gaps in voice dictation
+The question, as the executor put it:
 
-The landing monitor blocked this plan at landing. None of its four PRs (#5835, #5836, #5839, #5843) has merged, so main
-holds nothing of voice dictation yet.
+> Blocked while landing on 2026-12-21 (claim 4acbf0).
+>
+> ### Blocked at landing: two gaps in voice dictation
+>
+> The landing monitor blocked this plan at landing. None of its four PRs (#5835, #5836, #5839, #5843) has merged, so
+> main holds nothing of voice dictation yet.
+>
+> #### What changed underneath the plan
+>
+> While this plan was being built, main gained idle auto-suspend for billed sandboxes (plan `disposable-auto-suspend`).
+> While the helm is connected, Farhelm now suspends an idle Tensorlake sandbox after a configurable idle time: 30
+> minutes by default, shortest preset 15 minutes, and 5 minutes through the API. Only certain things keep it awake: a
+> running agent, terminal and direct-agent input, and in-flight work such as an attachment upload.
+>
+> The landing rebased the stack onto that main, merged the two plans' Settings and Export & import additions,
+> regenerated the GUI test pictures, and pushed it. On the rebased stack,
+> `cargo clippy --workspace --all-targets -- -D warnings` passed, and so did the library tests of the helm, protocol,
+> desktop and GUI crates and the tests of the patched UI toolkit the plan touches (recorder runs fb04a06d, a9465152,
+> d08bbc13, 369dcd57 and e1c2bab0, on an arm64 Linux test machine).
+>
+> The landing's spec-compliance review found two gaps that no decision covers: one where voice dictation meets the new
+> auto-suspend, and one in the automatic Enter.
+>
+> #### Question 1: dictating in a billed sandbox can silently lose the recording
+>
+> In a Tensorlake sandbox with idle auto-suspend on, a recording can be discarded without a word about it. If the idle
+> time runs out while the user is speaking, the sandbox suspends and its terminal stops taking input. The session shows
+> as suspended, but nothing says that up to 10 minutes of speech was lost. Nothing about an open recording reaches the
+> helm, so speaking does not count as activity. Uploading and typing the prompt afterwards do count, so only the
+> recording itself is exposed.
+>
+> The realistic trigger: the agent finished its turn, the user comes back after a while and starts dictating. At the
+> default 30 minutes, that takes 20 or more idle minutes before dictating. At the 15-minute preset, 5 idle minutes are
+> enough. At the 5-minute minimum, any recording longer than 5 minutes can be lost even right after the user typed.
+>
+> Options:
+>
+> - **(a) An open recording counts as activity.** The desktop app tells the helm while a recording is open, and the
+>   sandbox stays awake until the recording ends or is cancelled. The cost is a new message from the desktop app to the
+>   helm (a wire protocol bump) and a sandbox billed for up to 10 more minutes.
+> - **(b) Accept the gap, but say so.** If the sandbox suspends during a recording, the recording is discarded with a
+>   visible notice instead of silently. No new message. A user who dictates after a pause can still lose up to 10
+>   minutes of speech.
+> - **(c) Keep the recording on the Mac.** If the sandbox suspends during a recording, stop it, keep the audio, and
+>   offer to send it once the user resumes the sandbox. No new message and no speech lost, but more interface (a held
+>   recording the user has to act on), and the prompt waits for a resume the user may not want yet.
+>
+> Recommendation: (a). Losing dictated speech is the worst outcome this feature has, a sandbox the user is talking to is
+> not idle, and (a) needs no new interface.
+>
+> A second, smaller call goes with it: a suspension for some other reason (the user's own Suspend, say) should end the
+> recording with a notice saying the speech was discarded, never silently. Recommended either way.
+>
+> #### Question 2: the automatic Enter can answer an agent's own permission prompt
+>
+> A concrete case: the user starts dictating while the agent is still working. While they speak, the agent stops to ask
+> permission to run a command. When the dictated prompt arrives, the automatic Enter answers that question, usually with
+> the highlighted yes.
+>
+> After a voice upload into a terminal agent, Farhelm pastes the prompt and presses Enter for the user (the plan's
+> decision 6, which you approved). It skips the Enter if the user typed, or a Farhelm dialog opened, while the prompt
+> was being uploaded. It does not look at the agent itself. If the agent is showing its own permission prompt when the
+> dictated prompt arrives (one that was already open, one that opened during the recording, which can last up to 10
+> minutes, or one that opened during the upload), the pasted text and the Enter go to that prompt. Enter there usually
+> picks the highlighted answer, which can approve a tool call the user did not mean to approve. For directly integrated
+> agents the plan already skips the automatic send while a permission request is open (decision 7). Farhelm's rules
+> already refuse an agent-requested prompt delivery to a session reading waiting or unknown, for the same reason, though
+> that feature is currently turned off (R-6Z7RJ).
+>
+> Options:
+>
+> - **(a) Accept the gap.** Automatic Enter keeps working for every terminal agent, whatever its status reads. If the
+>   agent is asking something when the prompt lands, the Enter can answer it, including approving a tool call the user
+>   did not mean to approve. The voice rules record this as an accepted gap.
+> - **(b) Hold back on a questioning agent.** When the session's detected status reads waiting as the prompt arrives,
+>   type nothing and show the uploaded recording's path, as already happens after a tab switch. When it reads unknown,
+>   paste without Enter. This checks at delivery, so it covers all three cases above. It breaks a current promise: today
+>   a wrong status reading never affects what the user types (R-4MQ7F). Under (b), a wrong reading can hold back the
+>   user's own dictated prompt or drop its Enter, and agents whose status reads unknown never get the automatic Enter.
+>   Status detection is heuristic, and some agents' permission prompts never read as waiting, so (b) narrows the gap
+>   rather than closing it.
+> - **(c) Never press Enter for terminal agents.** Paste only, and the user presses Enter. This closes the gap
+>   completely and needs no status detection, but it gives up hands-free sending in terminal sessions, which decision 6
+>   asked for.
+>
+> Recommendation: (b). It keeps the hands-free sending decision 6 asked for in the common case, applies the reasoning
+> Farhelm's rules already use for agent-requested delivery, and the worst case of a wrong reading is that the user
+> pastes or presses Enter themselves.
+>
+> #### Fixes for the executor either way
+>
+> No decision is needed here. The review also found small spec-wording and test-fixture fixes. None changes behavior.
+> The landing left them to the executor rather than fixing them itself, because the stack goes back to it once this
+> block is answered, and the answers above change the same rules and need another review of the stack anyway:
+>
+> - The microphone preferences contract is about 1 KB over its 15 KB size budget, which fails the spec check. Move the
+>   paragraph that explains how Export & import classifies the voice fields to the module's internals file.
+> - The protocol crate's GUI API contract does not declare the voice rule on which surfaces can be dictated to, although
+>   its code serves it.
+> - The Settings rule's summary that lists what saves at once (R-2743Q) now names the idle picker but not the Voice
+>   shortcut and microphone choice. Its detail should also say that the Voice preamble saves with the footer's Save.
+> - The Export & import rule's summary (R-CC2S1) should say that per-install preferences such as the pinned microphone
+>   stay on this machine.
+> - The keyboard rule for keys the terminal always receives (R-R3P45) needs to exempt the voice shortcut and Escape
+>   during dictation, as decision 8 already approved. The rule for which layer takes Escape (R-X7RG1) should say that an
+>   armed quick-launch key capture also comes before dictation.
+> - A notices test that rebuilds an older database schema should also drop main's new idle-timeout column.
+>
+> The Settings, keyboard shortcuts and session docs pages will be stale once this lands. That is left for a docs
+> refresh, since plans do not edit docs pages.
 
-#### What changed underneath the plan
+The maintainer's answer:
 
-While this plan was being built, main gained idle auto-suspend for billed sandboxes (plan `disposable-auto-suspend`).
-While the helm is connected, Farhelm now suspends an idle Tensorlake sandbox after a configurable idle time: 30 minutes
-by default, shortest preset 15 minutes, and 5 minutes through the API. Only certain things keep it awake: a running
-agent, terminal and direct-agent input, and in-flight work such as an attachment upload.
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop the plan.
 
-The landing rebased the stack onto that main, merged the two plans' Settings and Export & import additions, regenerated
-the GUI test pictures, and pushed it. On the rebased stack, `cargo clippy --workspace --all-targets -- -D warnings`
-passed, and so did the library tests of the helm, protocol, desktop and GUI crates and the tests of the patched UI
-toolkit the plan touches (recorder runs fb04a06d, a9465152, d08bbc13, 369dcd57 and e1c2bab0, on an arm64 Linux test
-machine).
+Resume from the open PRs. The landing already rebased them onto a main that has idle auto-suspend. It moved voice
+dictation's database step after the idle timeout's and merged both features' Settings and Export & import text. Build on
+that.
 
-The landing's spec-compliance review found two gaps that no decision covers: one where voice dictation meets the new
-auto-suspend, and one in the automatic Enter.
-
-#### Question 1: dictating in a billed sandbox can silently lose the recording
-
-In a Tensorlake sandbox with idle auto-suspend on, a recording can be discarded without a word about it. If the idle
-time runs out while the user is speaking, the sandbox suspends and its terminal stops taking input. The session shows as
-suspended, but nothing says that up to 10 minutes of speech was lost. Nothing about an open recording reaches the helm,
-so speaking does not count as activity. Uploading and typing the prompt afterwards do count, so only the recording
-itself is exposed.
-
-The realistic trigger: the agent finished its turn, the user comes back after a while and starts dictating. At the
-default 30 minutes, that takes 20 or more idle minutes before dictating. At the 15-minute preset, 5 idle minutes are
-enough. At the 5-minute minimum, any recording longer than 5 minutes can be lost even right after the user typed.
-
-Options:
-
-- **(a) An open recording counts as activity.** The desktop app tells the helm while a recording is open, and the
-  sandbox stays awake until the recording ends or is cancelled. The cost is a new message from the desktop app to the
-  helm (a wire protocol bump) and a sandbox billed for up to 10 more minutes.
-- **(b) Accept the gap, but say so.** If the sandbox suspends during a recording, the recording is discarded with a
-  visible notice instead of silently. No new message. A user who dictates after a pause can still lose up to 10 minutes
-  of speech.
-- **(c) Keep the recording on the Mac.** If the sandbox suspends during a recording, stop it, keep the audio, and offer
-  to send it once the user resumes the sandbox. No new message and no speech lost, but more interface (a held recording
-  the user has to act on), and the prompt waits for a resume the user may not want yet.
-
-Recommendation: (a). Losing dictated speech is the worst outcome this feature has, a sandbox the user is talking to is
-not idle, and (a) needs no new interface.
-
-A second, smaller call goes with it: a suspension for some other reason (the user's own Suspend, say) should end the
-recording with a notice saying the speech was discarded, never silently. Recommended either way.
-
-#### Question 2: the automatic Enter can answer an agent's own permission prompt
-
-A concrete case: the user starts dictating while the agent is still working. While they speak, the agent stops to ask
-permission to run a command. When the dictated prompt arrives, the automatic Enter answers that question, usually with
-the highlighted yes.
-
-After a voice upload into a terminal agent, Farhelm pastes the prompt and presses Enter for the user (the plan's
-decision 6, which you approved). It skips the Enter if the user typed, or a Farhelm dialog opened, while the prompt was
-being uploaded. It does not look at the agent itself. If the agent is showing its own permission prompt when the
-dictated prompt arrives (one that was already open, one that opened during the recording, which can last up to 10
-minutes, or one that opened during the upload), the pasted text and the Enter go to that prompt. Enter there usually
-picks the highlighted answer, which can approve a tool call the user did not mean to approve. For directly integrated
-agents the plan already skips the automatic send while a permission request is open (decision 7). Farhelm's rules
-already refuse an agent-requested prompt delivery to a session reading waiting or unknown, for the same reason, though
-that feature is currently turned off (R-6Z7RJ).
-
-Options:
-
-- **(a) Accept the gap.** Automatic Enter keeps working for every terminal agent, whatever its status reads. If the
-  agent is asking something when the prompt lands, the Enter can answer it, including approving a tool call the user did
-  not mean to approve. The voice rules record this as an accepted gap.
-- **(b) Hold back on a questioning agent.** When the session's detected status reads waiting as the prompt arrives, type
-  nothing and show the uploaded recording's path, as already happens after a tab switch. When it reads unknown, paste
-  without Enter. This checks at delivery, so it covers all three cases above. It breaks a current promise: today a wrong
-  status reading never affects what the user types (R-4MQ7F). Under (b), a wrong reading can hold back the user's own
-  dictated prompt or drop its Enter, and agents whose status reads unknown never get the automatic Enter. Status
-  detection is heuristic, and some agents' permission prompts never read as waiting, so (b) narrows the gap rather than
-  closing it.
-- **(c) Never press Enter for terminal agents.** Paste only, and the user presses Enter. This closes the gap completely
-  and needs no status detection, but it gives up hands-free sending in terminal sessions, which decision 6 asked for.
-
-Recommendation: (b). It keeps the hands-free sending decision 6 asked for in the common case, applies the reasoning
-Farhelm's rules already use for agent-requested delivery, and the worst case of a wrong reading is that the user pastes
-or presses Enter themselves.
-
-#### Fixes for the executor either way
-
-No decision is needed here. The review also found small spec-wording and test-fixture fixes. None changes behavior. The
-landing left them to the executor rather than fixing them itself, because the stack goes back to it once this block is
-answered, and the answers above change the same rules and need another review of the stack anyway:
-
-- The microphone preferences contract is about 1 KB over its 15 KB size budget, which fails the spec check. Move the
-  paragraph that explains how Export & import classifies the voice fields to the module's internals file.
-- The protocol crate's GUI API contract does not declare the voice rule on which surfaces can be dictated to, although
-  its code serves it.
-- The Settings rule's summary that lists what saves at once (R-2743Q) now names the idle picker but not the Voice
-  shortcut and microphone choice. Its detail should also say that the Voice preamble saves with the footer's Save.
-- The Export & import rule's summary (R-CC2S1) should say that per-install preferences such as the pinned microphone
-  stay on this machine.
-- The keyboard rule for keys the terminal always receives (R-R3P45) needs to exempt the voice shortcut and Escape during
-  dictation, as decision 8 already approved. The rule for which layer takes Escape (R-X7RG1) should say that an armed
-  quick-launch key capture also comes before dictation.
-- A notices test that rebuilds an older database schema should also drop main's new idle-timeout column.
-
-The Settings, keyboard shortcuts and session docs pages will be stale once this lands. That is left for a docs refresh,
-since plans do not edit docs pages.
+1. **An open recording keeps its sandbox awake.** Take option (a) of question 1. While a voice recording is open
+   (opening the microphone, listening, or paused waiting for a replacement input), the desktop app tells the helm. The
+   helm then treats the recording's host as active, the same way it treats an in-flight upload: idle auto-suspend waits
+   until the recording ends or is cancelled, and the full idle interval counts from then. If the app disconnects or
+   quits, the hold ends with it, so a crashed app cannot keep a sandbox awake. Bump the wire protocol for the new
+   message. Write this into the idle auto-suspend rule's detail (R-AM9XZ) and the voice rule on discarding a recording,
+   and test that an open recording blocks auto-suspend and that a disconnect releases it.
+2. **A suspension that still happens ends the recording with a notice.** The user's own Suspend, or a suspension from
+   outside Farhelm, can still freeze a host during a recording. Add suspension of the target's host to the voice rules'
+   list of things that end a recording, and show a notice saying the recording was discarded because the host was
+   suspended. Never discard it silently.
+3. **No automatic typing into an agent that is asking something.** Take option (b) of question 2. When a terminal voice
+   upload finishes and the session's status reads waiting, type nothing and show the uploaded recording's path, as after
+   a tab switch. When it reads unknown, paste the prompt without pressing Enter. Otherwise keep the existing rules for
+   when Enter is skipped. Record the remaining gap in the voice rule for a terminal prompt: status detection is
+   heuristic, so a permission prompt that does not read as waiting can still receive the Enter. Add this use of status
+   to the rule that lists where status affects behavior (R-4MQ7F), keeping its promise that status never gates the
+   user's own typing. Test both the waiting and the unknown case.
+4. **Fix the review's smaller findings in the owning PRs.** These are the items under "Fixes for the executor either
+   way" in the Blocked question. Bring the microphone preferences contract under its size budget by moving the Export &
+   import classification paragraph to the module's internals file. Add the voice rule on which surfaces can be dictated
+   to to the protocol crate's GUI API contract's `implements_rules`. Add the Voice shortcut and microphone choice to the
+   Settings save-at-once summary (R-2743Q), and say in its detail that the preamble saves with the footer's Save. Say in
+   the Export & import summary and detail (R-CC2S1) that per-install preferences such as the pinned microphone stay on
+   this machine. Exempt the voice shortcut and Escape during dictation from the terminal pass-through rule (R-R3P45).
+   Put armed keyboard capture ahead of dictation in the Escape rule (R-X7RG1). Drop the idle-timeout column in the
+   notices test fixture that rebuilds an older schema.
+5. The landing regenerated the GUI goldens for the rebased stack. Regenerate and publish them again after these changes
+   if any rendered scene changes.
+6. Optional, if the app's vendored icon set has a microphone glyph: give the Settings Voice page a microphone icon. It
+   currently shows a gauge, which does not suggest voice.
