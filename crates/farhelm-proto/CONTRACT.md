@@ -346,8 +346,9 @@ payloads such as `SpawnPlacement`, `TemplateShortcutEdit` and `TemplateFields`. 
 but its `launch` is a `SessionLaunch`, so a new launch field reaching an older helm of the same version would fail the
 whole session list it rides in. A new tagged variant or a required field is not additive on any type.
 
-Why: a new tagged variant, or an unknown field on a strict type, is exactly what an older decoder refuses outright
-instead of ignoring, while a harmless defaulted field on a tolerant type forces no host update.
+Why: a new tagged variant, or an unknown field on a strict type, is what an older decoder refuses outright instead of
+ignoring, whereas a harmless defaulted field on a tolerant type stays compatible with peers on the same version. Do not
+distort a wire design just to qualify as additive (R-Y8JWQ).
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::todays_messages_decode_under_a_later_same_version_decoder,
 test:crates/farhelm-proto/src/launch.rs::structured_selection_rejects_unknown_fields, review
@@ -357,7 +358,8 @@ test:crates/farhelm-proto/src/launch.rs::structured_selection_rejects_unknown_fi
 The bump covers any incompatible change to frames, messages or behavior the helm relies on from a communicating
 supervisor. A serde-additive field can still be semantically load-bearing: the non-displacing attach is the worked
 example (a peer that ignores it displaces a client it was asked to leave alone, silently, on both ends). Decode
-tolerance is why such a bump is required, not why it is unnecessary.
+tolerance is why such a bump is required, not why it is unnecessary. A needed bump is routine, never a downside to
+design around (R-Y8JWQ).
 
 enforced_by: review
 

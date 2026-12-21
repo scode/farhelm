@@ -352,7 +352,8 @@ review
 ### R-HECB1: No compatibility across protocol versions
 
 When a release changes the helm–supervisor protocol version, the user upgrades the supervisors that helm manages; until
-then those hosts refuse to connect and show that they need an update.
+then those hosts refuse to connect and show that they need an update. Updating remote hosts is part of an ordinary
+upgrade, not a downside of a design choice or a reason to avoid a protocol bump (R-Y8JWQ).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_peer_one_protocol_version_behind_is_refused_before_it_can_attach,

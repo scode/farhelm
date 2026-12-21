@@ -9,6 +9,8 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-20 (R-Y8JWQ): The maintainer confirmed that needing a helm–supervisor protocol bump is never a downside of a
+  design choice: make the right decision first, then bump `PROTOCOL_VERSION` if needed.
 - 2026-12-20 (R-K9N6P): The maintainer requires documented interfaces intended for the integration across all direct
   harnesses, even when that leaves a feature unavailable. Audit existing Antigravity assumptions in the first planning
   round and bring unsupported behavior back to the maintainer before changing it.
