@@ -41,40 +41,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   desktop app tell the helm while a recording is open, and idle auto-suspend waits until it ends. That costs a protocol
   bump and billed sandbox time with no limit of its own: a hands-free recording left waiting for microphone permission
   or a replacement input keeps the sandbox awake until the user sends or cancels it. The alternative was to accept the
-  gap and only show a notice when a suspension discards a recording. From plan `voice-dictated-prompts`.
-
-- **Revisit showing a notice when a host suspension ends a voice recording.** On 2026-12-21 the landing monitor answered
-  a block on your behalf. A suspension that still happens during a recording (the user's own Suspend, say) now ends it
-  with a notice saying it was discarded because the host was suspended. The alternative was to discard it silently, as
-  the plan's rules would otherwise have done. From plan `voice-dictated-prompts`.
-
-- **Revisit holding back voice prompts from a terminal agent whose status reads waiting or unknown.** On 2026-12-21 the
-  landing monitor answered a block on your behalf. After a voice upload, Farhelm pastes the prompt into a terminal agent
-  and presses Enter. If the agent opened its own permission prompt during the upload, that Enter could approve a tool
-  call the user never saw. The plan now types nothing when the session reads waiting (it shows the uploaded recording's
-  path instead) and pastes without Enter when it reads unknown, so agents whose status always reads unknown never get
-  the automatic Enter. The alternative was to keep the automatic Enter and record the gap as accepted. From plan
-  `voice-dictated-prompts`.
-
-- **Revisit making room for the voice recording bar beside a direct agent's permission request.** On 2026-12-21 the
-  landing monitor answered a block on your behalf. In a directly integrated agent session (such as Antigravity) the
-  recording bar sits between the transcript and a pending permission request, where the view sets aside room so the
-  request and the draft both fit in the smallest window. The plan now counts the bar in that room and keeps recording
-  allowed while the agent waits for an answer. The alternative was to hide or refuse recording while a permission
-  request waits, which keeps the layout simpler. From plan `voice-dictated-prompts`.
-
-- **Revisit the default voice shortcut doing nothing on Linux.** On 2026-12-21 the landing monitor answered a block on
-  your behalf. The plan's decisions said Linux refuses dictation clearly, but the Linux build cannot tell which modifier
-  key was pressed, so the default shortcut (Right Option) does nothing there; only a configured key or chord says that
-  dictation requires macOS. The monitor accepted that and had the rules corrected. The alternative was to add Linux
-  modifier-key detection so the default shortcut is refused with the message too. From plan `voice-dictated-prompts`.
-
-- **Revisit which status decides a voice prompt's automatic Enter after a supervisor restart.** On 2026-12-21 the
-  landing monitor answered a block on your behalf. Voice delivery reads the status the session list shows. After a
-  supervisor restart that keeps the last status the helm saw instead of "unknown", so an agent that last read idle still
-  gets the automatic Enter, and the rules now say so. The alternative was to read the supervisor's provisional status,
-  which would withhold the Enter until the restarted supervisor reads the agent again. From plan
-  `voice-dictated-prompts`.
+  gap and only show a notice when a suspension discards a recording. From plan `voice-dictated-prompts`. Plan:
+  `plans/queue/voice-recording-suspend-cap.md`.
 
 ## Immediate
 
@@ -83,7 +51,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - **Vendor a microphone icon for the desktop app and use it on Settings → General → Voice.** Add a microphone glyph to
   the desktop app's vendored icon set (updating `THIRD_PARTY_NOTICES.md` if required by the icon source's license) and
   replace the placeholder `Icon::Metered` gauge icon on `Section::Voice` (`crates/gui/farhelm-gui/src/settings.rs`) and
-  any matching voice UI chrome. From plan `voice-dictated-prompts`.
+  any matching voice UI chrome. From plan `voice-dictated-prompts`. Plan: `plans/queue/voice-microphone-icon.md`.
 
 - **Wave 2: provider-neutral creation consent and proposed-work projection.** Move billed-create consent and
   proposed-work projection ahead of Wave 2 UX changes. Project proposed work for `(recipe, place, ownership)`
