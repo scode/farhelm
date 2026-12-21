@@ -30,6 +30,8 @@ where the reason is known; dated decisions and retired designs are in `spec-lore
 - R-5HAG9: The GPUI desktop app has no non-Rust runtime code.
 - R-48XTJ: Per-harness and per-provider behavior is decided by exhaustive dispatch in the places the harness and
   provider maps list; shared code never branches on individual harnesses or providers.
+- R-K9N6P: Direct agent integrations use only interfaces documented and intended for that use. Leave unsupported
+  capabilities unavailable.
 - R-S6GA7: Once the helm or a supervisor accepts a state-changing request, the server owns the work: a client that goes
   away loses the reply, never part of the work (limits in detail).
 - R-CWTPV: A handler that a disconnect can leave half done is fixed by moving its execution onto a server-owned task,
@@ -184,6 +186,29 @@ new harness or provider whatever the branch does for the ones it does not name. 
 require a decision at every exhaustive match.
 
 Source: the repository's agent instructions ("Code rules") and the module map's root notes; no old spec unit.
+
+enforced_by: review
+
+### R-K9N6P: Direct agent integrations use documented interfaces only
+
+For every directly integrated harness, including ACP agents, use only interfaces the provider documents for third-party
+clients for the purpose at hand. This includes discovery, authentication, optional features and fallback paths. Check
+the contract for the operation, fields and meaning relied on. A documented hook that returns free text gives no
+guarantee about the structure of that text. An observed payload, a public source file or a passing probe alone cannot
+establish support.
+
+Where a provider documents support for a protocol, use that protocol's specification for standard operations and respect
+capability negotiation. Harness-specific extensions and mode semantics need their own provider documentation.
+
+If the contract is missing or unclear, leave that capability unavailable. Never fill the gap with a private endpoint,
+replayed client traffic, scraped screens, undocumented transcript or state formats, or parsing human-readable output as
+a machine protocol. This rule governs direct integrations. Existing terminal-mode behavior is specified separately.
+
+When existing behavior rests on an unverified assumption, raise it with the maintainer before changing that behavior.
+Don't extend the dependency or weaken permission checks while resolving it.
+
+Why: Depending on a harness's private implementation risks breaking on upgrade and stepping outside the provider's
+permitted use.
 
 enforced_by: review
 
