@@ -55,6 +55,26 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   the automatic Enter. The alternative was to keep the automatic Enter and record the gap as accepted. From plan
   `voice-dictated-prompts`.
 
+- **Revisit making room for the voice recording bar beside a direct agent's permission request.** On 2026-12-21 the
+  landing monitor answered a block on your behalf. In a directly integrated agent session (such as Antigravity) the
+  recording bar sits between the transcript and a pending permission request, where the view sets aside room so the
+  request and the draft both fit in the smallest window. The plan now counts the bar in that room and keeps recording
+  allowed while the agent waits for an answer. The alternative was to hide or refuse recording while a permission
+  request waits, which keeps the layout simpler. From plan `voice-dictated-prompts`.
+
+- **Revisit the default voice shortcut doing nothing on Linux.** On 2026-12-21 the landing monitor answered a block on
+  your behalf. The plan's decisions said Linux refuses dictation clearly, but the Linux build cannot tell which modifier
+  key was pressed, so the default shortcut (Right Option) does nothing there; only a configured key or chord says that
+  dictation requires macOS. The monitor accepted that and had the rules corrected. The alternative was to add Linux
+  modifier-key detection so the default shortcut is refused with the message too. From plan `voice-dictated-prompts`.
+
+- **Revisit which status decides a voice prompt's automatic Enter after a supervisor restart.** On 2026-12-21 the
+  landing monitor answered a block on your behalf. Voice delivery reads the status the session list shows. After a
+  supervisor restart that keeps the last status the helm saw instead of "unknown", so an agent that last read idle still
+  gets the automatic Enter, and the rules now say so. The alternative was to read the supervisor's provisional status,
+  which would withhold the Enter until the restarted supervisor reads the agent again. From plan
+  `voice-dictated-prompts`.
+
 ## Immediate
 
 - **Make research and investigation plans record findings in the effort brief by default.** Update
