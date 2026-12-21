@@ -182,6 +182,15 @@ impl ProviderKind {
         }
     }
 
+    /// Whether the helm may freeze an idle environment. This is a separate
+    /// decision from cost and from what to do when the user stops a session.
+    pub fn auto_suspend_when_idle(self) -> bool {
+        match self {
+            Self::Tensorlake => true,
+            Self::Podman => false,
+        }
+    }
+
     /// The desktop and its HTTP route must agree on whether stopping just
     /// the session is an option. Agent-requested Stop has its own contract.
     pub fn session_owned_stop(self) -> SessionOwnedStop {

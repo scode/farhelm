@@ -27,9 +27,8 @@
 //!
 //! # The sampling rule
 //!
-//! R-4MQ7F is unambiguous that wrong status is cosmetic and that status
-//! detection "must never gate or delay interaction with the terminal".
-//! Two things make that structural here rather than a promise:
+//! Keep sampling off the terminal input path (R-4MQ7F). Two things enforce
+//! that here.
 //!
 //! - [`start_ticker`] is called from exactly one place (`serve`), the
 //!   sample pass from exactly one place (this task), and nothing on the
@@ -207,10 +206,8 @@ pub(crate) const TICKER_INTERVAL: Duration = Duration::from_secs(2);
 /// work scale with the number of live sessions. Sessions past the budget are not skipped,
 /// they are DEFERRED: the pass resumes where the previous one stopped, so
 /// a live session is sampled once every `ceil(live / budget)` ticks rather
-/// than every tick. That is the real guarantee, and it is weaker than
-/// "every live session every tick" — with more than this many live
-/// sessions, status transitions are simply noticed later. Degrading the
-/// resolution of a cosmetic status is the right thing to give up here.
+/// than every tick. With more live sessions than the budget allows,
+/// the sampler can take longer to notice a status transition.
 const SAMPLE_TAIL_BUDGET: usize = 16;
 
 /// How much newer an observed change must be before it is allowed to move
@@ -567,8 +564,7 @@ impl ActivitySample {
     /// cursor blink from a TUI's own timer — which for status purposes is
     /// exactly the noise that would report an idle agent as working. What
     /// this can miss in exchange is output that lands and is overwritten
-    /// entirely between two samples; that costs one sample of decay on a
-    /// status R-4MQ7F already calls cosmetic.
+    /// entirely between two samples.
     ///
     /// Takes no clock, deliberately: everything the classifier needs is a
     /// count of this session's own observations (see the type's docs), and

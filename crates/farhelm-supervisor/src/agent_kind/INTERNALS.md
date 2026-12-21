@@ -439,7 +439,7 @@ test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixture
 
 ### R-WA0GF: Reply text shaped like a spinner line
 
-For example `- Ran the suite… (2 failures)` just above the input box reads as working. The false positive is cosmetic.
+For example `- Ran the suite… (2 failures)` just above the input box reads as working.
 
 enforced_by: review
 

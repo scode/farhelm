@@ -7,7 +7,8 @@
 //! choice to the compiler.
 //!
 //! - [`farhelm_proto::ProviderKind`] owns durable identity and static facts,
-//!   including [`farhelm_proto::SessionOwnedStop`] and the policy for a
+//!   including [`farhelm_proto::SessionOwnedStop`],
+//!   [`farhelm_proto::ProviderKind::auto_suspend_when_idle`] and the policy for a
 //!   status channel that could not answer.
 //! - [`ProviderHandle`] owns the provider-specific binding. The store decodes
 //!   it through [`HostRow::environment_binding`], preserving existing columns.
@@ -63,6 +64,7 @@
 //! handle, [`plain_stop_refusal`], [`suspended_refusal`], and
 //! the launch's progress step names over the place ([`LaunchStepNames`]).
 
+pub(crate) mod auto_suspend;
 pub(crate) mod lifecycle;
 pub(crate) mod podman;
 pub(crate) mod podman_probe;
@@ -755,6 +757,7 @@ impl Providers {
         let adapter = Arc::new(TestProvider {
             observations,
             actual: std::sync::Mutex::new(actual),
+            validation: Default::default(),
         });
         Self {
             tensorlake: Some(adapter.clone()),
@@ -802,10 +805,26 @@ impl Providers {
 struct TestProvider {
     observations: Option<Arc<dyn EnvironmentProvider>>,
     actual: std::sync::Mutex<Arc<dyn EnvironmentProvider>>,
+    /// Pause the next lifecycle operation after dispatch, before the real
+    /// provider's validation and final permission check. The first vendor
+    /// API call would be too late, as the actor is already held by then.
+    validation: std::sync::Mutex<Option<ValidationGate>>,
 }
+
+/// The test gets the release handle only once dispatch has reached the provider.
+#[cfg(test)]
+type ValidationGate = tokio::sync::oneshot::Sender<tokio::sync::oneshot::Sender<()>>;
 
 #[cfg(test)]
 impl TestProvider {
+    /// Arm before expiry. Only the test holding the release handle can
+    /// let the real provider proceed with the already-dispatched change.
+    fn hold_validation(&self) -> tokio::sync::oneshot::Receiver<tokio::sync::oneshot::Sender<()>> {
+        let (entered, wait) = tokio::sync::oneshot::channel();
+        assert!(self.validation.lock().unwrap().replace(entered).is_none());
+        wait
+    }
+
     fn actual(&self) -> Arc<dyn EnvironmentProvider> {
         self.actual.lock().unwrap().clone()
     }
@@ -868,6 +887,12 @@ impl EnvironmentProvider for TestProvider {
         self.observations().status(binding).await
     }
     async fn change_lifecycle(&self, change: lifecycle::Change<'_>) -> anyhow::Result<()> {
+        let hold = self.validation.lock().unwrap().take();
+        if let Some(entered) = hold {
+            let (release, wait) = tokio::sync::oneshot::channel();
+            entered.send(release).unwrap();
+            wait.await.unwrap();
+        }
         self.actual().change_lifecycle(change).await
     }
     async fn destroy(&self, binding: &EnvironmentBinding) -> anyhow::Result<Destroyed> {

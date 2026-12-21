@@ -195,8 +195,8 @@ fn direct_input_counts_as_attention(frame: &[u8]) -> bool {
 /// Never waits, so the socket's input loop keeps forwarding keystrokes at once: it judges the frame
 /// ([`counts_as_attention`]), tells the awareness hook, asks the store's in-memory gate whether the session may be
 /// blocked, and only then hands the clear to a task of its own ([`Clears`] keeps that to one at a time per session,
-/// and spaces out retries after a failure). The ordinary frame therefore costs one scan of its bytes and two memory
-/// checks.
+/// and spaces out retries after a failure). Counted frames also postpone idle suspension for the whole host.
+/// This stamp stays in memory and doesn't wake the fleet feed.
 pub(crate) fn terminal_input(
     state: &Arc<AppState>,
     key: &SessionKey,
@@ -210,6 +210,7 @@ pub(crate) fn terminal_input(
     if !counts {
         return;
     }
+    state.manager.activity().record(key.host);
     state.ntfy.note_attention(key);
     if !state.store.may_be_blocked(key) || !state.attention.begin(key, Instant::now()) {
         return;
@@ -558,6 +559,37 @@ mod tests {
         }
         assert!(!counts_as_attention(br#"{"t":"teleport"}"#));
         assert!(!counts_as_attention(b"not a grid message"));
+    }
+
+    /// Reattaching can generate focus reports without anyone touching the
+    /// terminal. Only deliberate input resets host idle time, including
+    /// direct-agent actions, and typing alone must never refresh the GUI.
+    #[farhelm_testtrace::test]
+    async fn only_counted_input_resets_host_idle_time_without_a_feed_bump() {
+        let (harness, key, _) = harness().await;
+        let state = &harness.state;
+        assert!(!state.store.may_be_blocked(&key));
+        let generation = || state.manager.activity().snapshot(key.host).generation;
+        let before = generation();
+        let revision = state.manager.events().revision();
+        terminal_input(
+            state,
+            &key,
+            StreamKind::Grid,
+            br#"{"t":"focus","focused":true}"#,
+        );
+        terminal_input(state, &key, StreamKind::DirectAgent, br#"{"t":"set_mode"}"#);
+        assert_eq!(generation(), before);
+        terminal_input(state, &key, StreamKind::Grid, br#"{"t":"text","data":"a"}"#);
+        assert_eq!(generation(), before + 1);
+        terminal_input(
+            state,
+            &key,
+            StreamKind::DirectAgent,
+            br#"{"t":"cancel_turn"}"#,
+        );
+        assert_eq!(generation(), before + 2);
+        assert_eq!(state.manager.events().revision(), revision);
     }
 
     /// A burst of keystrokes into a blocked session must start one clear, and a failing store must not be asked again

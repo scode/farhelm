@@ -110,6 +110,9 @@ enum Verdict {
 
 /// One waiting request.
 struct Entry {
+    /// A card can come and go between two timer wakes. Keep the asking
+    /// host busy until the answer or cancellation has settled, even then.
+    _activity: crate::manager::activity::MutationGuard,
     view: PendingApproval,
     /// The connection the request arrived on: what "Always allow" checks is
     /// still live, and what the wait watches.
@@ -207,6 +210,18 @@ impl Approvals {
         let Some(gate) = gate else { return };
         gate.reached.notify_one();
         gate.release.notified().await;
+    }
+
+    /// Only the host that asked waits on this decision. A target named
+    /// in the request acquires its own guard if dispatch actually runs.
+    /// The idle timer checks the table directly as well as counting the
+    /// guard. The guard also catches a card that came and went between
+    /// checks, so even a quick answer starts a full idle interval.
+    pub(crate) fn has_pending_for_host(&self, host: crate::store::HostId) -> bool {
+        self.lock()
+            .pending
+            .values()
+            .any(|entry| entry.origin.host == host)
     }
 
     /// Every waiting request, oldest first.
@@ -518,6 +533,7 @@ pub(crate) async fn ask_with_answer(
         inner.pending.insert(
             seq,
             Entry {
+                _activity: state.manager.activity().mutation(origin.host),
                 view: PendingApproval {
                     id: uuid::Uuid::new_v4().to_string(),
                     host_id: origin.host,
@@ -2280,6 +2296,31 @@ pub(crate) mod tests {
         );
         let (status, _) = answer(&harness, &id, "allow").await;
         assert_eq!(status, axum::http::StatusCode::GONE);
+    }
+
+    /// A card inhibits idle suspension only on its asking host. Once it
+    /// goes away the next idle interval must exclude the whole wait,
+    /// even if the timer never ran while the card was up.
+    #[farhelm_testtrace::test]
+    async fn pending_approval_keeps_only_the_asking_host_awake() {
+        let harness = rest_harness::idle_helm().await;
+        let _gui = harness.state.manager.ui_seat().hold();
+        let origin = local_origin(&harness).await;
+        let host = origin.host;
+        let (task, id) = waiting(&harness, origin, "sess-1").await;
+        let approvals = &harness.state.approvals;
+        assert!(approvals.has_pending_for_host(host));
+        assert!(!approvals.has_pending_for_host(host + 1));
+        let activity = harness.state.manager.activity();
+        let pending = activity.snapshot(host);
+        assert!(pending.in_flight > 0);
+        let (status, body) = answer(&harness, &id, "allow").await;
+        assert_eq!(status, axum::http::StatusCode::NO_CONTENT, "{body}");
+        ended(task).await.expect("allowed");
+        assert!(!approvals.has_pending_for_host(host));
+        let settled = activity.snapshot(host);
+        assert_eq!(settled.in_flight, 0);
+        assert!(settled.generation > pending.generation);
     }
 
     /// Spec: the asking session on a card is looked up on the requesting

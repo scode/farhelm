@@ -5,12 +5,10 @@ scope = "Transports and network detail: loopback window-helm edge and credential
 
 # Security
 
-This part holds the detail behind the global trust model and outbound-connection inventory: how each of Farhelm's
-connections is made and guarded, what each network request sends, what Farhelm escapes before showing it, and the
-hygiene rules for files and copyable commands. The trust boundaries themselves (the Unix account, a supervisor trusting
-its owning helm, hostile hosts) and the inventory of outbound connections are in the global part. Trust in the user's
-own local configuration (shell setup, custom command flags, agent settings files) is in the session-creation part
-(R-H0FBP).
+This part covers connection safeguards, request contents, display escaping and hygiene for files and copyable commands.
+The global part defines the trust boundaries (the Unix account, a supervisor trusting its owning helm, hostile hosts)
+and lists outbound connections. The session-creation part covers trust in local shell setup, custom command flags and
+agent settings files (R-H0FBP).
 
 ## Summary
 
@@ -93,8 +91,9 @@ own local configuration (shell setup, custom command flags, agent settings files
 - R-NBT3T: Settings accept any plain-HTTP ntfy server URL without restricting it to private addresses or warning, so any
   HTTP server configured there receives titles, host names, blocked alerts' agent-written reasons and any token without
   TLS (known gap).
-- R-QC2AG: With a Tensorlake API key saved, the helm calls Tensorlake's REST API with it as bearer token, only for the
-  Tensorlake actions the user takes (list in detail).
+- R-QC2AG: The helm uses the saved Tensorlake API key as a bearer token only for user actions (detail) and, on
+  registered sandboxes, status checks before dialing or while suspended or suspending and idle auto-suspend when enabled
+  (R-AM9XZ).
 - R-XYM7C: Tensorlake API requests follow no redirects and are not retried, and the key appears in no ordinary reply,
   error message or log (only an explicit opt-in configuration export with credentials included returns it).
 - R-75P3H: Tensorlake sandbox SSH goes through Tensorlake's gateway offering Farhelm's registered ed25519 key first; the
@@ -371,9 +370,9 @@ enforced_by: review
 
 ### R-QC2AG: Tensorlake API calls
 
-The API is `https://api.tensorlake.ai`. The actions: Settings' **Test** lists the account's sandboxes; a snapshot build
-or preparation creates, snapshots and deletes sandboxes and snapshots; a sandbox-session launch creates its own sandbox,
-whose Delete terminates it and removes its snapshots.
+At `https://api.tensorlake.ai`, user actions cover Test (list sandboxes), Add host/setup, Delete sandbox (R-ZSN74),
+recipe build, preparation and deletion (R-G6YCY, R-YT976), session launch/Delete, Suspend/Resume and listing/deleting
+leftovers, including completion checks and cleanup on failure.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/tests.rs::test_lists_sandboxes_with_the_saved_key, review
 

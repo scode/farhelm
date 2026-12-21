@@ -53,7 +53,7 @@
 //!
 //! Robustness: readers run on arbitrary terminal bytes that survived a
 //! lossy UTF-8 decode, on a supervisor that is also serving live
-//! terminals. Wrong is cosmetic (R-4MQ7F); panicking is not, so a
+//! terminals. A panic would take down the sampler, so a
 //! reader never indexes or slices by byte offset.
 
 use super::{codex_working, is_codex_composer_padding};
@@ -1023,7 +1023,7 @@ fn claude_input_box_rule(lines: &[&str]) -> Option<usize> {
 /// inferred. The ellipsis and timer exclude ordinary finished-turn prose, but
 /// reply text with that same shape can still read as working in the
 /// input-box window.
-/// That cosmetic false-positive risk is accepted to cover multi-word spinners.
+/// That false-positive risk is accepted to cover multi-word spinners.
 fn is_claude_working_line(line: &str, rows_below: usize) -> bool {
     let mut chars = line.trim().chars();
     let Some(glyph) = chars.next() else {

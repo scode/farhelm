@@ -734,6 +734,7 @@ fn api_failure(doing: &str, sandbox: &str, error: TensorlakeError) -> anyhow::Er
 /// store's own registration, independently of provisioning.
 #[cfg(test)]
 pub(crate) mod test_support {
+    pub(crate) use super::tests::{add_second_sandbox, running_sandbox};
     use crate::store::{HelmStore, HostId, NewHostEntry, NewTensorlakeHost};
     use farhelm_proto::tensorlake::recipes::RecipeSize;
 

@@ -611,6 +611,8 @@ async fn stop_then_suspend(
     request: farhelm_proto::SessionStopRequest,
 ) -> Result<(), StopAndSuspendFailure> {
     let key = resolve_session_ref(state, id).await?;
+    // Stop's guard ends before Suspend takes the provisioning lock.
+    let _mutation = state.manager.activity().mutation(key.host);
     if !crate::hosts::registry_row(state, key.host)
         .await?
         .is_session_owned()
@@ -679,6 +681,9 @@ async fn stop_sessions_then_suspend(
     host: store::HostId,
     request: HostStopAndSuspendRequest,
 ) -> anyhow::Result<HostStopAndSuspendOutcome> {
+    // One guard covers validation, the gaps between individual Stops,
+    // and the final Suspend even after the client gets its timeout.
+    let _mutation = state.manager.activity().mutation(host);
     if request.sessions.is_empty() {
         return Err(invalid_request(
             "Select at least one session to stop.".into(),

@@ -1905,6 +1905,9 @@ async fn create_session_request(
         Some(host) => host_client(state, host)?,
         None => create_target(state, req.host)?,
     };
+    // Include checkout reconciliation and launch preparation. The agent
+    // relay and Replace enter the create paths separately below.
+    let _mutation = state.manager.activity().mutation(claim.host);
     let origin = req.origin();
     let approved = req.agent.take().map(|agent| agent.launch);
     if req.github_checkout.is_some() {
@@ -2038,6 +2041,7 @@ pub(crate) async fn do_create_session(
     client: &SupervisorClient,
     spec: CreateSpec,
 ) -> anyhow::Result<farhelm_proto::SessionInfo> {
+    let _mutation = state.manager.activity().mutation(claim.host);
     do_create_session_with_environment(state, claim, client, spec, None).await
 }
 
@@ -2712,6 +2716,9 @@ pub(crate) async fn reconcile_agent_checkout(
     expected_fingerprint: String,
     approve_wrapper_recovery: bool,
 ) -> anyhow::Result<Option<farhelm_proto::SessionInfo>> {
+    // Recovery can finish an interrupted launch without going through create
+    // again. Keep the target host awake until the result is recorded.
+    let _mutation = state.manager.activity().mutation(claim.host);
     let Some(session) = client
         .reconcile_github_checkout_exact(
             key.to_string(),
@@ -2769,6 +2776,7 @@ pub(crate) async fn create_agent_checkout(
     intent_key: Option<String>,
     client_identity: String,
 ) -> anyhow::Result<farhelm_proto::SessionInfo> {
+    let _mutation = state.manager.activity().mutation(claim.host);
     let req = CreateReq {
         environment_target: None,
         agent: None,
@@ -3196,6 +3204,7 @@ pub(crate) async fn do_stop_session(
     request: farhelm_proto::SessionStopRequest,
     agent_connection: Option<u64>,
 ) -> anyhow::Result<farhelm_proto::SessionStopOutcome> {
+    let _mutation = state.manager.activity().mutation(key.host);
     validate_stop_request(&request)?;
     let (_claim, client) = route_active_session(state, key).await?;
     if agent_connection.is_some_and(|expected| expected != client.connection_id()) {
@@ -3637,6 +3646,8 @@ async fn resolve_and_restart_session(
         bulk,
         expected_incarnation,
     } = target;
+    // Both the GUI's edited restart and the agent's plain one enter here.
+    let _mutation = state.manager.activity().mutation(key.host);
     let id = key.session_id.as_str();
     // Resolved before routing: a malformed edit is the caller's to fix
     // wherever the session lives.
@@ -3821,6 +3832,7 @@ pub(crate) async fn do_rename_session(
     title: &str,
     expected_title: Option<&str>,
 ) -> anyhow::Result<(manager::SessionClaim, farhelm_proto::SessionInfo)> {
+    let _mutation = state.manager.activity().mutation(key.host);
     let (claim, client) = route_active_session(state, key).await?;
     let session = client
         .rename_session(&key.session_id, title, expected_title)
@@ -4360,6 +4372,7 @@ async fn delete_session_teardown(
     guard: farhelm_proto::DeleteGuard,
     agent_connection: Option<u64>,
 ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
+    let _mutation = state.manager.activity().mutation(key.host);
     let id = key.session_id.as_str();
     let (claim, client) = route_session(state, key).await?;
     if agent_connection.is_some_and(|expected| expected != client.connection_id()) {
@@ -4958,6 +4971,8 @@ pub(crate) async fn do_replace_session(
     confirm_yolo: bool,
     bulk: bool,
 ) -> anyhow::Result<Replaced> {
+    // Cover the live source read and the gap between create and teardown.
+    let _mutation = state.manager.activity().mutation(key.host);
     let result =
         replace_session_inner(state, key, intent_key, with, guard, confirm_yolo, bulk).await;
     match result {
@@ -5487,6 +5502,8 @@ pub(crate) async fn open_tab(
     };
     await_host_reply(
         Box::pin(async move {
+            // The same future moves to the server's task on timeout.
+            let _mutation = state.manager.activity().mutation(key.host);
             Ok(match client.open_tab(&key.session_id).await {
                 Ok(tab) => axum::Json(serde_json::json!({ "tab": tab })).into_response(),
                 Err(e) => http_error(e),
@@ -5519,6 +5536,7 @@ pub(crate) async fn close_tab(
     };
     await_host_reply(
         Box::pin(async move {
+            let _mutation = state.manager.activity().mutation(key.host);
             Ok(match client.close_tab(&key.session_id, &tab_id).await {
                 Ok(()) => axum::Json(serde_json::json!({})).into_response(),
                 Err(e) => http_error(e),

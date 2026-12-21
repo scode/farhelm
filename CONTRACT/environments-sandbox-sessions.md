@@ -69,8 +69,10 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 
 **Idling and suspension**
 
-- R-AM9XZ: An open supervisor connection counts as Tensorlake activity; Farhelm adds no idle timer and relies on
-  Tensorlake's 30-minute idle timeout.
+- R-AM9XZ: While connected, Farhelm automatically suspends an idle billed sandbox (session-owned or standalone) after
+  the configured timeout (default 30 minutes, adjustable or off in Preferences) and a fresh live check (blocking
+  activity and timer resets in detail). After disconnect Tensorlake's idle timeout still applies (30 minutes for session
+  sandboxes, 24 hours for standalone on Usage Credits).
 - R-G76VW: If the helm vanishes while the gateway keeps the connection open, the environment's remote helper exits so a
   leaked SSH session cannot keep the sandbox running.
 - R-D7275: Ordinary SSH hosts without configured outbound tunnels have no input-silence deadline. Older helms that omit
@@ -78,8 +80,8 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 - R-ZCW1J: Named sandboxes keep files on suspension, and snapshot storage still bills.
 - R-4TF9J: A helm restart reconnects a running sandbox and leaves a suspended one suspended; Farhelm never resumes one
   automatically.
-- R-0AT2H: Status decides whether Suspend asks about activity; a wrong reading can skip or add that question, and
-  Suspend still preserves frozen processes.
+- R-0AT2H: Status decides manual Suspend's activity question and feeds the live auto-suspend check. A wrong reading can
+  skip or add that question, or suspend an active session after the idle timeout. Suspend preserves frozen processes.
 
 **Templates, Clone, Restart and Replace**
 
@@ -401,12 +403,28 @@ enforced_by: review
 
 enforced_by: review
 
-### R-AM9XZ: Idling is Tensorlake's
+### R-AM9XZ: Idle suspension while connected
 
-After the helm goes away, the existing two-minute silence limit ends the supervisor connection; Tensorlake's 30-minute
-idle timeout then suspends the sandbox.
+An open supervisor connection counts as activity for Tensorlake. Farhelm times the whole host independently, starting
+fresh on helm startup, connection or Resume. Active terminal and direct-agent input resets the clock. A focus event,
+resize, pointer movement without a button or scrolling alone does not.
 
-enforced_by: review
+The full interval must pass after blocking activity clears. A disconnected host, a failed, pending or incomplete session
+listing, provisioning, an in-flight session mutation (including an attachment upload, launch and single or grouped Stop
+and suspend) or an approval pending for an agent on this host prevents auto-suspend. A pending approval counts on the
+asking host only. The helm checks again with a fresh, complete supervisor listing before suspending. Running and Unknown
+block, even if the session is marked blocked. Waiting, Idle, Exited, Error and Interrupted permit suspension. An extra
+shell tab blocks when it has a running child or the supervisor cannot verify that it has none. Idle tabs and a host with
+zero sessions are eligible. Traffic through outbound or localhost tunnels and file downloads are not activity signals,
+so a sandbox used only through them can be suspended; its tunnel listeners stay and work again after Resume (R-8K2DW).
+
+When the helm goes away the two-minute silence limit still applies (R-G76VW). Tensorlake's disconnected fallback is 30
+minutes for session sandboxes (R-KGN2Y) and 24 hours on Usage Credits for standalone hosts (R-5NZCP, R-V9CHH), even with
+Farhelm's timer off.
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/auto_suspend.rs::the_live_listing_decides_whether_to_freeze_the_host,
+test:crates/farhelm-helm/src/environment/auto_suspend.rs::late_activity_or_disabling_cancels_a_clean_listing, review
 
 ### R-G76VW: A leaked connection cannot keep a sandbox running
 
@@ -432,9 +450,12 @@ enforced_by: review
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_suspended_sandbox_is_never_dialed_and_resumes_by_itself, review
 
-### R-0AT2H: Status and Suspend's question
+### R-0AT2H: Status and suspension
 
-Accepted gap: a mistaken status reading can skip or add Suspend's activity question.
+Manual Suspend can ask unnecessarily or skip a question on a mistaken reading. Even a fresh live listing can misclassify
+a working agent as idle. The helm resets the timer on user input, but a quiet active session can still freeze. Resume
+continues the frozen processes (R-S5M76). This risk is accepted. Conversely, a reading stuck at Running or Unknown keeps
+the sandbox running and billing while connected until the reading changes or the user suspends it.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::suspend_asks_when_a_session_works_or_its_activity_is_unknown,

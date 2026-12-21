@@ -3,7 +3,7 @@ summary = "Disposable environments across providers: the EnvironmentProvider sea
 depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["environments-sandbox-sessions","environments-recipes","environments-containers","environments-credentials","agent-cli-environments","agent-cli-approvals","sessions-lifecycle","sessions-delete","destructive-consent","tensorlake-hosts","launcher-flow","security","hosts-connection","host-operation-waits","harness-cursor","harness-grok"]
-implements_rules = ["R-CC2S1","R-K8ZS0","R-RZCKS","R-15NM7","R-87FAP","R-YRP81","R-JPHQX","R-9Z36J"]
+implements_rules = ["R-CC2S1","R-K8ZS0","R-RZCKS","R-15NM7","R-87FAP","R-YRP81","R-JPHQX","R-9Z36J","R-QSAZ4","R-4MQ7F","R-X1JQC"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/sessions/sandbox.rs"
@@ -192,6 +192,11 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   incomplete cleanup. The helm logs every outcome other than Suspended.
 - R-WC0FH: `ProviderKind::session_owned_stop` decides whether Stop and suspend replaces plain UI Stop. For a routable
   session on a session-owned host, plain HTTP Stop refuses the replacement policy or a missing binding (409).
+- R-0404Z: `ProviderKind::auto_suspend_when_idle` permits idle suspension for Tensorlake (both ownership models) and
+  excludes Podman.
+- R-4EN7D: The helm times idle independently per host. Expiry requires a complete live listing under the provisioning
+  lock and local checks on both sides of that read. Recheck before withdrawing the connection. Failures back off and
+  never trigger Resume. See detail for timeout changes, resets and shutdown.
 - R-JXX48: From Stopped, ProviderKind::on_stopped permits one automatic start for Podman only while its container host
   is connected and requires manual Resume for Tensorlake. Only place availability determines `waiting_for_place`. A
   failed start shows its reason and offers Resume when the place is available, with no timed retry. Suspended
@@ -746,6 +751,40 @@ sandboxes keep plain Stop. The shared `do_stop_session` still serves agent Stop 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::plain_http_stop_refuses_only_the_session_owned_sandbox,
 test:crates/farhelm-helm/src/sessions_tests.rs::plain_stop_routing_refusals_precede_the_sandbox_policy,
 test:crates/farhelm-helm/src/sessions_tests.rs::plain_stop_requires_a_known_provider_on_a_session_owned_host
+
+### R-0404Z: Eligibility for idle suspension
+
+The provider decides exhaustively, independently of placement, ownership and session count.
+
+enforced_by: test:crates/farhelm-helm/src/environment/auto_suspend.rs::idle_eligibility_is_a_provider_decision
+
+### R-4EN7D: Connected idle time
+
+The helm keeps a monotonic clock per eligible host in memory. The feed wakes the timer on preference or connection
+changes. Changing the timeout applies to elapsed idle time even during a check. Off discards it even when re-enabled
+before the timer wakes. Each new connection starts fresh, as does the end of any inhibitor in R-AM9XZ. Ordinary
+refreshes check the raw listing before the cache can carry status forward.
+
+Each expired host has its own task, at most one at a time. Under the ordinary provisioning lock it checks the current
+preference, connection and refresh health, counted input, outstanding mutations and pending approvals before and after a
+live `ListSessions`. A failed, truncated, sealed or active listing cancels the attempt. Time starts again only after the
+actor sees a complete, unsealed and idle listing (R-G5W07). Check again immediately before withdrawing the connection,
+including activity or a completed timeout save during provider validation. A save invalidates outstanding checks before
+replying, so a check concurrent with the save can still win. Use the shared Suspend operation with cause Idle. Log
+failure and wait a fresh idle interval before trying again. Shutdown cancels and joins the tasks. Neither expiry nor
+shutdown requests Resume. Quit never waits for a provider reply (R-WP6AH). A Suspend already sent can still take effect
+without the helm recording its cause (R-GF62C).
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/auto_suspend.rs::an_idle_host_suspends_while_another_check_waits_until_shutdown,
+test:crates/farhelm-helm/src/environment/auto_suspend.rs::the_live_listing_decides_whether_to_freeze_the_host,
+test:crates/farhelm-helm/src/environment/auto_suspend.rs::late_activity_or_disabling_cancels_a_clean_listing,
+test:crates/farhelm-helm/src/environment/auto_suspend.rs::activity_or_a_completed_save_still_cancels_during_validation,
+test:crates/farhelm-helm/src/uploads.rs::upload_attachment_cancelled_handler_still_aborts_upstream,
+test:crates/farhelm-helm/src/environment/auto_suspend.rs::duration_changes_reuse_elapsed_time_until_turned_off,
+test:crates/farhelm-helm/src/environment/auto_suspend.rs::off_then_enabled_invalidates_a_queued_expiry_between_scans,
+test:crates/farhelm-helm/src/environment/auto_suspend.rs::a_live_veto_waits_for_a_clean_refresh_before_counting_again,
+test:crates/farhelm-helm/src/environment/auto_suspend.rs::a_provider_refusal_rearms_a_full_interval, review
 
 ### R-JXX48: One automatic start
 

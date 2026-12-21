@@ -1,8 +1,8 @@
 +++
 summary = "Consent before acting: the in-memory pending-approval table keyed by arriving connection (resolve, ask, recheck), what a card shows is what approval does, per-host and own-host standing grants with identity binding, the YOLO guard on every create path, browser-request classification, Delete refusing waiting requests."
-depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/client","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
+depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/client","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 implements = ["agent-cli-approvals","launch-agent-options","destructive-consent","open-url-and-tunnels","terminal-links","session-identity","agent-cli-launch","agent-cli-core"]
-implements_rules = ["R-HCTK3","R-Z3TQ4"]
+implements_rules = ["R-HCTK3","R-Z3TQ4","R-NQMYN","R-AM9XZ","R-655AB"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/approvals.rs"
@@ -46,7 +46,8 @@ per-host grants, the agent YOLO guard (`crates/farhelm-helm/src/yolo_guard.rs`) 
 - R-98CDX: The GUI gets pending approvals as the UI channel's pushed collection (re-read on every feed bump) and answers
   by POST, which returns 410 once the request no longer waits.
 - R-H5JWD: An approval entry leaves exactly once (answer, session deleted, connection gone, or 9-minute expiry), always
-  through one drop guard, so no card outlives its request.
+  through one drop guard, so no card outlives its request. A pending card inhibits idle suspension on the asking host
+  alone and restarts its idle interval on settlement (R-AM9XZ).
 - R-E3YXW: Approval card ids are random, not sequential.
 
 **Who decides, and the window that is asked**
@@ -151,7 +152,11 @@ waiting requests) and R-YB868 (an approval holds only for the arriving connectio
 is checked on every feed change and at least every 5 seconds, and the wait is `farhelm_proto::approvals::APPROVAL_WAIT`.
 The drop guard removes the entry if it is still there and bumps the feed.
 
+Pending approval inhibits idle suspension on the asking host alone (R-AM9XZ). The entry keeps an activity guard until
+settled, so even an approval that comes and goes between timer wakes starts a fresh idle interval.
+
 enforced_by: test:crates/farhelm-helm/src/approvals.rs::an_unanswered_request_expires_and_its_card_goes,
+test:crates/farhelm-helm/src/approvals.rs::pending_approval_keeps_only_the_asking_host_awake,
 test:crates/farhelm-helm/src/approvals.rs::a_card_goes_with_its_connection_and_grants_nothing,
 test:crates/farhelm-helm/src/approvals.rs::a_dropped_wait_removes_its_card,
 test:crates/farhelm-helm/src/approvals.rs::a_delete_in_flight_denies_and_refuses_the_sessions_requests

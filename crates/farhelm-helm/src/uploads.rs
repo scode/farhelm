@@ -188,6 +188,9 @@ pub(crate) async fn upload_attachment(
         Ok(routed) => routed,
         Err(e) => return http_error(e),
     };
+    // A drop counts before the path reaches terminal input. Keep the host
+    // awake through publication, including a wait for upload credit.
+    let _activity = state.manager.activity().mutation(key.host);
     let mut upload = match client
         .begin_upload(&key.session_id, &q.filename, size)
         .await
@@ -1584,7 +1587,7 @@ mod tests {
     }
 
     /// A cancelled handler must still release the supervisor's half of the
-    /// transfer.
+    /// transfer and stop inhibiting idle suspension on the session's host.
     ///
     /// This is the pinned contract's "client disconnect before commit =>
     /// AbortUpload" in its harshest form: a reset connection cancels the
@@ -1650,6 +1653,9 @@ mod tests {
         }
         assert!(!handler.is_finished());
 
+        let host = rest_harness::local_id(&harness.store).await;
+        let activity = harness.manager.activity();
+        assert_eq!(activity.snapshot(host).in_flight, 1);
         handler.abort();
 
         let frame = tokio::time::timeout(Duration::from_secs(5), peer_reader.read_frame())
@@ -1664,6 +1670,12 @@ mod tests {
             ),
             "a cancelled handler must abort the transfer it started"
         );
+        // The abort frame can arrive before the remaining guards drop.
+        let cancelled = tokio::time::timeout(Duration::from_secs(5), handler)
+            .await
+            .expect("cancelled upload handler did not exit");
+        assert!(matches!(cancelled, Err(error) if error.is_cancelled()));
+        assert_eq!(activity.snapshot(host).in_flight, 0);
     }
 
     /// A `BeginUpload` refusal (admission cap, a vanished attachments

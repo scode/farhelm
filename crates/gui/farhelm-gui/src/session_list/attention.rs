@@ -346,8 +346,8 @@ fn phase_problem(
         HostStateView::VersionSkew { .. }
         | HostStateView::Connecting { .. }
         | HostStateView::Connected { .. } => (None, None),
-        // Routine lifecycle: a suspension the user or the provider chose, a change on its way, and a destruction that
-        // `classify` has already made a working row.
+        // Routine lifecycle: a suspension the user, Farhelm's idle timer or the provider chose, a change on its way, and
+        // a destruction that `classify` has already made a working row.
         HostStateView::EnvironmentChanging { .. }
         | HostStateView::Suspended {
             resume_failed: None,

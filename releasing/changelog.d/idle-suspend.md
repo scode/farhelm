@@ -1,5 +1,5 @@
 ---
 kind: added
 ---
-Farhelm remembers when you suspended a Tensorlake sandbox or Podman container and whether you used **Suspend** or
-**Stop and suspend**.
+Farhelm now suspends idle Tensorlake sandboxes after 30 minutes by default, even while connected. It remembers when
+a sandbox or Podman container was suspended and why.

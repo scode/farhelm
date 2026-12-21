@@ -151,10 +151,10 @@ test:crates/farhelm-supervisor/src/service/ticker.rs::a_busy_terminal_classifies
 
 ### R-Q4M6Z: Sampling stays off the input path
 
-Beyond R-4MQ7F (status detection never gates or delays the user's interaction with the terminal): sampling must never
-sit on the attach or input path, so a saturated sampler cannot hold up a request.
+Beyond R-4MQ7F (status never gates or delays the user's typing): sampling must never sit on the attach or input path, so
+a saturated sampler cannot hold up a request.
 
-Why: R-4MQ7F forbids status from gating interaction.
+Why: R-4MQ7F forbids status from gating or delaying the user's typing.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/ticker.rs::a_saturated_sampler_cannot_delay_a_request, review
 

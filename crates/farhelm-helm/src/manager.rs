@@ -70,6 +70,8 @@ pub use crate::transport::{
 use crate::transport::{ProcessRoute, SshDiagnostics, SshExit, SshObservation, SshSnapshot};
 pub use crate::ui_channel::UiSeat;
 
+pub(crate) mod activity;
+
 use crate::client::{SessionListing, SupervisorClient, SupervisorError, SupervisorTransportError};
 use crate::diagnostic::CommandFailure;
 use crate::environment::{ConnectedResources, EnvironmentStatus, Providers, StatusUnanswered};
@@ -980,6 +982,9 @@ struct HostLocks {
 /// runs entirely under the mutex.
 pub struct ProvisionLockGuard {
     host: HostId,
+    /// The timer's own recheck takes the same lock without announcing
+    /// activity. Every other holder starts a new interval on release.
+    activity: Option<activity::MutationGuard>,
     locks: Arc<Mutex<ProvisionLocks>>,
     /// Always `Some` until `drop`, which releases it only after deciding
     /// about the map entry under the map's mutex.
@@ -1398,10 +1403,10 @@ enum ActorCompletion {
 /// One connection actor per registry host, plus the entry points a user
 /// decision arrives through.
 ///
-/// Cheap to clone-by-`Arc` and safe to share: every method takes `&self`,
-/// and the only mutable state is the actor map behind a short-held std
-/// mutex (never across an await).
+/// Shared by `Arc`. Activity and the actor map have separate short-held
+/// locks so the terminal input path never needs the actor map.
 pub struct ConnectionManager {
+    activity: activity::HostActivity,
     /// Actors hold only Weak so shutdown can still drop the manager/actor map.
     self_ref: std::sync::Weak<ConnectionManager>,
     /// One bounded ntfy sender for the whole fleet, shared with configuration routes.
@@ -1908,6 +1913,7 @@ impl ConnectionManager {
             ui_seat: UiSeat::default(),
             reconcile: tokio::sync::Mutex::new(()),
             actors: Mutex::new(ActorMap::default()),
+            activity: activity::HostActivity::default(),
             provision_locks: Arc::new(Mutex::new(HashMap::new())),
             environment_delete_turns: Arc::new(Mutex::new(HashMap::new())),
             sealed: Mutex::new(HashMap::new()),
@@ -2136,6 +2142,11 @@ impl ConnectionManager {
     /// as long as a client stays connected.
     pub fn events(&self) -> &Arc<FleetEvents> {
         &self.events
+    }
+
+    /// Activity survives actor replacement but starts fresh with the helm.
+    pub(crate) fn activity(&self) -> &activity::HostActivity {
+        &self.activity
     }
 
     /// The seat a GUI's UI channel holds; see [`UiSeat`].
@@ -3120,6 +3131,7 @@ impl ConnectionManager {
         let provision_lock = self.provision_lock_entry(host);
         ProvisionLockGuard {
             host,
+            activity: Some(self.activity.mutation(host)),
             locks: Arc::clone(&self.provision_locks),
             guard: Some(provision_lock.lock_owned().await),
         }
@@ -3329,6 +3341,7 @@ impl ConnectionManager {
         };
         ProvisionLockGuard {
             host,
+            activity: Some(self.activity.mutation(host)),
             locks: Arc::clone(&self.environment_delete_turns),
             guard: Some(turn.lock_owned().await),
         }
@@ -3363,6 +3376,18 @@ impl ConnectionManager {
     /// throttled download or a stalled upload for a long time, and the user
     /// asked for removal to refuse while busy rather than abort the run.
     pub fn try_host_provision_lock(&self, host: HostId) -> Option<ProvisionLockGuard> {
+        let mut lock = self.try_host_provision_lock_for_idle(host)?;
+        debug_assert!(lock.activity.is_none());
+        lock.activity = Some(self.activity.mutation(host));
+        Some(lock)
+    }
+
+    /// Idle expiry must exclude setup and removal without resetting its
+    /// own timer. Only the idle task may use the lock without a guard.
+    pub(crate) fn try_host_provision_lock_for_idle(
+        &self,
+        host: HostId,
+    ) -> Option<ProvisionLockGuard> {
         // The whole attempt runs under the map's mutex (`try_lock_owned`
         // never waits), so a refused attempt's extra reference is gone before
         // any holder's release can count it; see `ProvisionLockGuard`.
@@ -3376,6 +3401,7 @@ impl ConnectionManager {
         drop(locks);
         Some(ProvisionLockGuard {
             host,
+            activity: None,
             locks: Arc::clone(&self.provision_locks),
             guard: Some(guard),
         })
@@ -6589,6 +6615,11 @@ impl HostActor {
         };
         #[cfg(test)]
         self.before_connect_publication().await;
+        // Even a disconnect and reconnect coalesced into one feed wake
+        // must start afresh. Wait for this connection's first full list.
+        if let Some(manager) = self.manager.upgrade() {
+            manager.activity.observe_listing(self.id, true);
+        }
         // Guarded by the token read at the top of this pass: a retarget that
         // landed after the dial's own check would otherwise be undone here,
         // with a connection to the old destination that nothing has retired.
@@ -6692,6 +6723,9 @@ impl HostActor {
             // re-reads only on an event. The poll's own changed-only rule is
             // untouched for refreshes no hint asked for.
             let refresh_ok = matches!(step.health, RefreshHealth::Ok { .. });
+            if !refresh_ok && let Some(manager) = self.manager.upgrade() {
+                manager.activity.observe_listing(self.id, true);
+            }
             let answers_hint = hints_at_start > answered && !discarded && refresh_ok;
             if answers_hint {
                 answered = hints_at_start;
@@ -7036,6 +7070,18 @@ impl HostActor {
                 };
             }
         };
+        // Take this fact from the raw reply. Both cache paths below can
+        // replace Unknown with an older, apparently idle status.
+        if let Some(manager) = self.manager.upgrade() {
+            manager.activity.observe_listing(
+                self.id,
+                sealed
+                    || truncated
+                    || crate::environment::auto_suspend::sessions_block_idle(
+                        entries.iter().map(crate::store::CachedRow::info),
+                    ),
+            );
+        }
         // A sealed supervisor's environment is to be destroyed. The seal is
         // acted on only by the helm's finisher, and only for a host whose
         // removal deletes a disposable machine (`hosts::
@@ -13290,6 +13336,29 @@ mod tests {
         assert_eq!(size(), 0, "the last release removes the entry");
     }
 
+    /// Setup and idle expiry need the same exclusion, but counting a
+    /// recheck as work would perpetually postpone its own deadline.
+    #[farhelm_testtrace::test]
+    async fn idle_recheck_excludes_provisioning_without_extending_idle_time() {
+        let fixture = fixture(Cadence::default(), |_, _| async {}).await;
+        let manager = &fixture.manager;
+        // No actor can refresh this unregistered id during the comparison.
+        let host = 10_000;
+        assert!(manager.status(host).is_none());
+        let before = manager.activity().snapshot(host);
+        let idle = manager.try_host_provision_lock_for_idle(host).unwrap();
+        assert!(manager.try_host_provision_lock(host).is_none());
+        drop(idle);
+        assert_eq!(manager.activity().snapshot(host), before);
+        let setup = manager.host_provision_lock(host).await;
+        assert!(manager.try_host_provision_lock_for_idle(host).is_none());
+        assert_eq!(manager.activity().snapshot(host).in_flight, 1);
+        drop(setup);
+        let after = manager.activity().snapshot(host);
+        assert_eq!(after.in_flight, 0);
+        assert!(after.last_activity.is_some());
+    }
+
     /// Why: a configuration import's inspection reports busy hosts with
     /// this probe, and host removal refuses as busy whenever its own
     /// non-waiting try fails (R-09A25). A probe that took the lock, even for
@@ -15085,6 +15154,36 @@ mod tests {
         );
     }
 
+    /// Unknown must inhibit suspension even when the cache keeps showing
+    /// Idle. A second Idle then starts a new interval without needing a
+    /// visible change to the cached row.
+    #[farhelm_testtrace::test]
+    async fn raw_unknown_breaks_idle_even_when_the_cache_keeps_idle() {
+        let mut idle = session("one", 100);
+        idle.status = SessionStatus::Idle;
+        let harness = crate::rest_harness::helm_listing(vec![idle]).await;
+        let host = crate::rest_harness::local_id(&harness.store).await;
+        let activity = || harness.manager.activity().snapshot(host);
+        assert!(!activity().listing_blocked);
+        harness.fleet.edit(host, |script| {
+            script.sessions[0].status = SessionStatus::Unknown
+        });
+        harness.refresh_to_completion(host).await;
+        let blocked = activity();
+        assert!(blocked.listing_blocked);
+        assert_eq!(
+            harness.store.cached_sessions(host).await.unwrap()[0].status,
+            SessionStatus::Idle
+        );
+        harness.fleet.edit(host, |script| {
+            script.sessions[0].status = SessionStatus::Idle
+        });
+        harness.refresh_to_completion(host).await;
+        let cleared = activity();
+        assert!(!cleared.listing_blocked);
+        assert!(cleared.generation > blocked.generation);
+    }
+
     /// A supervisor's `truncated: true` reaches the published snapshot AND
     /// the host's registry row, and both keep saying so across a failed
     /// refresh.
@@ -16547,6 +16646,7 @@ mod tests {
             ui_seat: UiSeat::default(),
             reconcile: tokio::sync::Mutex::new(()),
             actors: Mutex::new(ActorMap::default()),
+            activity: activity::HostActivity::default(),
             provision_locks: Arc::new(Mutex::new(HashMap::new())),
             environment_delete_turns: Arc::new(Mutex::new(HashMap::new())),
             sealed: Mutex::new(HashMap::new()),

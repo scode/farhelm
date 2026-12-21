@@ -24,8 +24,8 @@ conversations are captured and resumed is the sessions-restart part.
 - R-FN3KM: OMP and Grok use generic activity only; their and Antigravity (TUI)'s approval prompts show running/idle,
   never waiting, by settled decision.
 - R-GK71Z: A status reader never creates lifecycle state.
-- R-4MQ7F: Wrong status must be cosmetic only: status detection never gates or delays the user's interaction with the
-  terminal (one narrow exception: R-6Z7RJ).
+- R-4MQ7F: Status never gates or delays typing. Its non-cosmetic uses are Restart and Suspend prompts (R-4ANQM,
+  R-0AT2H), agent-requested prompt delivery (R-6Z7RJ) and idle auto-suspend of billed environments (R-AM9XZ).
 - R-6Z7RJ: For agent-requested prompt delivery, the supervisor refuses a target reading waiting or unknown; this never
   gates the user's own typing.
 - R-4ANQM: Status decides whether Restart and Restart with ask before stopping a live agent; a wrong reading costs at
@@ -169,9 +169,11 @@ A reader only classifies running, waiting or idle.
 
 enforced_by: review
 
-### R-4MQ7F: Wrong status is cosmetic
+### R-4MQ7F: Where status affects behavior
 
-The one exception is agent-requested prompt delivery (R-6Z7RJ).
+The user's own terminal input resets the idle clock independently of the detected status. A wrong status can affect
+whether Restart or Suspend asks, whether the supervisor delivers an agent-requested prompt, and whether an environment
+freezes after the idle timeout. None of those decisions is on the path of the user's own typing.
 
 enforced_by: review
 

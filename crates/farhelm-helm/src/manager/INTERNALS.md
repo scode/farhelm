@@ -80,6 +80,9 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
 
 **Session list refresh**
 
+- R-G5W07: The helm tracks activity per host, including raw listing changes that the session cache can hide. The idle
+  timer's own provisioning lock never counts as activity. See detail for generation checks, guard lifetimes and timer
+  wakes.
 - R-7P9NS: A connected host's session list is refreshed on its supervisor's change hints; the fixed poll is only a
   30-second backstop (R-9HWHF).
 - R-ZHA8A: The helm refreshes a hinted host at once unless a hinted refresh began under 200 ms ago, keeping at most one
@@ -357,6 +360,23 @@ while every layer below looks healthy: no error, no EOF, and a host that reads a
 
 enforced_by:
 test:crates/farhelm-helm/src/manager.rs::a_host_that_stops_answering_its_list_is_dropped_and_keeps_its_cache
+
+### R-G5W07: Host activity for idle suspension
+
+The manager keeps a monotonic timestamp and generation per host in memory (R-AM9XZ). A generation change during a live
+check invalidates it even when both events have the same timestamp. The connection actor records whether a listing
+blocks idle suspension before the cache can substitute an older status for Unknown (R-PR742). Reconnecting or a failed
+refresh blocks until a healthy, complete listing clears the condition. A failed, incomplete, sealed or active live check
+at idle expiry blocks the same way until the actor sees a clean listing (R-4EN7D).
+
+Counted input postpones the next deadline without waking the timer (R-QFDQ8). Session mutations, provisioning and
+approval waits keep guards for the lifetime of the work. A group keeps its own across the gaps between Stops. Ending the
+last guard or clearing a listing inhibitor wakes the timer even when nothing changed on the fleet feed.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::raw_unknown_breaks_idle_even_when_the_cache_keeps_idle,
+test:crates/farhelm-helm/src/manager.rs::idle_recheck_excludes_provisioning_without_extending_idle_time,
+test:crates/farhelm-helm/src/manager/activity.rs::nested_work_survives_pruning_and_restarts_idle_on_release,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_has_one_reply_bound_and_keeps_working
 
 ### R-7P9NS: Hints keep a connected host's list current
 
