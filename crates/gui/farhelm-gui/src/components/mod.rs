@@ -120,6 +120,7 @@ pub use transition::{outline_fade, slide_down};
 pub(crate) use warn_badge::warn_badge;
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     Along as _, AnyView, App, Axis, ClickEvent, Div, Edges, ElementId, FocusHandle,
@@ -131,6 +132,18 @@ use crate::focus;
 use crate::host_text::{HostSentence, Line};
 use crate::layers::{self, BesideCues, Help, HelpPlacement, Hint, TallSide, TooltipOwner};
 use crate::theme;
+
+/// Host progress and direct-agent work both count whole seconds. At one hour the clock grows
+/// from `m:ss` to `h:mm:ss`, with no wrap at midnight even for runs that take days.
+pub(crate) fn elapsed_clock(elapsed: Duration) -> String {
+    let seconds = elapsed.as_secs();
+    let (hours, minutes, seconds) = (seconds / 3_600, (seconds / 60) % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
 
 /// Capitalize a local validation reason's first character when it is an ASCII
 /// letter. The old app's notices preserved leading punctuation, whitespace,

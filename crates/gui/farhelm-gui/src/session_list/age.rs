@@ -53,9 +53,9 @@ pub(crate) fn of(stamp: i64, now: Option<i64>, zone: Zone) -> Option<Age> {
     })
 }
 
-/// `elapsed` seconds as the row's relative age, rounded down into its bucket. A negative `elapsed` (a stamp from the
-/// future) reads `now`.
-fn relative(elapsed: i64) -> String {
+/// Bucket age independently of the timestamp hover so other views can supply their own wording.
+/// Pass whole seconds since the observation. A future stamp gives a negative age and reads `now`.
+pub(crate) fn relative(elapsed: i64) -> String {
     const MINUTE: i64 = 60;
     const HOUR: i64 = 60 * MINUTE;
     const DAY: i64 = 24 * HOUR;

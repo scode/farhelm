@@ -437,9 +437,9 @@ struct HeaderLine {
     words: HostSentence,
     /// The count goes outside the part a long title can truncate.
     more: String,
-    /// The running turn's number and ticking elapsed time. A narrow pane can leave out the number on screen
-    /// while the accessible name keeps it. The elapsed time is always visual only.
-    running: Option<(u64, String)>,
+    /// The running turn keeps its number even when its start is unknown or a gap cost us the clock.
+    /// A narrow pane can leave out the number on screen while the accessible name keeps it.
+    running: Option<(u64, Option<String>)>,
     tone: Tone,
 }
 
@@ -4892,6 +4892,13 @@ impl DirectAgentView {
             return;
         }
         let (rows, positions) = self.transcript.layout();
+        // A reply gains an age when the next item arrives. Timing has no bearing on row identity or
+        // sentence layout, so normalize it on the outgoing cache before both comparisons below.
+        if let Some(old) = &mut self.cache {
+            for (before, after) in old.rows.iter_mut().zip(&rows) {
+                before.timing = after.timing;
+            }
+        }
         if let (Some(selection), Some(old)) = (self.selection, &self.cache) {
             let last = *selection.rows().end();
             if rows.get(..=last).is_none() || old.rows.get(..=last) != rows.get(..=last) {
@@ -5016,19 +5023,17 @@ fn agent_origin(session: &str, cx: &App) -> slash::AgentOrigin {
     slash::AgentOrigin::of(row.map(|row| &row.info.launch))
 }
 
-/// The elapsed time of a turn that started at `started_at_ms` (Unix milliseconds) as of `now`: `m:ss`, or `h:mm:ss`
-/// past an hour. A start in the future (a clock that disagrees with the host's) reads as no time at all.
-pub(crate) fn elapsed(started_at_ms: u64, now: SystemTime) -> String {
-    let now_ms = now.duration_since(UNIX_EPOCH).map_or(0, |since| {
-        u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-    });
-    let seconds = now_ms.saturating_sub(started_at_ms) / 1000;
-    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
-    } else {
-        format!("{minutes}:{seconds:02}")
+/// Live elapsed time compares clocks on two machines. A host ahead of the viewer reads `0:00` until
+/// the viewer catches up. A missing start or a viewer clock at or before the epoch gives no reading.
+/// A finished span has both endpoints on the host, so this skew allowance doesn't apply to it.
+pub(crate) fn elapsed(started_at_ms: u64, now: SystemTime) -> Option<String> {
+    let now = now.duration_since(UNIX_EPOCH).ok()?;
+    if started_at_ms == 0 || now.is_zero() {
+        return None;
     }
+    Some(crate::components::elapsed_clock(
+        now.saturating_sub(Duration::from_millis(started_at_ms)),
+    ))
 }
 
 /// A row tone's color in the terminal's palette: the ANSI semantic slots the design names.
@@ -5385,7 +5390,8 @@ impl DirectAgentView {
             None => words,
         };
         let suffix = match &running {
-            Some((_, clock)) => format!("{more} {clock}{plan}"),
+            Some((_, Some(clock))) => format!("{more} {clock}{plan}"),
+            Some((_, None)) => format!("{more}{plan}"),
             None => plan,
         };
         let metrics = self.metrics;
@@ -5505,7 +5511,14 @@ impl DirectAgentView {
                 glyph: None,
                 words,
                 more,
-                running: Some((turn.turn, elapsed(turn.started_at_ms, ticker::wall_now(cx)))),
+                running: Some((
+                    turn.turn,
+                    if turn.uncertain {
+                        None
+                    } else {
+                        elapsed(turn.started_at_ms, ticker::wall_now(cx))
+                    },
+                )),
                 tone: Tone::Dim,
             };
         }

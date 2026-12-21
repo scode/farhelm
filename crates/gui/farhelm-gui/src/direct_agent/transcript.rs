@@ -17,6 +17,13 @@
 //! layout are escaped. Every row's text is still host text and is drawn only through the host-text element; this
 //! module never escapes anything itself.
 //!
+//! ## Time
+//!
+//! The supervisor dates observations (R-MG4R6). A replay may lack dates altogether, or retain only
+//! one end of a span. The viewer never substitutes its own receipt time (R-3WY57). An active turn
+//! and a waiting ask outlive a transcript cut, but a tool has only its drawer to remember its start. Rows carry
+//! [`Timing`] so the view can format ages and running spans without rebuilding them on each tick.
+//!
 //! ## Markdown
 //!
 //! A reply is the agent's markdown, and its rows carry the little of it the design draws ([`Block`], [`Span`]): a
@@ -87,6 +94,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::Duration;
 
 use farhelm_proto::direct_agent::{
     ActiveTurn, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, NoticeKind,
@@ -169,6 +177,10 @@ pub(crate) struct ToolCall {
     pub(crate) locations: Vec<ToolLocation>,
     pub(crate) body: Vec<ToolBody>,
     pub(crate) outcome: Option<ToolOutcome>,
+    /// Only the newest drawer for a running call owns its start. A repeated report moves it there.
+    started_at_ms: Option<u64>,
+    /// The first finish settles the duration, including when either endpoint was missing.
+    elapsed: Option<Duration>,
     /// Position of the latest start or update in event order. The drawer stays where the start put it.
     reported: u64,
 }
@@ -200,13 +212,21 @@ pub(crate) enum Item {
         attachments: Vec<String>,
     },
     /// The agent's visible reply, consecutive deltas joined.
-    Reply(String),
+    Reply {
+        text: String,
+        observed_at_ms: Option<u64>,
+    },
     /// The agent's reasoning, consecutive deltas joined; `key` keeps its fold state.
     Thought { key: FoldKey, text: String },
     /// A tool call.
     Tool(ToolCall),
     /// A permission request's one-line record, left once it was answered or withdrawn.
-    Permission { title: String, answer: Answer },
+    Permission {
+        title: String,
+        answer: Answer,
+        /// Time to an answer or withdrawal, if both observations survived.
+        waited: Option<Duration>,
+    },
     /// A line from Farhelm or the agent outside the conversation.
     Notice { kind: NoticeKind, text: String },
     /// Events lost to the supervisor's bound.
@@ -214,7 +234,12 @@ pub(crate) enum Item {
     /// The start of a turn, drawn as a dim divider.
     TurnStarted { turn: u64 },
     /// The end of a turn, with why it ended.
-    TurnFinished { turn: u64, stop_reason: StopReason },
+    TurnFinished {
+        turn: u64,
+        stop_reason: StopReason,
+        /// A gap can invalidate a span even when the turn's original start is known.
+        elapsed: Option<Duration>,
+    },
     /// The agent process ended.
     Exited {
         code: Option<i32>,
@@ -570,6 +595,7 @@ impl Transcript {
         );
         if lost {
             self.last_gap = self.event_number;
+            self.forget_tool_starts();
         }
         let separator = matches!(&event, DirectAgentOutput::Notice { kind: NoticeKind::Info, text } if text == RESTART_SEPARATOR);
         // A launch turn can start reasoning before the transition to ready. Neither that transition nor a plan
@@ -624,12 +650,23 @@ impl Transcript {
                 }
                 self.push(Item::Prompt { text, attachments });
             }
-            DirectAgentOutput::AssistantTextDelta { text, .. } => match self.items.last_mut() {
-                Some(Item::Reply(reply)) => {
+            DirectAgentOutput::AssistantTextDelta {
+                text,
+                observed_at_ms,
+            } => match self.items.last_mut() {
+                Some(Item::Reply {
+                    text: reply,
+                    observed_at_ms: last,
+                }) => {
+                    // An undated tail makes the age of the whole block unknown, even after dated text.
+                    *last = observed_at_ms;
                     reply.push_str(&text);
                     self.bytes += text.len();
                 }
-                _ => self.push(Item::Reply(text)),
+                _ => self.push(Item::Reply {
+                    text,
+                    observed_at_ms,
+                }),
             },
             DirectAgentOutput::ThoughtDelta { text } => match self.items.last_mut() {
                 Some(Item::Thought { text: thought, .. }) => {
@@ -653,16 +690,29 @@ impl Transcript {
                 title,
                 locations,
                 body,
-                ..
-            } => self.push(Item::Tool(ToolCall {
-                id,
-                kind,
-                title,
-                locations,
-                body,
-                outcome: None,
-                reported: self.event_number,
-            })),
+                started_at_ms,
+            } => {
+                // The supervisor leaves repeats undated. A supplied start belongs to a new call
+                // even if it shares an ID with a legacy drawer (R-5B6V2).
+                let mut start = started_at_ms.filter(|&ms| ms != 0);
+                if let Some(index) = self.latest_tool(&id)
+                    && let Item::Tool(previous) = &mut self.items[index]
+                    && previous.outcome.is_none()
+                {
+                    start = start.or(previous.started_at_ms.take());
+                }
+                self.push(Item::Tool(ToolCall {
+                    id,
+                    kind,
+                    title,
+                    locations,
+                    body,
+                    started_at_ms: start,
+                    elapsed: None,
+                    outcome: None,
+                    reported: self.event_number,
+                }));
+            }
             DirectAgentOutput::ToolCallUpdated {
                 id,
                 title,
@@ -684,8 +734,15 @@ impl Transcript {
                 });
             }
             DirectAgentOutput::ToolCallFinished {
-                id, outcome, body, ..
+                id,
+                outcome,
+                body,
+                finished_at_ms,
             } => self.update_tool(&id, true, |call| {
+                // Even an undated completion settles the span. Later reports can still amend the result.
+                if call.outcome.is_none() {
+                    call.elapsed = duration(call.started_at_ms.take(), finished_at_ms);
+                }
                 call.outcome = Some(outcome);
                 if let Some(body) = body {
                     call.body = body;
@@ -709,7 +766,7 @@ impl Transcript {
             DirectAgentOutput::PermissionResolved {
                 request_id,
                 outcome,
-                ..
+                resolved_at_ms,
             } => {
                 // Every waiting request under the ID goes, and its record with it, so nothing of a resolved request
                 // outlives its resolution but the record line below, which the item bounds trim like any other. A
@@ -727,7 +784,12 @@ impl Transcript {
                     ),
                     PermissionOutcome::Cancelled => Answer::Withdrawn,
                 };
-                self.push(Item::Permission { title, answer });
+                let waited = duration(request.and_then(|r| r.requested_at_ms), resolved_at_ms);
+                self.push(Item::Permission {
+                    title,
+                    answer,
+                    waited,
+                });
             }
             DirectAgentOutput::TurnStarted {
                 turn,
@@ -742,15 +804,27 @@ impl Transcript {
                 self.last_started = self.turn;
                 self.push(Item::TurnStarted { turn });
             }
-            DirectAgentOutput::TurnUncertain { .. } => {}
+            DirectAgentOutput::TurnUncertain { turn } => {
+                // Continuity can be lost without a visible gap. Keep the original start for fold identity.
+                if let Some(active) = &mut self.turn
+                    && active.turn == turn
+                {
+                    active.uncertain = true;
+                }
+            }
             DirectAgentOutput::TurnFinished {
-                turn, stop_reason, ..
+                turn,
+                stop_reason,
+                finished_at_ms,
             } => {
                 // A finish whose start the bound cut away still says the run had this turn.
                 self.last_turn = self.last_turn.max(Some(turn));
-                if self.turn.is_some_and(|active| active.turn == turn) {
-                    self.turn = None;
-                }
+                let start = self
+                    .turn
+                    .take_if(|active| active.turn == turn)
+                    .filter(|active| !active.uncertain)
+                    .map(|active| active.started_at_ms);
+                let elapsed = duration(start, finished_at_ms);
                 // A thought after it belongs to no turn seen, not to an older one whose start was.
                 if self
                     .last_started
@@ -758,7 +832,11 @@ impl Transcript {
                 {
                     self.last_started = None;
                 }
-                self.push(Item::TurnFinished { turn, stop_reason });
+                self.push(Item::TurnFinished {
+                    turn,
+                    stop_reason,
+                    elapsed,
+                });
             }
             DirectAgentOutput::SessionMetaUpdated(meta) => self.meta = meta,
             DirectAgentOutput::Notice { kind, text } => {
@@ -783,6 +861,10 @@ impl Transcript {
                 }
             }
             DirectAgentOutput::OutputGap { omitted } => {
+                if let Some(turn) = &mut self.turn {
+                    turn.uncertain = true;
+                }
+                self.forget_tool_starts();
                 self.last_gap = self.event_number;
                 self.push(Item::Gap { omitted });
             }
@@ -800,10 +882,27 @@ impl Transcript {
         }
     }
 
+    /// A call could have ended in the missing output. A later update can establish activity again
+    /// but it can't tell us how long the call ran. Already measured durations survive the gap.
+    fn forget_tool_starts(&mut self) {
+        for item in &mut self.items {
+            if let Item::Tool(call) = item {
+                call.started_at_ms = None;
+            }
+        }
+    }
+
     /// The turn a thought belongs to: the running one, else the last one whose start was seen, else none (see
     /// [`FoldKey`]).
     fn current_turn(&self) -> Option<TurnKey> {
         self.turn.or(self.last_started).map(TurnKey::from)
+    }
+
+    /// A repeated start moves subsequent reports to the newest drawer. A cut can leave no drawer at all.
+    fn latest_tool(&self, id: &str) -> Option<usize> {
+        self.items
+            .iter()
+            .rposition(|item| matches!(item, Item::Tool(call) if call.id == id))
     }
 
     /// Change the tool call with `id` (its latest drawer, when the agent reported the call's start again) through
@@ -812,11 +911,7 @@ impl Transcript {
     /// Only finishes can change a drawer's default or join two exploration groups. Ordinary updates that add
     /// visible rows to the body count as new output.
     fn update_tool(&mut self, id: &str, finishes: bool, change: impl FnOnce(&mut ToolCall)) {
-        let Some(index) = self
-            .items
-            .iter()
-            .rposition(|item| matches!(item, Item::Tool(call) if call.id == id))
-        else {
+        let Some(index) = self.latest_tool(id) else {
             return;
         };
         self.update_tool_at(index, finishes, change);
@@ -1354,7 +1449,21 @@ impl Transcript {
                     rows.push(Row::host(Mark::None, Tone::Dim, path).prefixed("attached "));
                 }
             }
-            Item::Reply(text) => reply_into(rows, text),
+            Item::Reply {
+                text,
+                observed_at_ms,
+            } => {
+                let first = rows.len();
+                reply_into(rows, text);
+                // The trailing reply can still grow while the turn is open. A subsequent item seals
+                // that block even if a background command keeps the turn alive. A fence alone draws
+                // no row, so there's nowhere to put an age in that case.
+                if (index + 1 < self.items.len() || self.turn.is_none())
+                    && let Some(row) = rows.get_mut(first)
+                {
+                    row.timing = observed_at_ms.map(Timing::Reply);
+                }
+            }
             Item::Thought { key, text } => {
                 let lines = layout_lines(text);
                 let stat = count_lines(lines.len());
@@ -1391,10 +1500,22 @@ impl Transcript {
                 // never reads this drawer. It shows the request's own title and details whole.
                 let mut title_lines = layout_lines(&call.title).into_iter();
                 let title = title_lines.next().unwrap_or_default();
+                // A lost session can leave a drawer without a finish. No live clock survives it.
+                let closed = self.exited
+                    || matches!(
+                        self.phase,
+                        Some(DirectAgentPhase::Failed | DirectAgentPhase::SessionLost)
+                    );
+                let timing = match call.outcome {
+                    Some(_) => call.elapsed.map(Timing::Tool),
+                    None if closed => None,
+                    None => call.started_at_ms.map(Timing::ToolStarted),
+                };
                 rows.push(
                     Row::host(mark, tone, &title)
                         .prefixed(tool_word(call.kind))
                         .stat(tool_stat(call))
+                        .timed(timing)
                         .drawer(FoldKey::Tool(call.id.clone()), open, occurrence),
                 );
                 if open {
@@ -1417,9 +1538,15 @@ impl Transcript {
                     );
                 }
             }
-            Item::Permission { title, answer } => {
+            Item::Permission {
+                title,
+                answer,
+                waited,
+            } => {
                 let first = layout_lines(title).into_iter().next().unwrap_or_default();
-                let row = Row::host(Mark::Answered, Tone::Dim, &first).prefixed("asked: ");
+                let row = Row::host(Mark::Answered, Tone::Dim, &first)
+                    .prefixed("asked: ")
+                    .timed(waited.map(Timing::Waited));
                 rows.push(match answer {
                     Answer::Chose(label) => row.suffixed_host(" → ", label),
                     Answer::Withdrawn => row.suffixed_app(" → withdrawn"),
@@ -1450,10 +1577,17 @@ impl Transcript {
                 Tone::Dim,
                 format!("── turn {turn} ──"),
             )),
-            Item::TurnFinished { stop_reason, .. } => match stop_reason {
+            Item::TurnFinished {
+                stop_reason,
+                elapsed,
+                ..
+            } => match stop_reason {
                 // An ordinary end says nothing: the reply above is the answer.
                 StopReason::EndTurn => {}
-                other => rows.push(Row::app(Mark::None, stop_tone(*other), stop_words(*other))),
+                other => rows.push(
+                    Row::app(Mark::None, stop_tone(*other), stop_words(*other))
+                        .timed(elapsed.map(Timing::Turn)),
+                ),
             },
             Item::Exited { code, signal } => rows.push(Row::app(
                 Mark::None,
@@ -1636,12 +1770,12 @@ fn body_lines(part: &ToolBody, out: &mut Vec<BodyLine>) {
     }
 }
 
-/// Keep the request title and options for the resolution row.
+/// Keep the request title, options and request time for the resolution row.
 /// A request carries its action whole (a diff can run to the supervisor's pending budget), and the waiting request
 /// already holds that whole copy for the ask bar, so the record, kept beside it until the resolution, holds none of it.
 fn resolution_record(request: &PermissionRequest) -> PermissionRequest {
     PermissionRequest {
-        requested_at_ms: None,
+        requested_at_ms: request.requested_at_ms,
         request_id: request.request_id.clone(),
         tool_call: request.tool_call.clone(),
         title: request.title.clone(),
@@ -1730,7 +1864,9 @@ fn item_bytes(item: &Item) -> usize {
         Item::Prompt { text, attachments } => {
             text.len() + attachments.iter().map(String::len).sum::<usize>()
         }
-        Item::Reply(text) | Item::Thought { text, .. } | Item::Notice { text, .. } => text.len(),
+        Item::Reply { text, .. } | Item::Thought { text, .. } | Item::Notice { text, .. } => {
+            text.len()
+        }
         Item::Tool(call) => {
             call.title.len()
                 + call
@@ -1751,7 +1887,7 @@ fn item_bytes(item: &Item) -> usize {
                     })
                     .sum::<usize>()
         }
-        Item::Permission { title, answer } => {
+        Item::Permission { title, answer, .. } => {
             title.len()
                 + match answer {
                     Answer::Chose(label) => label.len(),
@@ -1960,6 +2096,23 @@ pub(crate) enum Span {
     Code(String),
 }
 
+/// A real subsecond span can read 0:00. An absent or backwards measurement must stay distinguishable.
+fn duration(start: Option<u64>, finish: Option<u64>) -> Option<Duration> {
+    let start = start.filter(|&ms| ms != 0)?;
+    finish?.checked_sub(start).map(Duration::from_millis)
+}
+
+/// The clock-independent part of a row's timing. Unix milliseconds for instants that age as the
+/// viewer's clock advances, fixed durations for work that ended. A clock tick never changes a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Timing {
+    Reply(u64),
+    ToolStarted(u64),
+    Tool(Duration),
+    Turn(Duration),
+    Waited(Duration),
+}
+
 /// One drawn row. Its text is host text (`host`) unless the app wrote it (`app`); `prefix` and `suffix` are the app's
 /// own words around it, and `suffix_host` a host value after the suffix (an answer's option label).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1973,6 +2126,8 @@ pub(crate) struct Row {
     pub(crate) suffix: Option<(&'static str, Option<String>)>,
     /// A dim stat drawn right-aligned.
     pub(crate) stat: Option<String>,
+    /// A separate label, omitted when the measurement is unavailable. It never moves a selection.
+    pub(super) timing: Option<Timing>,
     /// The drawer this row heads, which a press on it folds or opens.
     pub(crate) drawer: Option<DrawerHead>,
     /// Drawn one gutter further in, as a drawer's body.
@@ -2024,6 +2179,7 @@ impl Row {
             text,
             suffix: None,
             stat: None,
+            timing: None,
             drawer: None,
             indented: false,
             block: Block::Text,
@@ -2047,6 +2203,11 @@ impl Row {
 
     fn stat(mut self, stat: String) -> Row {
         self.stat = (!stat.is_empty()).then_some(stat);
+        self
+    }
+
+    fn timed(mut self, timing: Option<Timing>) -> Row {
+        self.timing = timing;
         self
     }
 
@@ -2125,6 +2286,282 @@ mod tests {
             id: id.into(),
             outcome: ToolOutcome::Completed,
             body: None,
+        }
+    }
+
+    /// Inspect the timed rows in reading order, including repeated drawers and excluding folded members.
+    fn timings(t: &Transcript) -> Vec<Timing> {
+        t.rows().into_iter().filter_map(|row| row.timing).collect()
+    }
+
+    /// Use a stop with a visible record even when the measurement is missing.
+    fn cancelled_turn(finished_at_ms: Option<u64>) -> DirectAgentOutput {
+        DirectAgentOutput::TurnFinished {
+            turn: 1,
+            stop_reason: StopReason::Cancelled,
+            finished_at_ms,
+        }
+    }
+
+    /// A tool can keep a turn open long past the first answer. Each block ages from its own final
+    /// delta, even if a later block ends in undated history. A streaming tail has no age yet.
+    #[test]
+    fn a_reply_ages_from_its_last_chunk_once_the_block_ends() {
+        let delta = |observed_at_ms| DirectAgentOutput::AssistantTextDelta {
+            text: "line\n".into(),
+            observed_at_ms,
+        };
+        let mut t = Transcript::default();
+        t.apply(DirectAgentOutput::TurnStarted {
+            turn: 1,
+            started_at_ms: 1,
+        });
+        t.apply(delta(Some(5)));
+        t.apply(delta(Some(9)));
+        assert!(timings(&t).is_empty());
+        t.apply(read_call("a"));
+        assert_eq!(timings(&t), [Timing::Reply(9)]);
+        t.apply(delta(Some(14)));
+        t.apply(delta(None));
+        t.apply(read_call("b"));
+        t.apply(delta(Some(22)));
+        assert_eq!(timings(&t), [Timing::Reply(9)]);
+        t.apply(cancelled_turn(Some(30)));
+        assert_eq!(
+            timings(&t),
+            [
+                Timing::Reply(9),
+                Timing::Reply(22),
+                Timing::Turn(Duration::from_millis(29))
+            ]
+        );
+    }
+
+    /// The start and gap notice can both fall outside a snapshot. Only the supervisor knows whether
+    /// the retained turn ran continuously. Its original time still names the turn in either case.
+    #[test]
+    fn the_same_cut_history_can_have_a_continuous_or_an_uncertain_turn() {
+        for uncertain in [false, true] {
+            let DirectAgentOutput::Snapshot(mut cut) = snapshot(vec![thought("suffix")]) else {
+                unreachable!()
+            };
+            cut.earlier_omitted = true;
+            cut.turn = Some(ActiveTurn {
+                turn: 1,
+                started_at_ms: 25,
+                uncertain,
+            });
+            let mut t = Transcript::default();
+            t.apply(DirectAgentOutput::Snapshot(cut));
+            let current = t.turn().expect("active after the cut");
+            assert_eq!((current.started_at_ms, current.uncertain), (25, uncertain));
+            t.apply(cancelled_turn(Some(30)));
+            assert_eq!(
+                t.rows().last().unwrap().timing,
+                (!uncertain).then_some(Timing::Turn(Duration::from_millis(5)))
+            );
+        }
+    }
+
+    /// Losing a possible answer needn't leave a gap row. Both loss signals must survive a local
+    /// trim, whereas a warning alone leaves an otherwise continuous turn measurable.
+    #[test]
+    fn a_trim_does_not_change_whether_a_turn_can_be_timed() {
+        for (event, uncertain) in [
+            (DirectAgentOutput::OutputGap { omitted: None }, true),
+            (DirectAgentOutput::TurnUncertain { turn: 1 }, true),
+            (notice(NoticeKind::Warning, "warning"), false),
+        ] {
+            let mut t = Transcript::default();
+            t.apply(DirectAgentOutput::TurnStarted {
+                turn: 1,
+                started_at_ms: 10,
+            });
+            t.apply(event);
+            t.apply(thought(&"x".repeat(MAX_ITEM_BYTES + 1)));
+            assert!(t.earlier_omitted());
+            assert!(matches!(t.items(), [Item::Thought { .. }]));
+            assert_eq!(t.turn().unwrap().uncertain, uncertain);
+            t.apply(cancelled_turn(Some(20)));
+            assert_eq!(
+                t.rows().last().unwrap().timing,
+                (!uncertain).then_some(Timing::Turn(Duration::from_millis(10)))
+            );
+        }
+    }
+
+    /// An undated synthetic cancellation and a clock going backwards must both differ from two
+    /// genuine observations in the same millisecond.
+    #[test]
+    fn only_measured_nonnegative_turn_spans_are_shown() {
+        for (started_at_ms, end, elapsed) in [
+            (0, Some(10), None),
+            (10, None, None),
+            (10, Some(9), None),
+            (10, Some(10), Some(Duration::ZERO)),
+        ] {
+            let mut t = Transcript::default();
+            t.apply(DirectAgentOutput::TurnStarted {
+                turn: 1,
+                started_at_ms,
+            });
+            t.apply(cancelled_turn(end));
+            assert_eq!(t.rows().last().unwrap().timing, elapsed.map(Timing::Turn));
+        }
+    }
+
+    /// Repeated start reports make more drawers, but only one clock. A cut before the original
+    /// start loses the measurement, and a duplicate finish can't supply or revise one.
+    #[test]
+    fn a_running_tool_keeps_its_first_start_and_first_finish() {
+        let mut first = read_call("x");
+        let DirectAgentOutput::ToolCallStarted { started_at_ms, .. } = &mut first else {
+            unreachable!()
+        };
+        *started_at_ms = Some(100);
+        let end = |ms| DirectAgentOutput::ToolCallFinished {
+            id: "x".into(),
+            outcome: ToolOutcome::Completed,
+            body: None,
+            finished_at_ms: Some(ms),
+        };
+        let mut t = Transcript::default();
+        t.apply(first.clone());
+        t.apply(read_call("x"));
+        assert_eq!(timings(&t), [Timing::ToolStarted(100)]);
+        t.apply(end(123));
+        t.apply(DirectAgentOutput::ToolCallFinished {
+            id: "x".into(),
+            outcome: ToolOutcome::Failed,
+            body: None,
+            finished_at_ms: Some(200),
+        });
+        assert!(
+            matches!(t.items().last(), Some(Item::Tool(call)) if call.outcome == Some(ToolOutcome::Failed))
+        );
+        assert_eq!(timings(&t), [Timing::Tool(Duration::from_millis(23))]);
+        t.apply(snapshot(vec![read_call("x"), end(123)]));
+        assert!(timings(&t).is_empty());
+        t.apply(snapshot(vec![read_call("x"), finished("x")]));
+        assert!(timings(&t).is_empty(), "first reported complete");
+        t.apply(snapshot(vec![first.clone(), finished("x"), end(123)]));
+        assert!(timings(&t).is_empty(), "undated finish came first");
+        t.apply(snapshot(vec![read_call("x"), first.clone(), end(123)]));
+        assert_eq!(timings(&t), [Timing::Tool(Duration::from_millis(23))]);
+        t.apply(snapshot(vec![
+            first.clone(),
+            DirectAgentOutput::OutputGap { omitted: None },
+            end(123),
+        ]));
+        assert!(
+            timings(&t).is_empty(),
+            "the call could have ended in the gap"
+        );
+        for loss in [
+            DirectAgentOutput::TurnUncertain { turn: 1 },
+            DirectAgentOutput::Exited {
+                code: Some(0),
+                signal: None,
+            },
+        ] {
+            let mut live = Transcript::default();
+            live.apply(DirectAgentOutput::TurnStarted {
+                turn: 1,
+                started_at_ms: 1,
+            });
+            live.apply(first.clone());
+            live.apply(loss);
+            assert!(timings(&live).is_empty());
+        }
+    }
+
+    /// Replaying a loss marker must retire earlier activity and open timers without erasing
+    /// finished measurements or later calls (R-MG4R6, R-6A50T).
+    #[test]
+    fn a_replayed_loss_warning_invalidates_only_work_open_at_the_loss() {
+        let timed = |id: &str| {
+            let mut event = read_call(id);
+            if let DirectAgentOutput::ToolCallStarted { started_at_ms, .. } = &mut event {
+                *started_at_ms = Some(10);
+            }
+            event
+        };
+        let mut t = Transcript::default();
+        let mut events = vec![
+            timed("old"),
+            DirectAgentOutput::ToolCallFinished {
+                id: "old".into(),
+                outcome: ToolOutcome::Completed,
+                body: None,
+                finished_at_ms: Some(20),
+            },
+            timed("open"),
+            thought("thinking"),
+            notice(NoticeKind::Warning, "ordinary"),
+        ];
+        t.apply(snapshot(events.clone()));
+        assert!(matches!(t.operation(), Operation::Tool { .. }));
+        assert!(timings(&t).contains(&Timing::ToolStarted(10)));
+        events.push(notice(NoticeKind::OutputLost, "lost"));
+        t.apply(snapshot(events.clone()));
+        assert_eq!(t.operation(), Operation::Working);
+        assert_eq!(timings(&t), [Timing::Tool(Duration::from_millis(10))]);
+        events.push(timed("later"));
+        t.apply(snapshot(events));
+        assert!(matches!(t.operation(), Operation::Tool { call, more: 0 } if call.id == "later"));
+        assert_eq!(
+            timings(&t),
+            [
+                Timing::Tool(Duration::from_millis(10)),
+                Timing::ToolStarted(10)
+            ]
+        );
+    }
+
+    /// A pending request survives a cut independently of the transcript. Its withdrawal ends the
+    /// wait without implying that the user selected an answer.
+    #[test]
+    fn a_withdrawn_approval_can_time_the_wait_across_a_cut() {
+        let mut request = asked("r", "run", "allow");
+        request.requested_at_ms = Some(15);
+        let mut live = Transcript::default();
+        live.apply(DirectAgentOutput::PermissionRequested(request.clone()));
+        live.apply(DirectAgentOutput::PermissionResolved {
+            request_id: "r".into(),
+            outcome: PermissionOutcome::Selected {
+                option_id: "allow".into(),
+            },
+            resolved_at_ms: Some(30),
+        });
+        assert_eq!(timings(&live), [Timing::Waited(Duration::from_millis(15))]);
+        for (resolved_at_ms, expected) in [(Some(25), Some(10)), (Some(14), None), (None, None)] {
+            let DirectAgentOutput::Snapshot(mut cut) = snapshot(vec![]) else {
+                unreachable!()
+            };
+            cut.earlier_omitted = true;
+            cut.pending_permissions.push(request.clone());
+            let mut t = Transcript::default();
+            t.apply(DirectAgentOutput::Snapshot(cut));
+            assert_eq!(t.ask(), Some(&request));
+            t.apply(DirectAgentOutput::PermissionResolved {
+                request_id: "r".into(),
+                outcome: PermissionOutcome::Cancelled,
+                resolved_at_ms,
+            });
+            assert!(matches!(
+                t.items(),
+                [Item::Permission {
+                    answer: Answer::Withdrawn,
+                    ..
+                }]
+            ));
+            assert_eq!(
+                t.rows()
+                    .last()
+                    .expect("resolution follows the cut marker")
+                    .timing,
+                expected.map(|ms| Timing::Waited(Duration::from_millis(ms)))
+            );
         }
     }
 
@@ -2535,7 +2972,13 @@ mod tests {
             transcript.apply(event);
         }
         assert_eq!(transcript.items().len(), 2);
-        assert_eq!(transcript.items()[1], Item::Reply("Hello".into()));
+        assert_eq!(
+            transcript.items()[1],
+            Item::Reply {
+                text: "Hello".into(),
+                observed_at_ms: None
+            }
+        );
         assert!(matches!(&transcript.items()[0], Item::Thought { text, .. } if text == "hmm"));
     }
 
@@ -3838,7 +4281,7 @@ mod tests {
         assert_eq!(notice_text(items.first()).as_deref(), Some("preparing"));
         assert_eq!(notice_text(items.get(1)).as_deref(), Some("mid-replay"));
         assert!(
-            !matches!(items.get(2), Some(Item::Reply(text)) if text.starts_with("0000")),
+            !matches!(items.get(2), Some(Item::Reply {text, ..}) if text.starts_with("0000")),
             "the oldest reply went instead"
         );
         let rows = transcript.rows();
@@ -4065,7 +4508,7 @@ mod tests {
                 .items()
                 .iter()
                 .filter_map(|item| match item {
-                    Item::Permission { title, answer } => Some((title.clone(), answer.clone())),
+                    Item::Permission { title, answer, .. } => Some((title.clone(), answer.clone())),
                     _ => None,
                 })
                 .collect()
