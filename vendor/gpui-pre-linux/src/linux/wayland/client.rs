@@ -2184,6 +2184,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 state.capslock = capslock_from_xkb(keymap_state);
 
                 let input = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                    native_key: None,
                     modifiers: state.modifiers,
                     capslock: state.capslock,
                 });

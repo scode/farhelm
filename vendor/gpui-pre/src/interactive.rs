@@ -88,9 +88,27 @@ impl InputEvent for KeyUpEvent {
 }
 impl KeyEvent for KeyUpEvent {}
 
+/// The macOS input method took a key before GPUI could dispatch it.
+/// A listener tracking a lone modifier needs to know another key was
+/// pressed, but the key and any text it produced belong to the IME.
+#[derive(Clone, Debug)]
+pub struct ImeConsumedKeyEvent;
+
+impl Sealed for ImeConsumedKeyEvent {}
+impl InputEvent for ImeConsumedKeyEvent {
+    fn to_platform_input(self) -> PlatformInput {
+        PlatformInput::ImeConsumedKey(self)
+    }
+}
+impl KeyEvent for ImeConsumedKeyEvent {}
+
 /// The modifiers changed event equivalent for the platform.
 #[derive(Clone, Debug, Default)]
 pub struct ModifiersChangedEvent {
+    /// The key that changed on macOS. Both Option keys set the same alt flag,
+    /// so the flags alone cannot identify which one the user pressed or released.
+    /// Linux and synthetic modifier changes leave this unset.
+    pub native_key: Option<NativeKeyIdentity>,
     /// The new state of the modifier keys
     pub modifiers: Modifiers,
     /// The new state of the capslock key
@@ -825,6 +843,8 @@ pub enum PlatformInput {
     KeyDown(KeyDownEvent),
     /// A key was released.
     KeyUp(KeyUpEvent),
+    /// Another key was pressed during a gesture, with no keystroke to match.
+    ImeConsumedKey(ImeConsumedKeyEvent),
     /// The keyboard modifiers were changed.
     ModifiersChanged(ModifiersChangedEvent),
     /// The mouse was pressed.
@@ -859,6 +879,7 @@ impl PlatformInput {
         match self {
             PlatformInput::KeyDown { .. } => None,
             PlatformInput::KeyUp { .. } => None,
+            PlatformInput::ImeConsumedKey(_) => None,
             PlatformInput::ModifiersChanged { .. } => None,
             PlatformInput::MouseDown(event) => Some(event),
             PlatformInput::MouseUp(event) => Some(event),
@@ -879,6 +900,7 @@ impl PlatformInput {
         match self {
             PlatformInput::KeyDown(event) => Some(event),
             PlatformInput::KeyUp(event) => Some(event),
+            PlatformInput::ImeConsumedKey(event) => Some(event),
             PlatformInput::ModifiersChanged(event) => Some(event),
             PlatformInput::MouseDown(_) => None,
             PlatformInput::MouseUp(_) => None,
@@ -901,6 +923,7 @@ impl PlatformInput {
         match self {
             PlatformInput::KeyDown(_) => "key_down",
             PlatformInput::KeyUp(_) => "key_up",
+            PlatformInput::ImeConsumedKey(_) => "ime_consumed_key",
             PlatformInput::ModifiersChanged(_) => "modifiers_changed",
             PlatformInput::MouseDown(_) => "mouse_down",
             PlatformInput::MouseUp(_) => "mouse_up",

@@ -11,7 +11,7 @@ use dispatch2::DispatchQueue;
 use gpui::{
     AnyWindowHandle, BackgroundExecutor, Bounds, Capslock, CursorStyle, ExternalDragPayload,
     ExternalPaths, FileDropEvent, ForegroundExecutor, FrameRequestSource, KeyDownEvent, Modifiers,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     PlatformAtlas, PlatformDisplay, PlatformFrameSignal, PlatformInput, PlatformInputHandler,
     PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, SharedString, Size,
     SystemWindowTab, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
@@ -685,7 +685,7 @@ struct MacWindowState {
     traffic_light_frames: Option<TrafficLightFrames>,
     pre_fullscreen_traffic_light_frames: Option<TrafficLightFrames>,
     transparent_titlebar: bool,
-    previous_modifiers_changed_event: Option<PlatformInput>,
+    previous_modifier_flags: Option<NSEventModifierFlags>,
     /// AppKit may return the key to bindings through doCommand; retain its native
     /// origin and repeat state rather than reconstructing a different event.
     key_down_for_do_command: Option<KeyDownEvent>,
@@ -1160,7 +1160,7 @@ impl MacWindow {
                 transparent_titlebar: titlebar
                     .as_ref()
                     .is_none_or(|titlebar| titlebar.appears_transparent),
-                previous_modifiers_changed_event: None,
+                previous_modifier_flags: None,
                 key_down_for_do_command: None,
                 do_command_handled: None,
                 external_files_dragged: false,
@@ -2816,9 +2816,15 @@ extern "C" fn handle_key_event(
                     }
                 };
                 window_state.as_ref().lock().key_down_for_do_command.take();
-                if let Some(handled) = window_state.as_ref().lock().do_command_handled.take() {
+                // Drop the lock before run_callback takes it again. A command
+                // handed back by the IME already dispatched its original key.
+                let command = window_state.as_ref().lock().do_command_handled.take();
+                if let Some(handled) = command {
                     return handled.to_objc();
                 } else if handled == Bool::YES {
+                    // The modifier may come up before this key does. Tell
+                    // gesture listeners now, without offering the key to bindings.
+                    run_callback(PlatformInput::ImeConsumedKey(gpui::ImeConsumedKeyEvent));
                     return Bool::YES;
                 }
 
@@ -3001,22 +3007,14 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
                 lock.synthetic_drag_counter += 1;
             }
 
-            PlatformInput::ModifiersChanged(ModifiersChangedEvent {
-                modifiers,
-                capslock,
-            }) => {
-                // Only raise modifiers changed event when they have actually changed
-                if let Some(PlatformInput::ModifiersChanged(ModifiersChangedEvent {
-                    modifiers: prev_modifiers,
-                    capslock: prev_capslock,
-                })) = &lock.previous_modifiers_changed_event
-                    && prev_modifiers == modifiers
-                    && prev_capslock == capslock
-                {
+            PlatformInput::ModifiersChanged(_) => {
+                // Compare the full AppKit flags, including the device-dependent bits.
+                // Pressing Left Option while holding Right Option leaves GPUI's alt
+                // flag unchanged, but ends a lone Right Option gesture.
+                let flags: NSEventModifierFlags = unsafe { msg_send![native_event, modifierFlags] };
+                if lock.previous_modifier_flags.replace(flags) == Some(flags) {
                     return;
                 }
-
-                lock.previous_modifiers_changed_event = Some(event.clone());
             }
 
             _ => {}

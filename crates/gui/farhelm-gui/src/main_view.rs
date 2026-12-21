@@ -525,6 +525,7 @@ fn is_banner(notice: &Notice) -> bool {
         | Notice::LaunchMayStillStart
         | Notice::EnvironmentLaunchUnknown
         | Notice::UpgradeHighlightsOptOutFailed
+        | Notice::VoiceInputFailed(_)
         | Notice::InterruptedUpload(_) => true,
         Notice::LateAnswer { .. } => false,
     }
@@ -589,6 +590,7 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
         // Plain notices offer only Dismiss. Late answers are drawn in the approval region (see [`is_banner`]).
         Notice::ConnectionLost
         | Notice::UpgradeHighlightsOptOutFailed
+        | Notice::VoiceInputFailed(_)
         | Notice::LateAnswer { .. } => Banner::new(notice.text()),
         // R-1ZYR9, R-JEQ5E: a refused launch the user had moved on from is offered by a notice, "and the launcher
         // returns when the user opens that notice".

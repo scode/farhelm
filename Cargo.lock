@@ -1983,6 +1983,7 @@ name = "farhelm-desktop"
 version = "0.0.0-unreleased"
 dependencies = [
  "anyhow",
+ "block2 0.6.2",
  "core-foundation 0.10.1",
  "core-foundation-sys",
  "dirs 6.0.0",
@@ -2047,6 +2048,7 @@ name = "farhelm-gui"
 version = "0.0.0-unreleased"
 dependencies = [
  "anyhow",
+ "async-channel",
  "farhelm-grid-model",
  "farhelm-helm-client",
  "farhelm-input-mapping",

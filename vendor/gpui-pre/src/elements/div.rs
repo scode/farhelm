@@ -1222,6 +1222,16 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Observe an IME-consumed key in capture, before a modifier release
+    /// could end a gesture. The IME has already handled the key.
+    fn capture_ime_consumed_key(
+        mut self,
+        listener: impl Fn(&crate::ImeConsumedKeyEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.interactivity().ime_consumed_listeners.push(Box::new(listener));
+        self
+    }
+
     /// Bind the given callback to modifiers changing events.
     /// The fluent API equivalent to [`Interactivity::on_modifiers_changed`].
     ///
@@ -1834,6 +1844,8 @@ pub(crate) type KeyDownListener =
 pub(crate) type KeyUpListener =
     Box<dyn Fn(&KeyUpEvent, DispatchPhase, &mut Window, &mut App) + 'static>;
 
+pub(crate) type ImeConsumedListener = Box<dyn Fn(&crate::ImeConsumedKeyEvent, &mut Window, &mut App)>;
+
 pub(crate) type ModifiersChangedListener =
     Box<dyn Fn(&ModifiersChangedEvent, &mut Window, &mut App) + 'static>;
 
@@ -2225,6 +2237,7 @@ pub struct Interactivity {
     pub(crate) back_gesture_listeners: Vec<BackGestureListener>,
     pub(crate) key_down_listeners: Vec<KeyDownListener>,
     pub(crate) key_up_listeners: Vec<KeyUpListener>,
+    pub(crate) ime_consumed_listeners: Vec<ImeConsumedListener>,
     pub(crate) modifiers_changed_listeners: Vec<ModifiersChangedListener>,
     pub(crate) action_listeners: Vec<(TypeId, ActionListener)>,
     pub(crate) drop_listeners: Vec<(TypeId, DropListener)>,
@@ -2372,6 +2385,7 @@ impl Interactivity {
                     || !self.mouse_pressure_listeners.is_empty(),
                 keys: !self.key_down_listeners.is_empty()
                     || !self.key_up_listeners.is_empty()
+                    || !self.ime_consumed_listeners.is_empty()
                     || !self.action_listeners.is_empty(),
                 hover: self.hover_style.is_some()
                     || self.group_hover_style.is_some()
@@ -3384,6 +3398,14 @@ impl Interactivity {
         for listener in key_up_listeners {
             window.on_key_event(move |event: &KeyUpEvent, phase, window, cx| {
                 listener(event, phase, window, cx);
+            })
+        }
+
+        for listener in mem::take(&mut self.ime_consumed_listeners) {
+            window.on_key_event(move |event: &crate::ImeConsumedKeyEvent, phase, window, cx| {
+                if phase.capture() {
+                    listener(event, window, cx);
+                }
             })
         }
 

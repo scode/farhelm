@@ -82,7 +82,7 @@ index b24300b..7f3d6c8 100644
      #[test]
      fn rejects_null_xkb_context() {
 diff --git a/src/linux/wayland/client.rs b/src/linux/wayland/client.rs
-index 625b1d5..2eb6255 100644
+index 625b1d5..031033d 100644
 --- a/src/linux/wayland/client.rs
 +++ b/src/linux/wayland/client.rs
 @@ -90,8 +90,8 @@ use super::{
@@ -96,7 +96,15 @@ index 625b1d5..2eb6255 100644
      wayland::{
          clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES},
          cursor::Cursor,
-@@ -2178,6 +2178,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
+@@ -2139,6 +2139,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
+                 state.capslock = capslock_from_xkb(keymap_state);
+
+                 let input = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
++                    native_key: None,
+                     modifiers: state.modifiers,
+                     capslock: state.capslock,
+                 });
+@@ -2178,6 +2179,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                  let keymap_state = state.keymap_state.as_ref().unwrap();
                  let keycode = Keycode::from(key + MIN_KEYCODE);
                  let keysym = keymap_state.key_get_one_sym(keycode);
@@ -106,7 +114,7 @@ index 625b1d5..2eb6255 100644
  
                  match key_state {
                      wl_keyboard::KeyState::Pressed if !keysym.is_modifier_key() => {
-@@ -2224,6 +2227,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
+@@ -2224,6 +2228,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                              state.compose_state = Some(compose);
                          }
                          let input = PlatformInput::KeyDown(KeyDownEvent {
@@ -114,7 +122,7 @@ index 625b1d5..2eb6255 100644
                              keystroke: keystroke.clone(),
                              is_held: false,
                              prefer_character_input: false,
-@@ -2239,6 +2243,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
+@@ -2239,6 +2244,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                              .loop_handle
                              .insert_source(Timer::from_duration(state.repeat.delay), {
                                  let input = PlatformInput::KeyDown(KeyDownEvent {
@@ -122,7 +130,7 @@ index 625b1d5..2eb6255 100644
                                      keystroke,
                                      is_held: true,
                                      prefer_character_input: false,
-@@ -2274,6 +2279,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
+@@ -2274,6 +2280,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                      }
                      wl_keyboard::KeyState::Released if !keysym.is_modifier_key() => {
                          let input = PlatformInput::KeyUp(KeyUpEvent {
@@ -130,7 +138,7 @@ index 625b1d5..2eb6255 100644
                              keystroke: keystroke_from_xkb(keymap_state, state.modifiers, keycode),
                          });
  
-@@ -2324,6 +2330,7 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
+@@ -2324,6 +2331,7 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
                      // We should only send ASCII characters to Zed, otherwise a user could remap a letter like `か` or `相`.
                      if commit_text.len() == 1 {
                          window.handle_input(PlatformInput::KeyDown(KeyDownEvent {
@@ -139,7 +147,7 @@ index 625b1d5..2eb6255 100644
                                  modifiers: Modifiers::default(),
                                  key: commit_text.clone(),
 diff --git a/src/linux/x11/client.rs b/src/linux/x11/client.rs
-index e21f019..50a12d7 100644
+index e21f019..acf210e 100644
 --- a/src/linux/x11/client.rs
 +++ b/src/linux/x11/client.rs
 @@ -51,7 +51,8 @@ use super::{
@@ -152,7 +160,15 @@ index e21f019..50a12d7 100644
      platform::{DOUBLE_CLICK_INTERVAL, SCROLL_LINES},
      reveal_path_internal,
      xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
-@@ -1201,6 +1202,11 @@ impl X11Client {
+@@ -1132,6 +1133,7 @@ impl X11Client {
+                     let focused_window = self.get_window(focused_window_id)?;
+                     focused_window.handle_input(PlatformInput::ModifiersChanged(
+                         ModifiersChangedEvent {
++                            native_key: None,
+                             modifiers,
+                             capslock,
+                         },
+@@ -1201,6 +1203,11 @@ impl X11Client {
                  };
                  drop(state);
                  window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
@@ -164,7 +180,7 @@ index e21f019..50a12d7 100644
                      keystroke,
                      is_held: false,
                      prefer_character_input: false,
-@@ -1226,7 +1232,14 @@ impl X11Client {
+@@ -1226,7 +1233,14 @@ impl X11Client {
                      keystroke
                  };
                  drop(state);

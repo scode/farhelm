@@ -136,6 +136,7 @@ pub(crate) unsafe fn platform_input_from_native(
         match event_type {
             NSEventType::FlagsChanged => {
                 Some(PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                    native_key: Some(native_key(native_event).identity),
                     modifiers: read_modifiers(native_event),
                     capslock: Capslock {
                         on: native_event
