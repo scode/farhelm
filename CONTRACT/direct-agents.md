@@ -30,6 +30,15 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   gutter, collapsible tool and thought rows, and a sticky turn header with the current operation on one line and plan
   progress (`plan n/m`). Consecutive successful reads and searches in a turn fold together. Manual folds stay put for
   retained thoughts, calls and groups, even after a group loses its first members.
+- R-3WY57: Show the age of each completed visible reply block from its last observed text, with that instant in the
+  viewer's local time on hover. Later work never makes an earlier reply younger. Show elapsed turn, tool and pending
+  approval time separately, freezing each known span when it ends. Turn time includes waits and counts overlapping work
+  once. Keep times the host retained on reattachment (checkpoint limits in detail), omit unknown times and never date
+  old output by replay, recovery or display time. Use the session age buckets for replies and `m:ss` or `h:mm:ss` for
+  both running and frozen spans. Show individual tool times inside expanded groups, with no group timer. Expose current
+  values and exact reply times on demand to assistive technology without announcing each tick. Omit spans with lost
+  continuity, unavailable starts, inverted completion times or tools first seen complete. Trimming a row alone never
+  invalidates a retained start. Clock skew and unusable clocks are covered in detail.
 - R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition and
   a pre-first-turn ready cue that clears on the first turn (`/clear`, lost connection, and reconnect gaps in detail).
 - R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options; keys and
@@ -128,6 +137,46 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::appended_members_rem
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_turn_header_names_the_latest_action_across_prompts,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_latest_unfinished_call_needs_evidence_after_a_gap,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_prompt_caret_and_text_start_two_cells_after_the_mark, review
+
+### R-3WY57: Reply age and elapsed work
+
+A reply can be complete while the turn is still open (R-7SXR6). Age each completed block of reply text separately, even
+when the same turn has several replies with tool calls in between. While text is still streaming, show no age. The last
+chunk in the block determines both the age and the exact local time on hover (R-SAQ39). If that chunk is undated, omit
+both even if the preceding chunk had a time.
+
+Use the session list's age buckets (R-ECEWD) only for replies. Under ten seconds reads `now`, ten through 59 seconds
+reads `<1m`, then whole minutes, hours or days rounded down. A future reply reads `now` and keeps its instant on hover.
+
+Measure a turn from its start to its end, including time waiting for an answer. Two tools running for the same ten
+seconds add ten seconds to the turn. Measure each tool from its first start to its first finish. A repeated report of a
+running call doesn't restart it. A call first reported complete has no measured duration. Expanding a group shows each
+call's own time so a pause between reads doesn't count as time spent reading. Measure a permission wait from the request
+to its resolution. A gap can cause Farhelm to withdraw a request without the user answering it. Show that as a
+withdrawal.
+
+Use live supervisor observations (R-MG4R6). On reattach, including after a supervisor restart, keep the times the host
+retained. Observations outside the last checkpoint can be lost. Neither loading history nor catching up on old output
+supplies missing times. A continuous active turn and a pending request keep their known starts even when the transcript
+drops the original rows. Tool times depend on the bounded history. If the start is gone on reattach, omit the duration.
+Once lost output makes a turn uncertain, omit its time through completion even if the gap notice itself has since
+disappeared.
+
+A zero start (`started_at_ms == 0`) is unknown. A live start ahead of the viewer's clock reads `0:00`. If the viewer's
+clock is unusable (at or before the Unix epoch), omit reply ages and their hovers and all live counts. Frozen spans are
+independent of the viewer's clock. Omit them if either endpoint is missing or the end precedes the start. Equal known
+endpoints give `0:00`.
+
+For each time, assistive technology can read what it measures and the current displayed value on demand (R-R6TZG). This
+includes live waits and elapsed work, frozen durations, relative reply ages and exact local reply times.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_reply_ages_from_its_last_chunk_once_the_block_ends,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_same_cut_history_can_have_a_continuous_or_an_uncertain_turn,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_running_tool_keeps_its_first_start_and_first_finish,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_withdrawn_approval_can_time_the_wait_across_a_cut,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::elapsed_work_and_reply_age_are_readable_without_announcing_ticks,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::only_disclosed_reads_show_their_durations, review
 
 ### R-0STE1: Startup and the ready cue
 

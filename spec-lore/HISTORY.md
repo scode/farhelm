@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-20 (R-3WY57): In the `antigravity-acp-turn-timing` plan the maintainer chose to age each completed visible
+  reply block from its last observed text, with that instant in the viewer's local time on hover. Work that keeps the
+  turn open must never make an earlier reply younger. The maintainer chose `m:ss` or `h:mm:ss` for running and frozen
+  spans alike and limited tool timing to the bounded transcript. A tool whose start is gone on reattach has no duration.
 - 2026-12-20 (R-Y8JWQ): The maintainer confirmed that needing a helm–supervisor protocol bump is never a downside of a
   design choice: make the right decision first, then bump `PROTOCOL_VERSION` if needed.
 - 2026-12-20 (R-K9N6P): The maintainer requires documented interfaces intended for the integration across all direct

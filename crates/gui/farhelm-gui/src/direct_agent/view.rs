@@ -208,7 +208,8 @@
 //! selection instead while the editor is drawn, holds focus and has text selected. A selection Kit keeps
 //! in an editor that lost focus, or that a closed or inert surface no longer draws, never takes precedence. A copy is
 //! what the rows show: a folded drawer's summary, an open drawer's lines, markdown without its markers, every host
-//! value in its escaped presentation, and no gutter. It goes through the tracked clipboard write, so it supersedes a
+//! value in its escaped presentation, and stats and times as of the last draw. The gutter and the exact reply
+//! time shown only on hover stay out. A copy goes through the tracked clipboard write, so it supersedes a
 //! file copy still pending (R-1JGRX). Switching to a shell tab cancels an unfinished drag without copying. A completed
 //! selection survives the switch as long as its rows stay the same.
 //!
@@ -248,8 +249,8 @@
 //! them and closes when the editor goes.
 //!
 //! Each of these that is status text reaches assistive technology (R-R6TZG). The turn header is a label named by its
-//! words, without its glyph or the ticking elapsed time, so it is read when the user goes to it and never re-read each
-//! second. The catch-up placeholder and the closed line are statuses, announced as they appear, so a screen reader
+//! words, without its glyph or the ticking elapsed time. Each timing label can be read on demand without announcing
+//! every tick. The catch-up placeholder and the closed line are statuses, announced as they appear, so a screen reader
 //! hears why the editor went.
 //!
 //! ## Following the newest rows
@@ -285,7 +286,8 @@
 //! change still makes every row again from the whole model, but a row equal to the row at the same index before keeps
 //! its sentence and link targets, so only the rows that differ (while a reply streams, the last one) have their
 //! sentences built and their links found again. The elements themselves are still made every frame, one per row; the
-//! model's own bound keeps their number in check.
+//! model's own bound keeps their number in check. The cache holds timestamps and finished spans. Formatting them
+//! at draw time lets the clock advance without changing which rows the reader selected.
 //!
 //! Every string a host or agent wrote is drawn through the host-text module, escaped (R-07RYQ, R-TVR0D): rows,
 //! answers, the ask's title and options, the mode name.
@@ -332,8 +334,8 @@ use gpui::{
 use super::links::{self, LinkTarget, RowLinks, TranscriptLinks};
 use super::slash::{self, Entry, Run, Shown, Slash};
 use super::transcript::{
-    Block, Mark, Operation, Row, RowText, Span, Tone, Transcript, detail_rows, layout_lines,
-    tool_word,
+    Block, Mark, Operation, Row, RowText, Span, Timing, Tone, Transcript, detail_rows,
+    layout_lines, tool_word,
 };
 use crate::actions::{self, THIS_PLATFORM};
 use crate::assets::TERMINAL_FONT;
@@ -347,13 +349,14 @@ use crate::focus::{self, OnPress};
 use crate::host_text::{Emphasis, HostSentence, HostText, TextProbe};
 use crate::prompt::{ActionFrame, ShownAction};
 use crate::session::{self, UiSession};
+use crate::session_list::age;
 use crate::terminal::attached::{BATCH, Measured, yield_now};
 use crate::terminal::attachments::{self, Attachments, Offered, Paste, Uploaded};
 use crate::terminal::chrome::{self, Hold, NoticeHold, StatusLine};
 use crate::terminal::disclosure::LineLook;
 use crate::terminal::tunnels::{self, TunnelPill, Tunnels};
 use crate::terminal::{CellMetrics, TextSize, text_size};
-use crate::{render_count, theme, ticker};
+use crate::{local_time, render_count, theme, ticker};
 
 // ---- Words and ids -------------------------------------------------------------------------------------------------
 
@@ -749,13 +752,11 @@ pub(super) fn control_id(
 }
 
 /// A line can move when another drawer opens. The preview toggle can move even within its own item.
-fn row_element_id(component: &'static str, row: &Row) -> ElementId {
+fn row_id(component: &'static str, row: &Row) -> SharedString {
     match (&row.drawer, row.source) {
-        (Some(drawer), _) => ElementId::Name(control_id(component, drawer)),
-        (None, Some((item, line))) => {
-            ElementId::Name(format!("{component}-text-{item}-{line}").into())
-        }
-        (None, None) => ElementId::Name(format!("{component}-cut").into()),
+        (Some(drawer), _) => control_id(component, drawer),
+        (None, Some((item, line))) => format!("{component}-text-{item}-{line}").into(),
+        (None, None) => format!("{component}-cut").into(),
     }
 }
 
@@ -1519,8 +1520,10 @@ pub struct DirectAgentView {
     agent: slash::AgentOrigin,
     /// The session's tunnels, which the terminal set hands its shell tabs, as the agent terminal's are.
     tunnels: Entity<Tunnels>,
-    /// Ticks the turn header's elapsed time while a turn runs.
-    clock: Option<ticker::Clock>,
+    /// One subscription for every age and elapsed count on the surface.
+    clock: Option<(Cadence, ticker::Clock)>,
+    /// Copy must use the frame's clock even if the next tick falls between drawing and copying.
+    drawn_at: SystemTime,
     /// Told the pane's size after each frame, so the set can fit its hidden shell tabs.
     measured: Option<Measured>,
     _session: [Subscription; 2],
@@ -1640,6 +1643,7 @@ impl DirectAgentView {
             card_scroll: ScrollHandle::new(),
             tunnels,
             clock: None,
+            drawn_at: UNIX_EPOCH,
             measured: None,
             _session: subscriptions,
             _store: store,
@@ -2095,6 +2099,13 @@ impl DirectAgentView {
     #[cfg(test)]
     pub(crate) fn text_size(&self) -> TextSize {
         self.text_size
+    }
+
+    /// Dispatching a key in the test window can draw a fresh frame first.
+    /// Exercise the same clipboard write while the previous frame is still on screen.
+    #[cfg(test)]
+    pub(super) fn copy_before_draw(&mut self, cx: &mut Context<Self>) {
+        self.copy_selection(cx);
     }
 
     /// Deliver `output` as one batch of the current stream, as the stream's pump does, for a test that must land it in
@@ -2828,7 +2839,7 @@ impl DirectAgentView {
     /// the session pane or a parked set can keep a retired view alive a while (R-CZFGC), and a task or timer it held
     /// would go on working for a surface that will never send again. Dropping the paste task drops the clipboard read
     /// still in flight and the earlier ones it waits on, as retiring an attached terminal does, so a read that finishes
-    /// later offers nothing and posts no refusal. The turn header's clock and the reconnect card's spinner go too, and
+    /// later offers nothing and posts no refusal. The surface's clock and the reconnect card's spinner go too, and
     /// the draw starts neither again on a retired view.
     fn retire(&mut self, cx: &mut Context<Self>) {
         if self.retired {
@@ -4868,6 +4879,10 @@ impl DirectAgentView {
                     line.push_str("  ");
                     line.push_str(stat);
                 }
+                if let Some(text) = row.timing.and_then(|time| time.shown(self.drawn_at)) {
+                    line.push_str("  ");
+                    line.push_str(&text);
+                }
                 line
             })
             .collect::<Vec<_>>()
@@ -4917,7 +4932,7 @@ impl DirectAgentView {
                 let kept = (old_rows.get(index) == Some(row))
                     .then(|| old_sentences.get_mut(index).and_then(Option::take))
                     .flatten();
-                kept.unwrap_or_else(|| sentence(row_element_id(ROW_ID, row), index, row))
+                kept.unwrap_or_else(|| sentence(ElementId::Name(row_id(ROW_ID, row)), index, row))
             })
             .collect();
         self.cache = Some(RowCache {
@@ -5034,6 +5049,65 @@ pub(crate) fn elapsed(started_at_ms: u64, now: SystemTime) -> Option<String> {
     Some(crate::components::elapsed_clock(
         now.saturating_sub(Duration::from_millis(started_at_ms)),
     ))
+}
+
+/// Seconds refresh the ages too while any one live count is on screen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cadence {
+    Ages,
+    Seconds,
+}
+
+impl Timing {
+    /// The suffix the reader sees and copies. Only an age or an unfinished call depends on the
+    /// viewer's clock. A finished span has both endpoints on the host.
+    fn shown(self, now: SystemTime) -> Option<String> {
+        use crate::components::elapsed_clock as clock;
+        // Unix milliseconds divided by 1000 fit in i64 even for u64::MAX.
+        Some(match self {
+            Self::Reply(ms) if ms < 1000 => return None,
+            Self::Reply(ms) => age::relative(age::seconds(now)? - (ms / 1000) as i64),
+            Self::ToolStarted(ms) => return elapsed(ms, now),
+            Self::Tool(span) | Self::Turn(span) => clock(span),
+            Self::Waited(span) => format!("waited {}", clock(span)),
+        })
+    }
+
+    /// The age alone gets a tooltip. Its exact time belongs in the accessible name too, since
+    /// reading the row doesn't require pointing at it. None of these labels is a live region.
+    fn label(
+        self,
+        row: &Row,
+        text: String,
+        zone: local_time::Zone,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let id = row_id("direct-agent-time", row);
+        let label = div().id(id.clone()).role(Role::Label).whitespace_nowrap();
+        let name = match self {
+            Self::Reply(ms) => {
+                let stamp = local_time::stamp((ms / 1000) as i64, zone);
+                return with_hover_help(
+                    label
+                        .aria_label(format!("Reply age {text} · {stamp}"))
+                        .child(text),
+                    &id,
+                    &HoverHelp::tooltip(format!("Replied {stamp}")),
+                    false,
+                    None,
+                    window,
+                    cx,
+                )
+                .into_any_element();
+            }
+            Self::ToolStarted(_) => format!("Tool elapsed {text}"),
+            Self::Tool(_) => format!("Tool duration {text}"),
+            Self::Turn(_) => format!("Turn duration {text}"),
+            Self::Waited(_) => format!("Approval {text}"),
+        };
+        label.aria_label(name).child(text).into_any_element()
+    }
 }
 
 /// A row tone's color in the terminal's palette: the ANSI semantic slots the design names.
@@ -5218,6 +5292,7 @@ impl DirectAgentView {
         index: usize,
         row: &Row,
         (sentence, targets): &(HostSentence, Vec<LinkTarget>),
+        timing: Option<AnyElement>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, RowLinks) {
@@ -5226,18 +5301,36 @@ impl DirectAgentView {
             .clone()
             .probe(probe.clone())
             .underline_link(self.links.underlined(index, cx));
+        // Let the stat and clock stack in a narrow pane. A long line count alongside a time
+        // must leave room for the action, even at the largest terminal text size.
+        let stat = (row.stat.is_some() || timing.is_some()).then(|| {
+            div()
+                .flex_none()
+                .pl(self.gutter())
+                .text_color(tone_color(Tone::Dim))
+                .when(timing.is_some(), |slot| {
+                    slot.flex()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap_x(self.gutter())
+                        .max_w(gpui::relative(0.6))
+                })
+                .children(row.stat.clone())
+                .children(timing)
+                .into_any_element()
+        });
         let line = self.line(
             row.mark.glyph(),
             row.indented,
             tone_color(row.tone),
             sentence,
-            row.stat.clone(),
+            stat,
         );
         let selected = self
             .selected_rows()
             .is_some_and(|selected| selected.contains(&index));
         let line = div()
-            .id(row_element_id(SELECTION_ID, row))
+            .id(row_id(SELECTION_ID, row))
             .debug_selector(move || format!("{SELECTION_ID}-{index}"))
             .when(row.block == Block::Code, |line| {
                 line.bg(tone_color(Tone::Dim).opacity(0.15))
@@ -5338,10 +5431,9 @@ impl DirectAgentView {
         indented: bool,
         color: Hsla,
         sentence: HostSentence,
-        stat: Option<String>,
+        stat: Option<AnyElement>,
     ) -> gpui::Div {
         let gutter = self.gutter();
-        let dim = tone_color(Tone::Dim);
         div()
             .flex()
             .flex_row()
@@ -5350,27 +5442,24 @@ impl DirectAgentView {
             .child(div().flex_none().w(gutter).child(glyph))
             .when(indented, |line| line.child(div().flex_none().w(gutter)))
             .child(div().flex_1().min_w_0().child(sentence))
-            .children(stat.map(|stat| div().flex_none().pl(gutter).text_color(dim).child(stat)))
+            .children(stat)
     }
 
     /// The pinned turn header: where the agent stands, or the running turn and its elapsed time, with the plan's
     /// progress (R-P2FZ3). The active tool's title is agent text (R-67S0N). Its state words take their tone
     /// ([`DirectAgentView::header_state`]), the plan's progress stays dim.
     ///
-    /// Assistive technology reads the header as a label naming the state and the plan's progress, without the state's
-    /// glyph or the running turn's elapsed time (R-R6TZG). The glyph is display only ([`HeaderState`]). The time ticks
-    /// every second, and a name that changed with it would have a screen reader re-read the header each second, so it
-    /// is left out, as a session's wait line leaves its seconds out of its name. The header is a label rather than a
-    /// status, so its changes are not announced: a header that announced every turn and plan step would talk over the
-    /// transcript, and the three closings it shows are announced by the calm line that replaces the editor.
-    fn turn_header(&self, cx: &App) -> AnyElement {
+    /// A status would announce every turn and plan step over the transcript. Keep the header a label
+    /// with a stable accessible name across ticks. The suffix has a separate label for
+    /// reading the current count on demand (R-R6TZG). The closed line announces the end of the run.
+    fn turn_header(&self, header: HeaderLine) -> AnyElement {
         let HeaderLine {
             glyph,
             words,
             more,
             running,
             tone,
-        } = self.header_state(cx);
+        } = header;
         let plan = self
             .transcript
             .plan_progress()
@@ -5396,6 +5485,10 @@ impl DirectAgentView {
         };
         let metrics = self.metrics;
         let cells = suffix.chars().count() + "wait…".chars().count();
+        let time = running
+            .as_ref()
+            .and_then(|(_, clock)| clock.as_ref())
+            .map(|clock| format!("Turn elapsed {clock}"));
         let content = div()
             .size_full()
             .flex()
@@ -5432,7 +5525,16 @@ impl DirectAgentView {
                             .child(shown.named_by_parent()),
                     )
                     .when(!suffix.is_empty(), |line| {
-                        line.child(div().flex_none().whitespace_nowrap().child(suffix))
+                        line.child(
+                            div()
+                                .id("direct-agent-turn-time")
+                                .flex_none()
+                                .whitespace_nowrap()
+                                .when_some(time, |tail, name| {
+                                    tail.role(Role::Label).aria_label(name)
+                                })
+                                .child(suffix),
+                        )
                     })
                     .into_any_element();
                 line.layout_as_root(
@@ -5470,7 +5572,7 @@ impl DirectAgentView {
     ///
     /// Only a running turn shows an operation. The harness can announce a call before it starts executing.
     /// Use the drawer's action word and first line without claiming that any two calls are running in parallel.
-    fn header_state(&self, cx: &App) -> HeaderLine {
+    fn header_state(&self) -> HeaderLine {
         let connecting = !self.live && !self.retired && self.status_line().is_none();
         let Some(phase) = self.transcript.phase().filter(|_| !connecting) else {
             return HeaderLine::state(HEADER_CONNECTING, Tone::Dim);
@@ -5513,10 +5615,10 @@ impl DirectAgentView {
                 more,
                 running: Some((
                     turn.turn,
-                    if turn.uncertain {
+                    if turn.uncertain || self.retired {
                         None
                     } else {
-                        elapsed(turn.started_at_ms, ticker::wall_now(cx))
+                        elapsed(turn.started_at_ms, self.drawn_at)
                     },
                 )),
                 tone: Tone::Dim,
@@ -5571,7 +5673,12 @@ impl DirectAgentView {
     ///
     /// A new connection or changed request needs a fresh drawing and guard from presentation. Keep the pick
     /// across a reconnect only for the same request. Ordinary redraws keep both pick and guard (R-N40W8, R-K1HWE).
-    fn ask_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn ask_bar(
+        &mut self,
+        wait: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let Some(ask) = self.transcript.ask().cloned() else {
             self.rendered_ask = None;
             return None;
@@ -5609,6 +5716,20 @@ impl DirectAgentView {
         let draft = self.has_draft(cx);
         let busy = !self.is_live() || self.answering.is_some();
         let warning = tone_color(Tone::Warning);
+        // Share the first title line so the wait never pushes the answers below the fold.
+        // The controls' smaller type leaves the action room to wrap at maximum terminal size.
+        let mut wait = wait.map(|time| {
+            div()
+                .id("direct-agent-approval-wait")
+                .role(Role::Label)
+                .aria_label(format!("Approval waiting {time}"))
+                .flex_none()
+                .pl(px(8.))
+                .text_size(theme::metrics::TEXT_MD)
+                .text_color(tone_color(Tone::Dim))
+                .child(format!("waiting {time}"))
+                .into_any_element()
+        });
         let title = layout_lines(&ask.title)
             .into_iter()
             .enumerate()
@@ -5620,7 +5741,7 @@ impl DirectAgentView {
                     false,
                     warning,
                     sentence,
-                    None,
+                    wait.take(),
                 )
                 .flex_none()
                 .into_any_element()
@@ -6462,12 +6583,13 @@ impl Render for DirectAgentView {
                 },
             ));
         }
-        // The elapsed time ticks only while a turn runs, and never on a retired view, whose stream will tell it no
-        // more of the turn ([`Self::retire`]).
-        let ticking = self.transcript.turn().is_some() && !self.retired;
-        if ticking != self.clock.is_some() {
-            self.clock = ticking.then(|| ticker::every_second(cx));
-        }
+        // A retired view can no longer learn when a tool ends. Treat its clock as unavailable
+        // so a live count never looks like a finished duration, on screen or on the clipboard.
+        self.drawn_at = if self.retired {
+            UNIX_EPOCH
+        } else {
+            ticker::wall_now(cx)
+        };
         let composer = self.composer(window, cx);
         let held = self.held(cx);
         let status = self.status_line();
@@ -6507,6 +6629,16 @@ impl Render for DirectAgentView {
             )
         });
         self.refresh_rows();
+        let zone = local_time::zone(cx);
+        let header = self.header_state();
+        let wait = self
+            .transcript
+            .ask()
+            .filter(|_| !self.retired)
+            .and_then(|ask| ask.requested_at_ms)
+            .and_then(|ms| elapsed(ms, self.drawn_at));
+        let mut cadence = (matches!(header.running, Some((_, Some(_)))) || wait.is_some())
+            .then_some(Cadence::Seconds);
         let row_count = self.cache.as_ref().map_or(0, |cache| cache.rows.len());
         let (new_lines, anchor) = self.follow_tail(row_count);
         let experimental = self.experimental.then(|| {
@@ -6525,7 +6657,18 @@ impl Render for DirectAgentView {
                 .zip(&cache.sentences)
                 .enumerate()
                 .map(|(index, (row, sentence))| {
-                    let (child, links) = self.row(index, row, sentence, window, cx);
+                    let timing = row.timing.and_then(|time| {
+                        let text = time.shown(self.drawn_at)?;
+                        match time {
+                            Timing::Reply(_) => {
+                                cadence.get_or_insert(Cadence::Ages);
+                            }
+                            Timing::ToolStarted(_) => cadence = Some(Cadence::Seconds),
+                            Timing::Tool(_) | Timing::Turn(_) | Timing::Waited(_) => {}
+                        }
+                        Some(time.label(row, text, zone, window, cx))
+                    });
+                    let (child, links) = self.row(index, row, sentence, timing, window, cx);
                     if let Some(anchor) = &anchor
                         && index == anchor.row
                     {
@@ -6544,6 +6687,31 @@ impl Render for DirectAgentView {
                 .unzip(),
             None => (Vec::new(), Vec::new()),
         };
+        // A listening recording above the composer is a running count too (R-EF4P7). Take the
+        // one-second clock for it here, so the view keeps a single handle (R-S3PJN) and lends it
+        // to the recording instead of the recording starting a second one beside the age clock.
+        let voice = crate::voice::overlay::for_surface(cx.entity_id(), cx).filter(|_| !self.inert);
+        if voice.as_ref().is_some_and(|status| {
+            matches!(
+                status.phase,
+                crate::voice::controller::Phase::Listening { .. }
+            )
+        }) {
+            cadence = Some(Cadence::Seconds);
+        }
+        // Drop the old subscription before taking the new one (R-S3PJN). A retired view can
+        // still draw behind a veil, but no more stream events will ever close its open calls.
+        let cadence = cadence.filter(|_| !self.retired);
+        if cadence != self.clock.as_ref().map(|(period, _)| *period) {
+            self.clock = None;
+            self.clock = cadence.map(|period| {
+                let clock = match period {
+                    Cadence::Ages => ticker::clock(cx),
+                    Cadence::Seconds => ticker::every_second(cx),
+                };
+                (period, clock)
+            });
+        }
         self.links.drawn(row_links, cx);
         // Under the veil there is no hover to follow or display to place: going inert dropped the hover, and the
         // scrim keeps the pointer from finding another (see `set_inert`). These calls then only close a display and
@@ -6848,7 +7016,6 @@ impl Render for DirectAgentView {
                 .is_some_and(|editor| editor.room_for_menu);
         // Keep the recording inside the slash menu's anchor so the menu can't cover its controls.
         // Like the draft it stays in full view while the transcript and permission details shrink.
-        let voice = crate::voice::overlay::for_surface(cx.entity_id(), cx).filter(|_| !self.inert);
         let voice_room = voice.as_ref().map_or(0., |status| {
             crate::voice::overlay::composer_room(&status.phase, asking)
         });
@@ -6860,7 +7027,13 @@ impl Render for DirectAgentView {
                 crate::voice::overlay::indicator(
                     status,
                     crate::voice::overlay::Placement::AboveComposer {
-                        clock: self.clock.as_ref(),
+                        // A listening recording made the view hold the one-second clock above. Lend only
+                        // that one: the 30-second age clock would leave the recording's count stale.
+                        clock: self
+                            .clock
+                            .as_ref()
+                            .filter(|(period, _)| *period == Cadence::Seconds)
+                            .map(|(_, clock)| clock),
                         asking,
                     },
                     window,
@@ -6869,7 +7042,7 @@ impl Render for DirectAgentView {
                 // Keep the indicator at the controls' line height even at maximum terminal zoom.
                 .line_height(px(17.))
             }))
-            .children(self.ask_bar(window, cx))
+            .children(self.ask_bar(wait, window, cx))
             .children(warnings)
             .children(self.clear_notes());
         let prompt_area = if let Some(composer) = composer {
@@ -6985,7 +7158,7 @@ impl Render for DirectAgentView {
             .text_size(self.metrics.font_size())
             .line_height(self.metrics.line_height())
             .children(banner)
-            .child(self.turn_header(cx))
+            .child(self.turn_header(header))
             .child(
                 div()
                     .flex()
