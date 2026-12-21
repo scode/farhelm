@@ -47,6 +47,7 @@ fn shared_bases_preserve_stored_tags_and_provider_compatibility() {
         assert_eq!(base, expected);
         assert_eq!(serde_json::to_value(&base).unwrap(), json);
         assert_eq!(base.supports(ProviderKind::Tensorlake), tensorlake);
+        assert_eq!(base.requires_size(), tensorlake);
         assert_eq!(base.supports(ProviderKind::Podman), podman);
         let mut save = serde_json::to_value(recipe()).unwrap();
         save["base"] = json;
@@ -132,11 +133,11 @@ fn places_round_trip_with_their_provider() {
 /// A valid managed recipe that each test varies in one field.
 fn recipe() -> RecipeSave {
     RecipeSave {
-        size: RecipeSize {
+        size: Some(RecipeSize {
             cpus: 2,
             memory_gb: 4,
             disk_gb: 20,
-        },
+        }),
         base: RecipeBase::ManagedUbuntu,
         packages: vec!["ripgrep".into()],
         claude: None,
@@ -232,6 +233,49 @@ fn package_words_are_debian_names_only() {
     assert!(check_recipe(&save).is_err(), "more than the cap");
 }
 
+/// The wire decoder and the in-process validator must agree even when a
+/// client hides the size card. A later base switch can revive a dormant size.
+#[test]
+fn recipe_size_follows_base_support() {
+    let mut save = recipe();
+    let original = save.size.take().unwrap();
+    for base in [
+        RecipeBase::ManagedUbuntu,
+        RecipeBase::TensorlakeImage {
+            image: "team/dev".into(),
+        },
+        RecipeBase::TensorlakeSnapshot {
+            snapshot_id: "abc123".into(),
+        },
+    ] {
+        save.base = base;
+        assert!(check_recipe(&save).is_err());
+        assert!(
+            serde_json::from_value::<RecipeSave>(serde_json::to_value(&save).unwrap()).is_err()
+        );
+    }
+    save.base = RecipeBase::ContainerImage {
+        reference: "example.test/team/dev".into(),
+        user: "dev".into(),
+    };
+    let mut json = serde_json::to_value(&save).unwrap();
+    assert!(json.get("size").is_none());
+    let decoded: RecipeSave = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(check_recipe(&decoded), Ok(()));
+    assert_eq!(decoded.size, None);
+    json["name"] = "dev".into();
+    let view: RecipeView = serde_json::from_value(json).unwrap();
+    assert_eq!(view.size, None);
+    assert_eq!(view.applicable_size(), None);
+
+    save.size = Some(RecipeSize {
+        cpus: 0,
+        ..original
+    });
+    assert!(check_recipe(&save).is_err());
+    assert!(serde_json::from_value::<RecipeSave>(serde_json::to_value(&save).unwrap()).is_err());
+}
+
 /// Spec: sizes are whole numbers within loose sanity bounds, never zero.
 ///
 /// Why: a zero size can only be a form mistake; the real plan limits are
@@ -247,19 +291,19 @@ fn sizes_are_bounded_and_non_zero() {
         (2, 4, 4097),
     ] {
         let mut save = recipe();
-        save.size = RecipeSize {
+        save.size = Some(RecipeSize {
             cpus,
             memory_gb,
             disk_gb,
-        };
+        });
         assert!(check_recipe(&save).is_err(), "{cpus}/{memory_gb}/{disk_gb}");
     }
     let mut save = recipe();
-    save.size = RecipeSize {
+    save.size = Some(RecipeSize {
         cpus: 64,
         memory_gb: 512,
         disk_gb: 4096,
-    };
+    });
     assert_eq!(check_recipe(&save), Ok(()));
 }
 

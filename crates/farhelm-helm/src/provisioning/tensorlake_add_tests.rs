@@ -81,7 +81,7 @@ async fn fixture(build_on_add: bool) -> Fixture {
                 state.snapshot = Some(crate::tensorlake::build::BuiltSnapshot {
                     id,
                     base: spec.base.clone(),
-                    disk_gb: spec.size.disk_gb,
+                    disk_gb: spec.size.unwrap().disk_gb,
                     packages: spec.packages.clone(),
                     ..Default::default()
                 });
@@ -324,7 +324,7 @@ impl Fixture {
                 entry: NewHostEntry::new(Some("Test host")).unwrap(),
                 sandbox: sandbox.into(),
                 recipe: "test-recipe".into(),
-                resources: recipe.size,
+                resources: recipe.size.unwrap(),
             })
             .await
             .unwrap();
@@ -679,7 +679,7 @@ async fn recipe_session_consent_refuses_stale_size_before_allocating() {
     let mut edit = crate::environment::recipes::tests_support::save();
     edit.base = displayed.base;
     edit.size = displayed.size;
-    edit.size.cpus += 1;
+    edit.size.as_mut().unwrap().cpus += 1;
     let revised_size = edit.size;
     f.harness
         .store
@@ -1878,7 +1878,8 @@ async fn setup_retry_on_a_leftover_session_owned_row_keeps_the_idle_timeout() {
         .unwrap()
         .unwrap()
         .0
-        .size;
+        .size
+        .unwrap();
     let host = f
         .harness
         .store
@@ -1915,7 +1916,8 @@ async fn setup_retry_on_a_leftover_session_owned_row_keeps_the_idle_timeout() {
 
 /// Initial Add builds and prepares once, then boots a host without reinstalling.
 /// Rerun retains ordinary installation on that same sandbox; otherwise recovery
-/// would silently depend on the recipe's current prepared cache.
+/// would silently depend on the recipe's current prepared cache. A change
+/// to a container base cannot replace the host's allocation on that rerun.
 #[farhelm_testtrace::test]
 async fn managed_add_uses_preparation_and_rerun_installs_on_the_same_sandbox() {
     let f = fixture(true).await;
@@ -1968,12 +1970,35 @@ async fn managed_add_uses_preparation_and_rerun_installs_on_the_same_sandbox() {
             .any(|event| event["target"] == host_target && event["event"] == "install-farhelm")
     );
     let before_rerun = events.len();
-    let ProbeResponse::TensorlakeProvisionable { probe_id, .. } = f
+    let allocated = row
+        .environment_binding()
+        .unwrap()
+        .handle
+        .allocated_size()
+        .unwrap();
+    let mut edit = crate::environment::recipes::tests_support::save();
+    edit.base = RecipeBase::ContainerImage {
+        reference: "example.test/team/dev".into(),
+        user: "dev".into(),
+    };
+    edit.size.as_mut().unwrap().cpus = allocated.cpus + 1;
+    f.harness
+        .store
+        .update_tensorlake_recipe("test-recipe".into(), edit)
+        .await
+        .unwrap()
+        .unwrap();
+    let ProbeResponse::TensorlakeProvisionable {
+        probe_id,
+        resources,
+        ..
+    } = f
         .probe(ProbeDestination::TensorlakeHost { host: row.id })
         .await
     else {
         panic!("expected rerun plan")
     };
+    assert_eq!(resources, allocated);
     f.service
         .start_add(ProvisionRequest {
             probe_id: probe_id.clone(),

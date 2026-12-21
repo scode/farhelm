@@ -187,8 +187,8 @@ pub(crate) fn build_placement_controls(
         };
         let mut label = HostSentence::new(format!("{prefix}-recipe-option"))
             .host(&HostText::from_host(recipe.name.as_str()));
-        if let Some(listing) = &listing {
-            label = label.text(format!(" · {}", listing.size));
+        if let Some(size) = listing.as_ref().and_then(|listing| listing.size.as_ref()) {
+            label = label.text(format!(" · {size}"));
         }
         let mut option =
             SelectOption::new(recipe.name.clone(), label.accessible_name(), help.clone());

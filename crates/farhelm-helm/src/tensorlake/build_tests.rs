@@ -1276,7 +1276,7 @@ async fn switching_to_an_image_keeps_the_snapshot_until_rebuilt() {
     })
     .await;
     let mut save = tests_support::save();
-    save.size.cpus = 4;
+    save.size.as_mut().unwrap().cpus = 4;
     f.store
         .update_tensorlake_recipe(RECIPE.into(), save.clone())
         .await

@@ -78,8 +78,8 @@ linux/host-add-takeover--dark.png 503eb8240c8fa2cd62ff6d4f5b0a5e5b229b1d69
 linux/host-add-takeover--light.png d03abfc56c778403834793e5b3dc8e16d87232e0
 linux/host-add-tensorlake-creation--dark.png 527c904857d7e29cb41789add34bef3a878c1d7e
 linux/host-add-tensorlake-creation--light.png 611f06c7b7da25852e75a42d8c2b03f4176c2999
-linux/host-add-tensorlake-form--dark.png c0cd59597e226d96d060a7e27e5eff6d269ae090
-linux/host-add-tensorlake-form--light.png 9f89b6388715810795a2198c5af2600ec3994e0f
+linux/host-add-tensorlake-form--dark.png 03b52eed8a426d0a420d310e1b0a0e0f7b0fcda5
+linux/host-add-tensorlake-form--light.png 1b922b8f940c8c6e1024362b4da0f36ff78399ee
 linux/host-add-tensorlake-recipe-editor--dark.png 5418d67c9d3995f64f9e61c1d515edd328c662f5
 linux/host-add-tensorlake-recipe-editor--light.png e863ed12c5de74229066a6f1355721cc5192ab7b
 linux/host-filter-empty--dark.png 8e10ac4c78c1be230f29f076ef516ad8044dc586
@@ -448,10 +448,10 @@ linux/settings-recipe-editor-middle--dark.png bf5f5b18b2bafed6c349c3c16cec84a931
 linux/settings-recipe-editor-middle--light.png 9e073222455a131d0c298517f781e519e8d1e1d9
 linux/settings-recipes--dark.png 4f5cd1eacd08d3000a268c544fe587ae24ce3442
 linux/settings-recipes--light.png d43668c02f12f4c777dfa2e59c7784f3785b6b60
-linux/settings-recipes-places--dark.png aa5eb800571c9f5c1214d870e5729e606182641e
-linux/settings-recipes-places--light.png e00c652a13befac299372c7a5bc5fe7c5328be8e
-linux/settings-recipes-rows--dark.png 8a2c2b0c8f609fdf86016a1281aa32855111f275
-linux/settings-recipes-rows--light.png b2064d906b9922408f9ff8c76a718f22391fc0ab
+linux/settings-recipes-places--dark.png 0be0b09de7e2fa597e43d30e6c8d6f77b5ed3b59
+linux/settings-recipes-places--light.png 9ff4dfdbb033f1b52a1a9ab2408f72a4c3261822
+linux/settings-recipes-rows--dark.png 5c644b65b0b709ac32bbe0538fcb0a9264449b1a
+linux/settings-recipes-rows--light.png 57ecbf56d0db388260b9aca86d7722fbee1b1deb
 linux/settings-search--dark.png 292989596b7970fedfc41f40f89df9e190cbde68
 linux/settings-search--light.png 18942775230dd1f66aea2e59227b2a1eb8e2d79f
 linux/settings-search-custom-agents--dark.png 7fce018f3bef1ea0897d3a790b2f268989700d58

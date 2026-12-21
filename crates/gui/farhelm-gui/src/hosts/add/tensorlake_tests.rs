@@ -395,7 +395,7 @@ fn the_recipe_choice_offers_the_catalog_shows_the_summary_and_keeps_a_vanished_c
     assert_eq!(recipe_shown(cx).as_deref(), Some("rust-dev"));
     assert!(shows(
         cx,
-        "2 CPU · 4 GB RAM · 20 GB disk · base: your image team/devbox · 1 package"
+        "2 CPU · 4 GB RAM · 20 GB disk · Base: your image team/devbox (Tensorlake only) · 1 package · 0 tunnels"
     ));
 
     push_catalog(&mut helm, &[recipe("web", "team/web")], &["rust-dev"]);
@@ -407,7 +407,7 @@ fn the_recipe_choice_offers_the_catalog_shows_the_summary_and_keeps_a_vanished_c
     );
     assert!(!shows(
         cx,
-        "2 CPU · 4 GB RAM · 20 GB disk · base: your image team/devbox · 1 package"
+        "2 CPU · 4 GB RAM · 20 GB disk · Base: your image team/devbox (Tensorlake only) · 1 package · 0 tunnels"
     ));
 }
 
@@ -591,7 +591,7 @@ fn a_done_save_chooses_the_new_recipe_and_returns_focus_to_recipe(cx: &mut TestA
     cx.run_until_parked();
     assert!(!drawn(cx, "recipe-editor") && drawn(cx, "add-tensorlake-name"));
     assert_eq!(recipe_shown(cx).as_deref(), Some("newbox"));
-    assert!(shows(cx, "base: your image team/new"));
+    assert!(shows(cx, "Base: your image team/new"));
     assert_eq!(focused_id(cx).as_deref(), Some("add-tensorlake-recipe"));
     assert!(drawn(cx, SANDBOX_TAB), "the kind choice is back");
 }
@@ -708,17 +708,21 @@ fn filled_form(
 }
 
 /// A later catalog update can make a previously valid selection unusable. The disabled option explains why, and
-/// neither Continue nor Enter in Name can send a probe. A compatible base stays usable without prepared resources.
+/// neither Continue nor Enter in Name can send a probe. The retained summary drops the dormant
+/// size so it doesn't advertise an allocation the user can't make.
 #[gpui::test]
 fn an_incompatible_recipe_stays_visible_and_blocks_continue(cx: &mut TestAppContext) {
     let (mut helm, cx) = filled_form(cx, false, vec![]);
     assert_eq!(pressable(cx, "add-tensorlake-continue"), Some(true));
+    assert!(shows(cx, "2 CPU · 4 GB RAM · 20 GB disk"));
     let mut incompatible = recipe("rust-dev", "unused");
     incompatible["base"] = json!({
         "kind": "container_image", "reference": "ubuntu:24.04", "user": "dev"
     });
     push_catalog(&mut helm, &[incompatible], &[]);
     settle(cx);
+    assert!(shows(cx, "Base: container image ubuntu:24.04 as dev"));
+    assert!(!shows(cx, "2 CPU"));
     assert_eq!(pressable(cx, "add-tensorlake-continue"), Some(false));
 
     let reason = "This recipe's base cannot run as a sandbox";

@@ -384,11 +384,11 @@ impl RecipeFixture {
             .await
             .unwrap();
         let recipe = RecipeSave {
-            size: RecipeSize {
+            size: Some(RecipeSize {
                 cpus: 2,
                 memory_gb: 4,
                 disk_gb: 20,
-            },
+            }),
             packages: vec![],
             base: RecipeBase::TensorlakeImage {
                 image: "tensorlake/ubuntu-systemd".into(),

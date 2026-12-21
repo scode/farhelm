@@ -473,11 +473,11 @@ mod tests {
             .await
             .unwrap();
         let mut recipe = RecipeSave {
-            size: RecipeSize {
+            size: Some(RecipeSize {
                 cpus: 1,
                 memory_gb: 1,
                 disk_gb: 10,
-            },
+            }),
             packages: vec![],
             base: RecipeBase::TensorlakeImage {
                 image: "tensorlake/ubuntu-systemd".into(),

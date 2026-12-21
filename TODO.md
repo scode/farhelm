@@ -52,13 +52,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   the disclosed work at admission, and preserve the launcher's stale-skip guard and separate agent approvals. Effort:
   `efforts/disposable-environments-and-tensorlake-v1.md`. Plan: `plans/queue/environment-create-consent.md`.
 
-- **Wave 2: unified per-place recipe read model and registry cleanup.** Key recipe readiness by `(recipe, Place)` with
-  typed provider details so non-host-backed places render alongside host-backed places in recipe settings, remove the
-  `Place::TensorlakeAccount` special case in recipe settings, move `RecipeBuilds` and shared recipe/build helpers out of
-  `src/tensorlake/` (fixing Podman deletion misattribution), make recipe sizing optional/provider-scoped, and verify
-  port-22 bind constraints before relaxing them. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan:
-  `plans/queue/recipe-place-readiness.md`.
-
 - **Wave 2: unify standalone (`Add host`) and per-session (`New sandbox`) creation flows.** Order after creation consent
   projection and the per-place recipe read model. Reconcile auto-build vs. refuse-if-unbuilt, disconnected timeouts,
   rail presence, and creation-plan vs. inline confirmation while preserving intentional ownership differences (cleanup,

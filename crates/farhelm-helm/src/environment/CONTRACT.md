@@ -237,6 +237,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 
 - R-M6SGN: Each recipe base decides its providers exhaustively: managed Ubuntu supports both, Tensorlake image and
   snapshot bases Tensorlake, a container image with its login user Podman.
+- R-P15Y8: Tensorlake-capable bases require a valid size. Container-only recipes may omit it, keeping any saved size
+  dormant. Base changes leave existing host allocations intact.
 - R-MAV0X: Prepared artifacts belong to a recipe and place: Tensorlake keeps snapshots, Podman keeps images in the place
   account's Podman storage.
 - R-R00XY: Preparation is stale after strictly more than 86,400 seconds, a different Farhelm version, or a rebuilt
@@ -985,6 +987,13 @@ Beyond R-S9FHB (each recipe base states which providers it supports): the decisi
 
 enforced_by:
 test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::shared_bases_preserve_stored_tags_and_provider_compatibility
+
+### R-P15Y8: Recipe size and host allocation
+
+The recipe size applies to future sandboxes. An existing sandbox keeps its own allocation even after the recipe switches
+to a container image (R-W34RE, R-Q9K79).
+
+enforced_by: test:crates/farhelm-helm/src/environment/recipes_tests.rs::recipe_edits_preserve_dormant_size, review
 
 ### R-MAV0X: Artifacts per recipe and place
 

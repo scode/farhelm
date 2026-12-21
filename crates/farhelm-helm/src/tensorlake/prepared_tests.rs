@@ -207,7 +207,7 @@ async fn concurrent_consumers_join_and_fresh_reuse_creates_nothing() {
     assert_eq!(preparer.calls.load(Ordering::SeqCst), 1);
     let calls = f.api.ops().len();
     let mut edited = tests_support::save();
-    edited.size.cpus = frozen.size.cpus + 1;
+    edited.size.as_mut().unwrap().cpus = frozen.size.unwrap().cpus + 1;
     edited.packages = vec!["jq".into()];
     f.store
         .update_tensorlake_recipe(RECIPE.into(), edited)
@@ -233,9 +233,10 @@ async fn concurrent_consumers_join_and_fresh_reuse_creates_nothing() {
 async fn preparation_uses_source_disk_and_replacement_retains_current_snapshots() {
     let (f, preparer, mut frozen) = preparation_fixture().await;
     let source = f.state().await.snapshot.unwrap();
-    frozen.size.disk_gb = source.disk_gb + 20;
-    frozen.size.cpus = 4;
-    frozen.size.memory_gb = 8;
+    let size = frozen.size.as_mut().unwrap();
+    size.disk_gb = source.disk_gb + 20;
+    size.cpus = 4;
+    size.memory_gb = 8;
     let old = ensure(&f, &frozen).await.unwrap().unwrap();
     *f.api.verify_prepared_retirement.lock().unwrap() = Some((old.id.clone(), f.store.clone()));
     f.set_state(|state| state.prepared.as_mut().unwrap().prepared_at = 0)

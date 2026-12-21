@@ -4350,6 +4350,64 @@ mod tests {
         assert_eq!(local.as_deref(), Some("remote-identity-1"));
     }
 
+    /// Scrubbing rebuilds the recipe to remove credential names. It must
+    /// neither invent a size nor drop one a later base switch can restore.
+    /// A bundle cannot use that optionality to bypass live save validation.
+    #[farhelm_testtrace::test]
+    async fn scrubbed_bundles_keep_optional_recipe_sizes() {
+        let (_source_dir, source) = store().await;
+        populate_source(&source);
+        exec(
+            &source,
+            r#"
+            UPDATE tensorlake_recipes SET spec_json = json_set(spec_json, '$.base',
+                json('{"kind":"container_image","reference":"example.test/team/dev","user":"dev"}'));
+            INSERT INTO tensorlake_recipes (name, spec_json, created_at, updated_at)
+                SELECT 'small', json_remove(spec_json, '$.size'), created_at, updated_at
+                FROM tensorlake_recipes WHERE name = 'web';
+        "#,
+        );
+        let before = source.tensorlake_recipes().await.unwrap();
+        assert_eq!(before.len(), 2);
+        assert!(
+            before
+                .iter()
+                .all(|(_, recipe)| recipe.github_token_credential.is_some())
+        );
+        assert_eq!(before[0].1.size, None);
+        let dormant = before[1].1.size.unwrap();
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .unwrap();
+        let (_dir, target) = store().await;
+        import(&target, &bundle.bytes).await;
+        let after = target.tensorlake_recipes().await.unwrap();
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[0].1.size, None);
+        assert_eq!(after[1].1.size, Some(dormant));
+        assert!(
+            after
+                .iter()
+                .all(|(_, recipe)| recipe.github_token_credential.is_none())
+        );
+        for edit in [
+            r#"UPDATE tensorlake_recipes SET spec_json = json_set(spec_json, '$.base', json('{"kind":"tensorlake_ubuntu"}')) WHERE name = 'small'"#,
+            "UPDATE tensorlake_recipes SET spec_json = json_set(spec_json, '$.size.cpus', 0) WHERE name = 'web'",
+        ] {
+            let invalid = rewrite(&bundle.bytes, |conn, _| {
+                assert_eq!(conn.execute(edit, []).unwrap(), 1);
+            });
+            let error = refusal(load(&target, &invalid).await);
+            assert!(
+                error
+                    .to_string()
+                    .contains("a recipe in the bundle is not valid"),
+                "{error}"
+            );
+        }
+    }
+
     /// Why: without credentials the bundle still replaces the whole
     /// configuration, so the destination's own secrets go too (the
     /// confirmation says so), and nothing may keep naming a credential that

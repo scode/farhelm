@@ -204,7 +204,7 @@ async fn create_refuses_an_existing_name_and_invalid_input() {
         .unwrap_or_else(|_| panic!("first create succeeds"));
     let before = raw_row(&store, "rust-dev").await;
     let mut other = save();
-    other.size.cpus = 4;
+    other.size.as_mut().unwrap().cpus = 4;
     assert_eq!(
         store
             .create_tensorlake_recipe("rust-dev".into(), other)
@@ -222,7 +222,7 @@ async fn create_refuses_an_existing_name_and_invalid_input() {
         Err(Refusal::Invalid(_))
     ));
     let mut bad = save();
-    bad.size.cpus = 0;
+    bad.size.as_mut().unwrap().cpus = 0;
     assert!(matches!(
         store
             .create_tensorlake_recipe("py-data".into(), bad)
@@ -273,6 +273,61 @@ async fn final_recipe_delete_names_remaining_providers() {
     }
 }
 
+/// A hidden size field cannot erase a saved choice or silently authorize a
+/// return to a sandbox-capable base. Both the edit reply and reload keep it.
+#[farhelm_testtrace::test]
+async fn recipe_edits_preserve_dormant_size() {
+    let harness = helm().await;
+    let store = &harness.store;
+    let put = |edit: &RecipeSave| {
+        call(
+            &harness,
+            "PUT",
+            "/api/tensorlake/recipes/dev",
+            Some(serde_json::to_string(edit).unwrap()),
+        )
+    };
+    let mut edit = save();
+    let original = edit.size.unwrap();
+    store
+        .create_tensorlake_recipe("dev".into(), edit.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    edit.base = RecipeBase::ContainerImage {
+        reference: "example.test/team/dev".into(),
+        user: "dev".into(),
+    };
+    edit.size = None;
+    let (status, body) = put(&edit).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let view: RecipeView = serde_json::from_str(&body).unwrap();
+    assert_eq!(view.size, Some(original));
+    assert_eq!(view.applicable_size(), None);
+    let (stored, _) = store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
+    assert_eq!(stored.size, Some(original));
+    edit.base = RecipeBase::ManagedUbuntu;
+    let (status, body) = put(&edit).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body.contains("enter a sandbox size for this base"),
+        "{body}"
+    );
+    assert!(matches!(
+        store
+            .update_tensorlake_recipe("dev".into(), edit.clone())
+            .await
+            .unwrap(),
+        Err(Refusal::Invalid(_))
+    ));
+    assert!(decode_spec("dev", &serde_json::to_string(&edit).unwrap()).is_err());
+    edit.size = stored.size;
+    let (status, body) = put(&edit).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let restored: RecipeView = serde_json::from_str(&body).unwrap();
+    assert_eq!(restored.applicable_size(), Some(original));
+}
+
 /// Spec: an update that keeps the recipe a package recipe writes only
 /// `spec_json` (and `updated_at`); the row's `state_json` and `created_at`
 /// survive byte for byte. An update or delete
@@ -306,7 +361,7 @@ async fn updates_write_the_spec_and_never_the_build_state() {
     assert_eq!(state_before, state, "premise: the build state is planted");
     // The definition changes while both providers retain their owned resources.
     let mut edited = save();
-    edited.size.disk_gb = 77;
+    edited.size.as_mut().unwrap().disk_gb = 77;
     store
         .update_tensorlake_recipe("rust-dev".into(), edited)
         .await
@@ -951,7 +1006,7 @@ async fn routes_create_update_and_delete_with_distinct_refusals() {
     assert_eq!(body, "a recipe named rust-dev already exists");
 
     let mut edited = save();
-    edited.size.disk_gb = 50;
+    edited.size.as_mut().unwrap().disk_gb = 50;
     let edited = serde_json::to_string(&edited).unwrap();
     let (status, body) = call(
         &harness,
@@ -965,6 +1020,7 @@ async fn routes_create_update_and_delete_with_distinct_refusals() {
         serde_json::from_str::<RecipeView>(&body)
             .unwrap()
             .size
+            .unwrap()
             .disk_gb,
         50
     );
@@ -1033,7 +1089,7 @@ async fn tokens_never_appear_in_replies() {
 
     // An unrelated edit carries the same name and never a secret value.
     let mut edited = with_claude("http://127.0.0.1:8080", Some(ENDPOINT));
-    edited.size.cpus = 4;
+    edited.size.as_mut().unwrap().cpus = 4;
     let (status, body) = call(
         &harness,
         "PUT",

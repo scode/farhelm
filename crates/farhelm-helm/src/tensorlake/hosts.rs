@@ -233,7 +233,7 @@ impl EnvironmentProvider for Tensorlake {
             let guard = builds.lock_snapshot_use(name).await?;
             if let Some(snapshot) = builds.fresh_prepared_snapshot(name).await? {
                 anyhow::ensure!(
-                    recipe.size.disk_gb >= snapshot.disk_gb,
+                    recipe.sandbox_size()?.disk_gb >= snapshot.disk_gb,
                     "the prepared snapshot needs at least {} GB disk; choose a larger host",
                     snapshot.disk_gb
                 );

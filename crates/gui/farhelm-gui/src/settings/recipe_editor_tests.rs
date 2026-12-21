@@ -26,7 +26,7 @@ use super::tests::{
 use crate::layers;
 use crate::operations::{OpKey, Work};
 use crate::session;
-use crate::test_support::{bounds, click, focused_id, keys, settle};
+use crate::test_support::{bounds, click, focused_id, frame, keys, settle};
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
@@ -102,7 +102,10 @@ pub(super) fn draft(cx: &mut VisualTestContext) -> Draft {
 /// [`reach`] to find, so the editor's field is asked whether it holds focus.
 pub(super) fn type_into(cx: &mut VisualTestContext, id: &str, text: &str) {
     let editor = editor(cx);
-    for _ in 0..40 {
+    // Returning from a base choice to Size can take a full lap through Settings, including
+    // the navigation rows. Use the same bound as reach so adding a row can't cut that lap short.
+    let focusable = frame(cx).iter().filter(|node| node.flags.focusable).count();
+    for _ in 0..=focusable {
         let focused = cx.update(|window, cx| {
             editor
                 .read(cx)
@@ -117,7 +120,7 @@ pub(super) fn type_into(cx: &mut VisualTestContext, id: &str, text: &str) {
         }
         keys(cx, "tab");
     }
-    panic!("Tab never reached the field {id}");
+    panic!("Tab never reached the field {id} in a frame with {focusable} focusable nodes");
 }
 
 /// Choose the Software card `id` the way a keyboard user does: Tab to it and Space. The second row of cards can lie
@@ -597,8 +600,8 @@ fn a_bad_name_or_size_is_refused_locally_until_the_next_edit(cx: &mut TestAppCon
 /// what its build leaves without implying a billed snapshot for a container image, and never lose another base's text
 /// or the packages, which belong to every base. Specified: a new recipe starts on Managed Ubuntu, pressed, with no
 /// requirements note and the both-providers build help; Your image shows Image, the note and Tensorlake's help;
-/// Container image shows its reference and user and the container help; back on Your image the typed image is kept;
-/// Save sends the image base with the typed packages.
+/// Container image hides the whole Size card. Switching back keeps a valid size edit along
+/// with the image and packages, and Save sends all three.
 #[gpui::test]
 fn each_base_card_shows_its_fields_and_keeps_every_bases_text(cx: &mut TestAppContext) {
     let (mut helm, cx) = show(cx, Vec::new());
@@ -612,6 +615,7 @@ fn each_base_card_shows_its_fields_and_keeps_every_bases_text(cx: &mut TestAppCo
     );
 
     fill(cx, "recipe-name", "custom");
+    type_into(cx, "recipe-cpus", "3");
     type_into(cx, "recipe-packages", "jq\nripgrep");
     choose(cx, "recipe-base-Your image");
     assert_eq!(switch_on(cx, "recipe-base-Your image"), Some(true));
@@ -622,10 +626,14 @@ fn each_base_card_shows_its_fields_and_keeps_every_bases_text(cx: &mut TestAppCo
 
     choose(cx, "recipe-base-Container image");
     assert!(drawn(cx, "recipe-container-reference") && drawn(cx, "recipe-container-user"));
+    assert!(!drawn(cx, "recipe-cpus"));
+    assert!(!painted(cx).contains("Tensorlake decides which sizes"));
     assert!(!drawn(cx, "recipe-image"));
     assert!(painted(cx).contains("saves an image on the container host for launches there."));
     choose(cx, "recipe-base-Your image");
     assert_eq!(draft(cx).image, "team-base", "switching kept the image");
+    assert!(drawn(cx, "recipe-cpus"));
+    assert_eq!(draft(cx).cpus, "3");
     assert_eq!(draft(cx).packages, "jq\nripgrep", "and the packages");
 
     click(cx, "recipe-save");
@@ -636,6 +644,27 @@ fn each_base_card_shows_its_fields_and_keeps_every_bases_text(cx: &mut TestAppCo
         json!({ "kind": "image", "image": "team-base" })
     );
     assert_eq!(body["recipe"]["packages"], json!(["jq", "ripgrep"]));
+    assert_eq!(body["recipe"]["size"]["cpus"], 3);
+}
+
+/// A partly typed size must neither block saving the container base nor leave the editor
+/// with unusable values when returning to a base that requires a size.
+#[gpui::test]
+fn hiding_an_invalid_size_restores_the_saved_fields(cx: &mut TestAppContext) {
+    let mut recipe = with_credentials("rust-dev");
+    recipe["size"]["disk_gb"] = json!(35);
+    let (mut helm, cx) = show(cx, vec![recipe]);
+    open_editor(&mut helm, cx, "recipe-edit-rust-dev");
+    type_into(cx, "recipe-disk", "0");
+    assert!(draft(cx).to_save().is_err());
+    choose(cx, "recipe-base-Container image");
+    type_into(cx, "recipe-container-reference", "ubuntu:24.04");
+    type_into(cx, "recipe-container-user", "dev");
+    assert_eq!(draft(cx).to_save().unwrap().size.unwrap().disk_gb, 35);
+    choose(cx, "recipe-base-Managed Ubuntu");
+    assert_eq!(draft(cx).disk_gb, "35");
+    type_into(cx, "recipe-disk", "45");
+    assert_eq!(draft(cx).to_save().unwrap().size.unwrap().disk_gb, 45);
 }
 
 /// Tunnel rows come and go by the user's explicit Add and Remove, and a removed row must take its own text with it, not

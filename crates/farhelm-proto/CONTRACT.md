@@ -216,6 +216,8 @@ supervisor use the protocol; they live here because both ends must agree on them
 
 - R-MV2BV: Recipe wire types and validation live in the shared proto crate. Ordinary SSH hosts share the recipe checks
   for outbound tunnels (limits in detail). The UI runs the same checks before sending either kind of save.
+- R-9HM01: Recipe saves, reads and configuration bundles allow a missing size only for a container-only base. Every
+  supplied size must meet the same bounds, even when dormant (limits in detail).
 - R-FDPRD: `RecipeBase` is tagged by `kind`: `tensorlake_ubuntu`, `image` (with `image`), `snapshot` (with
   `snapshot_id`), plus a container-image reference with login user.
 - R-NKEZ1: Save and view payloads carry `base` separately from `packages`; the snapshot view records the base and
@@ -742,6 +744,15 @@ and exclude port 22. The destination host follows R-EAETN.
 enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::wire_shapes_are_tagged_and_saves_are_strict,
 test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::tunnels_are_checked,
 test:crates/farhelm-proto/src/recipes.rs::stored_tunnels_fail_closed_without_echoing_input, review
+
+### R-9HM01: Size validation across recipe representations
+
+The bounds are 1–64 CPUs, 1–512 GB of memory and 1–4096 GB of disk, all whole numbers. A dormant size can become active
+again on a base change (R-BDE4P), so it has to pass the same checks.
+
+enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::recipe_size_follows_base_support,
+test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::sizes_are_bounded_and_non_zero,
+test:crates/farhelm-helm/src/store/config_bundle.rs::scrubbed_bundles_keep_optional_recipe_sizes, review
 
 ### R-FDPRD: The recipe base's wire tag
 

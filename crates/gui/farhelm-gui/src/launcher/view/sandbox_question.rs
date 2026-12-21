@@ -52,7 +52,6 @@ const SKIP_SPENT: &str = "the skip setting was used by an earlier create";
 pub(in crate::launcher) struct SandboxAsk {
     recipe: HostText,
     words: CreationQuestion,
-    size: RecipeSize,
 }
 
 /// The question's state in the launcher: what it asks about, and the question once asked (`None` while the launcher is
@@ -108,7 +107,6 @@ impl Launcher {
             ask: SandboxAsk {
                 recipe: HostText::from_host(recipe.name.as_str()),
                 words,
-                size: recipe.size,
             },
             inline: None,
         });
@@ -142,7 +140,14 @@ impl Launcher {
                 // The answer is the press the launch's moved-on check counts from.
                 let mark = Mark::take(cx);
                 let _ = launcher.update(cx, |launcher, cx| {
-                    launcher.submit(None, Some(ask.size), Default::default(), mark, window, cx)
+                    launcher.submit(
+                        None,
+                        Some(ask.words.resources),
+                        Default::default(),
+                        mark,
+                        window,
+                        cx,
+                    )
                 });
             },
             window,

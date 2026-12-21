@@ -500,11 +500,11 @@ mod tests {
             .create_tensorlake_recipe(
                 "saved".into(),
                 RecipeSave {
-                    size: RecipeSize {
+                    size: Some(RecipeSize {
                         cpus: 1,
                         memory_gb: 1,
                         disk_gb: 10,
-                    },
+                    }),
                     base: RecipeBase::ManagedUbuntu,
                     packages: vec![],
                     claude: None,

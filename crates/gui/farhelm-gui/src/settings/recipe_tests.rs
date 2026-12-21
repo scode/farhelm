@@ -53,11 +53,11 @@ pub(super) fn details(view: &RecipeView) -> farhelm_proto::TensorlakeRecipeDetai
 pub(super) fn view(base: RecipeBase, tunnels: usize) -> RecipeView {
     RecipeView {
         name: "rust-dev".into(),
-        size: RecipeSize {
+        size: Some(RecipeSize {
             cpus: 4,
             memory_gb: 8,
             disk_gb: 50,
-        },
+        }),
         base,
         packages: Vec::new(),
         claude: None,
@@ -107,11 +107,9 @@ fn plain(text: &str) -> (Tone, String) {
     (Tone::Plain, text.into())
 }
 
-/// This one line is how the list tells recipes apart at a glance, and the old app's mockup wording is the contract its
-/// browser spec checked too. Specified (the old `summaries_follow_the_mockup`): the summary reads size, base and
-/// package count, then the tunnel count only when there are tunnels, with singular and plural counts, and each base
-/// named as the old list named it, except the managed base, which is "Managed Ubuntu" as the editor names it (the old
-/// "Tensorlake Ubuntu" read as Tensorlake-only on a recipe used for containers).
+/// The summary identifies supported providers even when there are no container hosts to list.
+/// Settings and Add host show both counts, including zero, so the user can tell whether a
+/// recipe will open any tunnels before choosing it.
 #[test]
 fn summaries_follow_the_mockup() {
     let packages = |n: usize| RecipeView {
@@ -120,13 +118,13 @@ fn summaries_follow_the_mockup() {
     };
     assert_eq!(
         summary(&packages(12)),
-        "4 CPU · 8 GB RAM · 50 GB disk · base: Managed Ubuntu · 12 packages · 1 tunnel"
+        "4 CPU · 8 GB RAM · 50 GB disk · Base: Managed Ubuntu (Tensorlake and Podman) · 12 packages · 1 tunnel"
     );
     let mut one_package = packages(1);
     one_package.tunnels = view(RecipeBase::ManagedUbuntu, 2).tunnels;
     assert_eq!(
         summary(&one_package),
-        "4 CPU · 8 GB RAM · 50 GB disk · base: Managed Ubuntu · 1 package · 2 tunnels"
+        "4 CPU · 8 GB RAM · 50 GB disk · Base: Managed Ubuntu (Tensorlake and Podman) · 1 package · 2 tunnels"
     );
     assert_eq!(
         summary(&view(
@@ -135,7 +133,7 @@ fn summaries_follow_the_mockup() {
             },
             0
         )),
-        "4 CPU · 8 GB RAM · 50 GB disk · base: your image team-base · 0 packages"
+        "4 CPU · 8 GB RAM · 50 GB disk · Base: your image team-base (Tensorlake only) · 0 packages · 0 tunnels"
     );
     assert_eq!(
         summary(&view(
@@ -144,28 +142,36 @@ fn summaries_follow_the_mockup() {
             },
             0
         )),
-        "4 CPU · 8 GB RAM · 50 GB disk · base: your snapshot abc123 · 0 packages"
+        "4 CPU · 8 GB RAM · 50 GB disk · Base: your snapshot abc123 (Tensorlake only) · 0 packages · 0 tunnels"
     );
 }
 
 /// A container base belongs to another provider, so offering Build here would start Tensorlake work for a recipe
 /// Tensorlake cannot run, and the helm would refuse it. Specified (the old
 /// `container_bases_explain_their_provider_and_offer_no_tensorlake_build`): the summary names the image and its login
-/// account as Podman only; the status offers no build and warns that the base cannot run on Tensorlake.
+/// account as Podman only and omits even a saved size. A retained snapshot still explains the
+/// base change, but its disk requirement has no bearing on the container.
 #[test]
 fn container_bases_explain_their_provider_and_offer_no_tensorlake_build() {
-    let recipe = view(
+    let mut recipe = view(
         RecipeBase::ContainerImage {
             reference: "example.test/team/dev:latest".into(),
             user: "dev".into(),
         },
         0,
     );
-    assert!(
-        summary(&recipe)
-            .contains("container image example.test/team/dev:latest as dev (Podman only)")
+    recipe.snapshot = Some(built(&[]));
+    recipe.size.as_mut().unwrap().disk_gb = 20;
+    assert_eq!(
+        summary(&recipe),
+        "Base: container image example.test/team/dev:latest as dev (Podman only) · 0 packages · 0 tunnels"
     );
     let status = snapshot_status(&recipe);
+    assert!(
+        !line_texts(&status)
+            .iter()
+            .any(|(_, text)| text.contains("Disk size"))
+    );
     assert_eq!(status.action, None);
     assert!(
         line_texts(&status).contains(&(
@@ -261,7 +267,7 @@ fn snapshot_status_follows_the_build_state() {
     assert_eq!(interrupted.action, Some(BuildAction::Retry));
 
     let mut stale = managed(Some(built(&["git"])), BuildView::Idle);
-    stale.size.disk_gb = 40;
+    stale.size.as_mut().unwrap().disk_gb = 40;
     stale.cleanup_pending = true;
     let stale = line_texts(&snapshot_status(&stale));
     assert!(
@@ -634,7 +640,7 @@ fn recipes_draws_the_pushed_catalog_and_reads_only_the_account_when_shown(cx: &m
     let text = words(cx);
     assert!(
         text.contains(
-            "rust-dev 2 CPU · 4 GB RAM · 20 GB disk · base: Managed Ubuntu · 1 package Tensorlake · Snapshot built \
+            "rust-dev 2 CPU · 4 GB RAM · 20 GB disk · Base: Managed Ubuntu (Tensorlake and Podman) · 1 package · 0 tunnels Tensorlake · Snapshot built \
              2026-11-03 15:02 · 2.0.1 (Claude Code) · codex-cli 0.40.0 Tensorlake · Not prepared yet. The first new \
              host or session will prepare it (takes about a minute). Rebuild snapshot"
         ),
@@ -642,7 +648,7 @@ fn recipes_draws_the_pushed_catalog_and_reads_only_the_account_when_shown(cx: &m
     );
     assert!(
         text.contains(
-            "py-data 2 CPU · 4 GB RAM · 20 GB disk · base: Managed Ubuntu · 1 package Tensorlake · No snapshot yet \
+            "py-data 2 CPU · 4 GB RAM · 20 GB disk · Base: Managed Ubuntu (Tensorlake and Podman) · 1 package · 0 tunnels Tensorlake · No snapshot yet \
              Tensorlake · Not prepared yet. The first new host or session will prepare it (takes about a minute). \
              Build snapshot"
         ),

@@ -146,6 +146,7 @@ fn sandbox_name(prefix: &str, tag: &str, display: &str) -> String {
 /// Describe only what the local ownership record establishes. Probing does no
 /// network work, so a rerun without a recorded ID must make any billed build
 /// conditional on later settling the sandbox lookup and pending create.
+/// The caller freezes the host's recorded size into the recipe on a rerun.
 fn steps(
     sandbox: &str,
     name: &str,
@@ -153,7 +154,8 @@ fn steps(
     ready: bool,
     rerun: bool,
     recorded_sandbox: bool,
-) -> PlanSteps {
+) -> anyhow::Result<PlanSteps> {
+    let size = recipe.sandbox_size()?;
     let mut descriptions = vec![];
     let snapshot = if recorded_sandbox {
         "Use the host's recorded sandbox (no snapshot build)".into()
@@ -186,9 +188,9 @@ fn steps(
             } else {
                 "Create"
             },
-            recipe.size.cpus,
-            recipe.size.memory_gb,
-            recipe.size.disk_gb
+            size.cpus,
+            size.memory_gb,
+            size.disk_gb
         ),
     ));
     descriptions.push((
@@ -212,7 +214,7 @@ fn steps(
                 .into()
         },
     ));
-    PlanSteps {
+    Ok(PlanSteps {
         lead: if rerun {
             "Continue setting up the Tensorlake sandbox as a host"
         } else {
@@ -229,7 +231,7 @@ fn steps(
                 explanation: None,
             })
             .collect(),
-    }
+    })
 }
 
 /// The policy is durable step text: phase progress must not replace the
@@ -247,8 +249,8 @@ fn prepared_host_steps(
     built: bool,
     rerun: bool,
     preparation_needed: bool,
-) -> PlanSteps {
-    let mut plan = steps(sandbox, name, recipe, built, rerun, false);
+) -> anyhow::Result<PlanSteps> {
+    let mut plan = steps(sandbox, name, recipe, built, rerun, false)?;
     plan.steps.retain(|step| {
         matches!(
             step.id.as_str(),
@@ -275,7 +277,7 @@ fn prepared_host_steps(
         paths: vec![],
         explanation: None,
     });
-    plan
+    Ok(plan)
 }
 
 /// A stable step identity lets execution insert the explanation if the cache
@@ -372,7 +374,7 @@ impl ProvisioningService {
             .tensorlake_recipe_row(&recipe)
             .await?
             .ok_or_else(|| refused("the recipe no longer exists"))?;
-        if confirmed_size.is_some_and(|size| size != definition.size) {
+        if confirmed_size.is_some() && confirmed_size != definition.size {
             return Err(refused(
                 "The sandbox size changed. Review the updated size before launching.",
             ));
@@ -828,9 +830,12 @@ impl ProvisioningService {
         {
             return Err(refused("this recipe's base cannot run on Tensorlake"));
         }
-        if let Some(size) = size {
-            recipe.size = size;
-        }
+        // An existing host keeps the size it was allocated, even if the
+        // recipe now has a different (possibly dormant) size.
+        recipe.size = size.or(recipe.size);
+        let resources = recipe
+            .sandbox_size()
+            .map_err(|error| refused(error.to_string()))?;
         tensorlake.ensure_host_key().await.map_err(refused)?;
         let steps = if new_install {
             prepared_host_steps(
@@ -855,7 +860,7 @@ impl ProvisioningService {
                 host.is_some(),
                 recorded_sandbox,
             )
-        };
+        }?;
         // Keep the billing disclosures in the plain-text plan (R-HW2HV) so it makes sense without the dialog.
         // A setup retry can be for a session sandbox, even though Add host creates a standalone host.
         let confirmation = format!(
@@ -883,7 +888,7 @@ impl ProvisioningService {
             sandbox: sandbox.clone(),
             destination: destination.clone(),
             recipe: recipe_name.clone(),
-            resources: recipe.size,
+            resources,
             confirmation,
             steps: Box::new(steps.clone()),
         };
@@ -954,7 +959,7 @@ impl ProvisioningService {
                     entry: plan.entry.clone(),
                     sandbox: plan.sandbox.clone(),
                     recipe: plan.recipe_name.clone(),
-                    resources: plan.recipe.size,
+                    resources: plan.recipe.sandbox_size()?,
                 };
                 let host = self.store.register_tensorlake_host(new_host).await?;
                 let reconciled = async {
@@ -1278,7 +1283,7 @@ impl ProvisioningService {
                 built,
                 plan.host.is_some(),
                 binding.sandbox_id.is_some(),
-            ),
+            )?,
         )
         .await;
         let source = if needs_snapshot {
@@ -1413,7 +1418,7 @@ impl ProvisioningService {
                 built,
                 plan.host.is_some(),
                 prepare_visible,
-            ),
+            )?,
         )
         .await;
         *index = 0;
@@ -1471,7 +1476,7 @@ impl ProvisioningService {
                                 true,
                                 plan.host.is_some(),
                                 true,
-                            ),
+                            )?,
                         )
                         .await;
                     }
@@ -1489,7 +1494,7 @@ impl ProvisioningService {
                 let guard = builds.lock_snapshot_use(&plan.recipe_name).await?;
                 if let Some(prepared) = builds.fresh_prepared_snapshot(&plan.recipe_name).await? {
                     anyhow::ensure!(
-                        plan.recipe.size.disk_gb >= prepared.disk_gb,
+                        plan.recipe.sandbox_size()?.disk_gb >= prepared.disk_gb,
                         "the prepared snapshot needs at least {} GB disk; choose a larger host",
                         prepared.disk_gb
                     );
@@ -1553,7 +1558,7 @@ impl ProvisioningService {
                     true,
                     true,
                     true,
-                ),
+                )?,
             )
             .await;
             *index = 2;

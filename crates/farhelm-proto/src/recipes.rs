@@ -58,7 +58,7 @@ pub const TOKEN_CAP: usize = 4096;
 /// Tensorlake's sandbox size. Whole numbers only: Tensorlake sizes memory and disk in
 /// MiB, and Farhelm multiplies these by 1024 when it creates a sandbox.
 ///
-/// The caps in [`check_recipe`] are loose sanity bounds, not plan limits.
+/// The caps in [`check_size`] are loose sanity bounds, not plan limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct RecipeSize {
     pub cpus: u32,
@@ -94,6 +94,21 @@ pub enum RecipeBase {
 
 #[warn(clippy::wildcard_enum_match_arm)]
 impl RecipeBase {
+    /// A shared base needs a size even when the only available places run containers.
+    pub fn requires_size(&self) -> bool {
+        self.supports(ProviderKind::Tensorlake)
+    }
+
+    /// A dormant size may become active on the next edit, so it must pass
+    /// the same checks as one that could be used for a launch today.
+    pub fn check_recipe_size(&self, size: Option<RecipeSize>) -> Result<(), String> {
+        match size {
+            Some(size) => check_size(size),
+            None if self.requires_size() => Err("enter a sandbox size for this base".into()),
+            None => Ok(()),
+        }
+    }
+
     /// An unavailable place can still explain the prerequisite for a base that
     /// has only one provider. Managed Ubuntu can use either provider.
     pub fn sole_provider(&self) -> Option<ProviderKind> {
@@ -171,9 +186,12 @@ pub struct EndpointSave {
 /// tolerant because reads share them, so decoding goes through the strict
 /// save mirror `strict::RecipeSave`.
 #[derive(Clone, Deserialize, Serialize)]
-#[serde(from = "strict::RecipeSave")]
+#[serde(try_from = "strict::RecipeSave")]
 pub struct RecipeSave {
-    pub size: RecipeSize,
+    /// Omit only for a container-only base. An edit that omits this
+    /// keeps any previously saved size for a later switch back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<RecipeSize>,
     pub base: RecipeBase,
     /// Optional apt package words for any base; saves remove exact duplicates.
     pub packages: Vec<String>,
@@ -213,7 +231,7 @@ mod strict {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     pub(super) struct RecipeSave {
-        size: RecipeSize,
+        size: Option<RecipeSize>,
         base: RecipeBase,
         packages: Vec<String>,
         claude: Option<super::EndpointSave>,
@@ -267,19 +285,16 @@ mod strict {
         }
     }
 
-    impl From<RecipeSave> for super::RecipeSave {
-        fn from(save: RecipeSave) -> Self {
-            let RecipeSize {
-                cpus,
-                memory_gb,
-                disk_gb,
-            } = save.size;
-            Self {
-                size: super::RecipeSize {
-                    cpus,
-                    memory_gb,
-                    disk_gb,
-                },
+    impl TryFrom<RecipeSave> for super::RecipeSave {
+        type Error = String;
+
+        fn try_from(save: RecipeSave) -> Result<Self, Self::Error> {
+            let recipe = Self {
+                size: save.size.map(|size| super::RecipeSize {
+                    cpus: size.cpus,
+                    memory_gb: size.memory_gb,
+                    disk_gb: size.disk_gb,
+                }),
                 base: match save.base {
                     RecipeBase::ManagedUbuntu {} => super::RecipeBase::ManagedUbuntu,
                     RecipeBase::TensorlakeImage { image } => {
@@ -297,7 +312,9 @@ mod strict {
                 codex: save.codex,
                 github_token_credential: save.github_token_credential,
                 tunnels: save.tunnels.into_iter().map(Into::into).collect(),
-            }
+            };
+            recipe.base.check_recipe_size(recipe.size)?;
+            Ok(recipe)
         }
     }
 }
@@ -323,7 +340,9 @@ pub struct CreateRecipe {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct RecipeView {
     pub name: String,
-    pub size: RecipeSize,
+    /// Includes dormant choices so the editor can restore them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<RecipeSize>,
     pub base: RecipeBase,
     pub packages: Vec<String>,
     pub claude: Option<EndpointView>,
@@ -349,6 +368,15 @@ pub struct RecipeView {
     /// until the next build or the recipe's deletion removes it.
     #[serde(default)]
     pub cleanup_pending: bool,
+}
+
+impl RecipeView {
+    /// A size suitable for display or confirmation. Never offer a dormant
+    /// or invalid choice as the resources of a new sandbox.
+    pub fn applicable_size(&self) -> Option<RecipeSize> {
+        self.size
+            .filter(|size| self.base.requires_size() && check_size(*size).is_ok())
+    }
 }
 
 /// A built snapshot as the list shows it. Times are seconds since the epoch.
@@ -728,6 +756,20 @@ pub fn check_token(token: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The editor can check a size independently of unfinished fields on other cards.
+pub fn check_size(size: RecipeSize) -> Result<(), String> {
+    if !(1..=64).contains(&size.cpus) {
+        return Err("CPUs must be a whole number from 1 to 64".into());
+    }
+    if !(1..=512).contains(&size.memory_gb) {
+        return Err("memory must be a whole number of GB from 1 to 512".into());
+    }
+    if !(1..=4096).contains(&size.disk_gb) {
+        return Err("disk must be a whole number of GB from 1 to 4096".into());
+    }
+    Ok(())
+}
+
 /// Refuse a recipe the helm will not store.
 ///
 /// Checks the size's sanity bounds (1 to 64 CPUs, 1 to 512 GB of memory, 1 to
@@ -746,16 +788,7 @@ pub fn check_token(token: &str) -> Result<(), &'static str> {
 /// are fixed. Duplicate packages are not refused here: the helm drops them
 /// when it stores the recipe, as [`parse_packages`] does.
 pub fn check_recipe(recipe: &RecipeSave) -> Result<(), String> {
-    let size = recipe.size;
-    if !(1..=64).contains(&size.cpus) {
-        return Err("CPUs must be a whole number from 1 to 64".into());
-    }
-    if !(1..=512).contains(&size.memory_gb) {
-        return Err("memory must be a whole number of GB from 1 to 512".into());
-    }
-    if !(1..=4096).contains(&size.disk_gb) {
-        return Err("disk must be a whole number of GB from 1 to 4096".into());
-    }
+    recipe.base.check_recipe_size(recipe.size)?;
     if recipe.packages.len() > PACKAGES_CAP {
         return Err(format!(
             "a recipe can install at most {PACKAGES_CAP} packages"
