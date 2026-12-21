@@ -64,6 +64,35 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
+- **Wave 2: provider-neutral creation consent and proposed-work projection.** Move billed-create consent and
+  proposed-work projection ahead of Wave 2 UX changes. Project proposed work for `(recipe, place, ownership)`
+  (prerequisites, needed build or prepare, billing, applicable resources, confirmation), keep account reads and skip
+  authorization with the provider rather than passing `tensorlake::Settings` through shared signatures, bind consent to
+  the disclosed work at admission, and preserve the launcher's stale-skip guard and separate agent approvals. Effort:
+  `efforts/disposable-environments-and-tensorlake-v1.md`.
+
+- **Wave 2: unified per-place recipe read model and registry cleanup.** Key recipe readiness by `(recipe, Place)` with
+  typed provider details so non-host-backed places render alongside host-backed places in recipe settings, remove the
+  `Place::TensorlakeAccount` special case in recipe settings, move `RecipeBuilds` and shared recipe/build helpers out of
+  `src/tensorlake/` (fixing Podman deletion misattribution), make recipe sizing optional/provider-scoped, and verify
+  port-22 bind constraints before relaxing them. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+
+- **Wave 2: unify standalone (`Add host`) and per-session (`New sandbox`) creation flows.** Order after creation consent
+  projection and the per-place recipe read model. Reconcile auto-build vs. refuse-if-unbuilt, disconnected timeouts,
+  rail presence, and creation-plan vs. inline confirmation while preserving intentional ownership differences (cleanup,
+  trust, agent access, last-session deletion), and decouple `AddHostDialog` and `hosts/setup.rs` from hardcoded
+  `SSH | Tensorlake`. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+
+- **Wave 2: handle unbuilt recipes and surface Prepare progress in the session launcher.** Stop disabling newly saved
+  unbuilt recipes in the session launcher with no inline Build action or link to Recipes, and eliminate or surface the
+  two-stage Build plus hidden ~1-minute Prepare stall (on first launch, after >24 h, or after a Farhelm update) while
+  keeping Prepare provider-internal in the shared model. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+
+- **Wave 2: reduce recipe maintenance friction.** Address immutable recipe names (display label or explicit retirement
+  before changing keys referenced by hosts/templates/credentials), deletion blocked by referencing or suspended
+  sandboxes (preserving transactional credential safety on Resume), and disk shrinks below an existing snapshot size
+  failing until a manual snapshot rebuild. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
   watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening
   Checkout Trash can send up to 2N reads in quick succession. Revisit the choice to wait for the pushed epoch after a
