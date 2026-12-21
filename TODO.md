@@ -77,12 +77,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
-- **Make research and investigation plans record findings in the effort brief by default.** Update
-  `plans/.agents/planning.md` and `plans/.agents/executing.md` so plans whose purpose is research or investigation write
-  their documented findings directly into the linked effort brief in their PR by default, rather than leaving the brief
-  untouched until plan review. Ordinary code plans keep leaving the brief to review. Plan:
-  `plans/queue/research-plans-write-effort-brief.md`.
-
 ## Plan follow-ups
 
 - **Wave 2: provider-neutral creation consent and proposed-work projection.** Move billed-create consent and

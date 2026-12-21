@@ -214,18 +214,22 @@ a usage error (exit 2) is a bad command line to fix and rerun, as that file says
     any affected hardcoded-string unit tests (and GUI goldens if rendered scenes changed), verify affected tests pass
     and check `.agents/spec-compliance-review.md`, "Repeating a review" (pure UI-copy fixes close locally under Tier 0;
     run Tier 1b `--since` only if a spec rule's scope changed). For a plan with a `## Effort` section, confirm the
-    completed TODO(s) are gone, leave the brief alone and include the reassessment in the report. Never take later steps
-    on the strength of the brief or create TODOs for them. Before writing the report, fold any small, obvious,
-    unambiguous detail you or a reviewer noticed into the owning PR instead of leaving it as a report leftover
-    (`plans/AGENTS.md`, "Trivial fixes go in the work, not the report"). Then write the report
-    (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"), saying what the spec-compliance review
-    concluded (distinguishing "reviewed clean at this revision", "reviewed, then verified via delta review", and
-    "reviewed, then corrected locally"), any record-only finding the maintainer should see, and what the user-facing
-    text review concluded (or that it was skipped because no user-facing text changed), and have a sub-agent cold-read
-    it, asking whether the maintainer could approve or ask for a follow-up from it alone, whether every leftover says
-    why it was left over, and whether it breaks public-repo hygiene. Revise until it passes, write `delivering` to the
-    executor log, push `plan/<slug>` and `executor`, and run `queue deliver <slug> --claim <id> --report <file>`. The
-    plan is now `[complete]`, and the monitor lands it from there.
+    completed TODO(s) are gone and include the reassessment and next-step recommendation in the report. Leave the brief
+    alone for ordinary code plans or when the goal leaves it to review. Otherwise, for research and investigation plans,
+    confirm the stack records the findings and open questions in a dedicated section of the linked brief and
+    `python3 -B scripts/todo-picker.py check` passes (`efforts/AGENTS.md`, "Reassessment"). Leave `Status:`, existing
+    direction and decisions unchanged. Only plan review adds `## Review of <plan-slug>` or new TODOs for the effort.
+    Never take later steps on the strength of the brief. Before writing the report, fold any small, obvious, unambiguous
+    detail you or a reviewer noticed into the owning PR instead of leaving it as a report leftover (`plans/AGENTS.md`,
+    "Trivial fixes go in the work, not the report"). Then write the report (`plans/.agents/maintainer-writing.md`,
+    "Writing for the maintainer"), saying what the spec-compliance review concluded (distinguishing "reviewed clean at
+    this revision", "reviewed, then verified via delta review", and "reviewed, then corrected locally"), any record-only
+    finding the maintainer should see, and what the user-facing text review concluded (or that it was skipped because no
+    user-facing text changed), and have a sub-agent cold-read it, asking whether the maintainer could approve or ask for
+    a follow-up from it alone, whether every leftover says why it was left over, and whether it breaks public-repo
+    hygiene. Revise until it passes, write `delivering` to the executor log, push `plan/<slug>` and `executor`, and run
+    `queue deliver <slug> --claim <id> --report <file>`. The plan is now `[complete]`, and the monitor lands it from
+    there.
 12. Close: return to clean `main` with the reset under `plans/.agents/close-reset.md`, "Clean-main boundary", prune
     build leftovers (`plans/.agents/close-reset.md`, "Pruning build leftovers"), stop its resource watchdog, write a
     closing entry for the plan in the executor log that names any paths the reset discarded and roughly what the prune

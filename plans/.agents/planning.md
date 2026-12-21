@@ -93,9 +93,18 @@ if part of the selection is still too uncertain. Give the spec reviewer the brie
 the brief's constraints, the relevant reassessment questions and the stopping point into the goal. The selected TODO(s)
 define the scope; leave uncertain later work out. Add a `## Effort` section before `## Spec compliance` containing only
 the path `efforts/<slug>.md` in backticks. Keep that section on revisions and keep each covered TODO's link when
-appending the assignment. Tell the executor in the goal itself to report what it learned and recommend how much to take
-on next (or stopping), leaving the brief and any new TODOs to review. That way an executor already waiting for work gets
-the instruction when it reads the freshly fetched plan.
+appending the assignment.
+
+For plans linked to an effort, put these instructions in the goal itself so an executor already waiting for work gets
+them with the freshly fetched plan. For a research or investigation plan, tell the executor to record its findings and
+open questions in a dedicated section of the linked brief in one of the plan's PRs and run
+`python3 -B scripts/todo-picker.py check`. Identify the plan in that section so a follow-up can update it. For ordinary
+code plans and for investigations where the maintainer opts out, explicitly tell the executor to leave the brief to plan
+review.
+
+In every linked plan's goal, tell the executor to leave `Status:`, direction, existing decisions, the
+`## Review of <plan-slug>` section and any new TODOs to plan review. Have it reassess the effort in the delivery report,
+explaining what it learned and recommending how much to take on next (or stopping).
 
 For each plan, run `scode-build-goal` with the entry's text (and whatever the maintainer said about it) as the goal,
 with these overrides on top of the skill's own rules:
