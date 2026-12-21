@@ -460,4 +460,14 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   and goes to the view's in-memory history only, never `drafts::PromptDrafts`. Source: the
   `save-draft-on-history-walk-exit` plan, from a TODO entry raised in the `prompt-history-drafts` review.
 
+- 2026-12-21 (R-F20D9, R-W4Y0S): in the `antigravity-acp-turn-transcript` plan the maintainer chose to group only
+  consecutive successful reads and searches, keep the group fold for surviving members across trims and snapshot cuts,
+  and let every drawer expand beyond 12 lines and keep that choice through updates and reattachment. The maintainer
+  chose to fold commands only on documented evidence of exit zero. The interface audit in
+  `efforts/direct-agent-experience.md` found no such guarantee for Antigravity (ACP), so its commands stay open.
+
+- 2026-12-21 (R-Q76YA): keeping the last layout's row positions per item lets the view track the reader's row through a
+  live tool update or fold in the frame that hides startup notices. This closes the live ready-frame gaps recorded on
+  December 11, 13 and 14. A snapshot rebuild still discards those positions.
+
 retired: R-89Q4W

@@ -344,13 +344,15 @@ impl Harness<'_> {
         self.read(|view, _| view.transcript().rows())
     }
 
-    /// Click the head of the drawer on transcript row `row`, found by its element id in a fresh frame. The drawer's
-    /// selector is made from the row, so it is no `&'static str` the shared `click` could take.
+    /// Locate the drawer by its occurrence in the current model, even where two starts share an ID.
     fn click_drawer(&mut self, row: usize) {
-        let id = format!("{}-{row}", super::view::DRAWER_ID);
+        let id = super::view::control_id(
+            super::view::DRAWER_ID,
+            self.rows()[row].drawer.as_ref().unwrap(),
+        );
         let at = test_support::frame(self.cx)
             .into_iter()
-            .find(|node| node.element_id.as_deref() == Some(id.as_str()))
+            .find(|node| node.element_id.as_ref() == Some(&id))
             .unwrap_or_else(|| panic!("{id} was not drawn"))
             .bounds
             .center();
@@ -8624,7 +8626,7 @@ fn a_shorter_ready_snapshot_keeps_a_scrolled_up_readers_count(cx: &mut TestAppCo
 /// appended count then fell below zero, a clamp held it at zero, and live output after the reattach drew no pill
 /// until it made up the shortfall.
 ///
-/// Spec: with the agent starting, a checkout notice, ten finished reads (folded) and a 40-line reply, scrolled to the
+/// Spec: with the agent starting, a checkout notice, ten finished fetches (folded) and a 40-line reply, scrolled to the
 /// top; opening all ten drawers adds 50 rows and draws no pill. The link drops and the reattach's ready snapshot holds
 /// the notice (hidden) and a 40-line reply alone, with no pill; the reader is still scrolled up, and a one-line notice
 /// after it reads `↓ 1 new line`.
@@ -8634,7 +8636,12 @@ fn live_output_after_a_shorter_ready_snapshot_counts_at_once(cx: &mut TestAppCon
     let mut transcript = vec![checkout_prep("Cloning into 'app'...")];
     for n in 0..10 {
         let id = format!("r{n}");
-        transcript.extend([running_read(&id), read_finished(&id)]);
+        // Fetches have the same folding default as reads and always have individual heads.
+        let mut call = running_read(&id);
+        if let DirectAgentOutput::ToolCallStarted { kind, .. } = &mut call {
+            *kind = ToolKind::Fetch;
+        }
+        transcript.extend([call, read_finished(&id)]);
     }
     transcript.push(long_reply(40));
     h.attach(in_phase(
@@ -8708,6 +8715,8 @@ fn distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one(cx: &mut Tes
             running_read("r1"),
             running_read("r1"),
             read_finished("r1"),
+            // A hidden startup notice still separates the two finished calls.
+            checkout_prep("Preparing"),
             running_read("r2"),
             read_finished("r2"),
             long_reply(100),
@@ -23083,6 +23092,318 @@ fn held_prompts_leave_the_pane_when_the_session_is_lost(cx: &mut TestAppContext)
     let (_, labels) = h.painted();
     assert!(!labels.contains(&held_row), "{labels:?}");
     assert!(h.read(|view, _| view.transcript().held().is_empty()));
+}
+
+/// A collapsed exploration must copy only the summary. Disclosing it copies each visible drawer's title and
+/// stat, without the hidden output, and retires the old selection even when a copy key follows immediately.
+#[gpui::test]
+fn a_group_copies_only_the_disclosed_rows(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![
+            running_read("a"),
+            read_finished("a"),
+            running_read("b"),
+            read_finished("b"),
+            long_reply(1),
+        ],
+        None,
+        Vec::new(),
+    ));
+    assert_eq!(h.rows().len(), 2);
+    h.drag_rows("2 reads", "line 1");
+    assert_eq!(
+        h.cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("2 reads\nline 1")
+    );
+    h.click_drawer(0);
+    assert_eq!(h.rows().len(), 4);
+    let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    h.copy_key();
+    assert_eq!(
+        h.cx.update(|_, cx| crate::components::clipboard_writes(cx)),
+        writes
+    );
+    h.drag_rows("2 reads", "line 1");
+    assert_eq!(
+        h.cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("2 reads\nread the plan  5 lines\nread the plan  5 lines\nline 1")
+    );
+}
+
+/// Repeated starts share their fold choice. They still need distinct click and selection targets, and
+/// expanding an earlier group must move both controls and their text without reassigning their identities.
+#[gpui::test]
+fn drawer_ids_follow_the_call_across_regrouping(cx: &mut TestAppContext) {
+    use super::view::{DRAWER_ID, SELECTION_ID};
+    let mut h = harness(cx);
+    let repeated = DirectAgentOutput::ToolCallStarted {
+        id: "same".into(),
+        kind: ToolKind::Read,
+        title: "shared\nlink https://example.org".into(),
+        locations: vec![],
+        body: vec![],
+    };
+    h.attach(snapshot(
+        vec![
+            running_read("a"),
+            read_finished("a"),
+            running_read("b"),
+            read_finished("b"),
+            repeated.clone(),
+            repeated,
+        ],
+        None,
+        vec![],
+    ));
+    let ids = |h: &mut Harness<'_>, prefix: &str| {
+        test_support::frame(h.cx)
+            .into_iter()
+            .filter_map(|node| node.element_id)
+            .filter(|id| id.starts_with(prefix))
+            .collect::<Vec<_>>()
+    };
+    let before = [DRAWER_ID, SELECTION_ID].map(|prefix| ids(&mut h, prefix));
+    assert_eq!(before[0].len(), 3);
+    assert_eq!(before[1].len(), 5);
+    for controls in &before {
+        assert_eq!(
+            controls
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            controls.len()
+        );
+    }
+    h.click_drawer(0);
+    for (prefix, previous) in [DRAWER_ID, SELECTION_ID].into_iter().zip(before) {
+        let after = ids(&mut h, prefix);
+        assert_eq!(after.len(), previous.len() + 2);
+        assert_ne!(after[0], after[1], "group and first member");
+        assert_eq!(&after[3..], &previous[1..]);
+    }
+}
+
+/// When line 13 leaves the viewport on collapse, the preview toggle replaces it in the row array.
+/// Anchoring on that slot would move the surviving toggle and the reply up by four rows.
+#[gpui::test]
+fn collapsing_a_body_keeps_the_following_reply_in_place(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let command = DirectAgentOutput::ToolCallStarted {
+        id: "x".into(),
+        kind: ToolKind::Execute,
+        title: "command".into(),
+        locations: vec![],
+        body: vec![ToolBody::Text {
+            text: (1..=16)
+                .map(|i| format!("body {i}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }],
+    };
+    h.attach(snapshot(
+        vec![command, read_finished("x"), long_reply(100)],
+        None,
+        vec![],
+    ));
+    h.wheel(100_000.);
+    settle(h.cx);
+    assert!(h.paints("… 4 more lines"));
+    h.click_drawer(13);
+    let top = test_support::bounds(h.cx, super::view::TRANSCRIPT_ID).top();
+    let dy = top - h.row_bounds("body 13").center().y;
+    h.wheel(f32::from(dy));
+    settle(h.cx);
+    let line = h.row_bounds("body 13");
+    assert!(line.top() <= top && line.bottom() > top);
+    let reply = h.row_bounds("line 1").top();
+    h.click_drawer(17);
+    assert!(h.paints("… 4 more lines"));
+    assert_eq!(h.row_bounds("line 1").top(), reply);
+}
+
+/// The preview toggle and its replacement are ordinary selectable rows. Expanding the body must expose the
+/// retained tail to copy, and returning to the preview must remove it from the selection.
+#[gpui::test]
+fn a_command_copies_only_the_visible_body(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let command = DirectAgentOutput::ToolCallStarted {
+        id: "x".into(),
+        kind: ToolKind::Execute,
+        title: "command".into(),
+        locations: vec![],
+        body: vec![ToolBody::Text {
+            text: format!("{}last\ntail", "out\n".repeat(11)),
+        }],
+    };
+    h.attach(snapshot(vec![command, read_finished("x")], None, vec![]));
+    assert_eq!(h.rows().len(), 14);
+    h.drag_rows("last", "… 1 more line");
+    assert_eq!(
+        h.cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("last\n… 1 more line")
+    );
+    h.click_drawer(13);
+    assert_eq!(h.rows().len(), 15);
+    h.drag_rows("last", "Show first 12 lines");
+    assert_eq!(
+        h.cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("last\ntail\nShow first 12 lines")
+    );
+    h.click_drawer(14);
+    assert_eq!(h.rows().len(), 14);
+    let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    h.copy_key();
+    assert_eq!(
+        h.cx.update(|_, cx| crate::components::clipboard_writes(cx)),
+        writes
+    );
+    h.click_drawer(0);
+    assert_eq!(h.rows().len(), 1);
+    h.send(long_reply(1));
+    h.drag_rows("run command", "line 1");
+    assert_eq!(
+        h.cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("run command  13 lines\nline 1")
+    );
+}
+
+/// While startup notices disappear above the reader, expanding a command below them in the same frame
+/// must neither move their reply line nor count any newly disclosed output as new.
+#[gpui::test]
+fn a_ready_frame_expansion_preserves_the_reader_and_count(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let command = DirectAgentOutput::ToolCallStarted {
+        id: "command".into(),
+        kind: ToolKind::Execute,
+        title: "build".into(),
+        locations: vec![],
+        body: vec![ToolBody::Text {
+            text: "output\n".repeat(20),
+        }],
+    };
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(
+            vec![
+                checkout_prep("Preparing\nFetching"),
+                long_reply(100),
+                command,
+                read_finished("command"),
+                tagged_reply(0),
+            ],
+            None,
+            vec![],
+        ),
+    ));
+    h.wheel(400.);
+    settle(h.cx);
+    let (offset, max) = h.scroll();
+    assert!(offset > -max && offset < px(0.));
+    let (line, top) = h.first_line_seen();
+    let rows = h.rows();
+    let more = rows
+        .iter()
+        .find(|row| row.text == super::transcript::RowText::App("… 8 more lines".into()))
+        .expect("the command is capped")
+        .drawer
+        .as_ref()
+        .expect("clickable preview");
+    assert_eq!(h.pill(), None);
+    // Use the same action as a click, delivered in one update with the phase change. A synthetic mouse
+    // gesture would allow a frame between them and exercise each change in isolation.
+    let view = h.view.clone();
+    h.cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.deliver_now(phase_changed(DirectAgentPhase::Ready), cx);
+            view.toggle_drawer(more, cx);
+        })
+    });
+    settle(h.cx);
+    assert_eq!(h.rows().len(), rows.len() + 8 - 2);
+    assert_eq!(h.row_bounds(&line).top(), top);
+    assert_eq!(h.pill(), None);
+    h.send(three_line_notice());
+    assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
+}
+
+/// A long replay can finish a call below the reader as notices hide above. A trim then cuts just the first
+/// member of an open group. The same reply line must stay put and only the appended thought is new.
+#[gpui::test]
+fn ready_regrouping_and_a_partial_group_trim_keep_the_reader_in_place(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    // With four heavy thoughts this leaves about 240 KiB free. Losing the first read alone puts the fifth
+    // thought under the three-quarter threshold. Its long body stays folded throughout.
+    let mut first = running_read("a");
+    if let DirectAgentOutput::ToolCallStarted { body, .. } = &mut first {
+        *body = vec![ToolBody::Text {
+            text: "x".repeat(600 * 1024),
+        }];
+    }
+    let mut events = vec![
+        checkout_prep("Preparing\nFetching\nChecking"),
+        first,
+        read_finished("a"),
+        running_read("b"),
+        read_finished("b"),
+        running_read("c"),
+        read_finished("c"),
+    ];
+    events.extend((0..4).flat_map(|i| [heavy_thought(i), tagged_reply(i)]));
+    events.extend([
+        long_reply(100),
+        running_read("d"),
+        read_finished("d"),
+        running_read("e"),
+    ]);
+    h.attach(in_phase(
+        DirectAgentPhase::Starting,
+        snapshot(events, None, vec![]),
+    ));
+    h.wheel(100_000.);
+    settle(h.cx);
+    assert!(h.paints("3 reads"));
+    h.click_drawer(3);
+    assert_eq!(h.rows()[4].stat.as_deref(), Some("1 line"));
+    // Return to the bottom and scroll back into the long reply. This keeps the lower group's finish below
+    // the viewport regardless of how tall the text above the reply turned out to be.
+    h.wheel(-100_000.);
+    settle(h.cx);
+    h.wheel(400.);
+    settle(h.cx);
+    let (offset, max) = h.scroll();
+    assert!(offset > -max && offset < px(0.));
+    let (line, top) = h.first_line_seen();
+    assert_eq!(h.pill(), None);
+    h.show(false);
+    h.fake().output(phase_changed(DirectAgentPhase::Ready));
+    h.fake().output(read_finished("e"));
+    h.fake().output(heavy_thought(4));
+    settle(h.cx);
+    h.show(true);
+    assert_eq!(h.read(|view, _| view.transcript().trimmed_rows()), 1);
+    let rows = h.rows();
+    assert_eq!(
+        rows[1].text,
+        super::transcript::RowText::App("2 reads".into())
+    );
+    assert!(rows[1].drawer.as_ref().unwrap().open);
+    assert_eq!(
+        rows[rows.len() - 2].text,
+        super::transcript::RowText::App("2 reads".into())
+    );
+    assert_eq!(h.row_bounds(&line).top(), top);
+    assert_eq!(h.pill().as_deref(), Some("↓ 1 new line"));
 }
 
 /// Why: R-Q76YA. The agent becoming ready hides the current run's checkout notices. For a reader scrolled up below

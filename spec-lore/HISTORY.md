@@ -1974,6 +1974,10 @@ retired: R-0TFT7
   `muse-spark-1.2`. All three offer minimal through xhigh, with max available on Ember, custom IDs and launches without
   a model. The decision is recorded in the `muse-model-catalog` plan.
 
+- 2026-12-21 (R-P2FZ3): in the `antigravity-acp-turn-transcript` plan the maintainer chose to group only consecutive
+  successful reads and searches and to keep the user's group fold for surviving calls when a local trim or a reattach
+  cuts off the first ones.
+
 ## Agent CLI
 
 - 2026-09-28 (R-DQY5W): the maintainer confirmed that command lines are not secret from agents under the read-side

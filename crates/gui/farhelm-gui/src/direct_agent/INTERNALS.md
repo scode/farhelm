@@ -16,20 +16,22 @@ links are found and followed.
 
 **The transcript**
 
-- R-W4Y0S: A drawer the user folded or opened keeps that state as its call finishes and through a reattach's rebuild
-  (exceptions after lost output: detail).
+- R-W4Y0S: Manual folds and full-body expansion survive updates and reattachment. Group folds follow surviving calls
+  across trims and snapshot cuts independently of drawer folds (exceptions after lost output in detail).
 - R-Q76YA: Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets; upward scroll clears);
-  otherwise count appended rows on `↓ N new lines` and preserve viewport offset when rows leave above (gaps in detail).
+  otherwise preserve the reader's row and count appended rows on `↓ N new lines`, excluding folds, expansion and
+  regrouping (gaps in detail).
 - R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping newest and shown startup notices,
-  excluding waiting permission requests); rebuild rows on generation bumps, reusing unchanged index entries (detail).
+  excluding waiting permission requests). Count rows lost from the grouped layout. Rebuild rows on generation bumps,
+  reusing unchanged index entries (detail).
 
 **Focus**
 
 - R-40VYY: Focus on the surface's handle forwards to the prompt editor (or the transcript scroll stop once closed); an
   inert surface keeps none.
 - R-7Q1B1: Transcript, permission details and the upload strip each have a named scroll stop; Shift+Tab from the editor
-  reaches the transcript (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor; fold rows and
-  the surface handle are not tab stops.
+  reaches the transcript (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor. Fold rows, group
+  headers, body toggles and the surface handle are not tab stops.
 
 **The slash-command menu**
 
@@ -172,7 +174,18 @@ a new ID or two calls share one, a fold choice resets or carries over to the oth
 from before the first `TurnStarted`, or whose turn the bound cut away) is keyed by no turn at all, so it never shares a
 key with a real turn's thought.
 
+Remember full-body expansion separately under the same drawer identity. Closing a drawer, updating its content or
+rebuilding from a snapshot leaves that choice alone. Grouping is a layout of the flat items. Keep a manual group choice
+by its members' stream IDs, independently of their drawer choices. A growing group keeps its choice, and even one
+surviving member carries it through regrouping, a local trim or a snapshot cut. A merge never hides a manually opened
+drawer or group. Split at conflicting choices. A group toggle acts on the clicked group even where R-5B6V2 allows a
+shared ID. Across a snapshot, match repeated IDs from the newest end.
+
 enforced_by: test:tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
+test:transcript.rs::a_late_finish_respects_conflicting_group_and_individual_folds,
+test:transcript.rs::a_reused_id_does_not_toggle_another_group,
+test:transcript.rs::appended_members_remember_their_group_across_a_snapshot_cut,
+test:transcript.rs::a_full_thought_stays_full_across_growth_and_replay,
 test:tests.rs::distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one,
 test:transcript.rs::a_snapshot_rebuilds_the_transcript_and_keeps_the_users_folds,
 test:transcript.rs::a_thought_cut_from_its_turn_never_takes_a_real_turns_key,
@@ -195,32 +208,19 @@ its bottom on every frame, not only when rows are added, so a streaming reply th
 in view; otherwise output never moves the reader.
 
 The pill counts the rows appended since the reader left the bottom: the model's rows plus the rows its trims dropped
-(`Transcript::trimmed_rows`), less the marker and less the net rows fold changes added (`Transcript::fold_rows`: a
-drawer the user opened or folded, with the drawers for that same call instance, independent of any other call sharing
-its agent-supplied label (except where R-5B6V2 lets two calls share one), and a call whose finish flipped its drawer's
-default as it arrived, never again when a snapshot's rebuild replays it), against that count when the bottom was last
-seen. A phase change counts with the fold changes: the agent becoming ready hides its run's checkout-preparation notices
-(R-20EX4), and those rows leaving, like a fold closing, are not output. A trim or a fold therefore never hides new rows
-by shrinking the total, and a drawer opened above the reader is never counted as new. When rows leave above a reader who
-scrolled up (a trim drops them, or the agent becoming ready hides its run's startup notices), the offset moves by the
-height those rows had in the last layout (less the marker's, when a trim added it), so the rows under the reader stay
-where they were. The model records which rows of the last layout left, by their place in it
-(`Transcript::gone_since_draw`), for as long as every change since that layout only removed rows, appended them or
-changed rows in place; a change that moves rows otherwise (a fold, notices shown again, a call above the newest item
-changing how many rows it makes) loses the record, and the view then keeps the reader's place over a trim alone, by the
-count of rows it dropped. That count-based path also serves when the rows gone are exactly the ones trims dropped from
-the top, since it needs no walk over the last layout. The walk measures the gone rows above the first remaining row that
-reaches below the viewport's top, comparing in the layout's own terms (before the scroll offset), so a hidden row below
-a surviving one above the reader still counts. After a snapshot's rebuild the last layout says nothing about the new
-rows, so nothing is moved. Accepted gap: since a call that changes how many rows it makes loses the whole record, one
-that grows below the reader in the same frame as the move to ready also leaves the startup notices hidden above the
-reader unaccounted for, and the rows under the reader move up by their height. A call that folds as it finishes does the
-same. That takes a `session/load` replay's tool update to a call that is not the newest item, or a replayed finish that
-folds a read, search, fetch or think call (the newest one included, whether or not it was appended in that frame),
-landing in that one frame, or a load that finishes with a read, search, fetch or think the earlier run left running:
-Farhelm reports it cancelled, folding it, in the step that moves the agent to ready when nothing is left to set up. The
-same goes for a reattach whose snapshot is the first to say the agent is ready: its rebuild hides the notices with no
-record of the last layout to measure them by.
+(`Transcript::trimmed_rows`), less the marker and the net rows fold changes added (`Transcript::fold_rows`), against
+that count when the bottom was last seen. Count the change in visual rows across the whole affected stretch. A single
+finish can fold a drawer and join two groups. Include every drawer for that call (R-5B6V2), changes to group folds and
+body expansion, and startup notices hidden on ready (R-20EX4). None is new output. Count a change of default on live
+finish only once, never again when a snapshot replays it.
+
+Keep the last layout's row positions per item in `SinceDraw`, tracking a group heading separately from the member's own
+rows. Keep the first surviving row at or below the top of the viewport at its previous pixel offset, allowing for a new
+trim marker. A trim, fold, regrouping, full-body toggle or change in a tool's row count must preserve that row even in
+the frame that hides startup notices above it.
+
+Accepted gap on the move to ready: a snapshot rebuild has no matching layout to adjust, so a reattach whose snapshot
+first reports ready can move the reader's rows by the hidden notices' height.
 
 A snapshot's rebuild counts its rows afresh, and a reattach's snapshot can bring back rows a trim dropped, which the
 trimmed count already holds. So the count is rebased as the snapshot is applied, not at the next draw: the rows counted
@@ -230,6 +230,8 @@ the draw would drop whatever arrived since the last one. Accepted gap: rows that
 the snapshot cannot be told from the rest of it, so they go uncounted.
 
 enforced_by: test:tests.rs::a_reader_scrolled_up_stays_put_and_the_pill_counts_what_arrived,
+test:tests.rs::a_ready_frame_expansion_preserves_the_reader_and_count,
+test:tests.rs::ready_regrouping_and_a_partial_group_trim_keep_the_reader_in_place,
 test:tests.rs::a_row_growing_at_the_bottom_stays_in_view, test:tests.rs::a_one_pixel_scroll_up_stops_following,
 test:tests.rs::a_trim_keeps_a_scrolled_up_readers_rows_and_counts_only_new_ones,
 test:tests.rs::an_upward_wheel_over_a_short_transcript_keeps_following,
@@ -254,9 +256,11 @@ test:transcript.rs::a_phase_change_that_hides_startup_notices_is_no_new_output
 
 The supervisor bounds its own transcript (R-6A50T's snapshot carries `earlier_omitted`), but a live view appends for as
 long as it stays attached, so the GUI's model has its own bound: at most 8192 items and 2 MiB of item text. Past either,
-it drops items from the front until it is under three quarters of both (the newest item stays whatever its size), counts
-the rows they made, and marks the cut above the first row as a cut snapshot does (`earlier_omitted`); the folds of what
-remains stay as they were. The slack keeps trims rare: trimming only to the budget would cut again on every later delta
+it drops items from the front until it is under three quarters of both (the newest item stays whatever its size) and
+marks the cut above the first row as a cut snapshot does (`earlier_omitted`). Compare the grouped layout before and
+after the cut for `trimmed_rows`, removing the dropped items' positions from `SinceDraw` (R-Q76YA). Count neither kept
+startup notices nor a folded group row that still stands for surviving calls as lost. Carry the group's fold by the
+surviving IDs (R-W4Y0S). The slack keeps trims rare: trimming only to the budget would cut again on every later delta
 once a long session reached it, moving the rows under a reader and every row's index.
 
 While startup output shows (R-20EX4), a trim keeps the current run's checkout-preparation notices however old, up to the
@@ -287,6 +291,7 @@ GPUI's own scroll handling redraws the view, so the view adds no notify of its o
 rows up to its last row change, since its indices would then name other rows.
 
 enforced_by: test:transcript.rs::the_model_drops_its_oldest_items_past_its_bounds_and_says_so,
+test:tests.rs::ready_regrouping_and_a_partial_group_trim_keep_the_reader_in_place,
 test:transcript.rs::a_trim_keeps_the_current_runs_startup_notices_while_they_show,
 test:tests.rs::a_selection_goes_when_the_rows_above_it_change,
 test:tests.rs::a_waiting_request_keeps_its_whole_action_past_the_item_bound,
@@ -339,8 +344,9 @@ The surface's own focus handle is the programmatic home that R-40VYY hands on to
 hand Shift+Tab straight back to the editor and trap it there.
 
 From the editor, Shift+PageUp and Shift+PageDown scroll the transcript as they scroll a terminal's scrollback, so a
-keyboard user can read back without leaving the prompt. Fold rows are clickable only: they are not tab stops, since a
-stop per drawer would put hundreds of stops between the editor and the rest of the window.
+keyboard user can read back without leaving the prompt. Drawer folds, exploration group headers and the `… N more lines`
+expansion and collapse controls are click-only, with hover help. Making each a tab stop could put hundreds of stops
+between the editor and the rest of the window.
 
 enforced_by: test:tests.rs::tab_reaches_the_transcript_and_the_scroll_keys_scroll_it,
 test:tests.rs::an_overflowing_upload_strip_is_a_named_tab_stop_the_scroll_keys_scroll,
