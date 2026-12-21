@@ -4,9 +4,9 @@ Reviewed commit: 4f0df7b5a531df4295bfd7bdafb8029bcad16cee
 
 ## TLDR
 
-After a configuration import replaces Settings, old save-failure alerts on preference switches, Appearance, and Terminal
-web links remain visible, and an in-flight pre-import read of the Checkouts spare switch or an agent trust/hook switch
-can overwrite the reset state with the pre-import value.
+After a configuration import replaces Settings, old save-failure alerts on preference switches, Appearance, Terminal web
+links, and Hosts' idle auto-suspend picker remain visible, and an in-flight pre-import read of the Checkouts spare
+switch or an agent trust/hook switch can overwrite the reset state with the pre-import value.
 
 ## Details
 
@@ -62,3 +62,32 @@ Trailing code review of `ed4d8a9e425a8ac22f1a643d9286606d8dddab8b..eb65f30ac97ac
 `persistent-review`.
 
 - `config-bundle-gui/l2` (finding), group `config-bundle-gui`, findings log line 6
+
+### Extension from review through a0bcc9b1 (`#5840`): `self.idle_auto_suspend` refusal also survives `configuration_replaced`
+
+Reviewer record `auto-suspend-gui/f2` (finding, log line 9); location: `crates/gui/farhelm-gui/src/settings.rs:1919`.
+
+- Reviewed commit: `38236e9883e094f3b71fa5fce629ac85758738e7`
+- Suggested bucket: `other`
+- Confidence: `confirmed`
+- Proposed drop: `none`
+- Possible cover: `none` (extends item 1 of this finding to the new `idle_auto_suspend` preference picker added in
+  `#5840`)
+
+Commit `38236e9883e094f3b71fa5fce629ac85758738e7` (`#5840`) added `self.idle_auto_suspend: Draft<u32>` for Settings ->
+Hosts' auto-suspend picker and updated the doc comment on `SettingsDialog::configuration_replaced`
+(`crates/gui/farhelm-gui/src/settings.rs:1916-1944`) to list "Hosts' idle timeout" alongside switches, Appearance, and
+Terminal's link choice as needing no reset on import. Because `Draft::refusal`
+(`crates/gui/farhelm-gui/src/drafts.rs:83,167,190`) is not cleared by pushed preference snapshots (only by the next
+`drafts::save`), a failed idle-timeout save before a configuration import leaves `settings-idle-error` ("Could not save
+the auto-suspend setting. Try again.") visible under the newly imported duration on return to Settings -> Hosts.
+Resetting `self.idle_auto_suspend = Draft::load(farhelm_proto::DEFAULT_IDLE_AUTO_SUSPEND_MINUTES)` (or clearing its
+refusal alongside `self.switches`, `self.appearance`, and `self.link_click`) in `configuration_replaced` is safe because
+`R-818J3` refuses import while any `OpKey::preferences()` save is in flight.
+
+Provenance (extension): Trailing code review of
+`2f628b9662b79546d68a7dcb68b49fe98d8840f3..a0bcc9b133dc13ff8e60a9386ebcb52a58cd3f00` (run
+`c892217e-7277-435f-8406-07b33623bd35`), Antigravity CLI `agy -p` (`gemini-4-neon` at high effort) under
+`persistent-review`.
+
+- `auto-suspend-gui/f2` (finding), group `auto-suspend-gui`, findings log line 9

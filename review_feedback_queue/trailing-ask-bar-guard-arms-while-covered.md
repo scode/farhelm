@@ -4,9 +4,10 @@ Reviewed commit: 9ed65118144478782529b254b20827880d7e9f7c
 
 ## TLDR
 
-The direct-agent permission bar starts its 400 ms anti-accidental-click timer while hidden behind a reconnect card,
-inert veil, modal dialog, inactive window, or another tab or session, so an Allow key or click can fire immediately the
-instant the prompt becomes visible.
+The direct-agent permission bar starts its 400 ms anti-accidental-click timer and satisfies its per-option viewport
+presentation gate (`visible: Vec<ActionFrame<bool>>`, added in `#5849`) while hidden behind a reconnect card, inert
+veil, modal dialog, inactive window, or another tab or parked session, so an Allow key or click can fire immediately the
+instant the prompt becomes visible — even on an unpresented return frame.
 
 ## Details
 
@@ -160,3 +161,50 @@ Trailing code review of `fca597bcf592c2bdb32b49cc7ac4c7c090312381..ed4d8a9e425a8
 
 - `perm-ui-input/l1` (finding), group `perm-ui-input`, findings log line 12
 - `perm-replay-restart/f2` (finding, duplicate), group `perm-replay-restart`, findings log line 8
+
+### Extension from review through a0bcc9b1 (`#5849`): `RenderedAsk::visible` per-option `ActionFrame<bool>` presentation gate also survives tab switches, parked sessions, and inert cover
+
+Reviewer record `direct-agent-turn-transcript/f1` (finding, log line 7); location:
+`crates/gui/farhelm-gui/src/direct_agent/view.rs:1704-1739,5433-5467,5614-5631`.
+
+- Reviewed commit: `3e000ee438f263564b5bb551dbbf606ed7feefde`
+- Suggested bucket: `highest`
+- Confidence: `confirmed`
+- Proposed drop: `none`
+- Possible cover: `none` (extends this item with `#5849`'s new `RenderedAsk::visible` `ActionFrame<bool>` gate under
+  `R-K1HWE`)
+
+Commit `3e000ee438f263564b5bb551dbbf606ed7feefde` (`#5849`) moved pending permission prompts beside the draft and added
+a per-option viewport presentation gate (`RenderedAsk::visible: Rc<RefCell<Vec<ActionFrame<bool>>>>`,
+`view.rs:5459-5461`, populated in `record_options()` and checked by `presented()` for shortcuts, Enter/Space, and clicks
+under `R-K1HWE`). Because `ask_bar()` (`view.rs:5433-5467`) still reuses `self.rendered_ask` whenever `connection` and
+`request` match, and `ActionFrame::capture` (`crates/gui/farhelm-gui/src/prompt.rs:1248-1255`) reuses an already-shown
+`ShownAction` (`shown == true`) whenever `last.0.value == data` without scheduling `when_shown`, the new
+`ActionFrame<bool>` gate inherits the same bypass across all three cross-surface transitions:
+
+1. **Shell tab switch (`tab_hidden`, `view.rs:1704-1707`)**: `TerminalSet::show_tab` (`terminal/set.rs:1488-1495`)
+   leaves `self.rendered_ask` untouched, keeping `visible[i]` at `ActionData { value: true, shown: true }` and
+   `shown_at` elapsed. Returning via `TerminalSet::choose(None, ...)` (`set.rs:1407-1429`, which synchronously focuses
+   the direct-agent editor before presentation) or shell-tab exit fallback (`set.rs:1580-1586`) lets a key (`y`, `a`,
+   `n`, `1..9`, `Alt+1..9`, `Enter`) dispatched on GPUI's unpresented dirty draw hit `ActionFrame::capture(true)`'s
+   reuse fast-path, observe `ask.presented(index, window) == true` and `ask_ready(cx) == true`, and approve before the
+   Agent tab is presented on screen.
+2. **Parked session return (`SessionPane::park`, `session_pane.rs:682-706`)**: Remounting a parked `DirectAgentView`
+   preserves `visible[i].shown == true` and elapsed `shown_at`, allowing the same unpresented-frame approval on return.
+3. **Inert/covered surface (`set_inert`, `view.rs:1717-1739`, `render`, `view.rs:6708,6858`)**: While `self.inert` is
+   true beneath `inert_scrim` and the unavailable card (`session_pane.rs:622`), `render()` still calls `ask_bar()` and
+   attaches `on_children_prepainted(rendered.record_options())`, marking `visible[i].shown = true` and expiring
+   `ASK_GUARD` while covered. When `set_inert(false)` removes the cover, `ask.presented()` and `ask_ready()` are
+   immediately `true` on the first (even unpresented) frame with 0 ms of uncovered guard time.
+
+Fix note: In addition to gating `shown_at` / `when_shown` as described above, clearing or invalidating `RenderedAsk` on
+`tab_hidden()`, `SessionPane::park`, and `set_inert(true)` must also clear `ask.visible` (`ActionFrame::clear()`) and
+`ask.pressed = None` (or rebuild `RenderedAsk` while keeping `pick` for the same request) and skip arming
+`record_options()` while `self.inert` is true.
+
+Provenance (extension): Trailing code review of
+`2f628b9662b79546d68a7dcb68b49fe98d8840f3..a0bcc9b133dc13ff8e60a9386ebcb52a58cd3f00` (run
+`c892217e-7277-435f-8406-07b33623bd35`), Antigravity CLI `agy -p` (`gemini-4-neon` at high effort) under
+`persistent-review`.
+
+- `direct-agent-turn-transcript/f1` (finding), group `direct-agent-turn-transcript`, findings log line 7
