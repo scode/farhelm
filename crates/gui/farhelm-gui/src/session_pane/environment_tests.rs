@@ -369,11 +369,9 @@ fn a_cached_session_card_explains_deletion_in_progress(cx: &mut TestAppContext) 
     );
 }
 
-/// R-N6RSX: "The unavailable card says **Session suspended**, explains preserved processes and snapshot-storage
-/// billing, and offers Resume", and a failed resume shows on the card. Specified: with stale a open on a suspended
-/// sandbox, the card's heading reads "Session suspended", its explanation the provider's, its diagnostics start
-/// "Suspended outside Farhelm, noticed at"; its Resume sends `POST /api/hosts/2/resume`; the helm's 409 shows on the
-/// card under the explanation and not again above the terminal.
+/// A suspended session keeps a stale row. Its card must explain the remaining storage cost and offer Resume
+/// (R-N6RSX). For an observed suspension, show when Farhelm noticed it. A refused Resume belongs on the card
+/// under the explanation and must not appear a second time above the terminal.
 #[gpui::test]
 fn the_suspended_card_says_so_and_resumes(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, suspended_at(0));
@@ -393,7 +391,7 @@ fn the_suspended_card_says_so_and_resumes(cx: &mut TestAppContext) {
     );
     assert!(
         label_of(cx, DETAIL_ID)
-            .is_some_and(|detail| detail.starts_with("Suspended outside Farhelm, noticed at ")),
+            .is_some_and(|detail| detail.starts_with("Farhelm noticed the suspension at ")),
         "{:?}",
         label_of(cx, DETAIL_ID)
     );

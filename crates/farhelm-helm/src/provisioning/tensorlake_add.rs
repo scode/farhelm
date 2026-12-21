@@ -856,8 +856,15 @@ impl ProvisioningService {
                 recorded_sandbox,
             )
         };
+        // Keep the billing disclosures in the plain-text plan (R-HW2HV) so it makes sense without the dialog.
+        // A setup retry can be for a session sandbox, even though Add host creates a standalone host.
         let confirmation = format!(
-            "{}\n{}\nThis sandbox bills while running. See https://www.tensorlake.ai/pricing. On Usage Credits, Tensorlake suspends it after 24 hours without a connection. Farhelm never resumes it on its own.",
+            "{}\n{}\nThis sandbox bills while running. See https://www.tensorlake.ai/pricing. \
+             While Farhelm is connected, it suspends idle sandboxes after {} minutes by default. \
+             You can change the delay or turn auto-suspend off in Settings → Hosts. After Farhelm disconnects, \
+             Tensorlake suspends idle sandbox sessions after 30 minutes and idle Tensorlake hosts on Usage Credits \
+             after 24 hours. Snapshot storage still bills while suspended, and Farhelm never resumes a sandbox on \
+             its own.",
             steps.lead,
             steps
                 .steps
@@ -867,7 +874,8 @@ impl ProvisioningService {
                     None => s.name.clone(),
                 })
                 .collect::<Vec<_>>()
-                .join("\n")
+                .join("\n"),
+            farhelm_proto::DEFAULT_IDLE_AUTO_SUSPEND_MINUTES,
         );
         let probe_id = uuid::Uuid::new_v4().to_string();
         let response = ProbeResponse::TensorlakeProvisionable {

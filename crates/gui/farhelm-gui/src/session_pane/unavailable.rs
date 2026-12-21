@@ -46,7 +46,7 @@
 //!   pushed phase ("is resuming").
 //! - **A suspended environment says so in its own words.** Its heading is "Session suspended" with the pause glyph in
 //!   place of the spinner, its explanation the provider's (what is preserved and what still bills), and its
-//!   diagnostics who suspended it and when, with a failed resume's reason first ([`ProviderUi::suspended_detail`]). An
+//!   diagnostics the recorded cause and time, with a failed resume's reason first ([`ProviderUi::suspended_detail`]). An
 //!   environment that is starting again names that cause ("Session unavailable — starting environment") with the
 //!   provider's starting words. A stopped container keeps the ordinary card: it is never called suspended.
 //!
@@ -256,11 +256,17 @@ pub(crate) fn notice(
             HostStateView::Connected { .. } => {
                 (explanation.text("Refreshing this session's state."), None)
             }
-            // Paused on purpose: the session waits there for it, rather than this view retrying.
+            // A standalone host needs its name here. A session's own environment has its own heading
+            // and explanation below, but uses the same evidence about the suspension as Hosts.
             HostStateView::Suspended { .. } => (
                 named(explanation, false)
                     .text(" is suspended. This session will continue when it resumes."),
-                Some(evidence(host)),
+                Some(phase::host_evidence(
+                    if host.is_session_owned { detail } else { evidence_line() },
+                    host,
+                    &twin,
+                    zone,
+                )),
             ),
             HostStateView::Stopped { .. } => {
                 (phase::host_evidence(explanation, host, &twin, zone), None)
@@ -303,7 +309,7 @@ pub(crate) fn notice(
         resume: None,
     };
     match lookup {
-        HostLookup::Known(host) => environment_notice(notice, host, zone),
+        HostLookup::Known(host) => environment_notice(notice, host),
         HostLookup::Pending | HostLookup::Failed | HostLookup::Absent => notice,
     }
 }
@@ -311,7 +317,7 @@ pub(crate) fn notice(
 /// The changes to an unavailable notice for a session's own environment, including which offers Resume and what
 /// the card says while the environment is suspended, starting or being deleted. A stale cached row can still be
 /// visible during deletion, so its card must describe that phase.
-fn environment_notice(mut notice: Notice, host: &HostView, zone: Zone) -> Notice {
+fn environment_notice(mut notice: Notice, host: &HostView) -> Notice {
     let environment = Environment::of_host(host).map(|environment| environment.ui);
     notice.resume = crate::hosts::offers::resumable(&host.state).then_some(Offer {
         host: host.id,
@@ -322,21 +328,9 @@ fn environment_notice(mut notice: Notice, host: &HostView, zone: Zone) -> Notice
         return notice;
     };
     match &host.state {
-        HostStateView::Suspended {
-            observed_at,
-            suspended_by_farhelm_at,
-            resume_failed,
-            ..
-        } => Notice {
+        HostStateView::Suspended { .. } => Notice {
             cause: "Suspended",
             explanation: HostSentence::new(EXPLANATION_ID).text(ui.suspended_explanation()),
-            detail: Some(ui.suspended_detail(
-                HostSentence::new(DETAIL_ID),
-                *observed_at,
-                *suspended_by_farhelm_at,
-                resume_failed.as_deref(),
-                zone,
-            )),
             suspended: true,
             ..notice
         },

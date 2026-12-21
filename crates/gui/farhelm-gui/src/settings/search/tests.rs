@@ -140,6 +140,7 @@ fn words_match_across_fields_and_sections_keep_their_order() {
             Target::Choice(Choice::AutoUpdateRemoteHosts),
             Target::Choice(Choice::SkipHostSetupConfirmation),
             Target::Choice(Choice::SkipHostRemoveConfirmation),
+            Target::IdleAutoSuspend,
         ]
     );
     let words = |query: &str| query.split_whitespace().map(fold).collect::<Vec<_>>();
@@ -154,6 +155,29 @@ fn words_match_across_fields_and_sections_keep_their_order() {
             .iter()
             .any(|entry| entry.section == Section::App && entry.matches(&words("upgrade")))
     );
+}
+
+/// Search should reach the picker below the Hosts switches even when the user knows only what it does.
+/// Opening the result must neither open its menu nor save a new timeout.
+#[gpui::test]
+fn idle_auto_suspend_search_reveals_the_picker(cx: &mut TestAppContext) {
+    use crate::settings::choices::IDLE_ID;
+    use crate::settings::tests::{DIALOG_BODY, shows_whole};
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(size(px(720.), px(560.)));
+    settle(cx);
+    open_settings(cx);
+    focus_search(cx);
+    type_query(cx, "tensorlake billing timeout idle shell");
+    assert_eq!(
+        result_ids(cx),
+        ["settings-result-hosts-settings-idle-auto-suspend"]
+    );
+    keys(cx, "enter");
+    assert_eq!(heading(cx).as_deref(), Some("Hosts"));
+    assert_eq!(focused_id(cx).as_deref(), Some(IDLE_ID));
+    assert!(shows_whole(cx, IDLE_ID, DIALOG_BODY));
+    assert!(sent(&mut helm).is_empty());
 }
 
 /// The waiting note's prompt names are searchable alongside the usual push alert terms. A synonym hit

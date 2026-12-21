@@ -41,7 +41,7 @@ error rule and its full list of best-effort exceptions are in the global part.
 - R-WTXW1: Sidebar width, terminal text size and navigation rail expansion save best effort; if the latest save fails
   the control falls back to the saved value.
 - R-GP73S: Failed newest saves of quick-launch naming, frame colors, link-click behavior, trust-hint visibility, host
-  confirmations and opt-out-on revert and show an adjacent error (exceptions in detail).
+  confirmations, idle auto-suspend and opt-out-on revert and show an adjacent error (exceptions in detail).
 - R-MX3GK: For naming, frame colors and link clicks a failed newest save also reverts the shared choice used by mounted
   terminals and later actions.
 - R-FN7TM: A superseded save result neither reports an error nor reverts a newer choice.
@@ -77,8 +77,9 @@ error rule and its full list of best-effort exceptions are in the global part.
 
 - R-EV4ZQ: Settings keeps unsaved fields, outcome lines and pending saves across section switches, dots each edited
   field and section, and keeps its footer visible; section buttons follow the platform's normal Tab rules.
-- R-2743Q: Switches outside forms save at once; forms have one footer Save and Discard on pages with unsaved changes
-  (the recipe and credential editors' actions too); Checkouts saves folder then command.
+- R-2743Q: Switches outside forms and the Hosts idle auto-suspend picker save at once (presets, default and exact custom
+  durations in detail). Forms have one footer Save and Discard on pages with unsaved changes (the recipe and credential
+  editors' actions too). Checkouts saves folder then command.
 - R-NR1D5: Closing Settings first waits for an outstanding save, Test, Clear or Delete, or a configuration export or
   import inspection; a refusal keeps it open, and any input meanwhile cancels the close (exceptions in detail).
 - R-NS0X3: Closing Settings with unsaved changes asks once, naming the affected forms, with **Keep editing**,
@@ -222,7 +223,7 @@ test:crates/gui/farhelm-gui/src/session_list/host_rail/expansion/tests.rs::a_ref
 
 When the newest save fails, these settings put back the saved choice and show an adjacent error: quick-launch naming,
 terminal-frame colors, terminal link-click behavior, trust-hint visibility, the host setup and removal confirmation
-choices, and turning the session-confirmation opt-out on.
+choices, idle auto-suspend and turning the session-confirmation opt-out on.
 
 Exceptions: a trust hint's Don't show again save that fails after its session has left the screen is best effort and
 surfaces no error (R-CJ2QS).
@@ -233,6 +234,7 @@ and silence would hide why the switch snapped back.
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_save_restores_the_stored_value_and_shows_the_error_beside_the_switch,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_link_choice_shows_the_stored_choice_and_a_failure_line,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::idle_auto_suspend_refusal_reveals_the_restored_custom_duration,
 review
 
 ### R-MX3GK: A failed newest save reverts the shared choice
@@ -344,6 +346,7 @@ selection fill.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/search/tests.rs::search_skips_hidden_sections_and_enters_the_selected_switch,
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::idle_auto_suspend_search_reveals_the_picker,
 test:crates/gui/farhelm-gui/src/settings/search/tests.rs::a_top_result_reveals_the_start_of_the_current_scrolled_page,
 review
 
@@ -363,11 +366,16 @@ review
 
 ### R-2743Q: How Settings saves
 
+The idle auto-suspend picker in **Hosts** saves immediately. It offers **Off**, **15 minutes**, **30 minutes**, **1
+hour**, **2 hours** and **4 hours**. It shows the default of **30 minutes** when unset and the exact number of minutes
+for a custom duration saved through the API.
+
 The recipe and credential editors place their own actions in the footer as well. For Checkouts, the same Save writes the
 changed folder and command in order.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::idle_auto_suspend_saves_only_minutes_and_blocks_import_and_close,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::one_checkout_save_writes_both_changed_fields_in_order, review
 
 ### R-NR1D5: Closing waits for outstanding work
@@ -496,6 +504,7 @@ confirming answer, since the open question leaves no way to delete it (R-D49ES).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_is_refused_at_the_answer_and_at_the_press_while_other_work_is_out,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::idle_auto_suspend_saves_only_minutes_and_blocks_import_and_close,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::an_import_is_refused_while_a_leftover_delete_question_is_open,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_path_that_is_not_utf8_is_refused_before_anything_is_sent,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_blocker_the_user_must_delete_withholds_the_confirming_answer,

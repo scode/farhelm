@@ -63,7 +63,7 @@ impl Watch {
                 observed_at,
                 suspended_by_farhelm_at,
                 resume_failed,
-                ..
+                suspend_cause,
             } => match &self.start {
                 HostStateView::Suspended {
                     resume_failed: initial_failure,
@@ -74,9 +74,11 @@ impl Watch {
                 HostStateView::Suspended {
                     observed_at: initial_observed,
                     suspended_by_farhelm_at: initial_by_farhelm,
+                    suspend_cause: initial_cause,
                     ..
                 } if !self.connection_seen
                     && observed_at == initial_observed
+                    && suspend_cause == initial_cause
                     && suspended_by_farhelm_at == initial_by_farhelm =>
                 {
                     Observation::Waiting
@@ -269,5 +271,30 @@ impl ResumeWait {
             return Advance::Wait(Some(remaining.min(until_retry)));
         }
         Advance::Wait(Some(remaining))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A re-published suspension can arrive before Resume answers. Only identical evidence may keep the wake
+    /// waiting. A different cause distinguishes another suspension even if both timestamps coincide.
+    #[test]
+    fn a_changed_cause_alone_identifies_another_suspension() {
+        use farhelm_proto::SuspendCause;
+        let suspended = |suspend_cause| HostStateView::Suspended {
+            observed_at: 100,
+            suspended_by_farhelm_at: Some(99),
+            suspend_cause,
+            resume_failed: None,
+        };
+        let initial = suspended(SuspendCause::User);
+        let mut watch = Watch::new(&initial);
+        assert!(matches!(watch.observe(&initial), Observation::Waiting));
+        assert!(matches!(
+            watch.observe(&suspended(SuspendCause::Idle)),
+            Observation::SuspendedAgain
+        ));
     }
 }

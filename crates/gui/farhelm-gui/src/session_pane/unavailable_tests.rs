@@ -835,6 +835,35 @@ fn sign_in_uses_the_completed_attempt_or_only_the_known_phase() {
     );
 }
 
+/// A standalone sandbox uses the ordinary host card. Keep its name and Resume explanation while showing
+/// the same cause as Hosts, even though it lacks a session-owned environment.
+#[test]
+fn a_standalone_sandbox_card_explains_idle_suspension() {
+    let host = crate::hosts::tests::host(
+        2,
+        "tensorlake",
+        HostStateView::Suspended {
+            observed_at: 120_000,
+            suspended_by_farhelm_at: Some(60_000),
+            suspend_cause: farhelm_proto::SuspendCause::Idle,
+            resume_failed: None,
+        },
+    );
+    assert!(!host.is_session_owned);
+    let card = notice("buildbox", HostLookup::Known(&host), None, |_| None);
+    let (_, explanation, detail) = lines(&card);
+    assert_eq!(
+        explanation,
+        "buildbox is suspended. This session will continue when it resumes."
+    );
+    assert_eq!(
+        detail.as_deref(),
+        Some(
+            "buildbox: Farhelm suspended it automatically at 1970-01-01 00:01:00 because it was idle."
+        )
+    );
+}
+
 /// The unavailable card identifies who is handling the request, so leaving Hosts for a session keeps the same
 /// evidence visible. Pin the provider, direction and time for both kinds of environment.
 #[test]

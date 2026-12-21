@@ -823,7 +823,7 @@ fn continue_asks_for_the_plan_and_the_question_shows_its_size_steps_and_billing(
         "Copy plan",
         "This sandbox bills while running.",
         "Tensorlake pricing",
-        "Farhelm never resumes it on its own.",
+        "Farhelm never resumes a sandbox on its own.",
     ] {
         assert!(shows(cx, words), "{words:?} is drawn");
     }
@@ -924,46 +924,74 @@ fn the_billing_callout_has_the_warning_wash_and_edge(cx: &mut TestAppContext) {
     );
 }
 
-/// Why this matters: the callout's last sentence is the one that says Tensorlake suspends an idle sandbox and Farhelm
-/// never resumes it, and the old callout wrapped it inside its box. The `host-add-tensorlake-creation` golden caught
-/// this port drawing it as one unbreakable item of the row that holds the pricing link, so it ran off the dialog's
-/// right edge mid-word, led by a stray space.
+/// The billing callout must fit both idle timeouts, the cost of suspension and the no-auto-resume reminder.
+/// A screen reader must get both paragraphs even though the pricing link has its own accessible name.
+/// The `host-add-tensorlake-creation` golden caught the note running off the dialog's right edge mid-word
+/// when it shared a row with the pricing link.
 ///
-/// Specified: in the creation question, the Usage Credits sentence is painted as one text whose box lies wholly inside
-/// the callout's bounds and is taller than one 20.8-pixel line (it wrapped), and the text is exactly the sentence, with
+/// In the creation question, the Usage Credits note is painted as one text whose box lies wholly inside
+/// the callout's bounds and is taller than one 20.8-pixel line (it wrapped), and the text is exactly the note, with
 /// no leading space. GPUI's driver record keeps one entry per painted paragraph, its box the wrapped text's whole size,
 /// so the box's width and height are what tell a wrapped sentence from one running out of the callout.
-#[gpui::test]
-fn the_usage_credits_sentence_wraps_inside_the_billing_callout(cx: &mut TestAppContext) {
-    let (mut helm, cx) = filled_form(cx, false, Vec::new());
-    confirm_plan(cx, &mut helm, "probe-1");
-    let billing = crate::test_support::bounds(cx, "sandbox-billing");
-    let note = crate::hosts::setup::USAGE_CREDITS_NOTE;
-    let painted: Vec<gpui::DriverText> = frame(cx)
-        .into_iter()
-        .flat_map(|node| node.texts)
-        .filter(|text| text.text.contains("Usage Credits"))
-        .collect();
-    let [sentence] = painted.as_slice() else {
-        panic!("the sentence is painted once: {painted:?}");
-    };
-    assert_eq!(
-        sentence.text.as_ref(),
-        note,
-        "the sentence alone, with no leading space"
-    );
-    let shown = sentence.bounds;
-    assert!(
-        billing.left() <= shown.left()
-            && shown.right() <= billing.right()
-            && billing.top() <= shown.top()
-            && shown.bottom() <= billing.bottom(),
-        "the sentence lies inside the callout: {shown:?} in {billing:?}"
-    );
-    assert!(
-        shown.size.height > gpui::px(21.),
-        "the sentence wraps onto more than one line: {shown:?}"
-    );
+#[test]
+fn the_usage_credits_sentence_wraps_inside_the_billing_callout() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx) = filled_form(cx, false, Vec::new());
+        confirm_plan(cx, &mut helm, "probe-1");
+        let billing = crate::test_support::bounds(cx, "sandbox-billing");
+        let note = crate::hosts::setup::USAGE_CREDITS_NOTE;
+        let default = farhelm_proto::DEFAULT_IDLE_AUTO_SUSPEND_MINUTES;
+        assert!(
+            note.contains(&format!("{default} minutes by default"))
+                && note.contains("Settings → Hosts")
+        );
+        assert!(note.contains(
+            "After Farhelm disconnects, Tensorlake suspends idle sandbox sessions after 30 minutes"
+        ));
+        assert!(note.contains("idle Tensorlake hosts on Usage Credits after 24 hours"));
+        assert!(note.contains("Snapshot storage still bills while suspended"));
+        assert!(note.contains("Farhelm never resumes a sandbox on its own."));
+        let nodes = frame(cx);
+        // GPUI exposes a text element's words as its accessible value. Bare strings paint identically.
+        for (id, words) in [
+            ("sandbox-billing-lead", "This sandbox bills while running."),
+            ("sandbox-usage-note", note),
+        ] {
+            let text = nodes
+                .iter()
+                .find(|node| node.element_id.as_deref() == Some(id));
+            assert_eq!(
+                text.and_then(|node| node.value.as_deref()).map(str::trim),
+                Some(words),
+                "{id}"
+            );
+        }
+        let painted: Vec<gpui::DriverText> = nodes
+            .into_iter()
+            .flat_map(|node| node.texts)
+            .filter(|text| text.text.contains("Usage Credits"))
+            .collect();
+        let [sentence] = painted.as_slice() else {
+            panic!("the sentence is painted once: {painted:?}");
+        };
+        assert_eq!(
+            sentence.text.as_ref(),
+            note,
+            "the sentence alone, with no leading space"
+        );
+        let shown = sentence.bounds;
+        assert!(
+            billing.left() <= shown.left()
+                && shown.right() <= billing.right()
+                && billing.top() <= shown.top()
+                && shown.bottom() <= billing.bottom(),
+            "the sentence lies inside the callout: {shown:?} in {billing:?}"
+        );
+        assert!(
+            shown.size.height > gpui::px(21.),
+            "the sentence wraps onto more than one line: {shown:?}"
+        );
+    });
 }
 
 /// Why this matters: Back must return to what was typed, never lose it, and leave Name editable: a plan is for the

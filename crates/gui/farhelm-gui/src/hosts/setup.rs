@@ -441,10 +441,12 @@ const PRICING_URL: &str = "https://www.tensorlake.ai/pricing";
 /// `.tensorlake-billing`'s line height: 1.6 at its 13 pixels.
 const BILLING_LINE: f32 = 20.8;
 
-/// The billing callout's last sentence, the old one's words: what Tensorlake does to an idle sandbox on Usage Credits,
-/// and that Farhelm never undoes it by itself.
-pub(crate) const USAGE_CREDITS_NOTE: &str = "On Usage Credits, Tensorlake suspends a sandbox after 24 hours without a \
-                                             connection. Farhelm never resumes it on its own.";
+/// Keep this in sync with Copy plan in the helm's tensorlake_add.rs. A rerun can be for either kind of
+/// sandbox, and Settings changes only Farhelm's timer (R-AM9XZ).
+pub(crate) const USAGE_CREDITS_NOTE: &str = "While Farhelm is connected, it suspends idle sandboxes after 30 minutes \
+    by default. You can change the delay or turn auto-suspend off in Settings → Hosts. After Farhelm disconnects, \
+    Tensorlake suspends idle sandbox sessions after 30 minutes and idle Tensorlake hosts on Usage Credits after \
+    24 hours. Snapshot storage still bills while suspended, and Farhelm never resumes a sandbox on its own.";
 
 /// The Tensorlake sandbox's creation confirmation's body: the helm's plan with Copy plan, then the billing callout
 /// (`.tensorlake-billing`), the old `SetupPlanConfirmation`'s Tensorlake branch. Built once from the frozen plan.
@@ -455,11 +457,9 @@ struct SandboxPlanBody {
 impl Render for SandboxPlanBody {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
-        // The old callout (`.tensorlake-billing`) was one paragraph: an amber-washed block with a three-pixel amber
-        // edge, its pricing link inline after the first sentence and the Usage Credits sentence flowing on after it.
-        // GPUI has no inline flow for a control inside a paragraph, so the first sentence and the link share a row
-        // that wraps the link when it needs a line of its own. The Usage Credits sentence is a paragraph below them,
-        // as wide as the callout.
+        // GPUI has no inline flow for a control inside a paragraph, so the first sentence and the pricing link
+        // share a row that wraps the link when it needs a line of its own. The two timeouts share a paragraph
+        // below them, as wide as the callout.
         // It must not be a third item of that row: a text item in a wrapping row is never narrower than its whole
         // text, so a sentence longer than the callout ran off its right edge, led by the space that had separated it
         // from the link.
@@ -467,7 +467,10 @@ impl Render for SandboxPlanBody {
             .flex()
             .flex_row()
             .flex_wrap()
-            .child("This sandbox bills while running. ")
+            .child(gpui::text!(
+                id = "sandbox-billing-lead",
+                "This sandbox bills while running. "
+            ))
             .child(
                 Button::new(
                     "sandbox-pricing",
@@ -478,7 +481,10 @@ impl Render for SandboxPlanBody {
                 .tier(Tier::Link)
                 .on_click(|_, _, cx| cx.open_url(PRICING_URL)),
             );
-        let usage_credits = div().w_full().min_w_0().child(USAGE_CREDITS_NOTE);
+        let usage_credits = div()
+            .w_full()
+            .min_w_0()
+            .child(gpui::text!(id = "sandbox-usage-note", USAGE_CREDITS_NOTE));
         let billing = div()
             .debug_selector(|| "sandbox-billing".to_owned())
             .flex()

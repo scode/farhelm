@@ -1,8 +1,9 @@
 +++
 summary = "Settings → Tensorlake: API key account context, Farhelm's Tensorlake SSH key, and the leftover-sandbox list."
-depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store"]
 wire_depends = ["crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel"]
 implements = ["tensorlake-hosts","environments-credentials","environments-recipes","security","settings-and-preferences","keyboard-focus","desktop-chrome-and-ui"]
+implements_rules = ["R-AM9XZ","R-NV79D"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/settings/tensorlake.rs"

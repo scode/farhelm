@@ -67,14 +67,11 @@ pub(super) const ASK_HELP: &str = "Adding a Tensorlake host or starting a sandbo
                         while running, so Farhelm asks first. Turn this on to skip that prompt. \"Set up new hosts \
                         without asking\" under Hosts doesn't affect this.";
 
-/// The note under the switch about Tensorlake's own idle suspend and the sessions' fixed timeout (R-V9CHH: "on the
-/// Usage Credits plan Tensorlake suspends an ordinary host sandbox after 24 hours without a Farhelm connection"), the
-/// old words.
-pub(super) const USAGE_CREDITS_NOTE: &str = "On Tensorlake's Usage Credits plan, Tensorlake suspends a sandbox host \
-                                             after 24 hours without a connection from Farhelm (for example, while your \
-                                             machine is asleep). Sandbox sessions have a shorter 30-minute idle \
-                                             timeout. Processes and files stay intact until you delete the sandbox, \
-                                             and Resume picks up where you left off.";
+/// Explain both timers here so the user knows which one Settings changes (R-AM9XZ).
+pub(super) const USAGE_CREDITS_NOTE: &str = "While Farhelm is connected, it suspends idle sandboxes after 30 minutes \
+    by default. You can change the delay or turn auto-suspend off in Settings → Hosts. After Farhelm disconnects, \
+    Tensorlake suspends idle sandbox sessions after 30 minutes and idle Tensorlake hosts on Usage Credits after \
+    24 hours. Resume picks up where you left off. Snapshot storage still bills while suspended.";
 
 /// `.tensorlake-experimental`: its padding (top and bottom, then the sides), its text size and its line (1.45 of
 /// 15 pixels), and the room under it.
@@ -280,7 +277,12 @@ impl Tensorlake {
                     .aria_label("Creating sandboxes"),
             )
             .child(card::rows([group], cx))
-            .child(choices::help(USAGE_CREDITS_NOTE, cx))
+            .child(
+                choices::help(USAGE_CREDITS_NOTE, cx)
+                    .id("tensorlake-usage-note")
+                    .role(Role::Label)
+                    .aria_label(USAGE_CREDITS_NOTE),
+            )
     }
 }
 

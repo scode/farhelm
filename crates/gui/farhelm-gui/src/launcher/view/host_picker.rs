@@ -466,7 +466,10 @@ impl Launcher {
                     .text_color(theme::color(palette.fg_1)),
             );
         let help = if let Some(provider) = environment {
-            HoverHelp::tooltip(format!("{label}. {}", provider.launch_help()))
+            // Short help cuts off the disconnected timeout and deletion warning at eight lines.
+            // A user who skips the creation question still needs to be able to read both here.
+            HoverHelp::paragraphs([HostSentence::new("launcher-environment-help")
+                .text(format!("{label}. {}", provider.launch_help()))])
         } else if let Some(host) = &chosen {
             HoverHelp::sentence(
                 HostSentence::new("launcher-host-help")

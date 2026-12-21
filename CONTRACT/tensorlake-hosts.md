@@ -147,8 +147,8 @@ the environments-sandbox-sessions part.
 - R-A3C6M: **Sandboxes not on this helm** keeps its heading and Refresh visible even when none are found.
 - R-TCJM8: **Create Tensorlake sandboxes without asking** is off by default and saves only on helm acknowledgement;
   `Set up new hosts without asking` never covers sandboxes.
-- R-V9CHH: The Tensorlake section notes that on the Usage Credits plan Tensorlake suspends an ordinary host sandbox
-  after 24 hours without a Farhelm connection.
+- R-V9CHH: The Tensorlake section explains Farhelm's configurable idle timeout while connected and Tensorlake's timeouts
+  after disconnect (24 hours on Usage Credits for an ordinary host sandbox, 30 minutes for a session sandbox).
 
 ## Rules
 
@@ -300,9 +300,10 @@ enforced_by: review
 
 ### R-HBM0E: Suspension keeps sessions
 
-The session reads **<host> is suspended; this session continues when it resumes**.
+The session reads **<host> is suspended. This session will continue when it resumes.**
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_suspended_card_says_so_and_resumes,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_standalone_sandbox_card_explains_idle_suspension,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_suspend_resume_preserves_the_host_and_is_idempotent
 
 ### R-655AB: Automatic suspension
@@ -433,11 +434,14 @@ review
 ### R-HW2HV: The sandbox setup confirmation
 
 It is the standard setup confirmation, with the size beneath the title and the numbered setup steps and Copy plan in the
-body. One callout says the sandbox bills while running, links to Tensorlake pricing, and explains the 24-hour
-idle-suspend limit on Usage Credits.
+body. One callout says the sandbox bills while running, links to Tensorlake pricing, and explains both idle timeouts.
+Farhelm's timeout while connected can be changed or turned off in Settings → Hosts. After disconnect, Tensorlake's limit
+is 24 hours on Usage Credits for a standalone host and 30 minutes for a session sandbox (R-NV79D).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::continue_asks_for_the_plan_and_the_question_shows_its_size_steps_and_billing,
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::the_usage_credits_sentence_wraps_inside_the_billing_callout,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::tensorlake_probe_is_free_and_validates_outer_fields,
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::the_pricing_link_opens_tensorlakes_pricing_page
 
 ### R-AFB81: Back from the confirmation
@@ -609,6 +613,6 @@ test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::the_ssh_setup_pre
 
 ### R-V9CHH: The Usage Credits note
 
-The 24-hour suspension is Tensorlake's behavior, which the section reports.
+Changing the idle timeout in Settings → Hosts affects only Farhelm's own automatic suspension (R-AM9XZ).
 
 enforced_by: review

@@ -507,11 +507,12 @@ fn a_failed_key_test_stops_the_close_that_waited_for_it(cx: &mut TestAppContext)
 /// The switch authorizes creating billed sandboxes without a question, so R-TCJM8 has it save "only on helm
 /// acknowledgement" and show "only the stored choice": a switch that showed the clicked value while its save was out,
 /// or after a refusal, would claim an authorization the helm never stored. Its save must name only its own field, or it
-/// could undo a key saved in another form. Specified: with the account answered off, the switch is available and off,
-/// and the Usage Credits note is painted; turning it on sends `PUT /api/tensorlake` with only `create_without_asking:
-/// true`, under the preference row's key, and while that is out the switch still shows off, and a second press sends
-/// nothing and says why; the helm's answer turns it on; turning it off after that, refused, leaves it on with the
-/// helm's words under it; and Settings opened again reads the account again and shows the stored choice.
+/// could undo a key saved in another form. With the account answered off, the switch is available and off,
+/// and the Usage Credits note is visible and accessible. Turning the switch on sends only
+/// `create_without_asking: true` to `PUT /api/tensorlake` under the preference row's key. Until the helm
+/// acknowledges the change, the switch stays off and a second press sends nothing and says why. A refusal
+/// to turn it off again leaves it on with the helm's words under it. Reopening Settings reads the account
+/// again and shows the stored choice.
 #[gpui::test]
 fn the_create_without_asking_switch_shows_only_the_stored_choice(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -521,6 +522,10 @@ fn the_create_without_asking_switch_shows_only_the_stored_choice(cx: &mut TestAp
     assert_eq!(available(cx, ASK_ID), Some(true));
     assert_eq!(switch_on(cx, ASK_ID), Some(false));
     assert!(painted(cx).contains(USAGE_CREDITS_NOTE));
+    assert_eq!(
+        label_of(cx, "tensorlake-usage-note").as_deref(),
+        Some(USAGE_CREDITS_NOTE)
+    );
 
     press(cx, ASK_ID);
     let (id, body) = one_account_save(&mut helm);

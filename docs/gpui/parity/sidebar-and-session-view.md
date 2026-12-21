@@ -1581,18 +1581,18 @@ pending state is the session's operation key and the host's pushed phase, which 
 
 Case: owned suspended sessions keep Hosts visibility and mandatory whole-sandbox Delete.
 
-ported: the card's explanation and "Suspended outside Farhelm, noticed at", the 30-minute sentence, Stop, Restart and
-Replace unavailable while suspended, the row's Suspended badge, and "dev sandbox"; and, with skip on, the header's
-Delete helped by "… whole sandbox and everything in it, after you confirm (…)", its question with the warning (every
-session, sessions Farhelm does not list, the Resume hint, snapshots) and the sandbox's name, nothing sent before the
-answer, and "Delete session and sandbox" sending one `?delete_sandbox=true` and no session-lane Delete. The rail leaving
-the host out is the host rail's existing rule. A container Farhelm paused itself reads "Suspension noticed at …", never
-"Suspended from Farhelm", as in the old app: neither helm records when Farhelm's own pause of a container finished (the
-helm sends no `suspended_by_farhelm_at` for one), and the old card's container wording said a missing time names no
-outside actor. While the whole Delete runs, the row, the header and the scrim say the words the row's status chooses,
-"Stopping agent…" for a running agent even over a paused container, as the old app's `delete_progress_label` did for an
-environment Delete too. A real container run on 2026-11-16 reported both lines, and the old code at the reference commit
-confirmed each is the ported behavior.
+ported: the card's explanation and "Farhelm noticed the suspension at" (the old app said "Suspended outside Farhelm,
+noticed at"), the 30-minute sentence, Stop, Restart and Replace unavailable while suspended, the row's Suspended badge,
+and "dev sandbox"; and, with skip on, the header's Delete helped by "… whole sandbox and everything in it, after you
+confirm (…)", its question with the warning (every session, sessions Farhelm does not list, the Resume hint, snapshots)
+and the sandbox's name, nothing sent before the answer, and "Delete session and sandbox" sending one
+`?delete_sandbox=true` and no session-lane Delete. The rail leaving the host out is the host rail's existing rule. The
+helm now records a confirmed container pause's time and cause as it does for a sandbox (R-GHMEC), so a container Farhelm
+paused reads "You suspended it at …" and one paused outside Farhelm reads "Farhelm noticed the suspension at …"; the old
+app could not tell them apart. While the whole Delete runs, the row, the header and the scrim say the words the row's
+status chooses, "Stopping agent…" for a running agent even over a paused container, as the old app's
+`delete_progress_label` did for an environment Delete too. A real container run on 2026-11-16 reported both lines, and
+the old code at the reference commit confirmed each is the ported behavior.
 
 - crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs
   `a_suspended_sandboxs_delete_is_the_warned_whole_sandbox_delete`

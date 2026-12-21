@@ -37,8 +37,8 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   billing, last Delete removes it.
 - R-G5A4N: In a new sandbox, managed checkout uses the default checkout folder or else the sandbox home; Folder is fixed
   to the home, without Browse or recents.
-- R-1FQYB: Launching asks "Create a sandbox for this session?" with size, pricing and deletion warnings; Cancel creates
-  nothing.
+- R-1FQYB: Launching asks "Create a sandbox for this session?" with size, pricing, suspension, both idle timeouts and
+  deletion warnings. Cancel creates nothing.
 - R-NHF77: If the size changed since the question, the helm refuses before registering or creating; the launcher keeps
   the draft and re-asks.
 - R-H5QV0: On user launcher paths, only "Create Tensorlake sandboxes without asking" skips the sandbox question
@@ -48,8 +48,9 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   session-owned host and a name starting `farhelm-sess-<helm tag>-`.
 - R-KGN2Y: The helm creates the sandbox from a fresh prepared snapshot with a 30-minute idle timeout and automatic
   resume off, then connects normally.
-- R-NV79D: Session sandboxes are always created with a fixed 30-minute idle timeout, which the creation switch's help
-  explains.
+- R-NV79D: Tensorlake's idle timeout for session sandboxes is fixed at 30 minutes after disconnect. The creation
+  switch's note and the launcher's help for a new sandbox explain it alongside Farhelm's configurable timeout while
+  connected.
 - R-XVXMX: Sandbox launch progress names Preparing, Creating a sandbox, Starting Farhelm in the sandbox, then session
   launch, each with elapsed time; no placeholder session is shown.
 - R-EDWSR: The sandbox launch task belongs to the helm; closing a client cancels neither it nor its cleanup.
@@ -288,8 +289,8 @@ test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::new_sandbox_uses_glo
 ### R-1FQYB: The creation question
 
 The question **Create a sandbox for this session?** names the recipe, CPU, memory and disk, links Tensorlake pricing,
-and explains suspension, the idle timeout and irreversible file deletion. **Create and launch** confirms the size shown
-in the question.
+and explains suspension, both idle timeouts (R-NV79D) and irreversible file deletion. **Create and launch** confirms the
+size shown in the question.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_press_asks_before_creating_a_sandbox_with_cancel_focused,
@@ -337,9 +338,11 @@ review
 
 ### R-NV79D: A fixed idle timeout
 
-The creation switch's help covers both hosts and sessions.
+The note covers both hosts and sessions (R-V9CHH). The launcher's help for a new sandbox explains both timers for
+session sandboxes.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::sandbox_launch_help_distinguishes_the_two_idle_timeouts,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::setup_retry_on_a_leftover_session_owned_row_keeps_the_idle_timeout,
 review
 

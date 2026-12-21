@@ -113,6 +113,35 @@ fn entering_new_sandbox_chooses_the_first_built_recipe_and_names_the_missing_key
     assert_eq!(cx.debug_bounds("launcher-registration-note"), None);
 }
 
+/// The Host picker must show both idle timers and the closing deletion warning even when the user skips the
+/// creation question. Short help reports the full accessible text even when it cuts off the last few sentences,
+/// so check that the drawn paragraph uses the wider, unclamped form and fits inside the card.
+#[test]
+fn new_sandbox_help_keeps_both_timeouts_and_deletion_visible() {
+    super::view_tests::with_real_text_system(|cx| {
+        let (_helm, cx) = opened(cx, &usable());
+        pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+        assert_eq!(draft(cx).target, Some(sandbox("ready")));
+        let host = test_support::center(cx, "launcher-host");
+        cx.simulate_mouse_move(host, None, gpui::Modifiers::none());
+        test_support::advance(cx, crate::layers::HOVER_DELAY);
+        let help = test_support::frame(cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some("launcher-environment-help"))
+            .expect("hovering Host shows the environment help paragraph");
+        let words = help.label.as_deref().unwrap();
+        for part in [
+            "30 minutes by default",
+            "30 minutes without a Farhelm connection",
+            "Deleting the last session removes the sandbox and its files.",
+        ] {
+            assert!(words.contains(part), "{words}");
+        }
+        assert!(help.bounds.size.width > crate::theme::metrics::TOOLTIP_MAX_WIDTH);
+        assert_eq!(help.visible_bounds, help.bounds);
+    });
+}
+
 /// R-X40DV: after New sandbox, "Recipe lists its options with a cube mark and CPU and memory size", and "A recipe
 /// without a built snapshot is disabled with No snapshot yet". A disabled option that could still be chosen would only
 /// lead to a refused press. Specified: in New sandbox with a usable account, the open Recipe list shows `plain` as
@@ -277,12 +306,10 @@ fn the_create(sent: &[FakeCommand]) -> (&FakeCommand, Value) {
     (create, body)
 }
 
-/// R-1FQYB: the question "Create a sandbox for this session?" "names the recipe, CPU, memory and disk, links Tensorlake
-/// pricing, and explains suspension, the idle timeout and irreversible file deletion", and R-4PAGG: a prompt that warns
-/// of an unexpected risk "start[s] on Cancel". A sandbox bills from the moment it exists, so nothing may be sent before
+/// R-1FQYB and R-4PAGG. A sandbox bills from the moment it exists, so nothing may be sent before
 /// the user answers. Specified: a press in New sandbox on `ready` sends nothing and asks the question in the launcher,
 /// titled "Create a sandbox for this session?", naming "Recipe ready" and "2 CPU · 4 GB memory · 20 GB disk", with the
-/// old billing paragraph; its answers are Cancel and "Create and launch", focus on Cancel; its "Tensorlake pricing"
+/// billing terms and both idle timeouts. Its answers are Cancel and "Create and launch", focus on Cancel. The pricing
 /// link opens the pricing page, leaving the question up and nothing sent.
 #[gpui::test]
 fn a_press_asks_before_creating_a_sandbox_with_cancel_focused(cx: &mut TestAppContext) {
@@ -305,10 +332,11 @@ fn a_press_asks_before_creating_a_sandbox_with_cancel_focused(cx: &mut TestAppCo
     assert_eq!(
         name_of(cx, "sandbox-question-consequence").as_deref(),
         Some(
-            "The sandbox bills while running. Suspend preserves its processes and files and stops CPU and memory \
-             billing; snapshot storage still bills. Tensorlake suspends it after 30 minutes without a connection \
-             from Farhelm. Deleting its last session irreversibly removes the sandbox, every process, its files and \
-             snapshots."
+            "The sandbox bills while running. Suspend preserves its processes and files, and only snapshot storage \
+             bills while suspended. While Farhelm is connected, it suspends idle sandboxes after 30 minutes by \
+             default (you can change the delay or turn auto-suspend off in Settings → Hosts). Tensorlake suspends \
+             the idle sandbox after 30 minutes without a Farhelm connection. Deleting its last session irreversibly \
+             removes the sandbox, every process, its files and snapshots."
         )
     );
     assert_eq!(name_of(cx, "prompt-cancel").as_deref(), Some("Cancel"));

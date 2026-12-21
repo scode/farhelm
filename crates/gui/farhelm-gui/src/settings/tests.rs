@@ -2756,6 +2756,125 @@ fn the_terminal_section_offers_the_link_choices_with_their_risks(cx: &mut TestAp
     );
 }
 
+/// Read the closed picker's value independently of its menu. A custom duration has no corresponding preset.
+fn idle_value(cx: &mut VisualTestContext) -> String {
+    frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(super::choices::IDLE_ID))
+        .and_then(|node| node.value)
+        .expect("the idle picker shows a duration or Off")
+        .to_string()
+}
+
+/// The picker names the affected provider and exposes the billing warning independently of its short tooltip.
+/// Turning off the idle timer must leave other preferences intact. The pending write blocks configuration
+/// replacement and holds a close until the helm acknowledges it.
+#[gpui::test]
+fn idle_auto_suspend_saves_only_minutes_and_blocks_import_and_close(cx: &mut TestAppContext) {
+    use super::{choices::IDLE_ID, transfer};
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    click_section(cx, Section::Hosts);
+    into_view(cx, IDLE_ID);
+    assert_eq!(idle_value(cx), "30 minutes");
+    assert_eq!(
+        label(cx, IDLE_ID).as_deref(),
+        Some("Auto-suspend idle Tensorlake sandboxes")
+    );
+    let help = label(cx, "settings-idle-help").expect("the full note is accessible");
+    assert!(help.contains("saves immediately"));
+    assert!(help.contains("Snapshot storage still bills while suspended"));
+    click(cx, IDLE_ID);
+    let labels: Vec<_> = frame(cx)
+        .into_iter()
+        .filter(|node| node.role == Some(Role::MenuListOption))
+        .filter_map(|node| node.label.map(|label| label.to_string()))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Off",
+            "15 minutes",
+            "30 minutes",
+            "1 hour",
+            "2 hours",
+            "4 hours"
+        ]
+    );
+    click(cx, "settings-idle-auto-suspend-option-0");
+    let (id, body) = one_save(&mut helm);
+    assert_eq!(body, json!({"idle_auto_suspend_minutes": 0}));
+    assert_eq!(preference_work(cx), Some(Work::Save));
+    assert_eq!(idle_value(cx), "Off");
+    click_section(cx, Section::Transfer);
+    into_view(cx, transfer::IMPORT_ID);
+    click(cx, transfer::IMPORT_ID);
+    settle(cx);
+    assert!(
+        label(cx, transfer::OUTCOME_ID)
+            .unwrap()
+            .contains("Settings is still saving")
+    );
+    keys(cx, "escape");
+    assert!(any_open(cx));
+    push(
+        &mut helm,
+        &Preferences {
+            idle_auto_suspend_minutes: Some(0),
+            ..Default::default()
+        },
+        cx,
+    );
+    helm.reply(id, 204, None);
+    settle(cx);
+    assert!(!any_open(cx));
+}
+
+/// A refused preset must restore the exact duration set elsewhere. When the refusal interrupts a close on
+/// another page, the user needs to see both the restored value and the reason Settings stayed open.
+#[gpui::test]
+fn idle_auto_suspend_refusal_reveals_the_restored_custom_duration(cx: &mut TestAppContext) {
+    use super::choices::IDLE_ID;
+    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
+    cx.simulate_resize(size(px(720.), px(560.)));
+    settle(cx);
+    open_settings(cx);
+    click_section(cx, Section::Hosts);
+    assert!(
+        !shows_whole(cx, IDLE_ID, DIALOG_BODY),
+        "the picker starts below the fold"
+    );
+    into_view(cx, IDLE_ID);
+    push(
+        &mut helm,
+        &Preferences {
+            idle_auto_suspend_minutes: Some(47),
+            ..Default::default()
+        },
+        cx,
+    );
+    assert_eq!(idle_value(cx), "47 minutes");
+    click(cx, IDLE_ID);
+    click(cx, "settings-idle-auto-suspend-option-120");
+    let (id, body) = one_save(&mut helm);
+    assert_eq!(body, json!({"idle_auto_suspend_minutes": 120}));
+    assert_eq!(idle_value(cx), "2 hours");
+    click_section(cx, Section::Sessions);
+    keys(cx, "escape");
+    assert!(any_open(cx));
+    helm.reply(id, 503, Some(json!("fixture preference save refused")));
+    settle(cx);
+    assert_eq!(heading(cx).as_deref(), Some("Hosts"));
+    assert_eq!(idle_value(cx), "47 minutes");
+    assert!(shows_whole(cx, IDLE_ID, DIALOG_BODY));
+    assert!(shows_whole(cx, "settings-idle-error", DIALOG_BODY));
+    assert_eq!(
+        label(cx, "settings-idle-error").as_deref(),
+        Some("Could not save the auto-suspend setting. Try again.")
+    );
+    assert!(sent(&mut helm).is_empty());
+}
+
 /// The link choice is one field of the shared row, so a stale copy of another field is never written back, and the
 /// terminals follow only what the helm stores. Specified: a click on "Pass the click on only" sends
 /// `PUT /api/preferences` with only `{"terminal_link_click": "program"}` under the preference row's key and shows that

@@ -1856,40 +1856,74 @@ fn only_conclusive_fresh_statuses_let_suspend_go_ahead() {
     }
 }
 
-/// The card's diagnostics name who suspended the environment from the recorded completion, never an inferred timeout,
-/// and keep a provider's failed resume first. Specified, for both providers (word for word the old
-/// `suspended_detail`): a sandbox suspended outside Farhelm reads "Suspended outside Farhelm, noticed at <stamp>.
-/// Tensorlake suspends this sandbox after 30 minutes without a connection from Farhelm."; one Farhelm suspended reads
-/// "Suspended from Farhelm at <stamp>." with Tensorlake's failed resume first; a container reads "Suspension noticed at
-/// <stamp>." or "Resume failed: <reason>. Suspended from Farhelm at <stamp>.", each stamp in the viewer's zone (UTC
-/// here); and the host names read "dev sandbox",
-/// "dev container on Build machine", or "host 7" for a place the helm did not name.
+/// The same suspension reaches Hosts and the session card. Only the recorded completion establishes a cause.
+/// A legacy timestamp still dates the suspension, whereas a provider observation dates only its discovery.
+/// Keep Resume failures first and mention only the disconnected timeout applicable to this host.
 #[test]
 fn the_suspended_detail_and_the_names_are_the_providers() {
-    use farhelm_proto::ProviderKind;
-    let detail = |kind, by: Option<i64>, failed: Option<&str>| {
-        ProviderUi(kind)
-            .suspended_detail(HostSentence::new("detail"), 0, by, failed, Zone::UTC)
+    use farhelm_proto::SuspendCause;
+    for (kind, owned, failure, fallback) in [
+        (
+            "tensorlake",
+            true,
+            "Tensorlake could not resume the sandbox: quota. ",
+            " Tensorlake suspends this sandbox after 30 minutes without a Farhelm connection.",
+        ),
+        (
+            "tensorlake",
+            false,
+            "Tensorlake could not resume the sandbox: quota. ",
+            " On Usage Credits, Tensorlake suspends this sandbox after 24 hours without a Farhelm connection.",
+        ),
+        ("podman", true, "Resume failed: quota. ", ""),
+    ] {
+        let detail = |suspended_by_farhelm_at, suspend_cause| {
+            let mut host = crate::hosts::tests::host(
+                2,
+                kind,
+                HostStateView::Suspended {
+                    observed_at: 120_000,
+                    suspended_by_farhelm_at,
+                    suspend_cause,
+                    resume_failed: Some("quota".into()),
+                },
+            );
+            host.is_session_owned = owned;
+            crate::hosts::identity::phase::host_evidence(
+                HostSentence::new("detail"),
+                &host,
+                &|_| None,
+                Zone::UTC,
+            )
             .accessible_name()
             .to_string()
-    };
-    assert_eq!(
-        detail(ProviderKind::Tensorlake, None, None),
-        "Suspended outside Farhelm, noticed at 1970-01-01 00:00:00. Tensorlake suspends this sandbox after 30 \
-         minutes without a connection from Farhelm."
-    );
-    assert_eq!(
-        detail(ProviderKind::Tensorlake, Some(60_000), Some("quota")),
-        "Tensorlake could not resume the sandbox: quota. Suspended from Farhelm at 1970-01-01 00:01:00."
-    );
-    assert_eq!(
-        detail(ProviderKind::Podman, None, None),
-        "Suspension noticed at 1970-01-01 00:00:00."
-    );
-    assert_eq!(
-        detail(ProviderKind::Podman, Some(0), Some("paused")),
-        "Resume failed: paused. Suspended from Farhelm at 1970-01-01 00:00:00."
-    );
+        };
+        for (cause, message) in [
+            (
+                SuspendCause::User,
+                "You suspended it at 1970-01-01 00:01:00.",
+            ),
+            (
+                SuspendCause::StopAndSuspend,
+                "You suspended it with Stop and suspend at 1970-01-01 00:01:00.",
+            ),
+            (
+                SuspendCause::Idle,
+                "Farhelm suspended it automatically at 1970-01-01 00:01:00 because it was idle.",
+            ),
+            (
+                SuspendCause::Unknown,
+                "Suspended at 1970-01-01 00:01:00. Farhelm has no record of the reason.",
+            ),
+        ] {
+            assert_eq!(detail(Some(60_000), cause), format!("{failure}{message}"));
+        }
+        assert_eq!(
+            detail(None, SuspendCause::Unknown),
+            format!("{failure}Farhelm noticed the suspension at 1970-01-01 00:02:00.{fallback}")
+        );
+    }
+
     let sandbox = LaunchTarget::Environment {
         recipe: "dev".into(),
         place: Place::TensorlakeAccount,
@@ -1904,6 +1938,15 @@ fn the_suspended_detail_and_the_names_are_the_providers() {
         "dev container on Build machine"
     );
     assert_eq!(target_label(&container, None), "dev container on host 7");
+}
+
+/// Both timers default to 30 minutes. The host picker must explain which one Settings can change
+/// even when the user has disabled the creation question.
+#[test]
+fn sandbox_launch_help_distinguishes_the_two_idle_timeouts() {
+    let help = ProviderUi(farhelm_proto::ProviderKind::Tensorlake).launch_help();
+    assert!(help.contains("Settings → Hosts") && help.contains("30 minutes by default"));
+    assert!(help.contains("30 minutes without a Farhelm connection"));
 }
 
 // ---- Single-session actions across surfaces --------------------------------------------------------------------------
