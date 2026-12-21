@@ -267,9 +267,10 @@ fn an_open_row_menu_stays_open_and_follows_its_button_when_the_band_appears(
     cx: &mut TestAppContext,
 ) {
     let (_fake, cx) = window(cx);
-    // Leave room for the whole menu below the notice. Otherwise the bottom edge can stop the menu a few pixels
-    // before the button stops moving, depending on how the menu descriptions wrap.
-    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(1100.)));
+    // Menu descriptions wrap differently on macOS. Leave room for the whole panel to move
+    // so the window edge doesn't limit how far it can follow the button.
+    let height = gpui::px(1800.);
+    cx.simulate_resize(gpui::size(gpui::px(900.), height));
     test_support::settle(cx);
     test_support::click(cx, "session-menu-a");
     assert_eq!(
@@ -279,6 +280,7 @@ fn an_open_row_menu_stays_open_and_follows_its_button_when_the_band_appears(
     );
     let button = test_support::bounds(cx, "session-menu-a").top();
     let item = test_support::bounds(cx, "session-menu-rename").top();
+    let bottom = test_support::bounds(cx, "session-menu").bottom();
 
     cx.update(|_, cx| delete_notice::publish(Some(NOT_ARCHIVED.to_owned()), cx));
     test_support::settle(cx);
@@ -290,6 +292,10 @@ fn an_open_row_menu_stays_open_and_follows_its_button_when_the_band_appears(
     );
     assert!(any_layer(cx), "the menu is still open");
     assert_eq!(focused_id(cx).as_deref(), Some("session-menu-rename"));
+    assert!(
+        bottom + moved < height - gpui::px(4.),
+        "the menu needs room to move {moved:?} from a bottom edge at {bottom:?} in {height:?}"
+    );
     let followed = test_support::bounds(cx, "session-menu-rename").top() - item;
     assert!(
         (followed - moved).abs() < gpui::px(1.),
