@@ -7,4 +7,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `sandbox-create-flows.md` — Add host and New sandbox. (after `environment-create-consent.md`, `recipe-place-readiness.md`)
 - [pending] `launcher-recipe-build.md` — Build from the launcher. (after `sandbox-create-flows.md`)
 - [pending] `recipe-maintenance.md` — Maintain saved recipes. (after `recipe-place-readiness.md`, `launcher-recipe-build.md`)
-- [complete] `sandbox-idle-shells.md` — Idle suspension and shell tabs.
+- [landing 3572a5] `sandbox-idle-shells.md` — Idle suspension and shell tabs.
