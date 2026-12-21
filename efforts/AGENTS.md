@@ -36,6 +36,10 @@ each with ``Effort: `efforts/<slug>.md`.`` after any nested bullets and before a
 later ideas in the brief. An effort alone creates no obligation to write a TODO. It never suppresses review feedback.
 Only the actual scope of a Planned item or unlanded plan counts for that check.
 
+By default, research and investigation plans record findings and open questions in a dedicated section of the brief in
+their PR (`plans/.agents/planning.md`, "Planning: "plan to implement <TODO items>"") while plan review keeps control of
+`Status:`, direction changes, `## Review of <plan-slug>` and new TODOs.
+
 ## Reassessment
 
 Run `python3 -B scripts/todo-picker.py efforts`. The TODOs, plans and reports say where work stands. Don't copy their
