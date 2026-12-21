@@ -17,7 +17,7 @@ use crate::{
         prepared::PreparedSnapshot,
     },
 };
-use farhelm_proto::recipes::{BuildView, PrepareView, PreparedSnapshotView, SnapshotView};
+use farhelm_proto::recipes::{BuildView, PrepareView, SnapshotView};
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
@@ -159,18 +159,23 @@ impl RecipeBuilds {
         self.registry.lock().expect("build registry poisoned")
     }
 
-    /// The build fields of a recipe's view: its snapshot, the live build or
-    /// how the last one ended, and whether something awaits deletion.
-    pub(crate) fn view(
+    /// Both catalog replies and place rows derive from this account state.
+    /// Sample live membership once so cleanup can't report a builder or
+    /// preparer left behind while this same view shows its job running.
+    pub(crate) fn account_view(
         &self,
         name: &str,
         state: &RecipeState,
-    ) -> (Option<SnapshotView>, BuildView, bool) {
-        let live = self
-            .registry()
-            .active
-            .get(name)
-            .map(|active| *active.progress.borrow());
+    ) -> (farhelm_proto::TensorlakeRecipeDetails, bool) {
+        let (live, preparing) = {
+            let registry = self.registry();
+            let build = registry.active.get(name).map(|job| *job.progress.borrow());
+            let preparation = registry
+                .preparing
+                .get(name)
+                .map(|job| *job.progress.borrow());
+            (build, preparation)
+        };
         let build = match (live, state.build_started_at, &state.last_failure) {
             (Some(progress), _, _) => BuildView::Building {
                 step: progress.step,
@@ -184,13 +189,12 @@ impl RecipeBuilds {
             },
             (None, None, None) => BuildView::Idle,
         };
-        let preparing = self.registry().preparing.contains_key(name);
         let cleanup_pending = (live.is_none()
             && (state.builder_sandbox_id.is_some() || state.pending_create_at.is_some()))
-            || (!preparing
+            || (preparing.is_none()
                 && (state.preparer_sandbox_id.is_some()
                     || state.prepare_pending_create_at.is_some()))
-            || (live.is_none() && !preparing && !state.retired_snapshots.is_empty());
+            || (live.is_none() && preparing.is_none() && !state.retired_snapshots.is_empty());
         let snapshot = state.snapshot.as_ref().map(|snapshot| SnapshotView {
             id: snapshot.id.clone(),
             built_at: snapshot.built_at,
@@ -200,7 +204,40 @@ impl RecipeBuilds {
             claude_version: snapshot.claude_version.clone(),
             codex_version: snapshot.codex_version.clone(),
         });
-        (snapshot, build, cleanup_pending)
+
+        // A failed renewal doesn't discard the previous installation.
+        // Its freshness still follows the source that actually got built.
+        let preparation = match (
+            preparing,
+            state.prepare_started_at,
+            &state.last_prepare_failure,
+        ) {
+            (Some(p), _, _) => PrepareView::Preparing {
+                step: p.step,
+                started_at: p.started_at,
+            },
+            (None, Some(started_at), _) => PrepareView::Interrupted { started_at },
+            (None, None, Some(f)) => PrepareView::Failed {
+                step: f.step,
+                message: f.message.clone(),
+                at: f.at,
+            },
+            _ => PrepareView::Idle,
+        };
+        let source = snapshot.as_ref().map(|snapshot| snapshot.id.as_str());
+        let prepared = state
+            .prepared
+            .as_ref()
+            .map(|snapshot| snapshot.view(now_secs(), &self.helm_version, source));
+        (
+            farhelm_proto::TensorlakeRecipeDetails {
+                snapshot,
+                build,
+                prepared,
+                preparation,
+            },
+            cleanup_pending,
+        )
     }
 
     /// Whether a build of `name` is running.
@@ -352,41 +389,6 @@ impl RecipeBuilds {
             .cloned())
     }
 
-    /// Project preparation independently of explicit build progress. An old record
-    /// remains visible during renewal and after failure, with its real freshness.
-    pub(crate) fn preparation_view(
-        &self,
-        name: &str,
-        state: &RecipeState,
-    ) -> (Option<PreparedSnapshotView>, PrepareView) {
-        let live = self
-            .registry()
-            .preparing
-            .get(name)
-            .map(|active| *active.progress.borrow());
-        let preparation = match (live, state.prepare_started_at, &state.last_prepare_failure) {
-            (Some(p), _, _) => PrepareView::Preparing {
-                step: p.step,
-                started_at: p.started_at,
-            },
-            (None, Some(started_at), _) => PrepareView::Interrupted { started_at },
-            (None, None, Some(f)) => PrepareView::Failed {
-                step: f.step,
-                message: f.message.clone(),
-                at: f.at,
-            },
-            _ => PrepareView::Idle,
-        };
-        let source = state.snapshot.as_ref().map(|snapshot| snapshot.id.as_str());
-        (
-            state
-                .prepared
-                .as_ref()
-                .map(|snapshot| snapshot.view(now_secs(), &self.helm_version, source)),
-            preparation,
-        )
-    }
-
     /// A job can be admitted before the provider records its first step. Keep
     /// its place visible even if the cached provider list loses that place.
     pub(crate) fn active_places(&self) -> HashMap<String, Vec<farhelm_proto::Place>> {
@@ -414,63 +416,47 @@ impl RecipeBuilds {
     /// Settings reads shared durable state and this registry synchronously.
     /// The Place match and recipe-state layout are exhaustive provider homes;
     /// image existence belongs to actual reuse, never a list's probe fan-out.
-    /// The cached place check qualifies the fallback wording while a container
-    /// host cannot launch, even if its image records are still fresh.
+    /// An image can stay fresh after the recipe switches to an incompatible
+    /// base. Keep its history, but promise reuse only where a launch can use it.
     #[warn(clippy::wildcard_enum_match_arm)]
     pub(crate) fn place_view(
         &self,
         name: &str,
+        base: &farhelm_proto::recipes::RecipeBase,
         state: &RecipeState,
         place: farhelm_proto::Place,
         unavailable_reason: Option<String>,
     ) -> farhelm_proto::recipes::RecipePlaceView {
-        let (built_at, prepared_at, stale, present, building, step, failure, cleanup_pending) =
+        use farhelm_proto::RecipePlaceDetails;
+        let supported = base.supports(place.provider());
+        let (built_at, prepared_at, stale, building, step, failure, cleanup_pending, details) =
             match place {
                 farhelm_proto::Place::TensorlakeAccount => {
-                    let (building, step) = {
-                        let registry = self.registry();
-                        let step = registry
-                            .active
-                            .get(name)
-                            .map(|job| job.progress.borrow().step.label().to_owned())
-                            .or_else(|| {
-                                registry
-                                    .preparing
-                                    .get(name)
-                                    .map(|job| job.progress.borrow().step.label().to_owned())
-                            });
-                        (
-                            registry.active.contains_key(name)
-                                || registry.preparing.contains_key(name),
-                            step,
-                        )
+                    let (account, cleanup_pending) = self.account_view(name, state);
+                    // A one-line summary can show only one step. Keep both
+                    // jobs in details for clients that show them separately.
+                    let step = match (&account.build, &account.preparation) {
+                        (BuildView::Building { step, .. }, _) => Some(step.label().to_owned()),
+                        (_, PrepareView::Preparing { step, .. }) => Some(step.label().to_owned()),
+                        _ => None,
                     };
-                    let stale = state.prepared.as_ref().and_then(|prepared| {
-                        prepared.stale_reason(
-                            now_secs(),
-                            &self.helm_version,
-                            state.snapshot.as_ref().map(|image| image.id.as_str()),
-                        )
-                    });
-                    let failure = state
-                        .last_prepare_failure
-                        .as_ref()
-                        .map(|failure| failure.message.clone())
-                        .or_else(|| {
-                            state
-                                .last_failure
-                                .as_ref()
-                                .map(|failure| failure.message.clone())
-                        });
+                    let failure = match (&account.build, &account.preparation) {
+                        (_, PrepareView::Failed { message, .. })
+                        | (BuildView::Failed { message, .. }, _) => Some(message.clone()),
+                        _ => None,
+                    };
                     (
-                        state.snapshot.as_ref().map(|image| image.built_at),
-                        state.prepared.as_ref().map(|image| image.prepared_at),
-                        stale,
-                        state.prepared.is_some(),
-                        building,
+                        account.snapshot.as_ref().map(|image| image.built_at),
+                        account.prepared.as_ref().map(|image| image.prepared_at),
+                        account
+                            .prepared
+                            .as_ref()
+                            .and_then(|image| image.stale_reason),
+                        step.is_some(),
                         step,
                         failure,
-                        self.view(name, state).2,
+                        cleanup_pending,
+                        RecipePlaceDetails::Tensorlake(Box::new(account)),
                     )
                 }
                 farhelm_proto::Place::PodmanHost(host) => {
@@ -509,7 +495,7 @@ impl RecipeBuilds {
                     let failure = current
                         .and_then(|state| {
                             state.last_failure.as_ref().map(|reason| {
-                                if unavailable_reason.is_none()
+                                if supported && unavailable_reason.is_none()
                                     && state.last_failure_from_rebuild
                                     && state.image.is_some()
                                     && state.prepared.is_some()
@@ -530,32 +516,39 @@ impl RecipeBuilds {
                             state.prepared.as_ref().map(|image| image.prepared_at)
                         }),
                         stale,
-                        current.is_some_and(|state| state.prepared.is_some()),
                         building,
                         step,
                         failure,
                         cleanup_pending,
+                        RecipePlaceDetails::Podman,
                     )
                 }
             };
         let freshness = stale.map(|reason| {
-            match reason {
+            let (fact, next) = match reason {
                 farhelm_proto::recipes::PreparedStaleReason::FarhelmUpdated => {
-                    "Farhelm updated; preparation runs at next launch"
+                    ("Farhelm updated", "Preparation runs at next launch")
                 }
-                farhelm_proto::recipes::PreparedStaleReason::SnapshotRebuilt => {
-                    "the software image changed; preparation runs at next launch"
-                }
-                farhelm_proto::recipes::PreparedStaleReason::Expired => {
-                    "preparation is more than 24 hours old; it runs at next launch"
-                }
+                farhelm_proto::recipes::PreparedStaleReason::SnapshotRebuilt => (
+                    "The software image changed",
+                    "Preparation runs at next launch",
+                ),
+                farhelm_proto::recipes::PreparedStaleReason::Expired => (
+                    "Preparation is more than 24 hours old",
+                    "It runs again at next launch",
+                ),
+            };
+            if supported {
+                format!("{fact}. {next}")
+            } else {
+                fact.to_owned()
             }
-            .to_owned()
         });
         farhelm_proto::recipes::RecipePlaceView {
             recipe: name.to_owned(),
             place,
-            ready: built_at.is_some() && present && freshness.is_none(),
+            details,
+            ready: built_at.is_some() && prepared_at.is_some() && freshness.is_none(),
             building,
             reason: failure.or(freshness),
             unavailable_reason,

@@ -58,8 +58,10 @@ Tensorlake hosts in the tensorlake-hosts part.
 
 **The recipe list**
 
-- R-7Y32C: The recipe list shows each recipe's name, providers, base, package and tunnel counts and build status per
-  place, with Rebuild per place.
+- R-7Y32C: The list shows each recipe's name, supported providers, base, package and tunnel counts. The Tensorlake
+  account (even without an API key or a supported base) and each eligible container host (R-JGP9G) have separate rows
+  under the recipe, each with build status, readiness, any reason it is unavailable and the applicable build action
+  (R-S3PE0, R-M56KF, R-VBYPY).
 - R-JGP9G: Which container hosts get a per-place line follows fixed conditions (buildable, artifacts, failure, work,
   availability, cleanup) (list in detail).
 - R-S3PE0: A container host's Rebuild is disabled when the place is unavailable or the base cannot run there, with the
@@ -353,10 +355,12 @@ test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::an_old_l
 
 ### R-7Y32C: What the recipe list shows
 
-Settings → Recipes owns the catalog and editor, per-place readiness and Rebuild. The list shows each recipe's name,
-supported providers, base, package count, tunnel count and build status per place, with a Rebuild action per place.
+Settings → Recipes owns the catalog and editor. Each container host's Rebuild applies to that host alone. The account
+row shows snapshot status (R-T3ZJC) and explains a missing API key or an unsupported base even when there is no account
+entry in the place list.
 
 enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::summaries_follow_the_mockup,
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::account_actions_follow_the_pushed_place,
 test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::the_pushed_places_draw_a_line_per_container_place_with_its_hosts_name,
 test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::a_places_rebuild_is_accepted_under_the_recipes_key_and_the_push_shows_it_building
 

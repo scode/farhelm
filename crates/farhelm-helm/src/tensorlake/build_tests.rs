@@ -496,8 +496,13 @@ impl Fixture {
             .unwrap();
     }
 
+    /// Check what clients see, including interrupted work that has no live
+    /// task and therefore can't be observed through its progress channel.
     async fn build_view(&self) -> BuildView {
-        self.builds.view(RECIPE, &self.state().await).1
+        self.builds
+            .account_view(RECIPE, &self.state().await)
+            .0
+            .build
     }
 
     /// The sandbox IDs the model has under the builder's name.
@@ -647,7 +652,7 @@ async fn a_build_records_its_snapshot_and_leaves_nothing_else_billing() {
     );
     assert_eq!(f.build_view().await, BuildView::Idle);
     assert!(
-        !f.builds.view(RECIPE, &f.state().await).2,
+        !f.builds.account_view(RECIPE, &f.state().await).1,
         "nothing awaits cleanup"
     );
 }
@@ -1121,7 +1126,10 @@ async fn a_retired_snapshot_that_cannot_be_deleted_stays_listed_and_is_retried()
     let state = f.state().await;
     assert!(state.snapshot.is_some(), "the build itself succeeded");
     assert_eq!(state.retired_snapshots, std::slice::from_ref(&stuck));
-    assert!(f.builds.view(RECIPE, &state).2, "cleanup is pending");
+    assert!(
+        f.builds.account_view(RECIPE, &state).1,
+        "cleanup is pending"
+    );
     f.api.fail.lock().unwrap().clear();
     f.build().await;
     assert!(f.state().await.retired_snapshots.is_empty());
@@ -1308,7 +1316,7 @@ async fn a_build_cut_short_by_a_restart_reads_as_interrupted() {
         BuildView::Interrupted { started_at: 5 }
     );
     assert!(
-        f.builds.view(RECIPE, &f.state().await).2,
+        f.builds.account_view(RECIPE, &f.state().await).1,
         "the recorded builder awaits cleanup"
     );
 }
@@ -1711,7 +1719,10 @@ async fn a_failed_builder_record_leaves_the_builder_for_reconciliation() {
     );
     assert_eq!(state.builder_sandbox_id, None);
     assert!(state.pending_create_at.is_some(), "{state:?}");
-    assert!(f.builds.view(RECIPE, &state).2, "cleanup is pending");
+    assert!(
+        f.builds.account_view(RECIPE, &state).1,
+        "cleanup is pending"
+    );
     let unrecorded = f.builder_ids()[0].clone();
     assert_eq!(
         f.api.model().get(&unrecorded).unwrap().status,

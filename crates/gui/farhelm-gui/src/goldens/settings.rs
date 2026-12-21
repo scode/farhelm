@@ -2,7 +2,7 @@
 //! controls and an agent with no controls. `SCENES` in `mod.rs` names each scene and sets its viewport.
 
 use crate::focus::Mark;
-use crate::settings::SavedRecipeQuestion;
+use crate::settings::{SavedRecipeQuestion, account_place};
 use crate::{session, test_support};
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::ui_channel::{
@@ -632,6 +632,9 @@ pub(super) fn settings_recipes_rows_setup(state: &SceneState, window: &mut Windo
         state,
         crate::settings::Section::Recipes,
         SettingsFixture {
+            // The container-only base has no account history. It must
+            // still explain why Build snapshot is unavailable.
+            places: recipes.iter().take(2).map(account_place).collect(),
             recipes,
             ..SettingsFixture::default()
         },
@@ -643,8 +646,8 @@ pub(super) fn settings_recipes_rows_setup(state: &SceneState, window: &mut Windo
 /// Settings at Recipes with one recipe's per-place lines and a stale prepared snapshot, against the reference
 /// `settings-recipes`, whose stack had no recipe: `rust-dev`, built, whose prepared snapshot the helm reports expired;
 /// ready at `build-box` (a registered host, named from the hosts collection) with an older image awaiting cleanup; and
-/// building at a host the registry no longer lists ("Unavailable place"), whose Rebuild is unavailable. The Tensorlake
-/// account's place is pushed too and draws no line. No line shows an age, which the viewer's clock would move.
+/// building at a host the registry no longer lists ("Removed host"), whose Rebuild is unavailable. The Tensorlake
+/// account's place supplies the snapshot lines. No line shows an age, which the viewer's clock would move.
 pub(super) fn settings_recipes_places_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     let recipe = serde_json::json!({
         "name": "rust-dev",
@@ -669,6 +672,7 @@ pub(super) fn settings_recipes_places_setup(state: &SceneState, window: &mut Win
     let place = |place: serde_json::Value, fields: serde_json::Value| {
         let mut entry = serde_json::json!({
             "recipe": "rust-dev", "place": place, "ready": false, "building": false, "reason": null,
+            "details": {"provider":"podman"},
             "built_at": null, "prepared_at": null, "step": null, "cleanup_pending": false,
         });
         if let (Some(entry), Some(fields)) = (entry.as_object_mut(), fields.as_object()) {
@@ -677,10 +681,7 @@ pub(super) fn settings_recipes_places_setup(state: &SceneState, window: &mut Win
         entry
     };
     let places = vec![
-        place(
-            serde_json::json!({ "kind": "tensorlake_account" }),
-            serde_json::json!({ "ready": true }),
-        ),
+        account_place(&recipe),
         place(
             serde_json::json!({ "kind": "podman_host", "host": 7 }),
             serde_json::json!({ "ready": true, "built_at": 1_793_714_525, "cleanup_pending": true }),

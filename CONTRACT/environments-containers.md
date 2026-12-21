@@ -68,8 +68,8 @@ credentials in the environments-credentials part.
   Tensorlake.
 - R-Y88XN: Launches during a Rebuild at that host wait for its outcome (a failed Rebuild's error reaches them); later
   launches reuse the previous images if still fresh.
-- R-0YRVA: Rebuild swaps both images only when the new ones are ready; on failure the previous ones stay and the place
-  says new sessions use them.
+- R-0YRVA: Rebuild replaces both images only when the new ones are ready. On failure the previous images stay recorded.
+  A place that can still use them says new sessions use the previous image.
 - R-YQE0R: Farhelm may pull a recipe's image when it is missing, and the pinned managed Ubuntu base.
 - R-APDPJ: Unused superseded Farhelm-built images are removed; recipe deletion removes owned images; user-owned bases
   stay; checkpoint images cannot be a recipe base.

@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::Refused;
 use super::Section;
-use super::recipe_place_tests::places_state;
+use super::recipe_place_tests::{account_place, places_state};
 use super::recipe_tests::{answer_account, catalog, entry, idle, push};
 use super::recipes::Editor;
 use super::recipes::draft::Draft;
@@ -30,7 +30,7 @@ use crate::test_support::{bounds, click, focused_id, keys, settle};
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
-/// The gear's rail over a helm whose first snapshot pushes `recipes` as the catalog and no places, with Settings open
+/// The gear's rail over a helm whose first snapshot pushes `recipes` as the catalog and its account places, with Settings open
 /// at Recipes and its one read, the account's, answered with a saved API key.
 pub(super) fn show(
     cx: &mut TestAppContext,
@@ -39,7 +39,10 @@ pub(super) fn show(
     let (mut helm, cx, _gear) = open_rail_with(
         cx,
         &Preferences::default(),
-        vec![catalog(recipes), places_state(Vec::new())],
+        vec![
+            places_state(recipes.iter().map(account_place).collect()),
+            catalog(recipes),
+        ],
     );
     open_settings(cx);
     click(cx, section_button(Section::Recipes));

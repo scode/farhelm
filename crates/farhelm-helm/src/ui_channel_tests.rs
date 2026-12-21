@@ -2378,6 +2378,19 @@ async fn recipe_places_keep_usable_history_and_single_provider_places() {
     }
     let baseline: Vec<RecipePlaceView> =
         serde_json::from_value(served(&harness, "/api/recipe-places").await).unwrap();
+    // The missing key alone doesn't create a row for a shared or
+    // incompatible base. The sole supported account still explains itself.
+    let accounts: Vec<_> = baseline
+        .iter()
+        .filter(|view| view.place == Place::TensorlakeAccount)
+        .collect();
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].recipe, "sandbox");
+    assert!(accounts[0].unavailable_reason.is_some());
+    assert!(matches!(
+        accounts[0].details,
+        farhelm_proto::RecipePlaceDetails::Tensorlake(_)
+    ));
     assert!(
         !baseline
             .iter()
@@ -2388,6 +2401,7 @@ async fn recipe_places_keep_usable_history_and_single_provider_places() {
         .find(|view| view.recipe == "container" && view.place == Place::PodmanHost(local))
         .expect("the sole provider shows its check prerequisite");
     assert!(single.reason.is_none() && single.unavailable_reason.is_some());
+    assert_eq!(single.details, farhelm_proto::RecipePlaceDetails::Podman);
 
     // A recipe can retain a failure recorded before its current base was saved.
     for recipe in ["dev", "container", "sandbox"] {
@@ -2451,6 +2465,7 @@ async fn recipe_places_keep_usable_history_and_single_provider_places() {
     };
     let account = place("dev", Place::TensorlakeAccount).expect("usable account is shown");
     assert!(account.unavailable_reason.is_none());
+    assert!(place("container", Place::TensorlakeAccount).is_none());
     for recipe in ["dev", "container", "sandbox"] {
         let history = place(recipe, Place::PodmanHost(local)).expect("registered failure is shown");
         assert_eq!(
@@ -2469,6 +2484,132 @@ async fn recipe_places_keep_usable_history_and_single_provider_places() {
         commands.seen.lock().unwrap().is_empty(),
         "the list starts no checks"
     );
+}
+
+/// A missing key mustn't hide billed resources or the last job outcomes.
+/// The pushed account row and catalog must agree even when the build was
+/// interrupted and a failed renewal left a stale installation behind.
+#[farhelm_testtrace::test]
+async fn account_place_and_catalog_share_snapshot_and_job_state() {
+    use crate::tensorlake::{
+        build::{BuiltSnapshot, PrepareFailureRecord},
+        prepared::{PreparedInstallFacts, PreparedSnapshot},
+    };
+    use farhelm_proto::{
+        Place, RecipePlaceDetails, RecipePlaceView,
+        recipes::{BuildView, PrepareStep, PrepareView, PreparedStaleReason, RecipesView},
+    };
+
+    let (harness, commands, _, mut ws, collections) = recipes_helm().await;
+    let key = RecipePlaceView::key("dev", Place::TensorlakeAccount);
+    assert!(
+        snapshot_entries(&collections, Collection::RecipePlaces)
+            .iter()
+            .all(|entry| entry.key != key),
+        "no key or history yet"
+    );
+    harness
+        .store
+        .update_tensorlake_recipe_state("dev", |_, state| {
+            state.snapshot = Some(BuiltSnapshot {
+                id: "built".into(),
+                built_at: 100,
+                disk_gb: 20,
+                packages: vec!["git".into()],
+                ..Default::default()
+            });
+            state.prepared = Some(PreparedSnapshot {
+                id: "prepared".into(),
+                prepared_at: 200,
+                source_snapshot: "built".into(),
+                disk_gb: 20,
+                farhelm_version: "old-version".into(),
+                facts: PreparedInstallFacts {
+                    home: "/private-install".into(),
+                    farhelm_path: "/private-install/bin/farhelm".into(),
+                    state_dir: "/private-install/state".into(),
+                    farhelm_version: "old-version".into(),
+                },
+            });
+            state.last_prepare_failure = Some(PrepareFailureRecord {
+                step: PrepareStep::Installing,
+                message: "install failed".into(),
+                at: 300,
+            });
+            state.build_started_at = Some(400);
+            state.builder_sandbox_id = Some("private-builder".into());
+        })
+        .await
+        .unwrap()
+        .expect("dev exists");
+    harness.manager.events().bump();
+    let changes = changes_of(&mut ws, Collection::RecipePlaces).await;
+    let account: RecipePlaceView = entry_of(&changes.upsert, &key);
+    let wire = serde_json::to_string(&changes.upsert).unwrap();
+    assert!(!wire.contains("private-install") && !wire.contains("private-builder"));
+    assert!(account.unavailable_reason.is_some() && account.cleanup_pending);
+    assert!(!account.building && !account.ready);
+    assert_eq!(account.reason.as_deref(), Some("install failed"));
+    assert_eq!(
+        (account.built_at, account.prepared_at),
+        (Some(100), Some(200))
+    );
+    let RecipePlaceDetails::Tensorlake(details) = account.details else {
+        panic!("the account carries its own jobs");
+    };
+    assert_eq!(details.build, BuildView::Interrupted { started_at: 400 });
+    assert!(matches!(
+        details.preparation,
+        PrepareView::Failed {
+            step: PrepareStep::Installing,
+            ..
+        }
+    ));
+    assert_eq!(details.snapshot.as_ref().unwrap().packages, ["git"]);
+    assert_eq!(
+        details.prepared.as_ref().unwrap().stale_reason,
+        Some(PreparedStaleReason::FarhelmUpdated)
+    );
+
+    let catalog: RecipesView =
+        serde_json::from_value(served(&harness, "/api/tensorlake/recipes").await).unwrap();
+    let recipe = catalog
+        .recipes
+        .iter()
+        .find(|recipe| recipe.name == "dev")
+        .unwrap();
+    assert_eq!(recipe.snapshot, details.snapshot);
+    assert_eq!(recipe.prepared, details.prepared);
+    assert_eq!(recipe.build, details.build);
+    assert_eq!(recipe.preparation, details.preparation);
+    assert_eq!(recipe.cleanup_pending, account.cleanup_pending);
+
+    // Changing providers stops future builds here. It can't hide the
+    // earlier jobs or release the account's cleanup obligation.
+    let mut save = crate::environment::recipes::tests_support::save();
+    save.base = farhelm_proto::recipes::RecipeBase::ContainerImage {
+        reference: "ubuntu:24.04".into(),
+        user: "dev".into(),
+    };
+    assert_eq!(
+        http(
+            &harness,
+            "PUT",
+            "/api/tensorlake/recipes/dev",
+            serde_json::to_value(save).unwrap()
+        )
+        .await,
+        StatusCode::OK
+    );
+    let places: Vec<RecipePlaceView> =
+        serde_json::from_value(served(&harness, "/api/recipe-places").await).unwrap();
+    let retained = places
+        .iter()
+        .find(|row| row.recipe == "dev" && row.place == Place::TensorlakeAccount)
+        .unwrap();
+    assert_eq!(retained.details, RecipePlaceDetails::Tensorlake(details));
+    assert!(retained.cleanup_pending && retained.unavailable_reason.is_some());
+    assert!(commands.seen.lock().unwrap().is_empty());
 }
 
 /// The recipe catalog is pushed too, so an edit made outside the channel

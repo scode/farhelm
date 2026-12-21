@@ -103,6 +103,8 @@ mod recipe_leave_tests;
 #[cfg(test)]
 mod recipe_place_tests;
 #[cfg(test)]
+pub(crate) use recipe_place_tests::account_place;
+#[cfg(test)]
 mod recipe_tests;
 mod recipes;
 mod voice;

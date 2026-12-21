@@ -349,7 +349,7 @@ mod tests {
         expire(&helm, &mut timers, &mut checks).await;
         let error = completed(&helm, host, &mut checks).await.unwrap_err();
         assert!(
-            format!("{error:#}").contains("no Tensorlake API key"),
+            format!("{error:#}").contains("No Tensorlake API key"),
             "{error:#}"
         );
         timers.finished(&helm.state, Ok((host, Err(error))));

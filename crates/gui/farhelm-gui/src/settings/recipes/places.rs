@@ -1,36 +1,13 @@
-//! A recipe row's per-place lines: how the recipe stands at each place other than the Tensorlake account (each container
-//! host, today), with a Rebuild per place.
+//! Each recipe's place rows use the same push, including places with no host.
 //!
-//! R-7Y32C: "The list shows each recipe's name, supported providers, base, package count, tunnel count and build status
-//! per place, with a Rebuild action per place" ("Settings → Recipes owns the catalog and editor, per-place readiness
-//! and Rebuild"); R-BB9ZC ("Rebuild is a required provider operation that returns once the work is admitted or
-//! joined"). Ported from the old app's `RecipePlaces` (`containers_settings.rs`) and its reads in
-//! `api/environments.rs`, at reference commit `24bc0580`. Here's the TLDR:
+//! The helm decides visibility (R-JGP9G), freshness and which work is running. Settings never
+//! reads the catalog's compatibility fields for those facts. A failed places read replaces
+//! the host lines with an error. Keep the last account status so an interrupted build or
+//! pending cleanup stays visible while the user retries the read.
 //!
-//! - **The lines are the pushed places.** The helm pushes the `recipe_places` collection, the entries
-//!   `GET /api/recipe-places` serves. The helm uses local records and cached checks to hide unready places with no
-//!   recipe history or work when the base can run on more than one provider. Its read starts no check and the helm re-reads
-//!   it after every change it announces and after each command. Every row draws its lines from the store, so a place's
-//!   build moves on screen while the section stays shown. Before the push (decided by the migration's orchestrator on
-//!   2026-11-15) the section read the places whenever it was shown, after an accepted Rebuild, and when a pushed host's
-//!   finished Podman check changed; nothing reads them now. A collection the store has not installed makes every row
-//!   say "Reading per-place builds…", and one the helm could not read puts its reason in every row, as a failed read
-//!   did in the old rows. Unlike the catalog, whose rows stay when the helm cannot read it, an unreadable places
-//!   collection drops every line for its reason, though the store still holds the last entries: that is deliberate, as
-//!   the old rows showed only the failed read's reason, and it offers no Retry loading of its own. Only places whose
-//!   provider has per-place words get a line ([`crate::environment_ui::ProviderUi::recipe_place`]): the Tensorlake
-//!   account's place is reported by the row's built-snapshot and prepared-snapshot lines instead.
-//! - **A place's words follow its host's check through the push.** A place's reason comes from its host's Podman
-//!   check. The helm announces a check's start and its end (`PodmanPlaces::announce` in the helm's
-//!   `environment/podman_probe.rs`), and every announced change re-runs every pushed read, the places' included, whose
-//!   reasons come from that same check cache. So a finished check reaches the lines with the next push, and the section
-//!   watches no hosts for it, as it did while the places were read.
-//! - **A place's name is the host's.** The old rows took it from `GET /api/environment-places`, whose read also asked
-//!   the helm to check every container host that was never checked. Here it comes from the pushed hosts collection,
-//!   by the place's host id, through the one rule every host name follows ([`crate::hosts::identity::display_name`]),
-//!   so naming a place starts no check, and a place reads as its host does everywhere else in the app (the local host
-//!   as "Local (this machine)", where the old row said "this machine"). A place whose host is no longer registered
-//!   says "Unavailable place", as the old row did for a place it could not name.
+//! Host names follow the pushed registry, so naming a place starts no Podman check. A
+//! removed host can still have outstanding work or resources to clean up.
+//!
 //! - **Checks, once per opening.** As the old section did on opening, the section asks the helm, once per opening of
 //!   Settings, to check every host that can hold containers (`POST /api/hosts/<id>/podman-probe`, which the helm
 //!   answers at once and runs in the background), so a place does not say "this host needs a Podman check" for good.
@@ -44,17 +21,18 @@
 //!   ([`crate::environment_ui::ProviderUi::recipe_place`]).
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
-use farhelm_proto::RecipePlaceView;
-use farhelm_proto::recipes::{RecipeBase, RecipeView};
+use farhelm_proto::recipes::{BuildView, PrepareView, RecipeBase, RecipeView};
 use farhelm_proto::ui_channel::{Availability, Collection, HostView};
+use farhelm_proto::{RecipePlaceView, TensorlakeRecipeDetails};
 use gpui::{
-    App, Context, Div, ElementId, InteractiveElement as _, ParentElement as _, Role, Stateful,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, Context, Div, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    div, px,
 };
 
 use super::{Recipes, choices};
 use crate::components::{Button, HoverHelp, Tier};
-use crate::environment_ui::ProviderUi;
+use crate::environment_ui::{ProviderUi, RecipePlaceUi, RecipePlaceWords};
 use crate::host_text::{HostSentence, HostText};
 use crate::local_time::{self, Zone};
 use crate::operations::{Command, OpKey, Work};
@@ -81,9 +59,8 @@ fn rebuild_command(name: &str, place: farhelm_proto::Place) -> Result<Command, P
 pub(super) enum Places {
     /// No snapshot installed the collection yet (or the window is inert): every row says it is reading.
     Unknown,
-    /// The helm could not read the places: every row shows its reason in place of its lines, as a failed read did in
-    /// the old rows.
-    Unreadable(HostText),
+    /// Keep the last account status visible during a failed refresh.
+    Unreadable(HostText, Vec<RecipePlaceView>),
     /// Every recipe's places, in the helm's order.
     Listed(Vec<RecipePlaceView>),
 }
@@ -94,40 +71,76 @@ pub(super) fn places(cx: &App) -> Places {
         return Places::Unknown;
     };
     let collections = store.read(cx).collections();
+    let rows = || {
+        collections
+            .ordered::<RecipePlaceView>()
+            .into_iter()
+            .cloned()
+            .collect()
+    };
     match collections
         .meta(Collection::RecipePlaces)
         .map(|meta| &meta.availability)
     {
         None => Places::Unknown,
         Some(Availability::Unavailable { error }) => {
-            Places::Unreadable(HostText::from_host(error.as_str()))
+            Places::Unreadable(HostText::from_host(error.as_str()), rows())
         }
-        Some(Availability::Available) => Places::Listed(
-            collections
-                .ordered::<RecipePlaceView>()
-                .into_iter()
-                .cloned()
-                .collect(),
-        ),
+        Some(Availability::Available) => Places::Listed(rows()),
     }
 }
 
-/// The places with a line that the pushed places show building, each as its recipe and its host's id, which settle the
-/// recipe's last refusal when one starts, as its snapshot starting to build does ([`super::settle_refusals`]). A place's
-/// preparation counts, since the pushed place does not tell it from a build. Only places that get a line count: the
-/// Tensorlake account's `building` is also true while a preparation runs, which a launch elsewhere starts and which says
-/// nothing about a refused Build snapshot. `None` while the places are not known (not pushed yet, or unreadable): which
-/// of them builds is unknown then, not none of them.
-pub(super) fn building_places(cx: &App) -> Option<Vec<(String, i64)>> {
-    match places(cx) {
-        Places::Listed(places) => Some(
-            places
-                .into_iter()
-                .filter(|place| place.building && has_line(place))
-                .filter_map(|place| Some((place.recipe, place.place.host()?)))
-                .collect(),
-        ),
-        Places::Unknown | Places::Unreadable(_) => None,
+/// Clear a refusal only on a new build. The account's shared building
+/// flag includes lazy preparation, which says nothing about a refused
+/// Build snapshot. An unreadable push leaves the previous starts intact.
+pub(super) fn building_places(cx: &App) -> Option<std::collections::HashSet<super::Source>> {
+    let Places::Listed(places) = places(cx) else {
+        return None;
+    };
+    Some(
+        places
+            .into_iter()
+            .filter(|place| match ProviderUi::recipe_place(&place.details) {
+                RecipePlaceUi::Snapshots(details) => {
+                    matches!(details.build, BuildView::Building { .. })
+                }
+                RecipePlaceUi::Image(_) => place.building,
+            })
+            .map(|place| (place.recipe, place.place))
+            .collect(),
+    )
+}
+
+/// All the lines in one frame use the same clock and pulse.
+#[derive(Clone, Copy)]
+pub(super) struct RowTime {
+    pub(super) pulse: f32,
+    pub(super) now: Option<i64>,
+    pub(super) zone: Zone,
+}
+
+impl Places {
+    /// Hold the pulse and age clock only for lines that will be drawn.
+    /// Image rows show fixed timestamps and have no running dot.
+    pub(super) fn timing(&self, shown: &[RecipeView]) -> (bool, bool) {
+        let places = match self {
+            Self::Unknown => return (false, false),
+            Self::Listed(places) | Self::Unreadable(_, places) => places,
+        };
+        let (mut running, mut ages) = (false, false);
+        for place in places {
+            match ProviderUi::recipe_place(&place.details) {
+                RecipePlaceUi::Snapshots(details) => {
+                    if let Some(recipe) = shown.iter().find(|recipe| recipe.name == place.recipe) {
+                        running |= matches!(details.build, BuildView::Building { .. })
+                            || matches!(details.preparation, PrepareView::Preparing { .. });
+                        ages |= super::prepared::shows_age(recipe, details);
+                    }
+                }
+                RecipePlaceUi::Image(_) => {}
+            }
+        }
+        (running, ages)
     }
 }
 
@@ -155,50 +168,205 @@ impl Recipes {
         cx.notify();
     }
 
-    /// The per-place part of `recipe`'s row from the pushed `places`: "Reading per-place builds…" until the store has
-    /// them, the helm's reason while it cannot read them, or a line per place whose provider has per-place words, in
-    /// the helm's order. `in_flight` says whether the recipe's key has work out, which makes every Rebuild of it busy;
-    /// `zone` is the viewer's, for the times the lines give.
+    /// Keep the account's two status regions and action together after
+    /// the host lines. A place only needs a host in the image layout.
     pub(super) fn place_lines(
         &self,
         recipe: &RecipeView,
         places: &Places,
         in_flight: bool,
-        zone: Zone,
+        time: RowTime,
         cx: &Context<Self>,
-    ) -> Vec<Stateful<Div>> {
-        let palette = theme::palette(cx);
+    ) -> Vec<AnyElement> {
         let name = recipe.name.as_str();
-        match places {
-            Places::Unknown => vec![
-                choices::outcome_line(
-                    format!("recipe-{name}-places-reading"),
-                    Role::Status,
-                    theme::color(palette.fg_1),
-                )
-                .aria_label("Checking container host builds…")
-                .child("Checking container host builds…"),
-            ],
-            Places::Unreadable(reason) => vec![choices::failure_outcome(
-                format!("recipe-{name}-places-error"),
-                reason,
-                cx,
-            )],
-            Places::Listed(places) => places
-                .iter()
-                .filter(|place| place.recipe == name)
-                .filter_map(|place| self.place_line(place, &recipe.base, in_flight, zone, cx))
-                .collect(),
+        let mut lines = Vec::new();
+        let stale = matches!(places, Places::Unreadable(..));
+        let places = match places {
+            Places::Unknown => {
+                return vec![
+                    choices::outcome_line(
+                        format!("recipe-{name}-places-reading"),
+                        Role::Status,
+                        theme::color(theme::palette(cx).fg_1),
+                    )
+                    .aria_label("Checking recipe builds…")
+                    .child("Checking recipe builds…")
+                    .into_any_element(),
+                ];
+            }
+            Places::Unreadable(reason, kept) => {
+                lines.push(
+                    choices::failure_outcome(format!("recipe-{name}-places-error"), reason, cx)
+                        .into_any_element(),
+                );
+                kept
+            }
+            Places::Listed(places) => places,
+        };
+        let mut account = None;
+        for place in places.iter().filter(|place| place.recipe == name) {
+            match ProviderUi::recipe_place(&place.details) {
+                RecipePlaceUi::Snapshots(details) => account = Some((place, details)),
+                RecipePlaceUi::Image(words) => {
+                    if !stale
+                        && let Some(line) =
+                            self.image_line(place, words, &recipe.base, in_flight, time.zone, cx)
+                    {
+                        lines.push(line.into_any_element());
+                    }
+                }
+            }
         }
+        // No retained account after a failed read is not evidence that
+        // the recipe has never been built.
+        if !stale || account.is_some() {
+            lines.extend(self.snapshot_lines(recipe, account, in_flight, time, cx));
+        }
+        lines
     }
 
-    /// One place's line (the old `.recipe-row-status`): the place's name, its state in the provider's words or the
-    /// helm's reason, the running step, when it was prepared or built (the viewer's local time), pending cleanup, and
-    /// its Rebuild. `None` for a place whose provider has no per-place words, or that names no host to call it by and to
-    /// tell it apart (no provider with per-place words has such a place).
-    fn place_line(
+    /// Explain prerequisites and unsupported bases even without an account
+    /// entry. An absent entry never enables Build.
+    fn snapshot_lines(
+        &self,
+        view: &RecipeView,
+        account: Option<(&RecipePlaceView, &TensorlakeRecipeDetails)>,
+        in_flight: bool,
+        time: RowTime,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let RowTime { pulse, now, zone } = time;
+        let name = &view.name;
+        let palette = theme::palette(cx);
+        const EMPTY: TensorlakeRecipeDetails = TensorlakeRecipeDetails {
+            snapshot: None,
+            build: BuildView::Idle,
+            prepared: None,
+            preparation: PrepareView::Idle,
+        };
+        let details = account.map_or(&EMPTY, |(_, details)| details);
+        let unavailable = account.and_then(|(place, _)| place.unavailable_reason.as_ref());
+        let mut status = super::snapshot_status(
+            view,
+            details,
+            account.is_some_and(|(place, _)| place.cleanup_pending),
+            zone,
+        );
+        if let Some(first) = status.lines.first_mut() {
+            super::at_snapshot_place(first);
+        }
+        // The account read and the places push can arrive in either order.
+        // Give one set of directions when we know the key is missing, and
+        // don't infer a missing key just because the account row is absent.
+        let key_set = self.api_key_set(cx);
+        let show_key_hint = key_set == Some(false) && unavailable.is_none();
+        if let Some(reason) = unavailable {
+            status.lines.push(super::Line {
+                key: "availability",
+                tone: super::Tone::Warning,
+                words: vec![super::Words::Host(HostText::from_host(reason.clone()))],
+                running: false,
+            });
+        } else if account.is_none()
+            && key_set == Some(true)
+            && status.action.is_some()
+            && let Some(provider) = ProviderUi::SNAPSHOTS.account_place()
+        {
+            status.lines.push(super::Line::app(
+                "availability",
+                super::Tone::Warning,
+                format!("The {provider} account is unavailable."),
+            ));
+        }
+        // Each line's sentence is made once: drawn in its line, and named in the region's label below.
+        let sentences: Vec<HostSentence> = status
+            .lines
+            .iter()
+            .map(|line| line.sentence(format!("recipe-{name}-snapshot-{}", line.key)))
+            .collect();
+        let accessible: Vec<String> = sentences
+            .iter()
+            .map(|sentence| sentence.accessible_name().to_string())
+            .collect();
+        let lines = status
+            .lines
+            .iter()
+            .zip(sentences)
+            .map(|(line, sentence)| super::status_line(line, sentence, pulse, cx));
+        // `.recipe-row-snapshot`: one status region per recipe, named for it, so assistive technology reads the whole
+        // status as one.
+        let snapshot = div()
+            .id(ElementId::Name(format!("recipe-{name}-snapshot").into()))
+            .role(Role::Status)
+            .aria_label(SharedString::from(format!(
+                "Snapshot of {name}: {}",
+                accessible.join(". ")
+            )))
+            .flex()
+            .flex_col()
+            .gap(px(super::LINE_GAP))
+            .min_w_0()
+            .children(lines);
+        // `.recipe-row-prepared`: preparation is a status region of its own, apart from the build, as in the old row.
+        let mut prepared = super::prepared::prepared_status(view, details, now, zone);
+        super::at_snapshot_place(&mut prepared);
+        let prepared_sentence = prepared.sentence(format!("recipe-{name}-prepared-line"));
+        let prepared = div()
+            .id(ElementId::Name(format!("recipe-{name}-prepared").into()))
+            .role(Role::Status)
+            .aria_label(SharedString::from(format!(
+                "Preparation of {name}: {}",
+                prepared_sentence.accessible_name()
+            )))
+            .min_w_0()
+            .child(super::status_line(&prepared, prepared_sentence, pulse, cx));
+        let actions = status.action.map(|action| {
+            let weak = cx.weak_entity();
+            let label = format!("{} for {name}", action.label());
+            let building = name.to_owned();
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(super::ACTIONS_GAP))
+                .mt(px(super::ACTIONS_MARGIN))
+                .child(
+                    Button::new(
+                        format!("recipe-build-{name}"),
+                        action.label(),
+                        HoverHelp::tooltip(action.help()).beside_list(false),
+                        Role::Button,
+                    )
+                    .accessible_name(label)
+                    .tier(Tier::Neutral)
+                    .disabled(key_set != Some(true) || unavailable.is_some() || account.is_none())
+                    .busy(in_flight)
+                    .on_click(move |_, _, cx| {
+                        let _ = weak.update(cx, |section, cx| section.build(&building, cx));
+                    }),
+                )
+                .children(show_key_hint.then(|| {
+                    div()
+                        .id(ElementId::Name(format!("recipe-{name}-key-hint").into()))
+                        .role(Role::Status)
+                        .aria_label(super::NO_KEY)
+                        .text_size(metrics::TEXT_SM)
+                        .text_color(theme::color(palette.fg_2))
+                        .child(super::NO_KEY)
+                }))
+        });
+
+        let mut lines = vec![snapshot.into_any_element(), prepared.into_any_element()];
+        lines.extend(actions.map(IntoElement::into_any_element));
+        lines
+    }
+
+    /// Image history can outlive the host. Its stable ID still names the
+    /// row while cleanup is pending, even after the registry drops its name.
+    fn image_line(
         &self,
         place: &RecipePlaceView,
+        words: RecipePlaceWords,
         base: &RecipeBase,
         in_flight: bool,
         zone: Zone,
@@ -207,8 +375,9 @@ impl Recipes {
         let palette = theme::palette(cx);
         let kind = place.place.provider();
         let provider = ProviderUi(kind);
-        let words = provider.recipe_place()?;
-        // The host id names the line's elements: unique among a recipe's places, and stable across reads.
+        // Per-host history survives a base switch. Fresh images on that host
+        // don't make the new base runnable there.
+        let base_supported = base.supports(kind);
         let at = place.place.host()?;
         let id = format!("recipe-{}-place-{at}", place.recipe);
         let name = place_name(at, cx);
@@ -219,6 +388,7 @@ impl Recipes {
             // The helm's reason (a host's Podman check, a failed build), which may quote a host.
             Some(reason) => sentence.host(&HostText::from_host(reason.clone())),
             None if place.building => sentence.text(words.building),
+            None if !base_supported => sentence.text(provider.recipe_base_unsupported()),
             None if place.ready => sentence.text(words.ready),
             None => sentence.text(words.not_built),
         };
@@ -241,9 +411,6 @@ impl Recipes {
             .text(format!("Rebuild {} on ", place.recipe))
             .host(&name)
             .accessible_name();
-        // A stored place can outlive the base that built there. It still
-        // explains the old build, while Rebuild must use the current base.
-        let base_supported = base.supports(kind);
         let rebuild_help = place.unavailable_reason.as_ref().map_or_else(
             || {
                 HoverHelp::tooltip(if base_supported {
@@ -288,13 +455,7 @@ impl Recipes {
     }
 }
 
-/// Whether `place` gets a line in its recipe's row: its provider has per-place words
-/// ([`crate::environment_ui::ProviderUi::recipe_place`]).
-fn has_line(place: &RecipePlaceView) -> bool {
-    ProviderUi(place.place.provider()).recipe_place().is_some()
-}
-
-/// The name of the place's host `host` as the pushed hosts collection has it, or "Unavailable place" for a host that
+/// The name of the place's host `host` as the pushed hosts collection has it, or "Removed host" for a host that
 /// is not registered any more. Host text, as every host name is.
 fn place_name(host: i64, cx: &Context<Recipes>) -> HostText {
     session::current_store(cx)

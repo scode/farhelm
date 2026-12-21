@@ -63,7 +63,7 @@ pub enum ProviderKind {
 /// The durable location of a provider's artifacts and environments.
 /// Host IDs use the helm registry's i64 representation. Keeping the provider
 /// inside the place prevents a target from pairing a host with another provider.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "host", rename_all = "snake_case")]
 pub enum Place {
     #[serde(rename = "tensorlake_account")]
@@ -263,12 +263,36 @@ impl LaunchTarget {
     }
 }
 
-/// Readiness projected from recorded per-place state and the shared build job.
-/// Timestamps use epoch seconds. Resource IDs and installation facts stay private.
+/// A software build and a lazy installation can run independently. Keep both
+/// outcomes and the snapshots they left behind, even on an unavailable account.
+/// The catalog's snapshot fields carry these same values.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TensorlakeRecipeDetails {
+    pub snapshot: Option<crate::recipes::SnapshotView>,
+    pub build: crate::recipes::BuildView,
+    pub prepared: Option<crate::recipes::PreparedSnapshotView>,
+    pub preparation: crate::recipes::PrepareView,
+}
+
+/// The account has two separate jobs. Podman's one job and image ages fit
+/// the shared fields, so a host row needs no snapshot payload.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "provider", rename_all = "snake_case")]
+pub enum RecipePlaceDetails {
+    Tensorlake(Box<TensorlakeRecipeDetails>),
+    Podman,
+}
+
+/// Readiness projected from recorded per-place state and the shared build registry.
+/// Timestamps use epoch seconds. Only the account exposes snapshot IDs, as in
+/// the catalog. Installation paths stay private for every provider.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecipePlaceView {
     pub recipe: String,
     pub place: Place,
+    pub details: RecipePlaceDetails,
+    /// Freshness at the last read. Availability and support for the current
+    /// recipe base are separate conditions for using the artifact.
     pub ready: bool,
     pub building: bool,
     /// Build failure or artifact freshness. Neither expresses place availability.

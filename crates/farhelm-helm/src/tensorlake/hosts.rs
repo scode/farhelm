@@ -665,7 +665,7 @@ impl Tensorlake {
             .map_err(|_| "Farhelm could not read its Tensorlake settings".to_string())?;
         config
             .api_key()
-            .ok_or_else(|| "no Tensorlake API key is saved in Settings → Tensorlake".to_string())
+            .ok_or_else(|| "No Tensorlake API key is saved in Settings → Tensorlake".to_string())
     }
 }
 

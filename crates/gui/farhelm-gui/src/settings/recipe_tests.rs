@@ -1,8 +1,6 @@
-//! Tests of Settings → Recipes: the row's words from a recipe's view alone (its summary and its snapshot status, ported
-//! from the old list's own unit tests), and, over the helm client's fake, the rows drawn from the pushed catalog and
-//! redrawn by its pushes, the Tensorlake account read the section shares with the API key forms, a catalog the helm
-//! could not read and its Retry loading, and the snapshot build with its accepted reply, its refusal and its API-key
-//! gate.
+//! Settings → Recipes tests. Pure status tests pair a recipe definition with
+//! its account history. The fake helm tests push both collections, exercise
+//! the API key gate, and follow builds and failed reads through recovery.
 //!
 //! The dialog is opened from the gear as in the dialog's own tests (`super::tests`), whose helpers these share. Every
 //! step ends in one of the shared harness's step helpers, so the focus and layer invariants are checked after each.
@@ -20,7 +18,7 @@ use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::Section;
-use super::recipe_place_tests::places_state;
+use super::recipe_place_tests::{account_place, places_state, push_places};
 use super::recipes::{self, BuildAction, SnapshotStatus, Tone, line_texts, summary};
 use super::tests::{
     available, drawn, fill, label_of, open_rail, open_rail_with, open_settings, painted,
@@ -37,7 +35,18 @@ use crate::test_support::{advance, click, frame, meta, settle};
 /// [`recipes::snapshot_status`] with times in UTC: only the built line's time depends on the viewer's zone, and the
 /// tests that pin another zone say so.
 fn snapshot_status(view: &RecipeView) -> SnapshotStatus {
-    recipes::snapshot_status(view, Zone::UTC)
+    recipes::snapshot_status(view, &details(view), view.cleanup_pending, Zone::UTC)
+}
+
+/// Pure formatting tests describe a single history. Use the same fixture
+/// for the current recipe definition and the place's typed build details.
+pub(super) fn details(view: &RecipeView) -> farhelm_proto::TensorlakeRecipeDetails {
+    farhelm_proto::TensorlakeRecipeDetails {
+        snapshot: view.snapshot.clone(),
+        build: view.build.clone(),
+        prepared: view.prepared.clone(),
+        preparation: view.preparation.clone(),
+    }
 }
 
 /// A recipe on `base` with `tunnels` tunnels and nothing built, so the list's wording can be checked without a window.
@@ -194,8 +203,11 @@ fn snapshot_status_follows_the_build_state() {
         (line_texts(&rebuilt), rebuilt.action),
         (vec![plain(built_line)], Some(BuildAction::Rebuild))
     );
+    let recipe = managed(Some(built(&["ripgrep", "git"])), BuildView::Idle);
     let west = recipes::snapshot_status(
-        &managed(Some(built(&["ripgrep", "git"])), BuildView::Idle),
+        &recipe,
+        &details(&recipe),
+        recipe.cleanup_pending,
         Zone::fixed(-15 * 3_600),
     );
     assert_eq!(
@@ -446,7 +458,7 @@ pub(super) fn catalog(recipes: Vec<Value>) -> CollectionState {
 
 /// Push `recipes` as the whole catalog, in that order: each entry replaced whole, and nothing removed, since no test
 /// here drops a recipe.
-pub(super) fn push(helm: &mut FakeHelm, recipes: Vec<Value>) {
+pub(super) fn push_catalog(helm: &mut FakeHelm, recipes: Vec<Value>) {
     let (names, upsert) = keyed(&recipes);
     let order: Vec<&str> = names.iter().map(String::as_str).collect();
     helm.push(CollectionChanges {
@@ -455,6 +467,14 @@ pub(super) fn push(helm: &mut FakeHelm, recipes: Vec<Value>) {
         upsert,
         remove: Vec::new(),
     });
+}
+
+/// A change to a snapshot normally reaches both collections. Tests that
+/// vary them independently use push_catalog and push_places directly.
+pub(super) fn push(helm: &mut FakeHelm, recipes: Vec<Value>) {
+    let places = recipes.iter().map(account_place).collect();
+    push_catalog(helm, recipes);
+    push_places(helm, places);
 }
 
 /// Push the helm's failed read of the catalog: `error` as its reason, the last order `kept` and no entry changed, as
@@ -501,13 +521,15 @@ pub(super) fn answer_account(helm: &mut FakeHelm, cx: &mut VisualTestContext, ke
     settle(cx);
 }
 
-/// The gear's rail over a helm whose first snapshot pushes `recipes` as the catalog, and no recipe places (the
-/// per-place lines have their own tests, `super::recipe_place_tests`).
+/// Open with the account history corresponding to each catalog entry.
 fn open_with(cx: &mut TestAppContext, recipes: Vec<Value>) -> (FakeHelm, &mut VisualTestContext) {
     let (helm, cx, _gear) = open_rail_with(
         cx,
         &Preferences::default(),
-        vec![catalog(recipes), places_state(Vec::new())],
+        vec![
+            places_state(recipes.iter().map(account_place).collect()),
+            catalog(recipes),
+        ],
     );
     (helm, cx)
 }
@@ -714,7 +736,7 @@ fn the_snapshot_lines_are_named_by_their_place(cx: &mut TestAppContext) {
     click(cx, section_button(Section::Recipes));
     let _ = one_account_read(&mut helm);
     assert_eq!(
-        label_of(cx, "recipe-py-data-snapshot-0").as_deref(),
+        label_of(cx, "recipe-py-data-snapshot-build").as_deref(),
         Some("Tensorlake · No snapshot yet")
     );
     assert_eq!(
@@ -732,13 +754,13 @@ fn the_snapshot_lines_are_named_by_their_place(cx: &mut TestAppContext) {
         Some("Build snapshot for py-data")
     );
     assert!(
-        label_of(cx, "recipe-rust-dev-snapshot-0")
+        label_of(cx, "recipe-rust-dev-snapshot-built")
             .is_some_and(|line| line.starts_with("Tensorlake · Snapshot built")),
         "{:?}",
-        label_of(cx, "recipe-rust-dev-snapshot-0")
+        label_of(cx, "recipe-rust-dev-snapshot-built")
     );
     assert_eq!(
-        label_of(cx, "recipe-rust-dev-snapshot-1").as_deref(),
+        label_of(cx, "recipe-rust-dev-snapshot-packages").as_deref(),
         Some("Packages changed since this snapshot was built; rebuild it to apply them")
     );
 }
@@ -974,19 +996,67 @@ fn build_is_accepted_under_the_recipes_key_and_the_push_follows_it_to_its_end(
     assert_eq!(sent(&mut helm), [], "and nothing is read throughout");
 }
 
-/// Every build needs a saved Tensorlake API key, and the old list said so instead of offering a request the helm would
-/// refuse. Specified: with no key saved, Build snapshot is drawn unavailable with "Save an API key in Settings →
-/// Credentials to build snapshots." beside it, and a click sends nothing.
+/// The key prerequisite survives an absent, unavailable or apparently
+/// usable account row. Give one set of directions to the key form and
+/// never send a build while the account read says the key is missing.
 #[gpui::test]
 fn without_an_api_key_build_is_unavailable_and_says_why(cx: &mut TestAppContext) {
-    let (mut helm, cx) = open_with(cx, vec![entry("rust-dev", idle(), Value::Null)]);
+    // Shared bases have no account place until a key or some history exists.
+    let (mut helm, cx, _) = open_rail_with(
+        cx,
+        &Preferences::default(),
+        vec![
+            catalog(vec![entry("rust-dev", idle(), Value::Null)]),
+            places_state(Vec::new()),
+        ],
+    );
     show_recipes(&mut helm, cx, false);
     assert_eq!(available(cx, "recipe-build-rust-dev"), Some(false));
     assert!(words(cx).contains(
         "Build snapshot Save a Tensorlake API key in Settings → Credentials to build snapshots."
     ));
+    assert_eq!(
+        label_of(cx, "recipe-rust-dev-key-hint").as_deref(),
+        Some("Save a Tensorlake API key in Settings → Credentials to build snapshots.")
+    );
+    let mut recipe = entry("rust-dev", idle(), Value::Null);
+    recipe["base"] = json!({"kind":"image","image":"ubuntu"});
+    push_catalog(&mut helm, vec![recipe.clone()]);
+    let mut place = account_place(&recipe);
+    place["unavailable_reason"] = json!("No Tensorlake API key is saved in Settings → Tensorlake");
+    push_places(&mut helm, vec![place]);
+    settle(cx);
+    assert!(words(cx).contains("Settings → Tensorlake"));
+    assert!(!drawn(cx, "recipe-rust-dev-key-hint"));
+    let mut failed = account_place(&recipe);
+    failed["unavailable_reason"] = json!("Farhelm could not read its Tensorlake settings");
+    push_places(&mut helm, vec![failed]);
+    settle(cx);
+    assert!(words(cx).contains("Farhelm could not read its Tensorlake settings"));
+    push_places(&mut helm, vec![account_place(&recipe)]);
+    settle(cx);
+    assert_eq!(available(cx, "recipe-build-rust-dev"), Some(false));
     click(cx, "recipe-build-rust-dev");
     assert_eq!(sent(&mut helm), []);
+}
+
+/// A failed key lookup is not evidence of a missing key. Keep its error
+/// visible and let the user retry the read before enabling Build.
+#[gpui::test]
+fn an_unreadable_account_does_not_claim_the_key_is_missing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_with(cx, vec![entry("rust-dev", idle(), Value::Null)]);
+    open_settings(cx);
+    click(cx, section_button(Section::Recipes));
+    let read = one_account_read(&mut helm);
+    helm.reply(read.id, 500, Some(json!("account read failed")));
+    settle(cx);
+    assert_eq!(available(cx, "recipe-build-rust-dev"), Some(false));
+    assert!(!drawn(cx, "recipe-rust-dev-key-hint"));
+    assert!(words(cx).contains("account read failed"));
+    click(cx, "recipes-retry");
+    answer_account(&mut helm, cx, true);
+    assert_eq!(available(cx, "recipe-build-rust-dev"), Some(true));
+    assert!(!drawn(cx, "recipes-account-error"));
 }
 
 /// A refused build must say why where the user pressed it, in the helm's words, or the press looks lost; and it must
@@ -1021,7 +1091,7 @@ fn a_refused_build_shows_the_helms_words_under_its_row_until_the_next_build(
     );
 }
 
-/// A refusal is about a build that did not start; once the pushed catalog shows the recipe building (started here or
+/// A refusal is about a build that did not start; once the pushed place shows the recipe building (started here or
 /// elsewhere since), the refusal says nothing true any more, and kept on the key it would come back under the row once
 /// that build ends. The old row's rule: a refusal stays "until the next click or a re-read shows the build running".
 /// Only a push that shows the recipe building may drop it: the helm pushes on every change it announces, most of them
