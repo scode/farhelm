@@ -7,12 +7,13 @@
 //! Also here: a YOLO question for a launch the user moved on from, which waits behind its notice and, once answered,
 //! sends the same draft wherever the user went meanwhile.
 //!
-//! The fleet is the sidebar's menu fixture (`session_list::menu_tests::snapshot`) with Skip session confirmations on,
-//! so a row menu's Stop and Delete go out without a question, plus host1, the one connected host, for the launch. Every
-//! launch is the smallest complete draft ([`command_draft`]), or its YOLO-asserted twin. The fake answers commands only
-//! when told, and answers ordered commands in the order they were sent, as the helm does, so each test holds the
-//! create's reply until the moment it means to test, and no ordered command sent after it can be answered first. The
-//! row menu's Stop and Delete are unordered: the helm may answer them while the create still waits, and so may a test.
+//! The sidebar's menu fixture (`session_list::menu_tests::plain_snapshot`) has Skip session confirmations on here, so
+//! a row menu's Stop and Delete go out without a question. Each launch uses the smallest complete draft
+//! ([`command_draft`]) or its YOLO-asserted twin. The local launch target has no recorded installation identity by
+//! default. The YOLO test replaces the registry so both its launch target and the host the user switches to have one.
+//!
+//! Each test decides when the fake answers the create. Until then the fake can answer a row menu's Stop
+//! or Delete, but no later ordered command (R-17MA0, R-YYTPX).
 
 use farhelm_helm_client::Method;
 use farhelm_proto::ui_channel::{Collection, CollectionState};
@@ -23,23 +24,23 @@ use super::launch_tests::{command_draft, created_as, creates, launched_over, sel
 use super::view_tests::{draft, fixture_hosts, name_of, shown_refusal};
 use super::yolo_tests::{refuse_for_yolo, yolo_command_draft};
 use crate::session_list::host_rail::tests::within;
-use crate::session_list::menu_tests::{drawn, ended, snapshot};
+use crate::session_list::menu_tests::{drawn, ended, plain_snapshot};
 use crate::session_list::tests::{Fixture, change, launcher_drawn, listing_meta, session};
 use crate::test_support::{self, any_open, focused_id, settle, terminal_focused};
 
 // ---- Fixtures --------------------------------------------------------------------------------------------------------
 
-/// The fleet: `rows` (the first one open, none with tabs) with Skip session confirmations on, `visited` as the helm's
-/// visit history, newest first, and host1, the one connected host.
+/// A fleet with the first row open, no tabs and Skip session confirmations on. `visited` gives the helm's visit
+/// history, newest first. The registry includes both the local launch target (host 1) and the default rows' SSH host
+/// (`buildbox`, host 2). Without an entry for the session's host, plain Stop stays disabled (R-M9ES0).
 fn fleet(rows: &[Fixture], visited: &[&str]) -> Vec<CollectionState> {
     let rows: Vec<(Fixture, usize)> = rows.iter().map(|row| (row.clone(), 0)).collect();
-    let mut state = snapshot(&rows, true);
+    let mut state = plain_snapshot(&rows, true);
     for collection in &mut state {
         if collection.collection == Collection::Preferences {
             collection.entries[0].value["visit_history"] = json!(visited);
         }
     }
-    state.push(fixture_hosts(&[0]));
     state
 }
 
@@ -54,11 +55,18 @@ fn fleet(rows: &[Fixture], visited: &[&str]) -> Vec<CollectionState> {
 /// then the create succeeds as d: c's menu is still open with the keyboard where it was, and b is still open.
 #[gpui::test]
 fn the_window_keeps_working_while_a_create_is_out(cx: &mut TestAppContext) {
-    let (mut helm, cx, create) = launched_over(
-        cx,
-        fleet(&[session("a"), session("b"), ended("c")], &["a"]),
-        command_draft(),
+    use crate::session_list::environment::{StopDisposition, stop_disposition};
+    use crate::session_list::tests::collections;
+
+    let state = fleet(&[session("a"), session("b"), ended("c")], &["a"]);
+    assert!(
+        matches!(
+            stop_disposition(2, &collections(state.clone())),
+            StopDisposition::Plain
+        ),
+        "the premise: b's host (buildbox) allows plain Stop before the launch"
     );
+    let (mut helm, cx, create) = launched_over(cx, state, command_draft());
     test_support::click(cx, "session-row-b");
     assert_eq!(selected(cx).as_deref(), Some("b"), "another session opened");
     test_support::click(cx, "session-menu-b");

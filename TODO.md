@@ -37,12 +37,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
-- **Fix `launcher::pending_tests::the_window_keeps_working_while_a_create_is_out` failing on `main`.** This desktop test
-  (`crates/gui/farhelm-gui/src/launcher/pending_tests.rs`) has failed deterministically since `#5797` made Stop require
-  the session's host to exist in the host registry. The test's sessions run on a host its fixture never registers, so
-  Stop stays disabled; register the session's host in the test setup and verify the test passes again. From plan
-  `disposable-visibility-and-vocab`. Plan: `plans/queue/fix-launcher-pending-test.md`.
-
 ## Plan follow-ups
 
 - **Show the actual provider error reason on failed environment deletes in sidebar attention.** When deleting a
