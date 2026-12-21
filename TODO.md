@@ -106,12 +106,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Its only other option was guarded mode (Claude's auto mode), which it can start without the setting, but the user had
   asked for YOLO and the existing executors run that way, so it waited.
 
-- **Run plan executors and the landing monitor on other hosts.** Phase 1 of the design in
-  https://snippets.scode.org/s/farhelm-records-on-artifacts-sketch/ is done: the agents' records live in the
-  `agent-records` Artifacts repo behind `cargo xtask records` (`.agents/agent-records.md`). What remains is phase 2:
-  provision one VM per executor slot (its config with one slot, a repo token, the ntfy topic file, a GitHub login and a
-  checkout), bring up one remote executor and let it claim a plan, then move the landing monitor.
-
 - **A slow host still delays ordered desktop actions.** The desktop app keeps live updates flowing during host waits.
   Session Stop and Delete, environment Suspend, Resume, Stop and suspend, Delete and Retry-delete, and Checkout Trash
   listing and deletion now run independently of ordered commands. Credential replacement is the next candidate. It waits
@@ -120,36 +114,10 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   settings, including Delete sandbox or container from the Hosts panel. Review the two-lane channel and the operation
   boundaries before converting more of them. From plan `slow-host-async-actions`.
 
-- **Idle CPU of the GPUI desktop app.** Accepted for now on 2026-11-16: an idle window with one running session uses
-  about 3.05-3.09% CPU on the test Mac (Apple silicon), against 1.61-1.62% for the last browser-UI build in the same
-  session. Frames are back to the old app's rate (3.0 changed frames a second, after the cursor blink was aligned with
-  the running pulse); the whole gap is cost per frame, about 4.4 ms against 1.8 ms, spread over the session list (+0.86
-  ms), the session header and tabs (+0.76 ms), whole-tree layout (+0.74 ms) and the shared buttons. Most of it is GPUI's
-  own per-element work. Levers looked at and not taken: lighter Button and IconButton (about 1% of a frame), repainting
-  only the pulsing dot (a vendored GPUI patch; helps only pulse frames), and caching the session list and header behind
-  the cache wrapper, the one large lever, which drops a cached view's screen-reader information unless GPUI is patched
-  to replay it. Look into caching with that patch, or another way to cut per-element cost.
-
 - **Run the desktop app's own supervisor as the same launchd job remote Macs get.** Asked for by the maintainer on
   2026-11-08 while planning remote macOS hosts: once that plan has landed and remote Macs are validated as stable, move
   the local Mac's supervisor from being started detached by the desktop app to the same per-user launchd job, so every
   Mac uses one consistent mechanism. Related: "Let the Mac's supervisor outlive the desktop app" under Maybe later.
-
-- **Cut the new desktop app's idle CPU with a large running fleet.** The helm's part is done (#5111 to #5120): a running
-  fleet used to make the embedded helm refresh a host and recompute everything the window shows about once a second, and
-  now does so about once every ten seconds. Measured on 2026-11-26 on the shared test Mac's VM, with 500 sessions on one
-  remote host, before and after that stack (VM numbers, not comparable with the older figures from the physical test
-  Mac): running fleet, window in front, 6.7% to 5.3%; running, window in the background, 4.1% to 2.5%; idle fleet in
-  front, 3.7% to 3.1%; idle in the background, 1.1% to 0.7%. With the fleet running and the window in the background,
-  the helm went from about 64% of the app's samples to about 9%. Nearly all of what is left is whole-window redraws:
-  about one frame a second in the background (the open session's terminal kept printing), about 3.5 a second in front
-  with a running fleet (the running pulse) and about 3 with an idle one (the cursor blink). A frame costs about the same
-  at any fleet size, except the session list's per-frame pass over every session, which the investigation measured at
-  about 1.75 ms per frame with 12 sessions and 3 ms with 500. With nothing drawn, most of what remains was GPUI's
-  display link waking the app on every display refresh. `lore/2026-11-26-desktop-idle-cpu.md` has the investigation's
-  measurements and ranks the remaining fixes; the Maybe later entry "Revisit the desktop app idle CPU findings" tracks
-  the same fixes, and cheaper frames overlap with "Idle CPU of the GPUI desktop app". Asked for on 2026-11-14; narrowed
-  to what remains on 2026-11-26.
 
 - **Reconsider how desktop app settings are stored (consider a separate SQLite database).** Right now, desktop-app-level
   settings outside the helm live in JSON files (`desktop-client.json`, `desktop-window.json`) largely for historical
@@ -196,7 +164,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - **Voice-dictated prompts.** Add support for voice dictating prompts, with the prompt ending up as a wave file given to
   the agent with a very brief preamble, similar to "Here is my next prompt. Please consume it multimodally, without
   external transcription, if possible. Echo back your interpretation of what was said, and then act upon it: <path to
-  file>"
+  file>" Plan: `plans/queue/voice-dictated-prompts.md`.
 
 ## Linux support
 
@@ -268,6 +236,32 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   that ownership problem. Ordinary Clone starts a fresh sandbox from the recipe instead.
 
 ## Mid term
+
+- **Idle CPU of the GPUI desktop app.** Accepted for now on 2026-11-16: an idle window with one running session uses
+  about 3.05-3.09% CPU on the test Mac (Apple silicon), against 1.61-1.62% for the last browser-UI build in the same
+  session. Frames are back to the old app's rate (3.0 changed frames a second, after the cursor blink was aligned with
+  the running pulse); the whole gap is cost per frame, about 4.4 ms against 1.8 ms, spread over the session list (+0.86
+  ms), the session header and tabs (+0.76 ms), whole-tree layout (+0.74 ms) and the shared buttons. Most of it is GPUI's
+  own per-element work. Levers looked at and not taken: lighter Button and IconButton (about 1% of a frame), repainting
+  only the pulsing dot (a vendored GPUI patch; helps only pulse frames), and caching the session list and header behind
+  the cache wrapper, the one large lever, which drops a cached view's screen-reader information unless GPUI is patched
+  to replay it. Look into caching with that patch, or another way to cut per-element cost.
+
+- **Cut the new desktop app's idle CPU with a large running fleet.** The helm's part is done (#5111 to #5120): a running
+  fleet used to make the embedded helm refresh a host and recompute everything the window shows about once a second, and
+  now does so about once every ten seconds. Measured on 2026-11-26 on the shared test Mac's VM, with 500 sessions on one
+  remote host, before and after that stack (VM numbers, not comparable with the older figures from the physical test
+  Mac): running fleet, window in front, 6.7% to 5.3%; running, window in the background, 4.1% to 2.5%; idle fleet in
+  front, 3.7% to 3.1%; idle in the background, 1.1% to 0.7%. With the fleet running and the window in the background,
+  the helm went from about 64% of the app's samples to about 9%. Nearly all of what is left is whole-window redraws:
+  about one frame a second in the background (the open session's terminal kept printing), about 3.5 a second in front
+  with a running fleet (the running pulse) and about 3 with an idle one (the cursor blink). A frame costs about the same
+  at any fleet size, except the session list's per-frame pass over every session, which the investigation measured at
+  about 1.75 ms per frame with 12 sessions and 3 ms with 500. With nothing drawn, most of what remains was GPUI's
+  display link waking the app on every display refresh. `lore/2026-11-26-desktop-idle-cpu.md` has the investigation's
+  measurements and ranks the remaining fixes; the Maybe later entry "Revisit the desktop app idle CPU findings" tracks
+  the same fixes, and cheaper frames overlap with "Idle CPU of the GPUI desktop app". Asked for on 2026-11-14; narrowed
+  to what remains on 2026-11-26.
 
 - **Adopt ACP v2's prompt lifecycle and background work once harnesses ship it.** ACP v1, which Farhelm and every
   integrated agent speak today, ends a turn only when the agent answers `session/prompt` and leaves a prompt sent
