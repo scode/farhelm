@@ -30,9 +30,10 @@
 //!   [`crate::provisioning::snapshot_preparer`]. Tensorlake's wrapper supplies
 //!   its gateway access and logind setup; Podman supplies observed image login.
 //!   Both use the ordinary payloads, installer actions and checkpoint guard.
-//! - [`lifecycle`] dispatches explicit operations. Tensorlake retains its landed
-//!   key-before-hold ordering in its lifecycle adapter. Whole-resource removal uses
-//!   the same provider dispatch and the row-specific [`Destroyed`] proof.
+//! - [`lifecycle`] owns the provisioning lock, connection hold and suspension
+//!   attribution. Each provider validates the locked row before the hold and
+//!   confirms the transition. Whole-resource removal uses the same provider
+//!   dispatch and the row-specific [`Destroyed`] proof.
 //! - [`crate::manager`] owns the pure status gate and connection lifetime.
 //!   It never translates vendor states or decides policy by provider identity.
 //!   [`farhelm_proto::ProviderKind::on_stopped`] decides whether the actor may
@@ -329,14 +330,6 @@ impl ProviderHandle {
         match self {
             Self::Tensorlake(_) => None,
             Self::Podman(binding) => Some(binding.place_host),
-        }
-    }
-
-    /// Suspend attribution is presentation metadata, never a dial authority.
-    pub(crate) fn suspended_at(&self) -> Option<i64> {
-        match self {
-            Self::Tensorlake(binding) => binding.suspended_at,
-            Self::Podman(_) => None,
         }
     }
 
@@ -643,21 +636,10 @@ pub(crate) trait EnvironmentProvider: Send + Sync {
         binding: &EnvironmentBinding,
     ) -> Result<EnvironmentStatus, StatusUnanswered>;
 
-    /// Confirm suspension under the ordinary provisioning lock and actor hold.
-    /// The existing context keeps validation ahead of connection withdrawal.
-    async fn suspend(
-        &self,
-        manager: &crate::manager::ConnectionManager,
-        binding: &EnvironmentBinding,
-    ) -> anyhow::Result<()>;
-
-    /// Confirm running and refresh a connection after a real resume. Repeated
-    /// Resume of a running, connected resource preserves its existing viewers.
-    async fn resume(
-        &self,
-        manager: &crate::manager::ConnectionManager,
-        binding: &EnvironmentBinding,
-    ) -> anyhow::Result<()>;
+    /// Validate the locked row before calling [`lifecycle::Change::perform`].
+    /// Both Suspend and Resume need the same connection hold and attribution
+    /// rules, including when the machine is already at the target state.
+    async fn change_lifecycle(&self, change: lifecycle::Change<'_>) -> anyhow::Result<()>;
 
     /// Confirm destruction of recorded resources and provider leftovers before
     /// permitting the host row to be forgotten. Failure retains ownership.
@@ -885,19 +867,8 @@ impl EnvironmentProvider for TestProvider {
     ) -> Result<EnvironmentStatus, StatusUnanswered> {
         self.observations().status(binding).await
     }
-    async fn suspend(
-        &self,
-        manager: &crate::manager::ConnectionManager,
-        binding: &EnvironmentBinding,
-    ) -> anyhow::Result<()> {
-        self.actual().suspend(manager, binding).await
-    }
-    async fn resume(
-        &self,
-        manager: &crate::manager::ConnectionManager,
-        binding: &EnvironmentBinding,
-    ) -> anyhow::Result<()> {
-        self.actual().resume(manager, binding).await
+    async fn change_lifecycle(&self, change: lifecycle::Change<'_>) -> anyhow::Result<()> {
+        self.actual().change_lifecycle(change).await
     }
     async fn destroy(&self, binding: &EnvironmentBinding) -> anyhow::Result<Destroyed> {
         self.actual().destroy(binding).await

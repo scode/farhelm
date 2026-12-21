@@ -908,6 +908,7 @@ fn a_late_resume_failure_keeps_the_provider_diagnosis(cx: &mut TestAppContext) {
         HostStateView::Suspended {
             observed_at: 900,
             suspended_by_farhelm_at: None,
+            suspend_cause: farhelm_proto::SuspendCause::Unknown,
             resume_failed: Some("The provider rejected Resume".into()),
         },
     );

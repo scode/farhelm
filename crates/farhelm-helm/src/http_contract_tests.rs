@@ -73,6 +73,7 @@ fn session_list_body() -> SessionListBody {
         annotation: Some("left a note".to_string()),
         restart_offer: RestartOffer::Resume,
         tabs: vec![TabInfo {
+            has_running_children: false,
             id: "tab-1".to_string(),
         }],
         github_repo: Some(repo.clone()),
@@ -292,6 +293,7 @@ fn host_list_body() -> serde_json::Value {
                 HostStateView::Suspended {
                     observed_at: 1_700_000_100_000,
                     suspended_by_farhelm_at: Some(1_700_000_000_000),
+                    suspend_cause: farhelm_proto::SuspendCause::User,
                     resume_failed: None,
                 },
             )

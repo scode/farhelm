@@ -13,6 +13,8 @@
 //! became shared-preference rules (R-4CR8M and R-XJ4F9 among them).
 //! The helm updates eligible remote hosts by default. A saved `false` stops new
 //! automatic starts, and committing any change to the choice wakes the listener.
+//! The idle timeout for billed environments has a separate Off value
+//! (zero). An unset timeout means 30 minutes. Its edits also wake the helm.
 //!
 //! The helm holds this rather than each client, and that is the whole
 //! design: no client persists its own copy, so the window opens in the same
@@ -102,8 +104,8 @@ pub(crate) async fn get_preferences(State(state): State<Arc<AppState>>) -> impl 
 /// JSON route here), which is what keeps a typo in a client from being an
 /// accepted no-op; a sort word this helm does not serve, or a
 /// `last_selected` that is not a full session reference, a feedback contact
-/// beyond its code-point cap, an unknown appearance word, a sidebar width or
-/// terminal text size outside its range, a malformed upgrade release version,
+/// beyond its code-point cap, an unknown appearance word, a sidebar width,
+/// idle timeout or terminal text size outside its range, a malformed upgrade release version,
 /// or an unmatchable download-opening list is a 400. The list is
 /// normalized before the sparse write, so the next read names exactly the
 /// types the helm checks. 204 on success; the maintained visit history is
@@ -121,6 +123,7 @@ pub(crate) async fn put_preferences(
         || patch.antigravity_hook_hint_dismissed.is_some();
     let tunnel_consent_changed = patch.tunnel_consent.is_some();
     let auto_update_changed = patch.auto_update_remote_hosts.is_some();
+    let idle_timeout_changed = patch.idle_auto_suspend_minutes.is_some();
     let auto_update_disabled = patch.auto_update_remote_hosts == Some(Some(false));
     if let Some(Some(version)) = &patch.last_whats_new_release
         && semver::Version::parse(version).is_err()
@@ -240,6 +243,19 @@ pub(crate) async fn put_preferences(
             "appearance must be system, dark, or light".into(),
         )));
     }
+    if let Some(Some(minutes)) = patch.idle_auto_suspend_minutes
+        && store::idle_auto_suspend_minutes(minutes).is_none()
+    {
+        let range = farhelm_proto::IDLE_AUTO_SUSPEND_MINUTES_RANGE;
+        return http_error(anyhow::Error::new(SupervisorError::helm(
+            ErrorKind::InvalidRequest,
+            format!(
+                "idle_auto_suspend_minutes must be 0 or between {} and {}",
+                range.start(),
+                range.end()
+            ),
+        )));
+    }
     // Refuse rather than clamp: a client that sends a width or size outside
     // the range has a bug, and storing a nearby value would hide it.
     if let Some(Some(width)) = patch.sidebar_width
@@ -266,8 +282,8 @@ pub(crate) async fn put_preferences(
             ),
         )));
     }
-    // SQLite can commit after an HTTP caller disappears. Both consent cleanup
-    // and trust-hint invalidation must finish on the task that owns that write.
+    // SQLite can commit after an HTTP caller disappears. Keep consent cleanup
+    // and notifications of policy or hint changes on the task owning the write.
     let result = if tunnel_consent_changed {
         // This is narrower than HTTP ownership and deliberately turns a task
         // panic into the existing error response. The router cannot replace
@@ -303,12 +319,11 @@ pub(crate) async fn put_preferences(
         .await
         .map_err(anyhow::Error::from)
         .and_then(|result| result)
-    } else if agent_hint_changed || auto_update_changed {
+    } else if agent_hint_changed || auto_update_changed || idle_timeout_changed {
         // Keep the write-plus-hint sub-operation owned independently of its
-        // response conversion, like consent above. Auto-update authorization
-        // uses the same committed-write notification to wake the helm listener.
-        // Direct handler callers use
-        // this same contract; this is not a whole-handler routing wrapper.
+        // response conversion, like consent above. The helm's automatic
+        // update and idle suspend listeners need the wake after commit even
+        // if the caller has gone away.
         let state = Arc::clone(&state);
         crate::run_owned(async move {
             let policy = if auto_update_changed {
@@ -349,6 +364,40 @@ mod tests {
     use crate::store::Preferences;
     use axum::http::StatusCode;
     use tower::ServiceExt;
+
+    /// A timeout edit must wake the helm even when it turns the timer off.
+    /// Exercise custom durations, both endpoints, sparse updates and reset.
+    /// Reject an invalid duration before writing any field in the patch.
+    #[farhelm_testtrace::test]
+    async fn idle_timeout_is_sparse_validated_and_announced() {
+        let harness = rest_harness::idle_helm().await;
+        let mut events = harness.manager.events().subscribe();
+        assert_eq!(read(&harness).await.idle_auto_suspend_minutes, None);
+        for value in [Some(5), Some(1440), Some(43), None, Some(0)] {
+            let before = *events.borrow_and_update();
+            let patch = serde_json::json!({"idle_auto_suspend_minutes": value});
+            let reply = harness.router().oneshot(put(patch)).await.unwrap();
+            assert_eq!(reply.status(), StatusCode::NO_CONTENT);
+            assert!(*events.borrow() > before);
+            assert_eq!(read(&harness).await.idle_auto_suspend_minutes, value);
+        }
+        // Losing Off on an unrelated patch would re-enable auto-suspend.
+        let reply = harness
+            .router()
+            .oneshot(put(serde_json::json!({"compact": true})))
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), StatusCode::NO_CONTENT);
+        assert_eq!(read(&harness).await.idle_auto_suspend_minutes, Some(0));
+        let saved = read(&harness).await;
+        assert_eq!(saved.compact, Some(true));
+        for invalid in [-1, 1, 4, 1441, i64::MAX] {
+            let patch = serde_json::json!({"idle_auto_suspend_minutes": invalid, "compact": false});
+            let reply = harness.router().oneshot(put(patch)).await.unwrap();
+            assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(read(&harness).await, saved);
+        }
+    }
 
     /// Authorization is a shared typed preference, not a best-effort local
     /// switch: invalid writes are atomic, and committed changes publish a wake.
@@ -1382,6 +1431,7 @@ mod tests {
                 last_whats_new_release: None,
                 show_whats_new: None,
                 check_announcements: None,
+                idle_auto_suspend_minutes: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
@@ -1516,6 +1566,7 @@ mod tests {
                 last_whats_new_release: None,
                 show_whats_new: None,
                 check_announcements: None,
+                idle_auto_suspend_minutes: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,

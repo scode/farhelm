@@ -942,6 +942,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
     let suspended = HostStateView::Suspended {
         observed_at: 0,
         suspended_by_farhelm_at: None,
+        suspend_cause: farhelm_proto::SuspendCause::Unknown,
         resume_failed: None,
     };
     let (heading, explanation, detail) = words_for(suspended);

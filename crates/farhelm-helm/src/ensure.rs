@@ -274,6 +274,7 @@ mod tests {
                 icon: Default::default(),
                 color: Default::default(),
                 podman: None,
+                environment_suspension: None,
                 tensorlake: None,
             }
         };

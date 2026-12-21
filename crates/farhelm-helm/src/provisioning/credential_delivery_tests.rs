@@ -2608,18 +2608,9 @@ impl EnvironmentProvider for HookGate {
         ))
     }
 
-    async fn suspend(
+    async fn change_lifecycle(
         &self,
-        _manager: &crate::manager::ConnectionManager,
-        _binding: &EnvironmentBinding,
-    ) -> anyhow::Result<()> {
-        unreachable!("the hook fixture exercises connection resources only")
-    }
-
-    async fn resume(
-        &self,
-        _manager: &crate::manager::ConnectionManager,
-        _binding: &EnvironmentBinding,
+        _: crate::environment::lifecycle::Change<'_>,
     ) -> anyhow::Result<()> {
         unreachable!("the hook fixture exercises connection resources only")
     }

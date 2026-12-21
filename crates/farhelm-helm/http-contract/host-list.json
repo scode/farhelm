@@ -395,6 +395,7 @@
         "phase": "suspended",
         "observed_at": 1700000100000,
         "suspended_by_farhelm_at": 1700000000000,
+        "suspend_cause": "user",
         "resume_failed": null
       },
       "is_session_owned": false,

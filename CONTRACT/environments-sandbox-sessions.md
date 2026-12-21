@@ -181,8 +181,8 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   Replace are disabled. Clone and Delete stay available.
 - R-N6RSX: The suspended unavailable card says "Session suspended", explains preserved processes and snapshot-storage
   billing, and offers Resume.
-- R-VX6TW: Existing host wording covers suspend transitions and when suspension was noticed, without inventing who
-  suspended it.
+- R-VX6TW: Hosts and the suspended session card show suspension progress, time and recorded cause. They leave migrated
+  and externally observed suspensions unattributed. Repeating Suspend preserves the recorded cause.
 - R-14BD4: Suspended sandbox rows have grey titles and a pause-marked Suspended badge.
 - R-39JPZ: A sandbox session's row menu offers Suspend/Resume and explains that Clone creates a new sandbox.
 
@@ -788,6 +788,9 @@ test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_header_su
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_suspended_card_says_so_and_resumes
 
 ### R-VX6TW: Suspension wording
+
+A confirmed suspension can come from Suspend, Stop and suspend or idle auto-suspend. A saved completion time without a
+known cause still shows that time. For an external suspension, show when Farhelm noticed it instead.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::the_suspended_detail_and_the_names_are_the_providers,

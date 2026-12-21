@@ -197,10 +197,11 @@ pub(crate) struct HostTab {
 }
 
 impl HostTab {
-    /// The reply's description of this tab: its id.
+    /// Leave the activity flag false here for the listing pass (R-A6F63).
     pub(crate) fn tab_info(&self) -> TabInfo {
         TabInfo {
             id: self.tab_id.clone(),
+            has_running_children: false,
         }
     }
 

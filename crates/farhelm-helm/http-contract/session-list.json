@@ -69,6 +69,7 @@
       },
       "tabs": [
         {
+          "has_running_children": false,
           "id": "tab-1"
         }
       ],

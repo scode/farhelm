@@ -934,21 +934,9 @@ impl Podman {
     }
 
     /// Establish current canonical ownership before withdrawing exec leases.
-    /// The common hold then closes this helm's exec before a real pause.
-    async fn change(
-        &self,
-        manager: &crate::manager::ConnectionManager,
-        host: HostId,
-        resume: bool,
-    ) -> anyhow::Result<()> {
-        let _lock = crate::environment::lifecycle::provision_lock_or_busy(manager, host)?;
-        let row = manager
-            .store()
-            .list_hosts()
-            .await?
-            .into_iter()
-            .find(|row| row.id == host)
-            .context("the container is no longer registered")?;
+    async fn change(&self, change: super::lifecycle::Change<'_>) -> anyhow::Result<()> {
+        use super::lifecycle::{Confirmation, Transition};
+        let (row, resume) = (change.row, change.is_resume());
         let binding = row
             .podman
             .as_ref()
@@ -964,24 +952,13 @@ impl Podman {
             .context("the container was deleted outside Farhelm")?;
         self.owned(&info, "session").await?;
         let verb = lifecycle_verb(&info.status, resume)?;
-        let changing = crate::manager::HostState::EnvironmentChanging {
-            starting: verb == "start",
-            direction: if resume {
-                farhelm_proto::LifecycleDirection::Resuming
-            } else {
-                farhelm_proto::LifecycleDirection::Suspending
-            },
-            requested_at: Some(now_ms()),
-            observed_at: None,
-        };
-        super::lifecycle::perform(
-            manager,
-            &row,
-            resume,
-            changing,
-            async {
+        change
+            .perform(verb == "start", async {
                 if verb.is_empty() {
-                    return Ok(false);
+                    return Ok(Confirmation {
+                        transition: Transition::AlreadyAtTarget,
+                        resume_failed: None,
+                    });
                 }
                 if verb == "start" {
                     self.scoped(
@@ -1003,11 +980,12 @@ impl Podman {
                     status == if resume { "running" } else { "paused" },
                     "Podman did not confirm the requested container state"
                 );
-                Ok(true)
-            },
-            |_| async { Ok(None) },
-        )
-        .await
+                Ok(Confirmation {
+                    transition: Transition::Changed,
+                    resume_failed: None,
+                })
+            })
+            .await
     }
 
     /// The Containers section may delete a leftover only when no place records
@@ -1714,19 +1692,8 @@ impl EnvironmentProvider for Podman {
         })
     }
 
-    async fn suspend(
-        &self,
-        manager: &crate::manager::ConnectionManager,
-        binding: &EnvironmentBinding,
-    ) -> anyhow::Result<()> {
-        self.change(manager, binding.host, false).await
-    }
-    async fn resume(
-        &self,
-        manager: &crate::manager::ConnectionManager,
-        binding: &EnvironmentBinding,
-    ) -> anyhow::Result<()> {
-        self.change(manager, binding.host, true).await
+    async fn change_lifecycle(&self, change: super::lifecycle::Change<'_>) -> anyhow::Result<()> {
+        self.change(change).await
     }
 
     async fn destroy(&self, binding: &EnvironmentBinding) -> anyhow::Result<Destroyed> {
@@ -1849,9 +1816,6 @@ impl EnvironmentProvider for Podman {
 
 fn now() -> i64 {
     crate::tensorlake::recipes::now_secs()
-}
-fn now_ms() -> i64 {
-    now().saturating_mul(1000)
 }
 
 /// Only a completed nonzero engine exit can settle absent create/commit work.

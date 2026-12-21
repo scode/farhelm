@@ -2,7 +2,7 @@
 summary = "The Tensorlake provider: write-only account and API client, Farhelm's own SSH key, adding Tensorlake hosts (row before billed work, pending-create settle window), per-attempt status, Suspend/Resume, unowned sandbox listing and deletion; and recipe snapshot builds and prepared snapshots (single-flight registry, billed-resource bookkeeping, build steps, lineage and staleness)."
 depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 implements = ["tensorlake-hosts","environments-recipes","security","environments-sandbox-sessions","host-operation-waits","environments-credentials","harness-cursor","harness-grok","environments-containers","hosts-connection"]
-implements_rules = ["R-CC2S1"]
+implements_rules = ["R-CC2S1","R-JPHQX","R-9Z36J"]
 mixed = ["crates/farhelm-helm/src/tensorlake"]
 
 [[owns]]
@@ -202,16 +202,16 @@ bound, counted from the handler's start.
 - R-Z0ZFC: Tensorlake Suspend and Resume are `POST /api/hosts/{id}/suspend` and `/resume`, run on helm-owned tasks.
 - R-4KYSS: Suspend or Resume with neither a saved sandbox ID nor an outstanding create is refused with 409 before
   checking the key or holding the actor.
-- R-7N8FT: Suspend holds the actor, releases both shared masters, asks Tensorlake and waits up to 60 s; only confirmed
-  suspension records the time and shows Suspended.
-- R-EKMKD: Resume holds the disconnected actor as Resuming, waits up to 120 s for running, clears the time and releases
-  with a fresh retry; the phase ends at release.
+- R-7N8FT: Suspend holds the actor, releases both shared masters and waits up to 60 s for Tensorlake. Only a confirmed
+  transition records a new completion time and cause.
+- R-EKMKD: Resume holds the disconnected actor as Resuming, waits up to 120 s for running, clears time and cause and
+  releases with a fresh retry; the phase ends at release.
 - R-WM8R9: Suspend and Resume on a sandbox already at the target state succeed; conflicts are reconciled by reading
   status.
 - R-DWY61: A sandbox suspended under a live connection is noticed only when the 30 s refresh timeout (R-F15QJ) drops it,
   up to about a minute on a quiet host (known gap, as R-68S0P).
-- R-GF62C: Suspend timing and attribution are best effort; several races can keep, restore or misattribute the shown
-  time, affecting only wording (known gap; list in detail).
+- R-GF62C: Suspension times and causes are best effort. Races can affect the displayed attribution and how the launcher
+  detects a new suspension (detail).
 
 **Recipe builds and prepared snapshots**
 
@@ -520,9 +520,8 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_refuses_a_rese
 ### R-7N8FT: Suspend
 
 Beyond R-6HA0W (Suspending until Tensorlake confirms, then Suspended): Suspend holds the actor in the changing state,
-releases both shared SSH masters, asks Tensorlake to suspend and waits at most 60 seconds. Only confirmed suspension
-records the completion time and publishes `Suspended` under the hold, so the displayed timestamp cannot momentarily
-attribute Farhelm's own suspension to an outside action.
+releases both shared SSH masters, asks Tensorlake to suspend and waits at most 60 seconds. The shared lifecycle path
+records time and cause and publishes `Suspended` before releasing the hold (R-5KNES).
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_suspend_resume_preserves_the_host_and_is_idempotent,
@@ -531,8 +530,8 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_suspend_holds_
 ### R-EKMKD: Resume
 
 Beyond R-8AHAF (Resuming during the Tensorlake call, then Connecting): Resume holds a disconnected actor as Resuming
-around the Tensorlake call, waits at most 120 seconds for running, clears the timestamp and releases the hold with a
-fresh retry. The changing phase ends at hold release rather than covering reconnection.
+around the Tensorlake call, waits at most 120 seconds for running, clears both attribution columns and releases the hold
+with a fresh retry. The changing phase ends at hold release rather than covering reconnection.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_resume_holds_its_direction_until_the_api_finishes,
@@ -550,13 +549,14 @@ a quiet host, where only the thirty-second backstop poll runs a refresh, that ta
 
 enforced_by: review
 
-### R-GF62C: Suspend time is best effort
+### R-GF62C: Suspend attribution is best effort
 
 A resume and re-pause missed by the helm, a failed lifecycle operation, a failed clear or stale registry read, or
-quitting during connection retries or lifecycle completion can leave or restore an older Suspend time. A temporary loss
-of status can also move the displayed observation time forward during the same pause. A backwards wall-clock step, a
-delayed Running answer that arrives after a Suspend's confirming read, or two events in the same millisecond can also
-misattribute the pause. This affects wording only.
+quitting during connection retries or lifecycle completion can leave or restore an older time and cause. A temporary
+loss of status can also move the displayed observation time forward during the same pause. A backwards wall-clock step,
+a delayed Running answer that arrives after a Suspend's confirming read, or two events in the same millisecond can also
+misattribute the pause. The launcher also compares suspension timestamps to detect a new suspension during a wake
+(R-6J06Y).
 
 enforced_by: review
 

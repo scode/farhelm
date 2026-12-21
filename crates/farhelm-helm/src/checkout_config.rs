@@ -3592,6 +3592,7 @@ mod tests {
                  DROP TABLE session_group_members;
                  DROP TABLE session_groups;
                  DROP TABLE session_blocked;
+                 ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
                  -- Schema 101 added the opt-out from network announcement checks.
                  ALTER TABLE preferences DROP COLUMN check_announcements;
                  -- Schema 95 added the remembered dismissals of the hook setup prompt and hint.
@@ -3644,6 +3645,7 @@ mod tests {
                  ALTER TABLE hosts DROP COLUMN yolo_without_asking;
                  ALTER TABLE hosts DROP COLUMN links_without_asking;
                  ALTER TABLE hosts DROP COLUMN local_links_without_asking;
+                 ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  -- Both CHECKs name the environment columns dropped below.
                  ALTER TABLE hosts DROP COLUMN tunnels_json;
                  ALTER TABLE hosts DROP COLUMN credentials_json;
@@ -3675,7 +3677,7 @@ mod tests {
                  ALTER TABLE hosts DROP COLUMN tensorlake_sandbox_id;
                  ALTER TABLE hosts DROP COLUMN tensorlake_recipe;
                  ALTER TABLE hosts DROP COLUMN tensorlake_resources;
-                 ALTER TABLE hosts DROP COLUMN tensorlake_suspended_at;
+                 ALTER TABLE hosts DROP COLUMN environment_suspended_at;
                  ALTER TABLE hosts DROP COLUMN tensorlake_pending_create_at;
                  -- Schema 77 added the Tensorlake credential-delivery record.
                  ALTER TABLE hosts DROP COLUMN tensorlake_credential_delivery;

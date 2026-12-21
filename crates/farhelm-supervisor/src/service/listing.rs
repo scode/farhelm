@@ -15,8 +15,9 @@
 //! no reply channel, no transport, no `req_id`. That is what lets the
 //! listing be reasoned about, and tested, without a socket in sight.
 
-use super::core::{SessionEntry, Supervisor};
+use super::core::{SessionEntry, Supervisor, find_host_tab};
 use super::status::entry_info;
+use crate::procs::{self, ProcessState, ProcessTable, TerminalAnchor};
 use farhelm_proto::{LIST_SESSIONS_CAP, SessionInfo};
 use std::sync::Arc;
 
@@ -108,7 +109,7 @@ pub(crate) async fn list_all(sup: &Supervisor) -> anyhow::Result<ListReply> {
     // Sessions mid-restart are off the map but still listed, from the rows
     // the restart path holds for them (`Supervisor::restarting_rows`, read
     // under the same lock that keeps it in step with the map). A held row
-    // goes into the reply as it is: no sentinel or exit observation runs on
+    // keeps its status, with its tabs treated as busy. No exit observation runs on
     // it, because its terminal is being replaced and anything read from it
     // now would describe the run being replaced as having just ended.
     let (snapshot, held): (Vec<Arc<SessionEntry>>, Vec<SessionInfo>) = {
@@ -129,13 +130,14 @@ pub(crate) async fn list_all(sup: &Supervisor) -> anyhow::Result<ListReply> {
         .chain(held.into_iter().map(|row| Listed::Held(Box::new(row))))
         .collect();
     let (listed, truncated) = order_and_cut(listed, Listed::info);
-    let sessions: Vec<SessionInfo> = listed
+    let mut sessions: Vec<SessionInfo> = listed
         .iter()
         .map(|row| match row {
             Listed::Live(entry) => entry_info(entry),
             Listed::Held(held) => held.as_ref().clone(),
         })
         .collect();
+    sample_tabs(&listed, &mut sessions).await;
     let sessions = sup.store.project_checkout_metadata(sessions).await?;
     *sup.last_listed.lock().expect("last-listed mutex poisoned") = sessions
         .iter()
@@ -147,10 +149,122 @@ pub(crate) async fn list_all(sup: &Supervisor) -> anyhow::Result<ListReply> {
     })
 }
 
+/// Start every listed tab busy and clear only those we could verify. A held
+/// row might still have the previous listing's idle result. A live row may
+/// have lost a tab between entry_info and the lookup by id.
+async fn sample_tabs(listed: &[Listed], sessions: &mut [SessionInfo]) {
+    let mut anchors = Vec::new();
+    for (row, (source, session)) in listed.iter().zip(sessions.iter_mut()).enumerate() {
+        for (index, tab) in session.tabs.iter_mut().enumerate() {
+            tab.has_running_children = true;
+            if let Listed::Live(entry) = source
+                && let Some(host_tab) = find_host_tab(&entry.session.host_tabs, &tab.id)
+                && !host_tab.end_failed
+                && let Some(anchor) = host_tab.host.status().anchor()
+            {
+                anchors.push((row, index, anchor));
+            }
+        }
+    }
+    if anchors.is_empty() {
+        return;
+    }
+
+    // Keep both the walk and individual child reads off the runtime. A
+    // skipped process could be any tab's child, so even a partial failure
+    // leaves the whole sample busy.
+    let idle = tokio::task::spawn_blocking(move || {
+        let Ok((table, errors)) =
+            procs::tab_snapshot(anchors.iter().map(|(_, _, anchor)| anchor.pid))
+        else {
+            return Vec::new();
+        };
+        if !errors.is_empty() {
+            return Vec::new();
+        }
+        anchors.retain(|&(_, _, anchor)| {
+            shell_idle(anchor, &table, procs::tab_child)
+                && procs::tab_children_accounted_for(anchor.pid, &table)
+        });
+        anchors
+    })
+    .await;
+    for (row, index, _) in idle.unwrap_or_default() {
+        sessions[row].tabs[index].has_running_children = false;
+    }
+}
+
+/// Check the children visible in the snapshot. The table lacks state, so
+/// only a second read of the same child can excuse it as a zombie. Before
+/// reporting idle the caller also checks for children outside this table.
+pub(super) fn shell_idle(
+    anchor: TerminalAnchor,
+    table: &ProcessTable,
+    read: impl Fn(u32) -> Result<Option<(u32, u64, ProcessState)>, String>,
+) -> bool {
+    let Some(start) = anchor.start else {
+        return false;
+    };
+    if !matches!(table.get(&anchor.pid), Some((_, token)) if *token == start) {
+        return false;
+    }
+    table.iter().all(|(&pid, &(parent, token))| {
+        parent != anchor.pid
+            || matches!(read(pid), Ok(Some((ppid, actual, ProcessState::Zombie)))
+                if ppid == parent && actual == token)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use farhelm_proto::{RestartOffer, SessionStatus};
+
+    /// A recycled shell pid or an unreadable child must never look idle.
+    /// A confirmed zombie cannot run again, even if the shell delays reaping it.
+    #[farhelm_testtrace::test]
+    fn only_verified_zombies_are_ignored() {
+        let shell = TerminalAnchor {
+            pid: 3,
+            start: Some(9),
+        };
+        let mut table = ProcessTable::from([(3, (2, 9)), (4, (2, 11))]);
+        assert!(shell_idle(shell, &table, |_| unreachable!()));
+        for start in [None, Some(8)] {
+            assert!(!shell_idle(
+                TerminalAnchor { start, ..shell },
+                &table,
+                |_| unreachable!()
+            ));
+        }
+        table.insert(5, (3, 12));
+        assert!(shell_idle(shell, &table, |pid| {
+            assert_eq!(pid, 5);
+            Ok(Some((3, 12, ProcessState::Zombie)))
+        }));
+        for reading in [
+            Err("unreadable".into()),
+            Ok(None),
+            Ok(Some((3, 13, ProcessState::Zombie))),
+            Ok(Some((3, 12, ProcessState::Running))),
+        ] {
+            assert!(!shell_idle(shell, &table, |_| reading.clone()));
+        }
+    }
+
+    /// A restart can hold a previously idle listing across process changes.
+    /// A held tab cannot provide a fresh negative sample.
+    #[farhelm_testtrace::test]
+    async fn held_tabs_are_busy() {
+        let mut row = fake_session("s", 1);
+        row.tabs.push(farhelm_proto::TabInfo {
+            id: "t".into(),
+            has_running_children: false,
+        });
+        let mut rows = [row.clone()];
+        sample_tabs(&[Listed::Held(Box::new(row))], &mut rows).await;
+        assert!(rows[0].tabs[0].has_running_children);
+    }
 
     /// A minimal, distinct `SessionInfo` for the cut's own tests — distinct
     /// ids so a cut that drops the wrong entries (rather than merely the

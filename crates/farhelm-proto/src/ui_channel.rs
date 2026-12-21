@@ -796,6 +796,10 @@ pub struct SessionList {
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Preferences {
+    /// Minutes of inactivity before suspending a billed environment.
+    /// Unset means 30 minutes. Zero turns it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_auto_suspend_minutes: Option<u32>,
     /// The place from the last admitted container create, including raw commands.
     /// Maintained from captured launch intent. A missing host stays a stale ID
     /// until another container launch replaces it.
@@ -989,6 +993,12 @@ pub const SIDEBAR_WIDTH_RANGE: std::ops::RangeInclusive<u32> = 296..=656;
 /// atlas; R-1G35Z says only "a fixed range").
 /// Refused outside, like [`SIDEBAR_WIDTH_RANGE`].
 pub const TERMINAL_TEXT_SIZE_RANGE: std::ops::RangeInclusive<u32> = 9..=28;
+
+/// Valid enabled timeouts. The separate value zero disables idle suspension.
+pub const IDLE_AUTO_SUSPEND_MINUTES_RANGE: std::ops::RangeInclusive<u32> = 5..=1440;
+
+/// The helm and the Settings picker must agree when the preference is unset.
+pub const DEFAULT_IDLE_AUTO_SUSPEND_MINUTES: u32 = 30;
 
 // Host entries.
 
@@ -1447,14 +1457,16 @@ pub enum HostStateView {
     /// that are suspended or failed to resume.
     /// `observed_at` records when the helm noticed the current suspension, in
     /// Unix milliseconds. `suspended_by_farhelm_at` is the confirmed completion
-    /// time of Farhelm's own Suspend, when known, in the same units. Farhelm
-    /// saves that time on Tensorlake host rows for recovery after restart.
+    /// time of Farhelm's own Suspend, when known, in the same units. A saved
+    /// time can outlive a restart even when its cause is unknown.
     /// `resume_failed` describes a provider-reported failed resume. Farhelm
     /// supplies a fallback message when Tensorlake gives no reason.
     #[serde(rename = "suspended")]
     Suspended {
         observed_at: i64,
         suspended_by_farhelm_at: Option<i64>,
+        #[serde(default)]
+        suspend_cause: crate::SuspendCause,
         resume_failed: Option<String>,
     },
     /// Stopped retains files without pretending paused processes survive.
@@ -1635,6 +1647,25 @@ impl std::fmt::Debug for SshSignInOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An older saved timestamp says nothing about who asked for the
+    /// suspension. Keep the distinction when reading and writing a host.
+    #[test]
+    fn suspended_host_preserves_unknown_cause() {
+        use serde_json::{from_value, json, to_value};
+        let mut host = json!({
+            "phase": "suspended", "observed_at": 12, "suspended_by_farhelm_at": 10
+        });
+        for cause in [None, Some("user"), Some("stop-and-suspend"), Some("idle")] {
+            if let Some(word) = cause {
+                host["suspend_cause"] = json!(word);
+            }
+            let view: HostStateView = from_value(host.clone()).unwrap();
+            let sent = to_value(view).unwrap();
+            assert_eq!(sent["suspended_by_farhelm_at"], 10);
+            assert_eq!(sent["suspend_cause"], cause.unwrap_or("unknown"));
+        }
+    }
 
     /// A partial or misunderstood save must never grant access or clear
     /// mappings. Both an explicit unknown identity and an empty list are valid.

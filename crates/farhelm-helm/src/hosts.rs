@@ -177,11 +177,12 @@ impl From<&HostState> for HostStateView {
             },
             HostState::Suspended {
                 observed_at,
-                suspended_by_farhelm_at,
+                suspension,
                 resume_failed,
             } => HostStateView::Suspended {
                 observed_at: *observed_at,
-                suspended_by_farhelm_at: *suspended_by_farhelm_at,
+                suspended_by_farhelm_at: suspension.map(|saved| saved.at),
+                suspend_cause: suspension.map(|saved| saved.cause).unwrap_or_default(),
                 resume_failed: resume_failed.clone(),
             },
             HostState::Stopped {
@@ -1991,18 +1992,26 @@ mod tests {
         use crate::manager::HostState;
         let suspended = HostState::Suspended {
             observed_at: 20,
-            suspended_by_farhelm_at: None,
+            suspension: None,
             resume_failed: Some("restore failed".into()),
         };
         let expected = |by_farhelm| HostStateView::Suspended {
             observed_at: 20,
             suspended_by_farhelm_at: by_farhelm,
+            suspend_cause: if by_farhelm.is_some() {
+                farhelm_proto::SuspendCause::Idle
+            } else {
+                farhelm_proto::SuspendCause::Unknown
+            },
             resume_failed: Some("restore failed".into()),
         };
         assert_eq!(HostStateView::from(&suspended), expected(None));
         let confirmed = HostState::Suspended {
             observed_at: 20,
-            suspended_by_farhelm_at: Some(30),
+            suspension: Some(crate::store::EnvironmentSuspension {
+                at: 30,
+                cause: farhelm_proto::SuspendCause::Idle,
+            }),
             resume_failed: Some("restore failed".into()),
         };
         assert_eq!(HostStateView::from(&confirmed), expected(Some(30)));
@@ -2084,6 +2093,7 @@ mod tests {
             HostStateView::Suspended {
                 observed_at: 1,
                 suspended_by_farhelm_at: None,
+                suspend_cause: farhelm_proto::SuspendCause::Unknown,
                 resume_failed: None,
             },
             HostStateView::Retired {
@@ -2120,7 +2130,7 @@ mod tests {
         // The previous phase stays visible while a re-probe dials.
         let previous = HostState::Suspended {
             observed_at: 1,
-            suspended_by_farhelm_at: None,
+            suspension: None,
             resume_failed: None,
         };
         assert_eq!(running_state(&previous, None, true), Uncertain);
@@ -2519,7 +2529,7 @@ mod tests {
         assert_running_state("uncertain").await;
         let suspended = crate::manager::HostState::Suspended {
             observed_at: 100,
-            suspended_by_farhelm_at: None,
+            suspension: None,
             resume_failed: None,
         };
         assert!(

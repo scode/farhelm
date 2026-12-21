@@ -226,6 +226,13 @@ impl Commands {
                 "Labels":{"farhelm.helm":model.helm,"farhelm.role":model.role,"farhelm.recipe":"dev"}
             }).to_string()),
             ("rm", _) => { model.exists = false; output(0, ID) },
+            ("pause" | "unpause", Some("--")) => {
+                assert_eq!(args[2], ID);
+                let pause = args[0] == "pause";
+                assert_eq!(model.status, if pause { "running" } else { "paused" });
+                model.status = if pause { "paused" } else { "running" }.into();
+                output(0, ID)
+            },
             ("image", Some("exists")) =>
                 output(if model.place_identity.is_none() && model.image_exists { 0 } else { 1 }, ""),
             ("image", Some("inspect")) => {
@@ -574,11 +581,9 @@ async fn lost_session_create_records_login_and_refuses_an_automatic_second_run()
     );
 }
 
-/// The new endpoint would report absence even though the original container
-/// still exists. Status and sealed Delete must keep both the binding and its
-/// cached session, then Retry can finish deletion on the restored endpoint.
-#[farhelm_testtrace::test]
-async fn moved_container_place_keeps_the_session_and_offers_delete_retry() {
+/// A connected container with an admitted install and cached session. Both
+/// lifecycle and deletion need the real actor checking the modeled engine.
+async fn connected_container() -> (crate::rest_harness::Harness, Podman, Arc<Commands>, HostId) {
     use crate::rest_harness::{FleetBuilder, HostScript, session};
 
     let (builder, place) = FleetBuilder::new()
@@ -640,6 +645,71 @@ async fn moved_container_place_keeps_the_session_and_offers_delete_retry() {
     });
     harness.manager.sync_registry().await.unwrap();
     harness.await_refreshed_as(host, "sandbox-install", 1).await;
+    (harness, provider, commands, host)
+}
+
+/// A Podman pause must publish the same attribution the helm would recover
+/// after restart. Repeating Suspend keeps that pair without another pause.
+/// Only Resume unpauses the container and retires the pair.
+#[farhelm_testtrace::test]
+async fn podman_suspend_publishes_and_preserves_the_recorded_cause() {
+    use crate::environment::lifecycle::{LifecycleOp, change};
+    use crate::manager::HostState;
+    use farhelm_proto::SuspendCause;
+
+    let (harness, _, commands, host) = connected_container().await;
+    let mut previous = None;
+    for _ in 0..2 {
+        change(
+            &harness.state,
+            host,
+            LifecycleOp::Suspend(SuspendCause::User),
+        )
+        .await
+        .unwrap();
+        let saved = commands
+            .session_row(host)
+            .await
+            .environment_suspension
+            .unwrap();
+        assert_eq!(saved.cause, SuspendCause::User);
+        assert!(saved.at > 0);
+        assert!(matches!(harness.manager.state(host),
+            Some(HostState::Suspended { suspension: Some(shown), .. }) if shown == saved));
+        if let Some(first) = previous.replace(saved) {
+            assert_eq!(first, saved);
+        }
+    }
+    change(&harness.state, host, LifecycleOp::Resume)
+        .await
+        .unwrap();
+    harness.await_state(host, HostState::is_connected).await;
+    assert_eq!(
+        commands.session_row(host).await.environment_suspension,
+        None
+    );
+    let model = commands.model.lock().unwrap();
+    assert_eq!(model.status, "running");
+    for verb in ["pause", "unpause"] {
+        assert_eq!(
+            model
+                .commands
+                .iter()
+                .filter(|args| is_podman(args, verb))
+                .count(),
+            1,
+            "{verb}"
+        );
+    }
+}
+
+/// The new endpoint would report absence even though the original container
+/// still exists. Status and sealed Delete must keep both the binding and its
+/// cached session, then Retry can finish deletion on the restored endpoint.
+#[farhelm_testtrace::test]
+async fn moved_container_place_keeps_the_session_and_offers_delete_retry() {
+    let (harness, provider, commands, host) = connected_container().await;
+    let store = &harness.store;
     let row = commands.session_row(host).await;
     let binding = row.environment_binding().unwrap();
     assert_eq!(

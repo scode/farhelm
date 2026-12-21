@@ -51,7 +51,7 @@ their own records.
 **Host rows**
 
 - R-J5KTT: A Tensorlake host is a `hosts` row with `kind = 'ssh'`, a non-null `tensorlake_sandbox` and a NULL or
-  Tensorlake provider discriminator.
+  Tensorlake provider discriminator. Suspension time and cause use the shared environment columns.
 - R-9D0C6: The `hosts.kind` CHECK is not widened for sandboxes; only the sandbox column carries a CHECK
   (`kind = 'ssh' OR tensorlake_sandbox IS NULL`).
 - R-GHBEP: Host rows reserve their sandbox names until removed.
@@ -138,12 +138,11 @@ their own records.
 - R-Z8CBT: When the Tensorlake API cannot answer, the actor dials anyway and adds the reason to a failed dial's text.
 - R-W1SVV: The status check runs per attempt and never while connected: a connected host costs no API traffic, a
   suspended one one call per 45 s re-probe.
-- R-A45XP: The host list takes suspension observation time and attribution from the actor's `suspended` snapshot; the
-  saved completion time survives a helm restart.
-- R-YYZ4M: After the actor sees Running or connects after a failed status check, its snapshot excludes strictly older
-  Suspend completion times, across retries, holds and replacements.
-- R-2VHQK: After the connection phase the actor tries to clear an older stored Suspend time; the snapshot can exclude it
-  even when that write fails.
+- R-A45XP: Hosts reads observation time, completion time and cause from the actor. The saved pair survives restart.
+- R-YYZ4M: After seeing Running or connecting after a failed status check, the actor excludes strictly older suspension
+  times and their causes across retries, holds and replacements.
+- R-2VHQK: After the connection phase the actor tries to clear an older stored suspension time and cause together. The
+  snapshot excludes the pair even if the write fails.
 - R-3R5N9: Suspend and Resume take the host's provisioning lock before reading its binding, excluding setup, update and
   removal.
 - R-F94XZ: Only an outstanding create allows a Suspend or Resume lookup by name; a found ID is saved, clearing the
@@ -153,8 +152,8 @@ their own records.
 - R-4ZTEA: An actual resume drops any pre-suspension connection and both masters before retrying; only a running sandbox
   with a connected actor skips this.
 - R-DMR7M: Every Suspend or Resume failure releases the actor hold.
-- R-64JQC: An explicit Suspend keeps a saved time for the current pause, else records its own completion time even if
-  Tensorlake was already paused.
+- R-64JQC: Suspend on an already paused sandbox preserves any valid saved time and cause. Without one, the cause stays
+  unknown.
 - R-GDY2D: Tunnel failures keep their connected-host eligibility; tunnels stopped during a lifecycle hold do not report
   a live tunnel failure.
 
@@ -377,8 +376,8 @@ enforced_by: review
 ### R-J5KTT: What makes a row a Tensorlake host
 
 Beyond R-92SCR (provider and place-host are nullable columns; NULL provider means Tensorlake): the row's columns hold
-the sandbox's id once a create answers, the recipe's name, the size as recipe-size JSON, and the time Farhelm's own
-Suspend finished.
+the sandbox's id once a create answers, the recipe's name and the size as recipe-size JSON. The row keeps suspension
+metadata separately from the binding (R-5KNES).
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_tensorlake_host_decodes_with_its_binding
 
@@ -676,18 +675,17 @@ test:crates/farhelm-helm/src/manager.rs::a_suspended_sandbox_is_never_dialed_and
 
 ### R-A45XP: The suspension snapshot
 
-Beyond R-EGQGR (details show when the sandbox was suspended): attribution means Farhelm's own Suspend versus a noticed
-suspension.
+A saved completion time may have an unknown cause. A suspension seen only by the actor has no saved pair (R-5KNES).
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_suspended_sandbox_is_never_dialed_and_resumes_by_itself
 
-### R-YYZ4M: Running retires older Suspend times
+### R-YYZ4M: Running retires older attribution
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_suspended_sandbox_is_never_dialed_and_resumes_by_itself
 
-### R-2VHQK: Clearing the stored Suspend time
+### R-2VHQK: Clearing the stored suspension time and cause
 
-The snapshot can exclude a time even when a write fails or a registry read is stale.
+The snapshot can exclude both fields even when a write fails or a registry read is stale.
 
 enforced_by: review
 
@@ -732,11 +730,15 @@ enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_refusal_releases_the_hold_and_busy_hosts_do_not_mutate,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_outcomes_before_and_after_the_reply_bound_in_each_direction
 
-### R-64JQC: Which Suspend time is kept
+### R-64JQC: Which attribution is kept
 
-Farhelm records its own completion time when there is no saved time or a newer Running observation.
+A suspension already underway or confirmed after a conflict does not establish who requested it. A lifecycle check that
+finds Running or Suspending rules out carrying over a previous pause. Otherwise the shared path checks the saved pair
+against the actor's latest Running observation after parking it (R-5KNES).
 
-enforced_by:
+enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_does_not_claim_a_concurrent_suspension,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_suspend_after_failed_resume_keeps_the_diagnosis_and_attribution,
+test:crates/farhelm-helm/src/manager.rs::an_unattributed_suspend_keeps_its_observation_across_the_recheck,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_suspend_resume_preserves_the_host_and_is_idempotent,
 review
 

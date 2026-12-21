@@ -603,6 +603,7 @@ pub(crate) fn evidence(
             observed_at,
             suspended_by_farhelm_at,
             resume_failed,
+            ..
         } => {
             let line = line.text(format!(
                 "{} at {}",

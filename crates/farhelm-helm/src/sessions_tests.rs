@@ -466,7 +466,7 @@ mod captured_create_history {
                     host,
                     HostState::Suspended {
                         observed_at: 0,
-                        suspended_by_farhelm_at: None,
+                        suspension: None,
                         resume_failed: None,
                     },
                 )
@@ -2192,7 +2192,7 @@ async fn plain_stop_routing_refusals_precede_the_sandbox_policy() {
             host,
             HostState::Suspended {
                 observed_at: 0,
-                suspended_by_farhelm_at: None,
+                suspension: None,
                 resume_failed: None,
             },
         )
@@ -7636,8 +7636,14 @@ async fn get_session_passes_a_non_empty_tabs_list_through() {
         claude_trust_prompt: false,
         workspace_trust_prompt: false,
         tabs: vec![
-            farhelm_proto::TabInfo { id: "tab-1".into() },
-            farhelm_proto::TabInfo { id: "tab-2".into() },
+            farhelm_proto::TabInfo {
+                has_running_children: false,
+                id: "tab-1".into(),
+            },
+            farhelm_proto::TabInfo {
+                has_running_children: true,
+                id: "tab-2".into(),
+            },
         ],
         ..rest_harness::session("sess-1", 1_700_000_000)
     }])
@@ -7659,7 +7665,10 @@ async fn get_session_passes_a_non_empty_tabs_list_through() {
     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(
         value["tabs"],
-        serde_json::json!([{"id": "tab-1"}, {"id": "tab-2"}])
+        serde_json::json!([
+            {"id": "tab-1", "has_running_children": false},
+            {"id": "tab-2", "has_running_children": true},
+        ])
     );
     assert_eq!(
         value["stale"], false,
@@ -8795,7 +8804,10 @@ async fn rename_session_forwards_the_title_verbatim() {
             status: SessionStatus::Running,
             annotation: None,
             restart_offer: RestartOffer::Resume,
-            tabs: vec![TabInfo { id: "tab-1".into() }],
+            tabs: vec![TabInfo {
+                has_running_children: false,
+                id: "tab-1".into(),
+            }],
             github_repo: None,
             working_copy: None,
             notifications: Vec::new(),
@@ -9138,7 +9150,10 @@ async fn open_tab_happy_path_returns_200_with_tab() {
         writer
             .write_control(&ControlMsg::TabOpened {
                 req_id,
-                tab: TabInfo { id: "tab-1".into() },
+                tab: TabInfo {
+                    has_running_children: false,
+                    id: "tab-1".into(),
+                },
             })
             .await
             .unwrap();
@@ -10162,7 +10177,7 @@ fn a_suspended_hosts_refusal_is_worded_by_its_provider() {
 
     let suspended = |resume_failed: Option<&str>| HostState::Suspended {
         observed_at: 0,
-        suspended_by_farhelm_at: None,
+        suspension: None,
         resume_failed: resume_failed.map(str::to_owned),
     };
     let refused = |detail: &str| {

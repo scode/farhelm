@@ -14,9 +14,11 @@
 //! [`whole_environment_delete_carries_on`], [`retry_environment_delete`]).
 
 use super::*;
+use crate::environment::lifecycle::{self, LifecycleOp};
 use farhelm_proto::recipes::RecipeSize;
 use farhelm_proto::{
-    HostStopAndSuspendOutcome, HostStopAndSuspendRequest, HostStopSessionResult, HostSuspendOutcome,
+    HostStopAndSuspendOutcome, HostStopAndSuspendRequest, HostStopSessionResult,
+    HostSuspendOutcome, SuspendCause,
 };
 
 /// The body of an environment create. Provider I/O and task lifetime remain in
@@ -196,9 +198,8 @@ pub(super) async fn delete_environment_session(
         state.manager.environment_delete_turn(key.host),
     )
     .await
-    .map_err(|_| anyhow::Error::new(crate::environment::lifecycle::HostBusy))?;
-    let provisioning =
-        crate::environment::lifecycle::provision_lock_or_busy(&state.manager, key.host)?;
+    .map_err(|_| anyhow::Error::new(lifecycle::HostBusy))?;
+    let provisioning = lifecycle::provision_lock_or_busy(&state.manager, key.host)?;
     let row = crate::hosts::registry_row(state, key.host).await?;
     if !row.is_session_owned() || !row.kind.removal_deletes_machine() {
         return Err(anyhow::Error::new(SupervisorError::helm(
@@ -392,7 +393,7 @@ async fn retry_failed_seal(state: &AppState, host: store::HostId) -> anyhow::Res
         )));
     }
     let Some(provisioning) = provisioning else {
-        return Err(anyhow::Error::new(crate::environment::lifecycle::HostBusy));
+        return Err(anyhow::Error::new(lifecycle::HostBusy));
     };
     finish_seal_locked(state, host, provisioning).await
 }
@@ -632,13 +633,17 @@ async fn stop_then_suspend(
             )),
         });
     }
-    crate::environment::lifecycle::change(state, key.host, false)
-        .await
-        .context("The session stopped. Farhelm could not suspend the environment")
-        .map_err(|error| StopAndSuspendFailure {
-            error,
-            marker: Some(HelmMarker::StopAndSuspendSuspendFailed),
-        })
+    lifecycle::change(
+        state,
+        key.host,
+        LifecycleOp::Suspend(SuspendCause::StopAndSuspend),
+    )
+    .await
+    .context("The session stopped. Farhelm could not suspend the environment")
+    .map_err(|error| StopAndSuspendFailure {
+        error,
+        marker: Some(HelmMarker::StopAndSuspendSuspendFailed),
+    })
 }
 
 /// One host's share of a marked Stop and suspend. The deadline covers the
@@ -745,7 +750,13 @@ async fn stop_sessions_then_suspend(
     let suspend = if let Some(reason) = skipped {
         reason
     } else {
-        match crate::environment::lifecycle::change(state, host, false).await {
+        match lifecycle::change(
+            state,
+            host,
+            LifecycleOp::Suspend(SuspendCause::StopAndSuspend),
+        )
+        .await
+        {
             Ok(()) => HostSuspendOutcome::Suspended,
             Err(error) => {
                 let error = format!("{error:#}");

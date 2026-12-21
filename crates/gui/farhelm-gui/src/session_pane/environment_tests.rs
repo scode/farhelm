@@ -472,6 +472,7 @@ fn the_cards_words_and_resume_follow_the_host() {
     let failed = HostStateView::Suspended {
         observed_at: 0,
         suspended_by_farhelm_at: None,
+        suspend_cause: farhelm_proto::SuspendCause::Unknown,
         resume_failed: Some("quota".into()),
     };
     let (heading, _, detail, _) = words(environment_host(Provider::Sandbox, failed));

@@ -586,6 +586,7 @@ fn suspended() -> HostStateView {
     HostStateView::Suspended {
         observed_at: 0,
         suspended_by_farhelm_at: None,
+        suspend_cause: farhelm_proto::SuspendCause::Unknown,
         resume_failed: None,
     }
 }

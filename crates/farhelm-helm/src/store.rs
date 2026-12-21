@@ -373,7 +373,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 112;
+pub(crate) const SCHEMA_VERSION: i64 = 113;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -454,6 +454,28 @@ fn add_seen_marked_at(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
     )?;
     if !exists {
         tx.execute_batch("ALTER TABLE session_seen ADD COLUMN seen_marked_at INTEGER;")?;
+    }
+    Ok(())
+}
+
+/// Both schema paths append the cause after the last SSH column. NULL
+/// leaves an old completion time unattributed. The idle timeout also starts
+/// unset, so an upgraded helm uses the same default as a fresh one.
+fn add_suspension_columns(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
+    add_missing_host_columns(
+        tx,
+        &[(
+            "environment_suspend_cause",
+            "environment_suspend_cause TEXT",
+        )],
+    )?;
+    let present: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('preferences') WHERE name = 'idle_auto_suspend_minutes')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !present {
+        tx.execute_batch("ALTER TABLE preferences ADD COLUMN idle_auto_suspend_minutes INTEGER;")?;
     }
     Ok(())
 }
@@ -559,9 +581,8 @@ const REMOVE_SUBSCRIPTION_LOGINS: &str = r#"
 "#;
 
 /// Schema 72's columns on `hosts`, in the order the migration appends them,
-/// each with the exact definition text the fresh-create DDL in
-/// [`apply_schema`] repeats (`a_migrated_database_matches_a_freshly_created_one`
-/// holds the two to the same text).
+/// matching the fresh-create DDL in [`apply_schema`] after schema 113
+/// renames the suspension timestamp in place.
 ///
 /// - `tensorlake_sandbox`: the environment's name, shared by providers.
 ///   [`HostKind::from_columns`] decodes it with the nullable provider; the
@@ -574,8 +595,8 @@ const REMOVE_SUBSCRIPTION_LOGINS: &str = r#"
 /// - `tensorlake_recipe`: the recipe's name, which the recipe delete checks.
 /// - `tensorlake_resources`: the size it was created with, as recipe size
 ///   JSON.
-/// - `tensorlake_suspended_at`: unix ms when Farhelm's own Suspend finished;
-///   wording only, never read to decide whether to dial.
+/// - `tensorlake_suspended_at` (now `environment_suspended_at`) records when
+///   Farhelm's own Suspend finished in Unix ms.
 const TENSORLAKE_HOST_COLUMNS: [(&str, &str); 5] = [
     (
         "tensorlake_sandbox",
@@ -1519,12 +1540,16 @@ pub struct TensorlakeBinding {
     /// the host's details and nothing behaves differently by it, so an
     /// unreadable value is not worth failing the registry read over.
     pub resources: Option<farhelm_proto::tensorlake::recipes::RecipeSize>,
-    /// When Farhelm's own Suspend of this sandbox finished (unix ms), so the
-    /// host can say "suspended from Farhelm at …" even after a helm restart.
-    /// A later Running answer retires it when the answer is newer.
-    /// Wording only: whether the host is suspended is always Tensorlake's
-    /// answer, never this column.
-    pub suspended_at: Option<i64>,
+}
+
+/// Evidence of a completed Farhelm suspension, retained across helm restarts
+/// for display. Only the provider can say whether the environment is still suspended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnvironmentSuspension {
+    /// Completion time in Unix milliseconds, compared with Running observations.
+    pub at: i64,
+    /// Older helms recorded only the completion time.
+    pub cause: farhelm_proto::SuspendCause,
 }
 
 /// One `hosts` row, as read back by [`HelmStore::list_hosts`].
@@ -1538,6 +1563,8 @@ pub struct TensorlakeBinding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostRow {
     pub id: HostId,
+    /// Absent for external suspensions, which have only an observation time.
+    pub environment_suspension: Option<EnvironmentSuspension>,
     /// Helm-assigned identity of this registry entry, in canonical lowercase UUID form.
     /// Retargeting and adopting an installation preserve it; removal and re-addition do not.
     pub entry_uuid: String,
@@ -1693,7 +1720,7 @@ type RawHostRow = (
     bool,
     Option<String>,
     // Schema 72's Tensorlake binding: sandbox, sandbox id, recipe,
-    // resources JSON, suspended-at.
+    // resources JSON, then schema 113's provider-neutral completion time.
     Option<String>,
     Option<String>,
     Option<String>,
@@ -1717,6 +1744,8 @@ type RawHostRow = (
     bool,
     // Schema 106: the persisted sign-in freeze.
     bool,
+    // Schema 113: the cause paired with the completion time above.
+    Option<String>,
 );
 
 /// Which command authority an approval grants to the requesting installation.
@@ -2118,6 +2147,14 @@ pub struct PreferencePatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub check_announcements: Option<Option<bool>>,
+    /// Signed so even negative durations reach the route's range refusal.
+    /// Zero disables auto-suspend. Null restores the default.
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub idle_auto_suspend_minutes: Option<Option<i64>>,
     #[serde(
         default,
         deserialize_with = "double_option",
@@ -2283,6 +2320,14 @@ pub struct PreferencePatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub terminal_text_size: Option<Option<u32>>,
+}
+
+/// Share the API range with stored reads. Zero is the explicit Off choice,
+/// so it must survive a round trip separately from the unset default.
+pub(crate) fn idle_auto_suspend_minutes(raw: i64) -> Option<u32> {
+    u32::try_from(raw)
+        .ok()
+        .filter(|n| *n == 0 || farhelm_proto::IDLE_AUTO_SUSPEND_MINUTES_RANGE.contains(n))
 }
 
 /// The appearance words the old app stored, which the new app keeps.
@@ -3418,6 +3463,7 @@ pub struct HelmStore {
 ///   before the upgrade. See [`add_seen_marked_at`].
 /// - 111: refresh tokenless Claude endpoints on both recipe and ordinary SSH hosts.
 /// - 112: ordinary SSH hosts' outbound tunnels. See [`HOST_TUNNELS_COLUMN`].
+/// - 113: shared suspension time and cause, and a portable idle timeout.
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -3519,7 +3565,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
                  tensorlake_sandbox_id TEXT,
                  tensorlake_recipe TEXT,
                  tensorlake_resources TEXT,
-                 tensorlake_suspended_at INTEGER,
+                 environment_suspended_at INTEGER,
                  tensorlake_pending_create_at INTEGER,
                  tensorlake_credential_delivery TEXT,
                  tensorlake_prepared_install_json TEXT,
@@ -3771,7 +3817,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 112;",
+              PRAGMA user_version = 113;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -3796,6 +3842,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         add_seen_marked_at(&tx).context("adding the seen mark's helm time")?;
         add_missing_host_columns(&tx, &[HOST_TUNNELS_COLUMN])
             .context("adding ordinary SSH host outbound tunnels")?;
+        add_suspension_columns(&tx)?;
         tx.execute_batch(repository_history::SCHEMA)
             .context("creating global repository history")?;
         tx.execute(
@@ -5402,6 +5449,15 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         // rewound fixture that already has some of them gains only the rest.
         // Every existing row stays an ordinary host (all five null).
         for (name, definition) in TENSORLAKE_HOST_COLUMNS {
+            // A version-only rewind may already carry schema 113's renamed
+            // column. Adding a second timestamp would break the later rename.
+            if name == "tensorlake_suspended_at" && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('hosts') WHERE name = 'environment_suspended_at')",
+                [],
+                |row| row.get::<_, bool>(0),
+            )? {
+                continue;
+            }
             let present: bool = tx
                 .query_row(
                     "SELECT count(*) != 0 FROM pragma_table_info('hosts') WHERE name = ?1",
@@ -5927,6 +5983,22 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
             .context("migrating helm.db to schema version 112")?;
         version = 112;
     }
+    if version == 112 {
+        // Preserve both the old value and its position in the table, which
+        // config import compares with a fresh schema. Rebuilding hosts would
+        // trigger cascading deletes in tables that reference it.
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('hosts') WHERE name = 'tensorlake_suspended_at')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )? {
+            tx.execute_batch("ALTER TABLE hosts RENAME COLUMN tensorlake_suspended_at TO environment_suspended_at;")?;
+        }
+        add_suspension_columns(&tx)?;
+        tx.execute_batch("PRAGMA user_version = 113;")
+            .context("migrating helm.db to schema version 113")?;
+        version = 113;
+    }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
         // release the write lock cleanly rather than leaving it to an
@@ -6140,7 +6212,6 @@ fn tensorlake_binding(
     sandbox_id: Option<String>,
     recipe: Option<String>,
     resources: Option<String>,
-    suspended_at: Option<i64>,
     pending_create_at: Option<i64>,
 ) -> anyhow::Result<Option<TensorlakeBinding>> {
     let Some(sandbox) = sandbox else {
@@ -6155,7 +6226,6 @@ fn tensorlake_binding(
         pending_create_at,
         recipe,
         resources: resources.and_then(|json| serde_json::from_str(&json).ok()),
-        suspended_at,
     }))
 }
 
@@ -6845,14 +6915,13 @@ impl HelmStore {
 
 /// The preference row as [`HelmStore::preferences`] reads it, from any
 /// connection holding this schema: the live store's, and a configuration
-/// bundle's temporary copy (`config_bundle`), which must read stored values
-/// with exactly the tolerance the live read applies (an unknown word reads as
-/// unset) so an import cannot accept what the live read would misread.
+/// bundle's temporary copy (`config_bundle`). A bundle can require stricter
+/// validation before this read turns an invalid value into an unset field.
 fn read_preferences(conn: &Connection) -> anyhow::Result<Preferences> {
     conn
                 .query_row(
                     "SELECT list_sort, last_selected, compact, remembered_permissions, codex_trust_hint_dismissed, skip_host_remove_confirmation, skip_host_setup_confirmation, feedback_contact, terminal_link_click, skip_session_confirmations, quick_launch_template, template_shortcuts, welcome_seen, claude_trust_hint_dismissed, tunnel_consent, name_session_on_quick_launch, muse_trust_hint_dismissed, pi_trust_hint_dismissed, color_terminal_frames, remembered_wrapper_prefixes, open_extensions, visit_history, auto_update_remote_hosts, last_container_host, \
-                            appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements \
+                            appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements, idle_auto_suspend_minutes \
                      FROM preferences WHERE singleton = 1",
                     [],
                     |row| {
@@ -6895,6 +6964,7 @@ fn read_preferences(conn: &Connection) -> anyhow::Result<Preferences> {
                             grok_hook_hint_dismissed: row.get(35)?,
                             antigravity_hook_hint_dismissed: row.get(36)?,
                             check_announcements: row.get(37)?,
+                            idle_auto_suspend_minutes: row.get::<_, Option<i64>>(38)?.and_then(idle_auto_suspend_minutes),
                             list_sort: row.get(0)?,
                             last_selected: row.get(1)?,
                             visit_history: serde_json::from_str(&row.get::<_, String>(21)?)
@@ -7075,8 +7145,8 @@ impl HelmStore {
                 .execute(
                     "INSERT INTO preferences \
                          (singleton, list_sort, last_selected, compact, remembered_permissions, codex_trust_hint_dismissed, skip_host_remove_confirmation, skip_host_setup_confirmation, feedback_contact, terminal_link_click, skip_session_confirmations, quick_launch_template, template_shortcuts, welcome_seen, claude_trust_hint_dismissed, tunnel_consent, name_session_on_quick_launch, muse_trust_hint_dismissed, pi_trust_hint_dismissed, color_terminal_frames, open_extensions, visit_history, auto_update_remote_hosts, \
-                          appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements) \
-                     VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?19, ?21, ?23, ?25, ?27, ?29, ?31, ?33, ?35, ?37, ?39, ?41, ?42, ?44, ?46, ?48, ?50, ?52, ?54, ?56, ?58, ?60, ?62, ?64, ?66, ?68, ?70) \
+                          appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements, idle_auto_suspend_minutes) \
+                     VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?19, ?21, ?23, ?25, ?27, ?29, ?31, ?33, ?35, ?37, ?39, ?41, ?42, ?44, ?46, ?48, ?50, ?52, ?54, ?56, ?58, ?60, ?62, ?64, ?66, ?68, ?70, ?72) \
                      ON CONFLICT (singleton) DO UPDATE SET \
                          list_sort = CASE WHEN ?10 THEN excluded.list_sort ELSE list_sort END, \
                          last_selected = CASE WHEN ?11 THEN excluded.last_selected \
@@ -7118,7 +7188,8 @@ impl HelmStore {
                          show_whats_new = CASE WHEN ?65 THEN excluded.show_whats_new ELSE show_whats_new END, \
                          grok_hook_hint_dismissed = CASE WHEN ?67 THEN excluded.grok_hook_hint_dismissed ELSE grok_hook_hint_dismissed END, \
                          antigravity_hook_hint_dismissed = CASE WHEN ?69 THEN excluded.antigravity_hook_hint_dismissed ELSE antigravity_hook_hint_dismissed END, \
-                         check_announcements = CASE WHEN ?71 THEN excluded.check_announcements ELSE check_announcements END",
+                         check_announcements = CASE WHEN ?71 THEN excluded.check_announcements ELSE check_announcements END, \
+                         idle_auto_suspend_minutes = CASE WHEN ?73 THEN excluded.idle_auto_suspend_minutes ELSE idle_auto_suspend_minutes END",
                     rusqlite::params![
                         sort,
                         selected,
@@ -7191,6 +7262,8 @@ impl HelmStore {
                         patch.antigravity_hook_hint_dismissed.is_some(),
                         patch.check_announcements.flatten(),
                         patch.check_announcements.is_some(),
+                        patch.idle_auto_suspend_minutes.flatten(),
+                        patch.idle_auto_suspend_minutes.is_some(),
                     ],
                 )
                 .context("writing the client preference")?;
@@ -7841,9 +7914,9 @@ impl HelmStore {
                      host_identity, cache_truncated, yolo_without_asking, commands_without_asking, icon, color, \
                      links_without_asking, local_links_without_asking, entry_uuid, \
                      tensorlake_sandbox, tensorlake_sandbox_id, tensorlake_recipe, \
-                     tensorlake_resources, tensorlake_suspended_at, tensorlake_pending_create_at, own_sessions_without_asking, session_owned \
+                     tensorlake_resources, environment_suspended_at, tensorlake_pending_create_at, own_sessions_without_asking, session_owned \
                      , environment_provider, place_host, podman_container_id, podman_user, podman_home, podman_uid,
-                     podman_pending_create_at, podman_place_machine_id, podman_place_uid, tailscale, sign_in_needed FROM hosts ORDER BY id ASC",
+                     podman_pending_create_at, podman_place_machine_id, podman_place_uid, tailscale, sign_in_needed, environment_suspend_cause FROM hosts ORDER BY id ASC",
                 )
                 .context("preparing host list query")?;
                     let raw: Vec<RawHostRow> = stmt
@@ -7883,6 +7956,7 @@ impl HelmStore {
                                 r.get(31)?,
                                 r.get(32)?,
                                 r.get(33)?,
+                                r.get(34)?,
                             ))
                         })
                         .context("querying hosts")?
@@ -7910,7 +7984,7 @@ impl HelmStore {
                                 tensorlake_sandbox_id,
                                 tensorlake_recipe,
                                 tensorlake_resources,
-                                tensorlake_suspended_at,
+                                environment_suspended_at,
                                 tensorlake_pending_create_at,
                                 own_sessions_without_asking,
                                 session_owned,
@@ -7925,6 +7999,7 @@ impl HelmStore {
                                 podman_place_uid,
                                 tailscale,
                                 sign_in_needed,
+                                environment_suspend_cause,
                             )| {
                                 let host_kind =
                                     HostKind::from_columns(&kind, tensorlake_sandbox.as_deref(), environment_provider.as_deref())?;
@@ -7941,11 +8016,17 @@ impl HelmStore {
                                     tensorlake_sandbox_id,
                                     tensorlake_recipe,
                                     tensorlake_resources,
-                                    tensorlake_suspended_at,
                                     tensorlake_pending_create_at,
                                 )?;
                                 Ok(HostRow {
                                     id,
+                                    environment_suspension: environment_suspended_at.map(|at| EnvironmentSuspension {
+                                        at,
+                                        // A NULL cause is expected for migrated timestamps.
+                                        cause: environment_suspend_cause.and_then(|word|
+                                            serde_json::from_value(serde_json::Value::String(word)).ok()
+                                        ).unwrap_or_default(),
+                                    }),
                                     kind: host_kind,
                                     session_owned,
                                     entry_uuid: decode_entry_uuid(entry_uuid)?,
@@ -8325,26 +8406,29 @@ impl HelmStore {
         }).await
     }
 
-    /// Record (`Some`, unix ms) or clear (`None`) the time Farhelm's own
-    /// Suspend of `host`'s sandbox finished. Wording only; see
-    /// [`TensorlakeBinding::suspended_at`]. Returns whether a Tensorlake row
-    /// was there to update.
-    pub(crate) async fn set_tensorlake_suspended_at(
+    /// Record a completed Suspend or clear it on Resume. A cause must
+    /// never outlive its timestamp. Returns false for a missing or ordinary host.
+    pub(crate) async fn set_environment_suspension(
         &self,
         host: HostId,
-        at: Option<i64>,
+        suspension: Option<EnvironmentSuspension>,
     ) -> anyhow::Result<bool> {
         self.conn
             .call(
-                "set Tensorlake suspend time task panicked",
+                "set environment suspension task panicked",
                 move |conn: &mut Connection| -> anyhow::Result<bool> {
+                    // Keep the migrated NULL even when an idempotent Suspend
+                    // writes back the same record. Known causes use wire words.
+                    let cause = serde_json::to_value(suspension
+                        .map(|record| record.cause)
+                        .filter(|cause| *cause != farhelm_proto::SuspendCause::Unknown))?;
                     let changed = conn
                         .execute(
-                            "UPDATE hosts SET tensorlake_suspended_at = ?2 \
-                             WHERE id = ?1 AND tensorlake_sandbox IS NOT NULL AND (environment_provider IS NULL OR environment_provider = 'tensorlake')",
-                            rusqlite::params![host, at],
+                            "UPDATE hosts SET environment_suspended_at = ?2, environment_suspend_cause = ?3 \
+                             WHERE id = ?1 AND tensorlake_sandbox IS NOT NULL",
+                            rusqlite::params![host, suspension.map(|record| record.at), cause.as_str()],
                         )
-                        .context("recording the Tensorlake suspend time")?;
+                        .context("recording environment suspension")?;
                     Ok(changed == 1)
                 },
             )
@@ -8353,7 +8437,7 @@ impl HelmStore {
 
     /// Retire attribution older than a positive Running answer (unix ms).
     /// The comparison is part of the write so a delayed clear leaves a newer
-    /// Suspend's timestamp intact, including one in the same millisecond.
+    /// Suspend's time and cause intact, including one in the same millisecond.
     pub(crate) async fn clear_suspend_attribution_before(
         &self,
         host: HostId,
@@ -8362,8 +8446,8 @@ impl HelmStore {
         self.conn
             .call("clear suspend attribution task panicked", move |conn| {
                 conn.execute(
-                    "UPDATE hosts SET tensorlake_suspended_at = NULL \
-                     WHERE id = ?1 AND tensorlake_suspended_at < ?2",
+                    "UPDATE hosts SET environment_suspended_at = NULL, environment_suspend_cause = NULL \
+                     WHERE id = ?1 AND environment_suspended_at < ?2",
                     rusqlite::params![host, observed_at],
                 )
                 .context("retiring old suspend attribution")?;
@@ -12891,7 +12975,7 @@ mod tests {
                  ALTER TABLE hosts DROP COLUMN tensorlake_sandbox_id;
                  ALTER TABLE hosts DROP COLUMN tensorlake_recipe;
                  ALTER TABLE hosts DROP COLUMN tensorlake_resources;
-                 ALTER TABLE hosts DROP COLUMN tensorlake_suspended_at;
+                 ALTER TABLE hosts DROP COLUMN environment_suspended_at;
                  ALTER TABLE hosts DROP COLUMN tensorlake_pending_create_at;
                  ALTER TABLE hosts DROP COLUMN tensorlake_credential_delivery;
                  -- Schema 79 added the prepared-snapshot installation facts.
@@ -16156,6 +16240,7 @@ mod tests {
                 last_whats_new_release: None,
                 show_whats_new: None,
                 check_announcements: None,
+                idle_auto_suspend_minutes: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
@@ -16208,6 +16293,7 @@ mod tests {
                 last_whats_new_release: None,
                 show_whats_new: None,
                 check_announcements: None,
+                idle_auto_suspend_minutes: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
@@ -16259,6 +16345,7 @@ mod tests {
                 last_whats_new_release: None,
                 show_whats_new: None,
                 check_announcements: None,
+                idle_auto_suspend_minutes: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
@@ -16359,6 +16446,7 @@ mod tests {
                 last_whats_new_release: None,
                 show_whats_new: None,
                 check_announcements: None,
+                idle_auto_suspend_minutes: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
@@ -19078,7 +19166,9 @@ mod tests {
 
     /// Drop the latest host columns, newest first, before rewinding older migrations that append host columns.
     /// Schema comparisons pin column ordering as well as the set of columns, so these must be added back by migration.
-    const REWIND_CONTAINER_PLACE_IDENTITY: &str = "ALTER TABLE hosts DROP COLUMN tunnels_json;
+    const REWIND_CONTAINER_PLACE_IDENTITY: &str =
+        "ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
+             ALTER TABLE hosts DROP COLUMN tunnels_json;
              ALTER TABLE hosts DROP COLUMN credentials_json;
              ALTER TABLE hosts DROP COLUMN sign_in_needed;
              ALTER TABLE hosts DROP COLUMN tailscale;
@@ -19101,7 +19191,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN tunnels_json;
+                "ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
+                 ALTER TABLE hosts DROP COLUMN tunnels_json;
                  ALTER TABLE hosts DROP COLUMN credentials_json;
                  ALTER TABLE hosts DROP COLUMN sign_in_needed;
                  ALTER TABLE hosts DROP COLUMN tailscale; PRAGMA user_version = 98;",
@@ -19159,7 +19250,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN tunnels_json;
+                "ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
+                 ALTER TABLE hosts DROP COLUMN tunnels_json;
                  ALTER TABLE hosts DROP COLUMN credentials_json;
                  ALTER TABLE hosts DROP COLUMN sign_in_needed; PRAGMA user_version = 105;",
             )
@@ -19257,7 +19349,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN tunnels_json;
+                "ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
+                 ALTER TABLE hosts DROP COLUMN tunnels_json;
                  ALTER TABLE hosts DROP COLUMN credentials_json; PRAGMA user_version = 107;",
             )
             .unwrap();
@@ -19552,6 +19645,119 @@ mod tests {
         }
     }
 
+    /// A legacy timestamp identifies a Farhelm suspension but cannot tell
+    /// which action caused it. Keep it in place and leave the cause NULL
+    /// both on migration and when an idempotent Suspend writes it back.
+    /// Bundle import also requires the upgraded schema to match a fresh one.
+    #[farhelm_testtrace::test]
+    async fn schema_113_preserves_the_timestamp_without_guessing_a_cause() {
+        let (dir, store) = fresh_store().await;
+        let host = store
+            .register_tensorlake_host(sandbox_registration("legacy"))
+            .await
+            .unwrap();
+        let fresh = schema_objects(&store.conn.lock());
+        {
+            let conn = store.conn.lock();
+            conn.execute_batch(
+                "ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
+                 ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
+                 ALTER TABLE hosts RENAME COLUMN environment_suspended_at TO tensorlake_suspended_at;
+                 PRAGMA user_version = 112;",
+            ).unwrap();
+            assert_eq!(
+                conn.execute(
+                    "UPDATE hosts SET tensorlake_suspended_at = 123 WHERE id = ?1",
+                    [host]
+                )
+                .unwrap(),
+                1
+            );
+        }
+        drop(store);
+        let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        assert_eq!(schema_objects(&store.conn.lock()), fresh);
+        assert_eq!(
+            store.preferences().await.unwrap().idle_auto_suspend_minutes,
+            None
+        );
+        let rows = store.list_hosts().await.unwrap();
+        let saved = rows
+            .iter()
+            .find(|row| row.id == host)
+            .unwrap()
+            .environment_suspension;
+        assert_eq!(
+            saved,
+            Some(EnvironmentSuspension {
+                at: 123,
+                cause: farhelm_proto::SuspendCause::Unknown
+            })
+        );
+        let preserved = || {
+            let conn = store.conn.lock();
+            conn.query_row(
+                "SELECT environment_suspended_at = 123 AND environment_suspend_cause IS NULL FROM hosts WHERE id = ?1",
+                [host],
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap()
+        };
+        assert!(preserved());
+        assert!(store.set_environment_suspension(host, saved).await.unwrap());
+        assert!(preserved());
+    }
+
+    /// Only a newer Running observation retires a suspension. Read both
+    /// columns directly since the host projection hides orphaned causes.
+    #[farhelm_testtrace::test]
+    async fn running_retires_only_older_suspension_pairs() {
+        let (_dir, store) = fresh_store().await;
+        let host = store
+            .register_tensorlake_host(sandbox_registration("idle"))
+            .await
+            .unwrap();
+        let pair = || -> (Option<i64>, Option<String>) {
+            let conn = store.conn.lock();
+            conn.query_row(
+                "SELECT environment_suspended_at, environment_suspend_cause FROM hosts WHERE id = ?1",
+                [host],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+        };
+        let record = EnvironmentSuspension {
+            at: 20,
+            cause: farhelm_proto::SuspendCause::Idle,
+        };
+        assert!(
+            store
+                .set_environment_suspension(host, Some(record))
+                .await
+                .unwrap()
+        );
+        assert_eq!(pair(), (Some(20), Some("idle".into())));
+        store
+            .clear_suspend_attribution_before(host, 20)
+            .await
+            .unwrap();
+        assert_eq!(pair(), (Some(20), Some("idle".into())));
+        store
+            .clear_suspend_attribution_before(host, 21)
+            .await
+            .unwrap();
+        assert_eq!(pair(), (None, None));
+        assert!(
+            store
+                .set_environment_suspension(host, Some(record))
+                .await
+                .unwrap()
+        );
+        assert_eq!(pair(), (Some(20), Some("idle".into())));
+        assert!(store.set_environment_suspension(host, None).await.unwrap());
+        assert_eq!(pair(), (None, None));
+    }
+
     /// An upgrade must never give an existing host access to a local service.
     /// Check the migrated schema against a fresh one, including the CHECK that
     /// blocks other writers from putting these mappings on environment rows.
@@ -19576,7 +19782,8 @@ mod tests {
         {
             let conn = store.conn.lock();
             conn.execute_batch(
-                "ALTER TABLE hosts DROP COLUMN tunnels_json; PRAGMA user_version = 111;",
+                "ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
+                 ALTER TABLE hosts DROP COLUMN tunnels_json; PRAGMA user_version = 111;",
             )
             .unwrap();
             assert!(conn.prepare("SELECT tunnels_json FROM hosts").is_err());
@@ -20137,6 +20344,7 @@ mod tests {
              ALTER TABLE preferences DROP COLUMN show_whats_new;
              ALTER TABLE preferences DROP COLUMN grok_hook_hint_dismissed;
              ALTER TABLE preferences DROP COLUMN antigravity_hook_hint_dismissed;
+             ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
              ALTER TABLE preferences DROP COLUMN check_announcements;
              ALTER TABLE checkout_config DROP COLUMN grok_hook_setup;
              ALTER TABLE checkout_config DROP COLUMN antigravity_hook_setup;",
@@ -20685,12 +20893,25 @@ mod tests {
             .await
             .unwrap();
         store
-            .set_tensorlake_suspended_at(owned, Some(100))
+            .set_environment_suspension(
+                owned,
+                Some(EnvironmentSuspension {
+                    at: 100,
+                    cause: farhelm_proto::SuspendCause::StopAndSuspend,
+                }),
+            )
             .await
             .unwrap();
         let changed = store.list_hosts().await.unwrap();
         let retained = changed.iter().find(|row| row.id == owned).unwrap();
         assert!(retained.is_session_owned());
+        assert_eq!(
+            retained.environment_suspension,
+            Some(EnvironmentSuspension {
+                at: 100,
+                cause: farhelm_proto::SuspendCause::StopAndSuspend,
+            })
+        );
         assert_eq!(retained.host_identity.as_deref(), Some("owned-install"));
         assert_eq!(
             retained.tensorlake.as_ref().unwrap().sandbox_id.as_deref(),
@@ -21521,7 +21742,7 @@ mod tests {
                  ALTER TABLE hosts DROP COLUMN tensorlake_sandbox_id;
                  ALTER TABLE hosts DROP COLUMN tensorlake_recipe;
                  ALTER TABLE hosts DROP COLUMN tensorlake_resources;
-                 ALTER TABLE hosts DROP COLUMN tensorlake_suspended_at;
+                 ALTER TABLE hosts DROP COLUMN environment_suspended_at;
                  ALTER TABLE hosts DROP COLUMN tensorlake_pending_create_at;
                  ALTER TABLE hosts DROP COLUMN tensorlake_credential_delivery;
                  -- Schema 79 added the prepared-snapshot installation facts.
@@ -21709,6 +21930,7 @@ mod tests {
                 last_whats_new_release: None,
                 show_whats_new: None,
                 check_announcements: None,
+                idle_auto_suspend_minutes: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,
@@ -21811,6 +22033,7 @@ mod tests {
                 last_whats_new_release: None,
                 show_whats_new: None,
                 check_announcements: None,
+                idle_auto_suspend_minutes: None,
                 claude_trust_hint_dismissed: None,
                 codex_trust_hint_dismissed: None,
                 muse_trust_hint_dismissed: None,

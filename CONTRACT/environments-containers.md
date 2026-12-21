@@ -123,6 +123,7 @@ credentials in the environments-credentials part.
 
 **Suspend, Stop and the container's own stops**
 
+- R-GHMEC: Farhelm never auto-suspends an idle Podman container. It records the time and cause of a confirmed pause.
 - R-DJ308: Container Suspend uses Podman pause, preserving processes and memory, with the exec connection closed first;
   Resume unpauses a suspended container or starts a stopped one.
 - R-BNK7N: Container suspend controls, card, rows and Stop and suspend outcomes follow the sandbox pattern, saying
@@ -547,6 +548,15 @@ enforced_by: review
 ### R-217GB: Anonymous volumes go with the container
 
 enforced_by: review
+
+### R-GHMEC: Container suspension history
+
+The same attribution rules apply as for sandboxes (R-VX6TW). A pause can come from Suspend or Stop and suspend. An
+externally observed pause stays unattributed.
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman/tests.rs::podman_suspend_publishes_and_preserves_the_recorded_cause,
+review
 
 ### R-DJ308: Suspend is Podman pause
 

@@ -73,6 +73,7 @@ pub(crate) fn suspended_at(observed: i64) -> HostStateView {
     HostStateView::Suspended {
         observed_at: observed,
         suspended_by_farhelm_at: None,
+        suspend_cause: farhelm_proto::SuspendCause::Unknown,
         resume_failed: None,
     }
 }
