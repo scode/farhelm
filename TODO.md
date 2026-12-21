@@ -206,6 +206,11 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Farhelm under `R-0E2HJ`). Separately decide whether plain printed (non-OSC 8) URLs wrapped across box-drawn table
     cells also warrant multi-row reconstruction. Printed URLs already stop at box-drawing and block characters.
 
+- **Voice-dictated prompts.** Add support for voice dictating prompts, with the prompt ending up as a wave file given to
+  the agent with a very brief preamble, similar to "Here is my next prompt. Please consume it multimodally, without
+  external transcription, if possible. Echo back your interpretation of what was said, and then act upon it: <path to
+  file>"
+
 ## Linux support
 
 - **Tunnels from remote sessions on Linux.** The desktop app opens Cmd/Ctrl-click tunnels (and approval cards' Tunnel
