@@ -48,3 +48,67 @@ retry and notice checks and shortened the time the tests spend drawing unrelated
 screen readers could reach Dismiss without reading the warning. Voice notices now expose their text. I corrected missing
 dependency and startup rule entries for the window that shows them. Independent reviewers verified the changes via delta
 review. Gemini 4 Neon found no wording issues.
+
+### Landing
+
+#### What else landed
+
+This plan landed second in a round shared with voice-microphone-icon, which landed just before it and gives the voice
+controls a microphone icon. Since this plan branched, main gained only the plan queue's own records. The landing monitor
+and a separate reviewer each read the two changes against each other and found no interaction. The icon plan changes how
+the microphone picker looks but not what it does, and none of this plan's tests look at the picker's contents. No
+screenshot draws the voice notice this plan changed, and the full screenshot comparison passed with both plans together.
+The rebase left this plan's change exactly as the executor delivered it.
+
+#### The landing's spec review
+
+It ran, because a second plan landed in the same round. Both reviewers (the rules were split between two) came back
+clean.
+
+#### Fixes the landing made
+
+Three small changes that a reviewer marked optional. None changes what the app does. All were made after the checks
+below. Afterwards, `cargo fmt --all --check`, `dprint check` on the three changed files and
+`python3 -B scripts/spec-for check` on them were rerun and passed, and no new rules came into scope:
+
+- The idle-suspension rule for sandboxes now lists three of the plan's six new tests, the ones where a recording times
+  out, among the tests that enforce it. Before, only the voice dictation rules listed them, though the new ten-minute
+  limit is written into both.
+- A code comment on the voice notice said it was only for timeouts. Every voice notice is drawn that way, so the comment
+  now says so.
+- The code comment on the ten-minute limit now cites the idle-suspension rule it refers to.
+
+#### Left for later
+
+Nothing new from the landing. The executor's open item stands, and the executor left it because you accepted the gap
+during planning: once a recording is listening, a microphone that stops delivering sound without reporting an error can
+still keep the sandbox awake until the recording is cancelled or the window disconnects.
+
+#### Checks
+
+Checks run now, on the round's combined tip (voice-microphone-icon and voice-recording-suspend-cap stacked on the latest
+main, 810ace6d):
+
+- On an arm64 Linux test machine, `cargo clippy --locked --workspace --all-targets -- -D warnings` passed.
+- On the same machine, the whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`, passed
+  4676 tests (run fac5c6d6-fe70-4a90-a501-db91665e3db2). Each executor had run only a filtered part of it. The four
+  skipped tests are the three screenshot comparisons, which need the reference pictures and ran separately below, and
+  the agent-mark image writer, which runs only on request.
+- On the landing machine, the full Linux screenshot comparison, `python3 scripts/check-gui-goldens.py`, passed all four
+  jobs against the manifest the microphone icon plan updated (run a77fd81e-53b2-44c9-bace-8feb6daf4aac).
+- `cargo fmt --all --check`, `python3 scripts/check-test-sleeps.py` (319 delays, none without a reason),
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/spec-for check` (no errors),
+  `python3 -B scripts/todo-picker.py check` and `dprint check` on every changed Markdown file passed. A repository-wide
+  `dprint check` fails only on the frozen triage archive, which neither plan touches and which was already in that state
+  on main.
+
+Reused: none of the executors' runs; the landing reran everything above on the combined tip.
+
+Skipped: the helm, supervisor, protocol and end-to-end suites, because neither plan changes code outside the desktop
+app, and voice-recording-suspend-cap stops keeping the sandbox awake through a message the helm already handles. A
+native macOS build and capture were skipped too: the details bar's Mic button is drawn only on macOS and has no
+screenshot, but it is the same button the recording pill uses, which the Linux screenshots cover. On-demand CI was not
+run; landing does not require it.
+
+The landing's three fixes came after these runs and change only comments and a spec's test list, so the runs still
+apply. After the merge, main matched the checked tree except for those three files and the plan queue's own records.
