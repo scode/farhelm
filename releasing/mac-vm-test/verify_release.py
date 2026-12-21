@@ -7,6 +7,7 @@ useful evidence, but does not substitute for exercising the old app's updater.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
@@ -109,7 +110,7 @@ def require_comment(signature, version):
         raise ValueError('signature trusted comment does not bind the requested version')
 
 
-def verify(previous, version, output):
+def verify(previous, version, output, prefetched=None):
     """Retain the signed inputs and refuse before executing any downloaded bytes."""
     for tag in (previous, version):
         if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?', tag):
@@ -118,13 +119,25 @@ def verify(previous, version, output):
         f'{previous}:crates/farhelm-helm/src/provisioning/release_payloads.rs'], text=True)
     keys = key_ring(source)
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
-    for name in ('SHA256SUMS', 'SHA256SUMS.minisig', 'install.sh'):
+
+    def download(name):
+        """Only live guest downloads can supply installation bytes."""
         with urlopen(f'https://get.farhelm.io/{version}/{name}', timeout=30) as response:
             content = response.read(1024 * 1024 + 1)
         if len(content) > 1024 * 1024:
             raise ValueError(f'{name} exceeds verification input limit')
         (output / name).write_bytes(content)
         (output / name).chmod(0o600)
+        if prefetched:
+            planned = prefetched / f'{version}-{name}'
+            if planned.exists() and planned.read_bytes() != content:
+                raise ValueError(f'{name} changed since prefetch')
+
+    # Join every request before reading any output. An unavailable URL
+    # must fail the guest even when the host has a complete copy.
+    names = ('SHA256SUMS', 'SHA256SUMS.minisig', 'install.sh')
+    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        list(pool.map(download, names))
     require_comment((output / 'SHA256SUMS.minisig').read_text(), version)
     accepted = None
     for index, key in enumerate(keys):
@@ -158,8 +171,9 @@ def main():
     parser.add_argument('--previous', required=True)
     parser.add_argument('--version', required=True)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--prefetched', type=Path)
     args = parser.parse_args()
-    verify(args.previous, args.version, args.output)
+    verify(args.previous, args.version, args.output, args.prefetched)
 
 
 if __name__ == '__main__':

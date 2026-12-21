@@ -41,6 +41,18 @@ class Assignment(unittest.TestCase):
             self.assertEqual(text.count('/Users/first/trial/gone'), 1)
         return text
 
+    def test_briefing_precedes_first_issued_batch_only(self):
+        """A failed stage must not consume the briefing or create a separate acknowledgment turn."""
+        tasks = [{'checks': ['install']}]
+        self.run.data['passes'] = {'p0-fresh': {'tasks': tasks}}
+        text = self.render(INSTALLER, list(checks(INSTALLER))[:2])
+        self.assertLess(text.index('Use only this chat window'), text.index('current-id'))
+        self.assertIn('No acknowledgement needed', text)
+        tasks.append({'assignment': text})
+        later = self.render('fresh', list(checks('fresh')))
+        self.assertNotIn('before you start', later)
+        self.assertIn('Use only this chat window and this exact Tart guest', later)
+
     def test_installer(self):
         """Seed on the old app, finish P0 before touching those sessions, and withhold Send."""
         for scope, extra in [('P0', []), ('P1', ['seed'])]:

@@ -10,7 +10,9 @@ import sys
 import time
 import uuid
 
+import brick_timing
 from brick_test import artifact, tier
+from brick_pool import require_pool
 from control import Refused, atomic_json
 import skydive_assignment
 import skydive_commands
@@ -280,7 +282,8 @@ def collect(run, pair):
                                                     automation_failure=task['checks'][0]))
         run.save()
     if 'export' not in task:
-        trial.transfer(run, pair, 'export')
+        with brick_timing.phase(run, 'export', pair):
+            trial.transfer(run, pair, 'export')
     # A P0 receipt lost after Send invalidates P0 but must not prevent
     # collection of the separately dispatched P2 assignment.
     current = {task[key]: entry['evidence'][task[key]] for key in ('stage', 'export') if key in task}
@@ -347,6 +350,7 @@ def transition(run, args):
         if pending:
             raise Refused('assignment already started')
         require_owner(run)
+        require_pool(run, entry)
         checks = run.operator_checks(pair)
         task = dict(id=f'{pair}-{uuid.uuid4().hex[:8]}', checks=checks, started=time.time())
         if 'addendum' in checks:
@@ -355,17 +359,21 @@ def transition(run, args):
                 raise Refused('bonus assignments require a filled addendum.md')
         entry['pending_task'] = task
         run.save()
-        stage = trial.transfer(run, pair, 'stage')
+        with brick_timing.phase(run, 'stage', pair):
+            stage = trial.transfer(run, pair, 'stage')
         if stage.get('ok') is not True:
             raise Refused('staging failed, collect diagnostics')
         skydive_commands.validate(run, pair, 'stage', stage['observations'])
         require_owner(run)
+        require_pool(run, entry)
         if 'p2-feedback-send' in checks:
             run.require_operator_setup(feedback=True)
             reason = run.chain_block(pair, 'p2-feedback-send', 'pass')
             if reason:
                 raise Refused(reason)
         task['assignment'] = skydive_assignment.assignment(run, pair, task['id'], checks)
+        # Exclude staging from the handoff interval, even on a slow guest.
+        task['issued'] = time.time()
         run.save()
         return task['assignment']
     if not pending:
@@ -379,6 +387,7 @@ def transition(run, args):
         run.save()
     try:
         require_owner(run)
+        require_pool(run, entry)
     except Refused:
         # A lost owner cannot drive more work. The stopped operator's
         # existing evidence can still be exported from the bound guests

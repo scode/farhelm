@@ -1397,7 +1397,8 @@ systemd or SSH substrate ran.
   of feedback, chain fences with recorded skips and stop scopes, independent P0 pairs, the three-stable historical
   upgrade cap, a prerelease plan without an updater pair, stable discovery failure, explicit scope restoration with
   feedback consent, refusal to continue runs planned under the earlier layout, and remote launcher visibility guidance.
-  Formal Skydive tests cover restored guest windows, Uninstall notice guidance, absolute guest helper paths, assignment
+  Formal Skydive tests cover restored guest windows, Uninstall notice guidance, absolute guest helper paths, operator
+  window limits, disk reservations, supervised headless startup, parallel guest downloads, host timing, assignment
   counts by scope and release kind, old and new session identities, retained evidence, consent, interrupted imports,
   owner loss and the cleanup fence while a reply is outstanding. The operator trial tests use fictional guests to check
   bounded sampling, redaction, whole-pair assignments, ordered guest commands, one consolidated reply, independent

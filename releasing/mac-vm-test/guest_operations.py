@@ -671,17 +671,29 @@ print(json.dumps(dict(cli=r.stdout.strip(),authentication_metadata='private regu
             if check not in ('artifact-verification', 'old-fixture'):
                 raise RuntimeError('signature verification belongs to artifact or old-fixture setup')
             commands = []
-            if not source.exists():
+            if 'skydive' in self.context:
+                # The one file git show needs comes from this tag. Avoid
+                # downloading every old release and checking out main on
+                # each fresh VM. Both verifications check the peeled commit.
+                if not source.exists():
+                    commands.append(self.command(['git', 'clone', '--quiet', '--depth=1', '--no-checkout',
+                        '--filter=blob:none', '--branch', previous, self.context['source_url'], str(source)], timeout=180))
+            elif not source.exists():
                 commands.append(self.command(['git', 'clone', '--quiet', self.context['source_url'], str(source)], timeout=180))
-            commands.append(self.command(['git', 'fetch', '--quiet', 'origin', 'tag', previous], cwd=str(source), timeout=120))
-            commit = self.command(['git', 'rev-parse', previous + '^{commit}'], cwd=str(source))
+            if 'skydive' not in self.context:
+                commands.append(self.command(['git', 'fetch', '--quiet', 'origin', 'tag', previous], cwd=str(source), timeout=120))
+            tag = 'refs/tags/' + previous if 'skydive' in self.context else previous
+            commit = self.command(['git', 'rev-parse', tag + '^{commit}'], cwd=str(source))
             if commit['stdout'].strip() != self.context['previous_commit']:
                 raise RuntimeError('previous source commit differs from the release plan')
             version = candidate if operation == 'verify_candidate' else previous
             destination = signed if operation == 'verify_candidate' else self.pass_dir / 'old-signed-inputs'
             if not destination.exists():
-                commands.append(self.command([sys.executable, str(Path(__file__).with_name('verify_release.py')),
-                    '--previous', previous, '--version', version, '--output', str(destination)], cwd=str(source), timeout=180))
+                argv = [sys.executable, str(Path(__file__).with_name('verify_release.py')),
+                        '--previous', previous, '--version', version, '--output', str(destination)]
+                if 'skydive' in self.context:
+                    argv.extend(['--prefetched', str(self.pass_dir / 'prefetched')])
+                commands.append(self.command(argv, cwd=str(source), timeout=180))
             report = json.loads((destination / 'verification.json').read_text())
             if report['version'] != version or report['previous_trust_ring'] != previous:
                 raise RuntimeError('signed inputs belong to another release')
