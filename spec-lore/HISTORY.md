@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-21 (R-AM9XZ, R-2P4J5, R-PPJJJ): In `voice-recording-suspend-cap` the maintainer chose to keep the sandbox
+  awake during dictation and put a fixed ten-minute limit on each microphone opening and each pause for a replacement
+  input. A timeout discards the whole recording with an error, even mid-switch, so an unanswered permission prompt or
+  forgotten retry cannot keep a sandbox billing indefinitely. The maintainer accepted that a stream that delivers its
+  first buffer and then stalls without reporting an error can still keep the sandbox awake indefinitely.
 - 2026-12-20 (R-3WY57): In the `antigravity-acp-turn-timing` plan the maintainer chose to age each completed visible
   reply block from its last observed text, with that instant in the viewer's local time on hover. Work that keeps the
   turn open must never make an earlier reply younger. The maintainer chose `m:ss` or `h:mm:ss` for running and frozen

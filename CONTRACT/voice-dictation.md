@@ -18,7 +18,8 @@ connection for dictation.
   cancels rebinding without closing Settings. Keyboard shortcuts shows the current binding on macOS.
 - R-PPJJJ: Choose the system default or pin a microphone from the recording pill, session bar or Settings. Switching
   works live. Report a missing input without falling back. After a failed switch keep earlier segments for an explicit
-  hands-free retry until cancellation, including loss of window activation (R-2P4J5).
+  hands-free retry until cancellation, including loss of window activation. If a pause or an attempt to open a
+  replacement lasts ten minutes, discard the saved audio with an error (R-2P4J5).
 - R-CTAZT: You can edit or reset the preamble. The configuration bundle carries the shortcut and preamble and leaves the
   microphone choice local. Apply the same validation on import, including the 2,000-character ASCII allowlist.
 - R-EF4P7: Only the first real audio buffer turns amber Opening microphone into green Listening. Show the live level and
@@ -27,8 +28,10 @@ connection for dictation.
 - R-2P4J5: An open recording prevents idle auto-suspend. If the host suspends, discard the recording and say why. Cancel
   discards it too, as does plain Escape after keyboard capture, focus-taking layers and the half-second guard (also
   cancel any sidebar drag or Shift sweep). Losing the target, UI reset, displacement and quit discard it, as does window
-  deactivation during a hold or while waiting to retry an input. Warn if macOS cannot confirm the mic stopped.
-- R-MC1DX: Send closes the microphone and uploads an in-memory WAV as a session attachment. At ten minutes send
+  deactivation during a hold or while waiting to retry an input. After ten minutes opening any microphone (including a
+  live switch) or paused waiting for a replacement, discard all segments, release the hold (R-AM9XZ) and show a
+  persistent, actionable error even in an inactive window. Warn if macOS cannot confirm the mic stopped.
+- R-MC1DX: Send closes the microphone and uploads an in-memory WAV as a session attachment. At ten minutes of audio send
   automatically and tell the user. Never upload empty audio.
 - R-D30DP: Type nothing for a reported Waiting status at delivery or after a switch, detach or inert state. Show the
   uploaded path or report the interruption. Otherwise paste the preamble and shell-safe path into the original live
@@ -84,13 +87,17 @@ during capture switches microphones without restarting the app. Omit the resting
 If the pinned device is missing or disconnects, report it in the recording pill and offer System Default and the other
 connected microphones right there. Never substitute another input silently. If opening a replacement device fails, keep
 the earlier completed segments and show that recording is paused. Only an explicit input choice can resume that prompt
-hands-free. Escape, losing window activation or losing the target discards the saved segments.
+hands-free. Escape, losing window activation or losing the target discards the saved segments while paused. The pause
+and each attempt to open a replacement have separate ten-minute limits. If either expires, discard the saved segments
+and report the error (R-2P4J5). A switch that times out never starts another pause.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_switch_keeps_the_audio_and_the_limit,
 test:crates/gui/farhelm-gui/src/settings/voice_tests.rs::opening_the_list_refreshes_inputs_and_a_refusal_restores_the_pin,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_switches_the_live_microphone_after_save,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_settings_switches_the_live_microphone_after_save,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_failed_switch_waits_for_a_device_before_resuming,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_paused_retry_times_out,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_live_switch_opening_times_out,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_paused_audio_is_discarded_on_escape_blur_or_switch, review
 
 ### R-CTAZT: What goes with the audio
@@ -136,6 +143,12 @@ Quit all cancel immediately. Losing window activation during a hold cancels too,
 window. Late permission or audio callbacks cannot revive a cancelled capture or affect a later one. If macOS cannot
 confirm that the microphone stopped, warn the user even after cancellation.
 
+Each attempt to open a microphone, including a live switch, has ten minutes to get the first nonempty buffer. Time spent
+waiting for macOS permission counts. Each pause waiting for a replacement input after a microphone error gets its own
+ten minutes. If either wait times out, cancel immediately, discard all earlier segments and release the hold (R-AM9XZ).
+Leave a window notice explaining what timed out and how to try again, even if the window was inactive. Neither wait uses
+up any of the ten minutes of audio (R-MC1DX).
+
 The desktop app tells the helm to keep the target's sandbox awake while opening the microphone, listening or waiting for
 a replacement input. Ending or cancelling the recording, disconnecting from the helm or quitting releases the hold and
 restarts the full idle interval (R-AM9XZ). This only prevents idle auto-suspend. If the target host suspends during
@@ -146,6 +159,10 @@ enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape
 test:crates/farhelm-helm/src/ui_channel_tests.rs::voice_recording_blocks_idle_until_stop_or_disconnect,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_cancels_a_sidebar_sweep_and_recording,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancellation_drops_pending_streams,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_opening_times_out_in_an_inactive_window,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_paused_retry_times_out,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_live_switch_opening_times_out,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_listening_outlasts_the_opening_deadline,
 test:crates/gui/farhelm-gui/src/voice/tests.rs::shutdown_warning_outlives_cancelled_capture,
 test:crates/gui/farhelm-gui/src/bootstrap.rs::quit_stops_recording_before_host_cleanup, review
 
