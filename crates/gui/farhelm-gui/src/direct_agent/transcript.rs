@@ -169,6 +169,17 @@ pub(crate) struct ToolCall {
     pub(crate) locations: Vec<ToolLocation>,
     pub(crate) body: Vec<ToolBody>,
     pub(crate) outcome: Option<ToolOutcome>,
+    /// Position of the latest start or update in event order. The drawer stays where the start put it.
+    reported: u64,
+}
+
+/// What the agent has reported about the work in progress. An announced call may still be pending.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Operation<'a> {
+    Waiting,
+    Tool { call: &'a ToolCall, more: usize },
+    Thinking,
+    Working,
 }
 
 /// How a permission request ended, for its one-line record.
@@ -227,6 +238,12 @@ pub(crate) struct Transcript {
     plan: Vec<PlanEntry>,
     /// The turn in progress.
     turn: Option<ActiveTurn>,
+    /// Order within the stream, counting replayed events individually (one generation covers the whole snapshot).
+    event_number: u64,
+    /// Calls last seen before this gap may have ended in the missing output.
+    last_gap: u64,
+    /// A tool finish edits an earlier row in place, so a thought can be last on screen long after reasoning stopped.
+    thinking: bool,
     /// The current run's highest turn number seen, by a `TurnStarted`, a `TurnFinished` or the snapshot's running
     /// turn; `None` before any. A Restart separator starts it over, as the new run numbers its turns from 1.
     last_turn: Option<u64>,
@@ -541,6 +558,30 @@ impl Transcript {
     /// Add one non-snapshot event. A snapshot inside a snapshot's transcript is refused by the codec, and is ignored
     /// here. A phase change adds no item, but can hide or show the current run's startup notices.
     fn add(&mut self, event: DirectAgentOutput) {
+        self.event_number += 1;
+        let separator = matches!(&event, DirectAgentOutput::Notice { kind: NoticeKind::Info, text } if text == RESTART_SEPARATOR);
+        // A launch turn can start reasoning before the transition to ready. Neither that transition nor a plan
+        // refresh or ordinary notice says anything about the agent's current work. Classify new events here too.
+        self.thinking = match &event {
+            DirectAgentOutput::ThoughtDelta { .. } => true,
+            DirectAgentOutput::PhaseChanged { .. }
+            | DirectAgentOutput::QueueUpdated { .. }
+            | DirectAgentOutput::SessionMetaUpdated(_)
+            | DirectAgentOutput::PlanUpdated { .. } => self.thinking,
+            DirectAgentOutput::Notice { .. } => self.thinking && !separator,
+            DirectAgentOutput::Snapshot(_)
+            | DirectAgentOutput::UserPrompt { .. }
+            | DirectAgentOutput::AssistantTextDelta { .. }
+            | DirectAgentOutput::ToolCallStarted { .. }
+            | DirectAgentOutput::ToolCallUpdated { .. }
+            | DirectAgentOutput::ToolCallFinished { .. }
+            | DirectAgentOutput::PermissionRequested(_)
+            | DirectAgentOutput::PermissionResolved { .. }
+            | DirectAgentOutput::TurnStarted { .. }
+            | DirectAgentOutput::TurnFinished { .. }
+            | DirectAgentOutput::OutputGap { .. }
+            | DirectAgentOutput::Exited { .. } => false,
+        };
         // Whatever comes next decides a starting agent's `UserPrompt`: only its `TurnStarted` makes it a sent one.
         self.settling = false;
         match event {
@@ -606,23 +647,28 @@ impl Transcript {
                 locations,
                 body,
                 outcome: None,
+                reported: self.event_number,
             })),
             DirectAgentOutput::ToolCallUpdated {
                 id,
                 title,
                 locations,
                 body,
-            } => self.update_tool(&id, false, |call| {
-                if let Some(title) = title {
-                    call.title = title;
-                }
-                if let Some(locations) = locations {
-                    call.locations = locations;
-                }
-                if let Some(body) = body {
-                    call.body = body;
-                }
-            }),
+            } => {
+                let reported = self.event_number;
+                self.update_tool(&id, false, |call| {
+                    call.reported = reported;
+                    if let Some(title) = title {
+                        call.title = title;
+                    }
+                    if let Some(locations) = locations {
+                        call.locations = locations;
+                    }
+                    if let Some(body) = body {
+                        call.body = body;
+                    }
+                });
+            }
             DirectAgentOutput::ToolCallFinished { id, outcome, body } => {
                 self.update_tool(&id, true, |call| {
                     call.outcome = Some(outcome);
@@ -699,7 +745,6 @@ impl Transcript {
             }
             DirectAgentOutput::SessionMetaUpdated(meta) => self.meta = meta,
             DirectAgentOutput::Notice { kind, text } => {
-                let separator = kind == NoticeKind::Info && text == RESTART_SEPARATOR;
                 if separator {
                     self.cancel_open_tools();
                 }
@@ -720,7 +765,10 @@ impl Transcript {
                     self.seen_asks.clear();
                 }
             }
-            DirectAgentOutput::OutputGap { omitted } => self.push(Item::Gap { omitted }),
+            DirectAgentOutput::OutputGap { omitted } => {
+                self.last_gap = self.event_number;
+                self.push(Item::Gap { omitted });
+            }
             DirectAgentOutput::Exited { code, signal } => {
                 self.exited = true;
                 self.turn = None;
@@ -871,6 +919,39 @@ impl Transcript {
             Item::Prompt { text, attachments } => Some((text.as_str(), attachments.as_slice())),
             _ => None,
         })
+    }
+
+    /// The most recent known action for the running turn. A prompt can start a new turn while earlier commands
+    /// continue (R-7SXR6), so look back to the start of the run. Only the newest drawer for each ID receives
+    /// updates and finishes. Counting older copies would bring a finished call back to life (R-5B6V2).
+    pub(super) fn operation(&self) -> Operation<'_> {
+        if self.ask().is_some() {
+            return Operation::Waiting;
+        }
+        let mut seen = HashSet::new();
+        let mut count = 0;
+        let latest = self.items[self.run_start..]
+            .iter()
+            .rev()
+            .filter_map(|item| {
+                let Item::Tool(call) = item else { return None };
+                if seen.insert(&call.id) && call.outcome.is_none() && call.reported > self.last_gap
+                {
+                    count += 1;
+                    Some(call)
+                } else {
+                    None
+                }
+            })
+            .max_by_key(|call| call.reported);
+        match latest {
+            Some(call) => Operation::Tool {
+                call,
+                more: count - 1,
+            },
+            None if self.thinking => Operation::Thinking,
+            None => Operation::Working,
+        }
     }
 
     /// The plan's progress as `(completed, total)`, or `None` without a plan: the turn header's `plan n/m`.
@@ -1406,7 +1487,7 @@ fn default_open_for(kind: ToolKind, outcome: Option<ToolOutcome>, confirmed_succ
 }
 
 /// The app's word before a tool call's title.
-fn tool_word(kind: ToolKind) -> &'static str {
+pub(super) fn tool_word(kind: ToolKind) -> &'static str {
     match kind {
         ToolKind::Read => "read ",
         ToolKind::Edit => "edit ",
@@ -2285,6 +2366,93 @@ mod tests {
         assert_eq!(texts(&t.rows())[15], "tail");
         toggle_row(&mut t, 16);
         assert_eq!(texts(&t.rows())[13], "… 3 more lines");
+    }
+
+    /// An in-place finish leaves the preceding thought last on screen. The header must forget that thought,
+    /// even when a snapshot cut away the drawer that would have received the finish. Refreshing the plan or
+    /// posting a notice between thought chunks must leave the indication alone.
+    #[test]
+    fn thinking_tracks_the_newest_activity_even_when_a_finish_edits_an_earlier_row() {
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::TurnStarted {
+            turn: 1,
+            started_at_ms: 0,
+        });
+        transcript.apply(thought("first"));
+        assert_eq!(transcript.operation(), Operation::Thinking);
+        transcript.apply(DirectAgentOutput::PlanUpdated {
+            entries: Vec::new(),
+        });
+        transcript.apply(DirectAgentOutput::Notice {
+            kind: NoticeKind::Info,
+            text: "notice".into(),
+        });
+        assert_eq!(transcript.operation(), Operation::Thinking);
+        transcript.apply(read_call("a"));
+        transcript.apply(thought("later"));
+        assert!(matches!(transcript.operation(), Operation::Tool { .. }));
+        transcript.apply(finished("a"));
+        assert_eq!(transcript.operation(), Operation::Working);
+        for event in [
+            finished("omitted"),
+            DirectAgentOutput::AssistantTextDelta {
+                text: "reply".into(),
+            },
+            DirectAgentOutput::OutputGap { omitted: None },
+        ] {
+            transcript.apply(thought("again"));
+            assert_eq!(transcript.operation(), Operation::Thinking);
+            transcript.apply(event);
+            assert_eq!(transcript.operation(), Operation::Working);
+        }
+    }
+
+    /// A gap may have swallowed a finish. Replaying a later update makes just that call known again, and its
+    /// activity outranks a call whose drawer is farther down. An earlier copy of the same start never counts twice.
+    #[test]
+    fn the_latest_unfinished_call_needs_evidence_after_a_gap() {
+        // The snapshot's own turn wins over replayed events. Keep it open as the header expects.
+        let running = |events| {
+            let DirectAgentOutput::Snapshot(mut state) = snapshot(events) else {
+                unreachable!()
+            };
+            state.turn = Some(ActiveTurn {
+                turn: 1,
+                started_at_ms: 0,
+            });
+            DirectAgentOutput::Snapshot(state)
+        };
+        let update = || DirectAgentOutput::ToolCallUpdated {
+            id: "a".into(),
+            title: Some("new".into()),
+            locations: None,
+            body: None,
+        };
+        let mut transcript = Transcript::default();
+        let mut events = vec![
+            DirectAgentOutput::TurnStarted {
+                turn: 1,
+                started_at_ms: 0,
+            },
+            read_call("a"),
+            read_call("a"),
+            read_call("b"),
+            update(),
+        ];
+        transcript.apply(running(events.clone()));
+        assert!(
+            matches!(transcript.operation(), Operation::Tool { call, more: 1 } if call.title == "new")
+        );
+        events.push(DirectAgentOutput::OutputGap { omitted: None });
+        transcript.apply(running(events.clone()));
+        assert_eq!(transcript.operation(), Operation::Working);
+        events.push(update());
+        transcript.apply(running(events));
+        assert!(
+            matches!(transcript.operation(), Operation::Tool { call, more: 0 } if call.id == "a")
+        );
+        transcript.apply(finished("a"));
+        assert_eq!(transcript.operation(), Operation::Working);
     }
 
     fn texts(rows: &[Row]) -> Vec<String> {

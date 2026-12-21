@@ -91,7 +91,7 @@ keyboard-focus part, and how a question freezes what it showed is in the prompt'
 - R-NX2GG: A control the screen still shows after its target changed may be used, as long as the helm refuses what is no
   longer valid or the result is trivially undone (accepted).
 - R-P2EH0: Enter acts on the item highlighted with the arrow keys in a scrollable list even when the list has scrolled
-  it partly or wholly out of view.
+  it partly or wholly out of view, except for a direct agent's permission options (R-N40W8).
 - R-QH32R: Scrolling changes nothing else: a highlighted choice no longer offered is still refused as stale, and a
   disabled or held one is refused as it would be in view.
 
@@ -350,9 +350,12 @@ enforced_by: review
 ### R-P2EH0: Enter on an arrow-key highlight
 
 An exception to R-G9KB0's out-of-view rule: an item the user highlighted with the arrow keys is their explicit choice.
-The GUI does not prove after layout that the highlighted row is still visible before acting on it.
+The GUI does not prove after layout that the highlighted row is still visible before acting on it. For a direct agent's
+permission request, an option scrolled even partly out of view must be shown again before Enter can answer it (R-7Q1B1).
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_arrow_pick_scrolled_out_of_view_still_runs,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ask_arrows_reveal_the_pick_and_enter_checks_it_after_reconnect_and_resize,
+review
 
 ### R-QH32R: Scrolling changes nothing else
 

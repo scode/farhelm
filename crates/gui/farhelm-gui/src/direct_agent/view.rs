@@ -184,7 +184,8 @@
 //! delivery, and an answer given to the first no longer holds the second busy (R-K1HWE, R-9AFFA). A press from a
 //! replaced drawing, or one naming an ID two waiting requests or two answers share, does nothing, since the
 //! supervisor would take the first match, which need not be the one chosen. One scrolling box holds the complete title
-//! and, when the request is about a tool call, that call's locations and body. The answers stay visible.
+//! and, when the request is about a tool call, that call's locations and body. When even the answers need to
+//! scroll, a press can reveal a clipped answer, but only another press after presentation can send it.
 //!
 //! ## Attachments
 //!
@@ -236,7 +237,7 @@
 //! ## Layout
 //!
 //! Top to bottom: the stream's red band when it has one, the pinned turn header (where the agent stands, or `turn n ·
-//! working m:ss`, then `· plan n/m`), the scrolling transcript (the experimental notice first, then the model's rows,
+//! operation m:ss`, then `· plan n/m`), the scrolling transcript (the experimental notice first, then the model's rows,
 //! the `Agent ready` cue, the prompts the supervisor holds, then the prompts on their way), the upload strip while an
 //! upload runs or a failure stands (a row of its own, not the overlay a terminal draws, so it never covers the newest
 //! rows), the ask bar while a permission request waits (R-N40W8), the prompt editor, or once the agent takes no more
@@ -302,8 +303,8 @@
 //! inert terminal holds none. The handle is no tab stop: it is only ever focused by code, and as a stop drawn before
 //! the editor it would take Shift+Tab from the editor and hand it straight back, trapping the user there.
 
-use std::cell::Cell;
-use std::collections::VecDeque;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -323,17 +324,18 @@ use farhelm_proto::launch::LaunchHarness;
 use farhelm_proto::text::blank_placeholder;
 use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, ExternalPaths,
-    FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, AvailableSpace, ClipboardItem, Context, ElementId, Entity,
+    ExternalPaths, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 
 use super::links::{self, LinkTarget, RowLinks, TranscriptLinks};
 use super::slash::{self, Entry, Run, Shown, Slash};
 use super::transcript::{
-    Block, Mark, Row, RowText, Span, Tone, Transcript, detail_rows, layout_lines,
+    Block, Mark, Operation, Row, RowText, Span, Tone, Transcript, detail_rows, layout_lines,
+    tool_word,
 };
 use crate::actions::{self, THIS_PLATFORM};
 use crate::assets::TERMINAL_FONT;
@@ -434,9 +436,12 @@ const HEADER_READY_GLYPH: &str = "●";
 /// ([`DirectAgentView::turn_header`]).
 struct HeaderLine {
     glyph: Option<&'static str>,
-    words: String,
-    /// The running turn's elapsed time, which ticks every second; `None` in every other state.
-    clock: Option<String>,
+    words: HostSentence,
+    /// The count goes outside the part a long title can truncate.
+    more: String,
+    /// The running turn's number and ticking elapsed time. A narrow pane can leave out the number on screen
+    /// while the accessible name keeps it. The elapsed time is always visual only.
+    running: Option<(u64, String)>,
     tone: Tone,
 }
 
@@ -445,8 +450,9 @@ impl HeaderLine {
     fn state(state: HeaderState, tone: Tone) -> Self {
         Self {
             glyph: state.glyph,
-            words: state.words.to_owned(),
-            clock: None,
+            words: HostSentence::new(TURN_STATE_ID).text(state.words),
+            more: String::new(),
+            running: None,
             tone,
         }
     }
@@ -638,7 +644,7 @@ pub(crate) const REPLACED_UNSENT_TEXT: &str = "The agent restarted, so this prom
 /// A command refused while the agent is still starting: like a prompt it needs a ready agent, but unlike one it is not
 /// queued (R-51AQN), since a setting or a new conversation asked for before the agent was up may no longer be wanted.
 pub(crate) const NOT_READY_TEXT: &str =
-    "The agent is still starting, so the command was not sent. Try again once it is ready.";
+    "Command not sent. Try again when the agent finishes starting.";
 
 /// A kept draft can predate the attachment limit. Name the count so the user knows shortening the text won't help.
 pub(crate) fn too_many_files_text() -> String {
@@ -700,9 +706,11 @@ pub(crate) const TRANSCRIPT_ID: &str = "direct-agent-transcript";
 pub(crate) const ROW_ID: &str = "direct-agent-row";
 pub(crate) const DRAWER_ID: &str = "direct-agent-drawer";
 pub(crate) const TURN_HEADER_ID: &str = "direct-agent-turn";
+const TURN_STATE_ID: &str = "direct-agent-turn-state";
 pub(crate) const ASK_BAR_ID: &str = "direct-agent-ask";
 pub(crate) const ASK_TITLE_ID: &str = "direct-agent-ask-title";
 pub(crate) const ASK_OPTION_ID: &str = "direct-agent-ask-option";
+pub(crate) const ASK_OPTIONS_ID: &str = "direct-agent-answers";
 pub(crate) const COMPOSER_ID: &str = "direct-agent-composer";
 pub(crate) const SENDING_ID: &str = "direct-agent-sending";
 pub(crate) const HELD_ID: &str = "direct-agent-held";
@@ -1106,12 +1114,65 @@ struct RenderedAsk {
     drawing: u64,
     /// A new drawing starts at its own title, even when it replaces a scrolled request.
     details: ScrollHandle,
+    /// A new presentation starts at the first row even if a reconnect preserves a pick further down.
+    options: ScrollHandle,
+    /// Each option has its own presentation gate. Scrolling a different option into view must not disable
+    /// one that remained visible, and a redraw for a key can precede presentation (R-TS3VJ).
+    visible: Rc<RefCell<Vec<ActionFrame<bool>>>>,
+    /// The primary press that began on a fully shown, eligible button of this drawing. GPUI can
+    /// retain its pending click while scrolling, including from a partly clipped button.
+    pressed: Option<(usize, Point<Pixels>)>,
     /// When this drawing was first presented, on the executor's clock, which the tests advance: the guard's start.
     /// `None` until the frame that drew it has been shown (`prompt::when_shown`), since a drawn frame alone does not
     /// mean the user saw it (R-TS3VJ).
     shown_at: Rc<Cell<Option<Instant>>>,
     /// The option Up and Down picked, which Enter in an empty editor answers.
     pick: usize,
+}
+
+impl RenderedAsk {
+    /// Each direct child is one button. GPUI reports unscrolled child bounds, including for a partly clipped row.
+    /// Check the live offset too at activation, since a wheel or focus move can precede the redraw.
+    fn whole(scroll: &ScrollHandle, index: usize, window: &Window) -> bool {
+        let viewport = scroll.bounds();
+        // Window::layout_bounds snaps the element offset before applying it. In particular, GPUI
+        // rounds the maximum scroll to hundredths of a logical pixel, so on a fractional display
+        // the raw offset can leave the last edge nominally outside even when every pixel is drawn.
+        // Compare the snapped edges too, since adding logical coordinates can lose precision.
+        let offset = window.pixel_snap_point(scroll.offset());
+        let snap = |edge| window.pixel_snap(edge);
+        scroll.bounds_for_item(index).is_some_and(|bounds| {
+            !bounds.is_empty()
+                && snap(bounds.top() + offset.y) >= snap(viewport.top())
+                && snap(bounds.bottom() + offset.y) <= snap(viewport.bottom())
+                && snap(bounds.left() + offset.x) >= snap(viewport.left())
+                && snap(bounds.right() + offset.x) <= snap(viewport.right())
+        })
+    }
+
+    /// Returning to the same offset after a frame clipped a button still requires a new presentation.
+    /// The scroll handle holds the final, clamped layout by the time GPUI finishes prepainting the children.
+    fn record_options(
+        &self,
+    ) -> impl Fn(Vec<gpui::Bounds<Pixels>>, &mut Window, &mut App) + 'static {
+        let visible = self.visible.clone();
+        let scroll = self.options.clone();
+        move |_, window, _| {
+            for (index, frame) in visible.borrow_mut().iter_mut().enumerate() {
+                frame.capture(Self::whole(&scroll, index, window), (), window);
+            }
+        }
+    }
+
+    /// All answer paths use this check. A reveal leaves the editor's pick and the request's guard alone.
+    fn presented(&self, index: usize, window: &Window) -> bool {
+        Self::whole(&self.options, index, window)
+            && self.visible.borrow()[index]
+                .current()
+                .as_ref()
+                .and_then(ShownAction::shown)
+                == Some(&true)
+    }
 }
 
 /// An entry the prompt history holds besides the transcript's prompts and the queues ([`DirectAgentView::cleared`]).
@@ -2905,7 +2966,7 @@ impl DirectAgentView {
         let text = state.text(cx).to_string();
         if !self.has_draft(cx) && !state.is_composing(window, cx) && self.ask_ready(cx) {
             if let Some(pick) = self.rendered_ask.as_ref().map(|ask| ask.pick) {
-                self.answer_rendered(pick, cx);
+                self.answer_rendered(pick, window, cx);
             }
             return;
         }
@@ -3301,36 +3362,85 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// A press on the `index`th option button of the ask bar's drawing number `drawing`: an answer as a key's is, under
-    /// the same guard, so a click already on its way as the request appeared or changed lands on nothing rather than
-    /// approving something unread ([`ASK_GUARD`]). A click from a drawing the bar has since replaced is stale and does
-    /// nothing, whatever the new drawing holds at that place (R-N40W8).
-    fn option_clicked(&mut self, drawing: u64, index: usize, cx: &mut Context<Self>) {
-        if self
+    /// Capture eligibility before the button takes focus. A press on a clipped option, or one begun
+    /// inside the guard, can't become an answer by holding it through a scroll or a redraw.
+    fn option_pressed(
+        &mut self,
+        drawing: u64,
+        index: usize,
+        event: &MouseDownEvent,
+        window: &Window,
+        cx: &App,
+    ) {
+        let ready = self.ask_ready(cx);
+        if let Some(ask) = &mut self.rendered_ask {
+            ask.pressed = (ready
+                && ask.drawing == drawing
+                && event.button == MouseButton::Left
+                && ask.presented(index, window))
+            .then_some((index, event.position));
+        }
+    }
+
+    /// GPUI pairs a click by element id. Require its original primary press on this drawing too,
+    /// then repeat the live request and visibility checks at release. Enter and Space come directly
+    /// from the button's fresh key-down and need no pointer press (R-N40W8).
+    fn option_clicked(
+        &mut self,
+        drawing: u64,
+        index: usize,
+        event: &gpui::ClickEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ask) = self
             .rendered_ask
-            .as_ref()
-            .is_some_and(|ask| ask.drawing == drawing)
-        {
-            self.answer_rendered(index, cx);
+            .as_mut()
+            .filter(|ask| ask.drawing == drawing)
+        else {
+            return;
+        };
+        let eligible = match event {
+            gpui::ClickEvent::Keyboard(_) => true,
+            gpui::ClickEvent::Mouse(click) => {
+                ask.pressed.take() == Some((index, click.down.position))
+                    && click.down.button == MouseButton::Left
+                    && click.up.button == MouseButton::Left
+            }
+            // A tap alone carries no evidence that the option was presented at contact.
+            gpui::ClickEvent::Touch(_) => false,
+        };
+        if eligible {
+            self.answer_rendered(index, window, cx);
         }
     }
 
     /// Answer the request the ask bar drew with its `index`th option as drawn (see "Answering by key"), if the drawing
     /// may be answered now ([`Self::ask_ready`]). An option whose ID another option of the request shares is ambiguous:
     /// the supervisor would take the first with that ID, which may not be the one chosen, so it answers nothing.
-    fn answer_rendered(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn answer_rendered(&mut self, index: usize, window: &Window, cx: &mut Context<Self>) {
         if !self.ask_ready(cx) {
             return;
         }
-        let Some((request_id, option_id)) = self.rendered_ask.as_ref().and_then(|ask| {
-            let options = &ask.request.options;
-            let option = options.get(index)?;
-            let shared = options.iter().filter(|other| other.id == option.id).count() > 1;
-            (!shared).then(|| (ask.request.request_id.clone(), option.id.clone()))
-        }) else {
+        let Some(ask) = &self.rendered_ask else {
             return;
         };
-        self.answer(request_id, option_id, cx);
+        let options = &ask.request.options;
+        let Some(option) = options.get(index) else {
+            return;
+        };
+        if options.iter().filter(|other| other.id == option.id).count() > 1 {
+            return;
+        }
+        if !ask.presented(index, window) {
+            // An option taller than all the available room can be inspected by scrolling but can only
+            // be chosen once it fits (for example after widening the window). Never infer consent
+            // from seeing different parts at different times.
+            ask.options.scroll_to_item(index);
+            cx.notify();
+            return;
+        }
+        self.answer(ask.request.request_id.clone(), option.id.clone(), cx);
     }
 
     /// Whether the editor holds a draft as the answer keys see it: any text, even a space, or a completed attachment.
@@ -3482,7 +3592,7 @@ impl DirectAgentView {
         }
         if let Some(index) = self.ask_key(keystroke, window, cx) {
             cx.stop_propagation();
-            self.answer_rendered(index, cx);
+            self.answer_rendered(index, window, cx);
         }
     }
 
@@ -3568,6 +3678,8 @@ impl DirectAgentView {
                 Vertical::Up => ask.pick.saturating_sub(1),
                 Vertical::Down => (ask.pick + 1).min(last),
             };
+            // Focus stays in the editor, so the coordinator's ordinary Tab reveal doesn't run.
+            ask.options.scroll_to_item(ask.pick);
             cx.notify();
             return true;
         }
@@ -4877,6 +4989,22 @@ fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTa
     (sentence, found)
 }
 
+/// Measure escaped text once at the compact button's size. Repeated sizing probes on an entire list of
+/// buttons otherwise shape the same text over and over (R-44AXK).
+fn compact_width(window: &Window, text: SharedString) -> Pixels {
+    let run = gpui::TextStyle {
+        font_family: TERMINAL_FONT.into(),
+        font_weight: gpui::FontWeight::MEDIUM,
+        ..Default::default()
+    }
+    .to_run(text.len());
+    window
+        .text_system()
+        .shape_line(text, theme::metrics::TEXT_SM, &[run], None)
+        .width
+        .ceil()
+}
+
 /// The Alt-digit chord's spelling in the ask bar's hints, in the platform's own terms: `digit` is a digit or a range
 /// of them (`1–3`).
 fn alt_digit(digit: impl std::fmt::Display) -> String {
@@ -5089,7 +5217,7 @@ impl DirectAgentView {
     }
 
     /// The pinned turn header: where the agent stands, or the running turn and its elapsed time, with the plan's
-    /// progress (R-P2FZ3). The app's own words only. Its state words take their tone
+    /// progress (R-P2FZ3). The active tool's title is agent text (R-67S0N). Its state words take their tone
     /// ([`DirectAgentView::header_state`]), the plan's progress stays dim.
     ///
     /// Assistive technology reads the header as a label naming the state and the plan's progress, without the state's
@@ -5102,33 +5230,96 @@ impl DirectAgentView {
         let HeaderLine {
             glyph,
             words,
-            clock,
+            more,
+            running,
             tone,
         } = self.header_state(cx);
         let plan = self
             .transcript
             .plan_progress()
-            .map(|(done, total)| format!(" · plan {done}/{total}"));
-        let name = format!("{words}{}", plan.as_deref().unwrap_or_default());
-        let mut shown = match glyph {
-            Some(glyph) => format!("{glyph} {words}"),
+            .map(|(done, total)| format!(" · plan {done}/{total}"))
+            .unwrap_or_default();
+        let prefix = running
+            .as_ref()
+            .map(|(turn, _)| format!("turn {turn} · "))
+            .unwrap_or_default();
+        let name = words
+            .clone()
+            .prepend_text(prefix.clone())
+            .text(format!("{more}{plan}"))
+            .accessible_name();
+        let shown = match glyph {
+            Some(glyph) => words.prepend_text(format!("{glyph} ")),
             None => words,
         };
-        if let Some(clock) = clock {
-            shown = format!("{shown} {clock}");
-        }
+        let suffix = match &running {
+            Some((_, clock)) => format!("{more} {clock}{plan}"),
+            None => plan,
+        };
+        let metrics = self.metrics;
+        let cells = suffix.chars().count() + "wait…".chars().count();
+        let content = div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .font_family(TERMINAL_FONT)
+            .line_height(metrics.line_height())
+            .text_color(tone_color(Tone::Dim))
+            .text_size(metrics.font_size());
+        // Truncate the action first. Drop the visual turn number if it would crowd out even the first few letters
+        // of the action, then reduce the font only if those letters and the suffix still don't fit. The accessible
+        // name keeps both in full. Use the current frame's width so resizing never paints a clipped clock.
+        let fitted = canvas(
+            move |bounds, window, cx| {
+                let needed = metrics.char_width() * cells as f32;
+                let shown = if needed + metrics.char_width() * prefix.chars().count() as f32
+                    <= bounds.size.width
+                {
+                    shown.prepend_text(prefix)
+                } else {
+                    shown
+                };
+                let mut line = content
+                    .when(running.is_some() && needed > bounds.size.width, |line| {
+                        let scale = f32::from(bounds.size.width) / f32::from(needed);
+                        // Resizing through fractional sizes would keep a glyph atlas entry for each one (R-WNZFC).
+                        let points = (metrics.font_size() * scale).floor();
+                        line.text_size(points.max(px(f32::from(TextSize::MIN))))
+                    })
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(tone_color(tone))
+                            .child(shown.named_by_parent()),
+                    )
+                    .when(!suffix.is_empty(), |line| {
+                        line.child(div().flex_none().whitespace_nowrap().child(suffix))
+                    })
+                    .into_any_element();
+                line.layout_as_root(
+                    size(
+                        AvailableSpace::Definite(bounds.size.width),
+                        AvailableSpace::Definite(bounds.size.height),
+                    ),
+                    window,
+                    cx,
+                );
+                line.prepaint_at(bounds.origin, window, cx);
+                line
+            },
+            |_, mut line, window, cx| line.paint(window, cx),
+        )
+        .w_full()
+        .h(metrics.line_height());
         div()
             .id(TURN_HEADER_ID)
             .debug_selector(|| TURN_HEADER_ID.into())
             .role(Role::Label)
             .aria_label(name)
             .flex_none()
-            .flex()
-            .flex_row()
             .px(px(PANE_PADDING))
-            .text_color(tone_color(Tone::Dim))
-            .child(div().text_color(tone_color(tone)).child(shown))
-            .children(plan)
+            .child(fitted)
             .into_any_element()
     }
 
@@ -5138,6 +5329,9 @@ impl DirectAgentView {
     /// turn, `● ready` while the current run has had no turn, and `turn N done` between turns. The phase comes ahead of
     /// the turns, so a Restart starting with a carried transcript says it is starting, not that its last turn is done.
     /// The starting glyph is static, so it needs no ticker and no reduced-motion rule.
+    ///
+    /// Only a running turn shows an operation. The harness can announce a call before it starts executing.
+    /// Use the drawer's action word and first line without claiming that any two calls are running in parallel.
     fn header_state(&self, cx: &App) -> HeaderLine {
         let connecting = !self.live && !self.retired && self.status_line().is_none();
         let Some(phase) = self.transcript.phase().filter(|_| !connecting) else {
@@ -5153,23 +5347,42 @@ impl DirectAgentView {
             DirectAgentPhase::Ready => {}
         }
         if let Some(turn) = self.transcript.turn() {
-            let doing = if self.transcript.ask().is_some() {
-                "waiting for your answer"
-            } else {
-                "working"
+            let words = HostSentence::new(TURN_STATE_ID);
+            let mut more = String::new();
+            let words = match self.transcript.operation() {
+                Operation::Waiting => words.text("waiting for your answer"),
+                Operation::Tool { call, more: others } => {
+                    if others > 0 {
+                        more = format!(" (+{others} more)");
+                    }
+                    let title = layout_lines(&call.title)
+                        .into_iter()
+                        .next()
+                        .unwrap_or_default();
+                    let action = tool_word(call.kind);
+                    if title.is_empty() {
+                        words.text(action.trim_end())
+                    } else {
+                        words.text(action).host(&HostText::from_host(title))
+                    }
+                }
+                Operation::Thinking => words.text("thinking"),
+                Operation::Working => words.text("working"),
             };
             return HeaderLine {
                 glyph: None,
-                words: format!("turn {} · {doing}", turn.turn),
-                clock: Some(elapsed(turn.started_at_ms, ticker::wall_now(cx))),
+                words,
+                more,
+                running: Some((turn.turn, elapsed(turn.started_at_ms, ticker::wall_now(cx)))),
                 tone: Tone::Dim,
             };
         }
         match self.transcript.last_turn() {
             Some(last) if !self.transcript.fresh_run() => HeaderLine {
                 glyph: None,
-                words: format!("turn {last} done"),
-                clock: None,
+                words: HostSentence::new(TURN_STATE_ID).text(format!("turn {last} done")),
+                more: String::new(),
+                running: None,
                 tone: Tone::Dim,
             },
             _ => HeaderLine::state(HEADER_READY, Tone::Added),
@@ -5242,6 +5455,11 @@ impl DirectAgentView {
                 request: ask.clone(),
                 drawing: self.next_ask_drawing,
                 details: ScrollHandle::new(),
+                options: ScrollHandle::new(),
+                pressed: None,
+                visible: Rc::new(RefCell::new(
+                    ask.options.iter().map(|_| ActionFrame::default()).collect(),
+                )),
                 shown_at,
                 pick,
             });
@@ -5252,8 +5470,7 @@ impl DirectAgentView {
         // Text or a chip in the editor turns the plain keys into typing, so the hints and the keys beside the
         // options name Alt with a digit and no option stands out as Enter's pick.
         let draft = self.has_draft(cx);
-        let answering = self.answering.as_deref() == Some(ask.request_id.as_str());
-        let usable = self.is_live() && !self.inert && !answering;
+        let busy = !self.is_live() || self.answering.is_some();
         let warning = tone_color(Tone::Warning);
         let title = layout_lines(&ask.title)
             .into_iter()
@@ -5293,6 +5510,10 @@ impl DirectAgentView {
                 .debug_selector(|| ASK_DETAILS_ID.into())
                 .flex()
                 .flex_col()
+                // Give up details before scrolling answers. Flex distributes the deficit in proportion to
+                // scaled shrink factors. Keep the answers' share below a layout pixel until details hit
+                // their floor. One line still leaves the entire action reachable at the largest text size.
+                .flex_shrink(1_000_000.)
                 .min_h(self.metrics.line_height())
                 .max_h(self.metrics.line_height() * ASK_DETAIL_LINES)
                 .child(
@@ -5319,6 +5540,7 @@ impl DirectAgentView {
                 )
             }
         };
+        let mut occurrences = HashMap::new();
         let options = ask.options.iter().enumerate().map(|(index, option)| {
             // The key that answers with this option now: its digit with no draft, Alt with it past one. Only the digits
             // 1 to 9 answer (`ask_key`), so an option past the ninth gets no hint rather than a `10` no key types, as
@@ -5330,13 +5552,23 @@ impl DirectAgentView {
                     (index + 1).to_string()
                 }
             });
-            let sentence =
-                HostSentence::new(ElementId::named_usize("direct-agent-ask-label", index))
-                    .host(&HostText::from_host(option.label.as_str()));
+            // Reusing the old button would carry focus and a pending press to a replacement answer.
+            // Even duplicate ids need distinct controls, though neither can be sent.
+            let occurrence = occurrences.entry(option.id.as_str()).or_insert(0usize);
+            *occurrence += 1;
+            let identity = format!("{drawing}-{occurrence}-{:?}", option.id);
+            let sentence = HostSentence::new(format!("direct-agent-ask-label-{identity}"))
+                .host(&HostText::from_host(option.label.as_str()));
+            let label = sentence.accessible_name();
+            let width = compact_width(window, label.clone())
+                + px(18.)
+                + key.as_ref().map_or(px(0.), |key| {
+                    compact_width(window, key.clone().into()) + px(6.)
+                });
             let view = cx.weak_entity();
-            Button::new(
-                format!("{ASK_OPTION_ID}-{index}"),
-                sentence.accessible_name(),
+            let button = Button::new(
+                format!("{ASK_OPTION_ID}-{identity}"),
+                label,
                 HoverHelp::tooltip("Send this answer to the agent"),
                 Role::Button,
             )
@@ -5345,9 +5577,15 @@ impl DirectAgentView {
                 div()
                     .flex()
                     .flex_row()
+                    .min_w_0()
                     .gap(px(6.))
-                    .children(key.map(|key| div().text_color(tone_color(Tone::Dim)).child(key)))
-                    .child(sentence.named_by_parent()),
+                    .children(key.map(|key| {
+                        div()
+                            .flex_none()
+                            .text_color(tone_color(Tone::Dim))
+                            .child(key)
+                    }))
+                    .child(div().min_w_0().child(sentence.named_by_parent())),
             )
             .tier(if index == pick && !draft {
                 Tier::Primary
@@ -5355,13 +5593,43 @@ impl DirectAgentView {
                 Tier::Neutral
             })
             .compact()
-            .disabled(!usable)
-            .busy(answering)
-            .on_click(move |_, _, cx| {
-                let _ = view.update(cx, |view, cx| view.option_clicked(drawing, index, cx));
-            })
-            .into_any_element()
+            .help_below()
+            // Busy buttons still take focus so the page keys can scroll an outstanding answer.
+            .disabled(self.inert)
+            .busy(busy)
+            .on_click(move |event, window, cx| {
+                let _ = view.update(cx, |view, cx| {
+                    view.option_clicked(drawing, index, event, window, cx)
+                });
+            });
+            div()
+                .flex_none()
+                .w(width)
+                .max_w_full()
+                .capture_any_mouse_down(cx.listener(move |view, event, window, cx| {
+                    view.option_pressed(drawing, index, event, window, cx)
+                }))
+                .child(button)
         });
+        let list = div()
+            .on_children_prepainted(rendered.record_options())
+            .id(ASK_OPTIONS_ID)
+            .debug_selector(|| ASK_OPTIONS_ID.into())
+            // The list gets all remaining room after the details shrink to one line. A minimum
+            // based on the longest label could put the editor and the other answers off screen.
+            .min_h(px(23.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_wrap()
+            // A short answer sharing a row with a taller one must keep its own bounds for reveal.
+            .items_start()
+            .content_start()
+            .gap(px(6.))
+            // Leave room for a wrapped command refusal without pushing the last answer below the fold.
+            .when(self.clear_refusal.is_some(), |list| list.gap_y(px(3.)))
+            .when(self.clear_refusal.is_none(), |list| list.pl(self.gutter()))
+            .children(options);
+        let scroll = &rendered.options;
         let hint = ask_hint(&ask.options, draft);
         Some(
             div()
@@ -5373,19 +5641,14 @@ impl DirectAgentView {
                 .gap(px(4.))
                 .px(px(PANE_PADDING))
                 .py(px(4.))
+                .when(self.clear_refusal.is_some(), |bar| bar.py(px(2.)))
                 .border_t_1()
                 .border_color(tone_color(Tone::Dim))
                 .child(request)
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(px(6.))
-                        .pl(self.gutter())
-                        .children(options),
-                )
+                .child(focus::scroll_region(
+                    scroll_from_controls(list, scroll),
+                    scroll,
+                ))
                 .child(
                     div()
                         .id(ASK_KEYS_ID)
@@ -5576,19 +5839,7 @@ impl DirectAgentView {
         let scroll = scroll_handle(format!("{CHIPS_ID}-scroll"), window, cx);
         // Measure the escaped spelling at the compact button's text size (R-44AXK). The chip's width
         // includes both 8 px pads, the borders, the gap and the ×, which stays outside the ellipsis.
-        let measure = |text: SharedString| {
-            let run = gpui::TextStyle {
-                font_family: TERMINAL_FONT.into(),
-                font_weight: gpui::FontWeight::MEDIUM,
-                ..Default::default()
-            }
-            .to_run(text.len());
-            window
-                .text_system()
-                .shape_line(text, theme::metrics::TEXT_SM, &[run], None)
-                .width
-                .ceil()
-        };
+        let measure = |text| compact_width(window, text);
         let controls = px(2. * (8. + 1.) + 4.) + measure("×".into());
         let chips = self.chips.iter().map(|chip| {
             let id = chip.id;
@@ -5754,6 +6005,12 @@ impl DirectAgentView {
         let line = || {
             div()
                 .flex_none()
+                // A request can arrive during startup while a refused /clear and the attachment
+                // warning are both pinned. Give both warnings the same compact line height so a
+                // large terminal font doesn't push the permission buttons into the editor.
+                .when(self.transcript.ask().is_some(), |line| {
+                    line.text_size(theme::metrics::TEXT_MD).line_height(px(17.))
+                })
                 .px(px(PANE_PADDING))
                 .text_color(tone_color(Tone::Warning))
         };

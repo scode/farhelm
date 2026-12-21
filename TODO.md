@@ -147,10 +147,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Near term
 
-- **Make an Antigravity (ACP) turn easy to follow.** Give the running operation one line, group routine exploration,
-  show edits and command results compactly and leave failures visible. Preserve the reader's place and manual folds.
-  Keep approvals and the draft visible together. Change the voice layout only after voice dictation lands. Effort:
-  `efforts/direct-agent-experience.md`. Plan: `plans/queue/antigravity-acp-turn-transcript.md`.
 - **Show reply ages and elapsed work in Antigravity (ACP).** Distinguish time since a reply from time spent on the turn,
   a tool and an outstanding approval. Keep the times meaningful across reattachment and missing history. Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/antigravity-acp-turn-timing.md`.

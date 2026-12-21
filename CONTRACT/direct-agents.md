@@ -27,9 +27,9 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 **The surface**
 
 - R-P2FZ3: The surface is local and terminal-styled: flat monospace rows in the terminal palette, a 2-cell status
-  gutter, collapsible tool and thought rows, and a sticky turn header with plan progress (`plan n/m`). Consecutive
-  successful reads and searches in a turn fold together. Manual folds stay put for retained thoughts, calls and groups,
-  even after a group loses its first members.
+  gutter, collapsible tool and thought rows, and a sticky turn header with the current operation on one line and plan
+  progress (`plan n/m`). Consecutive successful reads and searches in a turn fold together. Manual folds stay put for
+  retained thoughts, calls and groups, even after a group loses its first members.
 - R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition and
   a pre-first-turn ready cue that clears on the first turn (`/clear`, lost connection, and reconnect gaps in detail).
 - R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options; keys and
@@ -117,10 +117,16 @@ the host. Only consecutive successful reads and searches within one turn group t
 call with its own drawer. A fold the user changes stays as they left it. That includes the group fold for surviving
 members even if the start of the group drops out of the transcript, locally or on reattach (R-W4Y0S).
 
+For a ready agent with an open turn the header shows what the harness reports. A pending permission request comes first,
+then the latest known unfinished tool action, then thinking if that is the current activity. Otherwise it says
+`working`. Farhelm generates no summaries and carries no claim of current activity across missing output (R-F20D9).
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::exploration_stops_at_every_non_member,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::appended_members_remember_their_group_across_a_snapshot_cut,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_turn_header_names_the_latest_action_across_prompts,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_latest_unfinished_call_needs_evidence_after_a_gap,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_prompt_caret_and_text_start_two_cells_after_the_mark, review
 
 ### R-0STE1: Startup and the ready cue
@@ -294,9 +300,11 @@ review
 ### R-TVR0D: Escaping
 
 This covers permission prompts and their options, tool headers, slash commands, plan entries, notices and accessible
-names, and the transcript's prose and diffs.
+names, and the transcript's prose and diffs. The sticky header's current operation and its accessible name use the same
+escaped host sentence, taking only the first layout line of a tool title (R-67S0N).
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_turn_header_names_the_latest_action_across_prompts,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::markdown_spans_are_drawn_without_markers_and_still_escaped,
 review
 

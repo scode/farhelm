@@ -65,7 +65,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   documented exit zero. Group only adjacent successful reads and searches within a turn. Manually opened calls break the
   group (R-W4Y0S). Other calls stay open. Click to expand or collapse a 12-line preview. Answered asks leave one line,
   queued/`sending…` rows show host-queued and in-flight prompts, startup notices hide on ready/lost, and closed surfaces
-  replace the editor with a calm status line (header and ready cue in detail).
+  replace the editor with a calm status line. A ready agent's running turn shows the current operation on one line.
+  Shrink permission details before scrolling options to keep the draft visible.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9: on macOS, remote loopback links require visible tunnel hover at press (a click
@@ -285,7 +286,11 @@ older prompt whose name nothing proves and in which nothing is hidden is read by
 literal notation included. Agent text is split at its line breaks, and its tabs expanded, before it becomes a row, so a
 reply's paragraphs stay paragraphs and only characters that are not layout show as escapes.
 
+Use a `HostSentence` for the sticky header's operation too. Take only the tool title's first layout line. Use the
+sentence's `accessible_name()` for the operation and leave the ticking seconds out of the header's accessible name.
+
 enforced_by: test:tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
+test:tests.rs::the_turn_header_names_the_latest_action_across_prompts,
 test:tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed,
 test:tests.rs::the_menu_and_the_status_line_draw_the_agents_names_escaped,
 test:tests.rs::tab_completes_the_agents_names_escaped_and_sending_reads_them_back,
@@ -437,6 +442,10 @@ and count toward the 12. Clicking `… N more lines` shows the whole retained bo
 changed lines of inline edits (R-BGGMT). The same control returns to the preview. Both toggles count as folds for
 selection and copying (R-NZ6AQ).
 
+At every supported text size down to a 720×560 window, keep the exact permission request above the draft (R-N40W8).
+Allow for chips, warnings, uploads and the slash menu. Shrink the scrollable details first so ordinary lists of answers
+still fit when they wrap. Only when the answers still overflow do they scroll separately (R-7Q1B1).
+
 Once the user answers a permission request, the ask bar goes and the transcript keeps one line recording the answer. A
 prompt the host holds shows as queued, apart from the prompts already sent, until it goes, is discarded or taken back,
 and one on its way shows `sending…` until its echo, the queue update that lists it, or a new snapshot settles it
@@ -456,10 +465,32 @@ the run, and a `/clear`'s new conversation, show `● ready` again once the agen
 conditions: the conversation on screen has had no turn. Its checkout-preparation notices (R-20EX4) hide once the agent
 is ready or lost, and an earlier run's always do.
 
+Only for a ready agent with a running turn, show the operation on one line in this order (R-P2FZ3).
+
+- A pending permission request takes precedence (`waiting for your answer`).
+- Show the most recently reported unfinished tool's action and first title line. Consider the whole current run,
+  including calls carried across a prompt (R-7SXR6). Take the latest report per stream ID before excluding finished
+  calls, so a repeated start neither counts twice nor resurfaces after a finish. An output gap invalidates earlier
+  activity until fresh evidence arrives. Count the other distinct unfinished calls as `(+N more)`. A tool announcement
+  alone establishes neither execution nor parallelism. Truncate the action as needed so the count, elapsed clock and
+  `plan n/m` fit even at the pane's 320 px floor. If the action would disappear, omit the turn number on screen before
+  reducing the header's text size. Keep the turn number in the accessible name.
+- Show `thinking` only while a thought is the open turn's newest activity. A reply, gap or later tool event, including
+  an update or finish applied in place to an earlier row, ends that indication. Plan updates and ordinary notices don't
+  interrupt a thought.
+- With only the open turn known, show `working`.
+
 Closing (R-0HQSX): once the agent has ended, could not be set up to take prompts or lost its connection, a calm line
 replaces the prompt editor and says which of the three happened, without blame and without promising a way back.
 
 enforced_by: test:transcript.rs::an_answered_ask_leaves_one_record_line,
+test:tests.rs::the_turn_header_names_the_latest_action_across_prompts,
+test:tests.rs::the_turn_header_reserves_room_for_the_count_clock_and_plan,
+test:transcript.rs::thinking_tracks_the_newest_activity_even_when_a_finish_edits_an_earlier_row,
+test:transcript.rs::the_latest_unfinished_call_needs_evidence_after_a_gap,
+test:tests.rs::ask_details_shrink_before_wrapped_buttons_in_a_minimum_window,
+test:tests.rs::a_startup_ask_fits_beside_both_draft_warnings,
+test:tests.rs::ask_oversized_answer_stays_readable_without_blocking_the_other_answers,
 test:transcript.rs::tool_completion_alone_never_confirms_command_success,
 test:transcript.rs::a_restart_closes_the_earlier_runs_open_tool_calls,
 test:transcript.rs::exploration_stops_at_every_non_member, test:tests.rs::a_group_copies_only_the_disclosed_rows,

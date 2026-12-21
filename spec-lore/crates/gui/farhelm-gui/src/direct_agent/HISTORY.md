@@ -465,6 +465,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   and let every drawer expand beyond 12 lines and keep that choice through updates and reattachment. The maintainer
   chose to fold commands only on documented evidence of exit zero. The interface audit in
   `efforts/direct-agent-experience.md` found no such guarantee for Antigravity (ACP), so its commands stay open.
+- 2026-12-21 (R-F20D9, R-7Q1B1, R-K1HWE): in the `antigravity-acp-turn-transcript` plan the maintainer chose to shrink
+  permission details before scrolling answers so the draft stays visible. Only wholly visible, presented options can
+  answer. A key aimed at a hidden option reveals it and a fresh press can then answer.
 
 - 2026-12-21 (R-Q76YA): keeping the last layout's row positions per item lets the view track the reader's row through a
   live tool update or fold in the frame that hides startup notices. This closes the live ready-frame gaps recorded on
