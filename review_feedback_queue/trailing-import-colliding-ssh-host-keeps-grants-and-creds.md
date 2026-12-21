@@ -86,6 +86,45 @@ Details:
   to `None` (matching `adopt_identity` / `R-NQMYN`), and update
   `an_imported_host_claiming_this_machine_arrives_without_its_identity` and `R-YQD2C` accordingly.
 
+### Extension from trailing review through 2f628b96 (outbound tunnels)
+
+Reviewer record `ssh-tunnels-store-proto/l1` (finding, log line 2; reviewed commit
+`bbf7d5b08d2a41848e494c2537538477bb44a924`, `#5775`, verified at `2f628b9662b79546d68a7dcb68b49fe98d8840f3`); location:
+`crates/farhelm-helm/src/store/config_bundle.rs:2753-2789`. Confirmed end-to-end by `ssh-tunnels-relay-runtime`
+(`#5778`) and `ssh-tunnels-gui` (`#5782`).
+
+- Suggested bucket: `highest`
+- Confidence: `confirmed` (source and contract analysis)
+- `proposed_drop`: none
+- `possible_cover`: `crates/farhelm-helm/src/store/CONTRACT.md` `R-YQD2C` (describes clearing `host_identity` when equal
+  to this machine's and installing validated tunnel lists, without acknowledging or accepting the security consequence
+  of unpinning an already-identified host's outbound tunnels, credentials, and permissions onto another machine;
+  `R-NQMYN` states the opposite per-installation trust principle)
+
+Commits `#5775`, `#5778`, and `#5782` extended `SSH_HOST_INSERT` in `apply_contents`
+(`crates/farhelm-helm/src/store/config_bundle.rs:2753-2789`) to also carry `tunnels_json` (per-SSH-installation outbound
+TCP tunnels) when exported with `include_ssh_host_tunnels: true`. When an imported SSH host's exported `host_identity`
+matches `local_identity`, `apply_contents` still clears `host_identity` to `NULL` while preserving `tunnels_json`
+alongside `credentials_json` and all five `*_without_asking` permissions.
+
+Cross-group checks confirmed both runtime and GUI routes:
+
+- **Runtime (`ssh-tunnels-relay-runtime`):** After `apply_config_bundle` commits, `config_routes.rs:456` calls
+  `sync_registry()` and immediately dials every imported SSH host with `watchdog_enabled = true`
+  (`transport.rs:347-357`). If the destination reaches another supervisor `I_C`, `record_first_contact` sees
+  `host_identity = NULL`, returns `FirstContactOutcome::Recorded` with no mismatch or adoption, and
+  `connected_resources` (`manager.rs:6094-6135`) immediately claims and relays the carried outbound TCP tunnels to
+  `I_C`, granting raw TCP access to services reachable from the importing machine.
+- **GUI (`ssh-tunnels-gui`):** `ImportSummary` (`settings/transfer.rs:961-974`) counts that host's tunnels in
+  `ssh_host_tunnels` / `ssh_hosts_with_tunnels` before import. If the entry initially reaches the local machine and
+  enters `Duplicate`, its GUI remedy (`hosts/identity/phase.rs:696-706`) tells the user to remove Local (impossible) or
+  change the SSH destination and press Retry; `change_ssh_destination` (`store.rs:8860-8970`) preserves
+  `host_identity = NULL` and `tunnels_json` (`R-T9NMW`), so Retry against `I_C` binds `I_C` on first contact and claims
+  the carried tunnels.
+
+Fix note: In addition to clearing the five permission flags and `credentials_json`, clear `tunnels_json` to `NULL` when
+stripping a colliding `host_identity` (and keep inspection/import tunnel counts truthful about what arrives).
+
 ### Provenance
 
 Trailing code review of `ed4d8a9e425a8ac22f1a643d9286606d8dddab8b..eb65f30ac97ace103892d916d4adaabb1ef9858b` (run
@@ -93,3 +132,9 @@ Trailing code review of `ed4d8a9e425a8ac22f1a643d9286606d8dddab8b..eb65f30ac97ac
 `persistent-review`.
 
 - `config-bundle-store-apply-tests/f1` (finding), group `config-bundle-store-apply-tests`, findings log line 1
+
+Extended by trailing code review of `274581c8466adfc168f352c382fb289a0ff925d4..2f628b9662b79546d68a7dcb68b49fe98d8840f3`
+(run `bc158e91-4087-4905-a98a-97c000a09286`), Antigravity CLI `agy -p` (`gemini-4-neon` at high effort) under
+`persistent-review`.
+
+- `ssh-tunnels-store-proto/l1` (finding), group `ssh-tunnels-store-proto`, findings log line 2
