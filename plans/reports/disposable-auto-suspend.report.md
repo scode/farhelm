@@ -96,3 +96,105 @@ delta review. Gemini 4 Neon High reviewed the in-app wording once across the sta
 including the misleading Off tooltip, and kept explicit save timing and unknown attribution. Both final delta reviewers
 cleared the revised wording, search and screen reader changes at `0da1c6f4`. The image reference update was checked
 locally.
+
+### Landing
+
+#### What else landed
+
+This plan was the only one in its round. Since its stack was based, main gained the sidebar fix that shows why deleting
+a sandbox or container failed (#5832), a test fix that registers the session's host in pending launcher tests (#5831),
+two Antigravity research notes and their effort brief (#5838, #5844, #5845), a wording change to the planning
+instructions about protocol bumps (#5841), and bookkeeping. The rebase had two textual conflicts, both in shared
+bookkeeping: the spec history file, where main and this plan each added entries (the landing kept main's first, then
+this plan's), and the TODO list, where main and this plan each removed a different entry (both stay removed). Neither
+needed a decision. The sidebar delete-error fix touches the same sidebar code that learns about idle suspension here;
+the landing and a separate reviewer read the two changes together and found no interaction. Nothing else on main touches
+what this plan relies on. Main did not bump the protocol, so this plan's bump to 108 stands as the report says.
+
+One interaction to know about, not a defect in this plan: the Antigravity interface audit that landed the round before
+found that Farhelm cannot yet tell reliably when an Antigravity turn ends. Idle suspension relies on session status, so
+an Antigravity session still working between turns can show as waiting, and its sandbox can then be suspended mid-work
+after the idle delay. That is a case of the report's "Status can be wrong" bullet. The maintainer accepted that risk for
+all agents when approving the idle rule at planning (R-0AT2H); the pending Antigravity turn-timing plans are where it
+gets better.
+
+#### The landing's spec review
+
+It ran in full on the rebased stack, across five reviewers, because the rebase resolved conflicts and main had gained
+code changes. It found nothing that needs the maintainer and no broken behavior. It asked for text corrections, listed
+below. The landing made them and verified them locally: they change no behavior, and a check of which spec rules apply
+found none beyond those already reviewed. The one exception was the fix to the status-detection comments below, which
+lives in a file the full review had not read and so brought three more spec files into scope. A separate reviewer
+checked that fix, and the whole stack against those three files, and asked only for one rule citation, which the landing
+added and verified locally.
+
+#### Fixes the landing made
+
+- **Tunnels and downloads don't count as activity.** The idle rule listed what keeps a sandbox awake but did not say
+  that traffic through a forwarded port or a file download does not. A user relying on a tunnel alone could be surprised
+  by a suspension. The rule now says so, and that the tunnel works again after Resume (in #5837, R-AM9XZ). Its list of
+  enforcing tests now also names the two tests that cover the live check before suspending.
+- **A stuck status keeps the sandbox billing.** The rule on status-driven suspension explained only the risk of a wrong
+  "waiting". It now also says the converse: a status stuck at running or unknown keeps a connected sandbox running and
+  billing until the status changes or the user suspends it (in #5837, R-0AT2H). This states existing behavior and the
+  report's own caveat; it adds no new promise.
+- **Typing-delay wording.** This plan, as planned, narrowed the general status promise from "status never gates or
+  delays interaction with the terminal" to "status never gates or delays the user's typing". The rule on how status is
+  sampled, and its code comment, still quoted the older, broader promise; both now quote the narrowed one (in #5837).
+- **Stale code comments.** The sidebar's attention code said a routine suspension is one the user or the provider chose;
+  it now includes Farhelm's idle timer. Two comments in the supervisor's status detection called a stale status reading
+  cosmetic, which idle suspension makes untrue; they now say auto-suspend reads it (all in #5837).
+- **The suspended session's message.** The spec quoted an older version of the suspended session's message; it now
+  quotes what the app shows: "… is suspended. This session will continue when it resumes." (in #5840, R-HBM0E).
+- **The desktop parity notes.** The notes comparing the desktop app with the old web app still said a paused container
+  can only read "Suspension noticed at …", because the helm did not record Farhelm's own container pauses. This plan
+  changed that, so the notes now say a container paused through Farhelm's Suspend or Stop and suspend reads "You
+  suspended it at …", and one paused outside Farhelm reads "Farhelm noticed the suspension at …" (in #5840).
+
+#### Left over
+
+- **User docs pages are stale.** The Tensorlake sandbox guide, Stop and Resume guidance, restart survival guidance and
+  the agent status overview (the executor's list), plus the Hosts settings page, which the landing found, still describe
+  manual suspension only or call status cosmetic. The landing did not edit them because code plans leave docs pages to
+  the docs flow.
+- **One new rule is enforced by review only.** The rule that Farhelm never suspends Podman containers automatically
+  (R-655AB) names no test. It holds today because only the Tensorlake provider opts in to automatic suspension; a test
+  would make it mechanical. Left for a follow-up because it adds coverage, not a fix.
+- **Shell tabs may never count as idle on some kernels.** To confirm a shell tab is idle, Farhelm reads a list of the
+  shell's child processes that Linux provides only when the kernel is built with a particular option. Without it, every
+  open shell tab counts as busy, so a sandbox with a shell tab open would never auto-suspend and would keep billing. It
+  does not affect a sandbox with only agent sessions. Nobody has checked whether Tensorlake's kernel provides the list;
+  that needs a live sandbox, which a landing's checks do not use, so the landing left it for a follow-up that checks
+  one.
+
+#### Checks
+
+Checks run now, on the rebased stack on the latest main. The runtime suites and Clippy ran at the rebased tip before the
+landing's text fixes; the static checks ran again on the final revision that merged:
+
+- `python3 -B scripts/spec-for check` (no errors)
+- `cargo fmt --all -- --check`, `dprint check` on every changed Markdown file,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python -B scripts/check-test-sleeps.py` (no delay without a rationale) and `git diff --check`
+- on an arm64 Linux test machine: `cargo clippy --workspace --all-targets -- -D warnings`
+- on the same machine, through `python3 scripts/record-test-run.py` (four nextest slots, no retries):
+  - `cargo nextest run -p farhelm-helm --lib`: 2,297 passed, 2 ignored tests skipped
+    (`2d9f3e20-28c8-426b-a530-32e0da3f9c14`)
+  - `cargo nextest run -p farhelm-proto --lib`: 377 passed (`2b549eea-9da6-497a-91db-99f3fa3215ae`)
+  - `cargo nextest run -p farhelm-supervisor --lib`: 2,127 passed, 12 ignored tests skipped
+    (`00afdee4-5122-427c-ada8-8b66dcb62436`)
+  - `cargo nextest run -p farhelm-gui --lib`: 4,571 passed (`917b9c26-39e8-46cb-bbd0-43ca348f8f82`)
+- locally: `python3 scripts/check-gui-goldens.py` passed (`83952250-f418-4b30-836d-bd3b98583b49`)
+
+After the landing's fixes, `spec-for check --warnings` on the touched files found no error, and a check of which spec
+rules apply found none beyond those the reviews covered. Those fixes change only spec text, Markdown notes and code
+comments that name no new identifier, so the Clippy and test runs above still cover the merged code. After the merge,
+the landing confirmed that main matches the tested tree outside the plan queue's own files.
+
+Reused: none. The executor's runs used its pre-rebase base, and the rebase brought in main's code changes, so the
+landing ran the full library suites of the four crates the plan touches rather than reusing narrower selections.
+
+Skipped: browser, end-to-end, installer and live Tensorlake tests. The plan's behavior lives in the helm, the protocol,
+the supervisor's listing and the desktop app, which the library suites and the goldens cover, and nothing on main since
+the stack's base changes how those interact with a real sandbox. Billing and a real suspend and resume cycle remain
+unverified, as the executor's report says. On-demand CI was skipped because landing does not require it.
