@@ -61,8 +61,9 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 
 - R-QHKAV: Beyond R-WTM2M, the quick switcher and template list chords never reach the terminal program when Farhelm
   accepts them, and plain Ctrl+K off macOS stays the program's.
-- R-869QJ: Shift+Enter (the exact chord, no other modifier, outside IME composition) is sent as one ESC CR input in
-  every terminal tab; in a directly integrated agent's prompt editor it starts a new line.
+- R-869QJ: Unless consumed by dictation (R-6VHWT), Shift+Enter (the exact chord, no other modifier, outside IME
+  composition) sends one ESC CR input in every terminal tab and starts a new line in a directly integrated agent's
+  prompt editor.
 - R-PTGV1: The terminal host offers ESC CR to the pty together in its first write; a short write may split it, and the
   program decides how its reads divide the bytes.
 - R-69Y1W: Delivered whole, ESC CR is the newline binding Claude Code and Codex honor in place of submit.
@@ -77,8 +78,8 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
   adds no tab stop.
 - R-WQ1JJ: While a terminal is open (a directly integrated agent's surface counts, R-Q52B9), the text size shortcut
   works wherever focus is and never reaches the terminal's program.
-- R-174A5: Cmd/Ctrl with = or − and no Shift reach a focused terminal unless configured for dictation (R-Y35VV). There
-  is no interface zoom.
+- R-174A5: Cmd/Ctrl with = or − and no Shift reach a focused terminal unless taken by dictation (R-Y35VV). There is no
+  interface zoom.
 - R-Y5AV7: On Linux the size chord takes over Ctrl+Shift+− (Ctrl+_, undo in readline and emacs) inside the terminal
   (accepted).
 - R-B0PDJ: The text size keys are the physical keys at the US-layout positions of = and −.
@@ -330,8 +331,9 @@ review
 
 ### R-869QJ: Shift+Enter is ESC CR
 
-It applies in every terminal tab, the agent's and shell tabs alike. A directly integrated agent's session has no agent
-terminal: its prompt editor is a text field, where Shift+Enter breaks the line, and its shell tabs keep this rule.
+It applies in every terminal tab, the agent's and shell tabs alike, unless consumed by dictation (R-6VHWT). A directly
+integrated agent's session has no agent terminal: its prompt editor is a text field, where Shift+Enter breaks the line
+unless dictation consumes it, and its shell tabs keep this rule.
 
 enforced_by: test:crates/farhelm-supervisor/src/grid_input/tests.rs::shift_enter_is_esc_cr_in_one_atomic_input_frame,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_plain_enter_after_shift_enter_is_sent_without_shift
@@ -387,8 +389,8 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::every_physical_shortcut_runs_f
 
 ### R-174A5: No interface zoom
 
-Farhelm binds none of these chords by default. Like other keys they reach the focused terminal unless the user chooses
-one as the voice shortcut (R-Y35VV).
+Farhelm binds none of these chords by default. Like other keys they reach the focused terminal unless dictation takes
+the key (R-Y35VV).
 
 enforced_by: review
 

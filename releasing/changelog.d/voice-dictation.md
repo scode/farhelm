@@ -10,6 +10,11 @@ General → Voice. For models that can't listen to audio, use your desktop's reg
 The draft names macOS because microphone capture is available only there. It also calls out the signal to start
 speaking so users know when the microphone is ready.
 
+While you hold Right Option to record, the recording bar shows how to cancel. Pressing another key cancels without
+typing or running its usual Farhelm shortcut. For example, Right Option+1 cancels instead of answering a permission
+request. This applies to whichever single modifier you choose for dictation. macOS or an input method may still act
+on the key.
+
 Automatic submission depends on the terminal agent's reported status when the upload finishes. If its status reads
 **Waiting**, Farhelm shows the uploaded file's path and types nothing. If the status is unknown, Farhelm pastes the
 prompt and leaves Enter to you. Farhelm can miss a permission question, in which case the automatic Enter can still

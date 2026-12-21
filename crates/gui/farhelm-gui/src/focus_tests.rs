@@ -1850,6 +1850,20 @@ fn enter_after_answering_a_question_reaches_the_terminal(cx: &mut TestAppContext
     assert!(moved_on(cx, &answered), "and that Enter counted");
 }
 
+/// Dictation's protection across a modifier release must stay local
+/// to dictation. A question dismissed by plain Escape leaves a fresh
+/// Option+Escape for the program.
+#[gpui::test]
+fn a_layer_dismissal_still_matches_escape_modifiers(cx: &mut TestAppContext) {
+    let (cx, terminal, typed) = open_recording_terminal(cx);
+    let dismissed = close_question_with(cx, "escape");
+    assert!(focused(cx, &terminal));
+    assert!(typed.borrow().is_empty());
+    keys(cx, "alt-escape");
+    assert_eq!(*typed.borrow(), ["escape"]);
+    assert!(moved_on(cx, &dismissed));
+}
+
 /// A different key reaches the terminal and ends the Escape guard so the next Escape can reach the program.
 #[gpui::test]
 fn another_key_ends_the_escape_guard(cx: &mut TestAppContext) {

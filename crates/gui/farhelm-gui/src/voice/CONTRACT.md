@@ -39,7 +39,7 @@ case report the loss immediately and name suspension once confirmed (R-2P4J5).
 - R-EX0PX: Frame mono 16 kHz signed 16-bit little-endian PCM in memory with a 44-byte WAV header. Keep the first
   9,600,000 samples and signal when the ten-minute cap is reached.
 - R-QSGV2: Track the configured physical side through release. Any intervening key immediately cancels the gesture and
-  leaves the chord to its usual recipient.
+  leaves the chord to its usual recipient unless R-6VHWT consumes the cancelling key and its repeats.
 
 ## Rules
 
@@ -82,7 +82,7 @@ enforced_by: test:tests.rs::wav_preserves_signed_samples, test:tests.rs::ten_min
 
 Track the physical modifier from press to release. The aggregate Option flag alone cannot distinguish Left Option from
 Right Option. A second key disqualifies the press immediately, even if that key is released before the modifier. The
-tracker leaves the chord to its usual recipient.
+tracker leaves the chord to its usual recipient unless R-6VHWT consumes the cancelling key and its repeats.
 
 enforced_by: test:tests.rs::modifier_edges_require_a_clean_pair,
 test:tests.rs::modifier_overlap_disarms_until_all_released

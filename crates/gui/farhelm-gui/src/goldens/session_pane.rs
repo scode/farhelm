@@ -19,7 +19,8 @@ use std::cell::RefCell;
 use super::{SceneState, session_at_age};
 
 /// Freeze both sides of the first-buffer transition. The host band should
-/// remain visible around the glow and the toggle controls should fit beside
+/// remain visible around the glow. Show the held modifier's instruction
+/// below the picker during opening. Hands-free controls should fit beside
 /// the meter, including with a name long enough to truncate. A disconnected
 /// input must still offer the picker. The time limit leaves only a notice.
 pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyElement {
@@ -44,7 +45,11 @@ pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyEl
             )
             .child(overlay::draw(
                 phase,
-                audio.is_some(),
+                match phase {
+                    Phase::Opening => overlay::Controls::Hint,
+                    Phase::Listening { .. } => overlay::Controls::Buttons,
+                    Phase::Error(_) | Phase::Note(_) => overlay::Controls::Neither,
+                },
                 match phase {
                     Phase::Note(_) => None,
                     Phase::Error(_) => Some("Unavailable".into()),
@@ -87,7 +92,7 @@ pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyEl
                 .bg(theme::color(theme::DARK.bg_0))
                 .child(overlay::draw(
                     &Phase::Opening,
-                    true,
+                    overlay::Controls::Buttons,
                     Some("System Default".into()),
                     overlay::Placement::AboveComposer {
                         clock: None,

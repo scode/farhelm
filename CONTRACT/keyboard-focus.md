@@ -39,10 +39,10 @@ the test in R-8E0C9.
 - R-54J4H: A waiting item is reached with the pointer or a shortcut that answers or focuses it (known gap: how each kind
   announces itself and which shortcuts reach it is not settled).
 - R-Y35VV: While a terminal has focus, Tab, Escape, Enter and ordinary keys go to its program, even while an item waits,
-  except the configured voice shortcut and plain Escape during active dictation. During opening, listening or a pending
-  microphone retry, Escape cancels dictation and arms the half-second guard. A waiting item takes none of a directly
-  integrated agent's prompt editor's keys either. Its own ask bar, open slash-command menu and active dictation still
-  take their keys (R-N40W8, R-QHC43, R-6VHWT).
+  except the configured voice shortcut, the key that cancels a held recording and its repeats (R-6VHWT), and plain
+  Escape during active dictation. During opening, listening or a pending microphone retry, Escape cancels dictation and
+  arms the half-second guard. A waiting item takes none of a directly integrated agent's prompt editor's keys either.
+  Its own ask bar, open slash-command menu and active dictation still take their keys (R-N40W8, R-QHC43, R-6VHWT).
 - R-2A0B1: An SSH question from a host's first connection attempt at startup may open its popover on the answer field,
   only before the first key or click after opening Farhelm.
 - R-AMC9A: SSH questions from later connection attempts wait in the sidebar, except a sign-in the user just started and
@@ -269,10 +269,11 @@ enforced_by: review
 
 A waiting item never gets Escape from a focused terminal. Normally the press goes to the terminal's program.
 
-The terminal and the direct-agent editor give the configured voice shortcut to dictation (R-6VHWT). While dictation is
-opening, listening or waiting for a replacement input (R-PPJJJ), plain Escape cancels dictation and arms the half-second
-guard (R-REG31). An open focus-taking dialog or menu still gets first refusal (R-RPNXY). Ordinary typing stays live in
-toggle mode.
+The terminal and the direct-agent editor give the configured voice shortcut to dictation (R-6VHWT). Dictation also takes
+the key that cancels a lone-modifier recording and its repeats before any app shortcut, permission answer, terminal or
+editor action (R-6VHWT). While dictation is opening, listening or waiting for a replacement input (R-PPJJJ), plain
+Escape cancels dictation and arms the half-second guard (R-REG31). An open focus-taking dialog or menu still gets first
+refusal (R-RPNXY). Ordinary typing stays live in toggle mode.
 
 A directly integrated agent's surface stands where the agent's terminal would: it is the session's home surface for
 global and session shortcuts and for R-REG31's Escape guard, and its prompt editor, a text field, keeps Escape, Enter
@@ -418,6 +419,7 @@ Cancelling voice dictation with Escape arms the same guard as closing the last d
 directly integrated agent from an accidental retraction or interrupt.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_guard_survives_modifier_release,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interval,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::enter_after_answering_a_question_reaches_the_terminal
 

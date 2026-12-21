@@ -60,7 +60,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   exceptions for other picks, withdrawals and Farhelm's model or effort choices in R-51AQN), runs the open menu's pick
   (R-51AQN exceptions in detail, such as a hidden pick or unseen default; a pick lost when the editor goes, the view is
   remade or a history walk closes a hidden menu never authorizes `/clear` in its place), or answers a waiting request
-  when empty; Shift+Enter breaks the line; the key hint names the menu's keys while it is drawn.
+  when empty; Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The key hint names the menu's keys while
+  it is drawn.
 - R-F20D9: By default fold thoughts, completed or cancelled read/search/fetch/think calls and completed commands with
   documented exit zero. Group only adjacent successful reads and searches within a turn. Manually opened calls break the
   group (R-W4Y0S). Other calls stay open. Click to expand or collapse a 12-line preview. Answered asks leave one line,
@@ -314,6 +315,8 @@ harness.
 enforced_by: test:tests.rs::an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line, review
 
 ### R-P8XKC: Enter sends, Shift+Enter breaks the line
+
+These keys reach the editor only when dictation has not taken them (R-6VHWT).
 
 The prompt editor is a text field, not a terminal: R-869QJ's ESC CR applies to the session's shell tabs, and here
 Shift+Enter inserts a line break while Enter sends the editor's text as one prompt (the host gives it to the agent at

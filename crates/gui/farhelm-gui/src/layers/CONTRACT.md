@@ -3,7 +3,7 @@ summary = "The layer manager and notices: the one owner of overlays (dialogs, po
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/store"]
 wire_depends = ["crates/farhelm-helm/src/notices","crates/farhelm-helm/src/ui_channel"]
 implements = ["keyboard-focus","desktop-chrome-and-ui","agent-cli-approvals","terminal-links","file-links","notifications-alerts","notifications-notices","hosts-ui","helm-connection","launcher-flow","templates-quick-launch","session-status-row","open-url-and-tunnels","direct-agents","session-list","session-view","checkouts-trash"]
-implements_rules = ["R-GP73S"]
+implements_rules = ["R-GP73S","R-6VHWT"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/layers_tests.rs"
@@ -97,7 +97,8 @@ bell, the host rail's notices panel, status sounds).
 - R-X7RG1: Armed keyboard capture takes Escape first. Otherwise, while a focus-taking layer is open, Escape closes only
   the topmost layer (a never-focus popover over it closes alone first, R-RWZ0K), unless the topmost dialog's dismissal
   hook or focus on an approval card prevents it. With no focus-taking layer, active dictation takes plain Escape after
-  the half-second guard; otherwise a focused terminal keeps Escape (exceptions in detail).
+  the half-second guard; otherwise a focused terminal keeps Escape unless dictation consumes the key under R-6VHWT
+  (exceptions in detail).
 - R-DBKX9: The topmost dialog's dismissal hook decides each dismissal; an editor with a save in flight or an unsaved
   draft stays (an unsaved draft asks first).
 - R-6E7NY: A question drawn inline in a dialog takes Escape first while focus is in it, as its Cancel.
@@ -256,7 +257,7 @@ open (a dialog, a menu such as the microphone picker, or the tab-through tunnel 
 topmost layer, which may be a never-focus popover over it that closes alone (R-RWZ0K, R-NE0C2), one layer per press
 (R-RPNXY). Once clear of capture, focus-taking layers and the after-close guard, plain Escape while dictation is active
 (including a pending microphone retry) cancels dictation and arms the 500 ms guard, leaving any never-focus popover open
-(R-Y35VV, R-B6QNX, R-QHC43). Otherwise a focused terminal keeps Escape.
+(R-Y35VV, R-B6QNX, R-QHC43). Otherwise a focused terminal keeps Escape unless dictation consumes the key under R-6VHWT.
 
 Exceptions: while a mode the product says captures the keyboard (the quick-launch sequence) is armed, or while the
 topmost dialog's dismissal hook keeps it open, Escape closes nothing, not even a tooltip. Escape also passes over the

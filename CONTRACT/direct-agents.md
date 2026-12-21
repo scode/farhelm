@@ -43,14 +43,16 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   a pre-first-turn ready cue that clears on the first turn (`/clear`, lost connection, and reconnect gaps in detail).
 - R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options; keys and
   clicks act only on the shown request and option on the current connection after a 400 ms guard, requiring fresh
-  keypresses (`Alt+1/2/3` with a draft; guard reset and empty-editor rules in detail).
+  keypresses (`Alt+1/2/3` with a draft; guard reset and empty-editor rules in detail). An answer key consumed by
+  dictation (R-6VHWT) neither answers nor selects an option.
 - R-ATSYP: Prompts typed in a connected session go straight to the host's single prompt queue and are sent in order once
   the agent is ready or the turn ends (surviving session switches, app restarts, disconnects, and supervisor restarts),
   except that an agent that takes a prompt mid-turn (its harness part says which) gets each one typed while ready and
   working at once, in order, ending its open turn there (exception in detail); `Esc` in an empty editor retracts the
   newest queued prompt back into the editor (ignoring a stale press if it already started) or cancels the running turn
   when nothing is queued, one action per fresh press (`Ctrl+C` and edge cases in detail). The built-in `/clear` discards
-  waiting prompts atomically on the host as described in R-QHC43.
+  waiting prompts atomically on the host as described in R-QHC43. These key actions apply only to presses and repeats
+  that dictation has not consumed under R-6VHWT.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
   web link choice; copying copies what the surface shows.
@@ -220,13 +222,15 @@ connection or a new request, changed action, changed details or changed or reord
 leaves the guard alone.
 
 For permission shortcuts and option navigation, an empty editor has neither text nor completed attachments. Alt plus a
-digit can still answer with either in the draft.
+digit can still answer with either in the draft. An answer key consumed by dictation (R-6VHWT) neither answers nor
+selects an option.
 
 Answering by keyboard requires a fresh keypress, including for Alt plus a digit. Holding a key never selects an answer.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_precedes_permission_answers,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_the_whole_call_it_asks_about,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_before_its_calls_start_names_the_call_the_start_joins,
@@ -249,6 +253,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_resolved_and_as
 review
 
 ### R-ATSYP: The prompt queue
+
+These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 
 A directly integrated session has one prompt queue, and it is on the session's host
 (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR); the desktop app keeps none. Enter sends a prompt to
@@ -310,6 +316,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_the_count_to
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_a_missing_send_out_of_an_empty_editor,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_discards_only_prompts_waiting_at_each_request,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ctrl_c_clears_a_draft_and_then_cancels_the_turn,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_precedes_editor_keys,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_snapshot_names_its_run_through_reattaches_and_a_new_one_after_restart,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_prompt_on_its_way_settles_while_another_session_is_open,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_held_escape_takes_back_one_prompt_per_press,

@@ -60,21 +60,45 @@ pub(crate) enum Placement<'a> {
     },
 }
 
-/// Leave room for the widest input label, elapsed time and both buttons at
-/// the pane's 320 px floor. A compact row wraps once (two 27 px controls,
+/// Leave room for the widest input label, elapsed time and the hint or both
+/// buttons at the pane's 320 px floor. A compact hands-free row wraps once (two 27 px controls,
 /// plus the border). Longer notices get a two-line scrolling box instead
 /// of taking space from the answers. The regular pill can wrap twice,
 /// with 8 px gaps and 36 px of padding and borders in all. Budget each
 /// state's tallest form so the cap stays put as the elapsed time grows.
+/// Keep a compact hold within 66 px so a 420 px pane still has the 354 px
+/// the editor reserves for a slash menu and permission controls.
 /// Even a brief refusal can make a long draft scroll until it expires.
-pub(crate) fn composer_room(phase: &Phase, asking: bool) -> f32 {
-    match (asking, phase) {
+pub(crate) fn composer_room(status: &Status, asking: bool) -> f32 {
+    if status.cancel_hint() {
+        // A hold has just one button. Even at 320 px, readiness, meter and
+        // time fit together, leaving the picker a row of its own. The compact
+        // pill has 304 px for one line of Inter. Allow two in the padded pill.
+        return if asking {
+            4. + 17. + 27. + HINT_LINE
+        } else {
+            36. + 17. + 27. + 2. * 8. + 2. * HINT_LINE
+        };
+    }
+    match (asking, &status.phase) {
         (true, Phase::Opening | Phase::Listening { .. }) => 58.,
         (true, _) => 80.,
         (false, Phase::Note(_)) => 36. + 48.,
         (false, Phase::Error(_)) => 36. + 48. + 8. + 27.,
         (false, Phase::Opening | Phase::Listening { .. }) => 36. + 3. * 27. + 2. * 8.,
     }
+}
+
+const CANCEL_HINT: &str = "Keep holding and press any other key to cancel.";
+const HINT_LINE: f32 = 17.;
+
+/// A held modifier and the hands-free buttons are mutually exclusive.
+/// Other triggers need neither. A paused recording can still offer Cancel.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Controls {
+    Hint,
+    Buttons,
+    Neither,
 }
 
 /// The clocks we start live exactly as long as their elements are drawn.
@@ -117,6 +141,13 @@ pub(crate) fn indicator(
         }
         _ => {}
     }
+    let controls = match &status.phase {
+        _ if status.cancel_hint() => Controls::Hint,
+        Phase::Opening | Phase::Listening { .. } if status.toggle => Controls::Buttons,
+        // A failed switch can leave earlier audio waiting for a retry.
+        Phase::Error(_) if controller::active(cx) => Controls::Buttons,
+        _ => Controls::Neither,
+    };
     // Changing microphones can't help with a refusal before device
     // selection (e.g. a shell tab), or on an unsupported desktop.
     let picker = match status.phase {
@@ -124,16 +155,9 @@ pub(crate) fn indicator(
         Phase::Error(_) if status.label.is_empty() || !cfg!(target_os = "macos") => None,
         _ => Some(status.label),
     };
-    // An error with an active capture means we still have earlier audio.
-    // The user can discard it while waiting to retry.
-    let can_cancel = match status.phase {
-        Phase::Opening | Phase::Listening { .. } => status.toggle,
-        Phase::Error(_) => controller::active(cx),
-        Phase::Note(_) => false,
-    };
     draw(
         &status.phase,
-        can_cancel,
+        controls,
         picker,
         placement,
         opacity,
@@ -146,7 +170,7 @@ pub(crate) fn indicator(
 /// The pill itself follows the app appearance, including its controls.
 pub(crate) fn draw(
     phase: &Phase,
-    can_cancel: bool,
+    controls: Controls,
     picker: Option<String>,
     placement: Placement<'_>,
     opacity: f32,
@@ -162,10 +186,21 @@ pub(crate) fn draw(
         Phase::Error(reason) => (reason.as_str(), palette.danger, None),
         Phase::Note(note) => (note.as_str(), palette.fg_0, None),
     };
+    // Announce the instruction with readiness, independently of meter and clock updates.
+    let announcement = if controls == Controls::Hint {
+        let stop = if matches!(phase, Phase::Listening { .. }) {
+            "."
+        } else {
+            ""
+        };
+        format!("{text}{stop} {CANCEL_HINT}")
+    } else {
+        text.to_owned()
+    };
     let readiness = div()
         .id("voice-readiness")
         .role(Role::Status)
-        .aria_label(text.to_owned())
+        .aria_label(announcement)
         .font_weight(FontWeight::SEMIBOLD)
         .child(text.to_owned());
     let mut pill = div()
@@ -244,7 +279,23 @@ pub(crate) fn draw(
     if let Some(label) = picker {
         pill = pill.child(Picker(Some(label)));
     }
-    if can_cancel {
+    if controls == Controls::Hint {
+        // Take a separate flex line even in a wide terminal. The direct
+        // agent's inherited monospace would wrap at the minimum pane width.
+        pill = pill.child(
+            div()
+                .id("voice-cancel-hint")
+                .w_full()
+                .min_w_0()
+                .text_center()
+                .font_family(crate::assets::UI_FONT)
+                .text_size(metrics::TEXT_SM)
+                .line_height(px(HINT_LINE))
+                .text_color(theme::color(palette.fg_1))
+                .child(CANCEL_HINT),
+        );
+    }
+    if controls == Controls::Buttons {
         pill = pill.child(
             Button::new(
                 "voice-cancel",

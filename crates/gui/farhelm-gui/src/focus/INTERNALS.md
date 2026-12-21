@@ -32,7 +32,8 @@ guards around closing layers, how the keystroke interceptor orders its work, and
 
 - R-QG05J: The interceptor drops a held repeat when the binding GPUI would try first runs a listed action.
 - R-N4AK9: A physical-key row matches a key position and exact modifiers by the key's native identity.
-- R-DYCFS: The interceptor matches physical-key rows before any binding or listener and stops the key.
+- R-DYCFS: For keys left by focus guards, capture and dictation, the interceptor matches physical-key rows before any
+  binding or listener and stops the key.
 - R-QDSMJ: Only a key event with no native identity is matched by its unshifted US key.
 - R-D2K6J: Refusing a physical-key chord typed mid-composition is the action handler's job.
 - R-CVHG3: On Linux the shortcuts overview can open for a press that began during composition (known gap).
@@ -140,7 +141,7 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::another_key_ends_the_escape_guar
 
 The coordinator records a key press (`note_press`) before anything acts on the key. A layer that the key capture closes
 (its handler runs inside the keystroke interceptor) is therefore taken as closed by that press, which the after-close
-guards (R-B6QNX, R-TJPYT) depend on. GPUI shows no key release before bindings run, and the interceptor needs none: a
+guards (R-B6QNX, R-TJPYT) depend on. GPUI shows no key release before bindings run, and the focus guards need none: a
 held repeat is marked as one, and only a fresh press follows a release, so the guards need no key release. Voice
 dictation observes window key-up and `ModifiersChangedEvent` separately to distinguish a tap from a hold.
 
@@ -224,9 +225,9 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::keypad_digits_and_extra_modifi
 
 ### R-DYCFS: Rows run before bindings
 
-The keystroke interceptor matches the rows before any binding or listener: it dispatches the row's action and stops the
-key, so no terminal program or text field receives it, whether or not a feature handles the action yet. A held repeat of
-a row whose action ignores repeat is stopped without dispatching.
+For keys left by focus guards, capture and dictation, the keystroke interceptor matches the rows before any binding or
+listener: it dispatches the row's action and stops the key, so no terminal program or text field receives it, whether or
+not a feature handles the action yet. A held repeat of a row whose action ignores repeat is stopped without dispatching.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/actions_tests.rs::every_physical_shortcut_runs_from_a_focused_terminal_and_never_reaches_it,

@@ -12,8 +12,11 @@ connection for dictation.
 ## Summary
 
 - R-6VHWT: On macOS hold Right Option by default to talk or tap to toggle in the focused live agent terminal or prompt
-  editor outside IME composition. Ignore repeats. A chord or terminal grid press cancels the lone modifier gesture and
-  passes through. Leave a prompt already being sent alone. Keep typing live in hands-free mode. Refuse shell tabs.
+  editor outside IME composition. Ignore repeats. A chord or terminal grid press cancels the lone modifier gesture.
+  Consume the key that cancels an active hold and its repeats in Farhelm. This takes precedence over ordinary Farhelm
+  shortcuts and editing, after armed capture and Escape’s existing priorities (R-2P4J5). Mouse presses pass through. See
+  detail for system and input method limits. Leave a prompt already being sent alone. Keep typing live in hands-free
+  mode. Refuse shell tabs.
 - R-AM5N4: Rebind in Settings to a side-specific modifier, modifier chord or F5–F12, excluding fixed shortcuts. Escape
   cancels rebinding without closing Settings. Keyboard shortcuts shows the current binding on macOS.
 - R-PPJJJ: Choose the system default or pin a microphone from the recording pill, session bar or Settings. Switching
@@ -23,8 +26,9 @@ connection for dictation.
 - R-CTAZT: You can edit or reset the preamble. The configuration bundle carries the shortcut and preamble and leaves the
   microphone choice local. Apply the same validation on import, including the 2,000-character ASCII allowlist.
 - R-EF4P7: Only the first real audio buffer turns amber Opening microphone into green Listening. Show the live level and
-  elapsed time without resizing the terminal. Expose both states to assistive technology. Follow the placement, controls
-  and motion limits below, including reduced motion.
+  elapsed time without resizing the terminal. Expose both states to assistive technology. While a lone modifier is held
+  to record, show and expose to assistive technology that pressing another key cancels the recording. Show this hint
+  only during that hold. Follow the placement, controls and motion limits below, including reduced motion.
 - R-2P4J5: An open recording prevents idle auto-suspend. If the host suspends, discard the recording and say why. Cancel
   discards it too, as does plain Escape after keyboard capture, focus-taking layers and the half-second guard (also
   cancel any sidebar drag or Shift sweep). Losing the target, UI reset, displacement and quit discard it, as does window
@@ -53,14 +57,24 @@ the default Right Option. Only a configured key or chord shows the message that 
 
 Start opening the microphone on the press. Hold for about 300 ms or longer and release to stop and send. Release sooner
 to keep recording hands-free until the next press or a click on Send. Ignore held repeats. The default distinguishes
-Right Option from Left Option. If another key or a mouse press on the terminal grid joins a lone modifier before
-release, immediately discard any recording started by that press and leave the combination (e.g. Right Option with
-Backspace or Option-drag to select text) to its usual recipient. A fresh modifier gesture cannot cancel a prompt already
-draining its last buffer for sending. Ordinary typing stays live in hands-free mode. A chord there cancels only the
-pending stop. A lone modifier stops hands-free recording on release, once it is clear that it wasn't a chord.
+Right Option from Left Option.
+
+If another key or a press on the terminal grid joins a lone modifier before release, immediately discard any recording
+started by that press. When that key cancels an active hold, consume the cancelling press and its repeats in Farhelm,
+even if the modifier comes up first. This takes precedence over ordinary Farhelm shortcuts and editing, after armed
+capture and Escape’s existing priorities (R-2P4J5). Do not run a shortcut, send terminal input, edit a draft or answer a
+permission request with that press. Fresh presses follow the usual rules, including the Escape guard (R-REG31). Leave
+mouse input alone. This applies to keys Farhelm handles. It cannot prevent actions macOS or an input method already
+took.
+
+A fresh modifier gesture cannot cancel a prompt already draining its last buffer for sending. Ordinary typing stays live
+in hands-free mode. A chord there cancels only the pending stop. A lone modifier stops hands-free recording on release,
+once it is clear that it wasn't a chord.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_then_hands_off_one_wav,
-test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_option_chords_keep_their_ordinary_target,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_option_chords_cancel_only_a_live_hold,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_repeats_cannot_affect_the_next_hold,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_precedes_command_shortcuts,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_option_drag_disarms_only_the_lone_press,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_chord_ends_once_on_key_or_modifier_release,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_switch_keeps_the_audio_and_the_limit, review
@@ -122,14 +136,19 @@ failures with a concrete next step. Keep the status at amber **Opening microphon
 arrives. Permission, a successful start request and elapsed time are all insufficient. Switch immediately to green
 **Listening — speak now** on that first buffer, even if silent.
 
-Expose both states as an accessible status (`Role::Status`). In a terminal, pulse an inset amber glow inside any host
-frame, then show steady green. Float the interactive pill at bottom center inside the pane, below dialogs, menus and
-link disclosures. Neither the grid nor the PTY changes size. In a directly integrated agent show the status above the
-composer in normal flow. Show the input, elapsed seconds and RMS level, plus Send and Cancel in hands-free mode. Use the
-shared one-second clock for elapsed time. Animate only in active windows, at most ten times a second, and stay static
-under reduced motion.
+Expose both states as an accessible status (`Role::Status`). While a lone modifier is held to record, show and expose to
+assistive technology that pressing another key cancels the recording. Show this hint only during that hold. In both
+states, center “Keep holding and press any other key to cancel.” below the microphone row without taking focus. Wrap the
+hint when needed.
+
+In a terminal, pulse an inset amber glow inside any host frame, then show steady green. Float the interactive pill at
+bottom center inside the pane, below dialogs, menus and link disclosures. Neither the grid nor the PTY changes size. In
+a directly integrated agent show the status above the composer in normal flow. Show the input, elapsed seconds and RMS
+level, plus Send and Cancel in hands-free mode. Use the shared one-second clock for elapsed time. Animate only in active
+windows, at most ten times a second, and stay static under reduced motion.
 
 enforced_by: check:scripts/test-install-sh.sh,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_hint_follows_the_hold,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_waits_for_ready_and_keeps_the_mic_after_refusal,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_then_hands_off_one_wav, review
 

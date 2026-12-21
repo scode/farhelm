@@ -2166,11 +2166,15 @@ fn a_reset_restores_the_chosen_tab_on_its_new_stream(cx: &mut TestAppContext) {
 /// independently, including after the GUI stopped or discarded a recording.
 mod voice {
     use super::*;
+    use crate::direct_agent::DirectAgentView;
+    use crate::test_support::{advance, press, release};
     use crate::voice::{
         self, InputDevice, Level, MAX_SAMPLES, Recording, VoiceEvent, VoiceEvents, VoiceRecorder,
         controller,
     };
+    use farhelm_helm_client::fake::terminal::{FakeDirectAgent, FakeDirectAgentRequest};
     use farhelm_helm_client::transfers::UploadSource;
+    use farhelm_proto::direct_agent::{DirectAgentInput, PermissionRequest};
     use std::cell::Cell;
     use std::time::Duration;
 
@@ -2258,7 +2262,7 @@ mod voice {
         use crate::session_pane::{
             INTERACTION_GAP, interaction_tests::interactions, reads_waiting,
         };
-        use crate::test_support::{advance, focused_id, press, release};
+        use crate::test_support::focused_id;
 
         let (mut fleet, mic, mut transfers) = live(cx);
         fleet.helm.push(change(
@@ -2305,6 +2309,7 @@ mod voice {
         assert!(terminal_focused(fleet.cx));
         assert!(interactions(&mut fleet.helm).is_empty());
         press(fleet.cx, "f5", false);
+        check_hint(fleet.cx, "Opening microphone…", false);
         assert_eq!(mic.starts.borrow().len(), 2);
         assert_eq!(interactions(&mut fleet.helm), ["/api/sessions/a/attention"]);
         press(fleet.cx, "f5", true);
@@ -2903,12 +2908,20 @@ mod voice {
         assert!(transfers.take().is_empty());
     }
 
-    /// The slash menu leaves focus in the editor. Escape must discard
-    /// dictation without dismissing that menu, which a later press can
-    /// still close once the double-Escape guard expires.
-    #[gpui::test]
-    fn voice_escape_leaves_the_slash_menu_open(cx: &mut TestAppContext) {
-        use farhelm_helm_client::fake::terminal::FakeDirectAgent;
+    /// Keep the whole window in the dispatch path. The editor alone has
+    /// no session pane to route the shortcut to a recording. Retain both
+    /// fake endpoints so a key can reach a live, focused editor.
+    fn live_editor<'a>(
+        cx: &'a mut TestAppContext,
+        shortcut: Option<&str>,
+        pending_permissions: Vec<PermissionRequest>,
+    ) -> (
+        &'a mut VisualTestContext,
+        Entity<DirectAgentView>,
+        Rc<Mic>,
+        FakeDirectAgent,
+        FakeHelm,
+    ) {
         use farhelm_proto::direct_agent::{
             DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
         };
@@ -2929,7 +2942,15 @@ mod voice {
         });
         let mut sessions = listing(&["a"], &[session("a").agent_kind("antigravity-acp")]);
         sessions.entries[0].value["launch"]["selection"]["harness"] = "antigravity-acp".into();
-        helm.connect(vec![sessions, preferences(&["a"], None)]);
+        helm.connect(vec![
+            sessions,
+            preferences_state(farhelm_proto::ui_channel::Preferences {
+                visit_history: vec!["a".into()],
+                welcome_seen: Some(true),
+                voice_shortcut: shortcut.map(Into::into),
+                ..Default::default()
+            }),
+        ]);
         cx.run_until_parked();
         let (main, cx) = test_support::open_view(cx, MainView::new);
         let mut agent = stream.borrow_mut().take().unwrap();
@@ -2940,7 +2961,7 @@ mod voice {
             meta: Default::default(),
             plan: Vec::new(),
             turn: None,
-            pending_permissions: Vec::new(),
+            pending_permissions,
             queued_prompts: Vec::new(),
             transcript: Vec::new(),
             earlier_omitted: false,
@@ -2959,6 +2980,15 @@ mod voice {
         });
         settle(cx);
         assert!(cx.update(|window, cx| view.read(cx).voice_focused(window, cx)));
+        (cx, view, mic, agent, helm)
+    }
+
+    /// The slash menu leaves focus in the editor. Escape must discard
+    /// dictation without dismissing that menu, which a later press can
+    /// still close once the double-Escape guard expires.
+    #[gpui::test]
+    fn voice_escape_leaves_the_slash_menu_open(cx: &mut TestAppContext) {
+        let (cx, view, mic, _agent, _helm) = live_editor(cx, None, vec![]);
         assert!(cx.update(controller::press));
         cx.update(controller::release);
         cx.simulate_input("/mo");
@@ -3168,7 +3198,8 @@ mod voice {
     #[gpui::test]
     fn voice_stale_row_before_suspension_reports_the_reason(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
-        assert!(fleet.cx.update(controller::press));
+        fleet.cx.simulate_event(option(61, true));
+        check_hint(fleet.cx, "Opening microphone…", true);
         assert_eq!(fleet.helm.recording_host(), Some(2));
         fleet.helm.push(change(
             listing_meta(&["a", "b"], 2, false),
@@ -3177,6 +3208,12 @@ mod voice {
         ));
         settle(fleet.cx);
         assert!(mic.starts.borrow()[0].events.is_closed());
+        assert!(
+            fleet
+                .cx
+                .update(|_, cx| controller::status(cx).is_none_or(|status| !status.cancel_hint()))
+        );
+        fleet.cx.simulate_event(option(61, false));
         assert_eq!(fleet.helm.recording_host(), None);
         suspend(&mut fleet, 2);
         assert!(
@@ -3224,14 +3261,655 @@ mod voice {
         assert!(transfers.take().is_empty());
     }
 
+    /// Waiting starts too late for the modifier press to count. The
+    /// intercepted key has to report interaction itself, once, even
+    /// if it repeats past the throttle interval.
+    #[gpui::test]
+    fn voice_cancel_counts_attention_when_waiting_begins_during_the_hold(cx: &mut TestAppContext) {
+        use crate::session_pane::{
+            INTERACTION_GAP, interaction_tests::interactions, reads_waiting,
+        };
+        let (mut fleet, mic, _transfers) = live(cx);
+        fleet
+            .cx
+            .update(|_, cx| crate::ticker::set_active_override(Some(true), cx));
+        assert!(!fleet.cx.update(|_, cx| reads_waiting("a", cx)));
+        fleet.cx.simulate_event(option(61, true));
+        fleet.helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("a").blocked()],
+            &[],
+        ));
+        settle(fleet.cx);
+        assert!(terminal_focused(fleet.cx));
+        assert!(
+            fleet
+                .cx
+                .update(|_, cx| reads_waiting("a", cx) && controller::active(cx))
+        );
+        assert!(interactions(&mut fleet.helm).is_empty());
+        press(fleet.cx, "alt-backspace", false);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert_eq!(interactions(&mut fleet.helm), ["/api/sessions/a/attention"]);
+        fleet.cx.simulate_event(option(61, false));
+        press(fleet.cx, "backspace", true);
+        advance(fleet.cx, INTERACTION_GAP);
+        assert!(fleet.cx.update(|_, cx| reads_waiting("a", cx)));
+        press(fleet.cx, "backspace", true);
+        release(fleet.cx, "backspace");
+        assert!(interactions(&mut fleet.helm).is_empty());
+        assert!(fleet.input(0).is_empty());
+    }
+
+    /// Escape belongs to the microphone menu, but it still breaks
+    /// the hold. Releasing after the tap deadline must send nothing.
+    #[gpui::test]
+    fn voice_menu_escape_disqualifies_a_hold(cx: &mut TestAppContext) {
+        let (fleet, mic, mut transfers) = live(cx);
+        fleet.cx.simulate_event(option(61, true));
+        check_hint(fleet.cx, "Opening microphone…", true);
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Ready)
+            .unwrap();
+        settle(fleet.cx);
+        advance(fleet.cx, Duration::from_millis(350));
+        check_hint(fleet.cx, "Listening — speak now", true);
+        click(fleet.cx, "voice-input");
+        assert!(
+            fleet
+                .cx
+                .update(|window, cx| crate::layers::focus_layer_open(window, cx)
+                    && controller::status(cx).unwrap().cancel_hint())
+        );
+        keys(fleet.cx, "escape");
+        settle(fleet.cx);
+        assert!(
+            !fleet
+                .cx
+                .update(|window, cx| crate::layers::focus_layer_open(window, cx))
+        );
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        fleet.cx.simulate_event(option(61, false));
+        settle(fleet.cx);
+        assert!(!fleet.cx.update(|_, cx| controller::active(cx)));
+        assert!(fleet.input(0).is_empty());
+        assert!(transfers.take().is_empty());
+    }
+
+    /// An already repeating key can join a hold. Unlike a repeat
+    /// of a previous cancellation it has to end this recording.
+    #[gpui::test]
+    fn voice_unrelated_repeat_disqualifies_a_hold(cx: &mut TestAppContext) {
+        let (fleet, mic, mut transfers) = live(cx);
+        press(fleet.cx, "backspace", false);
+        assert!(matches!(
+            fleet.input(0).as_slice(),
+            [(GridInput::Key { key, .. }, true)] if key == "Backspace"
+        ));
+        fleet.cx.simulate_event(option(61, true));
+        check_hint(fleet.cx, "Opening microphone…", true);
+        press(fleet.cx, "alt-backspace", true);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        fleet.cx.simulate_event(option(61, false));
+        press(fleet.cx, "backspace", true);
+        release(fleet.cx, "backspace");
+        assert!(fleet.input(0).is_empty());
+        assert!(transfers.take().is_empty());
+    }
+
+    /// Capture gets the key first. Even a key it keeps disqualifies
+    /// the modifier, or releasing it can latch the microphone.
+    #[gpui::test]
+    fn voice_capture_disqualifies_a_hold(cx: &mut TestAppContext) {
+        let (fleet, mic, _transfers) = live(cx);
+        fleet.cx.simulate_event(option(61, true));
+        check_hint(fleet.cx, "Opening microphone…", true);
+        let captured = Rc::new(Cell::new(false));
+        let seen = captured.clone();
+        assert!(fleet.cx.update(|_, cx| crate::actions::arm_key_capture(
+            move |down, _, _| {
+                assert_eq!(down.keystroke.key, "backspace");
+                seen.set(true);
+                crate::actions::Captured::Consumed
+            },
+            |_| {},
+            cx,
+        )));
+        keys(fleet.cx, "alt-backspace");
+        settle(fleet.cx);
+        assert!(captured.get());
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert!(
+            fleet
+                .cx
+                .update(|_, cx| crate::actions::disarm_key_capture(cx))
+        );
+        fleet.cx.simulate_event(option(61, false));
+        settle(fleet.cx);
+        assert!(!fleet.cx.update(|_, cx| controller::active(cx)));
+        assert!(fleet.input(0).is_empty());
+    }
+
+    /// Cancel two holds with separate presses of the same chord.
+    /// The second falls inside the first guard, so it must not count
+    /// as moving on, but it still discards a new recording.
+    fn guarded_cancellation(fleet: &mut Fleet<'_>, mic: &Mic) {
+        fleet.cx.simulate_event(option(61, true));
+        check_hint(fleet.cx, "Opening microphone…", true);
+        press(fleet.cx, "alt-escape", false);
+        release(fleet.cx, "alt-escape");
+        fleet.cx.simulate_event(option(61, false));
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        advance(fleet.cx, Duration::from_millis(400));
+        fleet.cx.simulate_event(option(61, true));
+        check_hint(fleet.cx, "Opening microphone…", true);
+        let before = fleet.cx.update(|_, cx| focus::Mark::take(cx));
+        press(fleet.cx, "alt-escape", false);
+        assert!(!fleet.cx.update(|_, cx| focus::has_moved_on(&before, cx)));
+        assert!(mic.starts.borrow()[1].events.is_closed());
+        assert!(fleet.input(0).is_empty());
+    }
+
+    /// A guarded Escape that cancels another recording protects the
+    /// terminal for a full interval from that second cancellation.
+    #[gpui::test]
+    fn voice_guarded_escape_disqualifies_a_new_hold(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        guarded_cancellation(&mut fleet, &mic);
+        check_escape_after_release(&mut fleet);
+    }
+
+    /// A fresh key ends the closing guard. It must not let auto-repeat
+    /// of a guarded cancellation through before Escape itself comes up.
+    #[gpui::test]
+    fn voice_guarded_escape_keeps_its_repeats_after_another_key(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        guarded_cancellation(&mut fleet, &mic);
+        fleet.cx.simulate_event(option(61, false));
+        press(fleet.cx, "backspace", false);
+        release(fleet.cx, "backspace");
+        assert!(matches!(
+            fleet.input(0).as_slice(),
+            [(GridInput::Key { key, .. }, true)] if key == "Backspace"
+        ));
+        press(fleet.cx, "escape", true);
+        release(fleet.cx, "escape");
+        assert!(fleet.input(0).is_empty());
+    }
+
+    /// A plain Escape ends hands-free dictation. Its guard must not
+    /// take a different chord that belongs to the terminal.
+    #[gpui::test]
+    fn voice_hands_free_escape_leaves_modified_escape_alone(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        hands_free_opening(&mut fleet);
+        press(fleet.cx, "escape", false);
+        release(fleet.cx, "escape");
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert!(terminal_focused(fleet.cx));
+        press(fleet.cx, "escape", false);
+        release(fleet.cx, "escape");
+        assert!(fleet.input(0).is_empty());
+        fleet.cx.simulate_event(option(58, true));
+        press(fleet.cx, "alt-escape", false);
+        release(fleet.cx, "alt-escape");
+        fleet.cx.simulate_event(option(58, false));
+        settle(fleet.cx);
+        assert!(matches!(
+            fleet.input(0).as_slice(),
+            [(GridInput::Key { key, mods: farhelm_proto::grid::modifiers::ALT, .. }, true)] if key == "Escape"
+        ));
+    }
+
+    /// Escape while Option is down must guard the next plain tap,
+    /// even when the modifier is released before Escape.
+    #[gpui::test]
+    fn voice_escape_guard_survives_modifier_release(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        fleet.cx.simulate_event(option(61, true));
+        check_hint(fleet.cx, "Opening microphone…", true);
+        press(fleet.cx, "alt-escape", false);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        check_escape_after_release(&mut fleet);
+    }
+
+    /// A repeat can cancel a hold long after the original Escape
+    /// reached the program. Protect the next tap from the repeat's
+    /// timestamp without treating the repeat as fresh input.
+    #[gpui::test]
+    fn voice_repeating_escape_guards_from_cancellation(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        press(fleet.cx, "escape", false);
+        assert!(matches!(
+            fleet.input(0).as_slice(),
+            [(GridInput::Key { key, .. }, true)] if key == "Escape"
+        ));
+        advance(fleet.cx, Duration::from_secs(1));
+        fleet.cx.simulate_event(option(61, true));
+        check_hint(fleet.cx, "Opening microphone…", true);
+        let before = fleet.cx.update(|_, cx| focus::Mark::take(cx));
+        press(fleet.cx, "alt-escape", true);
+        assert!(!fleet.cx.update(|_, cx| focus::has_moved_on(&before, cx)));
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        check_escape_after_release(&mut fleet);
+    }
+
+    /// Start with Option and Escape still down. Neither releasing
+    /// them later nor tapping at the inclusive endpoint may extend
+    /// the interval. Only the tap at 501 ms reaches the program.
+    fn check_escape_after_release(fleet: &mut Fleet<'_>) {
+        advance(fleet.cx, Duration::from_millis(100));
+        fleet.cx.simulate_event(option(61, false));
+        release(fleet.cx, "escape");
+        assert!(!fleet.cx.update(|_, cx| controller::active(cx)));
+        advance(fleet.cx, Duration::from_millis(400));
+        assert!(terminal_focused(fleet.cx));
+        let before = fleet.cx.update(|_, cx| focus::Mark::take(cx));
+        press(fleet.cx, "escape", false);
+        release(fleet.cx, "escape");
+        assert!(!fleet.cx.update(|_, cx| focus::has_moved_on(&before, cx)));
+        assert!(fleet.input(0).is_empty());
+        advance(fleet.cx, Duration::from_millis(1));
+        press(fleet.cx, "escape", false);
+        release(fleet.cx, "escape");
+        assert!(fleet.cx.update(|_, cx| focus::has_moved_on(&before, cx)));
+        assert!(matches!(
+            fleet.input(0).as_slice(),
+            [(GridInput::Key { key, .. }, true)] if key == "Escape"
+        ));
+    }
+
+    /// Releasing and pressing Option again before releasing the
+    /// cancelling key must neither leak a repeat nor let the old key
+    /// cancel or finish the new recording.
+    #[gpui::test]
+    fn voice_cancel_repeats_cannot_affect_the_next_hold(cx: &mut TestAppContext) {
+        let (fleet, mic, _transfers) = live(cx);
+        fleet.cx.simulate_event(option(61, true));
+        check_hint(fleet.cx, "Opening microphone…", true);
+        press(fleet.cx, "alt-backspace", false);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        fleet.cx.simulate_event(option(61, false));
+        press(fleet.cx, "backspace", true);
+        fleet.cx.simulate_event(option(61, true));
+        check_hint(fleet.cx, "Opening microphone…", true);
+        press(fleet.cx, "alt-backspace", true);
+        release(fleet.cx, "alt-backspace");
+        assert!(!mic.starts.borrow()[1].stopped.get());
+        check_hint(fleet.cx, "Opening microphone…", true);
+        assert!(fleet.input(0).is_empty());
+        keys(fleet.cx, "alt-backspace");
+        fleet.cx.simulate_event(option(61, false));
+        settle(fleet.cx);
+        assert!(mic.starts.borrow()[1].events.is_closed());
+        assert!(fleet.input(0).is_empty());
+        keys(fleet.cx, "backspace");
+        settle(fleet.cx);
+        assert!(
+            matches!(fleet.input(0).as_slice(),[(GridInput::Key{key,..},true)] if key=="Backspace")
+        );
+    }
+
+    /// A second Option cancels without a key-down. The next key is
+    /// ordinary input even if the aggregate Option flag never changed.
+    #[gpui::test]
+    fn voice_second_modifier_leaves_the_next_key_alone(cx: &mut TestAppContext) {
+        let (fleet, mic, _transfers) = live(cx);
+        fleet.cx.simulate_event(option(61, true));
+        check_hint(fleet.cx, "Opening microphone…", true);
+        fleet.cx.simulate_event(option(58, true));
+        settle(fleet.cx);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        keys(fleet.cx, "alt-backspace");
+        fleet.cx.simulate_event(option(58, true));
+        fleet.cx.simulate_event(option(61, false));
+        settle(fleet.cx);
+        assert!(
+            matches!(fleet.input(0).as_slice(),[(GridInput::Key{key,..},true)] if key=="Backspace")
+        );
+    }
+
+    /// A rendered instruction and an accessible announcement have to
+    /// agree, including in the short interval before a tap latches.
+    fn check_hint(cx: &mut VisualTestContext, readiness: &str, held: bool) {
+        settle(cx);
+        let expected = if held {
+            let stop = if readiness.ends_with('…') { "" } else { "." };
+            format!("{readiness}{stop} Keep holding and press any other key to cancel.")
+        } else {
+            readiness.to_owned()
+        };
+        assert_eq!(test_support::label(cx, "voice-readiness"), Some(expected));
+        let nodes = frame(cx);
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node.element_id.as_deref() == Some("voice-readiness")
+                    && node.role == Some(gpui::Role::Status))
+        );
+        assert_eq!(
+            nodes.iter().any(
+                |node| node.element_id.as_deref() == Some("voice-cancel-hint")
+                    && !node.visible_bounds.is_empty()
+            ),
+            held
+        );
+    }
+
+    /// Both phases of a terminal hold advertise cancellation. Tapping
+    /// switches to hands-free even when the microphone was quick to open.
+    #[gpui::test]
+    fn voice_cancel_hint_follows_the_hold(cx: &mut TestAppContext) {
+        let (fleet, mic, _transfers) = live(cx);
+        fleet.cx.simulate_event(option(61, true));
+        check_hint(fleet.cx, "Opening microphone…", true);
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Ready)
+            .unwrap();
+        check_hint(fleet.cx, "Listening — speak now", true);
+        assert!(terminal_focused(fleet.cx));
+        fleet.cx.simulate_event(option(61, false));
+        check_hint(fleet.cx, "Listening — speak now", false);
+        assert!(
+            fleet
+                .cx
+                .update(|_, cx| controller::status(cx).unwrap().toggle)
+        );
+        keys(fleet.cx, "escape");
+    }
+
+    /// A permission question can be live when the user starts talking.
+    /// Right Option must neither reveal a hidden answer nor accept one.
+    /// Left Option proves both actions were available with the draft.
+    /// Scroll the real list to the bottom for the second press. How
+    /// many rows fit at the top depends on the text and recording bar.
+    #[test]
+    fn voice_cancel_precedes_permission_answers() {
+        use crate::direct_agent::{option_node, overflowing_ask};
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut ask = overflowing_ask();
+            // This window can fit more answers per row than the
+            // minimum pane. Keep the list scrollable at either width.
+            for answer in &mut ask.options {
+                answer.label.push_str(" in the current session");
+            }
+            let (cx, view, mic, mut agent, _helm) = live_editor(cx, None, vec![ask]);
+            cx.simulate_resize(gpui::size(px(720.), px(560.)));
+            settle(cx);
+            cx.simulate_input("draft");
+            // The 400 ms guard starts when the request reaches the
+            // screen. Drawing alone would leave both Option keys inert.
+            test_support::redraw(cx);
+            test_support::show_next_frame(cx);
+            advance(cx, Duration::from_millis(401));
+            assert_eq!(
+                cx.update(|_, cx| view.read(cx).draft(cx)).as_deref(),
+                Some("draft")
+            );
+            agent.received();
+            for (index, hidden) in [false, true].into_iter().enumerate() {
+                if hidden {
+                    let position =
+                        test_support::center(cx, crate::direct_agent::view::ASK_OPTIONS_ID);
+                    cx.simulate_event(gpui::ScrollEvent {
+                        position,
+                        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-10_000.))),
+                        ..Default::default()
+                    });
+                    settle(cx);
+                    // Removing the bar must leave the first answer
+                    // hidden unless the key itself scrolls back to it.
+                    assert!(option_node(&frame(cx), 0).visible_bounds.is_empty());
+                }
+                cx.simulate_event(option(61, true));
+                check_hint(cx, "Opening microphone…", true);
+                mic.starts.borrow()[index]
+                    .events
+                    .try_send(VoiceEvent::Ready)
+                    .unwrap();
+                check_hint(cx, "Listening — speak now", true);
+                assert!(cx.update(|window, cx| view.read(cx).voice_focused(window, cx)));
+                let nodes = frame(cx);
+                let first = option_node(&nodes, 0);
+                if hidden {
+                    assert!(first.visible_bounds.is_empty());
+                } else {
+                    assert!(!first.bounds.is_empty());
+                    assert_eq!(first.visible_bounds, first.bounds);
+                }
+                keys(cx, "alt-1");
+                cx.simulate_event(option(61, false));
+                settle(cx);
+                assert!(mic.starts.borrow()[index].events.is_closed());
+                assert!(agent.received().is_empty());
+                assert_eq!(option_node(&frame(cx), 0).visible_bounds.is_empty(), hidden);
+            }
+            cx.simulate_event(option(58, true));
+            keys(cx, "alt-1");
+            settle(cx);
+            assert!(agent.received().is_empty());
+            let nodes = frame(cx);
+            let first = option_node(&nodes, 0);
+            assert_eq!(first.visible_bounds, first.bounds);
+            // Give the newly revealed answer a frame on screen. The
+            // earlier press could only scroll, even on the unbound side.
+            keys(cx, "alt-1");
+            cx.simulate_event(option(58, false));
+            settle(cx);
+            assert_eq!(
+                agent.received(),
+                [FakeDirectAgentRequest::Input {
+                    input: DirectAgentInput::RespondPermission {
+                        request_id: "r1".into(),
+                        option_id: "o-once".into(),
+                    },
+                    delivered: true,
+                }]
+            );
+            assert_eq!(
+                cx.update(|_, cx| view.read(cx).draft(cx)).as_deref(),
+                Some("draft")
+            );
+        });
+    }
+
+    /// The same editor keys would clear or edit the draft or move
+    /// focus. Exercise the configured side and its unbound counterpart.
+    #[test]
+    fn voice_cancel_precedes_editor_keys() {
+        for (shortcut, right, left, key) in [
+            ("right-control", 62, 59, "ctrl-c"),
+            ("right-shift", 60, 56, "shift-enter"),
+            ("right-shift", 60, 56, "shift-tab"),
+        ] {
+            crate::launcher::view_tests::with_real_text_system(|cx| {
+                let (cx, view, mic, mut agent, _helm) = live_editor(cx, Some(shortcut), vec![]);
+                cx.simulate_input("draft");
+                settle(cx);
+                let draft = |cx: &mut VisualTestContext| {
+                    cx.update(|_, cx| view.read(cx).draft(cx).unwrap())
+                };
+                assert_eq!(draft(cx), "draft");
+                agent.received();
+                let modifiers = gpui::Keystroke::parse(key).unwrap().modifiers;
+                cx.simulate_event(modifier(right, modifiers));
+                check_hint(cx, "Opening microphone…", true);
+                keys(cx, key);
+                cx.simulate_event(modifier(right, Default::default()));
+                settle(cx);
+                assert!(mic.starts.borrow()[0].events.is_closed());
+                assert!(agent.received().is_empty());
+                assert_eq!(draft(cx), "draft");
+                assert!(cx.update(|window, cx| view.read(cx).voice_focused(window, cx)));
+                cx.simulate_event(modifier(left, modifiers));
+                keys(cx, key);
+                cx.simulate_event(modifier(left, Default::default()));
+                settle(cx);
+                match key {
+                    "ctrl-c" => assert_eq!(draft(cx), ""),
+                    "shift-enter" => assert_eq!(draft(cx), "draft\n"),
+                    _ => assert!(!cx.update(|window, cx| view.read(cx).voice_focused(window, cx))),
+                }
+            });
+        }
+    }
+
+    /// Mac bindings and physical rows must both yield to a hold.
+    /// On the unbound side the Mac keymap opens the switcher and
+    /// Templates. Linux routes Command differently.
+    #[gpui::test]
+    fn voice_cancel_precedes_command_shortcuts(cx: &mut TestAppContext) {
+        let (cx, view, mic, _agent, _helm) = live_editor(cx, Some("right-command"), vec![]);
+        let command = gpui::Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        for (index, (key, code)) in [("cmd-k", 40), ("cmd-1", 18)].into_iter().enumerate() {
+            let native_key = Some(gpui::NativeKey {
+                identity: gpui::NativeKeyIdentity::Mac(code),
+                shift: false,
+            });
+            let keystroke = gpui::Keystroke::parse(key).unwrap();
+            for side in [54, 55] {
+                assert!(cx.update(|window, cx| view.read(cx).voice_focused(window, cx)));
+                cx.simulate_event(modifier(side, command));
+                if side == 54 {
+                    check_hint(cx, "Opening microphone…", true);
+                }
+                cx.simulate_event(gpui::KeyDownEvent {
+                    native_key: native_key.clone(),
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                });
+                cx.simulate_event(gpui::KeyUpEvent {
+                    native_key: native_key.clone(),
+                    keystroke: keystroke.clone(),
+                });
+                cx.simulate_event(modifier(side, Default::default()));
+                settle(cx);
+                let opened = cx.update(|window, cx| crate::layers::focus_layer_open(window, cx));
+                assert_eq!(opened, side == 55 && THIS_PLATFORM == Platform::Mac);
+                assert_eq!(mic.starts.borrow().len(), index + 1);
+                assert!(mic.starts.borrow()[index].events.is_closed());
+                if opened {
+                    keys(cx, "escape");
+                    settle(cx);
+                }
+            }
+        }
+    }
+
+    /// After an opening failure or timeout there is no recording to
+    /// cancel, even if the tracker still remembers the press.
+    #[test]
+    fn voice_failed_hold_leaves_the_key_to_the_terminal() {
+        for timeout in [false, true] {
+            crate::launcher::view_tests::with_real_text_system(|cx| {
+                let (mut fleet, mic, _transfers) = live(cx);
+                fleet.cx.simulate_event(option(61, true));
+                check_hint(fleet.cx, "Opening microphone…", true);
+                if timeout {
+                    fleet
+                        .cx
+                        .update(|_, cx| crate::ticker::set_active_override(Some(false), cx));
+                    expire_wait(&mut fleet, Duration::from_secs(600), "microphone access");
+                } else {
+                    mic.starts.borrow()[0]
+                        .events
+                        .try_send(VoiceEvent::Failed("Disconnected.".into()))
+                        .unwrap();
+                    settle(fleet.cx);
+                    assert!(fleet.cx.update(|_, cx| !controller::active(cx)
+                        && !controller::status(cx).unwrap().cancel_hint()));
+                }
+                assert!(mic.starts.borrow()[0].events.is_closed());
+                assert!(terminal_focused(fleet.cx));
+                keys(fleet.cx, "alt-backspace");
+                fleet.cx.simulate_event(option(61, false));
+                settle(fleet.cx);
+                assert!(
+                    matches!(fleet.input(0).as_slice(),[(GridInput::Key{key,..},true)] if key=="Backspace")
+                );
+            });
+        }
+    }
+
+    /// A displaced window loses the recording and its instruction
+    /// even if it never sees the release.
+    #[gpui::test]
+    fn voice_displacement_ends_a_hold(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        fleet.cx.simulate_event(option(61, true));
+        check_hint(fleet.cx, "Opening microphone…", true);
+        fleet.helm.displace();
+        settle(fleet.cx);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert!(fleet.cx.update(|_, cx| controller::status(cx).is_none()));
+        assert!(transfers.take().is_empty());
+    }
+
+    /// Losing an input while switching leaves recoverable audio. A
+    /// stale key from that hold must not discard a hands-free retry.
+    #[gpui::test]
+    fn voice_retry_survives_the_original_modifier(cx: &mut TestAppContext) {
+        let (fleet, mic, mut transfers) = live(cx);
+        fleet.cx.simulate_event(option(61, true));
+        check_hint(fleet.cx, "Opening microphone…", true);
+        fleet
+            .cx
+            .update(|_, cx| controller::switch(Some("gone".into()), cx));
+        assert!(mic.starts.borrow()[0].stopped.get());
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Finished {
+                samples: vec![1],
+                capped: false,
+            })
+            .unwrap();
+        settle(fleet.cx);
+        let status = fleet.cx.update(|_, cx| controller::status(cx).unwrap());
+        assert!(!status.cancel_hint() && matches!(status.phase, controller::Phase::Error(_)));
+        fleet
+            .cx
+            .update(|_, cx| controller::switch(Some("usb".into()), cx));
+        check_hint(fleet.cx, "Opening microphone…", false);
+        assert_eq!(mic.starts.borrow()[1].remaining, MAX_SAMPLES - 1);
+        keys(fleet.cx, "alt-backspace");
+        fleet.cx.simulate_event(option(61, false));
+        settle(fleet.cx);
+        assert!(
+            fleet
+                .cx
+                .update(|_, cx| controller::status(cx).unwrap().toggle)
+        );
+        assert!(!mic.starts.borrow()[1].stopped.get());
+        assert!(
+            matches!(fleet.input(0).as_slice(),[(GridInput::Key{key,..},true)] if key=="Backspace")
+        );
+        assert!(transfers.take().is_empty());
+        keys(fleet.cx, "escape");
+    }
+
     /// Both sides set the same flag. The virtual key distinguishes them.
     fn option(code: u16, alt: bool) -> gpui::ModifiersChangedEvent {
-        gpui::ModifiersChangedEvent {
-            native_key: Some(gpui::NativeKeyIdentity::Mac(code)),
-            modifiers: gpui::Modifiers {
+        modifier(
+            code,
+            gpui::Modifiers {
                 alt,
                 ..Default::default()
             },
+        )
+    }
+
+    /// AppKit supplies the identity of the changed key and the
+    /// aggregate state of all modifiers after that change.
+    fn modifier(code: u16, modifiers: gpui::Modifiers) -> gpui::ModifiersChangedEvent {
+        gpui::ModifiersChangedEvent {
+            native_key: Some(gpui::NativeKeyIdentity::Mac(code)),
+            modifiers,
             ..Default::default()
         }
     }
@@ -3333,10 +4011,10 @@ mod voice {
         assert!(transfers.take().is_empty());
     }
 
-    /// Option+Backspace belongs to the program. It cancels a tentative
-    /// start, or just the tentative stop if hands-free mode was already on.
+    /// Only a live hold takes Option+Backspace. Hands-free, it
+    /// disarms the tentative stop and reaches the program as usual.
     #[gpui::test]
-    fn voice_option_chords_keep_their_ordinary_target(cx: &mut TestAppContext) {
+    fn voice_option_chords_cancel_only_a_live_hold(cx: &mut TestAppContext) {
         let (fleet, mic, mut transfers) = live(cx);
         fleet.cx.simulate_event(option(58, true));
         fleet.cx.simulate_event(option(58, false));
@@ -3353,13 +4031,30 @@ mod voice {
             }
             fleet.cx.simulate_event(option(61, true));
             assert!(fleet.cx.update(|_, cx| controller::active(cx)));
-            keys(fleet.cx, "alt-backspace");
+            assert_eq!(
+                fleet
+                    .cx
+                    .update(|_, cx| controller::status(cx).unwrap().cancel_hint()),
+                !hands_free
+            );
+            press(fleet.cx, "alt-backspace", false);
+            press(fleet.cx, "alt-backspace", true);
+            release(fleet.cx, "alt-backspace");
             fleet.cx.simulate_event(option(61, false));
             settle(fleet.cx);
             assert_eq!(fleet.cx.update(|_, cx| controller::active(cx)), hands_free);
-            assert!(
-                matches!(fleet.input(0).as_slice(),[(GridInput::Key{key,kc:8,mods:farhelm_proto::grid::modifiers::ALT,..},true)] if key=="Backspace")
-            );
+            let input = fleet.input(0);
+            if hands_free {
+                assert_eq!(input.len(), 2);
+                assert!(input.iter().all(|event| matches!(
+                    event,
+                    (GridInput::Key { key, kc: 8, mods: farhelm_proto::grid::modifiers::ALT, .. }, true)
+                        if key == "Backspace"
+                )));
+            } else {
+                assert!(input.is_empty());
+                assert!(mic.starts.borrow()[0].events.is_closed());
+            }
             assert!(transfers.take().is_empty());
         }
         assert!(!mic.starts.borrow()[1].stopped.get());
@@ -3450,6 +4145,7 @@ mod voice {
         for (index, modifier_first) in [false, true].into_iter().enumerate() {
             fleet.cx.simulate_event(down(CHORD, false));
             assert!(fleet.cx.update(|_, cx| controller::active(cx)));
+            check_hint(fleet.cx, "Opening microphone…", false);
             fleet.cx.simulate_event(down(CHORD, true));
             test_support::advance(fleet.cx, Duration::from_millis(350));
             fleet.cx.simulate_event(up(101));

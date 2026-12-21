@@ -7016,8 +7016,9 @@ impl Render for DirectAgentView {
                 .is_some_and(|editor| editor.room_for_menu);
         // Keep the recording inside the slash menu's anchor so the menu can't cover its controls.
         // Like the draft it stays in full view while the transcript and permission details shrink.
+        // A tap can replace the hint with buttons without changing the recording phase.
         let voice_room = voice.as_ref().map_or(0., |status| {
-            crate::voice::overlay::composer_room(&status.phase, asking)
+            crate::voice::overlay::composer_room(status, asking)
         });
         let prompt_area = div()
             .flex()

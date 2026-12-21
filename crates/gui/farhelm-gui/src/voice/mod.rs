@@ -234,8 +234,8 @@ pub struct ModifierTracker {
 }
 
 impl ModifierTracker {
-    /// Call on ordinary key down before dispatch. True cancels dictation
-    /// started by a lone modifier, leaving the key for its normal target.
+    /// True disqualifies a lone modifier. The caller knows whether
+    /// that gesture still owns a recording and can consume the key.
     pub fn key_down(&mut self) -> bool {
         self.candidate.take().is_some()
     }

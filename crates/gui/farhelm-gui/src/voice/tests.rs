@@ -97,6 +97,9 @@ fn modifier_edges_require_a_clean_pair() {
         ModifierEdge::Pressed("right-option")
     );
     assert!(tracker.key_down());
+    // Only the first key can cancel this candidate. A repeat or an
+    // unrelated key cannot claim a second cancellation.
+    assert!(!tracker.key_down());
     assert_eq!(tracker.changed(&option(61, false)), ModifierEdge::None);
     assert_eq!(
         tracker.changed(&option(58, true)),

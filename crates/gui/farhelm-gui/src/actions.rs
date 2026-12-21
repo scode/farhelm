@@ -29,8 +29,8 @@
 //!
 //! A session terminal sets [`TERMINAL_CONTEXT`] inside [`CONTEXT`]. GPUI matches key bindings before any key listener
 //! sees the key, so a binding anywhere in a terminal's context stack (Farhelm's Tab and Escape, Kit's Tab and Copy)
-//! would take the key from the terminal's program. Voice dictation intercepts its configurable trigger and, while
-//! recording or opening the microphone, Escape before bindings run (R-Y35VV). Of the keys left for the keymap,
+//! would take the key from the terminal's program. Voice dictation intercepts its trigger, cancellation keys and
+//! their repeats before bindings run (R-Y35VV). Of the keys left for the keymap,
 //! [`TERMINAL_KEYS`] names every chord whose owner is not simply the program:
 //! Farhelm's own shortcuts that still work from a terminal, and the terminal's own commands. It also names the keys
 //! that some binding outside the terminal would otherwise catch, which [`install`] binds to GPUI's `NoAction` in the
@@ -111,8 +111,8 @@
 //! (R-NV6YA: "physical Slash, no extra modifiers"), terminal text size (R-B0PDJ: the US positions of = and −) and
 //! terminal tabs (R-T9ZRX: the US positions of `[` and `]`). A key binding cannot express that, because GPUI matches
 //! bindings by the logical key: on Linux it reports Ctrl+Shift+1 as Ctrl+`!` on a US layout and as something else on
-//! others. So [`PHYSICAL_KEYS`] lists them by key, and the same keystroke interceptor that guards repeats matches them
-//! before any binding or listener sees the key: it dispatches the row's action to the focused element and stops the
+//! others. So [`PHYSICAL_KEYS`] lists them by key. For presses left by focus guards, key capture and dictation
+//! cancellation, the interceptor dispatches the row's action before any binding or listener and stops the
 //! key, so neither a focused terminal's program nor a text field receives it, whether or not a feature handles the
 //! action yet. A held repeat of a row whose action is in `ONCE_PER_PRESS` is stopped without dispatching; any other row
 //! acts on every repeat.
@@ -607,8 +607,8 @@ fn install_interceptor(cx: &mut App) {
 }
 
 /// The keystroke interceptor, which sees every key before GPUI matches a binding for it: it hands the key to an armed
-/// key capture first, runs the shortcuts [`PHYSICAL_KEYS`] matches by position, checks for the configurable voice
-/// trigger and active dictation's Escape, and stops a held repeat of a key that would run a `ONCE_PER_PRESS` action.
+/// key capture first. Dictation can take a cancellation key even from [`PHYSICAL_KEYS`]. Those rows still win over
+/// configurable triggers. Finally stop held repeats of keys that would run a `ONCE_PER_PRESS` action.
 ///
 /// The capture goes first so that it sees the number-key chords and Escape before their rows and bindings take them; a
 /// key it cancels on is judged by the rest as it would be with nothing armed (a held repeat stays a repeat).
@@ -627,17 +627,19 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         // release to on_modifiers_changed. Leave that event alone.
         return;
     };
-    let swallowed = crate::focus::note_press(down, window, cx);
+    let (swallowed, at) = crate::focus::note_press(down, window, cx);
     let consumed = captured(down, window, cx);
-    cancel_modifier_combo(window, cx);
-    if consumed || swallowed {
+    let cancelled = voice_cancellation(down, at, consumed, window, cx);
+    if (consumed || swallowed) && !cancelled {
         cx.stop_propagation();
-    } else if let Some(row) = physical_on(THIS_PLATFORM, down) {
+        return;
+    }
+    if !cancelled && let Some(row) = physical_on(THIS_PLATFORM, down) {
         if !(down.is_held && once_per_press(row.action)) {
             window.dispatch_action(row.action.boxed_clone(), cx);
         }
         cx.stop_propagation();
-    } else if voice_key_down(down, window, cx) {
+    } else if cancelled || voice_key_down(down, window, cx) {
         // Holding a shortcut from before the session began waiting
         // gives no new evidence that the user saw it start waiting.
         if !down.is_held {
@@ -669,17 +671,31 @@ fn voice_interaction(path: &[KeyContext], window: &mut Window, cx: &mut App) {
 struct VoiceKeys {
     modifiers: ModifierTracker,
     lone: Option<LonePress>,
-    chord: Option<VoiceChord>,
+    /// A new hold can start before the previous cancelling key comes up.
+    /// Keep each such key until its own release, even across a rebind.
+    held: Vec<VoiceKey>,
 }
 
 impl Global for VoiceKeys {}
 
+impl VoiceKeys {
+    /// Starting another gesture supersedes any previous trigger whose
+    /// release we missed. Its repeats still belong to the earlier press.
+    fn retire_trigger(&mut self) {
+        for key in &mut self.held {
+            key.ends_hold = false;
+        }
+    }
+}
+
 /// Letting go of Control before J ends Ctrl+J, but J can keep repeating
 /// without Control. Keep swallowing those repeats until the key itself
 /// comes up or the next fresh press of it proves we missed that release.
-struct VoiceChord {
+struct VoiceKey {
     down: KeyDownEvent,
-    released: bool,
+    /// Only the current trigger can end a recording. Cancelling keys
+    /// and triggers whose modifier already came up only suppress repeats.
+    ends_hold: bool,
 }
 
 /// Starting has to happen on press to catch the first syllable. Sending
@@ -687,6 +703,17 @@ struct VoiceChord {
 enum LonePress {
     Started,
     StopOnRelease,
+}
+
+impl LonePress {
+    /// The controller can lose the microphone before the next key
+    /// arrives. A pause owns audio but accepts neither kind of release.
+    fn applies(&self, cx: &App) -> bool {
+        controller::status(cx).is_some_and(|status| match self {
+            Self::Started => status.cancel_hint(),
+            Self::StopOnRelease => status.toggle,
+        })
+    }
 }
 
 /// The same spelling for Settings capture, live matching and the helm's
@@ -717,33 +744,69 @@ pub(crate) fn cancel_modifier_combo(window: &Window, cx: &mut App) {
     }
 }
 
-/// A chord invalidates only the gesture in progress. During hands-free
-/// recording that means forgetting a possible stop, leaving the recording
-/// running when the user types e.g. Option+Backspace.
-fn discard_lone_press(cx: &mut App) {
-    if let Some(LonePress::Started) = cx.default_global::<VoiceKeys>().lone.take() {
+/// Return true only if the chord actually cancelled a recording. A
+/// remembered start can outlive a failed open or a timeout. During
+/// hands-free recording, forget a possible stop and leave typing alone.
+fn discard_lone_press(cx: &mut App) -> bool {
+    let press = cx.default_global::<VoiceKeys>().lone.take();
+    if let Some(LonePress::Started) = press.filter(|press| press.applies(cx)) {
         controller::cancel(cx);
+        return true;
     }
+    false
+}
+
+/// Return true for a cancellation or a suppressed repeat that needs no
+/// further dispatch. A key taken by capture still disqualifies a hold,
+/// but capture owns its repeats. A focus-taking layer gets its Escape
+/// through normal dispatch. The closing guard can swallow an Escape
+/// that cancels a new hold. That cancellation needs its own protection
+/// even though the key was never going to reach a binding.
+fn voice_cancellation(
+    down: &KeyDownEvent,
+    at: std::time::Instant,
+    consumed: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if !controller::owns(window, cx) {
+        return false;
+    }
+    let keys = cx.default_global::<VoiceKeys>();
+    let matches = |held: &VoiceKey| same_key(&held.down, down.native_key.as_ref(), &down.keystroke);
+    // Only repeats of keys we already took are harmless to a new hold.
+    // A fresh press of the same key proves we missed the previous key-up.
+    if down.is_held && keys.held.iter().any(matches) {
+        return true;
+    }
+    keys.held.retain(|held| !matches(held));
+    if !keys.modifiers.key_down() || !discard_lone_press(cx) {
+        return false;
+    }
+    if consumed {
+        return true;
+    }
+    let escape = down.keystroke.key == "escape";
+    if escape && crate::layers::focus_layer_open(window, cx) {
+        return false;
+    }
+    cx.default_global::<VoiceKeys>().held.push(VoiceKey {
+        down: down.clone(),
+        ends_hold: false,
+    });
+    if escape {
+        // Bypassing both sidebar handlers must not let a later mouse-up
+        // commit a drag or keep a sweep's marks.
+        crate::session_list::cancel_drag(window, cx);
+        crate::focus::note_voice_escape(down, at, cx);
+    }
+    true
 }
 
 /// A toggle leaves typing live. Only its trigger and a plain Escape
 /// outside focus-taking layers come here ahead of the editor or terminal.
 fn voice_key_down(down: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
-    if !controller::owns(window, cx) {
-        return false;
-    }
-    let keys = cx.default_global::<VoiceKeys>();
-    if keys
-        .chord
-        .as_ref()
-        .is_some_and(|held| same_key(&held.down, down.native_key.as_ref(), &down.keystroke))
-    {
-        if down.is_held {
-            return true;
-        }
-        keys.chord = None;
-    }
-    if crate::layers::focus_layer_open(window, cx) {
+    if !controller::owns(window, cx) || crate::layers::focus_layer_open(window, cx) {
         return false;
     }
     if down.keystroke.key == "escape"
@@ -751,8 +814,8 @@ fn voice_key_down(down: &KeyDownEvent, window: &mut Window, cx: &mut App) -> boo
         && controller::active(cx)
     {
         if !down.is_held {
-            // Consuming Escape here bypasses both sidebar drag handlers. A later
-            // mouse-up could otherwise commit the move or keep the swept marks.
+            // Plain Escape outside a modifier hold gets the same
+            // exact-chord guard as a layer dismissal.
             crate::session_list::cancel_drag(window, cx);
             controller::cancel(cx);
             crate::focus::note_closing(false, window, cx);
@@ -769,9 +832,11 @@ fn voice_key_down(down: &KeyDownEvent, window: &mut Window, cx: &mut App) -> boo
         return false;
     }
     if controller::press(window, cx) {
-        cx.default_global::<VoiceKeys>().chord = Some(VoiceChord {
+        let keys = cx.default_global::<VoiceKeys>();
+        keys.retire_trigger();
+        keys.held.push(VoiceKey {
             down: down.clone(),
-            released: false,
+            ends_hold: true,
         });
         return true;
     }
@@ -790,12 +855,14 @@ fn same_key(down: &KeyDownEvent, native: Option<&gpui::NativeKey>, stroke: &Keys
 
 /// End a chord on its key's release, irrespective of release-time modifiers.
 pub(crate) fn voice_key_up(up: &gpui::KeyUpEvent, window: &mut Window, cx: &mut App) {
-    if controller::owns(window, cx)
-        && cx
-            .default_global::<VoiceKeys>()
-            .chord
-            .take_if(|held| same_key(&held.down, up.native_key.as_ref(), &up.keystroke))
-            .is_some_and(|held| !held.released)
+    if !controller::owns(window, cx) {
+        return;
+    }
+    let held = &mut cx.default_global::<VoiceKeys>().held;
+    if let Some(index) = held
+        .iter()
+        .position(|key| same_key(&key.down, up.native_key.as_ref(), &up.keystroke))
+        && held.swap_remove(index).ends_hold
     {
         controller::release(window, cx);
     }
@@ -815,12 +882,11 @@ pub(crate) fn voice_modifiers(
     let edge = keys.modifiers.changed(event);
     // Releasing any required modifier ends the chord too, so releasing
     // Command while still holding the other key also ends a hold.
-    if let Some(held) = &mut keys.chord
-        && !held.released
+    if let Some(held) = keys.held.iter_mut().find(|key| key.ends_hold)
         && (!held.down.keystroke.modifiers.is_subset_of(&event.modifiers)
             || held.down.native_key.as_ref().is_some_and(|k| k.shift) && !event.modifiers.shift)
     {
-        held.released = true;
+        held.ends_hold = false;
         controller::release(window, cx);
         return;
     }
@@ -835,27 +901,34 @@ pub(crate) fn voice_modifiers(
             let press = if controller::active(cx) {
                 Some(LonePress::StopOnRelease)
             } else {
-                controller::press(window, cx).then_some(LonePress::Started)
+                controller::press_modifier(window, cx).then_some(LonePress::Started)
             };
             if press.is_some() {
                 voice_interaction(&path, window, cx);
             }
-            // A press while Send drains the last buffer counts as an
-            // interaction but starts nothing. A subsequent chord must
-            // leave that earlier prompt alone.
-            let pending = press.filter(|_| controller::active(cx));
+            // A press during Send or a pause counts as interaction,
+            // but its release must never send a subsequent retry.
+            let pending = press.filter(|press| press.applies(cx));
             let keys = cx.default_global::<VoiceKeys>();
-            keys.chord = None;
+            keys.retire_trigger();
             keys.lone = pending;
         }
-        ModifierEdge::Released(_) => match cx.default_global::<VoiceKeys>().lone.take() {
-            Some(LonePress::Started) => controller::release(window, cx),
-            Some(LonePress::StopOnRelease) if controller::active(cx) => {
-                controller::press(window, cx);
+        ModifierEdge::Released(_) => {
+            let press = cx.default_global::<VoiceKeys>().lone.take();
+            match press.filter(|press| press.applies(cx)) {
+                Some(LonePress::Started) => controller::release(window, cx),
+                Some(LonePress::StopOnRelease) => {
+                    controller::press(window, cx);
+                }
+                None => {}
             }
-            _ => {}
-        },
-        ModifierEdge::Cancelled => discard_lone_press(cx),
+        }
+        ModifierEdge::Cancelled => {
+            let path = window.context_stack();
+            if discard_lone_press(cx) {
+                voice_interaction(&path, window, cx);
+            }
+        }
         _ => {}
     }
 }

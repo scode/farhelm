@@ -4563,7 +4563,7 @@ fn elapsed_time_reads_as_a_clock() {
 
 /// The nth answer in presentation order. Controls carry the option's identity, which changes when a
 /// request is replaced. Tests that mean "second answer" must look it up in the new frame.
-fn option_node(nodes: &[gpui::DriverNode], index: usize) -> &gpui::DriverNode {
+pub(crate) fn option_node(nodes: &[gpui::DriverNode], index: usize) -> &gpui::DriverNode {
     nodes
         .iter()
         .filter(|node| {
@@ -5464,7 +5464,7 @@ fn ambiguous_requests_and_answers_send_nothing(cx: &mut TestAppContext) {
 }
 
 /// One button per row at the pane floor. The first three are the only ones with letter shortcuts.
-fn overflowing_ask() -> PermissionRequest {
+pub(crate) fn overflowing_ask() -> PermissionRequest {
     let mut request = three_way_ask("r1", None);
     for i in 3..24 {
         request.options.push(PermissionOption {
@@ -5477,6 +5477,14 @@ fn overflowing_ask() -> PermissionRequest {
         option.label.push_str(" for this operation");
     }
     request
+}
+
+/// The two listening layouts compete for vertical space in different ways.
+/// The buttons can wrap, whereas the hint always needs a line of its own.
+#[derive(Clone, Copy)]
+enum Recording {
+    Held,
+    HandsFree,
 }
 
 impl Harness<'_> {
@@ -5497,23 +5505,30 @@ impl Harness<'_> {
         );
     }
 
-    /// Draw the largest hands-free state in the real view. This harness has no session pane to
+    /// Draw the listening state in the real view. This harness has no session pane to
     /// route a trigger through, so supply the status at the controller boundary.
-    fn show_recording(&mut self) {
+    fn show_recording(&mut self, recording: Recording) {
+        let held = matches!(recording, Recording::Held);
         self.cx.update(|_, cx| {
-            crate::voice::controller::show_listening(self.view.entity_id(), cx);
+            crate::voice::controller::show_listening(self.view.entity_id(), held, cx);
         });
         self.present();
-        for id in ["voice-input", "voice-cancel", "voice-send", "voice-elapsed"] {
+        for id in ["voice-input", "voice-elapsed"] {
             assert!(self.has_element(id), "missing {id}");
         }
+        assert_eq!(self.has_element("voice-cancel-hint"), held);
+        assert_eq!(self.has_element("voice-cancel"), !held);
+        assert_eq!(self.has_element("voice-send"), !held);
     }
 
     /// The editor leaves space for the whole row, including padding outside the bordered pill.
     fn assert_recording_fits(&mut self, nodes: &[gpui::DriverNode], asking: bool) {
-        let room = self.read(|_, cx| {
+        let (room, held) = self.read(|_, cx| {
             let status = crate::voice::controller::status(cx).unwrap();
-            crate::voice::overlay::composer_room(&status.phase, asking)
+            (
+                crate::voice::overlay::composer_room(&status, asking),
+                status.cancel_hint(),
+            )
         });
         let bar = node_bounds(nodes, "voice-status");
         let height = bar.size.height + px(if asking { 0. } else { 20. });
@@ -5521,13 +5536,19 @@ impl Harness<'_> {
             height <= px(room),
             "recording row {height:?} exceeds {room} px"
         );
-        for id in [
-            "voice-readiness",
-            "voice-elapsed",
-            "voice-input",
-            "voice-cancel",
-            "voice-send",
-        ] {
+        let controls = if held {
+            let hint = node_bounds(nodes, "voice-cancel-hint");
+            assert!(node_bounds(nodes, "voice-input").bottom() <= hint.top());
+            assert!(node_bounds(nodes, "voice-readiness").bottom() <= hint.top());
+            assert!(node_bounds(nodes, "voice-elapsed").bottom() <= hint.top());
+            &["voice-cancel-hint"][..]
+        } else {
+            &["voice-cancel", "voice-send"][..]
+        };
+        for id in ["voice-readiness", "voice-elapsed", "voice-input"]
+            .into_iter()
+            .chain(controls.iter().copied())
+        {
             let item = node_bounds(nodes, id);
             assert!(
                 !item.is_empty() && bar.intersect(&item) == item,
@@ -5548,18 +5569,25 @@ impl Harness<'_> {
 /// ends of the text-size range the whole list and draft still fit under the slash menu.
 #[test]
 fn ask_details_shrink_before_wrapped_buttons_in_a_minimum_window() {
-    wrapped_ask(false);
+    wrapped_ask(None);
 }
 
 /// Dictation can start with a request and the slash menu already open. Its controls must stay
 /// below the menu and above the request without forcing ordinary answers to scroll.
 #[test]
 fn ask_details_shrink_before_wrapped_buttons_while_recording() {
-    wrapped_ask(true);
+    wrapped_ask(Some(Recording::HandsFree));
 }
 
-/// Check the same wrapped answers at both extremes of terminal zoom, with and without the bar.
-fn wrapped_ask(recording: bool) {
+/// The hold hint adds a line. Even at the pane floor a slash menu must leave it and the
+/// wrapped answers in view at both extremes of terminal zoom.
+#[test]
+fn ask_details_shrink_before_wrapped_buttons_during_a_voice_hold() {
+    wrapped_ask(Some(Recording::Held));
+}
+
+/// Check the same wrapped answers without the bar or with either listening layout.
+fn wrapped_ask(recording: Option<Recording>) {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         let mut request = overflowing_ask();
@@ -5571,8 +5599,8 @@ fn wrapped_ask(recording: bool) {
         h.minimum_pane();
         assert!(h.editor_focused());
         h.type_in("/");
-        if recording {
-            h.show_recording();
+        if let Some(mode) = recording {
+            h.show_recording(mode);
         }
         for step in [-30, 30] {
             h.cx.update(|_, cx| text_size::step(step, cx));
@@ -5584,7 +5612,7 @@ fn wrapped_ask(recording: bool) {
             let editor = bounds(COMPOSER_ID);
             assert!(h.menu_open());
             assert!(bounds(super::slash::MENU_ID).bottom() <= details.top());
-            if recording {
+            if recording.is_some() {
                 let bar = bounds("voice-status");
                 assert!(bounds(super::slash::MENU_ID).bottom() <= bar.top());
                 assert!(bar.bottom() <= details.top());
@@ -14052,18 +14080,27 @@ fn clear_keeps_the_attachment_limit_warning(cx: &mut TestAppContext) {
 /// refusal of /clear and the attachment warning must leave room for answers and the draft together.
 #[test]
 fn a_startup_ask_fits_beside_both_draft_warnings() {
-    startup_ask(false);
+    startup_ask(None);
 }
 
 /// An upload can take the last attachment slot while the user records. When answers overflow,
 /// the draft stays visible and an unseen answer's shortcut has to reveal it before it can act.
 #[test]
 fn a_startup_ask_fits_beside_both_draft_warnings_while_recording() {
-    startup_ask(true);
+    startup_ask(Some(Recording::HandsFree));
+}
+
+/// A request can arrive during a hold. Check both the regular bar before the request and
+/// its compact layout with warnings, a full chip list and an upload competing for space.
+#[test]
+fn a_startup_ask_fits_beside_both_draft_warnings_during_a_voice_hold() {
+    startup_ask(Some(Recording::Held));
 }
 
 /// Request permission after both refusals so the new layout has to make room for the answers.
-fn startup_ask(recording: bool) {
+/// Only the visual state is injected. Keys still go to the editor and permission controls.
+fn startup_ask(mode: Option<Recording>) {
+    let recording = mode.is_some();
     use super::view::{ATTACHMENT_NOTE_ROW_ID, CHIPS_ID, STATUS_ID};
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
@@ -14078,8 +14115,8 @@ fn startup_ask(recording: bool) {
         h.cx.update(|_, cx| text_size::step(30, cx));
         h.present();
         assert_eq!(h.read(|view, _| view.chips().len()), chips);
-        if recording {
-            h.show_recording();
+        if let Some(mode) = mode {
+            h.show_recording(mode);
             let before_ask = test_support::frame(h.cx);
             h.assert_recording_fits(&before_ask, false);
             // The bar can occupy the center of this short pane. Drop onto the chips below it.
@@ -14729,7 +14766,7 @@ fn shift_tab_through_ask(cx: &mut TestAppContext, recording: bool) {
     h.fail_upload();
     if recording {
         test_support::follow(h.cx, &Rc::new(Cell::new(focus::TabReach::EveryControl)));
-        h.show_recording();
+        h.show_recording(Recording::HandsFree);
     }
     assert!(
         test_support::drawn(h.cx, ASK_DETAILS_ID),
@@ -25389,7 +25426,7 @@ fn a_recording_beside_reply_ages_shares_the_one_second_clock(cx: &mut TestAppCon
     h.send(turn_one_done());
     h.present();
     assert_eq!(h.clock_handles(), (0, 1), "ages alone use the age clock");
-    h.show_recording();
+    h.show_recording(Recording::HandsFree);
     assert_eq!(
         h.clock_handles(),
         (1, 0),
