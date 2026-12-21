@@ -1,10 +1,14 @@
 ### Since the last review
 
-The landing monitor sent the stack back after idle auto-suspend landed and review found that automatic Enter could
-answer a permission question. It chose to keep the sandbox awake during recording and check agent status when the upload
-finishes. Both decisions are recorded for you to revisit. The four PRs are still in order. The preferences and upgrade
-tests changed in #5835. The Mac audio code in #5836 only moved with its base. The recording and delivery changes are in
-#5839, and the controls and picker tests changed in #5843.
+A pending approval in an Antigravity (ACP) session could fall below the window while you dictated. A shortcut could then
+approve an answer you couldn't see. The recording bar now shares the available space with the request and your draft.
+Recording stays available while a request waits. Details shrink first. If the answers still need to scroll, a shortcut
+reveals a hidden answer and a fresh press chooses it.
+
+The four drafts are still in order. The preferences patch (#5835) is unchanged. The capture PR (#5836) clarifies the
+Linux shortcut limit and corrects an error message. The delivery PR (#5839) keeps paused audio if a microphone change
+can't find the original session, and the controls PR (#5843) fits recording beside approvals. The rebase brought in the
+new transcript and permission layout. I kept both changes to the session view rules. No other conflict needed a fix.
 
 ### What this was about
 
@@ -20,6 +24,14 @@ time to open, so the indicator waits for actual audio. Escape or Cancel discards
   Farhelm shows the uploaded path and types nothing. If its status is unknown, Farhelm pastes without Enter. A wrong
   reading can hold back a prompt or miss a permission question and let Enter accept it. This check never blocks your own
   keystrokes.
+- **After a supervisor restart, the last known status can still allow Enter.** Farhelm uses the status in the session
+  list, ignoring the blocked mark. If it still says idle while the supervisor is checking again, the recording can go to
+  an agent that's now asking for permission. The landing monitor accepted this risk on your behalf and recorded it for
+  you to revisit.
+- On Linux the default Right Option shortcut does nothing. Linux can't distinguish which side you pressed. A configured
+  function key or chord displays the macOS requirement.
+- During dictation Escape closes a microphone menu first. With only the slash menu open, Escape cancels recording and
+  leaves the menu and draft alone. Wait half a second before pressing Escape again to close that menu.
 - **A paused prompt can keep a billed sandbox awake indefinitely.** Recording counts as activity from the time the
   microphone starts opening, including time spent choosing a replacement input. Pauses don't count toward the audio
   limit. Cancel or press Escape to discard it. Ending the recording or disconnecting the app releases the hold and
@@ -28,9 +40,10 @@ time to open, so the indicator waits for actual audio. Escape or Cancel discards
   message only travels between the app and its embedded helm.
 - As agreed, a terminal keeps accepting typing during hands-free recording. Typing before you finish recording can leave
   text on the line that Enter will submit with the voice prompt. Typing or opening a dialog during the upload suppresses
-  Enter. Switching away prevents typing into the wrong terminal. Shell tabs never accept voice prompts. A directly
-  integrated agent gets an attachment and text. An existing draft or pending permission question prevents automatic
-  submission.
+  Enter. Switching away prevents typing into the wrong terminal. Shell tabs never accept voice prompts. In Antigravity
+  (ACP), an existing draft or pending approval prevents automatic submission. The recording appears as a removable
+  attachment in the draft. Your text stays intact. Farhelm adds the preamble unless you're composing a character, in
+  which case it tells you it left the preamble out. Resolve any approval, review the draft and press Enter to send.
 - In Settings → General → Voice you can change the shortcut, microphone and instruction. Export carries the shortcut and
   instruction. Import leaves the receiving helm's microphone choice alone. Farhelm won't substitute a different
   microphone for a missing one. A shortcut reserved by a newer build can cause it to reject an older export.
@@ -48,7 +61,8 @@ without the app's microphone usage description. The automated tests use simulate
 interpretation also remains untested because it depends on the selected agent and service.
 
 The Settings, keyboard shortcuts and session guides need a separate docs refresh under the repository's docs policy. The
-Voice page keeps its gauge icon because the app's current icon set has no microphone.
+Tensorlake guide also predates idle suspension. That separate docs issue came up in review. The Voice page keeps its
+gauge icon because the app's current icon set has no microphone.
 
 ### The PRs
 
@@ -59,29 +73,37 @@ Voice page keeps its gauge icon because the app's current icon set has no microp
 
 ### Checks run, reused and skipped
 
-This round used recorded Linux `cargo nextest run --lib` selections.
+This round on Linux, the recorded tests ran with four nextest slots and zero retries.
 
-- Preferences, imports and migrations passed 10 tests at 791d1b12 (fa96b0a1-bf47-45a6-a687-c09bb8b80e98).
-- Voice, channel, idle timer, migration and protocol checks passed 153 tests at 566965ec
-  (221ac3d4-eb5d-44b7-a045-0b32d5e9fd52), 166 with controls and the session switch regression at 4d80a3a6
-  (5ae5ec86-f273-4819-8362-a264a9939600) and 167 with details bar navigation at 2ec6a701
-  (53a6bd49-f01b-466d-9883-e740d09eec89). The tests use simulated microphone input and check the helm's activity
-  counters and clock without provisioning a billed sandbox.
-- After restoring Cancel while a recording waits for another microphone, all 167 passed again at 7bab7e08
-  (1b2230bd-f876-4bd7-834f-c58ce1584f4b). The test clicks Cancel and checks that Send stays hidden.
-  `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check`, `dprint check` on changed
-  Markdown and the agent instructions, changelog, spec and test delay checks passed. The spec checker reported 407
-  warnings. The instruction checker flagged one archived citation.
-- At 9f58b54e the same 167 tests passed (4416a3ff-b145-44a6-8421-f6cd229e2b29) and I repeated the formatting and
-  repository checks after the final wording edits. I reused Clippy from 7bab7e08 because only displayed text and the
-  tooltip's choice of wording changed. The live microphone and macOS-only refusal display remain unverified on this
-  revision.
+- `cargo nextest run -p farhelm-helm --lib -E 'test(voice_recording)'` passed both tests at 957359fc
+  (8604b6b2-c15e-4a40-9e7a-b97149b3390c). Replacing the desktop connection restarts the idle interval even if the old
+  client never sends a stop. Later changes left this code and its fixtures alone.
+- Four focused `cargo nextest run -p farhelm-gui --lib` tests passed (04ed3245-97e3-4150-b51a-61e50ef6efbd). The sources
+  changed while dependencies built, so I repeated all four in the next run. At afa59ecf,
+  `cargo nextest run -p farhelm-gui --lib` selecting direct_agent, voice and recording focus order passed all 584 tests
+  (c4497397-dd12-4af3-a6f4-f55793af374a). They include the minimum window with wrapped answers, warnings and uploads, a
+  shortcut aimed at an unseen answer, and Escape with the slash menu open. The recorder summary found all four runs.
+- After the two message fixes at 9b10eaa8,
+  `cargo nextest run -p farhelm-gui -p farhelm-desktop --lib -E 'test(voice) | test(direct_agent)'` passed all 586
+  selected tests (fd94893b-c8fd-438a-ba29-8104ab4b3e62). I repeated the formatting and repository checks. The message
+  inside the macOS capture code was reviewed by inspection because the Linux build excludes it.
+- At afa59ecf, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check`, `dprint check` on
+  the changed Markdown and the instructions, changelog, test delay and spec checks passed. The instruction checker
+  warned about an archived citation. I repeated the spec and Markdown checks after adding the approval rule to the
+  recording module's manifest at 46c7f592. The spec checker reported 407 warnings, none on that manifest. I reused the
+  runtime and Clippy results for that revision because only that reference changed. The two later string edits don't
+  affect Clippy coverage.
+- I skipped the full workspace tests and another Mac run because the changes are in the shared layout and recording
+  controller, and the only native edit changes an error message. The saved screenshots don't show a pending request with
+  a recording, so I kept the existing images.
 
-Earlier evidence below covers the original capture backend, installer and controls. The landing monitor subsequently
-rebased the stack onto idle suspension and regenerated the Settings screenshots. This round reused those images because
-the new disconnect notices and paused controls aren't drawn in any saved scene. The Mac build and smoke results predate
-this round's delivery checks and controls. I skipped a new Mac build and smoke run because the native capture and
-keyboard code stayed unchanged and the Linux tests exercise the revised shared controller and delivery paths.
+I reused the previous Linux `cargo nextest run --lib` selection at 9f58b54e for unchanged preferences, imports, channel
+and idle timer coverage (167 passed, 4416a3ff-b145-44a6-8421-f6cd229e2b29). The tests simulate microphone input and use
+a controlled clock instead of provisioning a billed sandbox. The dependency changes were checked with cargo-deny and
+`farhelm-desktop --licenses` at c6a4c61e. This round added no dependencies.
+
+The original macOS results cover native capture setup and keyboard support. They predate the new recording layout and
+messages. The landing monitor regenerated the Settings screenshots after idle suspension landed.
 
 - Native Apple Silicon macOS 26.6.2 at 3b8d81dc, `cargo build --locked -p farhelm-desktop -p farhelm` and
   `cargo build --locked -p farhelm-desktop --features agent -p farhelm -p farhelm-fixtures` passed. The bridge built
@@ -123,10 +145,13 @@ repeated shortcuts out of the terminal while a prompt finishes. I addressed all 
 and checked those edits locally. In particular, a failed microphone switch now distinguishes lost audio from the earlier
 audio you can still send.
 
-This round repeated the Opus review on the three amended PRs. The capture PR retained its review because its patch was
-unchanged. I verified the preferences and delivery spec wording corrections locally. A fresh review verified the
-controls changes, including the missing Cancel button and the rules that apply to the picker. The four reviewers
-covering the whole stack found no outstanding spec issues at 7bab7e08. I addressed six points from the final Gemini
-wording review and verified those changes locally. They clarify what a paused recording retains, what the shortcut
-button does while listening for a key, and what happens if Farhelm can't confirm a microphone change. I kept the agreed
-Linux message and the explicit macOS qualifier in Settings, which also appears on Linux.
+The previous round repeated Opus review on three PRs and fixed the missing Cancel button for paused recordings. All four
+spec reviews passed at 7bab7e08, followed by six local wording fixes.
+
+This round the preferences and capture PRs retained their earlier reviews. I verified the Linux shortcut clarification
+locally. Fresh Opus 5.5 high reviews of delivery and controls led to keeping paused audio when the session can't be
+found during an input switch and testing that a hidden answer can't be approved. Those reviews consulted selected rules.
+Separate spec reviews covered the changes to both PRs and a further review verified the added link between recording and
+the approval layout rule. All four whole-stack spec reviews passed at 46c7f592. Gemini 4 Neon reviewed the in-app text
+at high effort. I corrected two messages and verified them locally. A failed microphone lookup no longer suggests
+choosing an input the picker can't list, and the recording error now mentions resuming a suspended host.
