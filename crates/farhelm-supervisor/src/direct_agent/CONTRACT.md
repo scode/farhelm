@@ -1020,6 +1020,9 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_initial_prompt_
 
 ### R-GB1W8: Unknown updates and requests
 
+`usage_update` and `session_info_update` are routine updates Farhelm has no use for. They are consumed without a notice
+and without checking their fields. A notice already in a transcript stays.
+
 Output on the protocol stream that is not a protocol message is noticed a few times and otherwise skipped. A reply
 naming a request id but carrying neither a result nor an error (a null result is a result) is such output: it answers
 nothing, so the request it names stays pending until a real reply comes, a setup step such as Guarded's mode switch

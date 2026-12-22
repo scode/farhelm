@@ -3890,12 +3890,11 @@ impl AcpDriver {
                     ));
                 }
             }
-            // Token and cost accounting the agent reports after its turns.
-            // Nothing in the direct surface shows usage, and it arrives as
-            // routinely as the turns themselves, so it is consumed quietly
-            // rather than shown as an unhandled update: the notice made a
-            // healthy startup look like a protocol problem (R-GB1W8).
-            "usage_update" => {}
+            // Farhelm keeps its own session titles and activity times and
+            // doesn't display usage. Reporting these routine updates as
+            // unhandled made a healthy turn look broken (R-GB1W8).
+            // https://agentclientprotocol.com/protocol/v1/session-list
+            "usage_update" | "session_info_update" => {}
             other => {
                 let other = if other.is_empty() { "update" } else { other };
                 self.unhandled(other, out);
