@@ -185,6 +185,11 @@ consequences.
   that `plan.creation.resources` matches the recipe summary size displayed when Continue was pressed (`R-DT3YT`,
   `R-TS3VJ`; borderline `highest`/`high`).
 
+- [`trailing-session-switch-keeps-shell-tab-link-press.md`](trailing-session-switch-keeps-shell-tab-link-press.md) —
+  `SessionPane::park` calls `tab_hidden` only on the direct agent's view, so a link press held in a shell tab survives a
+  session switch and a later release can open an OSC 8 or tunnel link without a preview, the session-switch counterpart
+  of #5954 (borderline `highest`/`other`, elevated from reviewer's `other`).
+
 ## High priority: material UX degradation
 
 - [`trailing-grok-enrichment-overwrites-resumable.md`](trailing-grok-enrichment-overwrites-resumable.md) —
@@ -1343,3 +1348,27 @@ consequences.
   `DirectAgentView::output` (`direct_agent/view.rs:2398-2410`, `direct_agent/CONTRACT.md:514-515`) omits
   `DirectAgentOutput::OutputGap` from the `in_flight.warned` arm while `acp.rs` emits `NoticeKind::OutputLost` only when
   a turn is open, keeping `Sending` spinning across idle output gaps (`R-P2FZ3`, `R-F20D9`).
+
+- [`trailing-restart-with-wakes-host-shown-connected.md`](trailing-restart-with-wakes-host-shown-connected.md) —
+  `SourceAction` (`launcher/view.rs:627`) omits the wake offer, so Restart with or Replace with pressed just as a
+  sandbox is suspended starts it again, billed, although the screen still showed it as connected (`R-XRNS6`).
+
+- [`trailing-registered-sandbox-disk-advice-cannot-work.md`](trailing-registered-sandbox-disk-advice-cannot-work.md) —
+  `RecipeBuilds::ensure_snapshot` (`tensorlake/build.rs:568,614`) tells the user to increase the recipe's disk size even
+  for a registered host, whose fixed size no recipe edit changes.
+
+- [`trailing-recipe-label-truncates-sandbox-size.md`](trailing-recipe-label-truncates-sandbox-size.md) — The launcher's
+  closed Recipe control truncates "name (label) · size" from the end and keeps the general help, so a label of about 28
+  characters can hide the billed sandbox's size (`R-X40DV`; character widths assumed, not rendered).
+
+- [`trailing-review-page-unknown-fields-untested.md`](trailing-review-page-unknown-fields-untested.md) — Maintainer
+  tooling: `test-landing.py` claims the review page's unknown-field refusals are covered but never passes an unknown
+  plan or leftover field.
+
+- [`trailing-consent-rules-misstate-replace-and-gaps.md`](trailing-consent-rules-misstate-replace-and-gaps.md) — Spec
+  text: `R-SBZ3E` says every refused Replace has already created its new session (contradicting `R-2PHC8`), and
+  `R-MSEN9` calls accepted gaps that last as long as the question "1-frame".
+
+- [`trailing-r-53q3v-omits-refusal-wait.md`](trailing-r-53q3v-omits-refusal-wait.md) — Spec text: `R-53Q3V` still says a
+  fresh Enter on a refused answer retries at once, without the wait for the refusal to be shown that #5941 added
+  (`R-VMEW7`).
