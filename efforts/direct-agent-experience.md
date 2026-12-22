@@ -1061,13 +1061,50 @@ planning. It doesn't schedule work or change terminal Claude. The common constra
 passing experiment doesn't make a private interface usable.
 
 The maintainer wants to use an existing subscription and accepts a separate host-side SDK helper. Keep Farhelm and the
-desktop in Rust. The first target is the user's own unmodified installation on a trusted ordinary host. The outstanding
-question is whether Anthropic permits this specific use. Resolve that before investing in implementation.
+desktop in Rust. The first target is the user's own unmodified installation on a trusted ordinary host. The
+[subscription assessment](#why-we-think-this-use-is-defensible) supports doing the engineering without waiting for a
+reply from Anthropic. The maintainer still decides whether to ship.
 
 The decisive test is what happens if you ask Claude to run a build, send a correction, close the viewer and come back to
 a child asking for permission. You'll want to know which prompt Claude picked up, whether the build is still running,
 exactly what the child wants and whether Escape will stop the correction too. The SDK has useful answers to all four. A
 line of final text and an exit status would lose most of them.
+
+### Why we think this use is defensible
+
+**Assessment as of 2026-12-22.** The distinction we're relying on is who provides the agent and accesses the
+subscription. The user installs Claude Code and signs in independently on their own machine or SSH host. Farhelm
+provides the editor and transcript, forwards prompts and returns the user's decisions through the official Agent SDK.
+Claude Code owns authentication, model requests, the agent loop and tool execution. Farhelm never gets a subscription
+credential, proxies inference, sells usage or changes how Anthropic meters it.
+
+Our reading is that the user is running Claude Code through another interface. Anthropic expressly allows users to sign
+in to the unmodified binary with a subscription, even on a platform that hosts it. The risk is that Anthropic could
+consider a distributed SDK client that forwards prompts to be offering plan access or routing requests on the user's
+behalf even when the client never handles credentials. The SDK guidance below doesn't explicitly resolve that case. This
+is a working interpretation, with no claim of approval from Anthropic.
+
+Here's what informed that judgment, in addition to Anthropic's published terms.
+
+- In [March, around 04:00 and 11:00](https://rosetta.to/u/t3dotgg/i-need-you-guys-to-trust-me-on-this-sorry-anthropic),
+  T3 Code's maintainer explained why he thought driving the local CLI through the official SDK was permissible and how
+  little certainty he had. He described his reading of the rules and conversations he'd had.
+- In [November, at 14:37](https://www.youtube.com/watch?v=y5TEATUDDfc&t=877s)
+  ([transcript](https://www.usetranscribe.io/yt/y5TEATUDDfc/anthropic-ultra)), he reported getting “semi-solid
+  permission” from contacts at Anthropic for
+  [a change to T3 Code's application identifier](https://github.com/pingdotgg/t3code/pull/28410/changes) related to
+  five-hour usage limits. That's evidence of contact over a specific change. We found no public grant covering T3 Code's
+  entire integration or other developers. Don't copy that metering change or promise the same consumption rate as
+  terminal Claude.
+- [T3 Code's adapter](https://github.com/pingdotgg/t3code/blob/b023624e8b92d8322430b783881de76e994a7a6d/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts#L1648)
+  uses the SDK. Its [FAQ](https://t3.codes/docs/faq) claims compliance. The March description of sign-in is now stale.
+  In December T3 Code [added guided sign-in](https://github.com/pingdotgg/t3code/pull/49783/changes) through the
+  [CLI's login command](https://github.com/pingdotgg/t3code/blob/b023624e8b92d8322430b783881de76e994a7a6d/apps/server/src/provider/ClaudeAuth.ts#L249).
+  Leave even that outside Farhelm.
+- [Zed documents subscription use through Claude Agent](https://zed.dev/docs/ai/use-an-existing-subscription). Both
+  products are useful precedents. Neither can grant Farhelm permission. Another developer raised almost the same
+  question in [Anthropic SDK issue #512](https://github.com/anthropics/claude-agent-sdk-typescript/issues/512). It was
+  open without an Anthropic answer when checked. Revisit it before release. Silence doesn't settle the issue.
 
 ### What has to be decided first
 
@@ -1083,21 +1120,20 @@ permission to offer subscription access.
   login or routing requests through users' plan credentials. Its developer guidance points to Console keys or supported
   cloud providers. Calling the binary with `-p` doesn't settle this. Anthropic describes
   [headless use](https://code.claude.com/docs/en/headless) as an SDK interface too.
-- Ask for written clarification before relying on subscriptions. Describe a distributed desktop application starting the
-  user's installed CLI on their local machine or own SSH host, showing structured output, forwarding prompts and
-  answering tool requests. Ask separately about the SDK driving that executable, the bundled executable, preinstalled
-  disposable environments and personal scripts versus a distributed product. No Farhelm login, token access, billing
-  proxy or shared account. Record the scope of any answer. Success on a developer's account settles none of this.
+- Before enabling subscription use for users, have the maintainer recheck the sources and decide whether to accept the
+  remaining uncertainty. Stop and reassess if Anthropic clarifies the rules against this use. Bundling Claude,
+  preinstalling it in disposable environments, managing login or providing an independent harness would each need a
+  fresh assessment. This reasoning covers only the scope above.
 - Keep sign-in outside Farhelm (R-RCF9H, R-7GQP7). A linked Console key can draw on monthly API credits on eligible
   plans. That is still API billing. Never fall back to that key. If subscription use isn't cleared, keep terminal Claude
   available and return to the maintainer before considering an API-only product.
 - Before distribution, have a human review the commercial conditions, including the competing-product restriction, who
   runs the binary, keeping all its built-in authentication methods intact and who may redistribute what. Don't patch,
   repackage, restrict the binary's login methods or resell usage. Choosing a supported credential for one SDK query and
-  changing the user's installation look distinct to me. Ask Anthropic explicitly whether refusing to launch with another
-  method would itself restrict built-in sign-in. Obtain any required commercial agreement before shipping. Start with a
-  neutral text label such as **Claude** in Agents with a separate direct-mode indicator. Clear branding before reusing a
-  mark or calling an SDK feature Claude Code.
+  changing the user's installation look distinct to me. Review whether refusing to launch with another method would
+  itself restrict built-in sign-in. Obtain any required commercial agreement before shipping. Start with a neutral text
+  label such as **Claude** in Agents with a separate direct-mode indicator. Clear branding before reusing a mark or
+  calling an SDK feature Claude Code.
 
 **Which supported interface?** Use the
 [TypeScript Agent SDK reference](https://code.claude.com/docs/en/agent-sdk/typescript) as the contract below. Unless
@@ -1114,11 +1150,9 @@ Use the separate TypeScript helper. Document its narrow boundary alongside R-QDB
 still rules out shipping JS in the desktop app. Build one driver. If Anthropic permits only the CLI route, bring the
 reduced feature set back for a decision.
 
-The concrete question for Anthropic is which rule governs a product using the SDK to run the end user's unmodified
-binary. Their product-hosting section explicitly includes subscriptions among the user's credential choices, while the
-SDK overview requires prior approval to offer plan limits. Ask whether approval is required for this exact design,
-whether the answer differs for CLI-only use, whether we may distribute the SDK helper without the CLI and what
-SDK/executable version skew they support. Record a written answer before treating a profile as eligible.
+If we get an opportunity to ask Anthropic, ask whether this exact SDK design requires approval, whether the answer
+differs for CLI-only use, whether we may distribute the SDK helper without the CLI and what SDK/executable version skew
+they support. Record the scope of any answer here.
 
 ### Subscription preflight if approved
 
@@ -1545,9 +1579,10 @@ lifecycle. Don't remove vendor history or add startup sweeps.
 
 ### Planning boundary for Claude
 
-First settle subscription authorization and distribution. If those clear, I'd plan two pieces together. The remaining
-work depends on what those prove. Refresh against the then-current Codex and ACP drivers before deciding what can be
-shared.
+I'd plan the first two pieces together without waiting for private correspondence. Use scripted peers and the local
+provider for that work. The usual opt-in for real harness tests still applies. Resolve distribution rights and the
+maintainer's release decision before shipping. Refresh against the then-current Codex and ACP drivers before deciding
+what can be shared.
 
 1. **Supported launch profile.** Prove or rule out one trusted host profile through the real wrapper with a local
    scripted provider. Exercise cold startup with no prompt, trust off with inert hook and MCP markers, all settings
