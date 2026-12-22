@@ -123,7 +123,10 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-1927H: While a build runs the recipe row names its step ("step 5 of 9"); afterwards it shows build time and agent
   versions, or the failed step and reason with Retry.
 - R-1Q83D: The recipe row warns when the base or packages changed since the build. For a Tensorlake-capable base it also
-  warns when the disk is now smaller than the snapshot's.
+  warns when the disk is now smaller than the snapshot's. Before saving a smaller disk than the built snapshot needs,
+  show both sizes and explain that new sandboxes require a compatible snapshot or a larger disk. After save, offer the
+  explicit billed rebuild or retry in the recipe list. Surface the mismatch before new creation, including shortcuts,
+  and check again after joining a build.
 - R-9JRSS: A rebuild replaces the snapshot only once the new one is recorded, then deletes the old one; hosts already
   started from it keep running.
 - R-ZT96Z: A failed build leaves the previous snapshot in use and deletes its builder and the builder's snapshots.
@@ -172,7 +175,8 @@ Tensorlake hosts in the tensorlake-hosts part.
   build and preparation.
 - R-VY8PB: A failed preparation retains the previous prepared snapshot's record but never reuses a stale one.
 - R-P2A7C: The recipe row shows preparation status below built-snapshot status: Ready (with age, version, 24-hour
-  policy), preparing, stale reason, or failure/interruption with retry explanation.
+  policy), preparing, stale reason, or failure/interruption with retry explanation. If the built snapshot exceeds the
+  selected disk, show the disk blocker instead of promising readiness or automatic retry on the next creation.
 - R-VSMGA: For a base Tensorlake cannot run, the row promises nothing: idle it shows only "not prepared", and failed or
   interrupted attempts carry no retry explanation.
 - R-B47CD: An idle row qualifies readiness as "last checked"; the helm always checks freshness before reusing a prepared
@@ -625,11 +629,28 @@ review
 enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state,
 test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::build_status_is_tagged_and_steps_are_numbered_in_order
 
-### R-1Q83D: Out-of-date warnings
+### R-1Q83D: Out-of-date and disk size warnings
+
+Save never rebuilds, since a rebuild bills. The larger snapshot stays until a rebuild has succeeded, so after a failed
+one a larger disk makes the recipe usable again at once. Add host builds only a missing snapshot, and refuses a disk too
+small for the one it has before it registers a host, at Continue and again at Create. A rebuild that is still running
+does not lift that refusal, nor a session launch's. Setup of a host that is already registered joins the rebuild instead
+and checks its result. Existing hosts keep the disk they were made with.
 
 Why: a host cannot start from a snapshot larger than its disk.
 
-enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state
+enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state,
+test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::a_disk_smaller_than_the_snapshot_is_explained_before_save,
+test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_snapshot_too_large_for_the_disk_refuses_a_new_sandbox,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_hidden_quick_launch_on_a_too_small_disk_shows_why,
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::a_disk_smaller_than_the_snapshot_blocks_continue,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::an_add_probe_refuses_a_snapshot_too_large_for_the_recipes_disk,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::a_snapshot_that_outgrew_an_offered_plan_refuses_before_registration,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_refuses_oversized_snapshot_before_registration,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_rebuild_on_a_smaller_disk_is_joined_and_then_used,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_joined_build_too_large_for_the_new_disk_is_refused,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::a_too_large_snapshot_keeps_its_warning_without_an_api_key,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_smaller_rebuild_keeps_the_old_snapshot_and_the_refusal
 
 ### R-9JRSS: Rebuilds replace safely
 
@@ -801,14 +822,19 @@ review
 
 The recipe row shows preparation below its built-snapshot status:
 
-- **Ready for new hosts and sessions** with age, Farhelm version and the 24-hour policy, in the positive tone;
+- when the snapshot fits, **Ready for new hosts and sessions** with age, Farhelm version and the 24-hour policy, in the
+  positive tone;
 - a pulsing current phase and step count while preparing;
 - the reason when stale;
-- the failed phase, or an interrupted attempt, with the explanation that the next new host or session retries.
+- the failed phase, or an interrupted attempt, with the explanation that the next new host or session retries when the
+  snapshot fits;
+- when it does not fit, both disk sizes and the two ways out (rebuild, or a larger disk) in place of ready, stale or
+  not-yet-prepared.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::prepared_status_reports_all_phases_and_lazy_recovery,
 test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::prepared_status_explains_each_helm_stale_reason,
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::a_disk_too_small_for_the_snapshot_is_never_called_ready,
 test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::a_running_preparation_pulses_until_the_section_is_hidden
 
 ### R-VSMGA: No promise where the base cannot run

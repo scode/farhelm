@@ -3691,6 +3691,16 @@
       "reference": null
     },
     {
+      "golden": "settings-recipe-editor-disk",
+      "title": "A recipe whose disk is smaller than its snapshot: the note under Size",
+      "reference": null
+    },
+    {
+      "golden": "settings-recipes-disk",
+      "title": "The recipe list with a disk smaller than the snapshot: both warnings and Rebuild",
+      "reference": null
+    },
+    {
       "golden": "launcher-new-sandbox-checkout",
       "title": "New sandbox with Managed checkout, asking for a repository before it promises a clone",
       "reference": null

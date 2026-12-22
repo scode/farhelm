@@ -1298,20 +1298,10 @@ consequences.
   whenever `supported` is true without checking `unavailable_reason.is_none()`, displaying launch-renewal promises on
   unavailable or removed container host rows in Settings → Recipes.
 
-- [`trailing-add-host-skips-oversized-snapshot-refusal.md`](trailing-add-host-skips-oversized-snapshot-refusal.md) — Add
-  host (`TensorlakeForm::recipe_refusal`, `probe_tensorlake_owned`, `start_tensorlake_add` at
-  `tensorlake_add.rs:860-935,1028-1120`) never checks `source_refusal` for an oversized built snapshot before offering
-  confirmation and registering a broken host row (partial UI cover in unlanded `plans/queue/recipe-maintenance.md`).
-
 - [`trailing-shared-prepare-poisons-larger-disk-waiters.md`](trailing-shared-prepare-poisons-larger-disk-waiters.md) —
   `RecipeBuilds::create_preparer` (`tensorlake/build.rs:1882-1892`) persists per-caller disk-limit refusals
   (`source.disk_gb > ctx.size.disk_gb`) into shared `state.last_prepare_failure` and fails concurrent larger-disk
   launches that joined `registry.preparing`.
-
-- [`trailing-recipe-choice-help-flattens-host-sentence.md`](trailing-recipe-choice-help-flattens-host-sentence.md) —
-  `tensorlake_add::recipe_choice_help` (`environment_ui.rs:216-222`) flattens `HostSentence` via `.accessible_name()`
-  for `HoverHelp::tooltip` (`hosts/add/tensorlake.rs:598`), dropping LRI/PDI direction isolation (`R-95RYK`, `R-V21EK`,
-  `R-N9C6S`).
 
 - [`trailing-proto-direct-agent-manifest-omits-r-mc1dx.md`](trailing-proto-direct-agent-manifest-omits-r-mc1dx.md) —
   Spec manifest: `crates/farhelm-proto/src/direct_agent/CONTRACT.md` omits `implements_rules = ["R-MC1DX"]` despite

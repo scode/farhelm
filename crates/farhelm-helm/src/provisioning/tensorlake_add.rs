@@ -892,12 +892,6 @@ impl ProvisioningService {
         let resources = recipe
             .sandbox_size()
             .map_err(|error| refused(error.to_string()))?;
-        // Only a missing key can become ready through this probe. Reusing
-        // an existing pair should leave the pushed catalog alone.
-        if tensorlake.require_session_ssh_key().await.is_err() {
-            tensorlake.ensure_host_key().await.map_err(refused)?;
-            self.manager.events().bump();
-        }
         let skip_authorized = tensorlake.skip_authorized().await?;
         let mut scope = CreationScope::new(
             &recipe_name,
@@ -915,6 +909,20 @@ impl ProvisioningService {
         // Setup offers both steps together because only a replacement
         // source could need either. Recorded sandboxes keep their source.
         scope.allow_prepare = scope.allow_build;
+        // Setup would refuse a snapshot that is too large only after it had
+        // registered the host. A new add can say so now, before it makes a
+        // key. A rerun has its host, whose recorded size no recipe edit
+        // changes, so enlarging the recipe would not help it; setup's own
+        // check still applies.
+        if host.is_none() {
+            state.require_launch_source(&scope).map_err(refused)?;
+        }
+        // Only a missing key can become ready through this probe. Reusing
+        // an existing pair should leave the pushed catalog alone.
+        if tensorlake.require_session_ssh_key().await.is_err() {
+            tensorlake.ensure_host_key().await.map_err(refused)?;
+            self.manager.events().bump();
+        }
         let steps = if new_install {
             prepared_host_steps(
                 &sandbox,
@@ -1040,14 +1048,22 @@ impl ProvisioningService {
                         "This recipe is being deleted. Choose another recipe.",
                     ));
                 }
-                if self
-                    .store
-                    .tensorlake_recipe_row(&plan.recipe_name)
-                    .await?
-                    .is_none()
-                {
+                let Some((_, state)) = self.store.tensorlake_recipe_row(&plan.recipe_name).await?
+                else {
                     return Err(refused(
                         "This recipe was deleted while confirmation was open. Choose another recipe.",
+                    ));
+                };
+                // The offer's size is frozen and fitted the snapshot when it
+                // was made, but a build may have recorded a larger snapshot
+                // since. Setup would refuse that only once the host is
+                // registered, with a size nothing can change. The recipe may
+                // have been enlarged to match, so the words lead to a fresh
+                // offer rather than repeat Continue's remedy.
+                if state.require_launch_source(&plan.scope).is_err() {
+                    return Err(refused(
+                        "This recipe's snapshot changed after you pressed Continue and is now too large for the \
+                         sandbox. Press Continue again to use the recipe's current size.",
                     ));
                 }
                 let new_host = NewTensorlakeHost {

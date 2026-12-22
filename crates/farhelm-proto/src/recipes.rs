@@ -408,6 +408,32 @@ impl RecipeView {
         self.size
             .filter(|size| self.base.requires_size() && check_size(*size).is_ok())
     }
+
+    /// Both disk sizes when `snapshot` is too large for a new sandbox of this
+    /// recipe, or `None` when it fits. This is separate from freshness: an
+    /// up-to-date snapshot can be too large, and only a successful rebuild or
+    /// a larger recipe disk helps. A recipe with no applicable size has other
+    /// problems, which are reported first.
+    ///
+    /// Clients use it to explain the problem early. The helm decides, from
+    /// its own records, each time it creates something.
+    pub fn disk_shortfall(&self, snapshot: &SnapshotView) -> Option<DiskShortfall> {
+        let chosen_gb = self.applicable_size()?.disk_gb;
+        (chosen_gb < snapshot.disk_gb).then_some(DiskShortfall {
+            chosen_gb,
+            snapshot_gb: snapshot.disk_gb,
+        })
+    }
+}
+
+/// A recipe's disk is smaller than its built snapshot needs
+/// ([`RecipeView::disk_shortfall`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiskShortfall {
+    /// The disk a new sandbox would get.
+    pub chosen_gb: u32,
+    /// The smallest disk that can start from the snapshot.
+    pub snapshot_gb: u32,
 }
 
 /// A built snapshot as the list shows it. Times are seconds since the epoch.

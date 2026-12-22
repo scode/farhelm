@@ -91,7 +91,7 @@ fn managed(snapshot: Option<SnapshotView>, build: BuildView) -> RecipeView {
 }
 
 /// A snapshot built 2026-11-03 14:02:05 UTC with `packages` on 50 GB.
-fn built(packages: &[&str]) -> SnapshotView {
+pub(super) fn built(packages: &[&str]) -> SnapshotView {
     SnapshotView {
         id: "snap1".into(),
         built_at: 1_793_714_525,
@@ -279,7 +279,7 @@ fn snapshot_status_follows_the_build_state() {
         stale[2].0 == Tone::Warning
             && stale[2]
                 .1
-                .starts_with("Disk size is now smaller than this snapshot's 50 GB"),
+                .starts_with("Disk size is now 40 GB, smaller than this snapshot's 50 GB"),
         "{stale:?}"
     );
     assert_eq!(stale[3].0, Tone::Muted);
@@ -611,7 +611,7 @@ pub(super) fn idle() -> Value {
 }
 
 /// A built snapshot as the list reports it, with both agents' versions.
-fn snapshot() -> Value {
+pub(super) fn snapshot() -> Value {
     json!({ "id": "snap-1", "built_at": 1_793_714_525, "base": { "kind": "tensorlake_ubuntu" }, "disk_gb": 20,
             "packages": ["jq"], "claude_version": "2.0.1 (Claude Code)", "codex_version": "codex-cli 0.40.0" })
 }
@@ -1044,6 +1044,30 @@ fn without_an_api_key_build_is_unavailable_and_says_why(cx: &mut TestAppContext)
     push_places(&mut helm, vec![account_place(&recipe)]);
     settle(cx);
     assert_eq!(available(cx, "recipe-build-rust-dev"), Some(false));
+    click(cx, "recipe-build-rust-dev");
+    assert_eq!(sent(&mut helm), []);
+}
+
+/// The disk warning sends the user to a rebuild, which a missing API key prevents. Hiding the warning then, or the reason
+/// the button is off, would leave half of the answer. Specified: without a key, a recipe whose 10 GB disk is under its
+/// 20 GB snapshot still warns with both sizes, its Rebuild is unavailable and names the key, and pressing it sends
+/// nothing.
+#[gpui::test]
+fn a_too_large_snapshot_keeps_its_warning_without_an_api_key(cx: &mut TestAppContext) {
+    let mut recipe = entry("rust-dev", idle(), snapshot());
+    recipe["size"]["disk_gb"] = json!(10);
+    let (mut helm, cx) = open_with(cx, vec![recipe]);
+    show_recipes(&mut helm, cx, false);
+    let shown = words(cx);
+    assert!(
+        shown.contains("Disk size is now 10 GB, smaller than this snapshot's 20 GB"),
+        "{shown}"
+    );
+    assert_eq!(available(cx, "recipe-build-rust-dev"), Some(false));
+    assert_eq!(
+        label_of(cx, "recipe-rust-dev-key-hint").as_deref(),
+        Some("Save a Tensorlake API key in Settings → Tensorlake")
+    );
     click(cx, "recipe-build-rust-dev");
     assert_eq!(sent(&mut helm), []);
 }

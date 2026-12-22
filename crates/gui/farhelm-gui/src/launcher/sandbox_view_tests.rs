@@ -1160,6 +1160,66 @@ fn a_hidden_quick_launch_waits_for_the_account_and_comes_back_to_ask(cx: &mut Te
     assert_eq!(body["confirmed"], json!(true));
 }
 
+/// A shortcut launches without showing New, so a recipe that can no longer start a sandbox has to bring New back with the
+/// reason; asking the creation question first would have the user approve a create the helm then refuses. Specified:
+/// with `ready`'s disk now 10 GB under its 20 GB snapshot and creation set to ask, a launch prepared out of sight on it
+/// shows the launcher with the reason, without the creation question and with no create sent; and the Recipe list gives
+/// the same reason in `ready`'s help.
+#[gpui::test]
+fn a_hidden_quick_launch_on_a_too_small_disk_shows_why(cx: &mut TestAppContext) {
+    const REASON: &str = "Snapshot needs 20 GB of disk. In Settings → Recipes, choose Rebuild snapshot or increase the disk size.";
+    let account = usable();
+    assert!(
+        !account.create_without_asking,
+        "the premise: a create would be asked about"
+    );
+    let (mut helm, cx) = opened(cx, &account);
+    let mut short = built_json("ready");
+    short["size"]["disk_gb"] = json!(10);
+    helm.push(CollectionChanges {
+        collection: Collection::Recipes,
+        meta: meta(&["plain", "ready"]),
+        upsert: vec![KeyedEntry {
+            key: "ready".into(),
+            value: short,
+        }],
+        remove: Vec::new(),
+    });
+    settle(cx);
+    test_support::click(cx, "launcher-cancel");
+    assert!(!any_open(cx), "the premise: the opened launcher is gone");
+    let mut prepared = command_draft();
+    prepared.choose_runs_on(
+        RunsOn::New(ProviderKind::Tensorlake),
+        Some(sandbox("ready")),
+    );
+    cx.update(|window, cx| {
+        let finish = |_: &mut LaunchDraft, _: super::draft::Catalog<'_>, _: &gpui::App| {
+            super::view::Prepared::Launch { notice: None }
+        };
+        assert!(super::view::prepare_unseen(
+            prepared,
+            Mark::take(cx),
+            finish,
+            window,
+            cx
+        ));
+    });
+    assert_eq!(
+        environment_creates(&mut helm, cx, &account),
+        [],
+        "nothing is created"
+    );
+    assert!(any_open(cx), "the launcher came back");
+    assert_eq!(name_of(cx, "prompt"), None, "nothing is asked");
+    let lines = painted(&test_support::frame(cx));
+    assert!(lines.iter().any(|line| line.contains(REASON)), "{lines:?}");
+    test_support::click(cx, "launcher-recipe");
+    // The painted line is cut short in the list, so the option's help is where the whole reason is.
+    let help = hover_help(cx, "launcher-recipe-option-ready").unwrap_or_default();
+    assert!(help.contains(REASON), "{help:?}");
+}
+
 // ---- The extra wait to prepare a snapshot ---------------------------------------------------------------------------
 
 /// Why the helm prepares a snapshot, as its step says it (`environment::tensorlake_creation::PREPARATION_EXPLANATION`).

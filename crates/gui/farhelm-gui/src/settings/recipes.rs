@@ -342,17 +342,11 @@ pub(super) fn snapshot_status(
                 "Packages changed since this snapshot was built; rebuild it to apply them",
             ));
         }
-        if view
-            .applicable_size()
-            .is_some_and(|size| size.disk_gb < snapshot.disk_gb)
+        if let Some(words) = view
+            .disk_shortfall(snapshot)
+            .and_then(|short| ProviderUi::SNAPSHOTS.disk_shortfall_words(short))
         {
-            lines.push(Line::app("disk",
-                Tone::Warning,
-                format!(
-                    "Disk size is now smaller than this snapshot's {} GB. Rebuild before starting new sandboxes.",
-                    snapshot.disk_gb
-                ),
-            ));
+            lines.push(Line::app("disk", Tone::Warning, words.row));
         }
     }
     let mut action = match &details.build {

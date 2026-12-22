@@ -98,6 +98,7 @@ the environments-sandbox-sessions part.
 - R-QRKZW: Help under Name distinguishes the host name from the generated `farhelm-host-…` sandbox name. Recipe shows
   the base, package and tunnel counts, and size only for Tensorlake-capable bases. A container-only recipe stays
   unavailable with its reason and no size. Recipe choices show the optional display label alongside the immutable name.
+  Before new creation, flag a disk smaller than the snapshot and point to Rebuild snapshot.
 - R-HW2HV: Continue opens the setup confirmation **Create Tensorlake sandbox · `<Name>`** with size, numbered steps,
   Copy plan and a billing callout (contents in detail). The confirmation and Copy plan name the recipe and disclose
   permitted billed work, including any conditional build or preparation even if the current steps omit it. The summary
@@ -439,7 +440,7 @@ Recipe uses the same control styling as Name. The summary sits beneath it and om
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::the_recipe_choice_offers_the_catalog_shows_the_summary_and_keeps_a_vanished_choice,
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::an_incompatible_recipe_stays_visible_and_blocks_continue,
-review
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::a_disk_smaller_than_the_snapshot_blocks_continue, review
 
 ### R-HW2HV: The sandbox setup confirmation
 

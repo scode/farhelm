@@ -46,12 +46,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   `direct-agent-readable-replies`. Effort: `efforts/direct-agent-experience.md`. Plan:
   `plans/queue/direct-agent-reply-tables.md`.
 
-- **Wave 2: reduce recipe maintenance friction.** Address immutable recipe names (display label or explicit retirement
-  before changing keys referenced by hosts/templates/credentials), deletion blocked by referencing or suspended
-  sandboxes (preserving transactional credential safety on Resume), and disk shrinks below an existing snapshot size
-  failing until a manual snapshot rebuild. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan:
-  `plans/queue/recipe-maintenance.md`.
-
 - **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated
   on Antigravity advertising standard `sessionCapabilities.systemPrompt` append support. Keep sending
   `_meta.antigravity.systemPrompt.append` until then so instruction delivery never breaks; once Antigravity supports the
