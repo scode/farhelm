@@ -65,6 +65,163 @@ Have the reviewers compare the rendered result with the mock and correct discrep
   existing checks on fully displayed web addresses and file paths, escaping and copy of visible text (R-Z6HX9). Keep
   approval details exact throughout.
 
+### Tables in replies
+
+**2026-12-22.** Asked which plans landed in the last 24 hours, Antigravity sent a perfectly usable four-column Markdown
+table. Farhelm styled the links and code but drew the pipes and separator as text. A long summary wrapped back under the
+timestamp. I want to scan down the plan names and across to the corresponding PRs, even in a narrow pane. **Keep the
+grid at every width.** Wrap within cells first. If readable columns no longer fit, scroll the table sideways, all
+columns together. Never turn rows into vertical lists of fields.
+
+Try the [animated table comparison](https://snippets.scode.org/s/reply-tables/). Toggle sticky headers partway through a
+table, try the narrow pane and stream a reply. The browser mock uses illustrative data and preset column proportions.
+Judge actual scrolling, wrapping and links in the desktop app.
+
+Plan this as one follow-up after command folding and the spinner. Use the same assistant text for live Antigravity
+replies, replay and later direct Codex sessions. Leave the agent instructions, tools, protocol, stored text and ordinary
+PTY terminals alone.
+
+#### Recognize the table
+
+1. In the desktop direct agent transcript, recognize a block within a single reply before styling individual lines
+   (`reply_into` in `transcript.rs`). Use the [GFM table syntax](https://github.github.com/gfm/#tables-extension) for
+   the header, matching delimiter row, optional outer pipes, escaped pipes and column alignment. Respect quote
+   boundaries and keep fenced code literal, including Markdown examples. Only assistant replies qualify. Leave prompts,
+   thoughts, shell output and permission details alone.
+2. Retain source ranges and one selectable logical row per header or body row. Share column geometry across those rows
+   in `view.rs`. Reuse the existing inline styles, escaped host text and link handling per cell.
+3. Require an unescaped table pipe on each body line (an outer pipe counts, even for one column). A completed pipe-free
+   line ends the table even without a blank line. Pad missing trailing cells. Show an overfull line literally in place
+   across the pane and continue with the same columns on the next valid row. These departures from GFM keep prose out of
+   the table and surplus cells visible. An incomplete header or delimiter stays text. Don't join across a tool, a reply
+   boundary or missing history. Never drop the tail of an interrupted answer.
+
+#### Fit the table to the pane
+
+Use the transcript font, a bold header, a quiet rule below it and subtle separation between logical rows. Keep the reply
+mark and age in their usual places once per reply. No box around each cell. For example, a narrower rendering of two
+rows from the reported case might look like this (illustrative widths).
+
+```text
+Landed (PST)  Plan                    PRs            Summary
+──────────────────────────────────────────────────────────────────────────
+12-21 23:46   direct-agent-           #5896, #5898   Draw links and quotes
+              readable-replies                       in replies and shorten
+                                                     long paths
+12-21 19:52   direct-agent-turn-      #5887, #5888   Match the pane to the
+              layout                  #5890, #5893   animated proposal
+```
+
+- Measure styled, escaped display text with the actual font and available width after gutters, gaps and timing. Start at
+  natural widths. Protect short values such as dates and counts. Let lists wrap between PR numbers and long identifiers
+  break at separators before squeezing prose. Wrap prose at words and split an unbroken token only at grapheme
+  boundaries. A single long URL shouldn't dictate the width of every row.
+- Give each column a minimum useful width. As a starting point try 12 monospace cells for long identifiers and 20 for
+  prose, capped at natural width. Tune against the scenes below. When the minima don't fit, keep them and let the table
+  overflow locally. Use the
+  [Codex sizing approach](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/tui/src/markdown_render.rs) as a
+  reference. Its vertical fallback is expressly out of scope.
+- Keep header and body on one horizontal offset per table. Support a trackpad, a draggable scrollbar and keyboard access
+  on Mac and Linux. Show a directional cue on each side with more content, including midway down a tall table. Keep the
+  cue clear of text. Keep the scrollbar reachable at the lower edge of the visible part of a tall table. Support
+  Shift+wheel for a mouse. Leave frozen columns and a separate expanded view for later.
+
+**One vertical scroll.** Add a sticky header row last, so it can be dropped independently. Once the header reaches the
+top of the visible transcript, keep the column names there, aligned with their cells even while panning. The bottom of
+the table pushes the header away with its last row. Skip sticking if the header would crowd out the body. Reserve no
+extra space. Never pin the reply mark or age. Keep one logical header for selection, copy and accessibility. Don't let a
+covered link respond through it.
+
+The transcript owns vertical motion everywhere, including over the header, cells and scrollbar. No inner vertical
+viewport, pause at table boundaries, scroll snapping or click to enter or leave. A predominantly vertical gesture with
+slight sideways drift should coast straight through. Pan only on deliberate horizontal input. Never turn leftover
+horizontal motion into vertical motion or let momentum move the next table.
+
+#### Keep the reader's place
+
+Show the header as soon as the delimiter line is complete. Show incoming cell text as it arrives. Size from the header
+and first three complete valid rows, then hold widths through the rest of the stream. Use the same sample for replay.
+Bound the measurement sample by bytes too, without cutting off displayed values. Don't resize on partial rows, during a
+selection drag or merely because the reply ended. A late outlier wraps. Reuse unchanged rows and measurements. Keep work
+bounded for very large tables and avoid allocating a dense rectangle for sparse input. On resize or text size change,
+recompute the layout and clamp the offset. A sealed reply and the same retained text on reattach must produce the same
+layout at the same width.
+
+Keep following the bottom if already there. Otherwise hold the first visible logical row below any sticky header and its
+position through reflow. Horizontal scrolling neither resumes following nor moves adjacent tables. Keep selection across
+appends below it. Rewrapping and replacing delimiter syntax with a rule don't count as new output. Retire table state
+when its reply goes away. Identical tables must scroll independently.
+
+#### Input and copy
+
+- Preserve the editor's Shift+Tab route to Transcript and Shift+PageUp/PageDown. Give a wide table an accessible name
+  and keyboard access through the shared focus and scroll components. Left and Right pan only the focused table. Keep
+  the editor's arrows for editing. Expose headers with cell values in reading order. While the table has focus, Up,
+  Down, Page Up, Page Down, Space, Home and End still scroll the transcript. Specify this exception to the shared
+  sideways stop in R-2ZY9Q and the transcript tab order in R-7Q1B1 with the change. Leave other stops alone. Keep
+  Transcript nearest the editor among transcript stops. Return focus there if a focused table goes away. Never take
+  focus on arrival. Keep the focused row clear of sticky content.
+- Keep link checks and disclosure (R-Z6HX9) inside the cell. Never join targets across cells. A drag, a clipped target
+  or content moving under a stationary pointer must never open a link. Test again after panning and after revealing a
+  destination. Invalidate stale hit targets and hover checks on pan or reflow. Keep file URIs inert.
+- Normal selection copies whole logical rows including offscreen cells. Separate displayed values with tabs and rows
+  with newlines. Omit padding, rules and soft wraps. Preserve escaped text, visible labels and existing timing behavior.
+  Offer a whole-table copy as tab-separated text once complete, accessible by keyboard as well as pointer. Include
+  headers and all retained rows, omit reply metadata. Keep tabs and line breaks within a cell visibly escaped. Copy only
+  displayed values, including the label of a closed link. Use the tracked clipboard path. Specify these distinctions in
+  the copy rules (R-Z6HX9, R-NZ6AQ) as part of the work.
+
+**Later improvement, outside the first table plan.** Offer a separate Copy Markdown action that explicitly includes link
+destinations, even those behind closed labels. Preserve source syntax and escape unsafe characters visibly. Test with a
+misleading label and an undisclosed destination. Keep ordinary copy unchanged.
+
+#### What the prototypes settled
+
+**2026-12-22.** These were isolated experiments with constructed inputs. They settle how to start. Desktop integration,
+actual links, keyboard navigation, performance and physical trackpad momentum still need checking.
+
+- **Keep rows in the transcript.** In a headless Linux GPUI 0.3.12 window, nesting horizontal overflow inside vertical
+  overflow moved both offsets by 45 pixels on a vertical event and another 40 on a horizontal one. Restricting both axes
+  still let two pixels of sideways drift through on a 60-pixel vertical scroll. With flat rows clipped and shifted by a
+  shared X offset, all 18 synthetic vertical steps matched with sticking on and off, including reversal and push-off.
+  Panning at the limits left Y alone. A simulated resize with explicit anchor correction kept the same row three pixels
+  from the top. Use one clipped rectangle for sticky paint and hit testing. In the experiment an overlay at the viewport
+  origin used unscrolled header and last-row bounds plus the transcript offset once. Clamp the top to the last row's
+  bottom minus the header height as the table leaves.
+- **Choose the axis per event.** Over overflow try `abs(dx) > 1.5 * abs(dy)` for intentional pans. Drop incidental Y on
+  those events even at the ends. Otherwise route vertical motion normally and ignore drift. Convert Shift+wheel once,
+  only if it hasn't already become X. Gesture phases aren't reliable across platforms. Remember only the X owner across
+  a burst, never capture Y. Compare against ordinary transcript rows too.
+- **Scan only the table syntax locally.** In 12 Rust examples, `pulldown-cmark` 0.13.6 with tables and offsets kept
+  surplus text in the row range but omitted excess cell events and absorbed pipe-free prose. A 10,562-byte sparse input
+  with 512 columns and 2,000 body rows produced 263,170 cell starts for 2,512 explicit cells. These are counts, not
+  timings. Keep explicit ranges, split at pipes after an even backslash run, map decoded escapes back to source bytes
+  and reprocess the terminating line. Omit implicit trailing cells from copy. Copy an overfull line as one escaped
+  literal line.
+- **Freeze the sample.** Try the [width and streaming study](https://snippets.scode.org/s/table-widths/). Across seven
+  examples at every integer width from 32 to 145 the allocator respected its budget, never shrank a column as space grew
+  and ignored late outliers. The plans example needed 57 cells minimum and 105 unwrapped. At 80 it gave the columns 11,
+  19, 10 and 32 plus eight for spacing. Start with six cells per column, twelve without a nonempty sample. Keep a list
+  item together. Cap natural widths at 256 cells. Distribute spare space in fixed order up to natural widths, two units
+  for prose to one elsewhere per round. These are adjustable defaults. Use shaped text in the app.
+
+#### Evidence to bring back
+
+Recreate the 15-row reply with a simulated agent, introductory prose, four PR links in one cell, inline code, italic
+review notes and a trailing paragraph. Compare before and after in the desktop renderer at normal width, at 720×560 with
+the sidebar open and at larger terminal text sizes. Show natural fit, wrapped fit and overflow scrolled both ways. Check
+row tracking, edge cues and the last column midway down the table. Record a continuous scroll down and back through two
+tall tables with prose between. Compare sticking on and off, including a tall wrapped header. Keep it only if the
+transcript follows the same motion throughout the gesture, including momentum, slight sideways drift and reversals, with
+no jump, stall, duplicate heading or hidden content at either boundary. Test the vertical keys at both ends of
+horizontal travel and resize until overflow disappears.
+
+Split the stream inside the delimiter, an escaped pipe and a link. Append an unusually long final row while reading
+above the bottom. Exercise cancellation, resize, two identical tables, replay and a history cut. Check actual clipboard
+contents, keyboard reach, pointer hit testing and selection. Include wide characters, combining marks, misleading
+controls, malformed rows, shell pipelines and fenced examples. Verify large and sparse replies stay responsive and all
+retained values remain reachable. Record the comparisons and any deliberate differences in the report.
+
 ### Command folding
 
 **2026-12-22.** In RC.9 a short question left several screens of command output between the prompt and the answer.
