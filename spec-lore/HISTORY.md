@@ -2197,6 +2197,12 @@ retired: R-A39DB
   environment contract and the rename from `tensorlake-changing` to `environment-changing` on the UI channel, in
   diagnostics and in `farhelm agent hosts`. Scripts matching the old state need updating even though discovery stays on
   schema 8.
+- 2026-12-22 (R-PQBQ7): the maintainer chose to restore the requirements that a launch card show the agent's choices and
+  the full start and resume commands, and that prompt and wrapper approvals show a named conversation's ID. Shortening
+  the rule's summary (#5463) had dropped them, though the cards never stopped showing them. The old wording required the
+  commands only where the card showed a command instead of an agent. The rule now also says what agents' cards already
+  did, which is to show the commands beside the choices, or how the agent resumes over its protocol; source: triage
+  outcome `trailing-r-pqbq7-dropped-launch-card-requirements.md`
 
 ## Old terminals (tmux)
 

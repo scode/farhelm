@@ -104,8 +104,10 @@ inside a sandbox or container in agent-cli-environments.
 **What a card shows**
 
 - R-FAE6X: A card names the requesting session and its host, the action, and its target.
-- R-PQBQ7: A launch card shows host, folder/checkout, agent/command, and YOLO; any approval naming a conversation shows
-  the full, labelled, escaped conversation ID, and a window unable to show that target cannot approve (detail).
+- R-PQBQ7: A launch card shows target host, folder or previewed checkout, agent and its choices with its full start
+  command and its full resume command or protocol-resume note (for a command launch, the full start and resume
+  commands), and YOLO; every approval for a launch naming a conversation (initial-prompt and wrapper approvals included)
+  shows the full, labelled, escaped conversation ID, and a window unable to show it cannot approve (detail).
 - R-Z7K9Q: A template write card shows the whole resulting template, command text included, and any ⚡ or number-key
   moves; a template delete card shows the template.
 - R-V4DS0: Text an agent controls is shown as labelled data, never so it could pass for Farhelm's own wording; link
@@ -526,16 +528,32 @@ test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::every_kind_shows_exact
 
 For a managed checkout the folder is the exact previewed directory and the source-qualified repository.
 
-The conversation ID gets its own label even when it also appears in the command. For Antigravity (ACP), the command is
-the same for a fresh start and a named start (R-JE2Q9). The ID tells you which conversation will receive the first
-message, if any (R-2Q33Z).
+An agent's card shows the agent and its choices (model, effort, custom agent, permission flags) with the full start
+command. It also shows the full resume command, or `none` when there is none. For an agent that resumes over its
+protocol, it says instead that Restart runs the start command and resumes the conversation. A command launch's card
+shows the full start command and the full resume command (or `none`). A shell launch's card shows the shell and its
+command (R-AWCHE).
+
+Why: a later plain Restart normally runs what this card shows (the resume command, or the start command for an agent
+that resumes over its protocol) without another YOLO check, because the user approved it here.
+
+Every approval for a launch naming a conversation, including one with an initial prompt or an agent-supplied wrapper
+prefix, shows the full, labelled, escaped conversation ID. A window unable to show that target cannot approve the launch
+(R-Q6W9B). The conversation ID gets its own label even when it also appears in the command. For Antigravity (ACP), the
+command is the same for a fresh start and a named start (R-JE2Q9). The ID tells you which conversation will receive the
+first message, if any (R-2Q33Z).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_command_launch_card_shows_both_commands_and_its_claim,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::an_agent_launch_names_its_permission_in_one_line,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::every_kind_shows_exactly_the_old_cards_content,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::launch_chips_follow_the_session_lists_shield_for_every_mode,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::direct_agent_cards_show_the_start_command_and_explain_protocol_resume,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::an_agent_wrapper_card_names_the_agents_prefix,
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::named_launch_cards_show_the_full_conversation_with_prompt_and_wrapper,
 test:crates/farhelm-helm/src/agent_requests.rs::named_launch_cards_show_and_dispatch_the_same_conversation,
-test:crates/farhelm-helm/src/agent_requests.rs::template_base_checkout_names_are_previewed_before_approval_and_replayed
+test:crates/farhelm-helm/src/agent_requests.rs::template_base_checkout_names_are_previewed_before_approval_and_replayed,
+review
 
 ### R-Z7K9Q: Template write and delete cards
 

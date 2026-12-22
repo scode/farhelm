@@ -59,11 +59,6 @@ consequences.
   deadlocking GUI Delete at `core.rs:14724` with a false retry message, stranding single Replace, and letting Uninstall
   proceed (borderline `highest`/`high`).
 
-- [`trailing-r-pqbq7-dropped-launch-card-requirements.md`](trailing-r-pqbq7-dropped-launch-card-requirements.md) — Spec
-  text: tightening `R-PQBQ7` (`CONTRACT/agent-cli-approvals.md:107`) dropped launch-card requirements to show the full
-  command, resume command, agent choices, and prompt/wrapper approval scope without moving them to detail (borderline
-  `highest`/`other`).
-
 - [`trailing-config-bundle-unbounded-snapshot-brick.md`](trailing-config-bundle-unbounded-snapshot-brick.md) — Unbounded
   decoded collections (notably launch_templates omitting TEMPLATE_FIELDS_CAP) can exceed the 64 MiB UI channel frame cap
   and permanently brick the desktop UI, plus decode_templates skips manifest/field invariants (borderline
