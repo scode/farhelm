@@ -170,25 +170,6 @@
   `CONTRACT/security.md` (`R-GTD84`), and add unit tests.
 - Execution: planned in `plans/queue/config-bundle-snapshot-cap-invariants.md`
 
-## trailing-config-import-recipe-build-toctou.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on `main` (`649b5362`) by source inspection across all three recipe-work admission entry points
-  (`RecipeBuilds::start_definition`, `RecipeBuilds::start_preparation` in `crates/farhelm-helm/src/tensorlake/build.rs`,
-  and `Podman::rebuild_recipe` in `crates/farhelm-helm/src/environment/podman.rs`). Each reads recipe/API-key state
-  outside the `Registry::importing` barrier, allowing a concurrent configuration import to commit and release
-  `importing` between the read and admission so the build runs against the pre-import recipe and revoked Tensorlake API
-  key.
-- Decision: Maintainer chose "Fix both: snapshot cap + template invariants (#30) and import generation check (#33)" on
-  Q9 (`fix code` for this item): add a monotonic import generation counter checked under the build registry lock across
-  all three entry points.
-- Completion criteria: Add a monotonic `import_generation: u64` on `Registry`
-  (`crates/farhelm-helm/src/environment/build.rs`), increment it when a configuration import commits, capture it under
-  the registry lock before reading recipe/key/SSH access in `start_definition`, `start_preparation`, and
-  `Podman::rebuild_recipe`, and refuse admission with `ConfigImport` if `is_importing()` or `import_generation`
-  advanced. Add a unit test exercising an interleaved configuration import commit.
-- Execution: planned in `plans/queue/config-import-recipe-build-generation.md`
-
 ## trailing-agent-launch-env-card-omits-size-and-prepare.md
 
 - Outcome: `fix spec+code`

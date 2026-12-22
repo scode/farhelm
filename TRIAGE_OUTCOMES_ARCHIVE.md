@@ -60807,3 +60807,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided, together with the rule changes the maintainer approved while planning it (2026-12-22).
   Change `vqypnuvn`, bookmark `plan/readoption-placeholder-adopted-process/01-readoption-adopted-process`,
   [#5983](https://github.com/scode/farhelm/pull/5983/changes).
+
+## trailing-config-import-recipe-build-toctou.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on `main` (`649b5362`) by source inspection across all three recipe-work admission entry points
+  (`RecipeBuilds::start_definition`, `RecipeBuilds::start_preparation` in `crates/farhelm-helm/src/tensorlake/build.rs`,
+  and `Podman::rebuild_recipe` in `crates/farhelm-helm/src/environment/podman.rs`). Each reads recipe/API-key state
+  outside the `Registry::importing` barrier, allowing a concurrent configuration import to commit and release
+  `importing` between the read and admission so the build runs against the pre-import recipe and revoked Tensorlake API
+  key.
+- Decision: Maintainer chose "Fix both: snapshot cap + template invariants (#30) and import generation check (#33)" on
+  Q9 (`fix code` for this item): add a monotonic import generation counter checked under the build registry lock across
+  all three entry points.
+- Completion criteria: Add a monotonic `import_generation: u64` on `Registry`
+  (`crates/farhelm-helm/src/environment/build.rs`), increment it when a configuration import commits, capture it under
+  the registry lock before reading recipe/key/SSH access in `start_definition`, `start_preparation`, and
+  `Podman::rebuild_recipe`, and refuse admission with `ConfigImport` if `is_importing()` or `import_generation`
+  advanced. Add a unit test exercising an interleaved configuration import commit.
+- Execution: Fixed as decided. Change `tykwxppl`, bookmark
+  `plan/config-import-recipe-build-generation/01-import-recipe-generation`,
+  [#5987](https://github.com/scode/farhelm/pull/5987/changes).

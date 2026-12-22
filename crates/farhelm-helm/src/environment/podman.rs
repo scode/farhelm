@@ -1302,6 +1302,9 @@ impl EnvironmentProvider for Podman {
         let Place::PodmanHost(place) = place else {
             anyhow::bail!("the place belongs to another provider")
         };
+        // Noted before the recipe is read, so an import that replaces the
+        // recipe during the read refuses this Rebuild.
+        let imports_seen = self.0.builds.import_generation();
         let (recipe, _) = self
             .0
             .store
@@ -1318,6 +1321,7 @@ impl EnvironmentProvider for Podman {
             name,
             place,
             true,
+            imports_seen,
             Arc::clone(&events),
             move |progress, cancel| async move {
                 owner
@@ -1358,6 +1362,12 @@ impl EnvironmentProvider for Podman {
         let Place::PodmanHost(place) = place else {
             anyhow::bail!("the place belongs to another provider")
         };
+        // The launch read `recipe` before this call, and checked for an import
+        // when it registered its environment (R-DRTZS), which blocks any later
+        // one (R-CC2S1). This count refuses the work if an import commits
+        // during the waits below all the same, rather than rely on every
+        // caller having such a row.
+        let imports_seen = self.0.builds.import_generation();
         anyhow::ensure!(
             recipe.base.supports(ProviderKind::Podman),
             "this recipe's base cannot run in a container"
@@ -1397,6 +1407,7 @@ impl EnvironmentProvider for Podman {
                     name,
                     place,
                     false,
+                    imports_seen,
                     Arc::clone(&events),
                     move |view, cancel| async move {
                         owner

@@ -452,6 +452,47 @@ async fn cold_container_launch_success_establishes_real_task_and_session_premise
     f.commands.assert_ownership_accounted().await;
 }
 
+/// Spec: a launch that reads its recipe before a configuration import commits
+/// and registers its environment afterwards is refused as a conflict, removes
+/// the environment it registered and sends the container host nothing.
+///
+/// Why: with no environment registered yet, nothing about the launch blocks
+/// the import. Its preparation starts only after the import, so admission
+/// there sees no change, and would build the replaced recipe's images into the
+/// imported recipe of the same name.
+#[farhelm_testtrace::test]
+async fn an_import_committed_while_a_launch_reads_its_recipe_refuses_the_launch() {
+    let f = Fixture::new().await;
+    let sent = f.commands.phases();
+    let launch = f.service.clone().start_session_environment(
+        f.harness.state.clone(),
+        "dev".into(),
+        farhelm_proto::Place::PodmanHost(f.place),
+        serde_json::from_value(serde_json::json!({
+            "cwd":"~","command":{"command":"true","yolo":false}
+        }))
+        .unwrap(),
+        None,
+        crate::sessions::EnvironmentConsent::Unconfirmed,
+    );
+    let refused = crate::environment::build::with_import_during(
+        f.harness.state.recipe_builds(),
+        true,
+        launch,
+    )
+    .await
+    .map(|_| ())
+    .expect_err("the launch read the recipe the import replaced");
+    assert_eq!(
+        crate::error_kind(&refused),
+        farhelm_proto::ErrorKind::Conflict,
+        "{refused:#}"
+    );
+    let rows = f.store.list_hosts().await.unwrap();
+    assert!(rows.iter().all(|row| row.podman.is_none()), "{rows:?}");
+    assert_eq!(f.commands.phases(), sent);
+}
+
 /// A cold container launch's progress says R-778KG's container words:
 /// **Preparing <recipe> on <host>…**, **Creating a
 /// <recipe> container on <host>…** and **Starting Farhelm in the container…**,

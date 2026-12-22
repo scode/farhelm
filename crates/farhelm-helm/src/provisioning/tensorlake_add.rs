@@ -388,6 +388,10 @@ impl ProvisioningService {
                 "This recipe is being deleted. Choose another recipe.",
             ));
         }
+        // A configuration import only checks that nobody holds the lock above;
+        // it does not take it. One can therefore commit between this read and
+        // the registration below, which is where this count is compared.
+        let imports_seen = state.recipe_builds().import_generation();
         let (definition, saved) = self
             .store
             .tensorlake_recipe_row(&recipe)
@@ -471,6 +475,13 @@ impl ProvisioningService {
             .environment_binding()
             .context("the registered environment has no binding")?;
         let reconcile = async {
+            // Checked with the row in place: from here on the environment
+            // itself blocks an import (R-CC2S1), so the definition this launch
+            // prepares from cannot be replaced under it (R-DRTZS).
+            state
+                .recipe_builds()
+                .registry()
+                .ensure_not_imported(imports_seen)?;
             anyhow::ensure!(
                 self.store.tensorlake_recipe_row(&recipe).await?.is_some(),
                 "the recipe was deleted while launching; choose it again"

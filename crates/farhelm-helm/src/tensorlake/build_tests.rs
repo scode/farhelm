@@ -2800,8 +2800,39 @@ async fn a_configuration_import_closes_recipe_admission_until_it_ends() {
     assert!(!f.builds.has_unrecorded_failure(RECIPE, place));
 
     drop(admission);
-    assert!(!f.builds.registry().is_importing());
     // `start` expects the build to be admitted, so this fails if the barrier
     // outlived its admission.
     f.build().await;
+}
+
+/// Spec: a build whose request began before a configuration import committed
+/// is refused with the import's reason, even though the import has finished
+/// and reopened admission by the time the build would be registered. It
+/// registers no job and sends Tensorlake nothing. An import that was refused
+/// replaced nothing, so a build it overlapped goes ahead.
+///
+/// Why: the build has by then read the old recipe and the old API key, which
+/// the import may have cleared. It would bill a sandbox to that account and
+/// record it in the imported recipe of the same name.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn an_import_committed_while_a_build_reads_its_inputs_refuses_the_build() {
+    use crate::environment::build::with_import_during;
+    let f = fixture().await;
+    let refused = with_import_during(
+        &f.builds,
+        true,
+        f.builds.start_or_join(RECIPE, Arc::clone(&f.events)),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(StartRefusal::ConfigImport)),
+        "{refused:?}"
+    );
+    assert!(!f.builds.is_building(RECIPE));
+    assert!(f.api.ops().is_empty(), "{:?}", f.api.ops());
+
+    with_import_during(&f.builds, false, f.start()).await;
+    assert!(f.builds.is_building(RECIPE));
+    f.finish().await;
+    assert!(f.state().await.snapshot.is_some());
 }

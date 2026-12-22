@@ -3045,9 +3045,11 @@ impl ProvisioningService {
     /// covers the work that holds no such lock yet: a run claimed for a host
     /// (an environment session launch's fresh host, say), a run still
     /// publishing, and an Add confirmation between its lookup and its claim.
-    /// It is a point-in-time check: work admitted after it either adds a row
-    /// the import's own transaction then refuses (an Add, a new environment)
-    /// or starts after the import and sees the imported configuration.
+    /// It is a point-in-time check. Work admitted after it can add a row the
+    /// import's own transaction then refuses (an Add, a new environment). A
+    /// launch that read its recipe before the commit and registers after it
+    /// is refused when it registers (R-DRTZS). An Add keeps the definition
+    /// its offer froze (R-E9DEE).
     pub(crate) async fn config_import_activity(&self) -> Vec<String> {
         let mut activity = Vec::new();
         if self.add_confirmations.try_lock().is_err() {
