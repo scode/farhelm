@@ -5521,7 +5521,7 @@ impl Harness<'_> {
         assert_eq!(self.has_element("voice-send"), !held);
     }
 
-    /// The editor leaves space for the whole row, including padding outside the bordered pill.
+    /// Every control has to fit in the space the editor sets aside, even with the longest picker label.
     fn assert_recording_fits(&mut self, nodes: &[gpui::DriverNode], asking: bool) {
         let (room, held) = self.read(|_, cx| {
             let status = crate::voice::controller::status(cx).unwrap();
@@ -5531,7 +5531,7 @@ impl Harness<'_> {
             )
         });
         let bar = node_bounds(nodes, "voice-status");
-        let height = bar.size.height + px(if asking { 0. } else { 20. });
+        let height = bar.size.height;
         assert!(
             height <= px(room),
             "recording row {height:?} exceeds {room} px"
@@ -5545,9 +5545,14 @@ impl Harness<'_> {
         } else {
             &["voice-cancel", "voice-send"][..]
         };
-        for id in ["voice-readiness", "voice-elapsed", "voice-input"]
-            .into_iter()
-            .chain(controls.iter().copied())
+        for id in [
+            "voice-readiness",
+            "voice-level",
+            "voice-elapsed",
+            "voice-input",
+        ]
+        .into_iter()
+        .chain(controls.iter().copied())
         {
             let item = node_bounds(nodes, id);
             assert!(
@@ -5565,8 +5570,8 @@ impl Harness<'_> {
     }
 }
 
-/// In a minimum window the long action gives up height before a typical three-row list. At both
-/// ends of the text-size range the whole list and draft still fit under the slash menu.
+/// In a minimum window the long action gives up height before a typical three-row list. At every
+/// text size the whole list and draft still fit under the slash menu.
 #[test]
 fn ask_details_shrink_before_wrapped_buttons_in_a_minimum_window() {
     wrapped_ask(None);
@@ -5580,7 +5585,7 @@ fn ask_details_shrink_before_wrapped_buttons_while_recording() {
 }
 
 /// The hold hint adds a line. Even at the pane floor a slash menu must leave it and the
-/// wrapped answers in view at both extremes of terminal zoom.
+/// wrapped answers in view at every step of terminal zoom. Buttons can wrap at intermediate sizes.
 #[test]
 fn ask_details_shrink_before_wrapped_buttons_during_a_voice_hold() {
     wrapped_ask(Some(Recording::Held));
@@ -5602,9 +5607,15 @@ fn wrapped_ask(recording: Option<Recording>) {
         if let Some(mode) = recording {
             h.show_recording(mode);
         }
-        for step in [-30, 30] {
+        for points in crate::terminal::TextSize::MIN..=crate::terminal::TextSize::MAX {
+            let step = if points == crate::terminal::TextSize::MIN {
+                -30
+            } else {
+                1
+            };
             h.cx.update(|_, cx| text_size::step(step, cx));
             h.present();
+            assert_eq!(h.read(|view, _| view.text_size()).points(), points);
             let nodes = test_support::frame(h.cx);
             let bounds = |id| node_bounds(&nodes, id);
             let details = bounds(ASK_DETAILS_ID);
@@ -7645,6 +7656,85 @@ impl Harness<'_> {
         });
         settle(self.cx);
         self.upload(UploadSource::Bytes(b"audio".to_vec()))
+    }
+}
+
+/// Answering an approval should not move the draft or the top of the conversation
+/// when there is room for the controls at their usual spacing.
+#[test]
+fn a_roomy_pane_keeps_the_draft_in_place_during_approval() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        h.type_in("keep");
+        let positions = |h: &mut Harness<'_>| {
+            let frame = test_support::frame(h.cx);
+            [TURN_HEADER_ID, COMPOSER_ID].map(|id| node_bounds(&frame, id))
+        };
+        let initial = positions(&mut h);
+        h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+            "r1", None,
+        )));
+        h.present();
+        assert!(h.has_element(ASK_OPTIONS_ID));
+        assert_eq!(positions(&mut h), initial);
+        h.send(resolved("r1", "o-no"));
+        h.present();
+        assert!(!h.has_element(ASK_OPTIONS_ID));
+        assert_eq!(positions(&mut h), initial);
+    });
+}
+
+/// A recording and its upload occupy different rows. The editor must stay put as each appears and
+/// disappears, with the upload named for a screen reader and a pre-existing draft left unsent.
+/// Stage only the recorder's side of the handoff so the test needs no microphone.
+#[test]
+fn voice_handoff_keeps_the_draft_visible_at_the_pane_floor() {
+    for points in crate::terminal::TextSize::MIN..=crate::terminal::TextSize::MAX {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.attach(snapshot(Vec::new(), None, Vec::new()));
+            h.choose();
+            h.minimum_pane();
+            h.cx.update(|_, cx| {
+                text_size::step(
+                    points as i8 - crate::terminal::TextSize::DEFAULT.points() as i8,
+                    cx,
+                )
+            });
+            h.present();
+            assert_eq!(h.read(|view, _| view.text_size()).points(), points);
+            assert!(h.editor_focused());
+            h.type_in("keep");
+            assert!(!h.has_element("voice-status") && !h.has_element(STRIP_ID));
+            let editor = node_bounds(&test_support::frame(h.cx), COMPOSER_ID);
+            h.show_recording(Recording::HandsFree);
+            let nodes = test_support::frame(h.cx);
+            h.assert_recording_fits(&nodes, false);
+            assert!(node_bounds(&nodes, "voice-status").bottom() <= editor.top());
+            assert_eq!(node_bounds(&nodes, COMPOSER_ID), editor);
+            // show_listening installs a status only. Clear that fixture as the recorder would on send.
+            h.cx.update(|_, cx| crate::voice::controller::cancel(cx));
+            let upload = h.voice_upload("Listen");
+            h.present();
+            assert!(!h.has_element("voice-status"));
+            assert_eq!(
+                h.exposed(STRIP_ID),
+                Some((
+                    Some(gpui::Role::Status),
+                    Some("Attaching voice-1.wav…".into())
+                ))
+            );
+            assert_strip_in_its_slot(h.assert_prompt_area_fits(&[COMPOSER_ID]));
+            assert_eq!(node_bounds(&test_support::frame(h.cx), COMPOSER_ID), editor);
+            upload.answer(Ok("/srv/voice-1.wav".into()));
+            h.present();
+            assert!(!h.has_element(STRIP_ID));
+            assert!(h.sent().is_empty());
+            assert_eq!(h.read(|view, _| view.chips()), ["/srv/voice-1.wav"]);
+            assert!(h.read(|view, cx| view.draft(cx)).unwrap().contains("keep"));
+        });
     }
 }
 
@@ -14098,6 +14188,7 @@ fn a_startup_ask_fits_beside_both_draft_warnings_during_a_voice_hold() {
 }
 
 /// Request permission after both refusals so the new layout has to make room for the answers.
+/// At maximum zoom a pinned refusal must keep its height as the request arrives.
 /// Only the visual state is injected. Keys still go to the editor and permission controls.
 fn startup_ask(mode: Option<Recording>) {
     let recording = mode.is_some();
@@ -14130,6 +14221,8 @@ fn startup_ask(mode: Option<Recording>) {
         assert!(h.editor_focused());
         keys(h.cx, "enter");
         assert!(h.has_element(CLEAR_REFUSAL_ID));
+        let refusal = node_bounds(&test_support::frame(h.cx), CLEAR_REFUSAL_ID);
+        assert!(!refusal.is_empty());
         let mut request = overflowing_ask();
         // Nine rows force the last keyboard choice below the fold even if a warning wraps less.
         request.options.truncate(if recording { 9 } else { 3 });
@@ -14139,6 +14232,10 @@ fn startup_ask(mode: Option<Recording>) {
         h.assert_attachment_note(ONE_REFUSED);
         assert!(h.has_element(CLEAR_REFUSAL_ID));
         let nodes = test_support::frame(h.cx);
+        assert_eq!(
+            node_bounds(&nodes, CLEAR_REFUSAL_ID).size.height,
+            refusal.size.height
+        );
         let pane = node_bounds(&nodes, VIEW_ID);
         let mut edge = pane.top();
         if recording {
@@ -15895,6 +15992,10 @@ fn a_short_window_shrinks_the_menu_rather_than_covering_the_request(cx: &mut Tes
         menu.bottom() <= ask.top() && menu.top() >= px(0.),
         "in the request's first frame the menu {menu:?} sits above the ask bar {ask:?}, inside the window"
     );
+    // The short pane has dropped the editor and hint padding. Measure from the
+    // compact anchor so the next resize really leaves only 20 px above it.
+    let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
+    let below_anchor = below_anchor + 100. - f32::from(anchor.top());
     h.resize(below_anchor + 20.);
     assert!(
         !test_support::drawn(h.cx, super::slash::MENU_ID),
@@ -22143,6 +22244,12 @@ fn a_hidden_agent_clear_never_runs_the_builtin() {
         assert_eq!(h.menu_rows().len(), 2);
         let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
         let below = PANE.1 - f32::from(anchor.top());
+        let short_height = below + 40.;
+        h.resize(short_height);
+        // A short pane gives some padding back to the menu. Leave the intended
+        // 40 px above the anchor in that layout, with the same choice still live.
+        let compact = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
+        let below = short_height - f32::from(compact.top());
         h.resize(below + 40.);
         assert!(!test_support::drawn(h.cx, super::slash::MENU_ID));
         assert!(
@@ -22822,7 +22929,7 @@ impl Harness<'_> {
 ///
 /// Spec: before any snapshot the header reads `connecting…` and the `›` is dim; a snapshot taken while the agent
 /// starts makes it `◐ starting…`, the `›` still dim and no `Agent ready` row; the agent becoming ready makes it
-/// `● ready`, the `›` takes the prompt tone, and the `Agent ready` row is drawn.
+/// `● Ready`, the `›` takes the prompt tone, and the `Agent ready` row is drawn.
 #[gpui::test]
 fn the_header_and_gutter_show_the_agent_starting_then_ready(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -22855,9 +22962,9 @@ fn the_header_and_gutter_show_the_agent_starting_then_ready(cx: &mut TestAppCont
 ///
 /// Spec: before any snapshot the header is a label named `connecting…` and the catch-up placeholder is a status named
 /// with its drawn words; a snapshot taken while the agent starts draws the header `◐ starting…`, names it `starting…`,
-/// and the placeholder is gone; the agent becoming ready names it `ready`; turn 1 running with a plan one step of two
+/// and the placeholder is gone; the agent becoming ready names it `Ready`; turn 1 running with a plan one step of two
 /// done names it `turn 1 · working · plan 1/2`, while it draws that turn's elapsed time too; two seconds later the
-/// drawn header has changed and its name has not; turn 1 finishing names it `turn 1 done · plan 1/2`.
+/// drawn header has changed and its name has not. Finishing returns to `Ready`, without the old plan.
 #[gpui::test]
 fn the_startup_header_and_catch_up_line_reach_assistive_technology(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -22915,8 +23022,8 @@ fn the_startup_header_and_catch_up_line_reach_assistive_technology(cx: &mut Test
     );
     let drawn = h.header_painted();
     assert!(
-        drawn.starts_with("turn 1 · working ") && drawn.ends_with(" · plan 1/2"),
-        "the premise: the header draws the turn's elapsed time between its words and the plan: {drawn:?}"
+        drawn.starts_with("● working · plan 1/2 ") && drawn.contains(':'),
+        "the premise: elapsed time follows the operation and plan: {drawn:?}"
     );
     advance(h.cx, Duration::from_secs(2));
     assert_ne!(h.header_painted(), drawn, "the drawn time ticked");
@@ -22928,10 +23035,7 @@ fn the_startup_header_and_catch_up_line_reach_assistive_technology(cx: &mut Test
     h.send(turn_one_done());
     assert_eq!(
         h.exposed(TURN_HEADER_ID),
-        Some((
-            Some(gpui::Role::Label),
-            Some("turn 1 done · plan 1/2".to_owned())
-        ))
+        Some((Some(gpui::Role::Label), Some("Ready".to_owned())))
     );
 }
 
@@ -22979,6 +23083,7 @@ fn the_turn_header_names_the_latest_action_across_prompts(cx: &mut TestAppContex
         Some("b"),
     )));
     assert_eq!(name(&mut h), "turn 2 · waiting for your answer");
+    assert!(h.header_painted().starts_with("◆ waiting for your answer"));
     h.send(DirectAgentOutput::PermissionResolved {
         resolved_at_ms: None,
         request_id: "r".into(),
@@ -23010,8 +23115,8 @@ fn the_turn_header_names_the_latest_action_across_prompts(cx: &mut TestAppContex
 }
 
 /// A long title can push the clock and plan out of the pane. At the pane floor the default text size still
-/// fits if the action gives up its turn number. Even at the largest setting the whole suffix stays visible.
-/// Widening the pane restores the chosen size in the same frame.
+/// fits. Even at the largest setting the whole suffix stays visible. Widening restores the chosen size
+/// in the same frame. Only the accessible name carries the turn number, even with room to spare.
 #[test]
 fn the_turn_header_reserves_room_for_the_count_clock_and_plan() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -23073,7 +23178,7 @@ fn the_turn_header_reserves_room_for_the_count_clock_and_plan() {
         });
         let ordinary =
             crate::session_list::tests::texts_within(&test_support::frame(h.cx), TURN_HEADER_ID);
-        assert!(ordinary.iter().any(|line| line.text.starts_with("read")));
+        assert!(ordinary.iter().any(|line| line.text.starts_with("● read")));
         let tail = ordinary
             .iter()
             .find(|line| line.text.contains("(+1 more)"))
@@ -23099,13 +23204,17 @@ fn the_turn_header_reserves_room_for_the_count_clock_and_plan() {
             .iter()
             .find(|line| line.text.contains("(+1 more)"))
             .unwrap();
-        assert!(suffix.text.contains(':') && suffix.text.ends_with(" · plan 0/1"));
+        assert!(suffix.text.ends_with(" · plan 0/1"));
+        let clock = texts.iter().find(|line| line.text.contains(':')).unwrap();
+        assert!(suffix.bounds.right() <= clock.bounds.left() + px(1.));
+        assert!((clock.bounds.right() - (header.right() - px(8.))).abs() <= px(1.));
+        assert!(clock.visible_bounds.size.width + px(0.5) >= clock.bounds.size.width);
         assert!(suffix.bounds.right() <= header.right());
         assert!(suffix.bounds.left() > header.left());
         assert!(suffix.visible_bounds.size.width + px(0.5) >= suffix.bounds.size.width);
         let action = texts
             .iter()
-            .find(|line| line.text.starts_with("rea"))
+            .find(|line| line.text.starts_with("● rea"))
             .unwrap();
         assert!(action.visible_bounds.right() <= suffix.bounds.left() + px(1.));
         assert_eq!(action.bounds.top(), suffix.bounds.top());
@@ -23118,10 +23227,7 @@ fn the_turn_header_reserves_room_for_the_count_clock_and_plan() {
         });
         let wide =
             crate::session_list::tests::texts_within(&test_support::frame(h.cx), TURN_HEADER_ID);
-        assert!(
-            wide.iter()
-                .any(|line| line.text.starts_with("turn 1 · read"))
-        );
+        assert!(wide.iter().any(|line| line.text.starts_with("● read")));
         let restored = wide
             .iter()
             .find(|line| line.text.contains("(+1 more)"))
@@ -23206,7 +23312,7 @@ fn a_closed_surface_names_its_header_and_announces_why_the_editor_went(cx: &mut 
 ///
 /// Spec: with a ready agent and an empty transcript the `Agent ready` row is drawn; submitting a prompt removes it at
 /// once (the prompt is on its way); the prompt's `UserPrompt` and turn 1's start make the header read turn 1's work,
-/// and turn 1's end makes it `turn 1 done`, with the row still gone throughout.
+/// and turn 1's end makes it `● Ready`, with the row still gone throughout.
 #[gpui::test]
 fn the_ready_cue_shows_before_the_first_turn_and_clears_when_it_begins(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -23222,15 +23328,12 @@ fn the_ready_cue_shows_before_the_first_turn_and_clears_when_it_begins(cx: &mut 
     assert!(!h.shows_ready_cue());
     let (texts, _) = h.painted();
     assert!(
-        texts
-            .iter()
-            .any(|text| text.starts_with("turn 1 · working")),
+        texts.iter().any(|text| text.starts_with("● working")),
         "{texts:?}"
     );
     h.send(turn_one_done());
     assert!(!h.shows_ready_cue(), "the cue never comes back in this run");
-    assert!(h.paints("turn 1 done"), "{:?}", h.painted().0);
-    assert!(!h.paints(&HEADER_READY.shown()));
+    assert_eq!(h.header_painted(), "● Ready");
 }
 
 /// Why: R-ATSYP. A prompt typed while the agent starts cannot reach it yet, but it must not wait in the app either,
@@ -23415,14 +23518,14 @@ fn the_not_ready_note_shows_beside_a_dropped_prompt_after_a_restart(cx: &mut Tes
 /// Why: R-20EX4 and R-0STE1. A Restart carries the earlier run's transcript, checkout notices included, and starts
 /// the agent again. The earlier run's notices describe a start that is over, so they stay hidden; the new run's say
 /// how this start is going until the agent is ready. The header, the ready cue and the editor start over with the new
-/// run, though the transcript holds earlier turns and the earlier run's exit: carried over, that exit closed the new
-/// run's editor for good and its turn count named the new run's first turn after the earlier run's last.
+/// run, though the transcript holds earlier turns and the earlier run's exit. Carrying over that exit closed the
+/// new run's editor for good.
 ///
 /// Spec: a starting snapshot holding run 1's checkout notice, its prompt, turns 1 and 8, its exit, the Restart
 /// separator and run 2's checkout notice paints run 2's notice and the separator but not run 1's notice, with the
-/// header `◐ starting…`; the agent becoming ready hides run 2's notice too, reads `● ready` and draws the
+/// header `◐ starting…`; the agent becoming ready hides run 2's notice too, reads `● Ready` and draws the
 /// `Agent ready` row and the editor; a prompt submitted then is sent, and once run 2's turn 1 ends the header reads
-/// `turn 1 done`.
+/// `● Ready`.
 #[gpui::test]
 fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -23484,7 +23587,7 @@ fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut Test
     h.send(user_prompt("again"));
     h.send(turn_one_started());
     h.send(turn_one_done());
-    assert!(h.paints("turn 1 done"), "{:?}", h.painted().0);
+    assert_eq!(h.header_painted(), "● Ready");
 }
 
 /// Why: R-0HQSX and R-A70GF. An agent whose protocol session could not be set up takes no prompts. Before this, a
@@ -24065,7 +24168,7 @@ fn a_connection_lost_before_the_next_draw_drops_the_prompt_waiting_to_be_put_bac
 /// turn of this run, so the cue still shows once the load is done.
 ///
 /// Spec: a starting snapshot whose transcript holds a replayed prompt and reply (no turn events), then the agent
-/// becoming ready, reads `● ready` and draws the `Agent ready` row.
+/// becoming ready, reads `● Ready` and draws the `Agent ready` row.
 #[gpui::test]
 fn the_ready_cue_shows_after_a_loads_replay(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -24093,10 +24196,9 @@ fn the_ready_cue_shows_after_a_loads_replay(cx: &mut TestAppContext) {
 }
 
 /// Why: R-0STE1. The ready cue marks an agent that has had no turn in this run. A finished turn whose start the
-/// transcript bound cut away is still a turn of this run, so it ends the cue as a whole turn does, and the header
-/// names it.
+/// transcript bound cut away still retires that row. The header continues to show readiness between turns.
 ///
-/// Spec: a ready snapshot holding only turn 3's end draws no `Agent ready` row and reads `turn 3 done`.
+/// Spec: a ready snapshot holding only turn 3's end draws no `Agent ready` row and reads `● Ready`.
 #[gpui::test]
 fn a_finished_turn_whose_start_was_cut_away_ends_the_ready_cue(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -24110,8 +24212,7 @@ fn a_finished_turn_whose_start_was_cut_away_ends_the_ready_cue(cx: &mut TestAppC
         Vec::new(),
     ));
     assert!(!h.shows_ready_cue(), "a turn whose start was cut away");
-    assert!(h.paints("turn 3 done"), "{:?}", h.painted().0);
-    assert!(!h.paints(&HEADER_READY.shown()));
+    assert_eq!(h.header_painted(), "● Ready");
 }
 
 /// Why: R-6A50T and R-A70GF. While the agent starts, a `UserPrompt` is either a `session/load` replaying history or a
@@ -24860,8 +24961,8 @@ fn ready_and_a_trim_in_one_frame_keep_a_scrolled_up_readers_rows(cx: &mut TestAp
 /// keeps, it came back once the transcript bound dropped the run's turn records, over a conversation long under way.
 ///
 /// Spec: a ready snapshot holding a prompt, turn 1's start and end, and six heavy thoughts with their replies, just
-/// under the byte bound, draws no `Agent ready` row and reads `turn 1 done`; a seventh thought trims the model past
-/// both turn records, and the row still does not show and the header still reads `turn 1 done`.
+/// under the byte bound, draws no `Agent ready` row and reads `● Ready`; a seventh thought trims the model past
+/// both turn records, and the row still does not show and the header still reads `● Ready`.
 #[gpui::test]
 fn a_trim_past_the_runs_turns_does_not_bring_the_ready_cue_back(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -24869,7 +24970,7 @@ fn a_trim_past_the_runs_turns_does_not_bring_the_ready_cue_back(cx: &mut TestApp
     transcript.extend((0..6).flat_map(|n| [heavy_thought(n), tagged_reply(n)]));
     h.attach(snapshot(transcript, None, Vec::new()));
     assert!(!h.shows_ready_cue(), "the premise: the run has had a turn");
-    assert!(h.paints("turn 1 done"), "{:?}", h.painted().0);
+    assert_eq!(h.header_painted(), "● Ready");
     h.send(heavy_thought(6));
     assert!(
         !h.read(
@@ -24881,8 +24982,7 @@ fn a_trim_past_the_runs_turns_does_not_bring_the_ready_cue_back(cx: &mut TestApp
         "the premise: the trim dropped both turn records"
     );
     assert!(!h.shows_ready_cue(), "the cue stays gone");
-    assert!(h.paints("turn 1 done"), "{:?}", h.painted().0);
-    assert!(!h.paints(&HEADER_READY.shown()));
+    assert_eq!(h.header_painted(), "● Ready");
 }
 
 /// Why: R-51AQN and R-0STE1. A starting agent may not have advertised its settings yet, so `/model` or `/effort` with

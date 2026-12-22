@@ -63,8 +63,8 @@ pub(crate) enum Placement<'a> {
 /// Leave room for the widest input label, elapsed time and the hint or both
 /// buttons at the pane's 320 px floor. A compact hands-free row wraps once (two 27 px controls,
 /// plus the border). Longer notices get a two-line scrolling box instead
-/// of taking space from the answers. The regular pill can wrap twice,
-/// with 8 px gaps and 36 px of padding and borders in all. Budget each
+/// of taking space from the answers. The regular bar can wrap twice,
+/// with 8 px gaps and 13 px of padding and border in all. Budget each
 /// state's tallest form so the cap stays put as the elapsed time grows.
 /// Keep a compact hold within 66 px so a 420 px pane still has the 354 px
 /// the editor reserves for a slash menu and permission controls.
@@ -73,19 +73,19 @@ pub(crate) fn composer_room(status: &Status, asking: bool) -> f32 {
     if status.cancel_hint() {
         // A hold has just one button. Even at 320 px, readiness, meter and
         // time fit together, leaving the picker a row of its own. The compact
-        // pill has 304 px for one line of Inter. Allow two in the padded pill.
+        // bar has 304 px for one line of Inter. Allow two in the padded bar.
         return if asking {
-            4. + 17. + 27. + HINT_LINE
+            3. + 17. + 27. + HINT_LINE
         } else {
-            36. + 17. + 27. + 2. * 8. + 2. * HINT_LINE
+            13. + 17. + 27. + 2. * 8. + 2. * HINT_LINE
         };
     }
     match (asking, &status.phase) {
-        (true, Phase::Opening | Phase::Listening { .. }) => 58.,
-        (true, _) => 80.,
-        (false, Phase::Note(_)) => 36. + 48.,
-        (false, Phase::Error(_)) => 36. + 48. + 8. + 27.,
-        (false, Phase::Opening | Phase::Listening { .. }) => 36. + 3. * 27. + 2. * 8.,
+        (true, Phase::Opening | Phase::Listening { .. }) => 57.,
+        (true, _) => 78.,
+        (false, Phase::Note(_)) => 13. + 48.,
+        (false, Phase::Error(_)) => 13. + 48. + 8. + 27.,
+        (false, Phase::Opening | Phase::Listening { .. }) => 13. + 3. * 27. + 2. * 8.,
     }
 }
 
@@ -166,8 +166,8 @@ pub(crate) fn indicator(
     )
 }
 
-/// Use the dark terminal colors for the perimeter even with light chrome.
-/// The pill itself follows the app appearance, including its controls.
+/// The floating pill follows the app appearance. A direct agent's bar sits on the dark transcript
+/// in either appearance, so tint that ground with the recording state and keep the ink light.
 pub(crate) fn draw(
     phase: &Phase,
     controls: Controls,
@@ -179,7 +179,8 @@ pub(crate) fn draw(
 ) -> Div {
     let terminal = matches!(placement, Placement::Terminal);
     let compact = matches!(placement, Placement::AboveComposer { asking: true, .. });
-    let palette = theme::palette(cx);
+    let chrome = theme::palette(cx);
+    let palette = if terminal { chrome } else { &theme::DARK };
     let (text, ink, frame) = match phase {
         Phase::Opening => ("Opening microphone…", palette.warn, Some(theme::DARK.warn)),
         Phase::Listening { .. } => ("Listening — speak now", palette.ok, Some(theme::DARK.ok)),
@@ -210,24 +211,28 @@ pub(crate) fn draw(
         .flex()
         .flex_wrap()
         .items_center()
-        .justify_center()
         .gap(px(8.))
         .max_w(relative(1.))
         .min_w_0()
         .py(px(6.))
         .px(px(10.))
-        .rounded(px(16.))
-        .when(compact, |pill| {
-            pill.w_full()
-                .px(px(6.))
-                .py(px(0.))
-                .gap_x(px(4.))
-                .gap_y(px(0.))
-                .rounded(metrics::RADIUS_SM)
+        // The terminal floats the controls over text. Above a composer they have their own line,
+        // with readiness in the same column as the prompt mark and the picker at the other end.
+        .when(terminal, |pill| {
+            pill.justify_center()
+                .bg(theme::color(palette.card))
+                .rounded(px(16.))
+                .border_2()
+                .border_color(theme::color(ink))
         })
-        .bg(theme::color(palette.card))
-        .border_2()
-        .border_color(theme::color(ink))
+        .when(!terminal, |bar| {
+            bar.w_full()
+                .px(px(8.))
+                .bg(theme::color(ink).opacity(0.08))
+                .border_t_1()
+                .border_color(theme::color(palette.border))
+        })
+        .when(compact, |pill| pill.py(px(1.)).gap_x(px(4.)).gap_y(px(0.)))
         .text_size(metrics::TEXT_MD)
         .text_color(theme::color(ink));
     // A failed switch can include both the device error and instructions for
@@ -240,8 +245,9 @@ pub(crate) fn draw(
                     text.to_owned(),
                     HoverHelp::tooltip(text.to_owned()),
                     Role::Region,
-                    readiness.line_height(px(17.)),
+                    readiness.text_color(theme::color(ink)).line_height(px(17.)),
                 )
+                .on_dark(true)
                 .max_height(px(48.)),
             ),
         )
@@ -254,6 +260,7 @@ pub(crate) fn draw(
         pill = pill
             .child(
                 div()
+                    .id("voice-level")
                     .flex_none()
                     .w(px(52.))
                     .h(px(6.))
@@ -277,7 +284,12 @@ pub(crate) fn draw(
             );
     }
     if let Some(label) = picker {
-        pill = pill.child(Picker(Some(label)));
+        let picker = Picker(Some((label, !terminal)));
+        pill = if terminal {
+            pill.child(picker)
+        } else {
+            pill.child(div().flex_none().ml_auto().child(picker))
+        };
     }
     if controls == Controls::Hint {
         // Take a separate flex line even in a wide terminal. The direct
@@ -296,17 +308,17 @@ pub(crate) fn draw(
         );
     }
     if controls == Controls::Buttons {
-        pill = pill.child(
-            Button::new(
-                "voice-cancel",
-                "Cancel",
-                HoverHelp::tooltip("Discard this recording"),
-                Role::Button,
-            )
-            .compact()
-            .tier(Tier::Neutral)
-            .on_click(|_, _, cx| controller::cancel(cx)),
-        );
+        let cancel = Button::new(
+            "voice-cancel",
+            "Cancel",
+            HoverHelp::tooltip("Discard this recording"),
+            Role::Button,
+        )
+        .compact()
+        .on_dark(!terminal)
+        .tier(Tier::Neutral)
+        .on_click(|_, _, cx| controller::cancel(cx));
+        pill = pill.child(cancel);
         // Only a hands-free recording has both Cancel and a live frame.
         // Paused audio must never be sent as a partial prompt.
         if frame.is_some() {
@@ -318,6 +330,7 @@ pub(crate) fn draw(
                     Role::Button,
                 )
                 .compact()
+                .on_dark(!terminal)
                 .tier(Tier::Primary)
                 .on_click(|_, _, cx| controller::send(cx)),
             );
@@ -329,8 +342,7 @@ pub(crate) fn draw(
         .min_w_0()
         .w_full()
         .flex_none()
-        .p(px(10.))
-        .when(compact, |row| row.p(px(0.)))
+        .when(terminal, |row| row.p(px(10.)))
         .child(pill);
     if !terminal {
         return row;
@@ -361,10 +373,11 @@ pub(crate) fn draw(
         .child(row)
 }
 
-/// None is the compact details-bar opener. The pill supplies the escaped
-/// name used when this input opened, so drawing never queries CoreAudio.
+/// None is the compact details-bar opener. The recording bar supplies the escaped
+/// name saved at open time and whether the opener sits on dark ground. Drawing
+/// never queries CoreAudio, and the menu always follows the window appearance.
 #[derive(IntoElement)]
-pub(crate) struct Picker(pub(crate) Option<String>);
+pub(crate) struct Picker(pub(crate) Option<(String, bool)>);
 
 impl RenderOnce for Picker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -383,7 +396,7 @@ impl RenderOnce for Picker {
         let opened = state.read(cx).filter(|id| layers::is_open(*id, window, cx));
         let name = self.0.as_ref().map_or_else(
             || "Choose microphone".to_string(),
-            |label| format!("Microphone: {label}"),
+            |(label, _)| format!("Microphone: {label}"),
         );
         let mut button = Button::new(id, "Mic", HoverHelp::tooltip(name.clone()), Role::Button)
             .icon(Icon::Microphone)
@@ -391,8 +404,9 @@ impl RenderOnce for Picker {
             .expanded(opened.is_some())
             .focus(&opener)
             .compact();
-        if let Some(label) = self.0 {
+        if let Some((label, on_dark)) = self.0 {
             button = button
+                .on_dark(on_dark)
                 .tier(Tier::Chip)
                 .content(div().max_w(px(134.)).truncate().child(label));
         }

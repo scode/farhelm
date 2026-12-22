@@ -96,6 +96,7 @@ pub(super) fn draw(focus: &FocusHandle, window: &Window, cx: &App) -> AnyElement
     // Named by the reason, so assistive technology reads it where focus rests, with the keyboard's ring over the card's
     // own edge, as the interrupted card's.
     let ring = Ring {
+        ink: None,
         inset_x: px(0.),
         inset_y: px(0.),
         radius: metrics::RADIUS_SM,

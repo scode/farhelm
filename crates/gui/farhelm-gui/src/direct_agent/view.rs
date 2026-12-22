@@ -21,8 +21,8 @@
 //! The stream says where the agent's protocol session stands (its phase: starting, ready, failed or lost), in every
 //! snapshot and in a live change after it, and the transcript model keeps it. The surface shows the way from launch to
 //! the first prompt in three places at once (R-0STE1): the turn header reads `connecting…` until the attachment is
-//! live, then an amber `◐ starting…`, then a green `● ready`; the editor's `›` gutter is dim until the agent is ready;
-//! and an `Agent ready` row under the transcript marks the moment, gone again once the current run's first prompt
+//! live, then an amber `◐ starting…`, then a green `● Ready` whenever no turn runs. The editor's `›` gutter is dim
+//! until the agent is ready. An `Agent ready` row marks that moment, gone again once the current run's first prompt
 //! exists. A run that opened its conversation by loading it gets the conversation's earlier prompts replayed while it
 //! starts; they are history, not this run's, so neither the cue nor the header reads them as turns. Output from
 //! preparing the session (a clone, the post-clone command, the shell's startup messages) shows as notices while the
@@ -236,17 +236,19 @@
 //!
 //! ## Layout
 //!
-//! Top to bottom: the stream's red band when it has one, the pinned turn header (where the agent stands, or `turn n ·
-//! operation m:ss`, then `· plan n/m`), the scrolling transcript (the experimental notice first, then the model's rows,
-//! the `Agent ready` cue, the prompts the supervisor holds, then the prompts on their way), the upload strip while an
-//! upload runs or a failure stands (a row of its own, not the overlay a terminal draws, so it never covers the newest
-//! rows), the ask bar while a permission request waits (R-N40W8), the prompt editor, or once the agent takes no more
-//! prompts the draft's chips (if any) and a calm line in its place, and the status line (the agent's mode, model and
-//! effort, how many prompts the supervisor holds) with `· exp` at its right for an experimental integration
-//! (R-X7A0R). An unsent prompt, a refused submission or command, and a refused attachment each get a warning between
+//! The pinned turn header sits below any red stream banner. It shows the agent's state or the current operation
+//! and plan with elapsed time on the right. The scrolling transcript starts with the experimental notice, then the
+//! model's rows, the `Agent ready` cue, the prompts the supervisor holds and the prompts on their way.
+//!
+//! The upload strip, recording controls and ask bar (R-N40W8) each have their own space above the editor so they
+//! never cover the newest rows. Once the agent takes no more prompts a calm line replaces the editor beside any
+//! remaining chips. Below that the status line shows mode, model, effort and queue count with `· exp` on the right
+//! for an experimental integration (R-X7A0R).
+//!
+//! An unsent prompt, a refused submission or command, and a refused attachment each get a warning between
 //! the ask bar and editor (or the closed line), in that order, below the upload strip, and `/clear`'s notes follow them
 //! there. None takes another's place, so a refusal never hides the only note naming a prompt that may not have gone
-//! (R-A70GF). The ask bar, warnings, notes and editor share the slash menu's anchor, so the menu opens above all of
+//! (R-A70GF). Voice controls, the ask bar, warnings, notes and editor share the slash menu's anchor, so it opens above
 //! them and closes when the editor goes.
 //!
 //! Each of these that is status text reaches assistive technology (R-R6TZG). The turn header is a label named by its
@@ -415,7 +417,7 @@ pub(crate) const HEADER_STARTING: HeaderState = HeaderState {
 };
 pub(crate) const HEADER_READY: HeaderState = HeaderState {
     glyph: Some(HEADER_READY_GLYPH),
-    words: "ready",
+    words: "Ready",
 };
 pub(crate) const HEADER_FAILED: HeaderState = HeaderState {
     glyph: Some("✕"),
@@ -430,7 +432,7 @@ pub(crate) const HEADER_ENDED: HeaderState = HeaderState {
     words: "ended",
 };
 
-/// The ready cue row's gutter glyph, the one `● ready` in the header leads with.
+/// The ready cue row's gutter glyph, the one `● Ready` in the header leads with.
 const HEADER_READY_GLYPH: &str = "●";
 
 /// What the turn header shows now ([`DirectAgentView::header_state`]), in the parts its drawing and its accessible name
@@ -442,7 +444,7 @@ struct HeaderLine {
     /// The count goes outside the part a long title can truncate.
     more: String,
     /// The running turn keeps its number even when its start is unknown or a gap cost us the clock.
-    /// A narrow pane can leave out the number on screen while the accessible name keeps it.
+    /// Only the accessible name includes the number.
     running: Option<(u64, Option<String>)>,
     tone: Tone,
 }
@@ -777,6 +779,9 @@ const ASK_DETAIL_LINES: f32 = 12.;
 /// lines, the chip row 27 px and the slot the upload strip and the slash menu share 44 px ([`STRIP_ROOM`]). That
 /// leaves about 145 px for the permission buttons, their key hint and the bar's spacing at the narrowest width.
 const ASK_CONTROLS: f32 = 354.;
+
+/// Both edges of the header, editor and status line. A short pane gives this space to approvals.
+const TURN_PADDING: f32 = 2. * (6. + 8. + 6.);
 
 /// The most height, in pixels, the upload strip takes below the transcript: about two of its lines, after which it
 /// scrolls. It is the one slot the editor's budgets ([`ASK_CONTROLS`], `fit_composer`) keep for the strip and the
@@ -1363,6 +1368,8 @@ struct Composer {
     max_rows: usize,
     /// Whether there's room to keep the menu's minimum height above a permission request.
     room_for_menu: bool,
+    /// Whether the draft can keep its position when an approval arrives.
+    room_for_padding: bool,
     _events: Subscription,
 }
 
@@ -5668,7 +5675,7 @@ impl DirectAgentView {
     /// ([`DirectAgentView::header_state`]), the plan's progress stays dim.
     ///
     /// A status would announce every turn and plan step over the transcript. Keep the header a label
-    /// with a stable accessible name across ticks. The suffix has a separate label for
+    /// with a stable accessible name across ticks. The clock has a separate label for
     /// reading the current count on demand (R-R6TZG). The closed line announces the end of the run.
     fn turn_header(&self, header: HeaderLine) -> AnyElement {
         let HeaderLine {
@@ -5678,9 +5685,9 @@ impl DirectAgentView {
             running,
             tone,
         } = header;
-        let plan = self
-            .transcript
-            .plan_progress()
+        let plan = running
+            .as_ref()
+            .and_then(|_| self.transcript.plan_progress())
             .map(|(done, total)| format!(" · plan {done}/{total}"))
             .unwrap_or_default();
         let prefix = running
@@ -5689,24 +5696,20 @@ impl DirectAgentView {
             .unwrap_or_default();
         let name = words
             .clone()
-            .prepend_text(prefix.clone())
+            .prepend_text(prefix)
             .text(format!("{more}{plan}"))
             .accessible_name();
         let shown = match glyph {
             Some(glyph) => words.prepend_text(format!("{glyph} ")),
             None => words,
         };
-        let suffix = match &running {
-            Some((_, Some(clock))) => format!("{more} {clock}{plan}"),
-            Some((_, None)) => format!("{more}{plan}"),
-            None => plan,
-        };
+        let suffix = format!("{more}{plan}");
+        let clock = running.and_then(|(_, clock)| clock);
         let metrics = self.metrics;
-        let cells = suffix.chars().count() + "wait…".chars().count();
-        let time = running
-            .as_ref()
-            .and_then(|(_, clock)| clock.as_ref())
-            .map(|clock| format!("Turn elapsed {clock}"));
+        // Leave one cell between the plan and the clock even when the action fills its slot.
+        let cells = suffix.chars().count()
+            + "● wait…".chars().count()
+            + clock.as_ref().map_or(0, |clock| clock.len() + 1);
         let content = div()
             .size_full()
             .flex()
@@ -5715,21 +5718,13 @@ impl DirectAgentView {
             .line_height(metrics.line_height())
             .text_color(tone_color(Tone::Dim))
             .text_size(metrics.font_size());
-        // Truncate the action first. Drop the visual turn number if it would crowd out even the first few letters
-        // of the action, then reduce the font only if those letters and the suffix still don't fit. The accessible
-        // name keeps both in full. Use the current frame's width so resizing never paints a clipped clock.
+        // The action gives up width first. Reduce the size only if even its first few letters would disappear.
+        // Use this frame's width so resizing never paints a clipped clock.
         let fitted = canvas(
             move |bounds, window, cx| {
                 let needed = metrics.char_width() * cells as f32;
-                let shown = if needed + metrics.char_width() * prefix.chars().count() as f32
-                    <= bounds.size.width
-                {
-                    shown.prepend_text(prefix)
-                } else {
-                    shown
-                };
                 let mut line = content
-                    .when(running.is_some() && needed > bounds.size.width, |line| {
+                    .when(needed > bounds.size.width, |line| {
                         let scale = f32::from(bounds.size.width) / f32::from(needed);
                         // Resizing through fractional sizes would keep a glyph atlas entry for each one (R-WNZFC).
                         let points = (metrics.font_size() * scale).floor();
@@ -5739,19 +5734,22 @@ impl DirectAgentView {
                         div()
                             .min_w_0()
                             .truncate()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(tone_color(tone))
                             .child(shown.named_by_parent()),
                     )
                     .when(!suffix.is_empty(), |line| {
-                        line.child(
+                        line.child(div().flex_none().whitespace_nowrap().child(suffix))
+                    })
+                    .when_some(clock, |line, clock| {
+                        line.child(div().flex_1()).child(
                             div()
                                 .id("direct-agent-turn-time")
                                 .flex_none()
                                 .whitespace_nowrap()
-                                .when_some(time, |tail, name| {
-                                    tail.role(Role::Label).aria_label(name)
-                                })
-                                .child(suffix),
+                                .role(Role::Label)
+                                .aria_label(format!("Turn elapsed {clock}"))
+                                .child(format!(" {clock}")),
                         )
                     })
                     .into_any_element();
@@ -5777,6 +5775,9 @@ impl DirectAgentView {
             .aria_label(name)
             .flex_none()
             .px(px(PANE_PADDING))
+            .when(self.use_padding(), |line| line.py(px(6.)))
+            .border_b_1()
+            .border_color(tone_color(Tone::Dim).opacity(0.3))
             .child(fitted)
             .into_any_element()
     }
@@ -5784,9 +5785,8 @@ impl DirectAgentView {
     /// The turn header's state and its tone, the first that applies (see "Startup" in the module docs): `connecting…`
     /// until the attachment is live (or before any snapshot said a phase), `ended` once the agent ended (ahead of the
     /// phase, so a Stop during startup reads as ended), then the phase's own words while it is not ready, the running
-    /// turn, `● ready` while the current run has had no turn, and `turn N done` between turns. The phase comes ahead of
-    /// the turns, so a Restart starting with a carried transcript says it is starting, not that its last turn is done.
-    /// The starting glyph is static, so it needs no ticker and no reduced-motion rule.
+    /// turn, then `● Ready` before and between turns. Static glyphs distinguish work from an approval without
+    /// needing another ticker.
     ///
     /// Only a running turn shows an operation. The harness can announce a call before it starts executing.
     /// Use the drawer's action word and first line without claiming that any two calls are running in parallel.
@@ -5807,7 +5807,9 @@ impl DirectAgentView {
         if let Some(turn) = self.transcript.turn() {
             let words = HostSentence::new(TURN_STATE_ID);
             let mut more = String::new();
-            let words = match self.transcript.operation() {
+            let operation = self.transcript.operation();
+            let waiting = matches!(operation, Operation::Waiting);
+            let words = match operation {
                 Operation::Waiting => words.text("waiting for your answer"),
                 Operation::Tool { call, more: others } => {
                     if others > 0 {
@@ -5828,7 +5830,7 @@ impl DirectAgentView {
                 Operation::Working => words.text("working"),
             };
             return HeaderLine {
-                glyph: None,
+                glyph: Some(if waiting { "◆" } else { "●" }),
                 words,
                 more,
                 running: Some((
@@ -5839,19 +5841,10 @@ impl DirectAgentView {
                         elapsed(turn.started_at_ms, self.drawn_at)
                     },
                 )),
-                tone: Tone::Dim,
+                tone: if waiting { Tone::Warning } else { Tone::Prompt },
             };
         }
-        match self.transcript.last_turn() {
-            Some(last) if !self.transcript.fresh_run() => HeaderLine {
-                glyph: None,
-                words: HostSentence::new(TURN_STATE_ID).text(format!("turn {last} done")),
-                more: String::new(),
-                running: None,
-                tone: Tone::Dim,
-            },
-            _ => HeaderLine::state(HEADER_READY, Tone::Added),
-        }
+        HeaderLine::state(HEADER_READY, Tone::Added)
     }
 
     /// The `›` gutter's tone: dim until the agent is ready, then the prompt's.
@@ -6010,7 +6003,10 @@ impl DirectAgentView {
                     &rendered.details,
                     Role::Region,
                     "Permission details".into(),
-                    Ring::default(),
+                    Ring {
+                        ink: Some(theme::DARK.accent),
+                        ..Ring::default()
+                    },
                     window,
                     cx,
                 )
@@ -6042,6 +6038,7 @@ impl DirectAgentView {
                     compact_width(window, key.clone().into()) + px(6.)
                 });
             let view = cx.weak_entity();
+            let primary = index == pick && !draft;
             let button = Button::new(
                 format!("{ASK_OPTION_ID}-{identity}"),
                 label,
@@ -6049,6 +6046,7 @@ impl DirectAgentView {
                 Role::Button,
             )
             // The key hint is drawn beside the label, outside the button's name: the name stays the agent's option.
+            .on_dark(true)
             .content(
                 div()
                     .flex()
@@ -6058,12 +6056,14 @@ impl DirectAgentView {
                     .children(key.map(|key| {
                         div()
                             .flex_none()
-                            .text_color(tone_color(Tone::Dim))
+                            .when(!primary || busy, |key| {
+                                key.text_color(theme::color(theme::DARK.fg_dim))
+                            })
                             .child(key)
                     }))
                     .child(div().min_w_0().child(sentence.named_by_parent())),
             )
-            .tier(if index == pick && !draft {
+            .tier(if primary {
                 Tier::Primary
             } else {
                 Tier::Neutral
@@ -6116,10 +6116,11 @@ impl DirectAgentView {
                 .flex_col()
                 .gap(px(4.))
                 .px(px(PANE_PADDING))
-                .py(px(4.))
-                .when(self.clear_refusal.is_some(), |bar| bar.py(px(2.)))
+                // The three pane rules share the ask bar's old padding budget at the minimum window.
+                .py(px(2.))
+                .when(self.clear_refusal.is_some(), |bar| bar.py(px(0.)))
                 .border_t_1()
-                .border_color(tone_color(Tone::Dim))
+                .border_color(warning)
                 .child(request)
                 .child(focus::scroll_region(
                     scroll_from_controls(list, scroll),
@@ -6178,6 +6179,7 @@ impl DirectAgentView {
                 state,
                 max_rows: TextInputState::COMPOSER_MAX_ROWS,
                 room_for_menu: true,
+                room_for_padding: false,
                 _events: events,
             });
             // Focus that reached the view before its editor existed goes on now.
@@ -6232,6 +6234,10 @@ impl DirectAgentView {
                 .flex()
                 .flex_col()
                 .px(px(PANE_PADDING))
+                .when(self.use_padding(), |editor| editor.py(px(8.)))
+                .border_t_1()
+                .border_b_1()
+                .border_color(tone_color(Tone::Dim).opacity(0.3))
                 .children(self.chip_list(window, cx))
                 .child(
                     div()
@@ -6242,6 +6248,7 @@ impl DirectAgentView {
                             div()
                                 .flex_none()
                                 .w(self.gutter())
+                                .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(tone_color(gutter_tone))
                                 .child(Mark::Prompt.glyph()),
                         )
@@ -6249,6 +6256,12 @@ impl DirectAgentView {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Keep the draft and transcript in place during approvals whenever the fixed controls fit.
+    fn use_padding(&self) -> bool {
+        self.transcript.ask().is_none()
+            || self.composer.as_ref().is_some_and(|c| c.room_for_padding)
     }
 
     /// Fit a long draft to the whole pane less any voice status. Basing the cap on the remaining transcript
@@ -6268,10 +6281,16 @@ impl DirectAgentView {
         // Without a request, budget 274 px for eight 17 px warning lines (see `ASK_CONTROLS`), three chip rows
         // (85 px) and the slot the upload strip and the menu share (44 px, `STRIP_ROOM`). Allow two terminal lines for
         // the header and one for the status, plus at least one for the request's scrolling text when it is up.
+        // Four reserved lines plus one for the draft must fit before keeping the extra padding.
+        let roomy = height >= px(ASK_CONTROLS + TURN_PADDING) + self.metrics.line_height() * 5.;
+        if composer.room_for_padding != roomy {
+            composer.room_for_padding = roomy;
+            cx.notify();
+        }
         let (controls, lines) = if self.transcript.ask().is_some() {
-            (ASK_CONTROLS, 4)
+            (ASK_CONTROLS + if roomy { TURN_PADDING } else { 0. }, 4)
         } else {
-            (274., 3)
+            (274. + 3. + TURN_PADDING, 3)
         };
         let rows = ((height - px(controls)) / self.metrics.line_height()) as usize;
         let max_rows = rows
@@ -6333,6 +6352,7 @@ impl DirectAgentView {
                 Role::Button,
             )
             // Leave the × visible even at the pane's 320 px floor, with room for the gutter and button padding.
+            .on_dark(true)
             .content(
                 div()
                     .flex()
@@ -6430,6 +6450,7 @@ impl DirectAgentView {
             .flex()
             .flex_row()
             .px(px(PANE_PADDING))
+            .when(self.use_padding(), |line| line.py(px(6.)))
             .text_size(self.secondary_size())
             .text_color(tone_color(Tone::Dim))
             .child(div().flex_1().min_w_0().truncate().child(sentence))
@@ -6482,12 +6503,11 @@ impl DirectAgentView {
         let line = || {
             div()
                 .flex_none()
-                // A request can arrive during startup while a refused /clear and the attachment
-                // warning are both pinned. Give both warnings the same compact line height so a
-                // large terminal font doesn't push the permission buttons into the editor.
-                .when(self.transcript.ask().is_some(), |line| {
-                    line.text_size(theme::metrics::TEXT_MD).line_height(px(17.))
-                })
+                // Like the attachment warning, these notes keep their control size.
+                // A startup approval can arrive while both warnings are pinned, and
+                // changing their line height would move the draft at large zoom.
+                .text_size(theme::metrics::TEXT_MD)
+                .line_height(px(17.))
                 .px(px(PANE_PADDING))
                 .text_color(tone_color(Tone::Warning))
         };
@@ -7064,7 +7084,10 @@ impl Render for DirectAgentView {
                 &self.scroll,
                 Role::Region,
                 TRANSCRIPT_STOP_LABEL.into(),
-                Ring::default(),
+                Ring {
+                    ink: Some(theme::DARK.accent),
+                    ..Ring::default()
+                },
                 window,
                 cx,
             )
@@ -7087,6 +7110,7 @@ impl Render for DirectAgentView {
                         HoverHelp::tooltip("Jump to latest output"),
                         Role::Button,
                     )
+                    .on_dark(true)
                     .tier(Tier::Neutral)
                     .compact()
                     .on_click(move |_, _, cx| {
@@ -7108,6 +7132,9 @@ impl Render for DirectAgentView {
                 .aria_label(closed.line())
                 .flex_none()
                 .px(px(PANE_PADDING))
+                .py(px(6.))
+                .border_t_1()
+                .border_color(tone_color(Tone::Dim).opacity(0.3))
                 .text_color(tone_color(Tone::Dim))
                 .child(closed.line())
         });

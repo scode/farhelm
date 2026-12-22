@@ -76,6 +76,7 @@ const LINE_HEIGHT: f32 = 1.6;
 /// text. So is the face ([`ScrollBox::monospace`]).
 #[derive(IntoElement)]
 pub struct ScrollBox {
+    on_dark: bool,
     id: SharedString,
     label: SharedString,
     help: HoverHelp,
@@ -87,6 +88,13 @@ pub struct ScrollBox {
 }
 
 impl ScrollBox {
+    /// Keep the fill, ink and keyboard ring legible on a surface that stays dark
+    /// when the rest of the window switches to light appearance.
+    pub(crate) fn on_dark(mut self, on_dark: bool) -> Self {
+        self.on_dark = on_dark;
+        self
+    }
+
     /// A box around `content`, labelled `label` (its accessible name, such as "Initial prompt") with hover help `help`.
     /// `role` is what assistive technology and the test bridge see: [`Role::Region`], as the old box's `role="region"`.
     /// Content holding host values draws them through the host-text element, as everywhere.
@@ -106,6 +114,7 @@ impl ScrollBox {
             min_height: None,
             max_height: None,
             monospace: false,
+            on_dark: false,
         }
     }
 
@@ -135,7 +144,11 @@ impl ScrollBox {
 
 impl RenderOnce for ScrollBox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let palette = theme::palette(cx);
+        let palette = if self.on_dark {
+            &theme::DARK
+        } else {
+            theme::palette(cx)
+        };
         let scroll = scroll_handle(format!("{}-scroll", self.id), window, cx);
         let scroller = div()
             .id(ElementId::Name(format!("{}-scroller", self.id).into()))
@@ -176,6 +189,7 @@ impl RenderOnce for ScrollBox {
             super::with_hover_help(stop, &self.id, &self.help, true, Some(&handle), window, cx);
         // The ring covers the one-pixel border and one pixel inside it, as the old outline two pixels in did.
         let ring = Ring {
+            ink: Some(palette.accent),
             inset_x: px(-1.),
             inset_y: px(-1.),
             radius: metrics::RADIUS_SM,

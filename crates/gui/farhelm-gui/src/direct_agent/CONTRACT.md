@@ -67,9 +67,10 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   group (R-W4Y0S). Other calls stay open. Click to expand or collapse a 12-line preview. A folded row takes one line,
   cut with `…`, and shows its whole first title line once open. A turn's start draws no row. Answered asks leave one
   line, queued/`sending…` rows show host-queued and in-flight prompts, startup notices hide on ready/lost, and closed
-  surfaces replace the editor with a calm status line. A ready agent's running turn shows the current operation on one
-  line. Shrink permission details before scrolling options to keep the draft visible. For R-3WY57's reply ages and live
-  and frozen turn, tool and approval times, use one shared clock at a time and expose values on demand (detail).
+  surfaces replace the editor with a calm status line. A ready agent's header shows a running turn's current operation
+  on one line, else `● Ready`. Shrink permission details before scrolling options to keep the draft visible. For
+  R-3WY57's reply ages and live and frozen turn, tool and approval times, use one shared clock at a time and expose
+  values on demand (detail).
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9: on macOS, remote loopback links require visible tunnel hover at press (a click
@@ -462,17 +463,17 @@ and one on its way shows `sending…` until its echo, the queue update that list
 
 Startup (R-0STE1): the header reads `connecting…` while an attachment catches up, then `ended` once the agent exits, and
 otherwise follows the phase: `◐ starting…` (even while a launch prompt's turn already runs), `✕ setup failed`, or
-`✕ agent connection lost`, and for a ready agent the turn's own header while a turn runs or once the run has had one,
-else `● ready` (a prompt waiting or on its way does not change it); the `›` gutter is dim until the agent is ready; the
-`Agent ready` row shows while the attachment is live, the agent ready and still running, its run has had no turn, and no
-prompt is queued, held, on its way, or relayed without its turn's start yet. So when a launch prompt's turn starts
-before the move to ready (R-6A50T), neither shows. The current run starts after the last Restart separator; prompts a
-load replays as it starts are no turn of it (R-6A50T), and a finished turn counts though its start was cut away. A turn
-seen counts for the rest of the run while the attachment lasts, whatever the transcript bound drops; a rebuild counts
-from what its snapshot holds (the kept transcript and any running turn), so a reattach whose snapshot holds no turn of
-the run, and a `/clear`'s new conversation, show `● ready` again once the agent is ready, and the row too under its
-conditions: the conversation on screen has had no turn. Its checkout-preparation notices (R-20EX4) hide once the agent
-is ready or lost, and an earlier run's always do.
+`✕ agent connection lost`, and for a ready agent the turn's own header while a turn runs, else `● Ready`, before and
+after turns alike (a prompt waiting or on its way does not change it); the `›` gutter is dim until the agent is ready;
+the `Agent ready` row shows while the attachment is live, the agent ready and still running, the conversation on screen
+has had no turn, and no prompt is queued, held, on its way, or relayed without its turn's start yet. So when a launch
+prompt's turn starts before the move to ready (R-6A50T), once ready the header shows that turn if still running and the
+row never appears. The current run starts after the last Restart separator; prompts a load replays as it starts are no
+turn of it (R-6A50T), and a finished turn counts though its start was cut away. A turn seen counts for the rest of the
+run while the attachment lasts, whatever the transcript bound drops; a rebuild counts from what its snapshot holds (the
+kept transcript and any running turn), so a reattach whose snapshot holds no turn of the run, and a `/clear`'s new
+conversation, show the row again once the agent is ready, under its conditions: the conversation on screen has had no
+turn. Its checkout-preparation notices (R-20EX4) hide once the agent is ready or lost, and an earlier run's always do.
 
 Only for a ready agent with a running turn, show the operation on one line in this order (R-P2FZ3).
 
@@ -483,8 +484,8 @@ Only for a ready agent with a running turn, show the operation on one line in th
   signal (`OutputLost`, `TurnUncertain`, R-MG4R6) invalidates earlier activity until fresh evidence arrives. Count the
   other distinct unfinished calls as `(+N more)`. A tool announcement alone establishes neither execution nor
   parallelism. Truncate the action as needed so the count, elapsed clock and `plan n/m` fit even at the pane's 320 px
-  floor. If the action would disappear, omit the turn number on screen before reducing the header's text size. Keep the
-  turn number in the accessible name.
+  floor. If the action would still disappear, reduce the header's text size. The turn number is only in the accessible
+  name.
 - Show `thinking` only while a thought is the open turn's newest activity. A reply, gap or later tool event, including
   an update or finish applied in place to an earlier row, ends that indication. Plan updates and ordinary notices don't
   interrupt a thought.
@@ -525,6 +526,8 @@ test:transcript.rs::thinking_tracks_the_newest_activity_even_when_a_finish_edits
 test:transcript.rs::the_latest_unfinished_call_needs_evidence_after_a_gap,
 test:tests.rs::ask_details_shrink_before_wrapped_buttons_in_a_minimum_window,
 test:tests.rs::ask_details_shrink_before_wrapped_buttons_while_recording,
+test:tests.rs::a_roomy_pane_keeps_the_draft_in_place_during_approval,
+test:tests.rs::voice_handoff_keeps_the_draft_visible_at_the_pane_floor,
 test:tests.rs::a_startup_ask_fits_beside_both_draft_warnings,
 test:tests.rs::a_startup_ask_fits_beside_both_draft_warnings_while_recording,
 test:tests.rs::ask_oversized_answer_stays_readable_without_blocking_the_other_answers,

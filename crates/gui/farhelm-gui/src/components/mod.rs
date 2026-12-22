@@ -591,6 +591,9 @@ const PAGE_SHARE: f32 = 0.875;
 /// old full-width region's did ([`DialogFrame::notices_stop`]).
 #[derive(Default)]
 pub(crate) struct Ring {
+    /// Stops on a permanently dark surface need the dark accent even in a light window.
+    /// Elsewhere the ring follows the window's appearance.
+    pub(crate) ink: Option<theme::Token>,
     pub(crate) inset_x: Pixels,
     pub(crate) inset_y: Pixels,
     pub(crate) radius: Pixels,
@@ -659,7 +662,7 @@ pub(crate) fn focus_stop(
                         right: ring.inset_x,
                         bottom: ring.inset_y,
                     },
-                    palette.accent,
+                    ring.ink.unwrap_or(palette.accent),
                 )
                 .debug_selector(|| format!("{id}-ring"))
                 .rounded(ring.radius),

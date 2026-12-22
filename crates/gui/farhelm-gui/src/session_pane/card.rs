@@ -558,6 +558,7 @@ pub(crate) fn draw(
     // the keyboard's ring over the card's own edge. A press on the card's own space takes focus there, as home would
     // anyway; its buttons take their presses first.
     let ring = Ring {
+        ink: None,
         inset_x: px(0.),
         inset_y: px(0.),
         radius: metrics::RADIUS_SM,
