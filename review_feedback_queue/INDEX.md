@@ -34,11 +34,6 @@ consequences.
   `entry.direct`'s socket, and `entry_evidence` returns `Absent` on unadopted launches, letting reload drop host
   tracking, mint a `failed-before-host` Delete token, and publish `agent_ended: true` (bypassing Uninstall).
 
-- [`trailing-bulk-modal-silently-switches-failed-run.md`](trailing-bulk-modal-silently-switches-failed-run.md) —
-  `SessionList::reconcile_bulk_question` handles a changed `failed_run` by calling `Prompt::reword`, which re-arms
-  Confirm with the new `failed_run` after one ~16 ms frame even when the modal's pixels are identical (borderline with
-  `R-5939G`/`R-45WFZ`).
-
 - [`trailing-terminal-tab-switch-preserves-link-press.md`](trailing-terminal-tab-switch-preserves-link-press.md) —
   `TerminalSet::show_tab` calls `tab_hidden` only on `DirectAgentView`, leaving an `AttachedTerminal`'s `link_press`
   active while hidden so a later release after switching back can open a tunnel or OSC 8 link without a visible preview.

@@ -151,7 +151,7 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   suspension, post-Stop recovery and the neutral deadline notice.
 - R-5939G: Beyond R-9BG71, Stop and Stop-and-suspend guard no-tabs and ended-agent independently, non-ended direct
   Errors pin the snapshot's failed run across Stop/Delete/Replace (even with confirmations skipped), and a run or
-  ended-state change requires a fresh action or bulk answer (detail).
+  ended-state change requires a fresh action or bulk answer (accepted same-text bulk re-arming gap in detail).
 - R-M29V6: Plain Replace asks the shared YOLO question; its guarded answer sends the existing Replace-with request with
   the original host incarnation, the Delete guard and a Guarded permission selection.
 - R-GR8HA: The guarded Replace answer reads the source's title and directory from the current listing when answered: a
@@ -487,7 +487,11 @@ identified, even when the new run shows the same Error. Once the row shows the a
 guards and carry no run, Delete and Replace word it as an agent that failed and ended (not one that may still run or
 never started), and a tabless row's Delete from the row menu needs no question, as for any ended session (the header
 Delete still asks, R-PWN9D, and an environment's Delete always asks). A change of run, or of whether the agent is shown
-ended, in an open bulk question requires a fresh answer even when all the words stay the same.
+ended, in an open bulk Stop, Delete, or Stop and suspend question requires a fresh answer even when all the words stay
+the same.
+
+Accepted gap: that fresh answer needs only one frame of the reworded question on screen (R-45WFZ). When a newer run
+failed with the same error text, the user sees no change, and Confirm then carries the newer run (R-G7ACS).
 
 enforced_by: test:lifecycle_tests.rs::stop_asks_only_about_tabs_and_carries_what_its_row_showed,
 test:delete.rs::a_direct_agents_error_row_does_not_promise_that_nothing_runs,
