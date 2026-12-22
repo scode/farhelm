@@ -111,9 +111,12 @@ const FIXED_CONFIG: &[(&str, &str)] = &[
     ("core.excludesFile", "/dev/null"),
     ("commit.gpgSign", "false"),
     ("credential.helper", ""),
-    // Abort an HTTP transfer that stays below 1 KB/s for a minute.
+    // Abort an HTTP transfer that stays below 1 KB/s for five minutes. The clock also runs while the server prepares its
+    // answer, and Cloudflare Artifacts can stay silent for a minute or more before it sends the first byte: with a
+    // limit of 60 seconds, new hosts failed on the first full fetch and on small later ones alike (seen 2026-12-22).
+    // The limit only has to end a dead transfer eventually, so it is set well above that.
     ("http.lowSpeedLimit", "1000"),
-    ("http.lowSpeedTime", "60"),
+    ("http.lowSpeedTime", "300"),
     ("core.symlinks", "false"),
 ];
 
