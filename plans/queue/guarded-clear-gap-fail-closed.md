@@ -273,47 +273,76 @@ checks.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-22 (claim e9e77b).
+### 2026-12-22: answer to a blocked question
 
-### What this is about
+The question, as the executor put it:
 
-In a Guarded Antigravity (ACP) session, `/clear` opens a new conversation and puts it into a mode that asks before
-acting. If some of the agent's output is lost after the new conversation opens but before that setup finishes, Farhelm
-trusts the last mode the agent had reported and sends the prompts waiting for the new conversation. The lost output
-could have said that the switch was refused, or that the agent had left that mode, so a prompt could run without
-approvals in a session started as Guarded. This stays so until the fix lands. It is rare, and no real agent is known to
-have hit it. At triage you decided that the session should fail instead, as it already does when output is lost while it
-starts.
+> Blocked on 2026-12-22 (claim e9e77b).
+>
+> ### What this is about
+>
+> In a Guarded Antigravity (ACP) session, `/clear` opens a new conversation and puts it into a mode that asks before
+> acting. If some of the agent's output is lost after the new conversation opens but before that setup finishes, Farhelm
+> trusts the last mode the agent had reported and sends the prompts waiting for the new conversation. The lost output
+> could have said that the switch was refused, or that the agent had left that mode, so a prompt could run without
+> approvals in a session started as Guarded. This stays so until the fix lands. It is rare, and no real agent is known
+> to have hit it. At triage you decided that the session should fail instead, as it already does when output is lost
+> while it starts.
+>
+> ### Where it stands
+>
+> That is built, reviewed and pushed as a draft PR (#5964), and nothing about the behavior is open. With the change, the
+> session shows this new error and takes no more prompts, and each waiting prompt is dropped with a warning. The user
+> can go on with Replace, or with Restart where the session offers it, which the error does not mention:
+>
+>> Some of the agent's output was lost while the new conversation was set up, so Farhelm could not confirm that it is
+>> Guarded. No prompts will be sent to it.
+>
+> Because that is new text for users, the plan has to pass the user-facing wording review before delivery. That review
+> may only run on Gemini 4 Neon through the Antigravity command-line tool, and the tool is not signed in on the machine
+> this executor runs on. Signing it in needs your account, and the review's rules forbid using another model instead. So
+> this one check has not run.
+>
+> ### The question
+>
+> May this plan be delivered without the wording review, with you accepting the error text above as it is or giving
+> different words? The first and third options below are exceptions to a required review, so they need your own answer.
+>
+> - **Accept the text, or reword it here (recommended).** It is two short sentences, quoted in full above, and this lets
+>   the fix go ahead without the sign-in. The cost is that nobody checks them against the written wording rules unless
+>   you do, and this plan becomes an exception to a required review.
+> - **Keep the review, and sign the Antigravity tool in on the executor machines first.** The next executor then runs it
+>   and delivers. This also helps later plans: any plan that adds or changes text in the app stops at the same point on
+>   a machine without that sign-in. The cost is that this fix, for a rare case, waits for it.
+> - **Allow another model for this one review.** The text still gets an independent check against the wording rules,
+>   with no sign-in needed. The cost is an exception to the rule that no other model may do this review.
+>
+> If you accept the text, all that remains is to write the report and deliver the plan. If you give different words, the
+> next executor first puts them in the PR and reruns the affected tests.
 
-### Where it stands
+The maintainer's answer:
 
-That is built, reviewed and pushed as a draft PR (#5964), and nothing about the behavior is open. With the change, the
-session shows this new error and takes no more prompts, and each waiting prompt is dropped with a warning. The user can
-go on with Replace, or with Restart where the session offers it, which the error does not mention:
+The landing monitor answered this on the maintainer's behalf (`plans/.agents/landing.md`, "Answering blocks").
 
-> Some of the agent's output was lost while the new conversation was set up, so Farhelm could not confirm that it is
-> Guarded. No prompts will be sent to it.
+None of the three options is needed. The required wording review has now run, on Gemini 4 Neon at high effort through
+Antigravity, on a machine where that tool is signed in. It covered the whole of #5964 at commit `49f256fb`. So nothing
+was waived and no other model was used.
 
-Because that is new text for users, the plan has to pass the user-facing wording review before delivery. That review may
-only run on Gemini 4 Neon through the Antigravity command-line tool, and the tool is not signed in on the machine this
-executor runs on. Signing it in needs your account, and the review's rules forbid using another model instead. So this
-one check has not run.
+It had two findings. Take both, in the plan's PR:
 
-### The question
+1. **The new error.** Use this text: "Some of the agent's output was lost while the new conversation was being set up,
+   so Farhelm could not confirm that it is in guarded mode. No prompts will be sent." This says that the setup was still
+   going on. The reviewer wrote "Guarded mode". Use lower case, as the app does elsewhere.
+2. **The warning for each dropped prompt.** When `/clear` fails this way, it says "the agent's session failed to start",
+   which is wrong for a session that was already running. When the failure happens during `/clear`, say "the new
+   conversation could not be set up" instead. Failures while a session starts keep their text. If this turns out to need
+   more than choosing between the two texts where the run fails, leave it out and say so in the report.
 
-May this plan be delivered without the wording review, with you accepting the error text above as it is or giving
-different words? The first and third options below are exceptions to a required review, so they need your own answer.
+Then update and run the affected tests, check that no spec text quotes the old wording, and handle the spec review's
+repeat rule as for any wording fix. The wording review doesn't need to run again for these two texts. If other
+user-visible text changes, it does. In the report, say that the landing monitor ran the review, and what it found. Then
+deliver.
 
-- **Accept the text, or reword it here (recommended).** It is two short sentences, quoted in full above, and this lets
-  the fix go ahead without the sign-in. The cost is that nobody checks them against the written wording rules unless you
-  do, and this plan becomes an exception to a required review.
-- **Keep the review, and sign the Antigravity tool in on the executor machines first.** The next executor then runs it
-  and delivers. This also helps later plans: any plan that adds or changes text in the app stops at the same point on a
-  machine without that sign-in. The cost is that this fix, for a rare case, waits for it.
-- **Allow another model for this one review.** The text still gets an independent check against the wording rules, with
-  no sign-in needed. The cost is an exception to the rule that no other model may do this review.
-
-If you accept the text, all that remains is to write the report and deliver the plan. If you give different words, the
-next executor first puts them in the PR and reruns the affected tests.
+If the maintainer later prefers other words, that is a follow-up, not a reason to stop the plan.
