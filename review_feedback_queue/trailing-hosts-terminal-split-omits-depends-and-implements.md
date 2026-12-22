@@ -15,7 +15,10 @@ Bucket: `other`. From the trailing review of
 `persistent-review`). Source and contract analysis only.
 
 Related open item: `review_feedback_queue/trailing-manifests-omit-grok-and-delete-consent.md` separately tracks omitting
-`destructive-consent` and `sessions-delete` for `R-NNGTQ` on `hosts`/`hosts/terminal`.
+`sessions-delete` for `R-NNGTQ` on `hosts`/`hosts/terminal`, and `destructive-consent` on `hosts`.
+
+Narrowed 2026-12-22: `hosts/terminal/CONTRACT.md` now carries `implements_rules = ["R-9BG71"]`, which settles its
+`destructive-consent` part. The other parts, the `depends` edge and the participant are still missing.
 
 ### hosts -> hosts/terminal split omits hosts -> hosts/terminal depends edge, hosts/terminal implements parts, and SHARED/running-sessions participant
 
@@ -35,8 +38,8 @@ possible_cover: none Caveats: When editing `hosts/terminal.rs` or `hosts/termina
 `SHARED/running-sessions.md`. Similarly, `hosts/agent_client.rs` does not route `hosts/terminal/CONTRACT.md` at all.
 TLDR: Splitting the terminal host runtime into `hosts/terminal` left out three spec-routing edges, so edits to the
 agent-host client (`hosts/agent_client.rs`) miss the child-pinning contract it implements (`R-KQHJK`), and edits to
-`hosts/terminal` (`terminal_process.rs`, `hosts/terminal.rs`) miss several product contracts governing Delete, Restart,
-and destructive consent. Details: In commit 9341d19e04200aec635069311525e008c6272875:
+`hosts/terminal` (`terminal_process.rs`, `hosts/terminal.rs`) miss several product contracts governing Delete and
+Restart. Details: In commit 9341d19e04200aec635069311525e008c6272875:
 
 1. `crates/farhelm-supervisor/src/hosts/CONTRACT.md:3` sets
    `depends = ["crates/agent-host","crates/farhelm-common","crates/farhelm-supervisor/src/procs","crates/terminal-host"]`,
@@ -50,10 +53,9 @@ and destructive consent. Details: In commit 9341d19e04200aec635069311525e008c627
    `implements = ["terminal-core","terminal-tabs","session-status-row","durability-and-upgrades","process-cleanup","session-view"]`,
    omitting product parts whose promises its claimed code (`terminal_process.rs`, `hosts/terminal.rs`) and moved rules
    (`R-T7E3N`, `R-8570K`, `R-NNGTQ`, `R-KQHJK`, `R-2SM19`, `R-21907`, `R-CXYPQ`, `R-7GRHV`) directly govern:
-   `destructive-consent` (`terminal_process.rs:3` probe feeds Delete's consent guard; `R-NNGTQ`), `sessions-delete`
-   (`R-NNGTQ`, `R-KQHJK`), `sessions-restart` (`R-8570K`, `R-NNGTQ`, `R-KQHJK`), `session-creation` (`R-T7E3N`,
-   `R-2SM19`), and `direct-agents` (`R-T7E3N`, `R-8570K`, `R-NNGTQ`, `R-KQHJK`, `R-2SM19`, `R-21907`, `R-CXYPQ`,
-   `R-7GRHV`).
+   `sessions-delete` (`R-NNGTQ`, `R-KQHJK`), `sessions-restart` (`R-8570K`, `R-NNGTQ`, `R-KQHJK`), `session-creation`
+   (`R-T7E3N`, `R-2SM19`), and `direct-agents` (`R-T7E3N`, `R-8570K`, `R-NNGTQ`, `R-KQHJK`, `R-2SM19`, `R-21907`,
+   `R-CXYPQ`, `R-7GRHV`).
 3. `SHARED/running-sessions.md:2` `participants` still lists `crates/farhelm-supervisor/src/hosts` but was not updated
    to add `crates/farhelm-supervisor/src/hosts/terminal`, so running
    `python3 -B scripts/spec-for crates/farhelm-supervisor/src/terminal_process.rs` does not route
@@ -61,8 +63,8 @@ and destructive consent. Details: In commit 9341d19e04200aec635069311525e008c627
 
 How to verify: Run `python3 -B scripts/spec-for crates/farhelm-supervisor/src/hosts/agent_client.rs` (misses
 `hosts/terminal/CONTRACT.md`) and `python3 -B scripts/spec-for crates/farhelm-supervisor/src/terminal_process.rs`
-(misses `SHARED/running-sessions.md`, `CONTRACT/destructive-consent.md`, `CONTRACT/sessions-delete.md`,
-`CONTRACT/sessions-restart.md`, `CONTRACT/session-creation.md`, `CONTRACT/direct-agents.md`).
+(misses `SHARED/running-sessions.md`, `CONTRACT/sessions-delete.md`, `CONTRACT/sessions-restart.md`,
+`CONTRACT/session-creation.md`, `CONTRACT/direct-agents.md`).
 
 Fix: Add `"crates/farhelm-supervisor/src/hosts/terminal"` to `depends` in
 `crates/farhelm-supervisor/src/hosts/CONTRACT.md` (or move `ReportsChild`/`pin_child` to `hosts/` if `hosts` should not

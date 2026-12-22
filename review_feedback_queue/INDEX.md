@@ -18,11 +18,6 @@ consequences.
   107/109 (when Codex matches) or after Take over (when both cleanups fail), leaving retired or previous-helm launch
   credentials active (borderline `highest`/`high`).
 
-- [`trailing-readoption-placeholder-drops-adopted-process.md`](trailing-readoption-placeholder-drops-adopted-process.md)
-  — `HostTerminal::unavailable_again` and `HostTerminal::gone` unconditionally set `placeholder: true`, causing
-  `SessionHosts::end` to discard `adopted_process` and signal or settle whatever now occupies the socket path instead of
-  the adopted host (violating `R-FYA95`).
-
 - [`trailing-tunnel-hint-presentation-clears-while-covered.md`](trailing-tunnel-hint-presentation-clears-while-covered.md)
   — `disclosure::witnessed` schedules `prompt::when_shown` once on the first paint and clears `awaiting_presentation`
   even when that frame was clipped or covered, allowing a later uncovered dirty draw to accept a click before
@@ -95,11 +90,6 @@ consequences.
   — `launcher/search.rs:608` keeps a retired `inputs.harness` active for search scoping on the Agent tab, so typing
   `grok` while replacing or cloning an old Grok session enters `Scope::Model`, hides Grok Build 2.x, and shows "No model
   matches" (borderline `high`/`other`).
-
-- [`trailing-readoption-retry-locks-out-notabs-delete.md`](trailing-readoption-retry-locks-out-notabs-delete.md) — When
-  background re-adoption fails after 1 second, `install_readopted` replaces the adopted main terminal with
-  `unavailable_again` (`placeholder: true`), causing `DeleteGuard::NoTabs` (the only guard the desktop app sends for a
-  0-tab session) to refuse indefinitely.
 
 - [`trailing-direct-agent-top-link-overlay-collision.md`](trailing-direct-agent-top-link-overlay-collision.md) — In
   `DirectAgentView::render`, `body` has no `.overflow_hidden()` and paints `link_message`/`tunnel_notice` before `pill`
@@ -339,8 +329,8 @@ consequences.
 
 - [`trailing-manifests-omit-grok-and-delete-consent.md`](trailing-manifests-omit-grok-and-delete-consent.md) — Spec
   routing: `session_list/CONTRACT.md` omits `harness-grok`, `sessions-restart`, and `crates/farhelm-proto/src/launch`
-  after adding `R-BW23J`, and `hosts/CONTRACT.md` (plus `hosts/terminal/CONTRACT.md`) and `host_handover/CONTRACT.md`
-  omit `destructive-consent` and `sessions-delete` after adding no-tabs Delete rules.
+  after adding `R-BW23J`, `hosts/CONTRACT.md` omits `destructive-consent`, and it, `hosts/terminal/CONTRACT.md` and
+  `host_handover/CONTRACT.md` omit `sessions-delete`, after adding no-tabs Delete rules.
 
 - [`trailing-overlong-id-refuses-prompt-during-clear.md`](trailing-overlong-id-refuses-prompt-during-clear.md) —
   `AcpDriver` refuses `SendPrompt` during an in-flight `/clear` on a restored overlong-ID run

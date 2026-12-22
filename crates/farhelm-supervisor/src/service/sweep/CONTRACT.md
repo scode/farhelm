@@ -1,6 +1,6 @@
 +++
 summary = "Ending sessions: Delete's ordered teardown (every recorded host via records only, never a scan; 60 s budgets per step; viewer verdict ordering; residuals; DeleteSessionOrSeal admission) and process-tree cleanup (marker-union sweep with start-time validation, Stop guards, systemd scopes and their limits, Podman reaping, legacy container removal)."
-depends = ["crates/agent-host","crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/store","crates/terminal-host"]
+depends = ["crates/agent-host","crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/checkouts/trash","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/store","crates/terminal-host"]
 implements = ["process-cleanup","sessions-delete","sessions-lifecycle","destructive-consent","terminal-tabs","environments-containers","environments-sandbox-sessions","attachments","harness-claude","sessions-restart","checkouts-trash","host-operation-waits","session-creation","direct-agents"]
 implements_rules = ["R-RSKP3","R-ZKTPS"]
 
@@ -78,21 +78,23 @@ behind these promises are in this module's INTERNALS.
   place and the other hosts' checked connections through cleanup, and roots and ends verified unheld recorded agent
   hosts without refusing its consent guard over them.
 - R-FECXS: Delete treats a tab runtime like the agent's: pinned child as sweep root, tag's scope named, counted as open
-  while its shell runs, "cannot tell" when unreadable, and neither once a close confirmed its host ended; a verified
-  unheld recorded host whose tag names a tab counts as open while its shell runs and is rooted and ended the same way.
+  while its shell runs, "cannot tell" when unreadable or when it reads gone while the host it adopted may still run, and
+  neither once a close confirmed its host ended; a verified unheld recorded host whose tag names a tab counts as open
+  while its shell runs and is rooted and ended the same way.
 - R-CKFZJ: The startup sweep of the launch directory keeps every host record; a record goes only with its session's
   Delete or a confirmed end of its host.
 - R-M9NRD: A launch record's first line names its format (`farhelm launch host 1`, or `farhelm launch agent-host 1` for
   a directly integrated agent's); a record Delete cannot read or decode makes it refuse and keep the session.
 - R-MARCS: Delete settles every record whose socket no runtime holds, all at once, as a retried create does: first stage
-  waited for then ended by the verified signal.
+  waited for then ended by the verified signal. A handle that kept its adopted process counts as a runtime here
+  (detail).
 - R-FDKYK: When nothing serves a recorded socket, Delete has nothing to end and removes a killed host's leftover socket
   file after re-checking it is gone.
-- R-EEMBV: A recorded socket serving a host whose tag names anything else, or a direct runtime's host whose tag it found
-  foreign or cannot read, makes Delete refuse and touch nothing.
-- R-JTD92: Unusable recorded hosts refuse guarded Delete (unconditional signals known process without root, refusing if
-  unknown); an agent host whose tag this build cannot read, or a refused socket directory (R-9K9QQ), refuses every
-  Delete (detail).
+- R-EEMBV: A recorded socket no runtime holds (R-MARCS) serving a host whose tag names anything else, or a direct
+  runtime's host whose tag it found foreign or cannot read, makes Delete refuse and touch nothing.
+- R-JTD92: Unusable recorded hosts no runtime holds (R-MARCS) refuse guarded Delete (unconditional signals known process
+  without root, refusing if unknown); an agent host whose tag this build cannot read, or a refused socket directory
+  (R-9K9QQ), refuses every Delete (detail).
 - R-FYA95: After sweep, Delete ends terminal and agent hosts by `Shutdown`, counted only once the process or socket is
   gone, else by the verified signal to the adopted process (or, on an unconditional Delete, the known process), never
   targeting a replacement; verified unheld recorded hosts are shut down over their checked connections (detail).
@@ -193,10 +195,12 @@ review
 
 A tab runtime's child, as pinned at adoption, is a sweep root; its tag's scope is named for cleanup; Delete's guard
 counts it as an open tab while its shell runs, and as "cannot tell" when it cannot read its host; and it is ended by the
-same path as the agent's host. A tab's startup placeholder is settled from its record like the rest. A verified recorded
-host whose tag names a tab of this session (`HostRole::Tab`) and that no runtime holds counts as an open tab while its
-shell runs, its running child is pinned as a sweep root over its checked connection, and it is ended over that same
-connection (R-FYA95).
+same path as the agent's host. A tab that reads gone also counts as "cannot tell" while the host process its runtime
+adopted still runs or the process table cannot say, since a missing socket file does not prove its shell ended
+(R-9BG71). A tab's startup placeholder is settled from its record like the rest. A verified recorded host whose tag
+names a tab of this session (`HostRole::Tab`) and that no runtime holds counts as an open tab while its shell runs, its
+running child is pinned as a sweep root over its checked connection, and it is ended over that same connection
+(R-FYA95).
 
 A tab whose close confirmed its host ended (only the sweep after it failed) is neither open nor "cannot tell", even
 while its aborted runtime still reads the host running or unreadable, as the tab strip and Stop's guard agree (R-YDVED,
@@ -205,6 +209,8 @@ R-JGQCF).
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_roots_children_after_failed_agent_and_tab_reconnects,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_refuses_a_tab_that_becomes_unreadable_between_its_checks,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_keeps_a_tabs_adopted_process_through_a_failed_retry_then_gone,
+test:crates/farhelm-supervisor/src/service/session_hosts.rs::a_gone_tab_is_untold_only_while_its_adopted_host_runs,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_runtime_that_becomes_unreadable_is_untold_and_deleted
 
 ### R-CKFZJ: Host records outlive the startup sweep
@@ -240,7 +246,14 @@ recorded first stage is waited for and then ended with the verified signal, so a
 done cannot bind its socket after Delete looked. A socket nothing serves is gone only once no live process names it (a
 forked second stage may still be on its way to binding).
 
-enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::deleting_a_session_fences_its_unbound_recorded_start, review
+A handle that kept the process its runtime adopted after a failed reconnect counts as the runtime holding its socket,
+here and wherever this contract speaks of a host no runtime holds. Its record is not settled, whatever serves the socket
+now is neither read nor judged (R-EEMBV, R-JTD92), and only the adopted process is ended (R-FYA95). Whether a guarded
+Delete may go ahead over it is decided by R-NNGTQ for the main terminal and R-FECXS for a tab.
+
+enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::deleting_a_session_fences_its_unbound_recorded_start,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_after_a_failed_readoption_ends_the_adopted_host_and_no_replacement,
+review
 
 ### R-FDKYK: Nothing at the socket
 
@@ -312,6 +325,7 @@ found by the runtime (which then stops trying it), it makes every Delete refuse 
 connection, the session is kept for a retry.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_after_a_failed_readoption_ends_the_adopted_host_and_no_replacement,
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_the_adopted_host_and_never_one_that_replaced_it,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_stopped_earlier_agent_host_is_guarded_and_then_signalled,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unconditional_delete_signals_its_runtimes_stopped_agent_host,
@@ -388,12 +402,12 @@ enforced_by: review
 ### R-1P2ZG: Undeletable until a person acts
 
 Known gap: these keep a session undeletable until a person deals with them: a record that cannot be read or decoded; a
-record whose socket serves another terminal's host; an unrecorded startup placeholder whose socket is served by an
-unexpected host (R-DMQQK); a recorded host whose process is not known, whose command line the verified signal rejects
-(it does not end with `--socket` and that socket's path), or that survives SIGKILL; a recorded host whose child runs but
-cannot be read to pin it; a recorded agent host whose socket directory is refused (R-9K9QQ), until the directory is
-private again; a recorded agent host no runtime holds answering with a tag this build cannot read or that is not the
-session's, and an agent host whose tag the session's runtime found foreign or cannot read (R-FYA95).
+recorded socket no runtime holds (R-MARCS) serving another terminal's host; an unrecorded startup placeholder whose
+socket is served by an unexpected host (R-DMQQK); a recorded host whose process is not known, whose command line the
+verified signal rejects (it does not end with `--socket` and that socket's path), or that survives SIGKILL; a recorded
+host whose child runs but cannot be read to pin it; a recorded agent host whose socket directory is refused (R-9K9QQ),
+until the directory is private again; a recorded agent host no runtime holds answering with a tag this build cannot read
+or that is not the session's, and an agent host whose tag the session's runtime found foreign or cannot read (R-FYA95).
 
 Even where unconditional Delete could end a known process, the app's Delete or Replace showing no tabs can keep refusing
 while a recorded host is unreadable (R-JTD92, R-9BG71). This includes a main placeholder after a supervisor restart.

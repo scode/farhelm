@@ -24,12 +24,15 @@
 //!   sweep roots as pinned at adoption, their tags' scopes are named, the
 //!   guard counts the ones whose shell runs as open tabs (and one that cannot
 //!   be read as "cannot tell"), and [`SessionHosts::end`] ends them by the
-//!   agent runtime's path. A tab's startup placeholder holds no runtime and
-//!   is settled from its record like the rest. A startup placeholder
-//!   (`hosts::HostTerminal::is_placeholder`, for a host a restarted
-//!   supervisor could not adopt) is no runtime: it holds no connection and
+//!   agent runtime's path. A startup placeholder, the agent's or a tab's
+//!   (`hosts::HostTerminal::is_startup_placeholder`, for a host a restarted
+//!   supervisor could not adopt), is no runtime: it holds no connection and
 //!   adopted no process, so its socket is settled from the session's launch
-//!   record like the rest. A placeholder no record names has nothing but
+//!   record like the rest. A handle left by a failed re-adoption holds no
+//!   connection either, but it kept the process its runtime adopted, so it
+//!   counts as that runtime here: its record is not settled, whatever serves
+//!   its socket now is not looked at, and only the adopted process is ended
+//!   (R-MARCS, R-FYA95). A startup placeholder no record names has nothing but
 //!   its host's tag to tie the socket to the session: a host there whose
 //!   tag names the session is taken as a recorded one of the session
 //!   would be, a socket nothing serves is gone, and anything else (another
@@ -67,9 +70,11 @@
 //!   known (the connection's peer credentials, or the process naming the
 //!   socket): a guarded Delete cannot tell what runs there and refuses; an
 //!   unconditional one, after the sweep, ends that process with the
-//!   verified signal, without connecting again. Unless a prior runtime pinned
-//!   its child (retained through failed retries), it has no sweep root: its
-//!   program is reached by the marker sweep, the scope kill and its hangup.
+//!   verified signal, without connecting again. It gives no sweep root of its
+//!   own, so its program is reached by the marker sweep, the scope kill and
+//!   its hangup. The exception is a runtime that pinned the child but no host
+//!   process, because the platform named no peer: its handle is a startup
+//!   placeholder once a retry failed, and still gives that child as a root.
 //!   A host that answers with a valid `Info` but a tag this build cannot
 //!   read is treated the same way rather than shut down over the
 //!   connection: nothing but the socket's name would tie it to the record,
@@ -97,8 +102,8 @@
 //! still run.
 //!
 //! What keeps a session undeletable until a person deals with it: a record
-//! that cannot be read or decoded; a record whose socket serves another
-//! terminal's host; a recorded host whose process is not known, whose
+//! that cannot be read or decoded; a recorded socket no runtime holds (in
+//! the sense above, R-MARCS) serving another terminal's host; a recorded host whose process is not known, whose
 //! command line the verified signal rejects (it does not end with
 //! `--socket` and this socket's path), or that survives SIGKILL; a
 //! recorded host whose child runs but cannot be read to pin it as a root;
@@ -337,10 +342,17 @@ pub(crate) struct SessionHosts {
     /// The agent hosts the session's direct-agent launch records name,
     /// every one checked before teardown (R-QNMRT).
     agent_hosts: Vec<RecordedAgentHost>,
-    /// The session's tab runtimes (not startup placeholders), whose records
-    /// were left to them, as the agent's runtime's is.
+    /// The session's tab runtimes, whose records were left to them, as the
+    /// agent's runtime's is. A handle a failed re-adoption left is here too:
+    /// it kept the process its runtime adopted, and that is what
+    /// [`Self::end`] ends.
     tabs: Vec<HostTab>,
-    /// Failed retries retain child roots for Delete; their hosts are settled from records.
+    /// The session's tabs that are startup placeholders
+    /// ([`HostTerminal::is_startup_placeholder`]), whose hosts were settled
+    /// into `hosts` from their records. Kept for their containment
+    /// selection ([`Self::add_tab_scopes`]), and for the child root of a tab
+    /// whose runtime pinned its child but never learned its host process
+    /// ([`Self::sweep_roots`]).
     placeholder_tabs: Vec<HostTab>,
     /// The budget [`Self::end`] gets for ending the hosts, counted from
     /// when it starts: the same length as settling's own, which it does not
@@ -389,20 +401,24 @@ impl Supervisor {
         budget: Duration,
     ) -> anyhow::Result<SessionHosts> {
         let deadline = tokio::time::Instant::now() + budget;
-        // A startup placeholder (`HostTerminal::is_placeholder`) holds no
-        // connection and adopted no process: its socket is settled from the
-        // session's record like any other, so that a recorded first stage is
-        // fenced and only a host the record names is ended. One that no
-        // record names is settled by its host's tag alone, below.
+        // A startup placeholder (`HostTerminal::is_startup_placeholder`)
+        // holds no connection and adopted no process: its socket is settled
+        // from the session's record like any other, so that a recorded first
+        // stage is fenced and only a host the record names is ended. One that
+        // no record names is settled by its host's tag alone, below. A handle
+        // that kept its adopted process after a failed re-adoption holds its
+        // socket like a runtime (R-MARCS): settling it would judge whatever
+        // serves the socket now, which may be a replacement.
         let (held, placeholder) = match agent {
-            Some(host) if host.is_placeholder() => (None, Some(host)),
+            Some(host) if host.is_startup_placeholder() => (None, Some(host)),
             Some(host) => (host.socket().file_name().map(ToOwned::to_owned), None),
             None => (None, None),
         };
         // A tab's runtime holds its host as the agent's does; a tab's
-        // placeholder, like the agent's, is settled from its record.
-        let (placeholder_tabs, tabs): (Vec<HostTab>, Vec<HostTab>) =
-            tabs.into_iter().partition(|tab| tab.host.is_placeholder());
+        // startup placeholder, like the agent's, is settled from its record.
+        let (placeholder_tabs, tabs): (Vec<HostTab>, Vec<HostTab>) = tabs
+            .into_iter()
+            .partition(|tab| tab.host.is_startup_placeholder());
         let held_tabs: Vec<&std::ffi::OsStr> = tabs
             .iter()
             .filter_map(|tab| tab.host.socket().file_name())
@@ -838,11 +854,12 @@ impl SessionHosts {
         let mut roots = HostSweepRoots::default();
         for tab in self.tabs.iter().chain(&self.placeholder_tabs) {
             let status = tab.host.status();
-            // A placeholder can retain a pinned child after a failed
-            // reconnect. The guard relied on its launch record to
-            // settle the host because the placeholder can't answer.
+            // A startup placeholder can never answer, so the guard settled
+            // its host from the launch record instead and counted what it
+            // found. Nothing settled the host of any other tab, one whose
+            // re-adoption failed included, so an unreadable one refuses.
             if guarded
-                && !tab.host.is_placeholder()
+                && !tab.host.is_startup_placeholder()
                 && let Liveness::Unavailable { reason, .. } = &status.liveness
             {
                 anyhow::bail!(
@@ -969,6 +986,13 @@ impl SessionHosts {
     /// the tab strip already hides it. Refusing over it would block Delete on
     /// a tab the user cannot see until the reap's retry succeeds, as
     /// [`Self::live_tabs`] avoids for the open count (R-FECXS).
+    ///
+    /// A tab that reads gone is asked about while the host process its
+    /// runtime adopted still runs. A re-adoption calls a tab gone when its
+    /// socket file is missing, without looking for a process, and Delete
+    /// does not settle such a tab's record (it would have found the process).
+    /// So its shell may still run, unseen by the user (R-FECXS). The refusal
+    /// lasts until the reap's close of the tab has ended the host.
     pub(crate) fn untold(&self) -> Option<String> {
         self.hosts
             .iter()
@@ -988,6 +1012,20 @@ impl SessionHosts {
                          is still running cannot be told",
                         tab.tab_id
                     )),
+                    // An unreadable process table cannot say it ended.
+                    Liveness::Gone
+                        if tab
+                            .host
+                            .adopted_process()
+                            .is_some_and(|host| host.is_running().unwrap_or(true)) =>
+                    {
+                        // No tab id: the app hides this tab and never shows ids.
+                        Some(
+                            "Farhelm lost its connection to a terminal tab and cannot tell \
+                             whether its shell is still running"
+                                .to_owned(),
+                        )
+                    }
                     Liveness::Running { .. } | Liveness::Exited { .. } | Liveness::Gone => None,
                 })
             })
@@ -1100,14 +1138,15 @@ impl SessionHosts {
         type Ending<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
         let mut sockets: Vec<PathBuf> = Vec::new();
         let mut endings: Vec<Ending<'_>> = Vec::new();
-        // A placeholder holds no host: `Supervisor::session_hosts` settled
-        // its socket into `self.hosts` (from the record naming it, or by its
-        // host's tag when none does) or refused, and it is ended from there
-        // below. One whose socket is not there was never settled, and is
-        // never ended (or signalled) on the strength of the placeholder
-        // alone: refuse instead.
+        // A startup placeholder holds no host: `Supervisor::session_hosts`
+        // settled its socket into `self.hosts` (from the record naming it, or
+        // by its host's tag when none does) or refused, and it is ended from
+        // there below. One whose socket is not there was never settled, and
+        // is never ended (or signalled) on the strength of the placeholder
+        // alone: refuse instead. A handle left by a failed re-adoption goes
+        // the runtime's way, which ends the process it adopted.
         let agent = match agent {
-            Some(agent) if agent.is_placeholder() => {
+            Some(agent) if agent.is_startup_placeholder() => {
                 let settled = self
                     .hosts
                     .iter()
@@ -1496,6 +1535,46 @@ mod tests {
             "premise: an unreadable tab is untold: {untold:?}"
         );
         assert_eq!(hosts(true).untold(), None);
+    }
+
+    /// A tab that reads gone holds a guarded Delete back only while the host
+    /// process its runtime adopted still runs.
+    ///
+    /// Why: such a tab is hidden from the user, so a refusal that outlasted
+    /// its host would block Delete on something nobody can see or fix. Spec:
+    /// the same process and pid, as the running process and then under
+    /// another start identity (which is how a reused pid looks), give a
+    /// refusal and none.
+    #[farhelm_testtrace::test]
+    async fn a_gone_tab_is_untold_only_while_its_adopted_host_runs() {
+        let running = crate::hosts::HostProcess::current(std::process::id())
+            .expect("this process has an identity");
+        let ended = crate::hosts::HostProcess {
+            start: running.start.wrapping_add(1),
+            ..running
+        };
+        let untold = |adopted| {
+            SessionHosts {
+                session_id: uuid::Uuid::new_v4().to_string(),
+                hosts: Vec::new(),
+                agent_hosts: Vec::new(),
+                tabs: vec![HostTab {
+                    tab_id: "t1".to_owned(),
+                    created_ns: 0,
+                    scoped: false,
+                    host: HostTerminal::gone_for_test(adopted),
+                    end_failed: false,
+                    host_ended: false,
+                    failed_ends: 0,
+                    retry_at: None,
+                }],
+                placeholder_tabs: Vec::new(),
+                budget: Duration::from_secs(1),
+            }
+            .untold()
+        };
+        assert!(untold(running).is_some_and(|why| why.contains("lost its connection")));
+        assert_eq!(untold(ended), None);
     }
 
     /// The bounded join reports what finished and gives up on the rest at

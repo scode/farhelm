@@ -2,6 +2,7 @@
 summary = "Each terminal host's supervisor-side runtime: snapshot restore before adoption, replay by delivered_end, checkpoints, input epochs, the unacked-input bound, reconnect limit, kill-root pinning, and how supervisor verbs probe a host."
 depends = ["crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store","crates/farhelm-terminal-emulator","crates/terminal-host"]
 implements = ["terminal-core","terminal-tabs","session-status-row","durability-and-upgrades","process-cleanup","session-view"]
+implements_rules = ["R-9BG71"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/hosts/terminal.rs"
@@ -303,16 +304,19 @@ teardown when it is a recorded host no runtime holds, or the session's runtime f
 Delete's last connection to it keeps the session for a retry (R-FYA95).
 
 A Delete requiring only that no tabs be open has permission to stop the agent. It can end an unreadable main terminal if
-the supervisor still holds its runtime and the host process identity pinned at adoption. The supervisor must check the
-pinned child (R-KQHJK) and confirm the adopted host ended.
+the supervisor holds the host process identity pinned at adoption (whether on its runtime or on a handle kept after a
+failed re-adoption retry). The supervisor must check the pinned child (R-KQHJK) and confirm the adopted host ended
+without probing or signalling whatever now serves the socket (R-FYA95).
 
-A main placeholder can be unavailable even when its host now answers. For that same Delete, settle the socket (R-DMQQK).
-It must be gone or answer with a tag naming the session. Count a tab-role host as an open tab
-(`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`, R-FECXS) and keep the checked connection through shutdown
-(R-QNMRT, R-FYA95). A pin retained after a failed retry alone cannot identify the current peer.
+A main startup placeholder (no adopted process identity) can be unavailable even when its host now answers. For that
+same Delete, settle its socket afresh (R-DMQQK). It must be gone or answer with a tag naming the session. Count a
+tab-role host as an open tab (`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`, R-FECXS) and keep the checked
+connection through shutdown (R-QNMRT, R-FYA95).
 
-In both cases the supervisor must establish that no tabs are open. An unreadable tab or an unreadable recorded host
-still refuses (R-JTD92).
+In both cases the supervisor must establish that no tabs are open, except that it doesn't check what now serves the
+socket of a main terminal it adopted: if that is a shell tab, its shell keeps running after the session is gone
+(accepted gap). An unreadable tab, or an unreadable recorded host other than that adopted main terminal, still refuses
+(R-JTD92).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_host_records_nothing_and_its_verbs_refuse,
@@ -321,7 +325,9 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::no_tabs
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_ended_agent_guard_refuses_a_host_lost_before_taking_its_root,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_refuses_a_tab_that_becomes_unreadable_between_its_checks,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::guarded_delete_refuses_a_tab_lost_before_taking_its_root,
-test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_the_adopted_host_and_never_one_that_replaced_it
+test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_the_adopted_host_and_never_one_that_replaced_it,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_after_a_failed_readoption_ends_the_adopted_host_and_no_replacement,
+test:crates/farhelm/tests/e2e/host_terminals.rs::a_delete_showing_no_tabs_ends_a_hung_host_after_a_failed_reconnect
 
 ### R-ZF624: Sampling and the reap pass
 

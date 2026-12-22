@@ -132,16 +132,19 @@ pub(crate) struct GuardedDelete {
     pub(super) recheck: bool,
 }
 
-/// A no-tabs Delete can defer to other evidence for the main terminal.
-/// A runtime can identify the host it adopted by its pinned process. For
-/// a placeholder, Delete must settle the socket afresh, even if a failed
-/// retry kept an earlier pin. The host answering there may be a tab.
+/// Whether a no-tabs Delete can go by other evidence than the main
+/// terminal's own answer (R-NNGTQ). A handle that has an adopted process,
+/// whether its runtime still runs or a re-adoption failed, identifies the
+/// host by that pinned process, and Delete ends it without looking at what
+/// serves the socket now. A startup placeholder has no such process, so
+/// `session_hosts` settles its socket afresh: the host answering there may
+/// be a tab.
 pub(super) fn can_defer_main_probe(
     guard: farhelm_proto::DeleteGuard,
     host: &crate::hosts::HostTerminal,
 ) -> bool {
     guard == farhelm_proto::DeleteGuard::NoTabs
-        && (host.is_placeholder() || host.adopted_process().is_some())
+        && (host.is_startup_placeholder() || host.adopted_process().is_some())
 }
 
 /// The read-only findings of [`Supervisor::prepare_teardown`], carried to

@@ -36,10 +36,10 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 ## Plan decisions to revisit
 
 - **Revisit landing the fix for a hung session's Delete at about three times its size limit.** On 2026-12-22 the landing
-  monitor accepted it on your behalf. After a failed reconnect to a hung terminal, Delete, Replace and Restart now end
-  the process Farhelm was connected to. Triage had set a limit of about 100 lines before asking you, and about 300
-  count: 42 of code, the rest mostly tests. The alternatives were to drop the tests for shell tabs, which would still
-  have been over the limit, or to drop the fix. From plan `readoption-placeholder-adopted-process`.
+  monitor accepted it on your behalf. After a failed reconnect to a hung terminal, Delete and Replace now end the
+  process Farhelm was connected to. Triage had set a limit of about 100 lines before asking you, and about 300 count: 42
+  of code, the rest mostly tests. The alternatives were to drop the tests for shell tabs, which would still have been
+  over the limit, or to drop the fix. From plan `readoption-placeholder-adopted-process`.
 - **Revisit Delete still refusing over a shell tab Farhelm has lost and hidden.** On 2026-12-22 the landing monitor
   accepted this on your behalf. The plan expected Delete to go ahead there, because the session shows no open tabs. It
   still refuses, normally for a few seconds, until Farhelm has checked that no shell is left running. The alternative

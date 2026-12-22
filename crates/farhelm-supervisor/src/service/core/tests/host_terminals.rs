@@ -2805,6 +2805,167 @@ async fn delete_roots_children_after_failed_agent_and_tab_reconnects() {
     }
 }
 
+/// After a failed re-adoption, Delete ends the host process the lost runtime
+/// adopted, and leaves alone whatever serves the terminal's socket by then.
+///
+/// Why: a failed re-adoption leaves a placeholder that still knows its
+/// adopted process. Delete used to treat it like a startup placeholder,
+/// which knows none, and settled whatever it found at the socket: a
+/// replacement was asked to shut down when its tag named the session, or
+/// kept the session undeletable, while the adopted host ran on (R-FYA95,
+/// R-MARCS). Spec: a session's real host loses its socket to a stand-in and
+/// its connection with it, and a re-adoption finds only the stand-in. The
+/// placeholder keeps the adopted process. Delete then succeeds, that
+/// process has ended, and the stand-in still runs, was never asked to shut
+/// down and still answers at the socket. This holds for the main terminal,
+/// whether the user agreed to everything or only to losing the agent, and
+/// even where the stand-in is one of the session's own shell tabs (the gap
+/// R-NNGTQ accepts). It also holds for a shell tab, once a Delete whose user
+/// saw no tabs has refused because that tab cannot be read.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn delete_after_a_failed_readoption_ends_the_adopted_host_and_no_replacement() {
+    use farhelm_proto::DeleteGuard;
+    // Side by side, since each creates a session of its own and most of a
+    // case is waiting for that.
+    tokio::join!(
+        delete_after_a_failed_readoption(false, false, DeleteGuard::Unconditional),
+        delete_after_a_failed_readoption(false, true, DeleteGuard::NoTabs),
+        delete_after_a_failed_readoption(true, false, DeleteGuard::Unconditional),
+    );
+}
+
+/// One case of the test above: a session loses its main terminal's host, or
+/// with `lost_tab` a shell tab's, to a stand-in tagged as another session's
+/// agent, or with `stand_in_is_own_tab` as a shell tab of the same session.
+/// `guard` is what the Delete that must succeed allows.
+async fn delete_after_a_failed_readoption(
+    lost_tab: bool,
+    stand_in_is_own_tab: bool,
+    guard: farhelm_proto::DeleteGuard,
+) {
+    let case = format!("lost_tab={lost_tab} own_tab={stand_in_is_own_tab} {guard:?}");
+    let state = StateDir::new();
+    let sup = host_supervisor(state.path(), long_lived_launcher(&state))
+        .await
+        .expect("supervisor");
+    let id = sup
+        .create_session_without_overrides("/tmp", "sleep 300", None, 80, 24, None)
+        .await
+        .expect("create")
+        .id;
+    let tab = match lost_tab {
+        true => Some(sup.open_tab(&id).await.expect("open a tab").id),
+        false => None,
+    };
+    let terminal = async || match &tab {
+        Some(tab) => sup.tab_host_for_test(&id, tab).await,
+        None => sup.agent_host_for_test(&id).await,
+    };
+    let old = terminal().await.expect("the terminal runs in a host");
+    let adopted = old.adopted_process().expect("a pinned host process");
+    assert_ne!(adopted.pid, std::process::id(), "premise: a real host");
+    let _host_guard = KillHostOnDrop(adopted);
+
+    // Put the stand-in in the host's place, then take the host over at
+    // its old address: the runtime loses its connection and finds the
+    // stand-in when it reconnects.
+    let tag = match stand_in_is_own_tab {
+        true => crate::hosts::HostTag {
+            session_id: id.clone(),
+            created_ns: 1,
+            role: crate::hosts::HostRole::Tab {
+                tab_id: "t1".into(),
+                scoped: false,
+            },
+        }
+        .encode()
+        .expect("tab tag"),
+        false => agent_tag("another-session"),
+    };
+    let stand_in = start_test_host_at(&socket_in_state(&state), tag.clone(), false);
+    let aside = state.path().join("aside");
+    std::fs::rename(old.socket(), &aside).expect("move the host's socket aside");
+    std::fs::rename(stand_in.socket(), old.socket()).expect("replace the host's socket");
+    drop(
+        crate::hosts::HostConnection::connect(&aside)
+            .await
+            .expect("take the host over"),
+    );
+    wait_for(&old, "the runtime finding its host replaced", |host| {
+        matches!(host.liveness(), Liveness::Unavailable { .. })
+    })
+    .await;
+    let recovered = match &tab {
+        Some(tab) => sup.readopt_tab_one(&id, tab, &old).await,
+        None => sup.readopt_one(&id, 0, &old).await,
+    };
+    assert!(!recovered, "premise: re-adoption failed ({case})");
+    let failed = terminal().await.expect("the terminal is kept");
+    assert!(
+        matches!(
+            failed.liveness(),
+            Liveness::Unavailable {
+                reason: crate::hosts::Unavailability::Unidentified(_),
+                ..
+            }
+        ) && failed.is_placeholder(),
+        "premise: a placeholder left by finding the stand-in ({case}): {:?}",
+        failed.liveness()
+    );
+    assert_eq!(failed.adopted_process(), Some(adopted), "{case}");
+    assert!(runs(adopted.pid), "premise: the adopted host runs ({case})");
+
+    let delete = async |guard| {
+        let request = ControlMsg::DeleteSession {
+            bulk_replace: false,
+            req_id: 1,
+            session_id: id.clone(),
+            guard,
+            refuse_if_agent_request_in_flight: false,
+        };
+        control_reply(&sup, request).await
+    };
+    if lost_tab {
+        let refused = refusal(
+            delete(farhelm_proto::DeleteGuard::NoTabs).await,
+            "an unreadable tab",
+        );
+        assert!(refused.contains("cannot be read"), "{refused}");
+        assert!(runs(adopted.pid), "a refused Delete ends nothing");
+    }
+    let reply = delete(guard).await;
+    assert!(
+        matches!(reply, ControlMsg::SessionDeleted { .. }),
+        "{case}: {reply:?}"
+    );
+    assert!(!runs(adopted.pid), "the adopted host ended ({case})");
+    assert!(!stand_in.shutdown_seen(), "{case}");
+    assert!(runs(stand_in.child_pid()), "{case}");
+    let mut answering = crate::hosts::HostConnection::connect(old.socket())
+        .await
+        .expect("the stand-in still serves the socket");
+    assert_eq!(answering.info().await.expect("its state").tag, tag);
+    drop(answering);
+    end_discoverable(stand_in);
+}
+
+/// Kills a real host process when dropped, for a test that moves the host's
+/// socket away: the state directory's own cleanup finds hosts by their
+/// sockets, so a failing test would otherwise leave this one running.
+struct KillHostOnDrop(crate::hosts::HostProcess);
+
+impl Drop for KillHostOnDrop {
+    fn drop(&mut self) {
+        if crate::hosts::HostProcess::current(self.0.pid) == Some(self.0) {
+            // SAFETY: `kill` takes no pointers; the pid was just checked to
+            // be this test's own host under its start identity.
+            unsafe {
+                libc::kill(self.0.pid as libc::pid_t, libc::SIGKILL);
+            }
+        }
+    }
+}
+
 /// Losing the socket name does not establish that the adopted host or its
 /// pinned child ended. Keep both identities for Delete while Stop still
 /// sees an unreadable terminal.
@@ -3579,6 +3740,13 @@ async fn readoption_republication_wakes_a_tab_after_the_restart_window() {
 /// Failed retry placeholders must keep the previously adopted process
 /// until a later gone outcome's cleanup can confirm it ended. Otherwise
 /// a transient timeout followed by a missing socket can leak that host.
+/// The child pinned with it is kept too: a Delete that ends the adopted
+/// host needs it as a sweep root (R-KQHJK), or an unscoped program that
+/// lost its marker could outlive the session.
+///
+/// While that host still runs, a Delete whose user saw no tabs refuses, even
+/// though the tab strip hides a tab that reads gone: only its socket file is
+/// known to be missing, so its shell may still be at work (R-9BG71).
 #[farhelm_testtrace::test]
 async fn readoption_keeps_a_tabs_adopted_process_through_a_failed_retry_then_gone() {
     let state = StateDir::new();
@@ -3589,6 +3757,12 @@ async fn readoption_keeps_a_tabs_adopted_process_through_a_failed_retry_then_gon
         .host
         .adopted_process()
         .expect("premise: the running tab pinned its host");
+    let pinned = old.host.status();
+    let child = (pinned.child_pid, pinned.child_start);
+    assert!(
+        child.0 > 1 && child.1.is_some(),
+        "premise: the running tab pinned its child"
+    );
     test_host.set_answering(false);
     assert!(!sup.readopt_tab_one("s1", "t1", &old.host).await);
     let failed = readoption_tab(&sup).await;
@@ -3610,9 +3784,30 @@ async fn readoption_keeps_a_tabs_adopted_process_through_a_failed_retry_then_gon
     let gone = readoption_tab(&sup).await;
     assert_eq!(gone.host.liveness(), Liveness::Gone);
     assert_eq!(gone.host.adopted_process(), Some(adopted));
+    let kept = gone.host.status();
+    assert_eq!(
+        (kept.child_pid, kept.child_start),
+        child,
+        "the child stays pinned as a sweep root"
+    );
     // The peer is this test process, still alive: do not ask close to end
     // it. Keeping its identity is what makes close refuse to forget it.
     assert_eq!(adopted.pid, std::process::id());
+    let request = ControlMsg::DeleteSession {
+        bulk_replace: false,
+        req_id: 1,
+        session_id: "s1".into(),
+        guard: farhelm_proto::DeleteGuard::NoTabs,
+        refuse_if_agent_request_in_flight: false,
+    };
+    let refused = refusal(
+        control_reply(&sup, request).await,
+        "a gone tab whose host still runs",
+    );
+    assert!(
+        refused.contains("lost its connection to a terminal tab"),
+        "{refused}"
+    );
 }
 
 /// Adoption can succeed and its runtime fail before the probe installs it.

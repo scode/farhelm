@@ -28,34 +28,6 @@
   changelog fragment) exceeds about 100 lines.
 - Execution: planned in `plans/queue/recipe-claude-legacy-credential-cleanup.md`
 
-## trailing-readoption-placeholder-drops-adopted-process.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on `main` (`649b5362`). `HostTerminal::unavailable_again` and `HostTerminal::gone`
-  (`crates/farhelm-supervisor/src/hosts/terminal.rs:2003-2098`) preserve `adopted_process` but call
-  `HostTerminal::ended`, which unconditionally sets `placeholder: true`. `Supervisor::session_hosts`
-  (`crates/farhelm-supervisor/src/service/session_hosts.rs:397-406`) and `SessionHosts::end`
-  (`session_hosts.rs:1110-1143`) treat every `is_placeholder()` handle as a never-adopted startup placeholder,
-  discarding `adopted_process` and settling or signalling whatever now occupies the socket path instead of the adopted
-  host. This contradicts `crates/farhelm-supervisor/src/service/sweep/CONTRACT.md` (`R-FYA95`: "the verified signal to
-  the process the runtime adopted, which the runtime keeps from its adoption whatever happens to it since. Never
-  whatever now serves the socket: a process renamed over the socket is neither shut down nor signalled, and its socket
-  file stays."; `R-DMQQK`: "A session whose agent terminal is a startup placeholder (a host a restarted supervisor could
-  not adopt) has no runtime: the launch record naming its socket is settled like any other.").
-- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
-  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-FYA95` and `R-DMQQK` state the required
-  behavior directly and restricting startup-placeholder settlement to handles with no `adopted_process` follows directly
-  with no spec change.
-- Completion criteria: Update `crates/farhelm-supervisor/src/service/session_hosts.rs` (and `host_restart.rs` where it
-  checks `is_placeholder()` for ending) so a terminal handle is treated as a startup placeholder only when
-  `is_placeholder() && adopted_process().is_none()`, keeping handles that carry `adopted_process` on the adopted-process
-  shutdown/signal path without probing or signalling a replacement process at the socket path. Update the stale
-  `teardown.rs:137-139` comment on `can_defer_main_probe` and add a regression test proving Delete ends the adopted
-  process and leaves a replacement process at the socket untouched after a failed re-adoption. Size gate: block and
-  return to the user if the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`,
-  queue removal, and changelog fragment) exceeds about 100 lines.
-- Execution: planned in `plans/queue/readoption-placeholder-adopted-process.md`
-
 ## trailing-tunnel-hint-presentation-clears-while-covered.md
 
 - Outcome: `fix spec+code`

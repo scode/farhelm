@@ -1152,6 +1152,119 @@ async fn delete_after_socket_replacement(guard: farhelm_proto::DeleteGuard) {
     .await;
 }
 
+/// A session whose terminal host hangs can still be deleted from its row,
+/// after the supervisor has tried and failed to connect to that host again.
+///
+/// Why: the row of a hung session shows no shell tabs, so the app asks for a
+/// Delete that may stop the agent but no tab. Once a reconnect had failed,
+/// that Delete refused for as long as the host hung, and nothing the user
+/// saw offered a way out. The supervisor still knows which process it
+/// connected to, and the user agreed to end that one (R-9BG71, R-NNGTQ).
+/// Spec: a session's real host is suspended, its runtime gives up on it, and
+/// the supervisor's own retry fails and leaves a placeholder that kept the
+/// adopted process (all premises, checked). The row then lists no tabs, and
+/// a Delete with the guard the row gives succeeds: the session is gone, and
+/// so are its host process and the agent in it.
+///
+/// Suspending a host does not end its connection, and a runtime with nothing
+/// to ask never notices. So the test holds a checkpoint back until the host
+/// is suspended: the runtime then sends it, gets no reply, and reconnects
+/// in vain. Short deadlines keep that to seconds.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_delete_showing_no_tabs_ends_a_hung_host_after_a_failed_reconnect() {
+    use farhelm_supervisor::hosts::terminal::EncodeGate;
+    use farhelm_supervisor::hosts::{CheckpointPolicy, ClientDeadlines};
+    let gate = EncodeGate::closed();
+    let held = gate.clone();
+    let mut seams = crate::host_creates::host_seams();
+    seams.faults.host_terminal_options = Some(Arc::new(move |options| {
+        options.encode_gate = Some(held.clone());
+        options.checkpoints = CheckpointPolicy {
+            min_bytes: 1,
+            max_bytes: 1,
+            ..Default::default()
+        };
+        options.deadlines = ClientDeadlines {
+            connect: Duration::from_secs(3),
+            reply: Duration::from_secs(3),
+            ..Default::default()
+        };
+    }));
+    let h = harness_with_seams(SupervisorTimeouts::default(), seams).await;
+    // The served supervisor's ticker is what notices the lost host and wakes
+    // the task that retries it.
+    let serving = crate::hook_identity::ServeTask::spawn(&h.sup, h.state.path()).await;
+    let session = h
+        .client
+        .create_session(
+            h.state.path().to_str().unwrap(),
+            "printf 'output for a checkpoint\\n' && exec sleep 600",
+            None,
+            80,
+            24,
+        )
+        .await
+        .expect("create");
+    let encoding = gate.clone();
+    assert!(
+        tokio::task::block_in_place(move || encoding.wait_entered(Duration::from_secs(WAIT_SECS))),
+        "premise: a checkpoint is being made"
+    );
+    let host = h
+        .sup
+        .agent_host_for_test(&session.id)
+        .await
+        .expect("the agent runs in a host");
+    let adopted = host.adopted_process().expect("a pinned host process");
+    let child = host.status().child_pid;
+    let _host_guard = PidKillGuard::arm(adopted.pid);
+    let _child_guard = PidKillGuard::arm(child);
+    stop_process(adopted.pid).await;
+    assert!(
+        !gate.expired(),
+        "premise: the checkpoint was held until the host was suspended"
+    );
+    gate.open();
+    wait_for_liveness(&host, "the runtime giving up on its host", |liveness| {
+        matches!(liveness, Liveness::Unavailable { .. })
+    })
+    .await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2 * WAIT_SECS);
+    let failed = loop {
+        let now = h.sup.agent_host_for_test(&session.id).await;
+        let now = now.expect("the session keeps its terminal");
+        if now.is_placeholder() {
+            break now;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no retry failed: {:?}",
+            now.liveness()
+        );
+        // sleep-ok: polling interval for the supervisor's own re-adoption task, which publishes no event.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(failed.adopted_process(), Some(adopted));
+    assert!(matches!(failed.liveness(), Liveness::Unavailable { .. }));
+    assert_eq!(
+        process_state(adopted.pid),
+        Some('T'),
+        "premise: the host still hangs"
+    );
+
+    let shown = listed_info(&h, &session.id).await;
+    let guard = farhelm_proto::DeleteGuard::for_session(&shown);
+    assert_eq!(guard, farhelm_proto::DeleteGuard::NoTabs);
+    h.client
+        .delete_session_with(&session.id, guard)
+        .await
+        .expect("delete the hung session");
+    assert!(!is_listed(&h, &session.id).await, "the session is deleted");
+    assert!(process_is_gone(adopted.pid), "its hung host is gone");
+    assert!(process_is_gone(child), "its agent is gone");
+    serving.stop().await;
+}
+
 /// A host agent attaches as a grid stream that shows the host child's
 /// output.
 ///

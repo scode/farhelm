@@ -2,6 +2,7 @@
 summary = "Terminals across supervisor restarts: orderly-stop checkpoints, reload matching by tag and socket, unavailable handles, tab recovery, startup reclaim that never costs a live terminal after a database rollback."
 depends = ["crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/store"]
 implements = ["durability-and-upgrades","terminal-core","terminal-tabs","direct-agents"]
+implements_rules = ["R-9BG71"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/core/host_handover.rs"
@@ -49,8 +50,8 @@ orphaned hosts may and may not end.
 **Hosts that cannot be used**
 
 - R-6EKEX: A host that may run but cannot be used is never treated as gone. Its unavailable handle records nothing
-  durable, lists an unsettled session as unknown and makes verbs refuse. A no-tabs Delete checks a main placeholder's
-  socket afresh (Delete rules in R-NNGTQ).
+  durable, lists an unsettled session as unknown and makes verbs refuse. A no-tabs Delete checks a main startup
+  placeholder's socket afresh (Delete rules in R-NNGTQ).
 - R-06A3M: Reload finds each stored session's tab hosts by tab record; a usable live host tagged for that session and
   tab is adopted; a host that may run but cannot be used, a tag naming anything else or an unreadable record leaves a
   placeholder that lists the tab and refuses its close (an empty socket in detail).
@@ -109,9 +110,9 @@ record that cannot be read. Such a host is left as it is. The session holds a ha
 as no terminal, and that handle records nothing durable, not even a launch sentinel, also in later observations.
 
 R-NNGTQ allows an unconditional Delete to end the host. A Delete requiring only that no tabs be open can end an
-unreadable main terminal through its adopted runtime and pinned host identity. For a main placeholder after reload or a
-failed retry, that Delete must settle its socket (R-DMQQK). A live tab there or an unreadable host still refuses, even
-if the placeholder kept a process identity.
+unreadable main terminal through its pinned host process identity from adoption (including a handle kept after a failed
+re-adoption retry). For a main startup placeholder with no adopted process identity, that Delete must settle its socket
+afresh (R-DMQQK); a live tab there or an unreadable host still refuses.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_host_records_nothing_and_its_verbs_refuse,

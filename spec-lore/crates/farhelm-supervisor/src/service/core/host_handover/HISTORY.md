@@ -3,6 +3,13 @@
 Decisions and retired designs behind the rules for terminals across supervisor restarts. Read before changing or
 removing a cited rule; nothing here is a current rule.
 
+## Hosts that cannot be used
+
+- 2026-12-22 (R-6EKEX): a no-tabs Delete had to settle the socket of every main placeholder afresh, one left by a failed
+  retry included, so a session whose host had hung could no longer be deleted that way once a reconnect had failed. Only
+  a startup placeholder, which never adopted a process, is settled now; a handle that kept its adopted process is ended
+  through that process (R-NNGTQ, R-9BG71); source: plan `readoption-placeholder-adopted-process`.
+
 ## The startup reclaim
 
 - undated (R-AVBFC, R-ZS4XF): the maintainer approved the startup reclaim of orphaned terminal hosts, recorded with the

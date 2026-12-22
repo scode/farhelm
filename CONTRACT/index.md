@@ -214,6 +214,11 @@ kind = "size"
 reason = "114 rules, one per reviewable promise; 50.9 KB, over the 25.0 KB budget; not folded to fit"
 
 [[allowance]]
+file = "CONTRACT/destructive-consent.md"
+kind = "size"
+reason = "the consent guards with their maintainer-confirmed exceptions kept whole; 25.5 KB, just over the 25 KB part budget"
+
+[[allowance]]
 file = "CONTRACT/direct-agents.md"
 kind = "size"
 reason = "The slash-command, mid-turn and queued-prompt cases, the ask bar's guard and draft obligations and the timing rules across gaps and reattachment with their enforcing tests exceed the 25 KB part budget."
