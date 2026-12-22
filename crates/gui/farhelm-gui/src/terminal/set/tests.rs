@@ -6828,6 +6828,35 @@ fn a_tab_switch_cancels_a_terminal_link_press(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url().as_deref(), Some(REPLY_URL));
 }
 
+/// A double-click selects its word at the press, so switching tabs before the release must still copy it. Left
+/// highlighted but not copied, it would look like a finished selection (R-DVRZ1, R-TASG4).
+#[gpui::test]
+fn a_tab_switch_copies_a_word_double_clicked_and_still_held(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    window.go_live(window.stream_of(None), "hello world");
+    let on = window.node("terminal-grid").unwrap().bounds.origin
+        + gpui::point(gpui::px(24.), gpui::px(14.));
+    let (set, cx) = (window.set(), window.cx);
+    let terminal = cx.update(|_, cx| set.read(cx).shown().expect("a live terminal").clone());
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: on,
+        click_count: 2,
+        ..gpui::MouseDownEvent::default()
+    });
+    cx.update(|window, cx| {
+        assert_eq!(terminal.read(cx).gestures(cx), (false, true, true));
+        let mark = Mark::take(cx);
+        set.update(cx, |set, cx| {
+            set.choose(Some("t1".into()), &mark, window, cx)
+        });
+        assert_eq!(terminal.read(cx).gestures(cx), (false, false, true));
+    });
+    settle(cx);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("hello"));
+}
+
 /// A press can reach the transcript's old listeners after the choice but before the shell paints.
 /// It must neither start a gesture nor clear the rows the user already selected for Copy.
 #[gpui::test]

@@ -8415,6 +8415,212 @@ fn a_move_dropped_while_inert_is_sent_once_usable_again(cx: &mut TestAppContext)
     );
 }
 
+impl Harness<'_> {
+    /// Whether a link press and a selection drag are pending, and whether anything is selected.
+    fn gestures(&mut self) -> (bool, bool, bool) {
+        self.read(|owner, cx| owner.gestures(cx))
+    }
+
+    /// A point in the window outside the terminal's pane, whose presses the grid's own handlers never hear.
+    fn outside(&mut self) -> Point<Pixels> {
+        let outside = self.at_cell(FITTED.0 - 1, FITTED.1 - 1) + point(px(300.), px(200.));
+        assert!(outside.x > px(PANE.0) && outside.y > px(PANE.1));
+        outside
+    }
+
+    /// Press the left button at `at` as the `count`th click of a run, and leave it held.
+    fn hold_click(&mut self, at: Point<Pixels>, count: usize) {
+        self.cx.simulate_event(MouseDownEvent {
+            position: at,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: count,
+            first_mouse: false,
+        });
+        settle(self.cx);
+    }
+}
+
+/// Why this matters: a press left waiting after another button's press or release could pair with a later release and
+/// open a disguised link whose destination was no longer on screen. On macOS, Control alone leaves a press waiting: GPUI
+/// turns the left button's release into a right one while Control is held (R-DVRZ1).
+///
+/// Spec: with a program hyperlink's destination shown, a left press on it is dropped by a right release on the spot,
+/// and by a right press outside the terminal, with no pointer move or left release to help. A left release on the link
+/// then opens nothing. While the pointer is still on the link its destination comes back, since no press holds it closed
+/// any more. A fresh click still opens the link: canceling must keep what that click's own press recorded about the
+/// display.
+#[gpui::test]
+fn another_press_or_another_buttons_release_ends_a_terminal_link_press(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_hyperlink("click here", "https://example.com/page");
+    let owner = h.owner.clone();
+    h.choose(&owner);
+    let (on, off, outside) = (h.at_cell(2, 0), h.at_cell(15, 0), h.outside());
+    let control = Modifiers {
+        control: true,
+        ..Modifiers::none()
+    };
+    for release in [true, false] {
+        h.rest_on(off);
+        h.rest_on(on);
+        assert_eq!(h.disclosure_shown(), (true, false), "the premise");
+        h.hold_click(on, 1);
+        assert_eq!(h.gestures(), (true, true, true), "the premise: pressed");
+        assert_eq!(
+            h.disclosure_shown(),
+            (false, false),
+            "the premise: the press closed the display"
+        );
+        if release {
+            h.cx.simulate_mouse_up(on, MouseButton::Right, control);
+        } else {
+            h.cx.simulate_mouse_down(outside, MouseButton::Right, Modifiers::none());
+        }
+        settle(h.cx);
+        redraw(h.cx);
+        assert_eq!(h.gestures(), (false, false, false));
+        // The press outside took the pointer off the link, so only the release leaves a link to show.
+        assert_eq!(h.disclosure_shown(), (release, false));
+        h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert_eq!(h.cx.opened_url(), None);
+    }
+    h.click_at(on);
+    assert_eq!(
+        h.cx.opened_url().as_deref(),
+        Some("https://example.com/page")
+    );
+}
+
+/// Why this matters: text selected by a double-click or a Shift-click is on screen as selected from the press on, so
+/// losing its copy to a stray second button would leave a highlight whose text isn't on the clipboard (R-TASG4). A
+/// drag isn't finished until its release, so interrupting one must not replace what the user copied before (R-DVRZ1).
+///
+/// Spec: a right release after a double-click copies the word, and a press outside the terminal after a Shift-click
+/// copies the extended selection; both stay selected. A plain drag, and a double-click dragged on to another word, are
+/// dropped by a right press with the clipboard unchanged and nothing selected, and moving on selects nothing.
+#[gpui::test]
+fn canceling_a_selection_copies_only_what_its_press_selected(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_showing("hello world again");
+    let owner = h.owner.clone();
+    h.choose(&owner);
+    let outside = h.outside();
+    let (start, three, eight, end) = (
+        h.at_cell(0, 0),
+        h.at_cell(3, 0),
+        h.at_cell(8, 0),
+        h.at_cell(15, 0),
+    );
+    let none = Modifiers::none();
+
+    h.set_clipboard("before");
+    h.hold_click(eight, 2);
+    assert_eq!(h.clipboard().as_deref(), Some("before"), "the premise");
+    h.cx.simulate_mouse_up(eight, MouseButton::Right, none);
+    settle(h.cx);
+    assert_eq!(h.clipboard().as_deref(), Some("world"));
+    assert_eq!(h.gestures(), (false, false, true));
+    h.cx.simulate_mouse_up(eight, MouseButton::Left, none);
+
+    h.drag(start, three, none);
+    assert_eq!(h.clipboard().as_deref(), Some("hel"), "the premise");
+    h.cx.simulate_mouse_down(eight, MouseButton::Left, Modifiers::shift());
+    h.cx.simulate_mouse_down(outside, MouseButton::Right, none);
+    settle(h.cx);
+    assert_eq!(h.clipboard().as_deref(), Some("hello wo"));
+    assert_eq!(h.gestures(), (false, false, true));
+    h.cx.simulate_mouse_up(eight, MouseButton::Left, none);
+
+    for count in [1, 2] {
+        h.set_clipboard("before");
+        h.hold_click(start, count);
+        h.cx.simulate_mouse_move(eight, MouseButton::Left, none);
+        settle(h.cx);
+        assert_eq!(h.gestures(), (false, true, true), "the premise: a drag");
+        h.cx.simulate_mouse_down(eight, MouseButton::Right, none);
+        h.cx.simulate_mouse_move(end, MouseButton::Left, none);
+        h.cx.simulate_mouse_up(end, MouseButton::Left, none);
+        settle(h.cx);
+        assert_eq!(h.gestures(), (false, false, false), "{count} clicks");
+        assert_eq!(h.clipboard().as_deref(), Some("before"), "{count} clicks");
+    }
+    assert_eq!(h.sent(), [], "the program hears nothing of selecting");
+}
+
+/// Why this matters: output can push the oldest line out of the kept history while the button is held, which trims a
+/// selection that starts there. That isn't a drag, so a cancel must still copy what is left, as a release would (R-DVRZ1).
+///
+/// Spec: with the history full, a Shift-click extends a selection from the oldest line to the next; one more line of
+/// output drops the oldest, and a press outside the terminal then copies the line that is left.
+#[gpui::test]
+fn canceling_copies_what_history_left_of_a_presss_selection(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(1000);
+    h.choose(&h.owner.clone());
+    h.scroll_view(-2000);
+    let (start, mid, end, outside) = (
+        h.at_cell(0, 0),
+        h.at_cell(1, 0),
+        h.at_cell(2, 1),
+        h.outside(),
+    );
+    h.drag(start, mid, Modifiers::none());
+    assert_eq!(h.clipboard().as_deref(), Some("h"), "the premise");
+    h.cx.simulate_mouse_down(end, MouseButton::Left, Modifiers::shift());
+    settle(h.cx);
+    let selected = |h: &mut Harness| {
+        h.read(|owner, cx| owner.committed.as_ref().unwrap().read(cx).selected_text())
+    };
+    assert_eq!(selected(&mut h).as_deref(), Some("h0\nh1"), "the premise");
+    h.fake().output(
+        serde_json::from_value(serde_json::json!({
+            "t":"history","first":1000,"rows":[{"w":false,"r":[]}],"cols":FITTED.0
+        }))
+        .unwrap(),
+    );
+    settle(h.cx);
+    assert_eq!(selected(&mut h).as_deref(), Some("h1"), "the premise");
+    h.cx.simulate_mouse_down(outside, MouseButton::Right, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(h.clipboard().as_deref(), Some("h1"));
+}
+
+/// Why this matters: under mouse reporting the program is told of a press, so it must hear of that press's moves and
+/// release too, or it is left mid-drag. Canceling Farhelm's own gesture must not touch the program's (R-DVRZ1).
+///
+/// Spec: under drag reporting, a left press, a right press and release outside the terminal, a move and the left
+/// release send the program its press, move and release and nothing else. The other press ended the drag as far as the
+/// drag-copy notice goes, so none appears.
+#[gpui::test]
+fn another_press_leaves_the_programs_own_drag_alone(cx: &mut TestAppContext) {
+    use MouseEventKind::{Down, Move, Up};
+    let mut h = harness(cx);
+    h.attach_reporting("drag");
+    // The premise: the same drag, uninterrupted, raises the notice. The next press puts it away.
+    h.raise_notice();
+    let _ = h.sent();
+    let (from, to, outside) = (h.at_cell(2, 15), h.at_cell(30, 15), h.outside());
+    let none = Modifiers::none();
+    h.cx.simulate_mouse_down(from, MouseButton::Left, none);
+    h.cx.simulate_mouse_down(outside, MouseButton::Right, none);
+    h.cx.simulate_mouse_up(outside, MouseButton::Right, none);
+    h.cx.simulate_mouse_move(to, MouseButton::Left, none);
+    h.cx.simulate_mouse_up(to, MouseButton::Left, none);
+    settle(h.cx);
+    assert_eq!(
+        h.sent(),
+        [
+            report(Down, 0, (2, 15)),
+            report(Move, 0, (30, 15)),
+            report(Up, 0, (30, 15))
+        ]
+    );
+    h.wait(super::super::drag_notice::GRACE);
+    assert_eq!(h.notice(), None);
+}
+
 /// What was under way when the terminal went inert must not finish behind the veil: a selection drag would copy at its
 /// release and a press on a link would open it. Specified: a drag begun, then inert, then moved and released, copies
 /// nothing; a press on a web link, then inert, then released, opens nothing.

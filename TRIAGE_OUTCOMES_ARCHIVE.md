@@ -60306,3 +60306,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `lxrzpqlr`, bookmark
   `plan/slash-put-back-leading-space-escape/01-slash-put-back-escape`,
   [#5955](https://github.com/scode/farhelm/pull/5955/changes).
+
+## trailing-terminal-ignores-non-left-release-and-outside-press.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on `main` (`649b5362`) by source inspection (including vendored macOS Control-click translation
+  in `vendor/gpui-pre-macos/src/window.rs:2915-2965`). `AttachedTerminal`
+  (`crates/gui/farhelm-gui/src/terminal/attached.rs:2269-2299`) ignores non-left `MouseUpEvent`s and has no window-level
+  capture `MouseDownEvent` listener (unlike `TranscriptLinks::press_follower`), leaving `link_press` and unfinished
+  `select` stranded while suppressing hover disclosures so a later left release on an overlay within 4 px can fire the
+  stranded link without a preview.
+- Decision: Maintainer chose "Fix all 3 uniformly" on Q2 (`fix spec+code` for this item): mirror the direct-agent
+  transcript's single-undisturbed-gesture cancellation onto terminals and document it in
+  `crates/gui/farhelm-gui/src/terminal/INTERNALS.md`.
+- Completion criteria: Add window-level non-left `MouseUp` and outside-press capture `MouseDown` cancellation to
+  `AttachedTerminal` (clearing `link_press`, `press_visibility`, unfinished `select`, and `drag_notice.pressed` without
+  disturbing PTY `self.reporting` or `terminal-grid`'s `capture_any_mouse_down`), document the
+  single-undisturbed-gesture invariant in `crates/gui/farhelm-gui/src/terminal/INTERNALS.md`, and add GPUI tests
+  covering Control-release / non-left release and outside-press cancellation.
+- Execution: Fixed as decided, except that `press_visibility` is kept and text the press itself selected is copied (the
+  plan's corrections of 2026-12-22). Change `wolvvxus`, bookmark
+  `plan/terminal-non-left-outside-press-cancel/01-terminal-gesture-cancel`,
+  [#5966](https://github.com/scode/farhelm/pull/5966/changes).

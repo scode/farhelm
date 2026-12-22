@@ -149,8 +149,9 @@
 //! - **Which drags.** A primary press the program's mouse reporting took (mouse reporting on at the press, the forcing
 //!   modifier not held, not a press on a web link Farhelm withholds from the program), released at least
 //!   [`super::drag_notice::DRAG_THRESHOLD`] pixels from where it went down, with no program clipboard write since the
-//!   press. A forced press never counts, even one that selected nothing: telling that user to hold the key they are
-//!   holding would be wrong. A press on the scrollbar is the bar's and never reaches the press handler.
+//!   press, and no other mouse press or non-left release in between (R-DVRZ1). A forced press never counts, even one
+//!   that selected nothing: telling that user to hold the key they are holding would be wrong. A press on the scrollbar
+//!   is the bar's and never reaches the press handler.
 //! - **The grace window.** The notice opens [`super::drag_notice::GRACE`] after the release unless a program
 //!   clipboard write (either target, a primary-selection write included) or another press came first. Writes are
 //!   counted as output applies them, so a write that arrives between press and release suppresses the notice too. It
@@ -1748,18 +1749,42 @@ impl AttachedTerminal {
     }
 
     /// Forget a primary press that hasn't been released: its link click, its selection and the drag-copy notice it may
-    /// raise. The unfinished highlight goes too, since nothing copied it. Unlike [`AttachedTerminal::set_inert`], this
+    /// raise (R-DVRZ1). Text the press itself selected is complete, so it's copied as its release would have done. A
+    /// drag's unfinished highlight goes instead, since nothing copied it. Unlike [`AttachedTerminal::set_inert`], this
     /// keeps a pending paste and a notice already up. A press the program took through mouse reporting stays its own.
+    ///
+    /// Leave `press_visibility` alone. When another press is what cancels this one, capture may already have recorded
+    /// the display for that new press, and without the record a link that must show its destination would never open.
+    ///
+    /// This runs on every press in the window, so it redraws only if it dropped something: a pending press holds the
+    /// link's display closed, and dropping it can let the display come back.
     fn cancel_gesture(&mut self, cx: &mut Context<Self>) {
-        self.link_press = None;
-        self.press_visibility = None;
         self.drag_notice.pressed = None;
-        if self.select.take().is_some()
-            && let Some(view) = &self.committed
-        {
-            view.update(cx, |view, cx| view.set_selection(None, cx));
+        let link = self.link_press.take();
+        if link.is_none() && self.select.is_none() {
+            return;
         }
         cx.notify();
+        let Some(gesture) = &self.select else {
+            return;
+        };
+        let pressed = gesture.pressed;
+        // Output during the press can drop the oldest lines and trim the selection with them. That isn't a drag, so
+        // trim the press's own selection the same way before comparing.
+        let untouched = !pressed.is_empty()
+            && self.committed.as_ref().is_some_and(|view| {
+                let view = view.read(cx);
+                view.selection()
+                    .is_some_and(|current| pressed.trim_before(view.oldest_line()) == Some(current))
+            });
+        if untouched {
+            self.end_selection(None, cx);
+            return;
+        }
+        self.select = None;
+        if let Some(view) = &self.committed {
+            view.update(cx, |view, cx| view.set_selection(None, cx));
+        }
     }
 
     /// Whether a link press and a selection drag are pending, and whether anything is selected, for tests.
@@ -2333,9 +2358,23 @@ impl Render for AttachedTerminal {
                             });
                         }
                     });
+                    // Another press, or another button's release, ends a click or drag under way (R-DVRZ1). On macOS
+                    // GPUI maps Control-left to right separately on down and up, so pressing Control mid-click turns
+                    // the left release into a right one, and the first press would wait for a later click's release.
+                    // Capture sees events that something over the terminal keeps from the bubble phase, and runs before
+                    // the grid starts a new press's own gesture.
+                    let down = owner.clone();
+                    window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture {
+                            let _ = down.update(cx, Self::cancel_gesture);
+                        }
+                    });
                     let released = owner.clone();
                     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Bubble {
+                        if phase == DispatchPhase::Capture {
+                            if event.button != MouseButton::Left {
+                                let _ = released.update(cx, Self::cancel_gesture);
+                            }
                             return;
                         }
                         let _ = released.update(cx, |owner, cx| {
@@ -3993,6 +4032,9 @@ enum SelectMode {
 /// off, or the forcing modifier held), so its release always copies what was selected.
 struct SelectGesture {
     mode: SelectMode,
+    /// What the press itself selected: a word, a line or a Shift-click's extension, and empty for a plain press. While
+    /// this is still the selection (less any lines history dropped), canceling the gesture copies it ([`AttachedTerminal::cancel_gesture`]).
+    pressed: Selection,
     /// Where the pointer last was (window coordinates): where a drag-scroll step extends the selection to.
     pointer: Point<Pixels>,
     /// Lines a drag-scroll step moves, negative toward older lines; 0 while the pointer is over the screen.
@@ -4226,6 +4268,7 @@ impl AttachedTerminal {
         let quick_window = ticker::after(ALT_CLICK_WINDOW, cx, move |_| expired.set(false));
         self.select = Some(SelectGesture {
             mode,
+            pressed: selection,
             pointer: event.position,
             scroll_lines: 0,
             scroll_tick: None,
@@ -4356,7 +4399,8 @@ impl AttachedTerminal {
     /// clipboard, every time, even when it is the text already there (R-TASG4: every completed selection re-copies;
     /// the old app's `copySelectionOnMouseUp`). A plain click left an empty selection, so it copies nothing and leaves
     /// the clipboard alone. A quick Alt-click then moves the program's cursor ([`AttachedTerminal::alt_click`]);
-    /// `release` is the button's release, `None` for one the window never saw, which moves nothing.
+    /// `release` is the button's release. It's `None` for one the window never saw, and for a gesture canceled while the
+    /// button may still be down ([`AttachedTerminal::cancel_gesture`]); neither moves the cursor.
     fn end_selection(&mut self, release: Option<&MouseUpEvent>, cx: &mut Context<Self>) {
         let Some(gesture) = self.select.take() else {
             return;
