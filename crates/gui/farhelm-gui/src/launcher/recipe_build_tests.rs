@@ -1,0 +1,583 @@
+//! Tests of the snapshot builds New sandbox offers, in the real main view over the helm client's fake: Build snapshot and
+//! Retry beside a recipe with no snapshot, what blocks them, what they never do to the draft, and how they share one
+//! operation with Settings → Recipes. R-X40DV, R-B0KFE and R-BVTTT.
+//!
+//! The window is the launch tests' with `sandbox_view_tests`' catalog: `plain`, with no snapshot, then `ready`, with
+//! one. The recipe places are pushed separately, as the helm pushes them, so each test states what the account holds.
+
+use farhelm_helm_client::Method;
+use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
+use farhelm_proto::recipes::{BuildStep, BuildView};
+use farhelm_proto::tensorlake::{Settings, SshKeyStatus};
+use farhelm_proto::ui_channel::{Collection, CollectionChanges, CollectionState, KeyedEntry};
+use farhelm_proto::{RecipePlaceDetails, RecipePlaceView};
+use gpui::{TestAppContext, VisualTestContext};
+use serde_json::json;
+
+use super::environment_launch_tests::{answer_with, plain_preferences, window_with_more};
+use super::environment_tests::{account, built_json, sandbox, sandbox_place};
+use super::launch_tests::command_draft;
+use super::sandbox_view_tests::{catalog, usable};
+use super::view_tests::{draft, fixture_hosts, name_of, pick_host_menu_row};
+use crate::operations::OpKey;
+use crate::session;
+use crate::test_support::{self, any_open, focused_id, meta, settle};
+
+/// `plain`'s button in the launcher.
+const BUILD: &str = "launcher-recipe-build-plain";
+
+/// The row of the recipe `name` at the account, with no snapshot and `build` as its build's state. The New sandbox
+/// screenshot uses it too.
+pub(crate) fn unbuilt_place(name: &str, build: BuildView) -> KeyedEntry {
+    let mut entry = sandbox_place(name, 2, false).entries.remove(0);
+    let mut place: RecipePlaceView = serde_json::from_value(entry.value).unwrap();
+    place.building = matches!(build, BuildView::Building { .. });
+    place.built_at = None;
+    match &mut place.details {
+        RecipePlaceDetails::Tensorlake(details) => {
+            details.snapshot = None;
+            details.build = build;
+        }
+        RecipePlaceDetails::Podman => panic!("the fixture is the account's row"),
+    }
+    entry.value = serde_json::to_value(place).unwrap();
+    entry
+}
+
+/// Both recipes' rows at the account, with `plain` as given. `ready`'s proposal allows a create without the question,
+/// so whether the question is asked depends on the account read alone.
+fn places(plain: KeyedEntry) -> CollectionState {
+    let ready = sandbox_place("ready", 2, true).entries.remove(0);
+    CollectionState {
+        collection: Collection::RecipePlaces,
+        meta: meta(&[plain.key.as_str(), ready.key.as_str()]),
+        entries: vec![plain, ready],
+    }
+}
+
+/// Push `plain`'s build state, as the helm does on every step.
+fn push_build(helm: &mut FakeHelm, cx: &mut VisualTestContext, build: BuildView) {
+    let state = places(unbuilt_place("plain", build));
+    helm.push(CollectionChanges {
+        collection: state.collection,
+        meta: state.meta,
+        upsert: state.entries,
+        remove: Vec::new(),
+    });
+    settle(cx);
+}
+
+/// Push `plain`'s place as built, leaving the catalog as it was.
+fn push_built_place(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    let state = places(sandbox_place("plain", 2, false).entries.remove(0));
+    helm.push(CollectionChanges {
+        collection: state.collection,
+        meta: state.meta,
+        upsert: state.entries,
+        remove: Vec::new(),
+    });
+    settle(cx);
+}
+
+/// Push `plain` as built in the catalog, leaving its place as it was.
+fn push_built_recipe(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    helm.push(CollectionChanges {
+        collection: Collection::Recipes,
+        meta: meta(&["plain", "ready"]),
+        upsert: vec![KeyedEntry {
+            key: "plain".into(),
+            value: built_json("plain"),
+        }],
+        remove: Vec::new(),
+    });
+    settle(cx);
+}
+
+/// Push `plain` as built, in the places and then the catalog.
+fn push_built(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    push_built_place(helm, cx);
+    push_built_recipe(helm, cx);
+}
+
+/// A build at its fifth step.
+fn building() -> BuildView {
+    BuildView::Building {
+        step: BuildStep::Packages,
+        started_at: 1,
+    }
+}
+
+/// The launcher in New sandbox on `ready`, with `plain` at `build` and every read answered with `account`.
+fn in_new_sandbox<'a>(
+    cx: &'a mut TestAppContext,
+    account: &Settings,
+    build: BuildView,
+) -> (FakeHelm, &'a mut VisualTestContext) {
+    let (mut helm, cx) = window_with_more(
+        cx,
+        command_draft(),
+        fixture_hosts(&[0, 1, 2]),
+        plain_preferences(),
+        vec![catalog(), places(unbuilt_place("plain", build))],
+    );
+    answer_with(&mut helm, cx, Some(account), |_| false);
+    pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+    assert_eq!(
+        draft(cx).target,
+        Some(sandbox("ready")),
+        "the premise: New sandbox on `ready`"
+    );
+    (helm, cx)
+}
+
+/// Every command that could bill, sent since the last call: snapshot builds and launches. Reads are answered.
+fn billed(helm: &mut FakeHelm, cx: &mut VisualTestContext, account: &Settings) -> Vec<FakeCommand> {
+    answer_with(helm, cx, Some(account), |command| {
+        command.method != Method::Get && !command.path.ends_with("/podman-probe")
+    })
+}
+
+/// The one build in `sent`, checked to be `plain`'s and to forbid replacing a snapshot.
+fn the_build(sent: Vec<FakeCommand>) -> FakeCommand {
+    let [build] = <[FakeCommand; 1]>::try_from(sent).expect("one command");
+    assert_eq!(
+        (build.method, build.path.as_str(), &build.body),
+        (
+            Method::Post,
+            "/api/tensorlake/recipes/plain/build",
+            &Some(json!({ "only_missing": true }))
+        )
+    );
+    build
+}
+
+/// Whether an element with `id` is drawn, controls and plain lines alike. `test_support::drawn` sees only elements with
+/// a debug selector, which the lines here do not have, so an absence it reported would prove nothing.
+fn drawn(cx: &mut VisualTestContext, id: &str) -> bool {
+    test_support::frame(cx)
+        .iter()
+        .any(|node| node.element_id.as_deref() == Some(id))
+}
+
+/// Whether the control under `id` takes a press; `None` when it is not drawn. A busy button stays focusable and takes
+/// none.
+fn pressable(cx: &mut VisualTestContext, id: &str) -> Option<bool> {
+    test_support::frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(id))
+        .map(|node| node.flags.click)
+}
+
+/// Whether the recipe `plain` has work out.
+fn working(cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| {
+        session::current_operations(cx).is_some_and(|operations| {
+            operations
+                .read(cx)
+                .in_flight(&OpKey::recipe("plain"))
+                .is_some()
+        })
+    })
+}
+
+/// Whether the recipe `plain` has a refusal on its key.
+fn refused(cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| crate::settings::recipe_work("plain", cx).1.is_some())
+}
+
+/// Why this matters: a recipe with no snapshot is disabled in Recipe, and the user used to have to find Settings to do
+/// anything about it. The build bills, so it must be the user's own press, and it must not touch the launch they are
+/// writing. Specified: New sandbox offers Build snapshot for `plain` only, with the billing notice. A press sends one
+/// build that cannot replace a snapshot. While it runs the button stays focused and busy and the row shows the step.
+/// Once built, the row goes, a line says to choose the recipe, the draft is still on `ready`, and nothing launched.
+#[gpui::test]
+fn a_missing_snapshot_is_built_beside_its_recipe_without_touching_the_draft(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx) = in_new_sandbox(cx, &usable(), BuildView::Idle);
+    let before = draft(cx);
+    assert_eq!(
+        name_of(cx, BUILD).as_deref(),
+        Some("Build snapshot for plain")
+    );
+    assert!(!drawn(cx, "launcher-recipe-build-ready"));
+    assert!(
+        name_of(cx, "launcher-recipe-build-notice").is_some_and(|words| words.contains("bills"))
+    );
+
+    test_support::click(cx, BUILD);
+    let build = the_build(billed(&mut helm, cx, &usable()));
+    assert_eq!(pressable(cx, BUILD), Some(false));
+    assert!(working(cx), "the button is off because the work is out");
+    push_build(&mut helm, cx, building());
+    helm.reply(build.id, 202, None);
+    settle(cx);
+    assert_eq!(
+        name_of(cx, "launcher-recipe-plain-snapshot").as_deref(),
+        Some(
+            "Snapshot of plain: Tensorlake · Building snapshot: installing packages (step 5 of 9)"
+        )
+    );
+    assert_eq!(
+        name_of(cx, BUILD).as_deref(),
+        Some("Building snapshot for plain")
+    );
+    test_support::click(cx, BUILD);
+    assert_eq!(billed(&mut helm, cx, &usable()), [], "one build at a time");
+
+    push_built(&mut helm, cx);
+    assert!(!drawn(cx, BUILD));
+    assert_eq!(
+        name_of(cx, "launcher-recipe-plain-built").as_deref(),
+        Some("Snapshot built for plain. Choose it in Recipe.")
+    );
+    let after = draft(cx);
+    assert_eq!(after.target, Some(sandbox("ready")));
+    assert_eq!(after.name.value(), before.name.value());
+    assert!(any_open(cx), "the launcher stays open");
+    assert_eq!(billed(&mut helm, cx, &usable()), [], "nothing launched");
+}
+
+/// Enter launches from most of the launcher's fields, so it must never reach a build, and a build's own Enter must
+/// never reach Launch (R-B0KFE). Specified: Enter in Name presses Launch, which asks its question and sends no build.
+/// With focus on Build, Enter sends the build and no launch, and focus stays on the button while the build runs, so a
+/// second Enter does nothing. When the build finishes the button goes, and another Enter still launches nothing.
+#[gpui::test]
+fn enter_builds_only_on_the_build_button(cx: &mut TestAppContext) {
+    let (mut helm, cx) = in_new_sandbox(cx, &usable(), BuildView::Idle);
+    test_support::click(cx, "launcher-name");
+    test_support::keys(cx, "enter");
+    assert_eq!(billed(&mut helm, cx, &usable()), []);
+    assert_eq!(
+        name_of(cx, "prompt").as_deref(),
+        Some("Create a sandbox for this session?"),
+        "the premise: Enter in Name pressed Launch"
+    );
+    test_support::click(cx, "prompt-cancel");
+
+    let mut reached = false;
+    for _ in 0..60 {
+        if focused_id(cx).as_deref() == Some(BUILD) {
+            reached = true;
+            break;
+        }
+        test_support::keys(cx, "tab");
+    }
+    assert!(reached, "Tab reaches Build");
+    test_support::keys(cx, "enter");
+    the_build(billed(&mut helm, cx, &usable()));
+    push_build(&mut helm, cx, building());
+    assert_eq!(focused_id(cx).as_deref(), Some(BUILD));
+    test_support::keys(cx, "enter");
+    assert_eq!(billed(&mut helm, cx, &usable()), []);
+    assert_eq!(name_of(cx, "prompt"), None, "Launch was not pressed");
+
+    push_built(&mut helm, cx);
+    assert!(!drawn(cx, BUILD), "the premise: the focused button went");
+    let next = focused_id(cx);
+    test_support::keys(cx, "enter");
+    assert_eq!(billed(&mut helm, cx, &usable()), [], "from {next:?}");
+    assert_eq!(name_of(cx, "prompt"), None, "from {next:?}");
+}
+
+/// The places and the catalog are pushed separately, so either can say "built" first. A row that outlived its reason
+/// would offer to pay for a snapshot that exists, and a line that came too early would send the user to a recipe that
+/// is still disabled. Specified: once either says the build is done the button is gone, and "Choose it in Recipe"
+/// waits for the catalog, which is what enables the recipe.
+#[gpui::test]
+fn a_finished_build_needs_no_order_between_its_two_pushes(cx: &mut TestAppContext) {
+    const BUILT: &str = "launcher-recipe-plain-built";
+    let (mut helm, cx) = in_new_sandbox(cx, &usable(), building());
+    assert!(drawn(cx, BUILD), "the premise: the build is shown running");
+    push_built_place(&mut helm, cx);
+    assert!(!drawn(cx, BUILD));
+    assert!(!drawn(cx, BUILT), "the recipe cannot be chosen yet");
+    push_built_recipe(&mut helm, cx);
+    assert!(!drawn(cx, BUILD));
+    assert!(drawn(cx, BUILT));
+}
+
+/// [`a_finished_build_needs_no_order_between_its_two_pushes`], with the catalog first.
+#[gpui::test]
+fn a_recipe_built_in_the_catalog_first_offers_no_build(cx: &mut TestAppContext) {
+    let (mut helm, cx) = in_new_sandbox(cx, &usable(), building());
+    assert!(drawn(cx, BUILD), "the premise: the build is shown running");
+    push_built_recipe(&mut helm, cx);
+    assert!(!drawn(cx, BUILD));
+    assert!(drawn(cx, "launcher-recipe-plain-built"));
+}
+
+/// A recipe's refusals share one record, whatever place they were about, and Settings shows it. Opening a launcher must
+/// not erase it just because some place is already building. Specified: with `plain` building and a refusal on its key,
+/// opening the launcher keeps the refusal, and New sandbox shows it beside the running build, as a Settings that was
+/// already open does (R-KJ5VF). A build that starts later drops it.
+#[gpui::test]
+fn opening_the_launcher_keeps_a_refusal_from_before(cx: &mut TestAppContext) {
+    let (mut helm, cx) = in_new_sandbox(cx, &usable(), BuildView::Idle);
+    test_support::click(cx, BUILD);
+    let build = the_build(billed(&mut helm, cx, &usable()));
+    test_support::keys(cx, "escape");
+    assert!(!any_open(cx), "the premise: no launcher is open");
+    push_build(&mut helm, cx, building());
+    helm.reply(build.id, 409, Some(json!("this recipe is being deleted")));
+    settle(cx);
+    assert!(refused(cx), "the premise: the refusal is on the key");
+
+    cx.update(|window, cx| {
+        let mark = crate::focus::Mark::take(cx);
+        assert!(super::view::open(command_draft(), &mark, window, cx).is_some());
+    });
+    settle(cx);
+    answer_with(&mut helm, cx, Some(&usable()), |_| false);
+    assert!(refused(cx), "opening dropped nothing");
+    pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+    assert!(drawn(cx, BUILD), "the premise: the running build is shown");
+    assert!(drawn(cx, "launcher-recipe-plain-build-error"));
+
+    push_build(&mut helm, cx, BuildView::Idle);
+    assert!(drawn(cx, "launcher-recipe-plain-build-error"));
+    push_build(&mut helm, cx, building());
+    assert!(!refused(cx));
+}
+
+/// A failed build must offer its own recovery where the user is, in the words Settings uses, and a refusal must not
+/// look like a lost press. Specified: a pushed failure shows its step and reason with Retry, which sends the build
+/// again; the helm's refusal of that shows under the recipe until a build starts.
+#[gpui::test]
+fn a_failed_build_offers_retry_and_a_refusal_says_why(cx: &mut TestAppContext) {
+    let failed = BuildView::Failed {
+        step: BuildStep::Packages,
+        message: "no such package".into(),
+        at: 1,
+    };
+    let (mut helm, cx) = in_new_sandbox(cx, &usable(), failed.clone());
+    assert_eq!(name_of(cx, BUILD).as_deref(), Some("Retry for plain"));
+    assert!(
+        name_of(cx, "launcher-recipe-plain-snapshot")
+            .is_some_and(|words| words.contains("(step 5 of 9): no such package"))
+    );
+    test_support::click(cx, BUILD);
+    let retry = the_build(billed(&mut helm, cx, &usable()));
+    let reason = "this recipe is being deleted";
+    helm.reply(retry.id, 409, Some(json!(reason)));
+    settle(cx);
+    assert_eq!(
+        name_of(cx, "launcher-recipe-plain-build-error").as_deref(),
+        Some(reason)
+    );
+    assert_eq!(pressable(cx, BUILD), Some(true));
+    push_build(&mut helm, cx, building());
+    assert!(!drawn(cx, "launcher-recipe-plain-build-error"));
+}
+
+/// The prerequisites live in Settings, so the launcher must say which one is missing, lead there, and notice when it is
+/// fixed, all without losing the draft. A second account read may lift a missing key but must not turn on the skip of
+/// the billing question that the opening read did not have (R-H5QV0). Specified: with no SSH key, Build is unavailable
+/// and names the key. Open Settings → Recipes opens over the launcher. Once Settings closes, the account is read again;
+/// with a key now made and "create without asking" now on, Build is available, the draft is unchanged, and a launch
+/// still asks.
+#[gpui::test]
+fn a_blocked_build_leads_to_settings_and_notices_the_fix(cx: &mut TestAppContext) {
+    let keyless = account(true, SshKeyStatus::NotCreated);
+    let (mut helm, cx) = in_new_sandbox(cx, &keyless, BuildView::Idle);
+    let title = draft(cx).name.value().clone();
+    assert_eq!(pressable(cx, BUILD), Some(false));
+    assert_eq!(
+        name_of(cx, "launcher-recipe-plain-key-hint").as_deref(),
+        Some("Create Farhelm's SSH key in Settings → Tensorlake")
+    );
+    test_support::click(cx, BUILD);
+    assert_eq!(billed(&mut helm, cx, &keyless), []);
+
+    test_support::click(cx, "launcher-open-recipes");
+    let mut fixed = usable();
+    fixed.create_without_asking = true;
+    answer_with(&mut helm, cx, Some(&fixed), |_| false);
+    assert!(drawn(cx, "recipe-build-plain"), "Settings shows Recipes");
+    test_support::keys(cx, "escape");
+    answer_with(&mut helm, cx, Some(&fixed), |_| false);
+    assert!(!drawn(cx, "recipe-build-plain"), "Settings closed");
+    assert!(any_open(cx), "the launcher is still open");
+    assert_eq!(pressable(cx, BUILD), Some(true));
+    assert!(!drawn(cx, "launcher-recipe-plain-key-hint"));
+    assert_eq!(draft(cx).target, Some(sandbox("ready")));
+    assert_eq!(draft(cx).name.value(), &title);
+
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(billed(&mut helm, cx, &fixed), []);
+    assert_eq!(
+        name_of(cx, "prompt").as_deref(),
+        Some("Create a sandbox for this session?")
+    );
+}
+
+/// Open Settings over a launcher whose account is `account`, close it, and fail the read of the account that follows.
+/// The failure says "the settings are locked".
+fn fail_the_second_read<'a>(
+    cx: &'a mut TestAppContext,
+    account: &Settings,
+) -> (FakeHelm, &'a mut VisualTestContext) {
+    let (mut helm, cx) = in_new_sandbox(cx, account, BuildView::Idle);
+    test_support::click(cx, "launcher-open-recipes");
+    answer_with(&mut helm, cx, Some(account), |_| false);
+    assert!(drawn(cx, "recipe-build-plain"), "Settings shows Recipes");
+    test_support::keys(cx, "escape");
+    let reads = answer_with(&mut helm, cx, Some(account), |command| {
+        command.path == "/api/tensorlake"
+    });
+    let [read] = <[FakeCommand; 1]>::try_from(reads).expect("the account is read again");
+    helm.reply(read.id, 500, Some(json!("the settings are locked")));
+    settle(cx);
+    (helm, cx)
+}
+
+/// Closing Settings is how a user comes back from fixing what blocked a build, so a check that fails then must not
+/// leave the old remedy standing as if nothing had been fixed (R-0GZCQ). Specified: with no SSH key when the launcher
+/// opened and a failed read once Settings closes, Build stays unavailable and its remedy is the failure.
+#[gpui::test]
+fn a_failed_second_account_read_replaces_an_old_remedy(cx: &mut TestAppContext) {
+    let (_helm, cx) = fail_the_second_read(cx, &account(true, SshKeyStatus::NotCreated));
+    assert_eq!(pressable(cx, BUILD), Some(false));
+    let remedy = name_of(cx, "launcher-recipe-plain-key-hint").expect("a remedy");
+    assert!(remedy.contains("the settings are locked"), "{remedy}");
+}
+
+/// A launcher that can already build has nothing to gain from the second read, so a passing failure must not take that
+/// away. Specified: with a usable account when the launcher opened and a failed read once Settings closes, Build stays
+/// available with no remedy.
+#[gpui::test]
+fn a_failed_second_account_read_keeps_a_usable_account(cx: &mut TestAppContext) {
+    let (_helm, cx) = fail_the_second_read(cx, &usable());
+    assert_eq!(pressable(cx, BUILD), Some(true));
+    assert!(!drawn(cx, "launcher-recipe-plain-key-hint"));
+}
+
+/// The remedy can carry the helm's own words, and a path in them can hold direction-changing characters. Drawn as plain
+/// text, those could reorder the app's words around them (R-BHA03, R-V21EK). Specified: with an unreadable SSH key the
+/// remedy is named with the reason escaped, and the reason is painted in its own isolate.
+#[gpui::test]
+fn an_unreadable_keys_reason_is_drawn_as_host_text(cx: &mut TestAppContext) {
+    let unreadable = account(
+        true,
+        SshKeyStatus::Unavailable {
+            reason: "no\u{202e}key".into(),
+        },
+    );
+    let (_helm, cx) = in_new_sandbox(cx, &unreadable, BuildView::Idle);
+    assert_eq!(pressable(cx, BUILD), Some(false));
+    let shown = farhelm_proto::text::escaped("no\u{202e}key");
+    assert_eq!(
+        name_of(cx, "launcher-recipe-plain-key-hint"),
+        Some(format!("Farhelm's local SSH key is unavailable: {shown}"))
+    );
+    // The lines as painted: the shared helpers strip the isolates this looks for.
+    let painted: Vec<String> = test_support::frame(cx)
+        .iter()
+        .flat_map(|node| node.texts.iter().map(|text| text.text.to_string()))
+        .collect();
+    assert!(
+        painted
+            .iter()
+            .any(|line| crate::host_text::tests::paints_isolated(line, &shown)),
+        "{painted:?}"
+    );
+}
+
+/// The case the build is for: a user who has just saved their first recipe has nothing to launch from. Specified: with
+/// no built recipe, New sandbox can still be chosen, chooses no recipe, and offers the build. Once it is built the
+/// recipe is still the user's to choose.
+#[gpui::test]
+fn a_first_recipe_is_built_from_new_sandbox(cx: &mut TestAppContext) {
+    let mut recipes = catalog();
+    recipes.entries.truncate(1);
+    recipes.meta = meta(&["plain"]);
+    let plain = unbuilt_place("plain", BuildView::Idle);
+    let places = CollectionState {
+        collection: Collection::RecipePlaces,
+        meta: meta(&[plain.key.as_str()]),
+        entries: vec![plain],
+    };
+    let (mut helm, cx) = window_with_more(
+        cx,
+        command_draft(),
+        fixture_hosts(&[0, 1, 2]),
+        plain_preferences(),
+        vec![recipes, places],
+    );
+    answer_with(&mut helm, cx, Some(&usable()), |_| false);
+    pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+    assert_eq!(draft(cx).target, Some(sandbox("")), "no recipe is chosen");
+    test_support::click(cx, BUILD);
+    let build = the_build(billed(&mut helm, cx, &usable()));
+    push_build(&mut helm, cx, building());
+    helm.reply(build.id, 202, None);
+    push_built(&mut helm, cx);
+    assert!(drawn(cx, "launcher-recipe-plain-built"));
+    assert_eq!(draft(cx).target, Some(sandbox("")));
+}
+
+/// Two surfaces offering the same billed build must not buy it twice (R-045QW, R-BVTTT). Specified: a build pressed in
+/// Settings, opened over the launcher, leaves the launcher's button busy once Settings closes. When that build
+/// finishes, the launcher offers no build at all, never a rebuild.
+#[gpui::test]
+fn a_build_started_in_settings_is_the_launchers_too(cx: &mut TestAppContext) {
+    let (mut helm, cx) = in_new_sandbox(cx, &usable(), BuildView::Idle);
+    test_support::click(cx, "launcher-open-recipes");
+    answer_with(&mut helm, cx, Some(&usable()), |_| false);
+    test_support::click(cx, "recipe-build-plain");
+    let build = the_build(billed(&mut helm, cx, &usable()));
+    test_support::keys(cx, "escape");
+    assert_eq!(pressable(cx, BUILD), Some(false));
+    assert!(working(cx), "the button is off because the work is out");
+    test_support::click(cx, BUILD);
+    // Closing Settings read the account again. The helm answers in order, so that read waits behind the build.
+    let waiting = helm.commands();
+    assert!(
+        waiting.iter().all(|command| command.method == Method::Get),
+        "the second press sent nothing: {waiting:?}"
+    );
+
+    push_built(&mut helm, cx);
+    helm.reply(build.id, 202, None);
+    for read in waiting {
+        assert_eq!(read.path, "/api/tensorlake", "the premise: the only read");
+        helm.reply(read.id, 200, Some(json!(usable())));
+    }
+    settle(cx);
+    assert!(!drawn(cx, BUILD));
+    assert!(!drawn(cx, "launcher-recipe-builds"));
+    assert_eq!(draft(cx).target, Some(sandbox("ready")));
+}
+
+/// A build outlives the form it was started from (R-B0KFE). Specified: closing the launcher with a build's request out
+/// sends nothing more and leaves the work on the recipe's key until the helm answers.
+#[gpui::test]
+fn closing_the_launcher_leaves_the_build_running(cx: &mut TestAppContext) {
+    let (mut helm, cx) = in_new_sandbox(cx, &usable(), BuildView::Idle);
+    test_support::click(cx, BUILD);
+    let build = the_build(billed(&mut helm, cx, &usable()));
+    test_support::keys(cx, "escape");
+    assert!(!any_open(cx), "the premise: the launcher closed");
+    assert!(working(cx), "the build is still out");
+    push_build(&mut helm, cx, building());
+    helm.reply(build.id, 202, None);
+    settle(cx);
+    assert!(!working(cx));
+    assert_eq!(billed(&mut helm, cx, &usable()), [], "nothing cancels it");
+}
+
+/// Only a new environment that needs a snapshot has builds to offer. Specified: neither an existing host nor New
+/// container shows any, with the same unbuilt recipe in the catalog.
+#[gpui::test]
+fn other_destinations_offer_no_snapshot_build(cx: &mut TestAppContext) {
+    let (_helm, cx) = in_new_sandbox(cx, &usable(), BuildView::Idle);
+    assert!(drawn(cx, BUILD), "the premise: New sandbox offers it");
+    for destination in [
+        "launcher-host-option-New container",
+        "launcher-host-option-1",
+    ] {
+        pick_host_menu_row(cx, destination);
+        assert!(!drawn(cx, BUILD), "{destination}");
+        assert!(!drawn(cx, "launcher-open-recipes"), "{destination}");
+    }
+}

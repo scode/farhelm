@@ -1277,9 +1277,8 @@ had a connected host.
   checked it only in Restart with and left the rest to the helm.
 - While a new environment's recipe is chosen, the composer search's folder rows and Browse are refused in the old words,
   and so is a `~` path, which the old search took as a choice of the home the folder already was.
-- New sandbox reads the Tensorlake account once as the launcher opens; the old launcher read it again on every fleet
-  notice. Settings, where it changes, opens from the page the launcher covers, so a key saved there shows at the
-  launcher's next opening either way. A failed read is not retried, so it leaves New sandbox hidden until the launcher
+- New sandbox reads the Tensorlake account as the launcher opens and again when Settings closes over it; the old
+  launcher read it again on every fleet notice. A failed read is tried again only when Settings closes or the launcher
   is reopened.
 - New sandbox's recipes are listed with the cube mark and their CPU and memory ("ready · 2 CPUs · 4 GB memory"), as
   R-X40DV asks; the old select listed names alone, with a refused recipe's reason after its name.

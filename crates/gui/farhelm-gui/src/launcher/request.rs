@@ -56,8 +56,8 @@ use super::draft::{
     Catalog, ENVIRONMENT_HOME, FOLDER_INSTALLATION_MOVED, Field, LaunchDraft, Mode, Restart,
     RestartBaseline, Tab, repo_identifier,
 };
-use crate::environment_ui::{LaunchAvailability, ProviderUi};
-use crate::host_text::HostSentence;
+use crate::environment_ui::{LaunchAvailability, ProviderUi, Remedy};
+use crate::host_text::{HostSentence, HostText};
 use crate::hosts::offers::{HostKind, resumable};
 
 /// The facts used to check a draft. A creation proposal belongs to the individual
@@ -72,29 +72,41 @@ pub struct Target<'a> {
     /// The recipe catalog as the store holds it, which a new environment's recipe is checked against. Ignored on an
     /// existing host, for which the view copies none ([`Recipes::for_draft`]).
     pub recipes: &'a Recipes,
-    /// Availability at opening. A provider that needs no account can launch while
+    /// Availability as last read. A provider that needs no account can launch while
     /// this read is still outstanding ([`ProviderUi::recipe_refusal`]).
     pub account: &'a Account,
 }
 
-/// Provider availability when the launcher opened, independent of the recipe catalog.
-/// This also supplies the registration note when no recipe can be chosen.
+/// Provider availability as last read, at opening or after Settings closed over the launcher, independent of the recipe
+/// catalog. This also supplies the registration note when no recipe can be chosen.
 #[derive(Clone, Debug)]
 pub enum Account {
     /// The read is out.
     Reading,
-    /// The read failed or could not be sent, in words already escaped for showing (the helm's are host text).
-    Unreadable(String),
+    /// The read failed or could not be sent. Made by [`Account::unreadable`].
+    Unreadable {
+        /// The helm's words, for drawing.
+        reason: Remedy,
+        /// The same words escaped, for option labels and names.
+        words: String,
+    },
     /// The launch facts the provider extracted from the account read.
     Read(LaunchAvailability),
 }
 
 impl Account {
+    /// The account whose read failed with `reason`.
+    pub fn unreadable(reason: HostText) -> Self {
+        let reason = Remedy::host(reason);
+        let words = reason.escaped();
+        Account::Unreadable { reason, words }
+    }
+
     /// Keep a pending read distinct from a failed one so the launcher can explain either to the user.
     pub fn settings(&self) -> Result<&LaunchAvailability, &str> {
         match self {
             Account::Reading => Err(LOADING_ACCOUNT),
-            Account::Unreadable(reason) => Err(reason.as_str()),
+            Account::Unreadable { words, .. } => Err(words.as_str()),
             Account::Read(settings) => Ok(settings),
         }
     }

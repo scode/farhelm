@@ -1705,6 +1705,12 @@ static SCENES: &[Scene] = &[
         setup: launcher_sandbox_checkout_setup,
     },
     Scene {
+        name: "launcher-new-sandbox-builds",
+        size: (1080., 1160.),
+        draw: session_lists_then,
+        setup: launcher_sandbox_builds_setup,
+    },
+    Scene {
         name: "launcher-more-options",
         size: (1080., 1160.),
         draw: session_lists_then,

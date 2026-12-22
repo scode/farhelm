@@ -290,6 +290,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 - 2026-12-21 (R-BDE4P, R-RK2HF, R-X40DV, R-QRKZW) In the `recipe-place-readiness` plan's “Maintainer decisions” the
   maintainer chose to hide sizing where it doesn't apply. A base that supports both providers still requires a size.
+- 2026-12-21 (R-X40DV, R-B0KFE, R-BVTTT) In `launcher-recipe-build`, the maintainer allowed an explicit, billed Build
+  and Retry in New sandbox, with the draft kept throughout. Before that the launcher only said **No snapshot yet** and
+  the build was in Settings alone. A build still never selects a recipe, launches, or starts from an implicit submit,
+  templates, Clone or an agent request.
 
 ## Durability and upgrades
 

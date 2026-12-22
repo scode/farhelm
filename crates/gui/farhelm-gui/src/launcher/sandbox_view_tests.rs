@@ -36,7 +36,7 @@ use crate::test_support::{self, any_open, focused_id, meta, settle};
 const COMMAND: &str = "tl sbx ssh keys add --name fix\u{200b}ture 'ssh-ed25519 AAAA fixture'";
 
 /// The pushed catalog: `plain` with no snapshot, then `ready` with one.
-fn catalog() -> CollectionState {
+pub(super) fn catalog() -> CollectionState {
     CollectionState {
         collection: Collection::Recipes,
         meta: meta(&["plain", "ready"]),
@@ -75,7 +75,7 @@ fn opened<'a>(
 }
 
 /// The account every press here can launch with: an API key and Farhelm's SSH key made.
-fn usable() -> Settings {
+pub(super) fn usable() -> Settings {
     account(true, ready_key(COMMAND))
 }
 
@@ -184,8 +184,8 @@ fn the_registration_note_shows_and_copies_the_command(cx: &mut TestAppContext) {
     assert_eq!(
         name_of(cx, "launcher-registration-words").as_deref(),
         Some(
-            "Register Farhelm's SSH key with Tensorlake before launching. Farhelm cannot check account \
-             registration."
+            "Register Farhelm's SSH key with Tensorlake before building a snapshot or launching. Farhelm cannot \
+             check account registration."
         )
     );
     let escaped = farhelm_proto::text::escaped(COMMAND);

@@ -1710,8 +1710,8 @@ Where the port does not match the old app, and why. Each stays until the work na
   marks the "Building snapshot" line wherever it falls.
 - **The no-key note names where the key is saved.** Without a key, Build snapshot is unavailable beside a note. The old
   note read "Save an API key above to build snapshots.", which was already inaccurate in the old app, whose key forms
-  were in Tensorlake and Credentials, both listed below Recipes. The key form is in Credentials here, so the note reads
-  "Save an API key in Settings → Credentials to build snapshots."
+  were in Tensorlake and Credentials, both listed below Recipes. The note now reads "Save a Tensorlake API key in
+  Settings → Tensorlake", the section that also makes the SSH key a build needs.
 - **The editor opens with focus on Back, not its title.** The old editor focused its title, a heading made focusable;
   headings are not controls here. Back sits beside the title, so moving focus there brings the editor's top into view as
   the old focus did.

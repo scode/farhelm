@@ -99,6 +99,8 @@ mod recents_view_tests;
 #[cfg(test)]
 pub(crate) use recents_view_tests::custom_flag_setups;
 #[cfg(test)]
+pub(crate) mod recipe_build_tests;
+#[cfg(test)]
 mod replace_with_tests;
 #[cfg(test)]
 mod request_tests;

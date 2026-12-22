@@ -30,7 +30,8 @@ use gpui::{
     div, px,
 };
 
-use super::{Recipes, choices};
+use super::build::NOTHING_BUILT;
+use super::{Recipes, SnapshotBuild, Surface, choices};
 use crate::components::{Button, HoverHelp, Tier};
 use crate::environment_ui::{ProviderUi, RecipePlaceUi, RecipePlaceWords};
 use crate::host_text::{HostSentence, HostText};
@@ -56,7 +57,7 @@ fn rebuild_command(name: &str, place: farhelm_proto::Place) -> Result<Command, P
 }
 
 /// The pushed places as the store holds them now, taken once per draw and shared by every row.
-pub(super) enum Places {
+pub(crate) enum Places {
     /// No snapshot installed the collection yet (or the window is inert): every row says it is reading.
     Unknown,
     /// Keep the last account status visible during a failed refresh.
@@ -66,7 +67,7 @@ pub(super) enum Places {
 }
 
 /// The pushed places now ([`Places`]).
-pub(super) fn places(cx: &App) -> Places {
+pub(crate) fn places(cx: &App) -> Places {
     let Some(store) = session::current_store(cx) else {
         return Places::Unknown;
     };
@@ -88,6 +89,21 @@ pub(super) fn places(cx: &App) -> Places {
         }
         Some(Availability::Available) => Places::Listed(rows()),
     }
+}
+
+/// The recipe `name`'s row at the account that holds its snapshots, as last pushed, or `None` without one. A row kept
+/// across a failed refresh counts, as it does when it is drawn.
+pub(crate) fn snapshot_place(name: &str, cx: &App) -> Option<RecipePlaceView> {
+    let (Places::Listed(places) | Places::Unreadable(_, places)) = places(cx) else {
+        return None;
+    };
+    places.into_iter().find(|place| {
+        place.recipe == name
+            && match ProviderUi::recipe_place(&place.details) {
+                RecipePlaceUi::Snapshots(_) => true,
+                RecipePlaceUi::Image(_) => false,
+            }
+    })
 }
 
 /// Clear a refusal only on a new build. The account's shared building
@@ -237,76 +253,14 @@ impl Recipes {
     ) -> Vec<AnyElement> {
         let RowTime { pulse, now, zone } = time;
         let name = &view.name;
-        let palette = theme::palette(cx);
-        const EMPTY: TensorlakeRecipeDetails = TensorlakeRecipeDetails {
-            snapshot: None,
-            build: BuildView::Idle,
-            prepared: None,
-            preparation: PrepareView::Idle,
-        };
-        let details = account.map_or(&EMPTY, |(_, details)| details);
-        let unavailable = account.and_then(|(place, _)| place.unavailable_reason.as_ref());
-        let mut status = super::snapshot_status(
+        let details = account.map_or(&NOTHING_BUILT, |(_, details)| details);
+        let build = SnapshotBuild::new(
             view,
-            details,
-            account.is_some_and(|(place, _)| place.cleanup_pending),
+            account.map(|(place, _)| place),
+            &self.account_check(cx),
             zone,
         );
-        if let Some(first) = status.lines.first_mut() {
-            super::at_snapshot_place(first);
-        }
-        // The account read and the places push can arrive in either order.
-        // Give one set of directions when we know the key is missing, and
-        // don't infer a missing key just because the account row is absent.
-        let key_set = self.api_key_set(cx);
-        let show_key_hint = key_set == Some(false) && unavailable.is_none();
-        if let Some(reason) = unavailable {
-            status.lines.push(super::Line {
-                key: "availability",
-                tone: super::Tone::Warning,
-                words: vec![super::Words::Host(HostText::from_host(reason.clone()))],
-                running: false,
-            });
-        } else if account.is_none()
-            && key_set == Some(true)
-            && status.action.is_some()
-            && let Some(provider) = ProviderUi::SNAPSHOTS.account_place()
-        {
-            status.lines.push(super::Line::app(
-                "availability",
-                super::Tone::Warning,
-                format!("The {provider} account is unavailable."),
-            ));
-        }
-        // Each line's sentence is made once: drawn in its line, and named in the region's label below.
-        let sentences: Vec<HostSentence> = status
-            .lines
-            .iter()
-            .map(|line| line.sentence(format!("recipe-{name}-snapshot-{}", line.key)))
-            .collect();
-        let accessible: Vec<String> = sentences
-            .iter()
-            .map(|sentence| sentence.accessible_name().to_string())
-            .collect();
-        let lines = status
-            .lines
-            .iter()
-            .zip(sentences)
-            .map(|(line, sentence)| super::status_line(line, sentence, pulse, cx));
-        // `.recipe-row-snapshot`: one status region per recipe, named for it, so assistive technology reads the whole
-        // status as one.
-        let snapshot = div()
-            .id(ElementId::Name(format!("recipe-{name}-snapshot").into()))
-            .role(Role::Status)
-            .aria_label(SharedString::from(format!(
-                "Snapshot of {name}: {}",
-                accessible.join(". ")
-            )))
-            .flex()
-            .flex_col()
-            .gap(px(super::LINE_GAP))
-            .min_w_0()
-            .children(lines);
+        let snapshot = build.region(Surface::Settings, pulse, cx);
         // `.recipe-row-prepared`: preparation is a status region of its own, apart from the build, as in the old row.
         let mut prepared = super::prepared::prepared_status(view, details, now, zone);
         super::at_snapshot_place(&mut prepared);
@@ -319,42 +273,32 @@ impl Recipes {
                 prepared_sentence.accessible_name()
             )))
             .min_w_0()
-            .child(super::status_line(&prepared, prepared_sentence, pulse, cx));
-        let actions = status.action.map(|action| {
-            let weak = cx.weak_entity();
-            let label = format!("{} for {name}", action.label());
-            let building = name.to_owned();
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(super::ACTIONS_GAP))
-                .mt(px(super::ACTIONS_MARGIN))
-                .child(
-                    Button::new(
-                        format!("recipe-build-{name}"),
-                        action.label(),
-                        HoverHelp::tooltip(action.help()).beside_list(false),
-                        Role::Button,
-                    )
-                    .accessible_name(label)
-                    .tier(Tier::Neutral)
-                    .disabled(key_set != Some(true) || unavailable.is_some() || account.is_none())
-                    .busy(in_flight)
-                    .on_click(move |_, _, cx| {
-                        let _ = weak.update(cx, |section, cx| section.build(&building, cx));
-                    }),
-                )
-                .children(show_key_hint.then(|| {
-                    div()
-                        .id(ElementId::Name(format!("recipe-{name}-key-hint").into()))
-                        .role(Role::Status)
-                        .aria_label(super::NO_KEY)
-                        .text_size(metrics::TEXT_SM)
-                        .text_color(theme::color(palette.fg_2))
-                        .child(super::NO_KEY)
-                }))
-        });
+            .child(super::status_line(
+                &prepared,
+                prepared.tone,
+                prepared_sentence,
+                pulse,
+                cx,
+            ));
+        let weak = cx.weak_entity();
+        let building = name.to_owned();
+        let shown_missing = build.missing();
+        let actions = build
+            .button(Surface::Settings, in_flight, move |_, cx| {
+                let _ = weak.update(cx, |section, cx| {
+                    section.build(&building, shown_missing, cx)
+                });
+            })
+            .map(|button| {
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(super::ACTIONS_GAP))
+                    .mt(px(super::ACTIONS_MARGIN))
+                    .child(button)
+                    .children(build.hint(Surface::Settings, cx))
+            });
 
         let mut lines = vec![snapshot.into_any_element(), prepared.into_any_element()];
         lines.extend(actions.map(IntoElement::into_any_element));

@@ -15,9 +15,10 @@
 //!   clear an earlier refusal all use the pushed places instead ([`places`]). Until the first catalog push the list
 //!   says "Loading recipes…". A failed refresh keeps the previous rows with a warning that they may be out of
 //!   date and offers Retry loading. With no previous rows it shows the reason alone.
-//! - **A saved key is a separate prerequisite.** Credentials and Tensorlake share the opening's account
-//!   ([`super::tensorlake_key::TensorlakeAccount`]). Build waits for the first successful read. A failed refresh
-//!   shows its error but keeps the last key status. A pushed refusal can independently disable Build.
+//! - **The account's keys are a separate prerequisite.** Credentials and Tensorlake share the opening's account
+//!   ([`super::tensorlake_key::TensorlakeAccount`]). Build waits for the first successful read, and needs a saved API
+//!   key and Farhelm's readable SSH key. A failed refresh shows its error but keeps the last answer. A pushed refusal
+//!   can independently disable Build.
 //! - **Retry loading is any command.** The GUI has no read of its own left to repeat, but the helm re-runs every pushed
 //!   read after each command it answers, so Retry loading reads the Tensorlake account again, and the re-read after it
 //!   either brings the catalog back or leaves it unavailable with the new reason.
@@ -29,13 +30,15 @@
 //!   as host text; the rest is the user's own recipe or the app's words. Those lines and the prepared line report the
 //!   Tensorlake account, so each block starts with that place's name ([`at_snapshot_place`]), as a container place's
 //!   line starts with its host's.
-//! - **Builds are accepted work.** Build snapshot, Rebuild snapshot and Retry send the same request, which starts a
-//!   build or joins the running one, through the operation store under the recipe's key ([`OpKey::recipe`]). The helm
+//! - **Builds are accepted work, shared with the launcher.** [`build`] holds the button, status, request and refusal,
+//!   which New sandbox in the launcher shows too. Build snapshot, Rebuild snapshot and Retry send one request, which
+//!   starts a build or joins the running one, through the operation store under the recipe's key ([`OpKey::recipe`]).
+//!   Only a recipe that shows a snapshot may have it replaced; otherwise the request says so (R-327ED). The helm
 //!   answers 202 once the build runs on its own task, and pushes the recipe building before that reply. A refusal (no
 //!   API key, no SSH key, a recipe being deleted) stays under the row, in the helm's words, until the next build of
 //!   that recipe starts or the pushed state shows the recipe start building (the old row's rule,
 //!   [`settle_refusals`]), so a build started elsewhere since does not bring an old refusal back once it ends. The
-//!   request needs a saved API key, so without one the button is unavailable and the row says so, as the old one did.
+//!   request needs both keys, so without one the button is unavailable and the row says which.
 //!   The work is [`Work::Save`]: the store treats it like an editor's save (busy only on its own key, never
 //!   superseded), and a kind of its own would need an arm in other areas' exhaustive matches over work for no
 //!   difference in behavior. The key is shared with the recipe's editor, whose own refusals it clears
@@ -53,17 +56,22 @@
 //!
 //! The clock advances the displayed age only. Keep "when last checked" until a places push changes readiness.
 
+mod build;
 pub(super) mod draft;
 mod editor;
 mod places;
 pub(super) mod prepared;
 
+pub(in crate::settings) use build::BuildAction;
+pub(crate) use build::{
+    SnapshotBuild, Surface, building_now, recipe_work, refusal_line, settle_refusals,
+};
 pub(in crate::settings) use editor::Host;
 pub(crate) use editor::{Departed, Departure, Editor};
+pub(crate) use places::{Places, places as pushed_places, snapshot_place};
 
 use std::collections::HashSet;
 
-use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::recipes::{BuildStep, BuildView, RecipeBase, RecipeView};
 use farhelm_proto::ui_channel::{Availability, Collection};
 use farhelm_proto::{Place, TensorlakeRecipeDetails};
@@ -77,12 +85,11 @@ use gpui::{
 use super::tensorlake_key::TensorlakeAccount;
 use super::{card, choices};
 use crate::components::{Button, HoverHelp, Tier, pulse_opacity};
-use crate::environment_ui::ProviderUi;
+use crate::environment_ui::{AccountCheck, ProviderUi};
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
 use crate::layers;
 use crate::local_time::{self, Zone};
-use crate::operations::{Command, OpKey, Work};
 use crate::session;
 use crate::session_list::age;
 use crate::theme::{self, Palette, metrics};
@@ -107,25 +114,10 @@ pub(super) const HELP: &str = "A recipe defines the software, credentials, and t
                     sessions. Its base image determines whether it runs on Tensorlake, Podman, or both. Size only \
                     applies to Tensorlake sandboxes.";
 
-/// The note beside an unavailable build button. The old app's said "Save an API key above to build snapshots.", which
-/// was already inaccurate there: its key forms were in Tensorlake and Credentials, both listed below Recipes. Here the
-/// key form is in Credentials, so the note names that section instead (`docs/gpui/parity/settings-and-hosts.md`,
-/// "Deviations").
-const NO_KEY: &str = "Save a Tensorlake API key in Settings → Credentials to build snapshots.";
-
 /// A base change can leave an old snapshot on a recipe the provider can no
 /// longer build. The history stays visible but no preparation is promised.
 fn snapshot_place_runs(view: &RecipeView) -> bool {
     view.base.supports(ProviderUi::SNAPSHOTS.0)
-}
-
-/// `POST /api/tensorlake/recipes/<name>/build`: start the recipe's snapshot build or join the one running, what Build,
-/// Rebuild and Retry all send. Named in a wordless refusal by its method and route: a recipe's name is the user's own,
-/// not an internal id, so it is shown.
-fn build_command(name: &str) -> Result<Command, PathError> {
-    let path = ApiPath::api(&["tensorlake", "recipes", name, "build"])?;
-    let shown = format!("POST {}", path.as_str());
-    Ok(Command::new(Work::Save, Method::Post, path, None, shown))
 }
 
 // ---- What a row says -----------------------------------------------------------------------------------------------
@@ -245,40 +237,6 @@ impl Line {
     }
 }
 
-/// The build a row offers. All three send the same request ([`build_command`]); the name says which state the user
-/// is recovering from or building on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum BuildAction {
-    Build,
-    Rebuild,
-    Retry,
-}
-
-impl BuildAction {
-    /// The button's words.
-    fn label(self) -> &'static str {
-        match self {
-            BuildAction::Build => "Build snapshot",
-            BuildAction::Rebuild => "Rebuild snapshot",
-            BuildAction::Retry => "Retry",
-        }
-    }
-
-    /// The button's hover help, the old words: it says before a click that a build bills and that a rebuild replaces
-    /// the snapshot.
-    fn help(self) -> &'static str {
-        match self {
-            BuildAction::Build => {
-                "Build this recipe's snapshot in a temporary Tensorlake sandbox, which bills while it runs"
-            }
-            BuildAction::Rebuild => {
-                "Build a fresh snapshot and delete the old one. Existing sandboxes keep running."
-            }
-            BuildAction::Retry => "Start the snapshot build again",
-        }
-    }
-}
-
 /// What a row says about its recipe's built snapshot, and what it offers.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SnapshotStatus {
@@ -297,7 +255,8 @@ impl SnapshotStatus {
 
 /// One status line of a row, `line` drawn as `sentence` in its tone's ink at the rows' 12 pixels, with the running
 /// pulse's dot at opacity `pulse` before its words when it is a running build's or preparation's line.
-fn status_line(line: &Line, sentence: HostSentence, pulse: f32, cx: &App) -> Div {
+/// `tone` is the line's own, or the one a surface with other color rules gives it ([`build::Surface::tone`]).
+fn status_line(line: &Line, tone: Tone, sentence: HostSentence, pulse: f32, cx: &App) -> Div {
     let palette = theme::palette(cx);
     div()
         .flex()
@@ -305,7 +264,7 @@ fn status_line(line: &Line, sentence: HostSentence, pulse: f32, cx: &App) -> Div
         .gap(px(DOT_GAP))
         .min_w_0()
         .text_size(metrics::TEXT_SM)
-        .text_color(line.tone.ink(palette))
+        .text_color(tone.ink(palette))
         .children(line.running.then(|| {
             div()
                 .flex_none()
@@ -484,48 +443,16 @@ fn catalog(cx: &App) -> Option<Catalog> {
     })
 }
 
-/// Forget a refusal when any place starts a new build of the same recipe.
-/// A refusal on one place can arrive while another is building. A progress
-/// update from that other place must leave the refusal on screen, so track
-/// starts by place even though requests share one operation key. An
-/// unreadable push leaves the last set intact, or the next successful read
-/// could mistake ongoing work for a start.
-///
-/// The section calls it whenever the pushed state changes, and once as it is made with nothing seen yet
-/// ([`session::observe_current`]), so reopening Settings drops a refusal whose recipe started building while the
-/// dialog was closed. This is not the refusal's own completion, which is where `forget` is usually called. It is safe
-/// because the helm pushes the changes a command causes before that command's reply: a press whose request is still
-/// out has nothing on its key to drop (`forget` leaves work in flight alone), even when the push showing its own build
-/// arrives first, and a refusal it settles with lands after that push and stays until the recipe next starts to build.
-/// A reset retires the old store with its records, and the observation moves to the new store.
-fn settle_refusals(seen: &mut HashSet<Source>, cx: &mut App) {
-    let (Some(building), Some(operations)) =
-        (places::building_places(cx), session::current_operations(cx))
-    else {
-        return;
-    };
-    let started: HashSet<OpKey> = building
-        .difference(seen)
-        .map(|(name, _)| OpKey::recipe(name))
-        .collect();
-    *seen = building;
-    operations.update(cx, |operations, cx| {
-        for key in &started {
-            operations.forget(key, cx);
-        }
-    });
-}
-
 // ---- The section ---------------------------------------------------------------------------------------------------
 
 /// Track starts independently even when several builds share one recipe key.
-type Source = (String, Place);
+pub(crate) type Source = (String, Place);
 
 /// The Recipes section, a view of its own that Settings makes the first time the section shows in an opening and keeps
 /// until the dialog closes (see the module docs).
 pub(super) struct Recipes {
     /// The opening's Tensorlake account, shared with Credentials and Tensorlake, which says whether a key is saved
-    /// ([`Recipes::api_key_set`]).
+    /// ([`Recipes::account_check`]).
     account: Entity<TensorlakeAccount>,
     /// The running pulse, held while the section is shown, the window is active and a row shows a build or a
     /// preparation running; let go while another section shows ([`Recipes::hidden`]).
@@ -579,9 +506,32 @@ impl Recipes {
         recipes
     }
 
-    /// Only a successful account read establishes whether the key is missing.
-    fn api_key_set(&self, cx: &App) -> Option<bool> {
-        self.account.read(cx).key_set()
+    /// What the opening's account read says a build still needs. Only a successful read can say that a key is missing.
+    fn account_check(&self, cx: &App) -> AccountCheck {
+        self.account
+            .read(cx)
+            .settings()
+            .map_or(AccountCheck::Unread, AccountCheck::of)
+    }
+
+    /// Build, Rebuild or Retry for the recipe `name`. What the store and the account say as it is pressed can refuse it,
+    /// but whether it may replace a snapshot also follows the pressed row: `shown_missing` is whether that row was drawn
+    /// with no snapshot ([`SnapshotBuild::start`]).
+    fn build(&mut self, name: &str, shown_missing: bool, cx: &mut Context<Self>) {
+        let Some(recipe) = catalog(cx)
+            .and_then(|catalog| catalog.rows.into_iter().find(|recipe| recipe.name == name))
+        else {
+            return;
+        };
+        let place = places::snapshot_place(name, cx);
+        SnapshotBuild::new(
+            &recipe,
+            place.as_ref(),
+            &self.account_check(cx),
+            local_time::zone(cx),
+        )
+        .start(shown_missing, cx);
+        cx.notify();
     }
 
     /// Another section is shown in its place: let the running pulse and the clock go. The dialog keeps this view,
@@ -661,33 +611,6 @@ impl Recipes {
         (self.pulse.is_some(), self.clock.is_some())
     }
 
-    /// Build, Rebuild or Retry for the recipe `name`: start or join its snapshot build under the recipe's key. Does
-    /// nothing unless an API key is known to be saved, or while the recipe already has work in flight, when the button
-    /// is drawn unavailable or busy. An accepted build needs nothing more here: the helm has pushed the recipe building
-    /// by the time it replies. A refusal is the store's to keep on the key, where the row shows it.
-    fn build(&mut self, name: &str, cx: &mut Context<Self>) {
-        if self.api_key_set(cx) != Some(true) {
-            return;
-        }
-        let Some(operations) = session::current_operations(cx) else {
-            return;
-        };
-        let command = match build_command(name) {
-            Ok(command) => command,
-            Err(error) => {
-                tracing::debug!(?error, "recipe build not built");
-                return;
-            }
-        };
-        let started = operations.update(cx, |operations, cx| {
-            operations.start(&OpKey::recipe(name), command, cx, |_, _| {})
-        });
-        if let Err(not_started) = started {
-            tracing::debug!(name, ?not_started, "recipe build not started");
-        }
-        cx.notify();
-    }
-
     /// One recipe's row (`.recipe-row`): its name, summary, per-place lines from the pushed `places`, snapshot status,
     /// prepared-snapshot line, the build it offers, and the helm's words for its last refused build or rebuild.
     /// `pulse` is the running pulse's opacity now, `now` the viewer's time in seconds since the epoch, for the prepared
@@ -703,24 +626,11 @@ impl Recipes {
     ) -> Stateful<Div> {
         let palette = theme::palette(cx);
         let name = view.name.clone();
-        let key = OpKey::recipe(&name);
-        let (in_flight, refusal) = session::current_operations(cx)
-            .map(|operations| {
-                let operations = operations.read(cx);
-                (
-                    operations.in_flight(&key).is_some(),
-                    operations
-                        .failure(&key)
-                        .map(|failure| failure.message.clone()),
-                )
-            })
-            .unwrap_or_default();
+        let (in_flight, refusal) = recipe_work(&name, cx);
         // The refusal of the last build or rebuild of this recipe, until its next one starts or the pushed state shows
         // it start building ([`settle_refusals`]); also a refusal of its save or delete that the editor did not show
         // itself, such as a delete whose cleanup carries on past the helm's bound (the editor's `leaving` module).
-        let refused = refusal.map(|reason| {
-            choices::failure_outcome(format!("recipe-{name}-build-error"), &reason, cx)
-        });
+        let refused = refusal.map(|reason| refusal_line(Surface::Settings, &name, &reason, cx));
         let edit = {
             let weak = cx.weak_entity();
             let editing = view.clone();

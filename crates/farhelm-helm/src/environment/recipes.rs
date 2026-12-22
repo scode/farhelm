@@ -350,7 +350,7 @@ impl RecipeState {
     ) -> Result<(), String> {
         if let Some(reason) = self.source_refusal(
             scope,
-            "this recipe has no built snapshot; build it in Settings first",
+            "This recipe has no built snapshot. Build it in Settings → Recipes first.",
         ) {
             return Err(reason);
         }

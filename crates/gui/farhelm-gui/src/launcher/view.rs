@@ -32,10 +32,11 @@
 //!   operation and its target, as the old one did.
 //! - **Reads.** The model catalog is read when the launcher opens (`GET /api/launch-catalog`), including a quick
 //!   launch's prepared out of sight ([`prepare_unseen`]), and again on Retry after a failed read. A template batch that
-//!   arrives while the read is out waits for it ([`Launcher::apply_batch`]). The Tensorlake account is read once beside
-//!   it (`GET /api/tensorlake`, `placement`), for New sandbox's menu row and prerequisites, and a quick launch waits for
-//!   both reads before it applies its templates. Hosts, sessions and the remembered permission are read from the store
-//!   while drawing, and the remembered wrapper prefixes when an agent type is chosen.
+//!   arrives while the read is out waits for it ([`Launcher::apply_batch`]). The Tensorlake account is read beside it
+//!   (`GET /api/tensorlake`, `placement`), for New sandbox's menu row and prerequisites, and a quick launch waits for
+//!   both reads before it applies its templates. The account is read again whenever Settings closes over the launcher
+//!   ([`placement::reread_account`]). Hosts, sessions and the remembered permission are read from the store while
+//!   drawing, and the remembered wrapper prefixes when an agent type is chosen.
 //!
 //! The creation question opts into keyboard scrolling in the notices region. Other notices keep their existing keys.
 //! `checkout` says which parts of managed checkouts remain. Launch text holding invisible characters is spelled out
@@ -116,6 +117,7 @@ mod model_field;
 mod more_options;
 mod placement;
 mod recents;
+mod recipe_build;
 mod sandbox_question;
 mod save;
 mod search;
@@ -627,7 +629,11 @@ pub(crate) struct Launcher {
     /// Why the last catalog read failed, until a retry starts.
     catalog_error: Option<HostText>,
     /// The Tensorlake account as read when the launcher opened (`placement::read_account`), the launcher's one copy.
+    /// Closing Settings reads it again, which can lift a missing prerequisite but never grant the opening's skip
+    /// (`placement::reread_account`).
     account: Account,
+    /// Snapshot builds offered in New sandbox (`recipe_build`).
+    recipe_builds: recipe_build::RecipeBuilds,
     /// What the last agent-choice edit cleared or refused, said under the agent choices until the next one.
     notice: Option<String>,
     /// Whether the main action was pressed since the draft last changed, which shows the launcher's live refusal
@@ -1028,6 +1034,7 @@ impl Launcher {
             waiting_batches: Vec::new(),
             after_reads: None,
             account: Account::Reading,
+            recipe_builds: recipe_build::RecipeBuilds::new(cx),
             save_panel: None,
             save_refusal: None,
             _fields: fields,
@@ -2758,6 +2765,7 @@ impl Render for Launcher {
         // Host always has a segment. Recipe owns the other segment in a new environment, so Repository gets its
         // own row there. On an existing host Repository and Folder use the same slot.
         let environment = self.draft.target.clone();
+        let recipe_builds = self.recipe_builds(palette, window, cx);
         let destination_switch = self.destination_switch(cx);
         let host = self.host_control(palette, window, cx);
         let address = if let Some(target) = &environment {
@@ -2959,6 +2967,7 @@ impl Render for Launcher {
                         .child(note),
                 )
             }))
+            .children(recipe_builds)
             .children(self.registration_note(palette))
             .children(self.folder_problem_line(palette, cx));
         let (on_tab, on_tab_enter) = (weak.clone(), weak.clone());

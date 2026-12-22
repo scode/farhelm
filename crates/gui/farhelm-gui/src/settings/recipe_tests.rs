@@ -18,7 +18,7 @@ use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::Section;
-use super::recipe_place_tests::{account_place, places_state, push_places};
+use super::recipe_place_tests::{account_place, places_changes, places_state, push_places};
 use super::recipes::{self, BuildAction, SnapshotStatus, Tone, line_texts, summary};
 use super::tests::{
     available, drawn, fill, label_of, open_rail, open_rail_with, open_settings, painted,
@@ -499,10 +499,11 @@ fn push_unreadable(helm: &mut FakeHelm, error: &str, kept: &[&str]) {
     });
 }
 
-/// The Tensorlake account as `GET /api/tensorlake` answers it, with or without a saved API key.
+/// The Tensorlake account as `GET /api/tensorlake` answers it, with or without a saved API key. Farhelm's SSH key is
+/// made, since a build needs both and most tests here are about the build.
 pub(super) fn account(key_set: bool) -> Value {
     json!({ "api_key_set": key_set, "create_without_asking": false, "helm_tag": "ab12",
-            "ssh_key": { "state": "not_created" } })
+            "ssh_key": serde_json::to_value(crate::launcher::environment_tests::ready_key("register")).unwrap() })
 }
 
 /// The one command sent since the last call, checked to be the account read, which is all a showing of the section
@@ -570,8 +571,8 @@ pub(super) fn pressable(cx: &mut VisualTestContext, id: &str) -> Option<bool> {
         .map(|node| node.flags.click)
 }
 
-/// The one command sent since the last call, checked to be `name`'s build: `POST
-/// /api/tensorlake/recipes/<name>/build` with no body.
+/// The one command sent since the last call, checked to be the build of `name`, which has no snapshot: `POST
+/// /api/tensorlake/recipes/<name>/build`, saying that it must not replace one.
 fn one_build(helm: &mut FakeHelm, name: &str) -> FakeCommand {
     let mut sent = sent(helm);
     assert_eq!(sent.len(), 1, "one command: {sent:?}");
@@ -581,7 +582,7 @@ fn one_build(helm: &mut FakeHelm, name: &str) -> FakeCommand {
         (
             Method::Post,
             format!("/api/tensorlake/recipes/{name}/build"),
-            None
+            Some(json!({ "only_missing": true }))
         ),
         "the build's POST"
     );
@@ -930,7 +931,7 @@ fn an_unreadable_catalog_keeps_the_rows_and_retry_loading_asks_again(cx: &mut Te
 /// answers 202; R-JXQ38: the store keeps no result for accepted work), and pushes the recipe building before its reply;
 /// the row must then follow the build's steps to its end without reading anything. It goes through the store under the
 /// recipe's key, so a second press while the first is out sends nothing. Specified: Build snapshot sends `POST
-/// /api/tensorlake/recipes/<name>/build` with no body, as Save work on the recipe's key, and the button is busy while
+/// /api/tensorlake/recipes/<name>/build` for a missing snapshot only, as Save work on the recipe's key, and the button is busy while
 /// it is out; the helm's push of the build at its fourth step and then the 202 settle the key, show "Building snapshot:
 /// connecting and checking the base (step 4 of 9)" and no build button, and send nothing; a push of the fifth step
 /// shows it; a push of the built snapshot shows "Snapshot built" with Rebuild snapshot; and nothing is read throughout.
@@ -1018,12 +1019,12 @@ fn without_an_api_key_build_is_unavailable_and_says_why(cx: &mut TestAppContext)
     );
     show_recipes(&mut helm, cx, false);
     assert_eq!(available(cx, "recipe-build-rust-dev"), Some(false));
-    assert!(words(cx).contains(
-        "Build snapshot Save a Tensorlake API key in Settings → Credentials to build snapshots."
-    ));
+    assert!(
+        words(cx).contains("Build snapshot Save a Tensorlake API key in Settings → Tensorlake")
+    );
     assert_eq!(
         label_of(cx, "recipe-rust-dev-key-hint").as_deref(),
-        Some("Save a Tensorlake API key in Settings → Credentials to build snapshots.")
+        Some("Save a Tensorlake API key in Settings → Tensorlake")
     );
     let mut recipe = entry("rust-dev", idle(), Value::Null);
     recipe["base"] = json!({"kind":"image","image":"ubuntu"});
@@ -1063,6 +1064,98 @@ fn an_unreadable_account_does_not_claim_the_key_is_missing(cx: &mut TestAppConte
     answer_account(&mut helm, cx, true);
     assert_eq!(available(cx, "recipe-build-rust-dev"), Some(true));
     assert!(!drawn(cx, "recipes-account-error"));
+}
+
+/// The helm refuses a build without Farhelm's readable SSH key, so a button that looks ready would only lead to that
+/// refusal (R-VBYPY). Specified: with an API key saved and no SSH key made, Build is unavailable, sends nothing and
+/// names the section where the key is made; an unreadable key does the same with its reason.
+#[gpui::test]
+fn without_a_readable_ssh_key_build_is_unavailable_and_says_why(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_with(cx, vec![entry("rust-dev", idle(), Value::Null)]);
+    open_settings(cx);
+    click(cx, section_button(Section::Recipes));
+    let read = one_account_read(&mut helm);
+    let mut keyless = account(true);
+    keyless["ssh_key"] = json!({ "state": "not_created" });
+    helm.reply(read.id, 200, Some(keyless));
+    settle(cx);
+    assert_eq!(available(cx, "recipe-build-rust-dev"), Some(false));
+    assert_eq!(
+        label_of(cx, "recipe-rust-dev-key-hint").as_deref(),
+        Some("Create Farhelm's SSH key in Settings → Tensorlake")
+    );
+    click(cx, "recipe-build-rust-dev");
+    assert_eq!(sent(&mut helm), []);
+}
+
+/// Retry follows a failed first build and a failed rebuild alike, but only the second may replace a snapshot. Specified
+/// (R-327ED): with a snapshot kept from before a failed rebuild, Retry sends a request with no body, which rebuilds;
+/// with none, it asks for a missing snapshot only.
+#[gpui::test]
+fn retry_replaces_a_snapshot_only_when_the_recipe_has_one(cx: &mut TestAppContext) {
+    let failed =
+        json!({ "state": "failed", "step": "packages", "message": "no such package", "at": 1 });
+    let (mut helm, cx) = open_with(
+        cx,
+        vec![
+            entry("kept", failed.clone(), snapshot()),
+            entry("never", failed, Value::Null),
+        ],
+    );
+    show_recipes(&mut helm, cx, true);
+    assert_eq!(
+        label_of(cx, "recipe-build-kept").as_deref(),
+        Some("Retry for kept")
+    );
+    click(cx, "recipe-build-kept");
+    let rebuild = sent(&mut helm);
+    assert_eq!(
+        rebuild
+            .iter()
+            .map(|command| (command.path.as_str(), command.body.clone()))
+            .collect::<Vec<_>>(),
+        [("/api/tensorlake/recipes/kept/build", None)]
+    );
+    click(cx, "recipe-build-never");
+    one_build(&mut helm, "never");
+}
+
+/// A build bills, so a press aimed at Build must never become a rebuild (R-DT3YT, R-327ED). The helm can push another
+/// build's finished snapshot just before the next frame, while the button on screen still says Build. Specified: a click
+/// on that button, handled after the push and before a redraw, asks for a missing snapshot only, which the helm answers
+/// without billing; a click on the Rebuild drawn next sends a request with no body, which rebuilds.
+#[gpui::test]
+fn a_build_pressed_as_another_finishes_never_rebuilds(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_with(cx, vec![entry("rust-dev", idle(), Value::Null)]);
+    show_recipes(&mut helm, cx, true);
+    let build = crate::test_support::center(cx, "recipe-build-rust-dev");
+    let finished =
+        farhelm_helm_client::collections::decode_changes(places_changes(vec![account_place(
+            &entry("rust-dev", idle(), snapshot()),
+        )]))
+        .unwrap();
+    cx.update(|window, cx| {
+        let store = session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&finished, cx));
+        crate::test_support::click_before_redraw(build, window, cx);
+    });
+    let stale = one_build(&mut helm, "rust-dev");
+    helm.reply(stale.id, 200, Some(json!({})));
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "recipe-build-rust-dev").as_deref(),
+        Some("Rebuild snapshot for rust-dev"),
+        "the premise: the snapshot had arrived"
+    );
+    click(cx, "recipe-build-rust-dev");
+    let rebuild = sent(&mut helm);
+    assert_eq!(
+        rebuild
+            .iter()
+            .map(|command| (command.path.as_str(), command.body.clone()))
+            .collect::<Vec<_>>(),
+        [("/api/tensorlake/recipes/rust-dev/build", None)]
+    );
 }
 
 /// A refused build must say why where the user pressed it, in the helm's words, or the press looks lost; and it must

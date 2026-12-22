@@ -20,7 +20,9 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-2D97P: New container shows Recipe and Container host (default: last usable host used, else first usable);
   unusable-Podman hosts are disabled with a reason, and a note says if the recipe builds on first launch.
 - R-B0KFE: New sandbox shows Recipe with its built-snapshot and account prerequisites below; recipes the selected
-  provider cannot support are disabled with a reason.
+  provider cannot support are disabled with a reason. Beside a supported recipe missing its snapshot, offer a separate
+  billed Build snapshot or Retry action with Settings' prerequisites, shared progress, refusal and route to Recipes.
+  Keep launch unavailable. Building never selects or launches a recipe.
 - R-RHA5A: Templates, Clone, quick launch and recent setups carry the recipe and place together; a missing recipe or
   removed place host makes that placement inapplicable.
 - R-JWW47: The template editor offers placement through Runs on without checking readiness; only a recipe whose base the
@@ -162,10 +164,16 @@ test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_note_fol
 New sandbox shows Recipe and keeps its built-snapshot and account prerequisites below it. Recipes the selected provider
 does not support are disabled with a reason.
 
+Join matching ongoing work and refresh when it finishes. Never turn a stale Build into Rebuild. Keep the draft and let
+accepted work finish if the launcher closes.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::sandbox_recipes_are_listed_with_their_mark_size_and_refusal,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::entering_new_sandbox_chooses_the_first_built_recipe_and_names_the_missing_key,
-review
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_missing_snapshot_is_built_beside_its_recipe_without_touching_the_draft,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_build_started_in_settings_is_the_launchers_too,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::closing_the_launcher_leaves_the_build_running,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::other_destinations_offer_no_snapshot_build, review
 
 ### R-RHA5A: Recipe and place travel together
 

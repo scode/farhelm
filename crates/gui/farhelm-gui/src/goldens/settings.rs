@@ -446,13 +446,17 @@ fn answer_settings_reads(
                 }]),
                 "/api/container-orphans" => serde_json::json!([]),
                 // Credentials' and Tensorlake's key forms picture no key saved, as their references do; Recipes
-                // pictures rows that can build, which takes a saved key, and so does Tensorlake's list of
-                // sandboxes not on this helm.
+                // pictures rows that can build, which takes a saved key and Farhelm's SSH key. Tensorlake's list of
+                // sandboxes not on this helm takes a saved key too.
                 "/api/tensorlake" => serde_json::json!({
                     "api_key_set": section == crate::settings::Section::Recipes || tensorlake_key,
                     "create_without_asking": false,
                     "helm_tag": "fixture",
-                    "ssh_key": { "state": "not_created" },
+                    "ssh_key": if section == crate::settings::Section::Recipes {
+                        crate::launcher::environment_tests::ready_key("tl sbx ssh keys add")
+                    } else {
+                        farhelm_proto::tensorlake::SshKeyStatus::NotCreated
+                    },
                 }),
                 "/api/ntfy-alerts" => {
                     match serde_json::to_value(farhelm_proto::ntfy::Settings::default()) {
