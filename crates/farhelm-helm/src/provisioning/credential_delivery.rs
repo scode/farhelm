@@ -2199,6 +2199,10 @@ impl CredentialDelivery {
     /// Publish both agents' entries atomically after their catalog lookups succeed. The previous
     /// file and stamps are the last known good snapshot if a lookup fails. Once both values are
     /// known, legacy settings retire independently, and a failed cleanup withholds its own entry.
+    ///
+    /// A slot with no recorded stamp is written even when withheld: the file may still hold a retired login or another
+    /// helm's credentials (R-VRQS8, R-VFXDK). It stays unknown (R-0FYHC), so each connection or push repeats the
+    /// write until the cleanup succeeds.
     async fn apply_agent_environment(
         &self,
         row: &HostRow,
@@ -2230,6 +2234,10 @@ impl CredentialDelivery {
         let mut warnings = DeliveryReport::default();
         let mut credentials = super::agent_endpoints::claude_environment(claude.endpoint);
         let mut claude_stamp = Some(claude.stamp);
+        // `None` in the record means unknown file content, but in a new stamp it means withheld (R-5QXB1), so comparing
+        // them cannot detect an unknown slot. Setup resolves no Codex entry and says nothing about its slot (R-WPGZ2).
+        let unknown = record.claude_environment.is_none()
+            || (codex.is_some() && record.codex_environment.is_none());
         let mut codex_stamp = codex.map(|slot| {
             super::agent_endpoints::add_codex_endpoint(&mut credentials, slot.endpoint);
             slot.stamp
@@ -2264,7 +2272,10 @@ impl CredentialDelivery {
                 withheld = true;
             }
         }
-        if record.claude_environment != claude_stamp || record.codex_environment != codex_stamp {
+        if unknown
+            || record.claude_environment != claude_stamp
+            || record.codex_environment != codex_stamp
+        {
             if withheld {
                 bytes = encode_agent_environment(&credentials)?;
             }

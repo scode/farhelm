@@ -366,6 +366,33 @@ impl Fixture {
             .unwrap();
     }
 
+    /// Plant what the upgrade leaves of a delivered Claude login, beside a settings file its cleanup cannot parse.
+    async fn stamp_retired_claude(&self) {
+        let entry = self.delivery.entry(&self.row);
+        let guard = entry.serial.clone().lock_owned().await;
+        let mut record = self.delivery.read_record(&self.row).await.unwrap();
+        record.claude = Some(EndpointStamp::Absent);
+        record.claude_environment = None;
+        self.delivery
+            .write_record(&self.row, &record, guard)
+            .await
+            .unwrap();
+        let settings = self.home.join(".claude");
+        tokio::fs::create_dir(&settings).await.unwrap();
+        tokio::fs::write(settings.join("settings.json"), "{")
+            .await
+            .unwrap();
+    }
+
+    /// Whether the record leaves the Claude and the Codex launch slot unknown, in that order.
+    async fn unknown_slots(&self) -> (bool, bool) {
+        let record = self.delivery.read_record(&self.row).await.unwrap();
+        (
+            record.claude_environment.is_none(),
+            record.codex_environment.is_none(),
+        )
+    }
+
     /// Decode the file delivered for the next spawn, so a token shared by Claude and Codex cannot mask a missing slot.
     async fn snapshot(&self) -> RecipeCredentials {
         let snapshot: RecipeCredentials =
@@ -2229,7 +2256,57 @@ async fn an_old_lease_cannot_cancel_a_second_live_connection() {
     assert!(f.claude().await.contains(SECOND));
 }
 
-/// A malformed stamped Codex document withholds Codex from the shared snapshot while Claude proceeds.
+/// Why it matters: an upgrade forgets the launch stamp of a retired Claude login. A broken Claude settings file must
+/// not keep the old token reaching new sessions (R-VRQS8).
+/// Specified: with Codex settled and Claude's cleanup failing, a connection removes the old token from the launch file,
+/// keeps the Codex entry, warns, and leaves Claude unknown for the retry.
+#[farhelm_testtrace::test]
+async fn failed_claude_cleanup_still_removes_a_retired_launch_token() {
+    let f = Fixture::new(true).await;
+    let _lease = f.connected().await;
+    f.stamp_retired_claude().await;
+    let ours = f.claude().await;
+    let old = ours.replace("ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN");
+    assert!(old.contains("CLAUDE_CODE_OAUTH_TOKEN"), "premise");
+    tokio::fs::write(f.claude_path(), old).await.unwrap();
+    assert_eq!(f.unknown_slots().await, (true, false), "premise");
+
+    f.delivery.connect(&f.row, &f.events).await;
+    let warning = f.delivery.warning(f.row.id).unwrap();
+    assert!(warning.starts_with("Claude recipe credential cleanup is pending"));
+    let snapshot = f.snapshot().await;
+    assert!(snapshot.env.keys().eq([CODEX_ENDPOINT_TOKEN_ENV]));
+    assert_eq!(f.unknown_slots().await, (true, false));
+}
+
+/// Why it matters: after a take-over the launch file may hold the other helm's credentials, which must not stay active
+/// because this helm's settings cleanups fail (R-VFXDK).
+/// Specified: with both slots forgotten and both cleanups failing, a connection removes the file and leaves both slots
+/// unknown for the retry.
+#[farhelm_testtrace::test]
+async fn failed_cleanups_after_a_take_over_still_remove_the_launch_file() {
+    let f = Fixture::new(true).await;
+    let _lease = f.connected().await;
+    f.stamp_retired_claude().await;
+    f.stamp_legacy_codex().await;
+    tokio::fs::create_dir(f.home.join(".codex")).await.unwrap();
+    tokio::fs::write(f.home.join(".codex/config.toml"), "=")
+        .await
+        .unwrap();
+    let entry = f.delivery.entry(&f.row);
+    let guard = entry.serial.clone().lock_owned().await;
+    let reset = f.delivery.forget_delivered_files(&f.row, &entry, guard);
+    drop(reset.await.unwrap());
+    assert!(f.claude_path().exists(), "premise");
+    assert_eq!(f.unknown_slots().await, (true, true), "premise");
+
+    f.delivery.connect(&f.row, &f.events).await;
+    assert!(!f.claude_path().exists());
+    assert_eq!(f.unknown_slots().await, (true, true));
+}
+
+/// A malformed stamped Codex document withholds Codex from the shared snapshot while Claude proceeds. While the Codex
+/// slot stays unknown, every reconnect replaces whatever the launch file holds, but a setup rerun leaves it alone.
 #[farhelm_testtrace::test]
 async fn codex_cleanup_failure_preserves_the_claude_slot() {
     let f = Fixture::new(true).await;
@@ -2255,6 +2332,15 @@ async fn codex_cleanup_failure_preserves_the_claude_slot() {
         warning,
         "Codex recipe credential cleanup is pending (~/.codex/config.toml: TOML syntax error at line 1, column 7)"
     );
+    let ours = f.claude().await;
+    tokio::fs::write(f.claude_path(), "{}").await.unwrap();
+    let recipe = f.store.tensorlake_recipe_row("recipe").await;
+    let (recipe, _) = recipe.unwrap().unwrap();
+    let setup = f.delivery.setup(&f.row, &recipe, &f.home, &f.events);
+    setup.await.unwrap();
+    assert_eq!(f.claude().await, "{}", "setup must not act on Codex");
+    f.delivery.connect(&f.row, &f.events).await;
+    assert_eq!(f.claude().await, ours);
     f.replace("git-work", "fictional-github-replacement").await;
     assert!(
         f.delivery
