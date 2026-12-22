@@ -174,8 +174,8 @@ bound, counted from the handler's start.
 - R-H5QMQ: `POST /api/hosts/probe` accepts `tensorlake` and `tensorlake-host` targets, which refuse remote path
   overrides and `new_entry`.
 - R-E9DEE: A Tensorlake probe checks key, recipe and alias locally and freezes recipe, size and sandbox name in a
-  bounded one-use plan, with no API call; it may create Farhelm's SSH key when missing, under R-XJC7V's condition that
-  the UI says so.
+  bounded one-use plan covering ownership and permitted billed work, with no API call; it may create Farhelm's SSH key
+  when missing, under R-XJC7V's condition that the UI says so.
 - R-BQNDA: The `tensorlake-provisionable` reply carries the confirmation and the step descriptions later used for
   progress.
 - R-DMA03: Confirming writes the host row before any billed work, then uses the host provisioning lock and the
@@ -191,7 +191,7 @@ bound, counted from the handler's start.
 - R-1435D: A first install refuses setup if a `supervisor.db` already exists at the planned state directory, so copied
   identities never become Duplicate; there is no identity reset.
 - R-A55N7: The free probe omits Prepare snapshot when the prepared record is fresh; execution re-inserts it if needed,
-  keeping completed steps, with no new approval.
+  keeping completed steps, without asking again only within the disclosed scope.
 - R-38S1R: Only the `prepare-snapshot` waiting explanation enters live progress; setup, Update and Uninstall
   explanations stay confirmation detail.
 
@@ -403,8 +403,9 @@ review
 ### R-E9DEE: What a probe does
 
 A probe checks the saved API key, the recipe and the alias locally, and freezes the recipe definition, size and
-generated sandbox name in a bounded, one-use outer plan. It makes no Tensorlake API call, so Continue is free of
-billing.
+generated sandbox name in a bounded, one-use outer plan. Consumption checks eligibility against current facts, keeps the
+frozen definition despite later edits, and honors the recorded host’s recovery facts. It makes no Tensorlake API call,
+so Continue is free of billing.
 
 Beyond R-XJC7V (the key is generated only when the user asks for it): an explicit probe counts as asking, so it ensures
 Farhelm's SSH key exists, generating a missing one before any billed work, provided the UI tells the user that it does.
@@ -412,6 +413,8 @@ That condition and its accepted gap are R-XJC7V's. Sandbox session preparation d
 first when the key is missing.
 
 enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::setup_rechecks_the_key_before_registration,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_cleanup_excludes_add_registration,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::tensorlake_probe_is_free_and_validates_outer_fields
 
 ### R-BQNDA: The provisionable reply
@@ -483,7 +486,8 @@ test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::copied_superv
 Beyond R-B2292 (Prepare snapshot appears only when needed): the free probe decides from the local prepared record, and
 execution rechecks and inserts the step if preparation became necessary, keeping completed common steps.
 
-enforced_by:
+enforced_by: test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::preparation_checks_the_source_under_exclusion,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::expired_preparation_uses_the_offered_limits_after_a_recipe_edit,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::lazy_preparation_explains_its_wait_and_fresh_cache_skips_installation
 
 ### R-38S1R: Which explanations enter progress

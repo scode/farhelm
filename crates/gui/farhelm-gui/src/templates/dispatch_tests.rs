@@ -35,7 +35,7 @@ use crate::launcher::checkout_tests::{
     connect_checkout_host, create_woken_checkout, hold_woken_preview, woken_checkout_reply,
 };
 use crate::launcher::environment_launch_tests::{self, answer_except, answer_with};
-use crate::launcher::environment_tests::{account, built_json, ready_key};
+use crate::launcher::environment_tests::{account, built_json, ready_key, sandbox_place};
 use crate::launcher::launch_tests::{creates_answering, creates_answering_with, is_status};
 use crate::launcher::request::container_reason;
 use crate::launcher::view::BANNER_SHOWS_FOR;
@@ -1718,7 +1718,7 @@ fn a_container_template_on_a_number_key_launches_at_its_place(cx: &mut TestAppCo
 /// `ready`), and an account with an API key, Farhelm's SSH key and the setting that skips the question off, the key
 /// sends no create and brings the launcher back with the question naming `ready`, focus on Cancel; Create and launch
 /// sends exactly one `POST /api/environment-sessions` and no ordinary create, for `ready` on the Tensorlake account,
-/// confirmed, without the naming a quick launch New never showed gets; the helm's refusal brings the launcher back with
+/// with the session scope and no permission to build. The helm's refusal brings the launcher back with
 /// "Not launched." and its words.
 #[gpui::test]
 fn a_sandbox_template_on_a_number_key_comes_back_to_ask_before_creating(cx: &mut TestAppContext) {
@@ -1751,6 +1751,7 @@ fn a_sandbox_template_on_a_number_key_comes_back_to_ask_before_creating(cx: &mut
             },
         )),
         catalog,
+        sandbox_place("ready", 2, false),
     ]);
     cx.run_until_parked();
     let (_, cx) = test_support::open_view(cx, MainView::new);
@@ -1789,6 +1790,9 @@ fn a_sandbox_template_on_a_number_key_comes_back_to_ask_before_creating(cx: &mut
         "{body}"
     );
     assert_eq!(body["confirmed"], json!(true), "{body}");
+    assert_eq!(body["confirmed_scope"]["recipe"], "ready");
+    assert_eq!(body["confirmed_scope"]["ownership"], "session");
+    assert_eq!(body["confirmed_scope"]["allow_build"], false);
     assert!(!any_open(cx), "the launcher hid while its create is out");
     assert!(!unseen(cx), "the launch revealed New, so no naming follows");
 

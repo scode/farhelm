@@ -619,6 +619,7 @@ while the card waits or after Allow.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::environment_launches_refuse_what_they_cannot_honor_without_a_card,
+test:crates/farhelm-helm/src/agent_requests.rs::oversized_snapshot_refuses_agent_launch_before_the_card,
 test:crates/farhelm-helm/src/agent_requests.rs::a_recipe_that_cannot_run_there_is_refused_without_a_card
 
 ### R-XRQAT: The environment launch card

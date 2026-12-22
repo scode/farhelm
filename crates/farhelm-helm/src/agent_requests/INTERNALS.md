@@ -218,8 +218,9 @@ enforced_by: review
 
 ### R-YQABS: Allow is the creation confirmation
 
-Beyond R-VC2HW (Allow is the creation confirmation): `start_session_environment` is what the confirmation-checking REST
-route calls after its own check.
+After Allow (R-VC2HW), the helm passes the approved scope and place pin directly to `start_session_environment`. The
+REST route checks the shape of the user's answer and passes it to the same method, which checks the scope or current
+skip authorization at admission. The route cannot supply an agent approval.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_environment_launch_runs_the_launch_task
 

@@ -895,6 +895,10 @@ retired: R-976QA
 - 2026-12-21 (R-7Y32C, R-T3ZJC): In the planning answers for `recipe-place-readiness`, the maintainer chose separate
   rows under each recipe for the Tensorlake account and each eligible container host. Each row shows readiness, the
   reason when unavailable and the action for that destination.
+- 2026-12-21 (R-1FQYB, R-NHF77, R-H5QV0, R-HW2HV, R-2BNDN) In `environment-create-consent`, the maintainer approved
+  asking about possible billed work even when a prepared snapshot looks fresh. The displayed size limits preparation
+  too. A session never starts a missing software build. Add can if the offer covers it. A launcher skip lasts one
+  attempt, and the helm rechecks skips for launches, Add and setup reruns. Agents still need their own Allow.
 
 ## Local install and uninstall
 

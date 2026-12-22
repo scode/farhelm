@@ -285,6 +285,7 @@ impl Podman {
                 EnvironmentPlace {
                     place: Place::PodmanHost(row.id),
                     reason,
+                    creation: Default::default(),
                 }
             })
             .collect())

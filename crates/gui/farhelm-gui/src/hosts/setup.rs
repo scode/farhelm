@@ -19,7 +19,7 @@
 //!   note naming the gear as the way to undo the permanent answer. Three answers in the old order: Cancel, "Set up,
 //!   don't ask again" and Set up, where focus starts. "Set up, don't ask again" also turns the preference on, under the
 //!   preference row's key, beside its submission.
-//! - **The submission** ([`submit`]) is `POST /api/hosts/provision` with the plan's id, as the operation store's work
+//! - **The submission** ([`submit_plan`]) is `POST /api/hosts/provision` with the plan's id, as the operation store's work
 //!   under the same host-add key the probe used. The helm answers 202 once it has registered the host and started the
 //!   run, and the run's progress and outcome arrive in the pushed host progress, which the Hosts panel shows; the
 //!   question has closed by then, and the submission goes on without any view.
@@ -60,17 +60,17 @@
 //!   pricing ([`SandboxPlanBody`]). Its answers are the old dialog's, in its order: Cancel, Back and Create sandbox,
 //!   where focus starts. Back reopens Add host on the Tensorlake sandbox kind with the name and recipe as they were and
 //!   focus in Name, and Continue then asks for a new plan: a plan is for the name and recipe it was made for. Create
-//!   sandbox is submitted as Set up is ([`submit`]), under Add host's key: it refuses while a session launch is in
+//!   sandbox is submitted as Set up is ([`submit_plan`]), under Add host's key: it refuses while a session launch is in
 //!   flight, and that refusal and the helm's reopen Add host with the name, the recipe and the words, or show on the
 //!   Hosts panel's line once the user moved on. There is no permanent answer and no footer note: whether to ask is
-//!   Tensorlake's own "Create Tensorlake sandboxes without asking" (the form reads it), never the setup preference.
+//!   Tensorlake's own "Create Tensorlake sandboxes without asking". Both the form and the probe must agree.
 
 #[cfg(test)]
 pub(crate) mod tests;
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
-use farhelm_proto::provisioning::PlanSteps;
+use farhelm_proto::provisioning::{AddRequest, PlanSteps, SetupConsent};
 use farhelm_proto::recipes::RecipeSize;
 use farhelm_proto::tensorlake::Settings;
 use farhelm_proto::ui_channel::{HostView, PREFERENCES_KEY, Preferences};
@@ -130,7 +130,7 @@ pub(crate) struct Offer {
     /// The key the probe ran under, which the submission continues under: a new host's host-add key, or a registered
     /// host's own key for a rerun.
     pub(crate) key: OpKey,
-    /// The helm's one-use id for the plan it kept; the submission names the plan by it and nothing else.
+    /// The helm keeps the definition under this one-use id. The submission never resends it.
     pub(crate) probe_id: String,
     /// The helm's plan as text, which Copy plan copies exactly.
     pub(crate) confirmation: String,
@@ -173,9 +173,9 @@ pub(crate) enum Target {
         name: HostText,
         icon: HostIcon,
         color: HostColor,
-        /// The size a Tensorlake sandbox's rerun creates it with, which makes the question the sandbox's creation
-        /// question rather than the setup confirmation ([`confirm`]); `None` for an SSH host.
-        creates: Option<RecipeSize>,
+        /// A billed rerun uses the creation question, including when it can reuse a recorded machine.
+        /// Ordinary SSH setup has no creation offer.
+        creates: Option<Creation>,
     },
     /// A Tensorlake sandbox Add host is creating ([`confirm`]'s sandbox question): what Back and a refusal reopen Add
     /// host with.
@@ -204,8 +204,16 @@ pub(crate) struct Sandbox {
     /// The Tensorlake account as the form had read it: a reopened Add host shows Name and Recipe from it at once, with
     /// focus in Name, rather than reading it again first.
     pub(crate) account: Settings,
-    /// The size the plan creates the sandbox with, which it bills for.
+    /// What this particular Add may bill for, even if the catalog changes.
+    pub(crate) creation: Creation,
+}
+
+/// The header and billing callout come from the same offer, even after a catalog refresh.
+/// The step list alone can't tell us what may be billed if a snapshot expires.
+#[derive(Clone)]
+pub(crate) struct Creation {
     pub(crate) resources: RecipeSize,
+    pub(crate) disclosure: String,
 }
 
 /// A sandbox creation question's title, "Create Tensorlake sandbox · <name>" with the name as host text, and its
@@ -224,7 +232,10 @@ fn creation_heading(name: &HostText, size: &RecipeSize) -> (HostSentence, String
 impl Sandbox {
     /// The creation question's title and summary ([`creation_heading`]).
     fn heading(&self) -> (HostSentence, String) {
-        creation_heading(&HostText::from_host(self.name.as_str()), &self.resources)
+        creation_heading(
+            &HostText::from_host(self.name.as_str()),
+            &self.creation.resources,
+        )
     }
 
     /// Add host's seed for this sandbox, with `problem` in its error line.
@@ -261,8 +272,10 @@ pub(crate) fn confirm(offer: Offer, window: &mut Window, cx: &mut App) {
     let (name, (icon, color)) = match &offer.target {
         Target::Sandbox(sandbox) => {
             let heading = sandbox.heading();
+            let disclosure = sandbox.creation.disclosure.clone();
             confirm_sandbox(
                 heading,
+                disclosure,
                 (HostIcon::Cloud, HostColor::Default),
                 offer,
                 window,
@@ -274,11 +287,18 @@ pub(crate) fn confirm(offer: Offer, window: &mut Window, cx: &mut App) {
             name,
             icon,
             color,
-            creates: Some(size),
+            creates: Some(creation),
             ..
         } => {
-            let (heading, tile) = (creation_heading(name, size), (*icon, *color));
-            confirm_sandbox(heading, tile, offer, window, cx);
+            let (heading, tile) = (creation_heading(name, &creation.resources), (*icon, *color));
+            confirm_sandbox(
+                heading,
+                creation.disclosure.clone(),
+                tile,
+                offer,
+                window,
+                cx,
+            );
             return;
         }
         Target::New { destination, .. } => (
@@ -369,6 +389,7 @@ pub(crate) fn confirm(offer: Offer, window: &mut Window, cx: &mut App) {
 /// new sandbox, which it goes back to; a rerun's question has no form to go back to, as the old one had none.
 fn confirm_sandbox(
     (title, summary): (HostSentence, String),
+    disclosure: String,
     (icon, color): (HostIcon, HostColor),
     offer: Offer,
     window: &mut Window,
@@ -410,10 +431,10 @@ fn confirm_sandbox(
         question
     };
     let question = question
-        .body(|offer: &Offer, _, cx| {
+        .body(move |offer: &Offer, _, cx| {
             let plan = PlanBody::new(&offer.confirmation, &offer.steps);
             let plan = cx.new(|_| plan);
-            cx.new(|_| SandboxPlanBody { plan })
+            cx.new(|_| SandboxPlanBody { plan, disclosure })
         })
         .tile(move |_, cx| host_mark(icon, color, px(24.), theme::palette(cx)))
         .width(px(WIDTH))
@@ -428,7 +449,12 @@ fn confirm_sandbox(
                 mark: Mark::take(cx),
                 ..offer
             };
-            submit(offer, window.window_handle(), cx);
+            submit_plan(
+                offer,
+                Some(SetupConsent::Answered),
+                window.window_handle(),
+                cx,
+            );
         },
         window,
         cx,
@@ -451,6 +477,7 @@ pub(crate) const USAGE_CREDITS_NOTE: &str = "While Farhelm is connected, it susp
 /// The Tensorlake sandbox's creation confirmation's body: the helm's plan with Copy plan, then the billing callout
 /// (`.tensorlake-billing`), the old `SetupPlanConfirmation`'s Tensorlake branch. Built once from the frozen plan.
 struct SandboxPlanBody {
+    disclosure: String,
     plan: Entity<PlanBody>,
 }
 
@@ -499,6 +526,10 @@ impl Render for SandboxPlanBody {
             .line_height(px(BILLING_LINE))
             .text_color(theme::color(palette.fg_0))
             .child(lead)
+            .child(div().w_full().min_w_0().child(gpui::text!(
+                id = "sandbox-creation-scope",
+                self.disclosure.clone()
+            )))
             .child(usage_credits);
         div()
             .flex()
@@ -511,22 +542,38 @@ impl Render for SandboxPlanBody {
 
 /// `POST /api/hosts/provision` naming the plan by `probe_id`: the helm consumes the plan it kept under that id, once,
 /// and refuses any other.
-pub(crate) fn provision_command(probe_id: &str) -> Result<Command, PathError> {
+fn provision_command(probe_id: &str, consent: Option<SetupConsent>) -> Result<Command, PathError> {
     Ok(Command::new(
         Work::Setup,
         Method::Post,
         ApiPath::api(&["hosts", "provision"])?,
-        Some(json!({ "probe_id": probe_id })),
+        Some(json!(AddRequest {
+            probe_id: probe_id.to_owned(),
+            consent
+        })),
         "POST /api/hosts/provision",
     ))
 }
 
+/// Ordinary SSH setup carries no billed creation answer, including setup requested by an agent.
+pub(crate) fn submit(offer: Offer, window: AnyWindowHandle, cx: &mut App) {
+    submit_plan(offer, None, window, cx);
+}
+
+/// A skipped submission must say so. Only pressing Create on the frozen offer sends an answer.
+/// Keep the skip decision on the request for admission (R-2BNDN).
+///
 /// Submit `offer` under its key, as the operation store's work, so it goes on whatever view is open. An accepted
 /// submission needs nothing more here: the run shows in the pushed host progress. A new host's refusal reopens Add host
 /// through [`Offer::mark`], or shows on the Hosts panel's line if the user moved on since; a registered host's shows
 /// under its row, where the operation store keeps it (the module docs). Sends nothing while a session launch is in
 /// flight ([`refuse_during_launch`]).
-pub(crate) fn submit(offer: Offer, window: AnyWindowHandle, cx: &mut App) {
+pub(super) fn submit_plan(
+    offer: Offer,
+    consent: Option<SetupConsent>,
+    window: AnyWindowHandle,
+    cx: &mut App,
+) {
     let Some(operations) = session::current_operations(cx) else {
         return;
     };
@@ -534,7 +581,7 @@ pub(crate) fn submit(offer: Offer, window: AnyWindowHandle, cx: &mut App) {
         refuse_during_launch(offer, window, cx);
         return;
     }
-    let command = match provision_command(&offer.probe_id) {
+    let command = match provision_command(&offer.probe_id, consent) {
         Ok(command) => command,
         Err(error) => {
             tracing::debug!(?error, "host setup not built");
@@ -729,7 +776,7 @@ pub(crate) fn rerun_command(host: &HostView, how: SetupRerun) -> Result<Command,
 /// the host under its own key as its kind says ([`HostKind::setup_rerun`]), and go on from the plan as the module docs
 /// say. SSH asks if the choice in the pressed frame requires it or the user restores confirmation while the probe is
 /// out. Tensorlake uses its own creation question ("Create Tensorlake sandbox · <name>", with no Back) and requires
-/// an acknowledged skip preference both at the press and when the plan arrives ([`read_sandbox_skip`]). Sends
+/// an acknowledged skip preference both at the press and when the plan arrives ([`add::read_sandbox_skip`]). Sends
 /// nothing for a kind with no rerun, an SSH host with no destination, or while work on the host is out. While a session
 /// launch is in flight ([`super::launch_in_flight`]) it sends nothing either, and says so on the Hosts panel's line:
 /// "Re-run <host>: not started, …" ([`not_started`]).
@@ -767,10 +814,14 @@ pub(crate) fn rerun(
     let probed = key.clone();
     let id = host.id;
     let skips_at_press = Rc::new(Cell::new(false));
-    if how == SetupRerun::Tensorlake {
-        // Both commands use the ordered lane, so the account read precedes the probe without holding its host key.
-        let skips_at_press = Rc::clone(&skips_at_press);
-        read_sandbox_skip(cx, move |skips, _| skips_at_press.set(skips));
+    match how {
+        SetupRerun::Ssh => {}
+        SetupRerun::Tensorlake => {
+            // Both commands use the ordered lane. Keep the choice at the press even if the user
+            // changes the setting before the probe or the second account read.
+            let skips_at_press = Rc::clone(&skips_at_press);
+            add::read_sandbox_skip(cx, move |skips, _| skips_at_press.set(skips));
+        }
     }
     let started = setup_sign_in::plan(key, command, mark, handle, cx, move |result, mark, cx| {
         let settled = match result {
@@ -813,10 +864,15 @@ pub(crate) fn rerun(
             },
             SetupRerun::Tensorlake => match add::read_plan(&settled.outcome) {
                 Ok(plan) => {
-                    let creates = Some(plan.resources);
+                    let creates = Some(plan.creation);
                     let offer = offer(plan.probe_id, plan.confirmation, plan.steps, creates);
-                    read_sandbox_skip(cx, move |skips_now, cx| {
-                        settle_sandbox_rerun(offer, skips_at_press.get() && skips_now, handle, cx);
+                    add::read_sandbox_skip(cx, move |skips_now, cx| {
+                        settle_sandbox_rerun(
+                            offer,
+                            skips_at_press.get() && plan.skip_authorized && skips_now,
+                            handle,
+                            cx,
+                        );
                     });
                     return;
                 }
@@ -867,35 +923,10 @@ fn note_rerun(probed: &OpKey, problem: HostText, cx: &mut App) {
     }
 }
 
-/// Read the acknowledged Tensorlake choice at either decision point. Only an affirmative account reply authorizes a
-/// skip, so an unavailable or failed read requires the question.
-fn read_sandbox_skip(cx: &mut App, settle: impl FnOnce(bool, &mut App) + 'static) {
-    let path = match ApiPath::api(&["tensorlake"]) {
-        Ok(path) => path,
-        // A constant path always builds; were it not to, asking is the safe way on.
-        Err(error) => {
-            tracing::debug!(?error, "Tensorlake account read not built");
-            settle(false, cx);
-            return;
-        }
-    };
-    let pending = Rc::new(Cell::new(Some(settle)));
-    let answered = Rc::clone(&pending);
-    let sent =
-        crate::operations::read::<Settings>(path, add::ACCOUNT_ROUTE, cx, move |read, cx| {
-            if let Some(settle) = answered.take() {
-                settle(read.is_ok_and(|account| account.create_without_asking), cx);
-            }
-        });
-    if !sent && let Some(settle) = pending.take() {
-        settle(false, cx);
-    }
-}
-
 /// The creation question still belongs to the Re-run press. If the user has moved on, the host row tells them to rerun.
 fn settle_sandbox_rerun(offer: Offer, skips: bool, window: AnyWindowHandle, cx: &mut App) {
     if skips {
-        submit(offer, window, cx);
+        submit_plan(offer, Some(SetupConsent::Skipped), window, cx);
         return;
     }
     let probed = offer.key.clone();

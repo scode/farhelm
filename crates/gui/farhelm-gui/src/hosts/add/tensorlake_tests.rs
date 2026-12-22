@@ -657,6 +657,8 @@ fn a_close_while_the_recipe_save_is_out_stays_and_asks_nothing(cx: &mut TestAppC
 // ---- Continue and the creation confirmation ------------------------------------------------------------------------
 
 /// The helm's Tensorlake creation plan as `POST /api/hosts/probe` answers it, with the one-use id `probe_id`.
+/// The estimate omits both snapshot steps. Their cost still needs to be disclosed.
+/// A positive skip here exercises the independent check of the earlier form read.
 fn plan(probe_id: &str) -> Value {
     json!({
         "result": "tensorlake-provisionable",
@@ -664,6 +666,12 @@ fn plan(probe_id: &str) -> Value {
         "sandbox": "farhelm-host-fixture-gpubox",
         "destination": "farhelm-host-fixture-gpubox",
         "recipe": "rust-dev",
+        "skip_authorized": true,
+        "scope": {
+            "recipe": "rust-dev", "place": { "kind": "tensorlake_account" }, "ownership": "standalone",
+            "size": {"cpus": 2, "memory_gb": 4, "disk_gb": 20},
+            "billed": true, "allow_build": true, "allow_prepare": true
+        },
         "resources": { "cpus": 2, "memory_gb": 4, "disk_gb": 20 },
         "confirmation": "Create a Tensorlake sandbox\n1. Create the sandbox\n",
         "steps": {
@@ -676,7 +684,7 @@ fn plan(probe_id: &str) -> Value {
 
 /// The helm's refusal of a creation whose recipe went away while the question was open.
 const RECIPE_GONE: &str =
-    "the recipe was deleted while confirmation was open; choose a recipe again";
+    "This recipe was deleted while confirmation was open. Choose another recipe.";
 
 /// Open Add host on the Tensorlake sandbox kind with a key saved (and `create_without_asking` as given), then fill
 /// Name with `gpubox` and choose `rust-dev`, as a user does. The catalog must hold `rust-dev`.
@@ -822,6 +830,10 @@ fn continue_asks_for_the_plan_and_the_question_shows_its_size_steps_and_billing(
     assert!(!drawn(cx, "add-tensorlake-name"), "Add host closed");
     for words in [
         "2 CPUs · 4 GB memory · 20 GB disk",
+        "Recipe rust-dev for a Tensorlake host",
+        "build a missing snapshot",
+        "prepare a snapshot",
+        "up to 20 GB disk",
         "Create a Tensorlake sandbox",
         "Create the sandbox",
         "Copy plan",
@@ -929,7 +941,7 @@ fn the_billing_callout_has_the_warning_wash_and_edge(cx: &mut TestAppContext) {
 }
 
 /// The billing callout must fit both idle timeouts, the cost of suspension and the no-auto-resume reminder.
-/// A screen reader must get both paragraphs even though the pricing link has its own accessible name.
+/// A screen reader must get the whole warning even though the pricing link has its own accessible name.
 /// The `host-add-tensorlake-creation` golden caught the note running off the dialog's right edge mid-word
 /// when it shared a row with the pricing link.
 ///
@@ -956,6 +968,20 @@ fn the_usage_credits_sentence_wraps_inside_the_billing_callout() {
         assert!(note.contains("Snapshot storage still bills while suspended"));
         assert!(note.contains("Farhelm never resumes a sandbox on its own."));
         let nodes = frame(cx);
+        // Even a plan with only a Create step can require billed snapshot work later.
+        let scope = nodes
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some("sandbox-creation-scope"))
+            .and_then(|node| node.value.as_deref())
+            .expect("the billing disclosure is accessible");
+        for words in [
+            "Recipe rust-dev for a Tensorlake host",
+            "build a missing snapshot",
+            "prepare a snapshot",
+            "up to 20 GB disk",
+        ] {
+            assert!(scope.contains(words), "{words:?} missing from {scope:?}");
+        }
         // GPUI exposes a text element's words as its accessible value. Bare strings paint identically.
         for (id, words) in [
             ("sandbox-billing-lead", "This sandbox bills while running."),
@@ -1044,7 +1070,10 @@ fn create_sandbox_submits_the_plan_under_add_hosts_key(cx: &mut TestAppContext) 
     confirm_plan(cx, &mut helm, "probe-1");
     click(cx, "prompt-confirm");
     let (create, body) = one_command(&mut helm, Method::Post, "/api/hosts/provision");
-    assert_eq!(body, json!({ "probe_id": "probe-1" }));
+    assert_eq!(
+        body,
+        json!({ "probe_id": "probe-1", "consent": "answered" })
+    );
     assert_eq!(question_title(cx), None, "the question closed");
     assert!(
         cx.update(|_, cx| crate::session::current_operations(cx)
@@ -1269,7 +1298,7 @@ fn without_asking_the_plan_goes_out_after_the_user_moved_on(cx: &mut TestAppCont
     helm.reply(probe, 200, Some(plan("probe-1")));
     settle(cx);
     let (_, body) = one_command(&mut helm, Method::Post, "/api/hosts/provision");
-    assert_eq!(body, json!({ "probe_id": "probe-1" }));
+    assert_eq!(body, json!({ "probe_id": "probe-1", "consent": "skipped" }));
     assert!(!any_open(cx), "Add host closed and no question opened");
 }
 
@@ -1283,8 +1312,31 @@ fn only_the_tensorlake_setting_sends_the_plan_without_asking(cx: &mut TestAppCon
     let (mut helm, cx) = filled_form(cx, true, Vec::new());
     confirm_plan(cx, &mut helm, "probe-1");
     let (_, body) = one_command(&mut helm, Method::Post, "/api/hosts/provision");
-    assert_eq!(body, json!({ "probe_id": "probe-1" }));
+    assert_eq!(body, json!({ "probe_id": "probe-1", "consent": "skipped" }));
     assert!(!any_open(cx), "Add host closed and no question opened");
+}
+
+/// The account read when the form opened can be stale. When the probe no longer
+/// allows skipping, wait for an explicit answer even if the form saw the switch on.
+#[gpui::test]
+fn a_revoked_skip_on_the_offer_requires_an_answer(cx: &mut TestAppContext) {
+    let (mut helm, cx) = filled_form(cx, true, Vec::new());
+    let (probe, _) = continue_to_probe(cx, &mut helm);
+    let mut offer = plan("probe-revoked");
+    offer["skip_authorized"] = json!(false);
+    helm.reply(probe, 200, Some(offer));
+    settle(cx);
+    assert_eq!(
+        question_title(cx).as_deref(),
+        Some("Create Tensorlake sandbox · gpubox")
+    );
+    assert!(helm.commands().is_empty());
+    click(cx, "prompt-confirm");
+    let (_, body) = one_command(&mut helm, Method::Post, "/api/hosts/provision");
+    assert_eq!(
+        body,
+        json!({ "probe_id": "probe-revoked", "consent": "answered" })
+    );
 }
 
 /// The SSH setup preference on, the Tensorlake setting off: [`only_the_tensorlake_setting_sends_the_plan_without_asking`]'s

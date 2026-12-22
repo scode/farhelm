@@ -27,6 +27,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   software images; the maintainer chose not to force rebuilding those images, so they keep the file until a Rebuild;
   source: I0613.3.
 
+- 2026-12-21 (R-623VR, R-HGDWZ) In `environment-create-consent`, the maintainer approved binding admission and execution
+  to the work and resource limits offered. A provider's estimate may change. A change outside those limits needs a fresh
+  answer. The provider decides whether the user can skip the question at admission.
+
 ## Retired designs
 
 - undated (R-CEJ97): the checkout-confinement browser adapter and supervisor checks belonged to the retired

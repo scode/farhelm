@@ -1879,6 +1879,18 @@ impl RecipeBuilds {
         sandbox: &mut Option<String>,
     ) -> Result<String, PrepareStop> {
         let step = PrepareStep::Creating;
+        // A rebuild can publish a larger source after admission, even while
+        // a waiter is joining another preparation. This is the source we
+        // actually hold under exclusion through the preparer's first Running.
+        if source.disk_gb > ctx.size.disk_gb {
+            return Err(prepare_failed(
+                step,
+                format!(
+                    "Snapshot preparation needs {} GB of disk, above the {} GB limit. Increase the recipe's disk size or rebuild its snapshot.",
+                    source.disk_gb, ctx.size.disk_gb
+                ),
+            ));
+        }
         let sent = now_secs();
         self.store
             .update_tensorlake_recipe_state(&ctx.recipe, move |_, state| {

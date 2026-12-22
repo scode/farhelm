@@ -121,6 +121,14 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 - R-T7Y68: Hosts and the sidebar attention list show session-owned sandbox hosts as ordinary rows with ordinary
   remedies; there is no second diagnostic projection or management path.
 
+**Creation consent**
+
+- R-623VR: For each supported recipe, place and ownership, the provider projects local prerequisites, estimated work,
+  applicable resources, billing and confirmation policy. The helm admits only the disclosed scope or a currently
+  authorized skip. It checks eligibility directly and keeps the scope through execution. Estimates can change within
+  that scope. Only an explicit build allowance permits starting a missing build. Agent launches require their separate
+  Allow (R-VC2HW), never a client claim or a skip.
+
 **Launching an environment session**
 
 - R-74FT7: An environment session create answers 202 with `{host_id, run_id}` once admitted; its outcome lands on that
@@ -136,7 +144,7 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 - R-HDMPT: If a run the client waits for has left the listing, the client cannot learn how the launch ended; Hosts shows
   whatever environment it left (known gap).
 - R-HGDWZ: What an environment create refuses before admission is an ordinary reply with nothing registered (list in
-  detail).
+  detail). For billed user creation the helm checks the answered scope or current skip authorization.
 - R-55JHY: A recipe launch has its own protected route and never falls through to ordinary session creation.
 - R-428V4: A sandbox launch requires a Tensorlake API key, a readable local SSH key pair and a built snapshot; a local
   key does not prove the account registered it.
@@ -472,6 +480,17 @@ management path may be created for them.
 
 enforced_by: review
 
+### R-623VR: What creation authorizes
+
+The provider owns account reads and skip policy. The projection (R-Y8CT1) neither starts work nor grants permission.
+Podman keeps its unbilled session path (R-EPZTY). For a billed create, apply the offered resource limits even to
+conditional work the estimate omits. Check the actual source before each preparation, including after a join or
+replacement. The limits cap neither elapsed time nor cost.
+
+enforced_by: test:build.rs::creation_proposals_separate_permission_from_freshness,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::preparation_checks_the_source_under_exclusion,
+test:crates/farhelm-helm/src/agent_requests.rs::environment_launches_always_ask_and_deny_creates_nothing, review
+
 ### R-74FT7: The environment create route
 
 The route is `POST /api/environment-sessions`. The run ends completed, or failed with the "Not launched." reason.
@@ -518,13 +537,17 @@ enforced_by: review
 
 ### R-HGDWZ: Refusals before admission
 
-They include an unconfirmed billed create, a confirmed create that names no size or a size that differs from the recipe
-definition used for registration and creation (R-G1BPM, R-NHF77), a body the route cannot read, a launch that fails
-validation (including a retired agent selection or declaration), and a recipe or place that is missing or cannot run the
-launch.
+They include a billed user create without confirmation or a currently authorized skip, a confirmed create missing any
+scope fact or differing from the scope used for registration and creation, including size (R-G1BPM, R-NHF77), a body the
+route cannot read, a launch that fails validation (including a retired agent selection or declaration), and a recipe or
+place that is missing or cannot run the launch.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_consent_refuses_stale_size_before_allocating,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_refuses_unbound_or_forged_consent,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_rechecks_skip_before_registration,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_refuses_registration_during_recipe_deletion,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_refuses_oversized_snapshot_before_registration,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::a_recipe_deleted_while_its_creation_plan_is_offered_refuses_and_registers_nothing
 
 ### R-55JHY: Recipe launches never fall through
@@ -1032,10 +1055,13 @@ enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recipe_in
 
 ### R-469ZQ: The recipe Delete route
 
-The cleanup runs on a task of its own.
+Delete takes the host registration lock before checking for hosts that use the recipe and holds it until the registry
+marks the recipe as deleting. The final transaction's check (R-5ZPB9) alone would find a newly registered host only
+after cleanup could have removed its snapshots. Cleanup runs on a task of its own, outside the registration lock.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_local_state_refuses_answers_at_once_and_cancels_nothing,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::recipe_delete_waits_for_registration_before_checking_for_users,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_waiting_for_a_create_answers_at_the_reply_bound_and_finishes_after
 
 ### R-ST7V9: Deleting a recipe without a key

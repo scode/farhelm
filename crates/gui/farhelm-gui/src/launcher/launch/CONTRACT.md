@@ -1,6 +1,6 @@
 +++
 summary = "Launcher submission, wake, YOLO/sandbox/hook questions, escalation notice, and Replace with / Restart with dispatch."
-depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/templates"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
 wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel"]
 implements = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","environments-sandbox-sessions","environments-containers","sessions-restart","sessions-lifecycle","destructive-consent","keyboard-focus","desktop-chrome-and-ui","harness-custom","harness-grok","tensorlake-hosts","templates-quick-launch","agent-integration","direct-agents","session-view","helm-connection"]
 
@@ -109,8 +109,10 @@ launch: YOLO answer binding and what every create carries.
 
 **What a create carries**
 
-- R-G1BPM: Create and launch carries the sandbox size the question displayed; the helm refuses a size that differs from
-  the recipe, or no size, before registering a host or calling the provider.
+- R-G1BPM: Create and launch carries the answered recipe, place, ownership, billed work and resources, including the
+  displayed sandbox CPU, memory and disk. The helm refuses missing or mismatched scope before registration or provider
+  work. A session answer permits conditional preparation within the disclosed resources and never a missing software
+  build.
 - R-EPZTY: Unconfirmed container launches and launches under the Tensorlake skip setting send no size.
 - R-VKBN0: The full raw initial prompt is sent by one body builder for every kind of create.
 - R-EY9J7: The initial prompt never enters `LaunchSelection`, `SessionLaunch` or recent history, and Restart controls
@@ -173,7 +175,9 @@ test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::restart_with_carries_yol
 Beyond R-NHF77 (the helm refuses a changed size before registering or creating), the size is the displayed CPU, memory
 and disk from the answered question, a confirmed request to `POST /api/environment-sessions` requires it, the helm
 compares it against the recipe definition used for registration and creation, and a confirmation that names no size is
-refused too.
+refused too. A Tensorlake preparer may use the confirmed CPU and memory and up to the confirmed disk size. Say so before
+asking. Check the actual source disk against that limit before use, including after joining a build. A stale answer
+leaves the draft for a fresh press.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::create_and_launch_sends_the_size_shown_before_a_catalog_edit,

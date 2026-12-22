@@ -8,6 +8,25 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The answer covers the helm's one-use offer, including work that may turn
+/// out to be unnecessary. Keep skips distinct for admission (R-2BNDN).
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SetupConsent {
+    Answered,
+    Skipped,
+}
+
+/// Only billed setup requires an answer or skip. The client cannot change
+/// the target, size or work kept under the probe id.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AddRequest {
+    pub probe_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub consent: Option<SetupConsent>,
+}
+
 /// Whether a plan is converging an absent install, explicitly updating an existing one, or removing what provisioning
 /// installed. ADD never turns into UPDATE implicitly, and neither ever turns into UNINSTALL.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -142,6 +161,8 @@ pub enum ProbeReply<Plan> {
         destination: String,
         recipe: String,
         resources: crate::tensorlake::recipes::RecipeSize,
+        scope: crate::environment::CreationScope,
+        skip_authorized: bool,
         confirmation: String,
         steps: Box<PlanSteps>,
     },

@@ -17,7 +17,8 @@
 //! before a launch takes its pill's verb and every one of its failures from here (`wake_words`). Settings takes its
 //! provider lists from here too ([`skip_session_confirmations_help`] and [`IDLE_AUTO_SUSPEND`]).
 
-use farhelm_proto::recipes::{RecipeBase, RecipeSize, RecipeView};
+use farhelm_proto::environment::{CreationOwnership, CreationProposal, CreationScope};
+use farhelm_proto::recipes::{RecipeBase, RecipeView};
 use farhelm_proto::tensorlake::{Settings, SshKeyStatus};
 use farhelm_proto::ui_channel::HostView;
 use farhelm_proto::{LaunchTarget, LifecycleDirection, Place, ProviderKind, SuspendCause};
@@ -26,6 +27,121 @@ use crate::assets::Icon;
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity::display_name;
 use crate::local_time::{self, Zone};
+
+/// The launcher needs these facts even with no recipes. Keep provider settings behind
+/// this boundary so adding another place doesn't make it depend on Tensorlake.
+#[derive(Clone, Debug)]
+pub struct LaunchAvailability {
+    available: bool,
+    refusal: Option<String>,
+    register_command: Option<String>,
+    skip_authorized: bool,
+}
+
+impl From<Settings> for LaunchAvailability {
+    fn from(account: Settings) -> Self {
+        let register_command = match &account.ssh_key {
+            SshKeyStatus::Ready {
+                register_command, ..
+            } => Some(register_command.clone()),
+            SshKeyStatus::NotCreated | SshKeyStatus::Unavailable { .. } => None,
+        };
+        Self {
+            available: account.api_key_set,
+            refusal: tensorlake_refusal(&account),
+            register_command,
+            skip_authorized: account.create_without_asking,
+        }
+    }
+}
+
+/// Use the same account read for the menu, registration note and opening skip decision.
+/// Recipe pushes may withdraw a skip but cannot grant one to an already open launcher.
+pub(crate) fn read_launch_availability(
+    cx: &mut gpui::App,
+    done: impl FnOnce(Result<LaunchAvailability, HostText>, &mut gpui::App) + 'static,
+) {
+    if let Ok(path) = farhelm_helm_client::ApiPath::api(&["tensorlake"]) {
+        crate::operations::read::<Settings>(path, "GET /api/tensorlake", cx, move |answer, cx| {
+            done(answer.map(Into::into), cx);
+        });
+    }
+}
+
+/// A missing SSH key disables individual recipes while leaving the menu entry available.
+/// The refusal may contain host text, which needs escaping before it enters option labels.
+fn tensorlake_refusal(account: &Settings) -> Option<String> {
+    if !account.api_key_set {
+        return Some("Set a Tensorlake API key in Settings".to_owned());
+    }
+    match &account.ssh_key {
+        SshKeyStatus::NotCreated => {
+            Some("Create Farhelm's SSH key in Settings → Tensorlake".to_owned())
+        }
+        SshKeyStatus::Unavailable { reason } => Some(
+            HostSentence::new("launcher-ssh-key-unavailable")
+                .text("Farhelm's local SSH key is unavailable: ")
+                .host(&HostText::from_host(reason.as_str()))
+                .accessible_name()
+                .to_string(),
+        ),
+        SshKeyStatus::Ready { .. } => None,
+    }
+}
+
+/// Setup discloses the same facts as Copy plan, even on a session host rerun.
+/// Copy plan retains the helm's wording (R-HW2HV).
+pub(crate) fn creation_disclosure(scope: &CreationScope) -> String {
+    let ownership = match scope.ownership {
+        CreationOwnership::Session => "a sandbox session",
+        CreationOwnership::Standalone => "a Tensorlake host",
+    };
+    format!(
+        "Recipe {} for {ownership}. {}",
+        scope.recipe,
+        creation_work(scope)
+    )
+}
+
+/// A fresh snapshot can make the current plan shorter without changing the
+/// work the provider may have to do by the time the user accepts.
+pub(crate) fn creation_work(scope: &CreationScope) -> String {
+    match scope.place.provider() {
+        ProviderKind::Podman => String::new(),
+        ProviderKind::Tensorlake => {
+            let limits = |prefix: &str| {
+                let Some(size) = scope.size else {
+                    return String::new();
+                };
+                let unit = if size.cpus == 1 { "CPU" } else { "CPUs" };
+                format!(
+                    "{prefix} {} {unit}, {} GB memory and up to {} GB disk",
+                    size.cpus, size.memory_gb, size.disk_gb
+                )
+            };
+            match (scope.allow_build, scope.allow_prepare) {
+                (true, true) => format!(
+                    "Farhelm may use billed temporary sandboxes to build a missing snapshot \
+                     and to prepare a snapshot if needed{}.",
+                    limits(". Each temporary sandbox can use")
+                ),
+                (true, false) => format!(
+                    "Farhelm may use a billed temporary sandbox to build a missing snapshot{}.",
+                    limits(". It can use")
+                ),
+                (false, true) => format!(
+                    "If Farhelm needs to prepare a snapshot, Tensorlake bills for a temporary sandbox{}. \
+                     Farhelm won't build a missing snapshot.",
+                    limits(" using")
+                ),
+                (false, false) => {
+                    "Farhelm will use the existing sandbox and won't build or prepare a snapshot."
+                        .to_owned()
+                }
+            }
+        }
+    }
+}
 
 /// Until the registry identifies the provider, even a tabless Stop might leave a billed machine running.
 pub(crate) const STOP_UNRESOLVED: &str = "Farhelm can't tell whether this session runs in a billed sandbox. Check Hosts before stopping the session.";
@@ -427,11 +543,11 @@ impl ProviderUi {
         self,
         container_hosts: &[i64],
         last: Option<i64>,
-        account: Option<&Settings>,
+        account: Option<&LaunchAvailability>,
     ) -> Option<Place> {
         match self.0 {
             ProviderKind::Tensorlake => account
-                .filter(|account| account.api_key_set)
+                .filter(|account| account.available)
                 .map(|_| Place::TensorlakeAccount),
             ProviderKind::Podman => last
                 .filter(|last| container_hosts.contains(last))
@@ -499,7 +615,7 @@ impl ProviderUi {
     pub(crate) fn recipe_refusal(
         self,
         recipe: &RecipeView,
-        account: Result<&Settings, &str>,
+        account: Result<&LaunchAvailability, &str>,
     ) -> Option<String> {
         self.creation_refusal(recipe)
             .or_else(|| self.account_refusal(account))
@@ -529,29 +645,14 @@ impl ProviderUi {
     /// What this provider's account must hold before the launcher creates anything there. A sandbox needs the
     /// account's API key and Farhelm's own SSH key, in that order; the key's unavailable reason is the helm's, so it is
     /// written escaped, as a host value. A container needs no account, so it never waits for the account's read.
-    fn account_refusal(self, account: Result<&Settings, &str>) -> Option<String> {
+    fn account_refusal(self, account: Result<&LaunchAvailability, &str>) -> Option<String> {
         match self.0 {
             ProviderKind::Tensorlake => {
                 let account = match account {
                     Ok(account) => account,
                     Err(reason) => return Some(reason.to_owned()),
                 };
-                if !account.api_key_set {
-                    return Some("Set a Tensorlake API key in Settings".to_owned());
-                }
-                match &account.ssh_key {
-                    SshKeyStatus::NotCreated => {
-                        Some("Create Farhelm's SSH key in Settings → Tensorlake".to_owned())
-                    }
-                    SshKeyStatus::Unavailable { reason } => Some(
-                        HostSentence::new("launcher-ssh-key-unavailable")
-                            .text("Farhelm's local SSH key is unavailable: ")
-                            .host(&HostText::from_host(reason.as_str()))
-                            .accessible_name()
-                            .to_string(),
-                    ),
-                    SshKeyStatus::Ready { .. } => None,
-                }
+                account.refusal.clone()
             }
             ProviderKind::Podman => None,
         }
@@ -613,21 +714,16 @@ impl ProviderUi {
     /// A container has no account to register with.
     pub(crate) fn registration_note(
         self,
-        account: Option<&Settings>,
+        account: Option<&LaunchAvailability>,
     ) -> Option<RegistrationNote<'_>> {
         match self.0 {
-            ProviderKind::Tensorlake => match &account?.ssh_key {
-                SshKeyStatus::Ready {
-                    register_command, ..
-                } => Some(RegistrationNote {
-                    words: "Register Farhelm's SSH key with Tensorlake before launching. Farhelm cannot check \
+            ProviderKind::Tensorlake => Some(RegistrationNote {
+                words: "Register Farhelm's SSH key with Tensorlake before launching. Farhelm cannot check \
                             account registration.",
-                    command: register_command,
-                    copy_label: "Copy registration command",
-                    copy_help: "Copy the command that registers Farhelm's SSH key with your Tensorlake account",
-                }),
-                SshKeyStatus::NotCreated | SshKeyStatus::Unavailable { .. } => None,
-            },
+                command: account?.register_command.as_deref()?,
+                copy_label: "Copy registration command",
+                copy_help: "Copy the command that registers Farhelm's SSH key with your Tensorlake account",
+            }),
             ProviderKind::Podman => None,
         }
     }
@@ -636,25 +732,25 @@ impl ProviderUi {
     /// cannot yield a question or a confirmed request. The question discloses size, billing and
     /// deletion (R-1FQYB) and distinguishes the two idle timers (R-NV79D).
     ///
-    /// A sandbox bills from the moment it exists, so its question is asked unless `account`, as the launcher read it,
-    /// has that setting on. The launcher may have read it a while ago: a setting turned off since is caught by the
-    /// helm, which re-checks it and refuses a create sent without consent. An account the launcher could not read asks,
-    /// since only a setting the user turned on may skip the question. A container bills nothing per create, so it is
-    /// never asked about.
+    /// Only a skip authorized at opening and in the current proposal can bypass the question.
+    /// The caller withholds the opening decision after the first billed submission.
+    /// Either read can be stale at admission (R-H5QV0). Containers never ask.
     pub(crate) fn creation_question(
         self,
-        recipe: &RecipeView,
-        account: Result<&Settings, &str>,
+        proposal: &CreationProposal,
+        account: Option<&LaunchAvailability>,
     ) -> Option<CreationQuestion> {
         match self.0 {
             ProviderKind::Tensorlake => {
-                if account.is_ok_and(|account| account.create_without_asking) {
+                if proposal.skip_authorized
+                    && account.is_some_and(|account| account.skip_authorized)
+                {
                     return None;
                 }
-                let size = recipe.applicable_size()?;
+                let size = proposal.scope.size?;
                 Some(CreationQuestion {
                     title: "Create a sandbox for this session?",
-                    resources: size,
+                    scope: proposal.scope.clone(),
                     size: format!(
                         "{} CPU · {} GB memory · {} GB disk",
                         size.cpus, size.memory_gb, size.disk_gb
@@ -1355,12 +1451,11 @@ pub(crate) struct RegistrationNote<'a> {
 }
 
 /// The question the launcher asks before creating a billed environment, as [`ProviderUi::creation_question`] words it
-/// for one recipe. All of it is the app's own wording; the recipe's name, which the launcher names in the question too,
-/// is host text and so is not part of it.
+/// for one recipe. The launcher renders the recipe name separately as host text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CreationQuestion {
-    /// Exactly the allocation the answer authorizes, even after another catalog push.
-    pub(crate) resources: RecipeSize,
+    /// Exactly the work and allocation the answer authorizes, even after another catalog push.
+    pub(crate) scope: CreationScope,
     /// The question's title and accessible name.
     pub(crate) title: &'static str,
     /// The recipe's size, "2 CPU · 4 GB memory · 20 GB disk", as the recipe stood when the question was worded.

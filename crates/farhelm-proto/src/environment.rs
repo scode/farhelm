@@ -74,6 +74,18 @@ pub enum Place {
 
 #[warn(clippy::wildcard_enum_match_arm)]
 impl Place {
+    /// Apply a recipe allocation only where it sizes the machine. A
+    /// container ignores it even when the recipe also supports sandboxes.
+    fn creation_size(
+        self,
+        size: Option<crate::recipes::RecipeSize>,
+    ) -> Option<crate::recipes::RecipeSize> {
+        match self {
+            Self::TensorlakeAccount => size,
+            Self::PodmanHost(_) => None,
+        }
+    }
+
     /// A host-backed place retains the registry entry even when unavailable.
     /// Account places need no host lookup. Absence never selects a fallback.
     pub fn host(self) -> Option<i64> {
@@ -207,6 +219,17 @@ impl ProviderKind {
             Self::Podman => false,
         }
     }
+
+    /// Whether a missing software layer can be built as part of creation.
+    /// Adding a standalone host can start a billed build. A session that
+    /// would need one must wait for the user to build it separately.
+    fn allows_creation_build(self, ownership: CreationOwnership) -> bool {
+        match self {
+            Self::Tensorlake => ownership == CreationOwnership::Standalone,
+            Self::Podman => true,
+        }
+    }
+
     /// An unavailable status channel must not take running Tensorlake hosts
     /// offline. Podman's status and exec both depend on the place-host route.
     pub fn when_status_unanswered(self) -> WhenStatusUnanswered {
@@ -263,6 +286,71 @@ impl LaunchTarget {
     }
 }
 
+/// Keep ownership explicit because the same place can offer different
+/// work for each owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CreationOwnership {
+    Session,
+    Standalone,
+}
+
+/// The facts the user authorizes. A cache hit changes the estimated work
+/// but never the permission to start a build or to renew an installation.
+/// Keep this comparable with the scope at admission (R-623VR).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreationScope {
+    pub recipe: String,
+    pub place: Place,
+    pub ownership: CreationOwnership,
+    /// Also bounds a preparer's CPU, memory and disk. A smaller source can
+    /// be replaced by a larger one as long as it still fits.
+    pub size: Option<crate::recipes::RecipeSize>,
+    /// Covers creation and the permitted work below. It puts no bound on
+    /// elapsed time or total charges.
+    pub billed: bool,
+    pub allow_build: bool,
+    pub allow_prepare: bool,
+}
+
+impl CreationScope {
+    /// For a supported placement, apply the provider's creation policy to
+    /// the offered allocation. A stored size can be dormant at this place.
+    /// Checking base compatibility and prerequisites belongs to admission.
+    pub fn new(
+        recipe: &str,
+        place: Place,
+        ownership: CreationOwnership,
+        size: Option<crate::recipes::RecipeSize>,
+    ) -> Self {
+        let provider = place.provider();
+        Self {
+            recipe: recipe.to_owned(),
+            place,
+            ownership,
+            size: place.creation_size(size),
+            billed: provider.running_cost() == RunningCost::BilledWhileRunning,
+            allow_build: provider.allows_creation_build(ownership),
+            allow_prepare: true,
+        }
+    }
+}
+
+/// A local estimate for one way of using a recipe. Only the scope travels
+/// back with an answer. A skip carries no answer (R-623VR).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreationProposal {
+    pub scope: CreationScope,
+    /// A saved opt-out for a provider that asks. An unbilled launch needs
+    /// neither the question nor a skip.
+    pub skip_authorized: bool,
+    pub needs_build: bool,
+    pub needs_prepare: bool,
+    /// First unmet prerequisite, independent of failures of earlier jobs.
+    pub unavailable_reason: Option<String>,
+}
+
 /// A software build and a lazy installation can run independently. Keep both
 /// outcomes and the snapshots they left behind, even on an unavailable account.
 /// The catalog's snapshot fields carry these same values.
@@ -290,6 +378,9 @@ pub enum RecipePlaceDetails {
 pub struct RecipePlaceView {
     pub recipe: String,
     pub place: Place,
+    /// History can outlive support for a place. Such rows have no proposals.
+    #[serde(default)]
+    pub creation: Vec<CreationProposal>,
     pub details: RecipePlaceDetails,
     /// Freshness at the last read. Availability and support for the current
     /// recipe base are separate conditions for using the artifact.
@@ -308,6 +399,13 @@ pub struct RecipePlaceView {
 }
 
 impl RecipePlaceView {
+    /// Never substitute a standalone offer when a session cannot use a recipe.
+    pub fn proposal(&self, ownership: CreationOwnership) -> Option<&CreationProposal> {
+        self.creation
+            .iter()
+            .find(|offer| offer.scope.ownership == ownership)
+    }
+
     /// The key the recipe places collection files this entry under (see
     /// `ui_channel::Collection::RecipePlaces`): the recipe's name, `:`, then
     /// [`Place::key`]. A recipe name never holds a `:` (`check_recipe_name`),

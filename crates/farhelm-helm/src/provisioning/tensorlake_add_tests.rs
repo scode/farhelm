@@ -12,6 +12,14 @@ use farhelm_proto::tensorlake::{
     recipes::{RecipeBase, RecipeSave},
 };
 
+/// Answer the exact one-use setup offer. No saved preference is required.
+fn answered(probe_id: String) -> AddRequest {
+    AddRequest {
+        probe_id,
+        consent: Some(SetupConsent::Answered),
+    }
+}
+
 /// Own all fake paths alongside the helm fixture. Supplying these explicitly
 /// keeps concurrent tests isolated without changing process environment.
 struct Fixture {
@@ -130,9 +138,8 @@ impl Fixture {
     }
 
     /// Exercise the environment-session route at the Tensorlake account, with
-    /// ordinary command fields. A confirmed launch names the recipe's stored
-    /// size, as the GUI does once the user has seen it; an unconfirmed one
-    /// names none. The reply is bounded: an admitted launch answers 202 at
+    /// ordinary command fields. A confirmed launch names the displayed size
+    /// and scope. A skipped launch sends neither. An admitted launch answers 202 at
     /// once, whatever its owned task goes on to do.
     async fn session_launch(&self, confirmed: bool) -> axum::response::Response {
         let mut body = serde_json::json!({
@@ -141,14 +148,16 @@ impl Fixture {
             "request": { "cwd": "~", "command": { "command": "true", "yolo": false } },
         });
         if confirmed {
-            body["confirmed_size"] = self.recipe_size().await;
+            let size = self.recipe_size().await;
+            body["confirmed_size"] = serde_json::json!(size);
+            body["confirmed_scope"] = Self::session_scope(size);
         }
         self.session_launch_request(body).await
     }
 
     /// The stored size of the fixture's recipe, which a confirmed launch must
     /// name to show it was the size the user agreed to.
-    async fn recipe_size(&self) -> serde_json::Value {
+    async fn recipe_size(&self) -> farhelm_proto::recipes::RecipeSize {
         let (recipe, _) = self
             .harness
             .store
@@ -156,7 +165,39 @@ impl Fixture {
             .await
             .unwrap()
             .expect("the fixture's recipe is stored");
-        serde_json::json!(recipe.size)
+        recipe.size.expect("the fixture's recipe has a size")
+    }
+
+    /// Capture what the launcher would have shown before a racing edit.
+    /// Keep the JSON editable so negative cases can forge individual facts.
+    fn session_scope(size: farhelm_proto::recipes::RecipeSize) -> serde_json::Value {
+        serde_json::json!(farhelm_proto::environment::CreationScope::new(
+            "test-recipe",
+            farhelm_proto::Place::TensorlakeAccount,
+            farhelm_proto::environment::CreationOwnership::Session,
+            Some(size),
+        ))
+    }
+
+    /// Check the saved provider policy before relying on it for a launch.
+    async fn set_session_skip(&self, enabled: bool) {
+        self.harness
+            .store
+            .save_tensorlake_config(SaveSettings {
+                create_without_asking: Some(enabled),
+                ..Default::default()
+            })
+            .await
+            .ok()
+            .unwrap();
+        assert_eq!(
+            self.tensorlake
+                .settings()
+                .await
+                .unwrap()
+                .create_without_asking,
+            enabled
+        );
     }
 
     /// Send `body` to `POST /api/environment-sessions` through the real
@@ -246,8 +287,8 @@ impl Fixture {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    /// A probe has no network side effects; its opaque id is the sole
-    /// authority the subsequent POST consumes.
+    /// Obtain the same one-use offer the GUI would answer or skip, without
+    /// making a provider request.
     async fn probe(&self, target: ProbeDestination) -> ProbeResponse {
         self.service
             .probe_tensorlake(
@@ -275,10 +316,7 @@ impl Fixture {
         else {
             panic!("expected a creation plan")
         };
-        self.service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap()
+        self.service.start_add(answered(probe_id)).await.unwrap()
     }
 
     /// The run's final state, never the idle view before its admission.
@@ -381,10 +419,7 @@ impl Fixture {
         else {
             panic!("expected rerun plan")
         };
-        self.service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap()
+        self.service.start_add(answered(probe_id)).await.unwrap()
     }
 
     /// Plant a complete cache only when a test needs its failure injection to
@@ -591,6 +626,7 @@ async fn recipe_home_title_is_checked_before_rest_provisioning() {
             "place": {"kind": "tensorlake_account"},
             "confirmed": true,
             "confirmed_size": size,
+            "confirmed_scope": Fixture::session_scope(size),
             "request": {"cwd": "~", "title": title, "command": {"command": "true", "yolo": false}},
         })).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -638,6 +674,7 @@ async fn recipe_launch_over_the_combined_create_bound_is_refused_before_rest_pro
             "place": {"kind": "tensorlake_account"},
             "confirmed": true,
             "confirmed_size": size,
+            "confirmed_scope": Fixture::session_scope(size),
             "request": {"cwd": "~", "title": title, "command": {"command": command, "yolo": false}},
         }))
         .await;
@@ -719,6 +756,7 @@ async fn recipe_session_consent_refuses_stale_size_before_allocating() {
     assert!(f.model().sandboxes.is_empty());
     let mut unbound = json!({
         "recipe": "test-recipe", "confirmed": true,
+        "confirmed_scope": Fixture::session_scope(displayed.size.unwrap()),
         "place": {"kind": "tensorlake_account"},
         "request": { "cwd": "~", "command": { "command": "true", "yolo": false } },
     });
@@ -728,7 +766,7 @@ async fn recipe_session_consent_refuses_stale_size_before_allocating() {
         .await
         .unwrap();
     assert!(
-        String::from_utf8_lossy(&refusal).contains("confirm the sandbox size before launching"),
+        String::from_utf8_lossy(&refusal).contains("Review the recipe size"),
         "refused for the missing size: {refusal:?}"
     );
     unbound["confirmed_size"] = json!(displayed.size);
@@ -739,13 +777,169 @@ async fn recipe_session_consent_refuses_stale_size_before_allocating() {
         .unwrap();
     assert_eq!(
         refusal.as_ref(),
-        b"The sandbox size changed. Review the updated size before launching."
+        b"The recipe's size or setup details changed. Review them before launching."
     );
     assert_eq!(host_ids().await, hosts_before);
     assert!(f.service.runs().await.runs.is_empty());
     assert!(f.model().sandboxes.is_empty());
     assert!(!api_events.exists(), "no provider calls happened");
     assert!(f.backend_events().is_empty(), "no setup ran");
+}
+
+/// A current answer cannot make a retained snapshot fit after a disk
+/// shrink. Refuse both the answer and a permitted skip before registration
+/// so the user gets the remedy immediately, without a failed setup run.
+#[farhelm_testtrace::test]
+async fn recipe_session_refuses_oversized_snapshot_before_registration() {
+    let mut f = fixture(false).await;
+    f.bind_session_launch().await;
+    f.set_session_skip(true).await;
+    let store = &f.harness.store;
+    let mut edit = crate::environment::recipes::tests_support::save();
+    edit.base = store
+        .tensorlake_recipe_row("test-recipe")
+        .await
+        .unwrap()
+        .unwrap()
+        .0
+        .base;
+    edit.size.as_mut().unwrap().disk_gb = 10;
+    store
+        .update_tensorlake_recipe("test-recipe".into(), edit)
+        .await
+        .unwrap()
+        .unwrap();
+    let (recipe, saved) = store
+        .tensorlake_recipe_row("test-recipe")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(recipe.size.unwrap().disk_gb, 10);
+    assert_eq!(saved.snapshot.unwrap().disk_gb, 20);
+
+    let before = store.list_hosts().await.unwrap().len();
+    for confirmed in [true, false] {
+        let response = f.session_launch(confirmed).await;
+        assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
+        let reason = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&reason).contains("at least 20 GB"),
+            "{reason:?}"
+        );
+    }
+    assert_eq!(store.list_hosts().await.unwrap().len(), before);
+    assert!(f.service.runs().await.runs.is_empty());
+    assert!(!f.root.path().join("api/events.jsonl").exists());
+}
+
+/// A valid size alone cannot stand in for an answer, even when skipping
+/// would be allowed. Each mutation changes one fact. The user route must
+/// also reject a claim to have come through the agent approval path.
+#[farhelm_testtrace::test]
+async fn recipe_session_refuses_unbound_or_forged_consent() {
+    use axum::http::StatusCode;
+    use serde_json::json;
+
+    let mut f = fixture(false).await;
+    f.bind_session_launch().await;
+    f.set_session_skip(true).await;
+    let size = f.recipe_size().await;
+    let valid = json!({
+        "recipe": "test-recipe", "place": farhelm_proto::Place::TensorlakeAccount,
+        "confirmed": true, "confirmed_size": size, "confirmed_scope": Fixture::session_scope(size),
+        "request": {"cwd": "~", "command": {"command": "true", "yolo": false}},
+    });
+    let before = f.harness.store.list_hosts().await.unwrap().len();
+    for (field, changed) in [
+        ("recipe", json!("another")),
+        ("place", json!(farhelm_proto::Place::PodmanHost(1))),
+        ("ownership", json!("standalone")),
+        ("billed", json!(false)),
+        ("allow_prepare", json!(false)),
+        ("allow_build", json!(true)),
+        ("size", json!(null)),
+    ] {
+        let mut forged = valid.clone();
+        assert_ne!(forged["confirmed_scope"][field], changed);
+        forged["confirmed_scope"][field] = changed;
+        assert_eq!(
+            f.session_launch_request(forged).await.status(),
+            StatusCode::CONFLICT,
+            "{field}"
+        );
+    }
+    let mut missing = valid.clone();
+    missing.as_object_mut().unwrap().remove("confirmed_scope");
+    assert_eq!(
+        f.session_launch_request(missing).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let mut inconsistent = valid.clone();
+    inconsistent["confirmed"] = json!(false);
+    assert_eq!(
+        f.session_launch_request(inconsistent).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let mut claimed = valid;
+    claimed["origin"] = json!("agent_allowed");
+    assert_eq!(
+        f.session_launch_request(claimed).await.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(f.harness.store.list_hosts().await.unwrap().len(), before);
+    assert!(f.service.runs().await.runs.is_empty());
+    assert!(!f.root.path().join("api/events.jsonl").exists());
+}
+
+/// Replay the same unanswered request after revocation. The first launch
+/// reaches the preparer, proving all its other prerequisites were met.
+/// Revocation must stop the second before it registers another owner.
+#[farhelm_testtrace::test]
+async fn recipe_session_rechecks_skip_before_registration() {
+    let mut f = fixture(false).await;
+    f.bind_session_launch().await;
+    f.set_session_skip(true).await;
+    f.backend_config(serde_json::json!({"default": {"hold_actions": true}}));
+    let (host, run) = f.admitted(false).await;
+    f.wait_for_backend("prepare-sandbox").await;
+    let before = f.harness.store.list_hosts().await.unwrap().len();
+    f.set_session_skip(false).await;
+    let response = f.session_launch(false).await;
+    assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
+    let reason = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&reason).contains("Confirm the charges"),
+        "{reason:?}"
+    );
+    assert_eq!(f.harness.store.list_hosts().await.unwrap().len(), before);
+    assert_eq!(f.service.runs().await.runs.len(), 1);
+    f.backend_config(serde_json::json!({"default": {"fail_action": "prepare-sandbox"}}));
+    assert_eq!(f.launch_outcome(host, &run).await.status, RunStatus::Failed);
+}
+
+/// Delete closes admission before cleaning resources. An otherwise valid
+/// answer cannot add a host referencing the recipe in that interval.
+#[farhelm_testtrace::test]
+async fn recipe_session_refuses_registration_during_recipe_deletion() {
+    let mut f = fixture(false).await;
+    f.bind_session_launch().await;
+    let builds = f.harness.state.recipe_builds();
+    let _deletion = builds
+        .begin_delete("test-recipe", f.harness.manager.events())
+        .unwrap();
+    assert!(builds.is_deleting("test-recipe"));
+    let before = f.harness.store.list_hosts().await.unwrap().len();
+    assert_eq!(
+        f.session_launch(true).await.status(),
+        axum::http::StatusCode::CONFLICT
+    );
+    assert_eq!(f.harness.store.list_hosts().await.unwrap().len(), before);
+    assert!(f.service.runs().await.runs.is_empty());
+    assert!(!f.root.path().join("api/events.jsonl").exists());
 }
 
 /// A fresh checkpoint skips preparation's SSH-access check, so protected
@@ -907,6 +1101,7 @@ async fn recipe_session_preflight_never_builds_a_missing_software_snapshot() {
     let size = f.recipe_size().await;
     let invalid = f.session_launch_request(serde_json::json!({
         "recipe": "test-recipe", "confirmed": true, "confirmed_size": size,
+        "confirmed_scope": Fixture::session_scope(size),
         "place": {"kind": "tensorlake_account"},
         "request": { "cwd": "~", "prompt": "not accepted by a command", "command": { "command": "true", "yolo": false } },
     })).await;
@@ -920,7 +1115,7 @@ async fn recipe_session_preflight_never_builds_a_missing_software_snapshot() {
     );
     assert!(f.model().sandboxes.is_empty());
     assert!(f.backend_events().is_empty());
-    for (confirmed, expected) in [(false, "confirm creation"), (true, "no built snapshot")] {
+    for (confirmed, expected) in [(false, "Confirm the charges"), (true, "no built snapshot")] {
         let response = f.session_launch(confirmed).await;
         assert!(!response.status().is_success());
         assert_ne!(
@@ -955,6 +1150,7 @@ async fn recipe_session_preflight_never_builds_a_missing_software_snapshot() {
         let response = f
             .session_launch_request(serde_json::json!({
                 "recipe": "test-recipe", "confirmed": true, "confirmed_size": size,
+                "confirmed_scope": Fixture::session_scope(size),
                 "place": {"kind": "tensorlake_account"},
                 "request": {
                     "cwd": "", "title": outer, "command": {"command": "true", "yolo": false},
@@ -1608,6 +1804,241 @@ async fn github_only_setup_delivers_only_to_the_host_before_attach() {
     }
 }
 
+/// Once Delete owns the recipe, even a still-present catalog row with a
+/// ready snapshot must not let Add race cleanup and start billing.
+#[farhelm_testtrace::test]
+async fn recipe_cleanup_excludes_add_registration() {
+    let f = fixture(false).await;
+    let ProbeResponse::TensorlakeProvisionable { probe_id, .. } = f
+        .probe(ProbeDestination::Tensorlake {
+            name: "Workspace".into(),
+            recipe: "test-recipe".into(),
+        })
+        .await
+    else {
+        panic!("expected setup offer")
+    };
+    let _deleting = f
+        .tensorlake
+        .builds()
+        .begin_delete("test-recipe", f.harness.manager.events())
+        .unwrap();
+    assert!(
+        f.harness
+            .store
+            .tensorlake_recipe_row("test-recipe")
+            .await
+            .unwrap()
+            .unwrap()
+            .1
+            .snapshot
+            .is_some()
+    );
+    let error = f.service.start_add(answered(probe_id)).await.unwrap_err();
+    assert!(error.to_string().contains("being deleted"), "{error:#}");
+    assert_eq!(f.harness.store.list_hosts().await.unwrap().len(), 1);
+    assert!(!f.root.path().join("api/events.jsonl").exists());
+}
+
+/// Freshness estimates may expire while the dialog is open. The authorized
+/// renewal and the new host both use the old offer's size after an edit.
+#[farhelm_testtrace::test]
+async fn expired_preparation_uses_the_offered_limits_after_a_recipe_edit() {
+    let f = fixture(false).await;
+    f.seed_prepared().await;
+    let ProbeResponse::TensorlakeProvisionable {
+        probe_id,
+        resources,
+        scope,
+        steps,
+        sandbox,
+        ..
+    } = f
+        .probe(ProbeDestination::Tensorlake {
+            name: "Workspace".into(),
+            recipe: "test-recipe".into(),
+        })
+        .await
+    else {
+        panic!("expected setup offer")
+    };
+    assert!(scope.allow_prepare);
+    assert!(!steps.steps.iter().any(|step| step.id == "prepare-snapshot"));
+    let mut edited = crate::environment::recipes::tests_support::save();
+    let size = edited.size.as_mut().unwrap();
+    size.cpus = resources.cpus + 1;
+    size.memory_gb = resources.memory_gb + 1;
+    size.disk_gb = resources.disk_gb + 10;
+    f.harness
+        .store
+        .update_tensorlake_recipe("test-recipe".into(), edited)
+        .await
+        .unwrap()
+        .unwrap();
+    f.harness
+        .store
+        .update_tensorlake_recipe_state("test-recipe", |_, state| {
+            state.prepared.as_mut().unwrap().prepared_at = 0;
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        f.tensorlake
+            .builds()
+            .fresh_prepared_snapshot("test-recipe")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let run = f.service.start_add(answered(probe_id)).await.unwrap();
+    let view = f.finish(run.host_id).await;
+    assert_eq!(view.status, RunStatus::Completed, "{:?}", view.message);
+    assert!(
+        view.steps
+            .iter()
+            .any(|step| step.step == "prepare-snapshot" && step.status == StepStatus::Completed)
+    );
+    let model = f.model();
+    assert_eq!(model.sandboxes.len(), 2, "one preparer and one host");
+    assert!(
+        model
+            .sandboxes
+            .iter()
+            .any(|s| s.name.as_ref() == Some(&sandbox))
+    );
+    for created in model.sandboxes {
+        assert_eq!(created.resources.cpus, f64::from(resources.cpus));
+        assert_eq!(
+            created.resources.memory_mb,
+            u64::from(resources.memory_gb) * 1024
+        );
+        assert_eq!(
+            created.resources.disk_mb,
+            u64::from(resources.disk_gb) * 1024
+        );
+    }
+}
+
+/// A saved skip can be revoked while an offer is in flight. The spent offer
+/// must neither create a host nor replace a rerun, even on replay as answered.
+#[farhelm_testtrace::test]
+async fn setup_rechecks_skips_before_registration_or_rerun() {
+    let f = fixture(false).await;
+    let host = f.legacy_host().await;
+    let before = f.harness.store.list_hosts().await.unwrap();
+    for target in [
+        ProbeDestination::Tensorlake {
+            name: "Another host".into(),
+            recipe: "test-recipe".into(),
+        },
+        ProbeDestination::TensorlakeHost { host },
+    ] {
+        f.harness
+            .store
+            .save_tensorlake_config(SaveSettings {
+                create_without_asking: Some(true),
+                ..Default::default()
+            })
+            .await
+            .ok()
+            .unwrap();
+        let ProbeResponse::TensorlakeProvisionable {
+            probe_id,
+            skip_authorized,
+            ..
+        } = f.probe(target.clone()).await
+        else {
+            panic!("expected setup offer")
+        };
+        assert!(skip_authorized);
+        f.harness
+            .store
+            .save_tensorlake_config(SaveSettings {
+                create_without_asking: Some(false),
+                ..Default::default()
+            })
+            .await
+            .ok()
+            .unwrap();
+        let error = f
+            .service
+            .start_add(AddRequest {
+                probe_id: probe_id.clone(),
+                consent: Some(SetupConsent::Skipped),
+            })
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("needs confirmation"),
+            "{error:#}"
+        );
+        let replay = f.service.start_add(answered(probe_id)).await.unwrap_err();
+        assert!(matches!(
+            replay.downcast_ref(),
+            Some(ProvisioningRequestError::UnknownPlan)
+        ));
+        let ProbeResponse::TensorlakeProvisionable {
+            probe_id,
+            skip_authorized,
+            ..
+        } = f.probe(target).await
+        else {
+            panic!("expected fresh setup offer")
+        };
+        assert!(!skip_authorized);
+        let missing: AddRequest =
+            serde_json::from_value(serde_json::json!({"probe_id": probe_id})).unwrap();
+        let error = f.service.start_add(missing).await.unwrap_err();
+        assert!(
+            error.to_string().contains("needs confirmation"),
+            "{error:#}"
+        );
+        assert_eq!(f.harness.store.list_hosts().await.unwrap(), before);
+        assert!(f.service.runs().await.runs.is_empty());
+        assert!(f.backend_events().is_empty());
+        assert!(!f.root.path().join("api/events.jsonl").exists());
+    }
+}
+
+/// A free probe can create the SSH key, but losing either key before the
+/// answer must stop setup without registering a host or billing a builder.
+#[farhelm_testtrace::test]
+async fn setup_rechecks_the_key_before_registration() {
+    for ssh in [false, true] {
+        let f = fixture(true).await;
+        let ProbeResponse::TensorlakeProvisionable { probe_id, .. } = f
+            .probe(ProbeDestination::Tensorlake {
+                name: "Workspace".into(),
+                recipe: "test-recipe".into(),
+            })
+            .await
+        else {
+            panic!("expected setup offer")
+        };
+        assert!(f.host_key_path().is_file());
+        let reason = if ssh {
+            std::fs::remove_file(f.host_key_path()).unwrap();
+            "SSH key"
+        } else {
+            f.harness
+                .store
+                .save_tensorlake_config(SaveSettings {
+                    clear_api_key: true,
+                    ..Default::default()
+                })
+                .await
+                .ok()
+                .unwrap();
+            "API key"
+        };
+        let error = f.service.start_add(answered(probe_id)).await.unwrap_err();
+        assert!(error.to_string().contains(reason), "{error:#}");
+        assert_eq!(f.harness.store.list_hosts().await.unwrap().len(), 1);
+        assert!(!f.root.path().join("api/events.jsonl").exists());
+    }
+}
+
 /// A missing key and malformed outer request fail before API work or host
 /// registration. Continue itself is free, and Copy plan must explain what bills after confirmation
 /// even when the reader can't see the dialog's billing callout.
@@ -1617,6 +2048,8 @@ async fn tensorlake_probe_is_free_and_validates_outer_fields() {
     let ProbeResponse::TensorlakeProvisionable {
         sandbox,
         confirmation,
+        scope,
+        resources,
         ..
     } = f
         .probe(ProbeDestination::Tensorlake {
@@ -1628,6 +2061,12 @@ async fn tensorlake_probe_is_free_and_validates_outer_fields() {
         panic!("expected plan")
     };
     assert!(sandbox.starts_with("farhelm-host-"));
+    assert_eq!(scope.recipe, "test-recipe");
+    assert_eq!(scope.ownership, CreationOwnership::Standalone);
+    assert_eq!(scope.size, Some(resources));
+    assert!(scope.allow_build && scope.allow_prepare && scope.billed);
+    assert!(confirmation.contains("Tensorlake host · Recipe: test-recipe"));
+    assert!(confirmation.contains(&format!("up to {} GB disk", resources.disk_gb)));
     assert!(confirmation.contains("bills while running"));
     assert!(confirmation.contains("https://www.tensorlake.ai/pricing"));
     assert!(confirmation.contains(
@@ -1788,11 +2227,7 @@ async fn an_unrequested_name_collision_refuses_setup_and_delete_leaves_it_alone(
     let backend_events = f.root.path().join("backend/events.jsonl");
     assert!(!backend_events.exists(), "premise: no backend work ran");
 
-    let accepted = f
-        .service
-        .start_add(ProvisionRequest { probe_id })
-        .await
-        .unwrap();
+    let accepted = f.service.start_add(answered(probe_id)).await.unwrap();
     let failed = f.finish(accepted.host_id).await;
     assert_eq!(failed.status, RunStatus::Failed);
     let message = failed.message.as_deref().unwrap();
@@ -1901,7 +2336,20 @@ async fn setup_retry_on_a_leftover_session_owned_row_keeps_the_idle_timeout() {
         "premise: the leftover row has no sandbox yet"
     );
 
-    let accepted = f.rerun(host).await;
+    let ProbeResponse::TensorlakeProvisionable {
+        probe_id,
+        scope,
+        confirmation,
+        ..
+    } = f.probe(ProbeDestination::TensorlakeHost { host }).await
+    else {
+        panic!("expected an offer to finish the session-owned host")
+    };
+    assert_eq!(scope.ownership, CreationOwnership::Session);
+    assert!(scope.allow_build && scope.allow_prepare);
+    assert!(confirmation.contains("Sandbox session · Recipe:"));
+    assert!(confirmation.contains("build a missing snapshot"));
+    let accepted = f.service.start_add(answered(probe_id)).await.unwrap();
     let view = f.finish(accepted.host_id).await;
     assert_eq!(view.status, RunStatus::Completed, "{:?}", view.message);
     let model = f.model();
@@ -2000,17 +2448,15 @@ async fn managed_add_uses_preparation_and_rerun_installs_on_the_same_sandbox() {
     };
     assert_eq!(resources, allocated);
     f.service
-        .start_add(ProvisionRequest {
+        .start_add(AddRequest {
+            consent: Some(SetupConsent::Answered),
             probe_id: probe_id.clone(),
         })
         .await
         .unwrap();
     assert_eq!(f.finish(row.id).await.status, RunStatus::Completed);
     assert!(
-        f.service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .is_err(),
+        f.service.start_add(answered(probe_id)).await.is_err(),
         "one-use confirmation"
     );
     assert_eq!(
@@ -2057,11 +2503,7 @@ async fn lazy_preparation_explains_its_wait_and_fresh_cache_skips_installation()
         .unwrap();
     assert_eq!(prepare.explanation.as_deref(), Some(explanation));
     assert!(confirmation.contains(explanation));
-    let first = f
-        .service
-        .start_add(ProvisionRequest { probe_id })
-        .await
-        .unwrap();
+    let first = f.service.start_add(answered(probe_id)).await.unwrap();
     f.wait_for_backend("prepare-sandbox").await;
     let waiting = f.service.view(first.host_id).await.unwrap();
     assert_eq!(waiting.status, RunStatus::Running);
@@ -2120,11 +2562,8 @@ async fn lazy_preparation_explains_its_wait_and_fresh_cache_skips_installation()
     };
     assert!(!steps.steps.iter().any(|step| step.id == "prepare-snapshot"));
     assert!(!confirmation.contains("Prepare snapshot"));
-    let second = f
-        .service
-        .start_add(ProvisionRequest { probe_id })
-        .await
-        .unwrap();
+    assert!(confirmation.contains("prepare a snapshot if needed"));
+    let second = f.service.start_add(answered(probe_id)).await.unwrap();
     let completed = f.finish(second.host_id).await;
     assert_eq!(
         completed.status,
@@ -2417,10 +2856,7 @@ async fn prepared_create_recovers_its_exact_install_facts_after_restart() {
             "recovering the chosen clone must not promise renewal of the now-stale recipe cache"
         );
         assert!(!steps.steps.iter().any(|step| step.id == "set-up-farhelm"));
-        f.service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
+        f.service.start_add(answered(probe_id)).await.unwrap();
         let completed = f.finish(host).await;
         assert_eq!(
             completed.status,
@@ -2514,7 +2950,7 @@ async fn setup_of_a_sealed_sandbox_is_refused_before_it_takes_the_host() {
     );
     let refusal = f
         .service
-        .start_add(ProvisionRequest { probe_id })
+        .start_add(answered(probe_id))
         .await
         .expect_err("a sealed sandbox cannot be set up again");
     assert!(
@@ -2704,7 +3140,7 @@ async fn a_setup_confirmation_refuses_before_replacing_failed_progress() {
 
         let refusal = f
             .service
-            .start_add(ProvisionRequest { probe_id })
+            .start_add(answered(probe_id))
             .await
             .expect_err("this sandbox cannot accept the earlier offer");
 
@@ -2764,7 +3200,7 @@ async fn a_setup_run_again_on_a_busy_sandbox_is_refused_at_once() {
     // Bounded from outside: a confirmation that waited for the lock would wait for as long as this test holds it.
     let refusal = tokio::time::timeout(
         Duration::from_secs(15),
-        f.service.start_add(ProvisionRequest { probe_id }),
+        f.service.start_add(answered(probe_id)),
     )
     .await
     .expect("the confirmation answers while the host's lock is still held")
@@ -2807,7 +3243,7 @@ async fn a_setup_run_again_on_a_busy_sandbox_is_refused_at_once() {
         panic!("ordinary recovery offer")
     };
     f.service
-        .start_add(ProvisionRequest { probe_id })
+        .start_add(answered(probe_id))
         .await
         .expect("with the lock free the setup starts");
 }
@@ -2832,10 +3268,7 @@ async fn rerun_of_an_existing_sandbox_skips_building_even_without_a_recipe_snaps
             "a legacy unadmitted sandbox still authorizes ordinary installation"
         );
         assert!(!steps.steps.iter().any(|step| step.id == "prepare-snapshot"));
-        f.service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
+        f.service.start_add(answered(probe_id)).await.unwrap();
         assert_eq!(f.finish(host).await.status, RunStatus::Completed);
         let before = f.model();
         assert_eq!(before.live_sandboxes().len(), 1);
@@ -2919,10 +3352,7 @@ async fn rerun_of_an_existing_sandbox_skips_building_even_without_a_recipe_snaps
             );
             assert!(steps.steps[1].name.starts_with("Use the recorded sandbox"));
         }
-        f.service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
+        f.service.start_add(answered(probe_id)).await.unwrap();
         let view = f.finish(host).await;
         assert_eq!(view.status, RunStatus::Completed, "{:?}", view.message);
         assert_eq!(view.steps[0].step, "build-snapshot");
@@ -3016,10 +3446,7 @@ async fn rerun_does_not_build_while_a_sandbox_is_unsettled_or_recorded_gone() {
         else {
             panic!("rerun plan")
         };
-        f.service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
+        f.service.start_add(answered(probe_id)).await.unwrap();
         let view = f.finish(host).await;
         assert_eq!(view.status, RunStatus::Failed);
         assert_eq!(view.steps[0].status, StepStatus::Skipped);
@@ -3204,10 +3631,7 @@ async fn failed_prepare_keeps_ownership_and_rerun_continues_without_recreate() {
     else {
         panic!("expected rerun")
     };
-    f.service
-        .start_add(ProvisionRequest { probe_id })
-        .await
-        .unwrap();
+    f.service.start_add(answered(probe_id)).await.unwrap();
     assert_eq!(f.finish(row.id).await.status, RunStatus::Completed);
     assert_eq!(f.model().sandboxes.len(), 1);
     let deleted = f.tensorlake.delete_sandbox(&row).await.unwrap();
@@ -3829,11 +4253,11 @@ async fn a_recipe_deleted_while_its_creation_plan_is_offered_refuses_and_registe
 
     let refusal = f
         .service
-        .start_add(ProvisionRequest { probe_id })
+        .start_add(answered(probe_id))
         .await
         .expect_err("the plan's recipe is gone");
     assert!(
-        format!("{refusal:#}").contains("the recipe was deleted while confirmation was open"),
+        format!("{refusal:#}").contains("This recipe was deleted while confirmation was open"),
         "{refusal:#}"
     );
     let hosts_after = f.harness.store.list_hosts().await.unwrap();

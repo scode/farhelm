@@ -101,8 +101,8 @@ enforced_by: review
 
 ### R-F21VA: The acknowledged setting decides
 
-Beyond R-2BNDN (only **Create Tensorlake sandboxes without asking** skips the confirmation), this names the setting the
-dialog reads and adds the host-list refresh.
+Beyond R-2BNDN (only **Create Tensorlake sandboxes without asking** skips the confirmation), the dialog uses the
+provider’s acknowledged skip decision and refreshes the host list after accepted or ambiguous submission.
 
 enforced_by: test:add/tensorlake_tests.rs::only_the_tensorlake_setting_sends_the_plan_without_asking,
 test:add/tensorlake_tests.rs::the_ssh_setup_preference_never_sends_a_sandbox_plan, review

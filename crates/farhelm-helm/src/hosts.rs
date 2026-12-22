@@ -6278,6 +6278,9 @@ mod tests {
     }
 }
 
+/// Readiness and proposed work for every recipe share one listing of places.
+/// These estimates can go stale before launch, so admission checks again.
+///
 /// Recipe cards keep failures for places the provider still lists, including
 /// after the recipe changes to an incompatible base. A removed place stays
 /// on the card while it has active work or recorded resources to clean up.
@@ -6310,12 +6313,7 @@ pub(crate) async fn recipe_places(State(state): State<Arc<AppState>>) -> axum::r
             }
             for place in candidates {
                 let listed = places.iter().find(|current| current.place == place);
-                let unavailable_reason = match listed {
-                    Some(current) => current.reason.clone(),
-                    None => Some("This place is no longer available.".into()),
-                };
-                let view =
-                    builds.place_view(&name, &recipe.base, &build, place, unavailable_reason);
+                let view = builds.creation_view(&name, &recipe, &build, place, listed);
                 if view.building
                     || match listed {
                         Some(_) => {

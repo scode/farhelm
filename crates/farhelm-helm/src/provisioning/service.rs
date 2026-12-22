@@ -22,9 +22,9 @@ use super::backend::{
 };
 use super::credential_delivery::CredentialDelivery;
 use super::http::{
-    HostPlanResponse, ProbeDestination, ProbeRequest, ProbeResponse, ProgressViews as _,
-    ProvisionRequest, ProvisioningRequestError, ProvisioningRuns, ProvisioningView, RunAccepted,
-    RunStatus, StepStatus,
+    AddRequest, HostPlanResponse, ProbeDestination, ProbeRequest, ProbeResponse,
+    ProgressViews as _, ProvisionRequest, ProvisioningRequestError, ProvisioningRuns,
+    ProvisioningView, RunAccepted, RunStatus, StepStatus,
 };
 use super::payloads::{PayloadSelection, PayloadSource, production_payloads};
 use super::plan::{
@@ -399,6 +399,9 @@ pub(crate) struct ProvisioningService {
     /// to the run claiming its host, so two confirmations for the same
     /// destination cannot both see it unclaimed and the later one rewrite
     /// the row under the earlier one's run (see [`Self::start_add`]).
+    /// Session environment admission and recipe Delete's use check
+    /// ([`Self::exclude_registration`]) take it too, so a recipe cannot gain
+    /// a host while its deletion is being admitted.
     add_confirmations: Arc<tokio::sync::Mutex<()>>,
     /// Bound fleet-wide transport inspection without serializing unrelated
     /// rows behind one lock.
@@ -1720,7 +1723,7 @@ impl ProvisioningService {
     /// behind by a dropped request would refuse every later run as busy.
     pub(super) async fn start_add(
         self: &Arc<Self>,
-        request: ProvisionRequest,
+        request: AddRequest,
     ) -> anyhow::Result<RunAccepted> {
         let tensorlake = {
             let mut memory = self.memory.lock().await;
@@ -1732,9 +1735,17 @@ impl ProvisioningService {
         };
         if let Some(plan) = tensorlake {
             let service = Arc::clone(self);
-            return crate::run_owned(async move { service.start_tensorlake_add(plan).await }).await;
+            return crate::run_owned(async move {
+                service.start_tensorlake_add(plan, request.consent).await
+            })
+            .await;
         }
         let pending = self.consume_plan(&request.probe_id).await?;
+        if request.consent.is_some() {
+            return Err(anyhow::Error::new(ProvisioningRequestError::InvalidProbe(
+                "This setup plan doesn't use billing confirmation. Run setup again.".into(),
+            )));
+        }
         let service = Arc::clone(self);
         tokio::spawn(async move {
             service
@@ -1743,6 +1754,13 @@ impl ProvisioningService {
         })
         .await
         .context("the add task ended unexpectedly")?
+    }
+
+    /// Exclude registration from the recipe-use check through Delete's
+    /// admission. Release before any provider cleanup. Add and session launch
+    /// check the resulting deletion guard under this same lock.
+    pub(crate) async fn exclude_registration(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.add_confirmations.lock().await
     }
 
     /// The body of [`Self::start_add`] after the plan is consumed.

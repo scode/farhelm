@@ -14963,6 +14963,14 @@ mod client_bodies {
                 place,
                 confirmed: confirmed_size.is_some(),
                 confirmed_size,
+                confirmed_scope: confirmed_size.map(|size| {
+                    farhelm_proto::environment::CreationScope::new(
+                        "rust",
+                        place,
+                        farhelm_proto::environment::CreationOwnership::Session,
+                        Some(size),
+                    )
+                }),
                 name_kind,
                 request: create(None, Some(command())),
             };
@@ -14980,6 +14988,7 @@ mod client_bodies {
                 place,
                 confirmed,
                 confirmed_size,
+                confirmed_scope,
                 name_kind,
                 request,
             } = &body;
@@ -14987,6 +14996,7 @@ mod client_bodies {
             assert_eq!(&req.place, place);
             assert_eq!(&req.confirmed, confirmed);
             assert_eq!(&req.confirmed_size, confirmed_size);
+            assert_eq!(&req.confirmed_scope, confirmed_scope);
             assert_eq!(&req.name_kind, name_kind);
             assert_create_decodes(request, &req.request);
         }

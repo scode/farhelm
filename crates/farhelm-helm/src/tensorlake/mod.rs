@@ -477,7 +477,11 @@ pub(crate) async fn put(
         return (StatusCode::BAD_REQUEST, "invalid Tensorlake settings").into_response();
     };
     match state.store.save_tensorlake_config(save).await {
-        Ok(_) => get(State(state)).await,
+        Ok(_) => {
+            // Both key availability and the saved opt-out affect creation offers.
+            state.manager.events().bump();
+            get(State(state)).await
+        }
         Err(SaveError::Invalid(reason)) => (StatusCode::BAD_REQUEST, reason).into_response(),
         Err(SaveError::Storage) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -506,6 +510,7 @@ pub(crate) async fn create_ssh_key(State(state): State<Arc<AppState>>) -> Respon
             if let Err(reason) = state.tensorlake.create_ssh_key().await {
                 return (StatusCode::INTERNAL_SERVER_ERROR, reason).into_response();
             }
+            state.manager.events().bump();
             get(State(state)).await
         },
         format!(

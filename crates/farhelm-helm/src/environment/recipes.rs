@@ -315,15 +315,44 @@ impl RecipeState {
         })
     }
 
-    /// Session launches never start a billed Tensorlake software build.
-    /// Host-backed recipes build lazily under their provider's shared job.
-    pub(crate) fn require_launch_source(&self, place: farhelm_proto::Place) -> anyhow::Result<()> {
-        match place {
-            farhelm_proto::Place::TensorlakeAccount => anyhow::ensure!(
-                self.snapshot.is_some(),
-                "this recipe has no built snapshot; build it in Settings first"
-            ),
-            farhelm_proto::Place::PodmanHost(_) => {}
+    /// Shrinking a recipe leaves its built snapshot intact. Compare the
+    /// recorded disk with the proposed allocation even if preparation looks
+    /// fresh. This local read cannot pin the source for later use (R-623VR).
+    /// When a build is required but outside the offer, use the caller's
+    /// short status label or full refusal with the remedy.
+    pub(super) fn source_refusal(
+        &self,
+        scope: &farhelm_proto::environment::CreationScope,
+        missing: &str,
+    ) -> Option<String> {
+        match scope.place {
+            farhelm_proto::Place::TensorlakeAccount => {
+                let Some(snapshot) = &self.snapshot else {
+                    return (!scope.allow_build).then(|| missing.to_owned());
+                };
+                let disk = snapshot.disk_gb;
+                (disk > scope.size?.disk_gb).then(|| {
+                    format!(
+                        "This recipe's snapshot needs at least {disk} GB of disk. Increase the recipe's disk size or rebuild the snapshot."
+                    )
+                })
+            }
+            farhelm_proto::Place::PodmanHost(_) => None,
+        }
+    }
+
+    /// Agent preflight and session admission both check their own local
+    /// read. A missing snapshot requires a separate build, while a container
+    /// image can be built lazily on its host.
+    pub(crate) fn require_launch_source(
+        &self,
+        scope: &farhelm_proto::environment::CreationScope,
+    ) -> Result<(), String> {
+        if let Some(reason) = self.source_refusal(
+            scope,
+            "this recipe has no built snapshot; build it in Settings first",
+        ) {
+            return Err(reason);
         }
         Ok(())
     }
@@ -1200,6 +1229,7 @@ async fn delete_recipe_owned(
     // A recipe in use is refused before deleting anything at any place: hosts
     // started from its snapshot keep working without it, but the user asked
     // for nothing to change while the refusal stands.
+    let registration = state.provisioning.exclude_registration().await;
     match state.store.recipe_delete_refusal(name.clone()).await {
         Ok(None) => {}
         Ok(Some(refusal)) => return refusal_response(&name, refusal),
@@ -1213,6 +1243,9 @@ async fn delete_recipe_owned(
             return cleanup_refusal_response(&name, refusal);
         }
     };
+    // Registrations now see the deletion guard. Holding their lock over
+    // cleanup would stall other recipes behind remote provider calls.
+    drop(registration);
     // Read the previous observation after taking admission. A Delete that
     // just finished may have saved it while this request was arriving.
     let recipe_state = match state.store.tensorlake_recipe_row(&name).await {

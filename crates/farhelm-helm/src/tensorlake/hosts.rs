@@ -18,7 +18,7 @@ use super::Tensorlake;
 use super::api::{ApiKey, SandboxStatus, TensorlakeApi, TensorlakeError};
 use crate::environment::{
     ConnectedResources, Destroyed, EnvironmentBinding, EnvironmentProvider, EnvironmentStatus,
-    ProviderHandle, StatusUnanswered,
+    ProviderHandle, StatusUnanswered, tensorlake_creation,
 };
 use crate::store::{HostId, HostRow};
 use anyhow::Context as _;
@@ -193,7 +193,53 @@ impl EnvironmentProvider for Tensorlake {
         Ok(vec![crate::environment::EnvironmentPlace {
             place: farhelm_proto::Place::TensorlakeAccount,
             reason: self.api_key().await.err(),
+            creation: Default::default(),
         }])
+    }
+
+    async fn skip_authorized(&self) -> anyhow::Result<bool> {
+        Ok(self
+            .0
+            .store
+            .tensorlake_config()
+            .await?
+            .create_without_asking)
+    }
+
+    /// Read the account once for the entire catalog. Keep key contents and
+    /// paths in Settings, even on failure. A failed read must leave other
+    /// providers' places visible.
+    async fn places_for_gui(&self) -> anyhow::Result<Vec<crate::environment::EnvironmentPlace>> {
+        use crate::environment::EnvironmentPlace;
+        use farhelm_proto::tensorlake::SshKeyStatus;
+        let mut account = EnvironmentPlace {
+            place: farhelm_proto::Place::TensorlakeAccount,
+            reason: None,
+            creation: Default::default(),
+        };
+        match self.settings().await {
+            Err(_) => account.reason = Some(tensorlake_creation::ACCOUNT_UNREADABLE.into()),
+            Ok(settings) => {
+                if !settings.api_key_set {
+                    account.reason = Some(tensorlake_creation::API_KEY_MISSING.into());
+                }
+                account.creation.skip_authorized = settings.create_without_asking;
+                match settings.ssh_key {
+                    SshKeyStatus::Ready { .. } => {}
+                    SshKeyStatus::NotCreated => {
+                        account.creation.session_reason =
+                            Some(tensorlake_creation::SSH_KEY_MISSING);
+                    }
+                    SshKeyStatus::Unavailable { .. } => {
+                        account.creation.session_reason =
+                            Some(tensorlake_creation::SSH_KEY_UNAVAILABLE);
+                        account.creation.standalone_reason =
+                            Some(tensorlake_creation::SSH_KEY_UNAVAILABLE);
+                    }
+                }
+            }
+        }
+        Ok(vec![account])
     }
 
     async fn ensure_prepared(
@@ -662,10 +708,10 @@ impl Tensorlake {
             .store
             .tensorlake_config()
             .await
-            .map_err(|_| "Farhelm could not read its Tensorlake settings".to_string())?;
+            .map_err(|_| tensorlake_creation::ACCOUNT_UNREADABLE.to_string())?;
         config
             .api_key()
-            .ok_or_else(|| "No Tensorlake API key is saved in Settings → Tensorlake".to_string())
+            .ok_or_else(|| tensorlake_creation::API_KEY_MISSING.to_string())
     }
 }
 

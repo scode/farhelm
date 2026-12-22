@@ -24,9 +24,7 @@
 //!   module's: attempting to launch into a new sandbox asks it there, unless "Create Tensorlake sandboxes without asking"
 //!   is on.
 
-use farhelm_helm_client::ApiPath;
 use farhelm_proto::recipes::RecipeView;
-use farhelm_proto::tensorlake::Settings;
 use farhelm_proto::ui_channel::{Availability, Collection, HostView, PREFERENCES_KEY, Preferences};
 use farhelm_proto::{LaunchTarget, RecipePlaceView};
 use gpui::{
@@ -37,7 +35,7 @@ use std::rc::Rc;
 
 use super::{Launcher, after_reads};
 use crate::components::{CommandWell, HoverHelp, Role};
-use crate::environment_ui::ProviderUi;
+use crate::environment_ui::{LaunchAvailability, ProviderUi};
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity::display_name;
 use crate::launcher::destination_rows::{
@@ -66,16 +64,14 @@ pub(super) fn check_container_hosts(cx: &mut App) {
 /// meanwhile (closed, or a reset) takes the answer nowhere. A read that cannot be sent leaves the account `Reading`:
 /// that happens only without a UI session, when the catalog read cannot be sent either and a quick launch is abandoned.
 pub(super) fn read_account(launcher: WeakEntity<Launcher>, cx: &mut App) {
-    if let Ok(path) = ApiPath::api(&["tensorlake"]) {
-        crate::operations::read::<Settings>(path, "GET /api/tensorlake", cx, move |answer, cx| {
-            settle_account(&launcher, account_of(answer), cx);
-        });
-    }
+    crate::environment_ui::read_launch_availability(cx, move |answer, cx| {
+        settle_account(&launcher, account_of(answer), cx);
+    });
 }
 
 /// The launcher's [`Account`] for the read's `answer`: the helm's failure words are host text, so they are kept
 /// escaped, as a select option's label and the launch refusal show them.
-fn account_of(answer: Result<Settings, HostText>) -> Account {
+fn account_of(answer: Result<LaunchAvailability, HostText>) -> Account {
     match answer {
         Ok(settings) => Account::Read(settings),
         Err(error) => Account::Unreadable(
