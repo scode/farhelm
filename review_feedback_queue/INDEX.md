@@ -34,10 +34,6 @@ consequences.
   `entry.direct`'s socket, and `entry_evidence` returns `Absent` on unadopted launches, letting reload drop host
   tracking, mint a `failed-before-host` Delete token, and publish `agent_ended: true` (bypassing Uninstall).
 
-- [`trailing-terminal-tab-switch-preserves-link-press.md`](trailing-terminal-tab-switch-preserves-link-press.md) —
-  `TerminalSet::show_tab` calls `tab_hidden` only on `DirectAgentView`, leaving an `AttachedTerminal`'s `link_press`
-  active while hidden so a later release after switching back can open a tunnel or OSC 8 link without a visible preview.
-
 - [`trailing-terminal-ignores-non-left-release-and-outside-press.md`](trailing-terminal-ignores-non-left-release-and-outside-press.md)
   — `AttachedTerminal` lacks the window-level capture `MouseDown` and non-Left `MouseUp` cancellation added to
   `TranscriptLinks::press_follower`, leaving `link_press` stranded while suppressing hover disclosures so a later left

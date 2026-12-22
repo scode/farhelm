@@ -1481,17 +1481,18 @@ impl TerminalSet {
         self.show_tab(id, cx);
     }
 
-    /// Switch the drawn surface, including during automatic restoration. The transcript stays mounted behind a
-    /// shell tab, but misses any mouse moves and releases there. End its gesture as soon as the choice changes.
-    /// A hidden terminal also stays live, so it must explicitly invalidate pending voice prompts.
+    /// Switch the drawn surface, including during automatic restoration. The hidden one stays mounted and live, but
+    /// misses any mouse moves and releases until it's drawn again. End its gesture and invalidate its pending voice
+    /// prompts as soon as the choice changes.
     /// The caller notifies so the strip can reveal the chosen tab even when restoring a saved choice.
     fn show_tab(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        if self.chosen.is_none() && id.is_some() {
-            match &self.main {
-                MainSurface::Terminal(terminal) => {
-                    terminal.update(cx, |terminal, cx| terminal.leave_voice_target(cx))
-                }
-                MainSurface::DirectAgent(view) => view.update(cx, |view, cx| view.tab_hidden(cx)),
+        if self.chosen != id {
+            if let Some(terminal) = self.shown() {
+                terminal.update(cx, |terminal, cx| terminal.tab_hidden(cx));
+            } else if self.chosen.is_none()
+                && let Some(view) = self.main.direct_agent()
+            {
+                view.update(cx, |view, cx| view.tab_hidden(cx));
             }
         }
         self.chosen = id;

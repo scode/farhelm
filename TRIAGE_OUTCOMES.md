@@ -80,33 +80,6 @@
   queue removal, and changelog fragment) exceeds about 100 lines.
 - Execution: planned in `plans/queue/readoption-placeholder-adopted-process.md`
 
-## trailing-terminal-tab-switch-preserves-link-press.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on `main` (`649b5362`). `TerminalSet::show_tab`
-  (`crates/gui/farhelm-gui/src/terminal/set.rs:1488-1499`) calls `tab_hidden` only on `MainSurface::DirectAgent`,
-  leaving an `AttachedTerminal`'s `link_press`, `press_visibility`, unfinished selection, `drag_notice.pressed`, and
-  `TerminalView::painted_grid` intact across tab switches (and notifying nothing at all when switching away from a shell
-  tab). Because hidden tabs stop painting and registering window-level mouse listeners, switching tabs by keyboard
-  shortcut during a link press, dragging/releasing elsewhere, and switching back lets a later release open an OSC 8
-  hyperlink or remote localhost tunnel without a visible preview. This contradicts `CONTRACT/terminal-links.md`
-  (`R-Y6G4A`: "Dragging across a terminal link never opens it, downloads a file or opens a saved file, even under mouse
-  reporting"; `R-7RPY1`: "The hover discloses the target only while fully visible and uncovered; a click (or a Cmd-click
-  tunnel open) without that is refused with an explanation"), `CONTRACT/open-url-and-tunnels.md` (`R-47Y29`: "In a
-  remote session, either click also requires the host-and-port hover (R-EAST9) to be visible on screen at mouse down and
-  unchanged at release"), and `crates/gui/farhelm-gui/src/terminal/INTERNALS.md` (`R-ESYF1`).
-- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
-  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-Y6G4A`, `R-7RPY1`, `R-47Y29`, and `R-ESYF1`
-  state the required behavior directly and mirroring `DirectAgentView::tab_hidden` onto `AttachedTerminal` needs no
-  design or spec choice.
-- Completion criteria: Add `AttachedTerminal::tab_hidden` clearing `link_press`, `press_visibility`, unfinished
-  `select`, `drag_notice.pressed`, `painted_grid`, and calling `leave_voice_target`, and invoke it in
-  `TerminalSet::show_tab` whenever the previously shown main terminal or shell tab is being hidden
-  (`self.chosen != id`). Add GPUI regression tests covering both main-terminal and shell-tab switches during a link
-  press. Size gate: block and return to the user if the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`,
-  `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
-- Execution: planned in `plans/queue/terminal-tab-switch-link-press.md`
-
 ## trailing-acp-adopted-call-id-collision.md
 
 - Outcome: `fix code`
