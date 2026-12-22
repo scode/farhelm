@@ -60511,3 +60511,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `klyukwpo`, bookmark
   `plan/acp-malformed-tool-call-field-parse/01-acp-field-by-field-parse`,
   [#5963](https://github.com/scode/farhelm/pull/5963/changes).
+
+## trailing-config-bundle-unpack-oom-bomb.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on `main` (`649b5362`) and verified against pinned `tar 0.4.46`. `unpack()`
+  (`crates/farhelm-helm/src/store/config_bundle.rs:1526-1575`) passes `flate2::read::GzDecoder::new(bytes)` straight
+  into `tar::Archive::new` with no decompressed-byte cap. Inside `tar 0.4.46` (`Entries::next_entry`), GNU longname
+  (`'L'`), GNU longlink (`'K'`), and PAX extension (`'x'`) headers call `read_to_end` with no upper bound before
+  yielding an entry, letting a small crafted `.tar.gz` under 64 MiB allocate gigabytes of RAM and OOM-crash the embedded
+  helm during inspection or import. This contradicts `crates/farhelm-helm/src/store/CONTRACT.md` (`R-XQSR9`: "Loading
+  (shared by inspection and import) accepts at most 64 MiB of bundle, 256 KiB of manifest and 128 MiB of database, and
+  exactly the two members as regular files by exact name.") and `CONTRACT/security.md` (`R-GTD84`: "Inspection and
+  import treat bundles as untrusted. Cap the body at 64 MiB, manifest at 256 KiB and unpacked database at 128 MiB.
+  Accept only those two regular files under bare names, no links.").
+- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
+  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-XQSR9` and `R-GTD84` state the required caps
+  and bare-member rules directly and bounding the decompressed stream follows directly with no design or spec choice.
+- Completion criteria: Wrap `GzDecoder` in `unpack()` (`crates/farhelm-helm/src/store/config_bundle.rs`) with a bounded
+  `Read` adapter capping total decompressed bytes tightly around `MAX_MANIFEST_BYTES + MAX_DATABASE_BYTES` plus tar
+  framing overhead (mapping limit violations to `ConfigBundleError::Malformed`), reject entries with PAX/GNU extended
+  headers, and add a unit test with a crafted compressed PAX/GNU longname bomb confirming fast refusal without unbounded
+  allocation. Size gate: block and return to the user if the diff (code, tests, and docs, excluding
+  `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
+- Execution: Fixed as decided. Change `zmmvxstk`, bookmark `plan/config-bundle-unpack-oom-cap/01-bundle-unpack-oom-cap`,
+  [#5969](https://github.com/scode/farhelm/pull/5969/changes).
