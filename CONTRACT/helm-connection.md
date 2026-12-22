@@ -86,8 +86,8 @@ keyboard-focus part, and how a question freezes what it showed is in the prompt'
   dialog that another one covers confirms that dialog (accepted).
 - R-YT23K: Guards the spec names explicitly, such as the approval cards' 700 ms pause and the preconditions destructive
   questions carry, still hold against early input.
-- R-XRNS6: A key or click may act before a frame shows an arriving background update, but destructive confirmations and
-  launches that retire a session act only on the action and consent already shown.
+- R-XRNS6: A key or click may act before a frame shows an arriving background update, but destructive confirmations,
+  launches that retire a session, and Restart with act only on the action and consent already shown.
 - R-NX2GG: A control the screen still shows after its target changed may be used, as long as the helm refuses what is no
   longer valid or the result is trivially undone (accepted).
 - R-P2EH0: Enter acts on the item highlighted with the arrow keys in a scrollable list even when the list has scrolled
@@ -336,9 +336,14 @@ enforced_by: test:crates/gui/farhelm-gui/src/approvals/answers_tests.rs::a_press
 
 ### R-XRNS6: Early input before a background update
 
-A launch that retires a session is Replace with.
+A launch that retires a session is Replace with. Restart with follows the same rule whatever its agent's status, though
+only a working agent's restart asks for consent (R-6S5D7).
 
-enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_confirmation_acts_only_on_what_it_showed, review
+enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_confirmation_acts_only_on_what_it_showed,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_waits_until_its_free_source_is_shown,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_an_idle_agent_waits_until_its_free_source_is_shown,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_waits_for_the_template_repair_to_be_shown,
+review
 
 ### R-NX2GG: Stale controls the helm will refuse
 

@@ -583,13 +583,14 @@ pub(super) struct SourceConsent {
     delete: Option<DeleteGuard>,
 }
 
-/// The source permission offered by this frame, plus the availability and template revision of Replace.
-/// Replace confirms deletion and chooses the successor in one press. The same warning can accompany a
-/// template repair or a change from one valid launch to another.
+/// The source permission this frame offers, with whether its action was available and which template edits it
+/// showed. Only Replace with and Restart with have one: a press there ends the source's current run and chooses
+/// what follows it. The warning alone can't tell a refused action from a ready one, or the launch before a
+/// template from the launch after it, so a change in any of the three waits to be shown again.
 #[derive(Clone, Copy, PartialEq)]
 struct SourceAction {
     consent: SourceConsent,
-    replace_available: bool,
+    available: bool,
     template_revision: u64,
 }
 
@@ -615,9 +616,9 @@ struct YoloCheckout {
 pub(crate) struct Launcher {
     pub(super) draft: LaunchDraft,
     source_frame: ActionFrame<SourceAction>,
-    /// Counts applied template batches in Replace with so [`Self::shown_consent`] can reject an older
-    /// handler even if two batches ended with the same template.
-    replace_template_revision: u64,
+    /// Counts applied template batches in Replace with and Restart with so [`Self::shown_consent`] can reject
+    /// an older handler even if two batches ended with the same template.
+    template_revision: u64,
     /// A keyboard event can redraw the launcher and recover focus from a removed chip before the user sees the
     /// new focus. An Enter in that gap cannot authorize a launch from the unseen frame.
     custom_chips_frame: ActionFrame<Vec<String>>,
@@ -987,7 +988,7 @@ impl Launcher {
             notice: None,
             pressed: false,
             source_frame: ActionFrame::default(),
-            replace_template_revision: 0,
+            template_revision: 0,
             default_folder_frame: ActionFrame::default(),
             custom_chips_frame: ActionFrame::default(),
             refused: None,
@@ -1170,13 +1171,18 @@ impl Launcher {
                 switched_agent,
                 escalation,
             }) => {
-                // Only Replace with carries a delete guard. Even if the source row disappears,
-                // `replace_warning` still supplies `NothingAlive`, so every applied batch counts.
-                if source.delete.is_some() {
-                    self.replace_template_revision += 1;
-                    // A hook answer can also send Replace. Withdraw its launch now, before a click
-                    // can reach the old answer. The next render offers the edited launch through
-                    // the question's usual presentation check, even if the destination didn't change.
+                // Go by the mode, not by what `source` permits. Permission to stop comes and goes with the
+                // agent's status, and an uncounted batch would leave an older button free to send these edits.
+                if matches!(
+                    self.draft.mode,
+                    Mode::RestartWith(_) | Mode::ReplaceWith { .. }
+                ) {
+                    self.template_revision += 1;
+                    // A hook answer can send the launch too. Withdraw it now, before a click can reach
+                    // the old answer. The next render offers the edited launch through the question's
+                    // usual presentation check, even if the destination didn't change. Restart with holds
+                    // the agent type, so it can't open that question today. It is covered so the two
+                    // modes stay alike.
                     if let Some(state) = &self.hook_question {
                         state.show_launch(self, source, false, cx);
                     }
@@ -1459,7 +1465,7 @@ impl Launcher {
     }
 
     /// Enter on a tab, chip or segment can complete a refused draft and launch it in one gesture.
-    /// GPUI redraws a dirty window before dispatching the key. If a background update made Replace
+    /// GPUI redraws a dirty window before dispatching the key. If a background update made the action
     /// available, that new snapshot still needs presentation. The choice itself runs synchronously
     /// just before this call, so the snapshot still describes the draft before that choice.
     fn press_after_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1479,20 +1485,15 @@ impl Launcher {
         self.press_at(source, Mark::take(cx), window, cx);
     }
 
-    /// Authorize Replace only if the presented action was available and no template has applied since.
-    /// A click can reach the old handler before a redraw. Without permission the press can explain a
-    /// live refusal, but does nothing on a valid draft.
+    /// Authorize Replace with or Restart with only if the presented action was available and no template has
+    /// applied since. No other mode captures a [`SourceAction`]. A click can reach the old handler before a
+    /// redraw. Without permission the press can explain a live refusal, but does nothing on a valid draft.
     ///
     /// A synchronous choice can itself complete a draft shown unavailable ([`Self::press_after_choice`]).
     /// A background repair instead forces a redraw before Enter and has to pass presentation first.
     fn shown_consent(&self, action: &SourceAction, after_choice: bool) -> Option<SourceConsent> {
-        if action.consent.delete.is_some()
-            && (action.template_revision != self.replace_template_revision
-                || !(action.replace_available || after_choice))
-        {
-            return None;
-        }
-        Some(action.consent)
+        (action.template_revision == self.template_revision && (action.available || after_choice))
+            .then_some(action.consent)
     }
 
     /// The only folder a history answer can change without a new user edit. Replace and Restart have their own guards.
@@ -2640,8 +2641,8 @@ impl Render for Launcher {
         let source_action = if restart || matches!(self.draft.mode, Mode::ReplaceWith { .. }) {
             let action = SourceAction {
                 consent: source,
-                replace_available: source.delete.is_some() && refusal.is_none() && !launch_busy,
-                template_revision: self.replace_template_revision,
+                available: refusal.is_none() && !launch_busy,
+                template_revision: self.template_revision,
             };
             Some(self.source_frame.capture(action, (), window))
         } else {
@@ -3258,8 +3259,8 @@ impl Render for Launcher {
                     return;
                 }
                 // A click authorizes only the source warning shown with this button. Using its
-                // own snapshot lets `shown_consent` reject an unseen launch if the button showed
-                // Replace as unavailable or a template has applied since.
+                // own snapshot lets `shown_consent` reject an unseen launch if the button was drawn
+                // as unavailable or a template has applied since.
                 if let Some(action) = &source_action {
                     if let Some(shown) = action.shown() {
                         let source = launcher.shown_consent(shown, false);

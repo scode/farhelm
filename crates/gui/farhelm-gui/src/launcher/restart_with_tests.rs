@@ -1,8 +1,8 @@
 //! Tests of Restart with in the real main view over the helm client's fake: when it is offered and why not, what its
 //! main action says and sends, how its reply settles, alike with plain Restart's, and what each answer to the YOLO
-//! question sends; how it shows and compares a stored launch (escaped stored values, older or omitted permissions, the
-//! changed markers); a directly integrated agent's Restart with, which has no resume command to go by; and a held
-//! Enter in its model field.
+//! question sends; that a press never stops the agent for a launch not yet on screen; how it shows and compares a
+//! stored launch (escaped stored values, older or omitted permissions, the changed markers); a directly integrated
+//! agent's Restart with, which has no resume command to go by; and a held Enter in its model field.
 //!
 //! The fleet is the entry tests' (`entry_tests::window_with`): session `a` runs on host9, launched as the helm
 //! fixture's Codex launch (gpt-5, high effort, YOLO, and workspace trust on, which no restart may send back) with its
@@ -10,28 +10,32 @@
 //! and `a_runs_a_direct_agent` makes `a` an Antigravity (ACP) session with a chosen Restart offer.
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
+use farhelm_proto::launcher::TemplateFields;
 use farhelm_proto::ui_channel::{
     Availability, Collection, CollectionChanges, CollectionState, KeyedEntry, SessionRow,
 };
-use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchPermission, SessionInfo};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use farhelm_proto::{
+    LaunchEffort, LaunchEffortValue, LaunchHarness, LaunchPermission, SessionInfo,
+};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
 
 use super::draft::{LaunchDraft, Mode};
 use super::entry::{open_restart_with, restart_with_unavailable};
 use super::entry_tests::{window_on, window_with};
 use super::folder_default_tests::edit_draft;
+use super::replace_with_tests::{tab_to_chip, window_with_marked_template};
 use super::view_tests::{
-    click_in_body, draft, empty_custom_catalog, fixture_hosts, has_node, launch_help, name_of,
-    shown_refusal,
+    answer_catalog, click_in_body, draft, empty_custom_catalog, fixture_hosts, has_node,
+    launch_help, name_of, shown_refusal,
 };
 use super::yolo_tests::refuse_for_yolo;
 use crate::layers;
 use crate::local_state;
-use crate::operations::Work;
+use crate::operations::{OpKey, Operations, Work};
 use crate::session_list::outcome;
 use crate::session_list::tests::{change, listing_meta, session};
-use crate::test_support::{self, any_open, settle};
+use crate::test_support::{self, any_open, focused_id, keys, settle};
 
 /// Open Restart with of `key`, as the header's menu handler would, and settle.
 fn restart_with(cx: &mut VisualTestContext, key: &str) -> bool {
@@ -599,8 +603,6 @@ fn restart_with_stops_a_working_agent_with_consent(cx: &mut TestAppContext) {
 /// when Restart was unavailable until that edit. With a listed idle, the restart's `stop_if_running` is false.
 #[gpui::test]
 fn restart_with_an_idle_agent_asks_no_consent(cx: &mut TestAppContext) {
-    use test_support::focused_id;
-
     let (mut helm, cx) = window_with(cx, Some("a"));
     assert!(restart_with(cx, "a"));
     a_idles(&mut helm, cx);
@@ -620,6 +622,205 @@ fn restart_with_an_idle_agent_asks_no_consent(cx: &mut TestAppContext) {
     assert!(body["with"].is_object());
     assert!(body["with"]["effort"].is_null());
     assert_eq!(body["stop_if_running"], json!(false));
+}
+
+/// Restart with open on a working agent, with a template that sets Low effort on the quick-launch chord. Low
+/// differs from the stored High and from [`edit_effort`]'s Medium, so a sent body says which edit it carries.
+fn restarting_with_low_effort_template(
+    cx: &mut TestAppContext,
+) -> (FakeHelm, &mut VisualTestContext) {
+    let (helm, cx) = window_with_marked_template(
+        cx,
+        session("a"),
+        TemplateFields {
+            effort: Some(Some(LaunchEffortValue::Known(LaunchEffort::Low))),
+            ..Default::default()
+        },
+    );
+    assert!(restart_with(cx, "a"));
+    assert!(
+        name_of(cx, "launcher-source-warning").is_some(),
+        "the premise: a restart would stop the working agent"
+    );
+    (helm, cx)
+}
+
+/// Check that `sent` is one restart that stops the working agent and starts it again with `effort`.
+fn assert_stops_for(sent: &[FakeCommand], effort: &str) {
+    let [restart] = sent else {
+        panic!("one press sends one restart, not {}", sent.len());
+    };
+    let body = restart.body.as_ref().expect("a restart carries a body");
+    assert_eq!(body["with"]["effort"], json!(effort));
+    assert_eq!(body["stop_if_running"], json!(true));
+}
+
+/// A template can turn a refused "Stop and restart" into a ready one while it holds focus. If a key pressed before
+/// the user sees that counted, it would stop a working agent for settings never shown (R-MSEN9).
+///
+/// Specified: focus the action refused for having no edits, and apply a waiting template when the catalog read ends.
+/// Space before the repaired frame is shown sends nothing. Space afterwards sends one restart with the template's
+/// effort.
+#[gpui::test]
+fn restart_with_waits_for_the_template_repair_to_be_shown(cx: &mut TestAppContext) {
+    let (mut helm, cx) = restarting_with_low_effort_template(cx);
+    test_support::click(cx, "launcher-launch");
+    assert!(shown_refusal(cx).is_some(), "the premise: nothing edited");
+    keys(cx, crate::actions::QUICK_LAUNCH_CHORD);
+    test_support::show_next_frame(cx);
+    assert_eq!(draft(cx).agent.effort, Some(LaunchEffort::High));
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
+
+    // Draw the repaired launch, but don't run the next-frame callbacks before the key.
+    answer_catalog(&mut helm, cx, None);
+    assert_eq!(draft(cx).agent.effort, Some(LaunchEffort::Low));
+    assert_eq!(shown_refusal(cx), None);
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
+    cx.simulate_keystrokes("space");
+    assert!(restarts(&mut helm, cx).is_empty());
+
+    keys(cx, "space");
+    assert_stops_for(&restarts(&mut helm, cx), "low");
+}
+
+/// The action can be ready both before and after a template, with the same warning. Only the template itself tells
+/// the launch on screen from the one a click would send, so an old button must not send the new settings.
+///
+/// Specified: with Medium effort chosen and shown, apply the Low template and click the old button before any redraw.
+/// Nothing is sent. A fresh press restarts with Low.
+#[gpui::test]
+fn restart_with_ignores_a_click_on_the_settings_before_a_template(cx: &mut TestAppContext) {
+    let (mut helm, cx) = restarting_with_low_effort_template(cx);
+    answer_catalog(&mut helm, cx, None);
+    edit_effort(cx);
+    assert_eq!(shown_refusal(cx), None, "the premise: Medium could launch");
+    test_support::show_next_frame(cx);
+    let at = test_support::center(cx, "launcher-launch");
+    cx.update(|window, cx| {
+        crate::templates::quick_launch(window, cx);
+        let launcher = super::entry::open_launcher(window, cx).unwrap();
+        assert_eq!(
+            launcher.read(cx).draft.agent.effort,
+            Some(LaunchEffort::Low)
+        );
+        test_support::click_before_redraw(at, window, cx);
+    });
+    assert!(restarts(&mut helm, cx).is_empty());
+    assert_stops_for(&[pressed(&mut helm, cx)], "low");
+}
+
+/// An edited Restart with whose session is held by another operation, with the refused action focused and shown.
+/// The test ends the hold itself: a reply from the fake helm would give the launcher time to redraw first.
+fn with_held_source(
+    cx: &mut TestAppContext,
+) -> (FakeHelm, &mut VisualTestContext, Entity<Operations>, OpKey) {
+    let (helm, cx) = ready_to_restart(cx);
+    let key = OpKey::session("a");
+    let operations = cx.update(|_, cx| {
+        let operations = crate::session::current_operations(cx).unwrap();
+        operations
+            .update(cx, |store, cx| store.hold(&key, Work::Stop, cx))
+            .unwrap();
+        operations
+    });
+    settle(cx);
+    test_support::click(cx, "launcher-launch");
+    assert!(
+        shown_refusal(cx)
+            .unwrap()
+            .contains("Wait for the current action on this session to finish")
+    );
+    test_support::show_next_frame(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
+    (helm, cx, operations, key)
+}
+
+/// Another operation on the session can end at any moment, with no edit to the launch and no change to the warning.
+/// A key aimed at the refused action must not stop the agent because of when that happened.
+///
+/// Specified: once the operation ends, Enter before the ready action is shown sends nothing, and Enter afterwards
+/// sends one restart with the edit.
+#[gpui::test]
+fn restart_with_waits_until_its_free_source_is_shown(cx: &mut TestAppContext) {
+    let (mut helm, cx, operations, key) = with_held_source(cx);
+    cx.update(|_, cx| operations.update(cx, |store, cx| store.release(&key, cx)));
+    settle(cx);
+    assert_eq!(shown_refusal(cx), None);
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
+    cx.simulate_keystrokes("enter");
+    assert!(restarts(&mut helm, cx).is_empty());
+
+    keys(cx, "enter");
+    assert_stops_for(&restarts(&mut helm, cx), "medium");
+}
+
+/// An idle agent's restart asks for no consent, so a wait tied to the working agent's warning would let an early key
+/// through here. The rule covers Restart with whatever the agent is doing (R-XRNS6).
+///
+/// Specified: with the agent idle and no warning shown, Enter after the operation ends but before the ready action is
+/// shown sends nothing. Enter afterwards sends one restart that is not allowed to stop a working agent.
+#[gpui::test]
+fn restart_with_an_idle_agent_waits_until_its_free_source_is_shown(cx: &mut TestAppContext) {
+    let (mut helm, cx, operations, key) = with_held_source(cx);
+    a_idles(&mut helm, cx);
+    assert_eq!(name_of(cx, "launcher-source-warning"), None);
+    assert!(shown_refusal(cx).is_some(), "the premise: still held");
+    test_support::show_next_frame(cx);
+    cx.update(|_, cx| operations.update(cx, |store, cx| store.release(&key, cx)));
+    settle(cx);
+    assert_eq!(shown_refusal(cx), None);
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
+    cx.simulate_keystrokes("enter");
+    assert!(restarts(&mut helm, cx).is_empty());
+
+    keys(cx, "enter");
+    let [restart] = &restarts(&mut helm, cx)[..] else {
+        panic!("one press sends one restart")
+    };
+    let body = restart.body.as_ref().expect("a restart carries a body");
+    assert_eq!(body["with"]["effort"], json!("medium"));
+    assert_eq!(body["stop_if_running"], json!(false));
+}
+
+/// Enter on a choice reads the footer's current state instead of the button's own copy, so it needs its own check.
+/// On the choice already made it completes nothing, and must wait for a freed session like the button does.
+///
+/// Specified: with focus on the chosen Medium effort, Enter after the operation ends but before the ready action is
+/// shown sends nothing, and Enter afterwards sends one restart.
+#[gpui::test]
+fn restart_with_waits_on_the_chosen_effort_until_its_free_source_is_shown(cx: &mut TestAppContext) {
+    const EFFORT: &str = "launcher-effort-Medium";
+    let (mut helm, cx, operations, key) = with_held_source(cx);
+    tab_to_chip(cx, EFFORT);
+    assert_eq!(draft(cx).agent.effort, Some(LaunchEffort::Medium));
+    test_support::show_next_frame(cx);
+    cx.update(|_, cx| operations.update(cx, |store, cx| store.release(&key, cx)));
+    settle(cx);
+    assert_eq!(shown_refusal(cx), None);
+    assert_eq!(focused_id(cx).as_deref(), Some(EFFORT));
+    cx.simulate_keystrokes("enter");
+    assert!(restarts(&mut helm, cx).is_empty());
+
+    assert_eq!(focused_id(cx).as_deref(), Some(EFFORT));
+    keys(cx, "enter");
+    assert_stops_for(&restarts(&mut helm, cx), "medium");
+}
+
+/// The click counterpart: the button that showed the refusal can still take a click after the session is free but
+/// before a redraw.
+///
+/// Specified: that click sends nothing, and a fresh press sends one restart.
+#[gpui::test]
+fn restart_with_ignores_a_click_on_the_busy_source_before_redraw(cx: &mut TestAppContext) {
+    let (mut helm, cx, operations, key) = with_held_source(cx);
+    let at = test_support::center(cx, "launcher-launch");
+    cx.update(|window, cx| {
+        operations.update(cx, |store, cx| store.release(&key, cx));
+        assert!(operations.read(cx).in_flight(&key).is_none());
+        test_support::click_before_redraw(at, window, cx);
+    });
+    assert!(restarts(&mut helm, cx).is_empty());
+    assert_stops_for(&[pressed(&mut helm, cx)], "medium");
 }
 
 /// "Restart with never navigates", and a refusal "leaves the dialog and its edits visible with the reason", led by

@@ -50,9 +50,8 @@ constraints and the larger designs that were rejected. Item numbers refer to it.
   impossible host IDs. Items 8, 9, 11 and 15.
 
 - **Act only on what the window has shown.** Confirmation dialogs ignore an answer until they have been on screen, and
-  again after a refusal. Restart with ignores a press aimed at settings or a button state not shown yet, as Replace with
-  already does. Bulk Stop and suspend leaves a host alone when one of its selected sessions drops out of the selection.
-  Items 3, 10 and 14.
+  again after a refusal. Bulk Stop and suspend leaves a host alone when one of its selected sessions drops out of the
+  selection. Items 3 and 10.
 
 - **Refuse a direct agent's permission request when its details were lost.** The user could otherwise be asked to allow
   a command or edit shown with old or missing details. Measure how often agents ask before reporting the tool, since
