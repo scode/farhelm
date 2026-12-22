@@ -32,9 +32,9 @@ use crate::session_list::tests::{listing, preferences_state, session};
 use crate::test_support::{self, any_open, keys, meta, settle, started};
 
 /// The new environment's host, which the helm registers as it admits the launch.
-const NEW_HOST: i64 = 99;
+pub(super) const NEW_HOST: i64 = 99;
 /// The run the launch's outcome lands on.
-const RUN: &str = "r1";
+pub(super) const RUN: &str = "r1";
 
 /// The pushed catalog holding `web`.
 pub(crate) fn catalog() -> CollectionState {
@@ -85,7 +85,7 @@ fn run(status: &str, message: Option<&str>, unknown: bool) -> Value {
 }
 
 /// Push host progress as holding `run` alone, under its host.
-fn push_run(helm: &mut FakeHelm, cx: &mut VisualTestContext, run: Value) {
+pub(super) fn push_run(helm: &mut FakeHelm, cx: &mut VisualTestContext, run: Value) {
     let key = HostView::key(NEW_HOST);
     helm.push(CollectionChanges {
         collection: Collection::HostProgress,
@@ -649,10 +649,14 @@ fn the_progress_pill_names_the_runs_step(cx: &mut TestAppContext) {
 /// The explanation [`accept_explained`] gives the run's running step.
 const EXPLANATION: &str = "Pulling the base image";
 
-/// [`accept`], with the run's running step carrying [`EXPLANATION`].
+/// The message [`accept_explained`] gives the same step: the build's latest line.
+const MESSAGE: &str = "STEP 2/5: RUN apt-get update";
+
+/// [`accept`], with the run's running step carrying [`EXPLANATION`] and [`MESSAGE`].
 fn accept_explained(helm: &mut FakeHelm, cx: &mut VisualTestContext, create: &FakeCommand) {
     let mut running = run("running", None, false);
     running["steps"][0]["explanation"] = json!(EXPLANATION);
+    running["steps"][0]["message"] = json!(MESSAGE);
     push_run(helm, cx, running);
     helm.reply(
         create.id,
@@ -686,7 +690,9 @@ fn the_progress_pills_first_step_counts_from_the_press(cx: &mut TestAppContext) 
 
 /// The pill is a status named by its words, and a screen reader hears only that name: a step's explanation drawn beside
 /// it but left out of the name would never be heard. Specified: two seconds after the press of an accepted container
-/// launch whose running step has an explanation, the pill is named by the step and then its explanation.
+/// launch whose running step has an explanation, the pill is named by the step and then its explanation. The step's
+/// message is a line of its own, named by its words, and is not in the pill's name: an image build changes it many times
+/// a minute, and each change would be announced.
 #[gpui::test]
 fn the_progress_pill_names_its_steps_explanation(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx);
@@ -696,6 +702,10 @@ fn the_progress_pill_names_its_steps_explanation(cx: &mut TestAppContext) {
     assert_eq!(
         name_of(cx, "launch-progress"),
         Some(format!("Preparing web on host1… {EXPLANATION}"))
+    );
+    assert_eq!(
+        name_of(cx, "launch-progress-message").as_deref(),
+        Some(MESSAGE)
     );
 }
 

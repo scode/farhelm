@@ -50,12 +50,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Replace motion with a clear wait for input and stop it when the turn ends or the connection drops. From plan
   `direct-agent-turn-layout`. Effort: `efforts/direct-agent-experience.md`.
 
-- **Wave 2: handle unbuilt recipes and surface Prepare progress in the session launcher.** Stop disabling newly saved
-  unbuilt recipes in the session launcher with no inline Build action or link to Recipes, and eliminate or surface the
-  two-stage Build plus hidden ~1-minute Prepare stall (on first launch, after >24 h, or after a Farhelm update) while
-  keeping Prepare provider-internal in the shared model. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
-  Plan: `plans/queue/launcher-recipe-build.md`.
-
 - **Wave 2: reduce recipe maintenance friction.** Address immutable recipe names (display label or explicit retirement
   before changing keys referenced by hosts/templates/credentials), deletion blocked by referencing or suspended
   sandboxes (preserving transactional credential safety on Resume), and disk shrinks below an existing snapshot size

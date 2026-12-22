@@ -19,11 +19,13 @@ use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::draft::{LaunchDraft, RunsOn};
-use super::environment_launch_tests::{answer_with, plain_preferences, window_with_more};
+use super::environment_launch_tests::{
+    NEW_HOST, RUN, answer_with, plain_preferences, push_run, window_with_more,
+};
 use super::environment_tests::{
     account, built_json, ready_key, recipe_json, sandbox, sandbox_place,
 };
-use super::launch_tests::command_draft;
+use super::launch_tests::{command_draft, is_status};
 use super::view_tests::{
     click_in_body, draft, fixture_hosts, name_of, pick_host_menu_row, shown_refusal,
 };
@@ -181,6 +183,8 @@ fn sandbox_recipes_are_listed_with_their_mark_size_and_refusal(cx: &mut TestAppC
 fn the_registration_note_shows_and_copies_the_command(cx: &mut TestAppContext) {
     let (_helm, cx) = opened(cx, &usable());
     pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+    // The note is the last thing in the body, below the preparation notice, and the body scrolls to it.
+    super::browse_tests::scroll_body(cx, -2_000.);
     assert_eq!(
         name_of(cx, "launcher-registration-words").as_deref(),
         Some(
@@ -1079,4 +1083,225 @@ fn a_hidden_quick_launch_waits_for_the_account_and_comes_back_to_ask(cx: &mut Te
     let (_, body) = the_create(&sent);
     assert_eq!(body["recipe"], json!("ready"));
     assert_eq!(body["confirmed"], json!(true));
+}
+
+// ---- The extra wait to prepare a snapshot ---------------------------------------------------------------------------
+
+/// Why the helm prepares a snapshot, as its step says it (`environment::tensorlake_creation::PREPARATION_EXPLANATION`).
+const EXPLANATION: &str = "Farhelm prepares a snapshot on first use, after a rebuild or Farhelm update, or when the \
+                           prepared snapshot is more than 24 hours old.";
+
+/// The run of a sandbox launch at one running `step`, on a host the pushed fleet does not list.
+fn sandbox_run(step: &str, name: &str, explanation: Option<&str>, message: Option<&str>) -> Value {
+    json!({
+        "host_id": NEW_HOST,
+        "run_id": RUN,
+        "operation": "add",
+        "status": "running",
+        "steps": [{
+            "step": step,
+            "name": name,
+            "paths": [],
+            "explanation": explanation,
+            "status": "running",
+            "message": message,
+        }],
+        "message": null,
+        "outcome_unknown": false,
+    })
+}
+
+/// A sandbox launch the helm accepted, whose run is preparing the snapshot, two seconds after the press.
+fn preparing(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let mut skipping = usable();
+    skipping.create_without_asking = true;
+    let (mut helm, cx) = opened(cx, &skipping);
+    let sent = press_in_new_sandbox(&mut helm, cx, &skipping);
+    let (create, _) = the_create(&sent);
+    push_run(
+        &mut helm,
+        cx,
+        sandbox_run(
+            "prepare-snapshot",
+            "Preparing ready for sessions…",
+            Some(EXPLANATION),
+            Some("Preparing snapshot: installing\u{202e}Farhelm (step 2 of 4)"),
+        ),
+    );
+    helm.reply(
+        create.id,
+        202,
+        Some(json!({ "host_id": NEW_HOST, "run_id": RUN })),
+    );
+    settle(cx);
+    test_support::advance(cx, std::time::Duration::from_millis(2_100));
+    (helm, cx)
+}
+
+/// Preparing takes about a minute and follows a build the user may have just waited for, so the launch must say what it
+/// is doing and why, although a sandbox has no host to name (R-E733N, R-XVXMX). Specified: with a run on a host the
+/// fleet does not list, the pill's status is the step and its explanation. The step's message shows beside it, with a
+/// direction override escaped, as a label and not a status, and a new message leaves the status's name alone, so it is
+/// not announced again. The next step takes the explanation and message away and starts the seconds over.
+#[gpui::test]
+fn the_pill_explains_a_sandboxs_preparation(cx: &mut TestAppContext) {
+    let (mut helm, cx) = preparing(cx);
+    let listed = cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        let collections = store.read(cx).collections();
+        let key = farhelm_proto::ui_channel::HostView::key(NEW_HOST);
+        collections
+            .get::<farhelm_proto::ui_channel::HostView>(&key)
+            .is_some()
+    });
+    assert!(!listed, "the premise: the run's host is not in the fleet");
+    let status = Some(format!("Preparing ready for sessions… {EXPLANATION}"));
+    assert_eq!(name_of(cx, "launch-progress"), status);
+    assert!(is_status(cx, "launch-progress"));
+    assert_eq!(
+        name_of(cx, "launch-progress-message"),
+        Some(farhelm_proto::text::escaped(
+            "Preparing snapshot: installing\u{202e}Farhelm (step 2 of 4)"
+        ))
+    );
+    assert!(!is_status(cx, "launch-progress-message"));
+    let seconds = |cx: &mut VisualTestContext, words: &str| {
+        painted(&test_support::frame(cx))
+            .iter()
+            .any(|line| line == words)
+    };
+    assert!(seconds(cx, "2 s"));
+
+    push_run(
+        &mut helm,
+        cx,
+        sandbox_run(
+            "prepare-snapshot",
+            "Preparing ready for sessions…",
+            Some(EXPLANATION),
+            Some("Preparing snapshot: checking the result (step 3 of 4)"),
+        ),
+    );
+    assert_eq!(name_of(cx, "launch-progress"), status);
+    assert_eq!(
+        name_of(cx, "launch-progress-message").as_deref(),
+        Some("Preparing snapshot: checking the result (step 3 of 4)")
+    );
+    test_support::advance(cx, std::time::Duration::from_secs(3));
+    assert!(seconds(cx, "5 s"));
+
+    push_run(
+        &mut helm,
+        cx,
+        sandbox_run("create-sandbox", "Creating a ready sandbox…", None, None),
+    );
+    assert_eq!(
+        name_of(cx, "launch-progress").as_deref(),
+        Some("Creating a ready sandbox…")
+    );
+    assert_eq!(name_of(cx, "launch-progress-message"), None);
+    assert!(seconds(cx, "0 s"));
+}
+
+/// The explanation is longer than one line of the pill, and a clipped reason is no reason. Specified, with the real
+/// fonts, in the default and the smallest window: the status and the message are drawn whole inside the window, the
+/// explanation on more than one line, and the seconds beside them.
+#[test]
+fn the_pill_wraps_a_preparations_reason_instead_of_clipping_it() {
+    super::view_tests::with_real_text_system(|cx| {
+        let (_helm, cx) = preparing(cx);
+        for size in [None, Some(crate::bootstrap::MIN_WINDOW_SIZE)] {
+            if let Some(size) = size {
+                cx.simulate_resize(size);
+                settle(cx);
+            }
+            let window = cx.update(|window, _| window.viewport_size());
+            let nodes = test_support::frame(cx);
+            for id in [
+                "launch-progress-pill",
+                "launch-progress",
+                "launch-progress-message",
+            ] {
+                let node = nodes
+                    .iter()
+                    .find(|node| node.element_id.as_deref() == Some(id))
+                    .unwrap_or_else(|| panic!("{id} is drawn"));
+                assert_eq!(node.visible_bounds, node.bounds, "{id} in {window:?}");
+                assert!(
+                    node.bounds.left() >= gpui::px(0.) && node.bounds.right() <= window.width,
+                    "{id} is inside {window:?}: {:?}",
+                    node.bounds
+                );
+            }
+            let lines = painted(&nodes);
+            let reason: Vec<&String> = lines
+                .iter()
+                .filter(|line| !line.is_empty() && EXPLANATION.contains(line.trim()))
+                .collect();
+            assert!(reason.len() > 1, "the reason wraps: {lines:?}");
+            assert!(
+                lines.iter().any(|line| line.contains("24 hours old.")),
+                "the reason's end is drawn: {lines:?}"
+            );
+            assert!(lines.iter().any(|line| line == "2 s"), "{lines:?}");
+        }
+    });
+}
+
+/// The wait and its cost must be known before the press, even when the user has turned the creation question off.
+/// Specified: New sandbox on a recipe whose proposal expects a preparation says that it may take about a minute, that
+/// it bills, and why. The note goes when a new proposal no longer expects one, and on an existing host.
+#[gpui::test]
+fn new_sandbox_says_when_a_launch_may_prepare_first(cx: &mut TestAppContext) {
+    const NOTE: &str = "launcher-preparation-notice";
+    let mut skipping = usable();
+    skipping.create_without_asking = true;
+    let (mut helm, cx) = opened(cx, &skipping);
+    assert_eq!(name_of(cx, NOTE), None, "nothing to say on a host");
+    pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+    let note = name_of(cx, NOTE).expect("the proposal expects a preparation");
+    for part in [
+        "may first prepare",
+        "about a minute",
+        "billed",
+        "first use",
+        "rebuild or Farhelm update",
+        "24 hours",
+    ] {
+        assert!(note.contains(part), "{part:?} in {note}");
+    }
+    pick_host_menu_row(cx, "launcher-host-option-1");
+    assert_eq!(name_of(cx, NOTE), None);
+    pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+    assert!(
+        name_of(cx, NOTE).is_some(),
+        "the premise: the note is back before the new proposal"
+    );
+    refresh_proposal(&mut helm, 2, true);
+    settle(cx);
+    assert_eq!(name_of(cx, NOTE), None, "already prepared");
+}
+
+/// Only a provider with a preparation of its own explains one here, and only for a recipe that could launch. A
+/// container's first launch has its own note, an unbuilt recipe is offered a build instead, and beside any other refusal
+/// (a missing SSH key, say) a warning about billing would be about a launch that cannot happen.
+#[test]
+fn the_preparation_notice_is_for_a_built_sandbox_recipe() {
+    use farhelm_proto::ui_channel::KeyedEntry;
+    let KeyedEntry { value, .. } = sandbox_place("ready", 2, false).entries.remove(0);
+    let place: farhelm_proto::RecipePlaceView = serde_json::from_value(value).unwrap();
+    let mut proposal = place.creation[0].clone();
+    assert!(proposal.needs_prepare && !proposal.needs_build);
+    let says = |provider, proposal: &_| {
+        crate::environment_ui::ProviderUi(provider)
+            .preparation_notice(proposal)
+            .is_some()
+    };
+    assert!(says(ProviderKind::Tensorlake, &proposal));
+    assert!(!says(ProviderKind::Podman, &proposal));
+    proposal.unavailable_reason = Some("no key".into());
+    assert!(!says(ProviderKind::Tensorlake, &proposal));
+    proposal.unavailable_reason = None;
+    proposal.needs_build = true;
+    assert!(!says(ProviderKind::Tensorlake, &proposal));
 }

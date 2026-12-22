@@ -38,7 +38,9 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   behavior.
 - R-HD03Q: The sandbox launch action's accessible name includes "new <recipe> sandbox".
 - R-CTE70: A note by the destination explains the sandbox is per session, bills while running, Suspend stops CPU/memory
-  billing, last Delete removes it.
+  billing, last Delete removes it. When the helm's current estimate for a launchable recipe includes preparing its
+  snapshot, a second note says the launch may do that first, with the wait, the billed temporary sandbox and the
+  reasons, even if the creation question is skipped.
 - R-G5A4N: In a new sandbox, managed checkout uses the default checkout folder or else the sandbox home; Folder is fixed
   to the home, without Browse or recents.
 - R-1FQYB: Launching asks "Create a sandbox for this session?" with size, pricing, suspension, both idle timeouts and
@@ -60,7 +62,8 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   switch's note and the launcher's help for a new sandbox explain it alongside Farhelm's configurable timeout while
   connected.
 - R-XVXMX: Sandbox launch progress names Preparing, Creating a sandbox, Starting Farhelm in the sandbox, then session
-  launch, each with elapsed time; no placeholder session is shown.
+  launch, each with elapsed time; no placeholder session is shown. The active preparation step shows its message and
+  reason accessibly even without a place host.
 - R-EDWSR: The sandbox launch task belongs to the helm; closing a client cancels neither it nor its cleanup.
 - R-5J4XP: If SSH later refuses the key, launch fails with the registration remedy and tries to delete the new sandbox
   and snapshots (accepted gap in detail).
@@ -294,7 +297,13 @@ enforced_by: review
 The note says that the sandbox is for this session, that it bills while running, that Suspend stops CPU and memory
 billing, and that deleting its last session removes the sandbox and its files.
 
-enforced_by: test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_note_follows_the_recipe_place,
+The preparation note is an estimate (R-623VR). Another launch can finish the preparation first, and a snapshot that
+passes 24 hours reads stale only at the next re-read (R-W1BBG), so a launch can also prepare without the note.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_press_asks_before_creating_a_sandbox_with_cancel_focused,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::new_sandbox_says_when_a_launch_may_prepare_first,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_preparation_notice_is_for_a_built_sandbox_recipe,
 review
 
 ### R-G5A4N: Folder and checkout in a new sandbox
@@ -379,14 +388,17 @@ review
 
 Launch progress and errors reuse the existing operation surfaces. The progress names, in order:
 
-1. **Preparing <recipe> for sessions…**, when needed, with the first-launch, rebuild, 24-hour or update explanation;
+1. **Preparing <recipe> for sessions…**, when needed, with the escaped step message and the first-use, rebuild, age over
+   24 hours or version-change explanation;
 2. **Creating a <recipe> sandbox…**;
 3. **Starting Farhelm in the sandbox…**;
 4. ordinary session launch.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_progress_names_its_steps_in_sandbox_words,
-test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_progress_leaves_selection_when_preparation_begins
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_progress_leaves_selection_when_preparation_begins,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_pill_explains_a_sandboxs_preparation,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_pill_wraps_a_preparations_reason_instead_of_clipping_it
 
 ### R-EDWSR: The helm owns the launch
 
