@@ -69,6 +69,8 @@ use gpui::{
     StyledText, TextLayout, UnderlineStyle, Window, canvas, div, px,
 };
 
+use unicode_segmentation::UnicodeSegmentation as _;
+
 use crate::assets;
 
 /// Text a host supplied, as the GUI holds it from the moment it reads it.
@@ -427,6 +429,9 @@ pub struct HostSentence {
     underlined_query: Option<(String, bool)>,
     live_value: bool,
     named_by_parent: bool,
+    /// How many characters fit on a line of the column it is drawn in, if it is ([`HostSentence::in_column`]). Kept small
+    /// for the same reason `links` is boxed.
+    column: Option<u16>,
     /// The sentence's links, boxed: most sentences have none, and a sentence is often carried in a `Result`'s error.
     links: Option<Box<SentenceLinks>>,
 }
@@ -462,6 +467,7 @@ impl HostSentence {
             underlined_query: None,
             live_value: false,
             named_by_parent: false,
+            column: None,
             links: None,
         }
     }
@@ -557,6 +563,16 @@ impl HostSentence {
     /// since the sentences draw differently.
     pub fn mono(mut self, text: &HostText) -> Self {
         self.parts.push(Part::Mono(text.clone()));
+        self
+    }
+
+    /// Wrap for a table column with room for `cells` characters on a line, where most values are longer than that and
+    /// few are prose. A word that doesn't fit also breaks after the separators inside it, and an item of a
+    /// comma-separated list that does fit stays whole. See [`column_breaks`]. None of this changes how wide the text
+    /// is on one line, so a column can be sized before its width is known.
+    #[cfg_attr(not(test), expect(dead_code, reason = "tables aren't drawn yet"))]
+    pub(crate) fn in_column(mut self, cells: u16) -> Self {
+        self.column = Some(cells);
         self
     }
 
@@ -909,13 +925,116 @@ impl HostSentence {
                 Part::App(..) | Part::Host(_) => {}
             }
         }
-        let links = self
+        let mut links = self
             .links
             .iter()
             .flat_map(|links| &links.ranges)
             .map(|(part, range)| starts[*part] + range.start..starts[*part] + range.end)
-            .collect();
+            .collect::<Vec<_>>();
+        if let Some(cells) = self.column {
+            let marks = column_breaks(&text, cells.into());
+            // A mark at a range's edge stays outside it.
+            let before = |at: usize| marks.partition_point(|&(mark, _)| mark < at) * MARK_BYTES;
+            let moved = |range: &mut Range<usize>| {
+                *range = range.start + before(range.start + 1)..range.end + before(range.end);
+            };
+            mono.iter_mut().for_each(moved);
+            emphasized.iter_mut().for_each(|(range, _)| moved(range));
+            links.iter_mut().for_each(moved);
+            // Built in one pass. A huge value can need a mark every other character, and inserting each on its own would
+            // move the rest of the text every time.
+            let mut marked = String::with_capacity(text.len() + marks.len() * MARK_BYTES);
+            let mut from = 0;
+            for &(at, mark) in &marks {
+                marked.push_str(&text[from..at]);
+                marked.push(mark);
+                from = at;
+            }
+            marked.push_str(&text[from..]);
+            text = marked;
+        }
         (text.into(), mono, emphasized, links)
+    }
+
+    /// The drawn text with its styles: what both [`HostSentence::shaped`] and the element itself lay out.
+    fn drawing(&self) -> Drawing {
+        let (text, mono, emphasized, links) = self.drawn_with_links();
+        // GPUI applies a font family override only to runs that lie wholly inside its range, and a text with no
+        // highlights is one run, so every monospace range is also handed in as a highlight that changes nothing, which
+        // splits the runs at its edges. Both resolve against the inherited style at layout, so size and color still
+        // come from the surrounding text.
+        let runs = sentence_runs(&text, &mono, self.underlined_query.as_ref());
+        let mut overlays: Vec<(Range<usize>, HighlightStyle)> = emphasized
+            .iter()
+            .map(|(range, emphasis)| (range.clone(), emphasis.highlight()))
+            .collect();
+        overlays.extend(
+            self.links
+                .as_ref()
+                .and_then(|sentence_links| sentence_links.underlined)
+                .and_then(|index| links.get(index))
+                .map(|range| {
+                    let underline = UnderlineStyle {
+                        thickness: px(1.),
+                        ..Default::default()
+                    };
+                    (
+                        range.clone(),
+                        HighlightStyle {
+                            underline: Some(underline),
+                            ..Default::default()
+                        },
+                    )
+                }),
+        );
+        let runs = with_overlays(runs, &overlays);
+        Drawing {
+            text,
+            mono,
+            links,
+            runs,
+        }
+    }
+
+    /// The sentence on one line, shaped in `face` as it is drawn, for sizing a column to its text. At most `limit`
+    /// bytes of the text are shaped, cut between two characters, so one huge value costs no more than a long one.
+    ///
+    /// A part added with [`HostSentence::mono`] is shaped in `face` too. A table is monospace throughout.
+    #[cfg_attr(not(test), expect(dead_code, reason = "tables aren't drawn yet"))]
+    pub(crate) fn shaped(
+        &self,
+        face: &gpui::TextStyle,
+        size: Pixels,
+        limit: usize,
+        window: &Window,
+    ) -> gpui::ShapedLine {
+        let Drawing { text, runs, .. } = self.drawing();
+        let end = if text.len() <= limit {
+            text.len()
+        } else {
+            text.grapheme_indices(true)
+                .map(|(at, _)| at)
+                .take_while(|&at| at <= limit)
+                .last()
+                .unwrap_or(0)
+        };
+        let mut shaped = Vec::new();
+        let mut at = 0;
+        for (range, style) in runs {
+            let (start, stop) = (range.start.min(end), range.end.min(end));
+            if at < start {
+                shaped.push(face.to_run(start - at));
+            }
+            if start < stop {
+                shaped.push(face.clone().highlight(style).to_run(stop - start));
+            }
+            at = stop;
+        }
+        if at < end {
+            shaped.push(face.to_run(end - at));
+        }
+        let text = SharedString::from(text[..end].to_owned());
+        window.text_system().shape_line(text, size, &shaped, None)
     }
 }
 
@@ -986,6 +1105,68 @@ impl fmt::Debug for TextProbe {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("TextProbe")
     }
+}
+
+/// A sentence ready to lay out: its drawn text, the parts of it in the monospace face, its links, and its styles.
+struct Drawing {
+    text: SharedString,
+    mono: Vec<Range<usize>>,
+    links: Vec<Range<usize>>,
+    runs: Vec<(Range<usize>, HighlightStyle)>,
+}
+
+/// Lets a line break where the text alone doesn't. It draws as nothing.
+const ZERO_WIDTH_SPACE: char = '\u{200b}';
+
+/// Keeps a line from breaking where the text alone would let it. It draws as nothing.
+const WORD_JOINER: char = '\u{2060}';
+
+/// The length of either mark in UTF-8.
+const MARK_BYTES: usize = 3;
+
+/// Where a column's text needs help to break well when `cells` characters fit on a line, as the byte before which each
+/// mark goes, in order.
+///
+/// Lines already break at spaces, after a hyphen or slash that a letter follows, and as a last resort between any two
+/// characters. A column is often narrower than an identifier, so breaking `measure_columns.rs`, `gui::table` or
+/// `checkout-20261221` there would mostly be that last resort. The other way round, the break at a hyphen would split
+/// `run-abc, run-def` inside an item while the space before it was free.
+///
+/// Characters are counted as one cell each. Text that isn't, like Chinese, breaks between any two characters anyway.
+///
+/// Like the isolates, the marks exist in the drawn string only. A copy, a name and a link's address never hold one, and
+/// a host value can't bring its own, since it would be drawn as an escape.
+fn column_breaks(text: &str, cells: usize) -> Vec<(usize, char)> {
+    // The isolates around a host value touch its first and last word.
+    let shown = |c: &char| !matches!(*c, LRI | PDI);
+    let list = text.contains(", ") && !text.split(", ").any(|item| item.contains(' '));
+    let mut marks = Vec::new();
+    let mut at = 0;
+    for word in text.split(' ') {
+        let fits = word.chars().filter(shown).nth(cells).is_none();
+        // Going by grapheme leaves a separator with an accent of its own alone.
+        let mut rest = word.grapheme_indices(true).peekable();
+        let mut named = false;
+        while let Some((index, separator)) = rest.next() {
+            named |= separator.contains(char::is_alphanumeric);
+            let mark = match (fits, separator) {
+                (true, "-" | "/") if list => WORD_JOINER,
+                // The last of several separators in a row, and none at either end of the word.
+                (false, "_" | "." | ":" | "=" | "&" | "," | "-" | "/")
+                    if named
+                        && rest
+                            .peek()
+                            .is_some_and(|(_, next)| next.starts_with(char::is_alphanumeric)) =>
+                {
+                    ZERO_WIDTH_SPACE
+                }
+                _ => continue,
+            };
+            marks.push((at + index + separator.len(), mark));
+        }
+        at += word.len() + 1;
+    }
+    marks
 }
 
 /// Styled byte ranges in a host value's presentation, shifted into drawn text by [`HostSentence::drawn_with_links`].
@@ -1144,36 +1325,12 @@ fn with_overlays(
 impl RenderOnce for HostSentence {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let name = (!self.named_by_parent).then(|| self.accessible_name());
-        let (text, mono, emphasized, links) = self.drawn_with_links();
-        // GPUI applies a font family override only to runs that lie wholly inside its range, and a text with no
-        // highlights is one run, so every monospace range is also handed in as a highlight that changes nothing, which
-        // splits the runs at its edges. Both resolve against the inherited style at layout, so size and color still
-        // come from the surrounding text.
-        let runs = sentence_runs(&text, &mono, self.underlined_query.as_ref());
-        let mut overlays: Vec<(Range<usize>, HighlightStyle)> = emphasized
-            .iter()
-            .map(|(range, emphasis)| (range.clone(), emphasis.highlight()))
-            .collect();
-        overlays.extend(
-            self.links
-                .as_ref()
-                .and_then(|sentence_links| sentence_links.underlined)
-                .and_then(|index| links.get(index))
-                .map(|range| {
-                    let underline = UnderlineStyle {
-                        thickness: px(1.),
-                        ..Default::default()
-                    };
-                    (
-                        range.clone(),
-                        HighlightStyle {
-                            underline: Some(underline),
-                            ..Default::default()
-                        },
-                    )
-                }),
-        );
-        let runs = with_overlays(runs, &overlays);
+        let Drawing {
+            text,
+            mono,
+            links,
+            runs,
+        } = self.drawing();
         let text = StyledText::new(text)
             .with_highlights(runs)
             .with_font_family_overrides(
@@ -2010,6 +2167,168 @@ pub(crate) mod tests {
         );
     }
 
+    /// Values as a table column draws them: how many cells it has, the value, and the lines it should wrap to.
+    const COLUMN_VALUES: [(u16, &str, &[&str]); 15] = [
+        (14, "keep the current row", &["keep the ", "current row"]),
+        // An identifier breaks after its separators, before it breaks anywhere else, also in front of a digit.
+        (14, "measure_columns.rs", &["measure_", "columns.rs"]),
+        (14, "farhelm_gui::table", &["farhelm_gui::", "table"]),
+        (
+            14,
+            "src/transcript/mod.rs",
+            &["src/", "transcript/", "mod.rs"],
+        ),
+        (14, "checkout-20261221-3", &["checkout-", "20261221-3"]),
+        (14, "Rust,Python,Zig", &["Rust,Python,", "Zig"]),
+        // How narrow the column is decides, not how long the word is.
+        (6, "my_module", &["my_", "module"]),
+        // A list item that fits a line moves to the next one whole.
+        (14, "run-abc, run-def", &["run-abc, ", "run-def"]),
+        (14, "a/bcd, ab/cdefg", &["a/bcd, ", "ab/cdefg"]),
+        (
+            34,
+            "direct-agent-reply-tables, voice-prompts",
+            &["direct-agent-reply-tables, ", "voice-prompts"],
+        ),
+        // One that doesn't breaks like any other word.
+        (6, "#421, my-agent-b", &["#421, ", "my-", "agent-", "b"]),
+        // Neither a word that fits a line nor a number gets a break it has no need for.
+        (14, "version 12.0.48.1", &["version ", "12.0.48.1"]),
+        // With nothing to break after, the line is filled. A character keeps its marks.
+        (
+            14,
+            "aaaaaaaaaaaaae\u{301}bb",
+            &["aaaaaaaaaaaaae\u{301}", "bb"],
+        ),
+        // An escape is several characters on screen, and wraps like them. An agent's own marks are escapes.
+        (14, "ab\tcd", &["ab<U+0009>cd"]),
+        (14, "a\u{200b}b", &["a<U+200B>b"]),
+    ];
+
+    /// A column's marks steer only where lines break, so each of these values must wrap as listed and otherwise look,
+    /// copy and read exactly as it would without them. Specified, with the real shaper and the terminal's face: the
+    /// lines of [`COLUMN_VALUES`]; the same width on one line as the plain value; no mark in the copied or accessible
+    /// text; and a link still over the characters it was put on.
+    fn check_column_breaks(cx: &mut gpui::HeadlessAppContext, window: gpui::AnyWindowHandle) {
+        let face = gpui::TextStyle {
+            font_family: assets::TERMINAL_FONT.into(),
+            ..gpui::TextStyle::default()
+        };
+        let size = gpui::px(FLOW_SIZE);
+        for (cells, value, lines) in COLUMN_VALUES {
+            let plain = HostSentence::new("cell").host(&HostText::from_host(value));
+            let shown = plain.shown_text();
+            let column = plain.clone().in_column(cells);
+            assert_eq!(column.shown_text(), shown);
+            assert_eq!(column.accessible_name(), plain.accessible_name());
+            let (alone, marked, breaks) = cx
+                .update_window(window, |_, window, _| {
+                    let alone = plain.shaped(&face, size, usize::MAX, window);
+                    let marked = column.shaped(&face, size, usize::MAX, window);
+                    let cell = window
+                        .text_system()
+                        .shape_line("m".into(), size, &[face.to_run(1)], None)
+                        .width;
+                    // The bit over is what a table gives its cells so that rounding can't wrap a full line.
+                    let wrapped = window
+                        .text_system()
+                        .shape_text(
+                            marked.text.clone(),
+                            size,
+                            &[face.to_run(marked.text.len())],
+                            Some(cell * (cells as f32 + 0.1)),
+                            None,
+                        )
+                        .unwrap();
+                    let line = &wrapped[0];
+                    let breaks: Vec<usize> = line
+                        .wrap_boundaries()
+                        .iter()
+                        .map(|at| line.unwrapped_layout.runs[at.run_ix].glyphs[at.glyph_ix].index)
+                        .collect();
+                    (alone, marked, breaks)
+                })
+                .unwrap();
+            // The advances are added up in another order with the marks in between, so the last bits can differ.
+            assert!(
+                (alone.width - marked.width).abs() < px(0.01),
+                "{value:?}: the marks take no width"
+            );
+            let mut wrapped = Vec::new();
+            let mut from = 0;
+            for at in breaks.into_iter().chain([marked.text.len()]) {
+                wrapped.push(
+                    marked.text[from..at].replace([LRI, PDI, ZERO_WIDTH_SPACE, WORD_JOINER], ""),
+                );
+                from = at;
+            }
+            assert_eq!(wrapped, lines, "{value:?}");
+        }
+    }
+
+    /// A link lands on the drawn text by byte ranges, which the marks move. Specified: with marks before it, inside it
+    /// and right at both its ends, the drawn range holds the linked characters and nothing beside them.
+    #[test]
+    fn a_columns_marks_leave_links_on_their_characters() {
+        let value = "one_two_three_four_five";
+        let at = value.find("three").unwrap();
+        let sentence = HostSentence::new("cell")
+            .host(&HostText::from_host(value))
+            .link(0, at..at + "three_four_".len())
+            .in_column(12);
+        let (text, _, _, links) = sentence.drawn_with_links();
+        assert_eq!(&text[links[0].clone()], "three_\u{200b}four_");
+        assert_eq!(text.matches(ZERO_WIDTH_SPACE).count(), 4);
+    }
+
+    /// A mark that came between a character and its accent would draw the accent on nothing. Specified: a separator with
+    /// an accent gets no mark, in a list item that stays whole or in a word that breaks.
+    #[test]
+    fn a_columns_marks_never_split_a_character() {
+        assert_eq!(column_breaks("x-\u{301}y, z", 14), []);
+        assert_eq!(
+            column_breaks("one_\u{301}two_three", 6),
+            [(10, ZERO_WIDTH_SPACE)]
+        );
+    }
+
+    /// The view draws a cell again on every frame, and one reply can hold megabytes of nothing but separators. There
+    /// is no limit to assert. A search that starts over at each separator, or an insertion that moves the rest of the
+    /// text, makes this test run for minutes. Specified: the value's own characters all survive.
+    #[test]
+    fn a_huge_value_of_separators_is_marked_in_one_pass() {
+        for (unit, marks) in [("_", 0), ("a_", 499_999)] {
+            let value = unit.repeat(500_000);
+            let sentence = HostSentence::new("cell").host(&HostText::from_host(value.as_str()));
+            let drawn = sentence.in_column(6).drawn_text();
+            assert_eq!(drawn.matches(ZERO_WIDTH_SPACE).count(), marks);
+            assert_eq!(drawn.replace([LRI, PDI, ZERO_WIDTH_SPACE], ""), value);
+        }
+    }
+
+    /// Sizing a column shapes its first values, and an agent can put megabytes in one. Specified: shaping stops at the
+    /// limit, between two characters, without splitting one from its marks.
+    #[test]
+    fn a_huge_value_is_shaped_only_up_to_the_limit() {
+        let (mut cx, window, _) = draw_real(linux_text_system(), || FlowView);
+        // The opening isolate takes the first three bytes.
+        let value = "ab".to_owned() + &"e\u{301}".repeat(100_000);
+        let sentence = HostSentence::new("cell").host(&HostText::from_host(value));
+        let line = cx
+            .update_window(window, |_, window, _| {
+                sentence.shaped(&gpui::TextStyle::default(), px(FLOW_SIZE), 12, window)
+            })
+            .unwrap();
+        assert_eq!(line.text, "\u{2066}abe\u{301}e\u{301}");
+    }
+
+    /// Runs [`check_column_breaks`] on the Linux engine with only the bundled fonts.
+    #[test]
+    fn a_column_breaks_values_at_their_own_seams() {
+        let (mut cx, window, _) = draw_real(linux_text_system(), || FlowView);
+        check_column_breaks(&mut cx, window);
+    }
+
     /// The isolates-draw-nothing check: an all-left-to-right sentence is as wide drawn as its words alone (within half a
     /// pixel, for kerning the isolate may interrupt), and every glyph the shaper made for an isolate rasterizes to
     /// nothing, so no box or other mark shows at a value's edges. The width comparison carries the check on both
@@ -2174,6 +2493,7 @@ pub(crate) mod tests {
         check_break_before_value(&mut cx, window);
         check_isolation(&mut cx, window);
         check_isolates_draw_nothing(&mut cx, window, &*text_system);
+        check_column_breaks(&mut cx, window);
     }
 
     /// Why this matters: the quick switcher marks the characters a search matched in host values, and the marks are
