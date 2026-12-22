@@ -1177,6 +1177,77 @@ fn the_one_off_answer_replaces_again_with_consent_exactly_once(cx: &mut TestAppC
     assert_eq!(pending(&mut fake), [], "no second Replace");
 }
 
+/// R-G9KB0, for plain Replace's YOLO question. The refusal arrives while the user may be typing, and GPUI draws the
+/// question before it handles a queued key, so a Tab and Enter meant for something else could replace the session, or
+/// turn the host's YOLO question off for good, before the user ever saw it. Specified: with the question drawn but not
+/// shown, Tab reaches each answer after Cancel (the guarded, permanent and one-off ones), Enter on each sends nothing
+/// and leaves the question open; once the frame is shown, Enter on the one-off answer sends its Replace.
+#[gpui::test]
+fn yolo_answers_do_nothing_until_the_question_is_on_screen(cx: &mut TestAppContext) {
+    let (mut fake, cx, id) = replacing_the_open_session(cx);
+    refuse_for_yolo(&mut fake, cx, id);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    // Raw keys throughout: `test_support::keys` would show the frame first.
+    for answer in [
+        "prompt-alternative-0",
+        PERMANENT_REPLACE_ANSWER,
+        "prompt-confirm",
+    ] {
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused_id(cx).as_deref(), Some(answer));
+        cx.simulate_keystrokes("enter");
+        test_support::settle(cx);
+        assert!(fake.commands().is_empty(), "{answer} sent nothing");
+        assert!(
+            cx.update(|_, cx| super::replace_yolo::open("a", cx)),
+            "{answer} left the question open"
+        );
+    }
+
+    test_support::show_next_frame(cx);
+    assert!(
+        fake.commands().is_empty(),
+        "showing the question replays no refused press"
+    );
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        requests(pending(&mut fake)),
+        [consented("a", DeleteGuard::NoTabs)]
+    );
+}
+
+/// Waiting for the screen must not trap the user: dismissing starts nothing, so it needs no shown frame. Specified: a
+/// question drawn but not shown closes on Enter on Cancel, and one asked again the same way closes on Escape; neither
+/// sends anything.
+#[gpui::test]
+fn cancel_and_escape_close_a_yolo_question_not_yet_on_screen(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
+    pending(&mut fake);
+    for key in ["enter", "escape"] {
+        choose(cx, "session-menu-a", "session-menu-replace");
+        test_support::click(cx, "prompt-confirm");
+        let [(id, _, _)] = pending(&mut fake)[..] else {
+            panic!("one Replace was sent");
+        };
+        refuse_for_yolo(&mut fake, cx, id);
+        cx.simulate_keystrokes("tab enter");
+        test_support::settle(cx);
+        assert!(
+            cx.update(|_, cx| super::replace_yolo::open("a", cx)),
+            "the premise: not shown yet, so an answer other than Cancel is refused"
+        );
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        cx.simulate_keystrokes(key);
+        test_support::settle(cx);
+        assert!(
+            !cx.update(|_, cx| super::replace_yolo::open("a", cx)),
+            "{key} closed the question"
+        );
+        assert!(fake.commands().is_empty(), "{key} sent nothing");
+    }
+}
+
 /// A saved Codex session whose mode is unknown can be replaced in Guarded
 /// mode. Tab reaches that answer before the host setting, and answering sends
 /// one guarded Replace with the original deletion precondition and choices.
@@ -1347,6 +1418,8 @@ fn two_sources_yolo_questions_wait_and_answer_independently(cx: &mut TestAppCont
 
     push(&mut fake, &["a", "b"], &[(session("b"), 1)], cx);
     assert_eq!(guard_now(cx, "b"), Some(DeleteGuard::Unconditional));
+    // The answers wait for the screen, and a raw click, unlike `test_support::click`, shows no frame of its own.
+    test_support::show_next_frame(cx);
     let answer = in_row(cx, "prompt-confirm", "b").expect("b's question");
     cx.simulate_click(answer.center(), Modifiers::none());
     test_support::check(cx);

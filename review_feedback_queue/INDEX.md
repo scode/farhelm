@@ -33,11 +33,6 @@ consequences.
   `template_revision` checks on `source.delete.is_some()`, skipping them for `Restart with`
   (`stop_working: true, delete: None`) and letting unseen template changes or availability flips stop a working agent.
 
-- [`trailing-plain-replace-yolo-missing-presentation-wait.md`](trailing-plain-replace-yolo-missing-presentation-wait.md)
-  — `yolo_question::question` omits `.wait_until_shown()`, so plain Replace's asynchronous inline YOLO confirmation
-  (`ask_yolo_for_replace`, which does not call `refresh_value`) accepts Tab + Enter/Space before its first frame is
-  presented.
-
 - [`trailing-bulk-replace-direct-agent-split-lock.md`](trailing-bulk-replace-direct-agent-split-lock.md) —
   `check_bulk_replace` reads `direct.carried_run()`, `direct.status()`, and `entry_info(entry)` across separate locks,
   so host adoption or a live conversation update arriving between reads can let bulk Replace delete a resumable
