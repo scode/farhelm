@@ -7,7 +7,8 @@
 //! holds the section's words and the switch.
 //!
 //! The switch is helm configuration behind `/api/checkout-spare`, which the helm does not push, so it is a
-//! [`Configured`] switch like Agent trust's, sharing their state, read, save and failure line ([`super::configured`]):
+//! [`Configured`] switch like Agent trust's, sharing their state, read, save, press guard and failure line
+//! ([`super::configured`]):
 //! the section reads it once, when it is first shown in an opening, and the switch is unavailable rather than shown off
 //! until that read answers ("The read must succeed before the switch becomes editable", the old component's rule). A
 //! flip saves at once through the operation store under [`crate::operations::OpKey::preferences`], shared with every
@@ -21,7 +22,7 @@ use gpui::{App, Div, ParentElement as _, Role, Styled as _, Window, div, px};
 use super::Refused;
 use super::choices::{self, GROUP_GAP};
 use super::configured::{self, Configured};
-use crate::components::{Button, Checkbox, HoverHelp, Tier};
+use crate::components::{Button, HoverHelp, Tier};
 use crate::host_text::HostText;
 use crate::operations::Command;
 
@@ -79,20 +80,13 @@ pub(super) fn spare(
     focus: &gpui::FocusHandle,
     refused: &Refused,
     on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Div {
-    let switch = Checkbox::new(
-        SPARE_ID,
-        SPARE_LABEL,
-        HoverHelp::tooltip(SPARE_TOOLTIP),
-        Role::Switch,
-    )
-    .switch()
-    .content(super::card::switch_copy(SPARE_LABEL, SPARE_HELP, cx))
-    .focus(focus)
-    .checked(spare.shown())
-    .value_unknown(!spare.available())
-    .on_toggle(on_toggle);
+    let switch = spare
+        .consent_switch(SPARE_ID, SPARE_LABEL, SPARE_TOOLTIP, on_toggle, window, cx)
+        .content(super::card::switch_copy(SPARE_LABEL, SPARE_HELP, cx))
+        .focus(focus);
     let link = Button::new(
         SPARE_DOCS_ID,
         "How cached checkouts differ from a fresh clone ↗",

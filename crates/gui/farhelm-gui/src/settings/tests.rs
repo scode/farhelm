@@ -262,6 +262,31 @@ pub(super) fn switch_on(cx: &mut VisualTestContext, id: &str) -> Option<bool> {
         .map(|node| node.toggled == Some(Toggled::True))
 }
 
+/// Press Space on the focused switch `id` before the frame holding its newest value is on screen, and check that nothing
+/// was sent. The caller changes the value with [`settle`] or [`push`], which draw it without showing it; [`keys`] would
+/// show it first. No busy line is drawn either: it would mean the press reached the save and only met another one there.
+pub(super) fn assert_unshown_space_is_dropped(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    id: &str,
+) {
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some(id),
+        "the premise: the switch has focus"
+    );
+    assert_eq!(
+        preference_work(cx),
+        None,
+        "the premise: no save would hold the press back"
+    );
+    cx.simulate_keystrokes("space");
+    settle(cx);
+    assert_eq!(sent(helm), [], "Space against a value not on screen yet");
+    assert!(!drawn(cx, &format!("{id}-busy")), "{id} took the press");
+    assert_eq!(focused_id(cx).as_deref(), Some(id), "focus stays");
+}
+
 /// Whether anything is drawn under the element id `id`.
 pub(super) fn drawn(cx: &mut VisualTestContext, id: &str) -> bool {
     frame(cx)
@@ -2247,6 +2272,50 @@ fn a_refused_save_restores_the_stored_value_and_shows_the_error_beside_the_switc
     );
 }
 
+/// A choice's switch flips under the user when its save is refused or when an agent or the command line changes the
+/// preference (R-A39SS), and GPUI redraws it before it delivers a Space already on its way. That Space was meant for the
+/// value the user still sees, so inverting the redrawn one would turn a confirmation opt-out back on for someone turning
+/// it off (R-G9KB0). Specified: Skip session confirmations shows on while its save is out; the helm refuses, and a Space
+/// before the restored off is on screen sends nothing, while one after it saves `true` again. Color terminal frames,
+/// stored on and changed to off elsewhere, treats Space the same way, since the guard covers every choice and not only
+/// the ones that skip a confirmation.
+#[gpui::test]
+fn space_on_a_choice_acts_only_on_the_value_shown(cx: &mut TestAppContext) {
+    let skip = Choice::SkipSessionConfirmations.id();
+    let frames = Choice::ColorTerminalFrames.id();
+    let row = |color_terminal_frames| Preferences {
+        color_terminal_frames: Some(color_terminal_frames),
+        ..Preferences::default()
+    };
+    let (mut helm, cx, _gear) = open_rail(cx, &row(true));
+    open_settings(cx);
+    reach(cx, skip);
+    keys(cx, "space");
+    let (id, body) = one_save(&mut helm);
+    assert_eq!(body, json!({ "skip_session_confirmations": true }));
+    test_support::show_next_frame(cx);
+    assert_eq!(switch_on(cx, skip), Some(true), "pending, on screen");
+    helm.reply(id, 503, Some(json!("fixture preference save refused")));
+    settle(cx);
+    assert_eq!(switch_on(cx, skip), Some(false), "restored, not on screen");
+    assert_unshown_space_is_dropped(&mut helm, cx, skip);
+    keys(cx, "space");
+    let (id, body) = one_save(&mut helm);
+    assert_eq!(body, json!({ "skip_session_confirmations": true }));
+    helm.reply(id, 503, Some(json!("fixture preference save refused")));
+    settle(cx);
+
+    reach(cx, frames);
+    test_support::show_next_frame(cx);
+    assert_eq!(switch_on(cx, frames), Some(true), "the premise: stored on");
+    push(&mut helm, &row(false), cx);
+    assert_eq!(switch_on(cx, frames), Some(false), "changed elsewhere");
+    assert_unshown_space_is_dropped(&mut helm, cx, frames);
+    keys(cx, "space");
+    let (_, body) = one_save(&mut helm);
+    assert_eq!(body, json!({ "color_terminal_frames": true }));
+}
+
 /// The switches must show the same defaults before and after the helm sends an empty row. Naming and automatic remote
 /// updates start on and respect a saved opt-out. Confirmation skips and frame coloring require an explicit opt-in.
 /// Hints use the inverse of their saved dismissal, and the sound rules test the sound defaults.
@@ -3173,6 +3242,47 @@ fn turning_tunnels_off_saves_at_once_and_a_refusal_restores_on(cx: &mut TestAppC
     helm.reply(id, 204, None);
     settle(cx);
     assert_eq!(switch_on(cx, TUNNELS), Some(false));
+}
+
+/// Turning tunnels off asks nothing and closes every open tunnel, so a Space meant to allow them must never do it. The
+/// switch goes from off to on under the user when the helm refuses an off save, or when consent is stored elsewhere (a
+/// terminal's own warning, say), and GPUI redraws it before it delivers a Space already on its way (R-G9KB0).
+/// Specified: with consent stored, Space turns the switch off; the helm refuses, and a Space before the restored on is
+/// on screen sends nothing and asks nothing, while one after it saves `false` again. Once that is stored, consent pushed
+/// back on treats Space the same way.
+#[gpui::test]
+fn space_on_the_tunnel_switch_acts_only_on_the_value_shown(cx: &mut TestAppContext) {
+    let (mut helm, cx) = show_terminal(cx, &consent_row(true));
+    reach(cx, TUNNELS);
+    keys(cx, "space");
+    let (id, body) = one_save(&mut helm);
+    assert_eq!(body, json!({ "tunnel_consent": false }));
+    test_support::show_next_frame(cx);
+    assert_eq!(switch_on(cx, TUNNELS), Some(false), "pending, on screen");
+    helm.reply(id, 503, Some(json!("fixture withdrawal refused")));
+    settle(cx);
+    assert_eq!(
+        switch_on(cx, TUNNELS),
+        Some(true),
+        "restored, not on screen"
+    );
+    assert_unshown_space_is_dropped(&mut helm, cx, TUNNELS);
+    assert!(!warning_up(cx), "and asks nothing");
+
+    keys(cx, "space");
+    let (id, body) = one_save(&mut helm);
+    assert_eq!(body, json!({ "tunnel_consent": false }));
+    push(&mut helm, &consent_row(false), cx);
+    helm.reply(id, 204, None);
+    test_support::show_next_frame(cx);
+    assert_eq!(switch_on(cx, TUNNELS), Some(false), "stored, on screen");
+    push(&mut helm, &consent_row(true), cx);
+    assert_eq!(switch_on(cx, TUNNELS), Some(true), "allowed elsewhere");
+    assert_unshown_space_is_dropped(&mut helm, cx, TUNNELS);
+    assert!(!warning_up(cx), "and asks nothing");
+    keys(cx, "space");
+    let (_, body) = one_save(&mut helm);
+    assert_eq!(body, json!({ "tunnel_consent": false }));
 }
 
 /// Allow's save goes under the preference row's key, which every Settings save holds, so a warning asked while another
@@ -4640,6 +4750,30 @@ fn the_spare_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut T
         Some(false),
         "saved"
     );
+}
+
+/// The spare switch starts background clones through the user's login shell, so a Space meant for the value on screen
+/// must not save the other one when a refusal flips the switch first (R-G9KB0). Specified: read on, Space turns it off;
+/// the helm refuses, and a Space before the restored on is on screen sends nothing, while one after it saves `false`
+/// again.
+#[gpui::test]
+fn space_on_the_spare_switch_acts_only_on_the_value_shown(cx: &mut TestAppContext) {
+    let spare = super::checkouts::SPARE_ID;
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_checkouts(&mut helm, cx, Value::Null, Value::Null, true);
+    reach(cx, spare);
+    keys(cx, "space");
+    let (id, body) = one_put(&mut helm, "/api/checkout-spare");
+    assert_eq!(body, json!({ "enabled": false }));
+    test_support::show_next_frame(cx);
+    assert_eq!(switch_on(cx, spare), Some(false), "pending, on screen");
+    helm.reply(id, 503, Some(json!("fixture spare save refused")));
+    settle(cx);
+    assert_eq!(switch_on(cx, spare), Some(true), "restored, not on screen");
+    assert_unshown_space_is_dropped(&mut helm, cx, spare);
+    keys(cx, "space");
+    let (_, body) = one_put(&mut helm, "/api/checkout-spare");
+    assert_eq!(body, json!({ "enabled": false }));
 }
 
 /// A root view drawing one host-scoped folder field, as the host settings dialog is to (R-MQYRV).

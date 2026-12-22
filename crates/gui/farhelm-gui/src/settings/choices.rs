@@ -24,7 +24,7 @@ use gpui::{
 };
 use serde::de::DeserializeOwned;
 
-use super::Refused;
+use super::{Refused, configured};
 use crate::assets::Icon;
 use crate::components::{Button, Checkbox, HoverHelp, IconButton, Select, SelectOption, Tier};
 use crate::drafts::Draft;
@@ -792,27 +792,32 @@ pub(super) fn failure_sentence(
 /// One switch with its help under it and, after a refused save, its failure line under that, and the line saying why a
 /// press sent nothing (`refused`, [`busy_line`]), all in one group so the help stays with its own label
 /// (`.setting-group`). `on_toggle` is what a toggle does with the new value.
+///
+/// Every choice is guarded by [`configured::presented_switch`], not only the ones that skip a confirmation: the
+/// maintainer chose one rule for all of them over a list of the consequential ones that someone has to keep current
+/// (2026-12-22).
 pub(super) fn group(
     switch: &Switch,
     preferences: Option<&Preferences>,
     refused: &Refused,
     on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Div {
     let choice = switch.choice;
     let shown = switch.shown(preferences);
     let sound = choice.preview();
     let copy = super::card::switch_copy(choice.label(), choice.help(shown), cx);
-    let toggle = Checkbox::new(
+    let toggle = configured::presented_switch(
         choice.id(),
         choice.label(),
-        HoverHelp::tooltip(choice.tooltip()),
-        Role::Switch,
+        choice.tooltip(),
+        Some(shown),
+        on_toggle,
+        window,
+        cx,
     )
-    .switch()
-    .checked(shown)
-    .focus(&switch.focus)
-    .on_toggle(on_toggle);
+    .focus(&switch.focus);
     let row = if let Some(sound) = sound {
         let label = format!("Preview {}", choice.label());
         let preview = IconButton::new(

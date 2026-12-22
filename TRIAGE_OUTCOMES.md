@@ -309,22 +309,6 @@
   about 100 lines.
 - Execution: planned in `plans/queue/settings-recipes-summary-escape.md`
 
-## trailing-settings-consent-switches-unpresented.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on `main` (`649b5362`) by source inspection. All four Settings switch paths
-  (`settings/tensorlake.rs`, `settings/choices.rs` wired by `settings.rs`, `settings/checkouts.rs`, and
-  `settings/terminal.rs`) wire `Checkbox::on_toggle` directly without an `ActionFrame` / `when_shown` presentation
-  guard, letting Space before a frame is presented invert the visible switch state during in-flight saves or concurrent
-  updates.
-- Decision: Maintainer chose "Fix all 5" on Q1 (`fix code` for this item): guard the four Settings
-  consent/billing/tunnel switch paths with presentation snapshots so toggles act only on the shown switch state.
-- Completion criteria: Guard the four Settings switch paths (Tensorlake auto-create, Skip confirmations / host-setup /
-  host-remove / auto-update choices, Checkouts spare switch, and Allow tunnels) with `ActionFrame` presentation
-  snapshots (ideally via a shared helper matching `Configured::consent_switch`), and add GPUI tests verifying Space
-  before presentation does not invert an in-flight or concurrently updated switch state.
-- Execution: planned in `plans/queue/settings-consent-switches-presentation.md`
-
 ## trailing-ask-bar-guard-arms-while-covered.md
 
 - Outcome: `fix spec+code`

@@ -14,12 +14,14 @@ use serde_json::{Value, json};
 use super::Section;
 use super::tensorlake::{ASK_ID, EXPERIMENTAL_WARNING, USAGE_CREDITS_NOTE};
 use super::tests::{
-    available, click_section, drawn, fill, heading, label_of, open_rail, open_settings, painted,
-    preference_work, reach, section_button, sent, switch_on,
+    assert_unshown_space_is_dropped, available, click_section, drawn, fill, heading, label_of,
+    open_rail, open_settings, painted, preference_work, reach, section_button, sent, switch_on,
 };
 use crate::layers;
 use crate::operations::Work;
-use crate::test_support::{advance, any_open, bounds, click, focused_id, frame, keys, settle};
+use crate::test_support::{
+    advance, any_open, bounds, click, focused_id, frame, keys, settle, show_next_frame,
+};
 use std::time::Duration;
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
@@ -570,6 +572,32 @@ fn the_create_without_asking_switch_shows_only_the_stored_choice(cx: &mut TestAp
     settle(cx);
     assert_eq!(switch_on(cx, ASK_ID), Some(true));
     assert!(!drawn(cx, "tensorlake-create-without-asking-error"));
+}
+
+/// While a turn-off is out the switch still shows on (R-TCJM8), so a user who sees nothing happen presses Space again.
+/// If the helm's answer lands first, GPUI redraws the switch off before it delivers that Space, and inverting the new
+/// value would turn billed creation without a question back on (R-G9KB0). Specified: stored on, Space sends `false`; the
+/// helm acknowledges it, and a Space before the off is on screen sends nothing, while one after it sends `true`.
+#[gpui::test]
+fn space_on_the_create_without_asking_switch_acts_only_on_the_choice_shown(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    let read = show_tensorlake(&mut helm, cx);
+    helm.reply(read.id, 200, Some(account(false, true)));
+    settle(cx);
+    press(cx, ASK_ID);
+    let (id, body) = one_account_save(&mut helm);
+    assert_eq!(body, json!({ "create_without_asking": false }));
+    show_next_frame(cx);
+    assert_eq!(switch_on(cx, ASK_ID), Some(true), "still on, on screen");
+    helm.reply(id, 200, Some(account(false, false)));
+    settle(cx);
+    assert_eq!(switch_on(cx, ASK_ID), Some(false), "off, not on screen");
+    assert_unshown_space_is_dropped(&mut helm, cx, ASK_ID);
+    keys(cx, "space");
+    let (_, body) = one_account_save(&mut helm);
+    assert_eq!(body, json!({ "create_without_asking": true }));
 }
 
 /// The account is read once per opening, so a done save whose answer the GUI cannot decode would leave the switch on
