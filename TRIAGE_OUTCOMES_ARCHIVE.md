@@ -60465,3 +60465,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `nqswnkkl`, bookmark
   `plan/acp-duplicate-call-id-isolation/01-acp-key-by-call-index`,
   [#5958](https://github.com/scode/farhelm/pull/5958/changes).
+
+## trailing-acp-diff-coerces-malformed-text.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on `main` (`649b5362`). In `crates/farhelm-supervisor/src/direct_agent/acp.rs:5276-5289`
+  (`body_part`), a `type == "diff"` content block coerces missing or non-string `newText` to `""` via
+  `.and_then(Value::as_str).unwrap_or("")` and coerces non-null, non-string `oldText` to `None` via
+  `.and_then(Value::as_str)`, instead of returning `None` so the call is marked unshowable and permission requests
+  cancel. This contradicts `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-2G0T3`: "A request carries the
+  whole action it asks about beside its options: the title, the paths and the body (a diff, a command), as the agent
+  gave them" and "A request whose action cannot be held whole is answered cancelled at once, with a warning naming the
+  cause") and `CONTRACT/direct-agents.md` (`R-N40W8`: "The ask bar shows the exact command, path or diff the agent asks
+  about, untruncated").
+- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
+  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-2G0T3` and `R-N40W8` state the required
+  behavior directly and requiring string `newText` and absent/null/string `oldText` in `body_part` follows directly with
+  no design or spec choice.
+- Completion criteria: Update `body_part` in `crates/farhelm-supervisor/src/direct_agent/acp.rs` to return `None` when
+  `newText` is missing or not a JSON string, or when `oldText` is present and neither `null` nor a JSON string (keeping
+  valid `""` strings accepted). Add unit tests in `acp/tests.rs` confirming malformed diff blocks mark the call
+  unshowable and cancel permission requests. Size gate: block and return to the user if the diff (code, tests, and docs,
+  excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100
+  lines.
+- Execution: Fixed as decided. Change `yqkwtrmn`, bookmark
+  `plan/acp-diff-non-string-text-reject/01-acp-diff-strict-text`,
+  [#5959](https://github.com/scode/farhelm/pull/5959/changes).

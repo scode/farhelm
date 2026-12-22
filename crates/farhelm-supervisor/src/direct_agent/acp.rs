@@ -5238,19 +5238,21 @@ fn tool_body(content: &[Value]) -> Vec<ToolBody> {
 /// One part of a call's ACP content as the stream shows it: a diff, or a
 /// content block of text. `None` for anything else (an image, a terminal,
 /// a kind newer than this driver), which the stream has no way to show.
+///
+/// Also `None` for a diff whose texts are not what ACP defines: `newText`
+/// must be a string (an empty one is an empty file), and `oldText` a
+/// string, or null or absent for a new file. Reading any other value as
+/// empty or absent would show an edit the agent never described, and a user
+/// could allow it (R-2G0T3).
 fn body_part(part: &Value) -> Option<ToolBody> {
     match part.get("type").and_then(Value::as_str) {
         Some("diff") => Some(ToolBody::Diff {
             path: part.get("path")?.as_str()?.to_string(),
-            old_text: part
-                .get("oldText")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            new_text: part
-                .get("newText")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
+            old_text: match part.get("oldText") {
+                None | Some(Value::Null) => None,
+                Some(old_text) => Some(old_text.as_str()?.to_string()),
+            },
+            new_text: part.get("newText")?.as_str()?.to_string(),
         }),
         Some("content") => part
             .get("content")

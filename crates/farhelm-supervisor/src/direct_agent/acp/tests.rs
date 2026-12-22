@@ -8351,14 +8351,17 @@ fn a_request_repeating_its_call_adds_nothing_to_the_drawer() {
 /// Specified: each of these is answered cancelled, with a warning that
 /// says so, and is neither pending nor shown, nor starts a drawer: a path
 /// with a NUL, a diff whose path has a NUL, a content part the stream
-/// cannot show (a terminal), more paths than the stream lists, a body over
+/// cannot show (a terminal), a diff with a missing or non-string new text
+/// or a non-string old text, more paths than the stream lists, a body over
 /// the pending requests' budget, and a request about a running call whose
 /// earlier action the driver did not keep (it brought an image) that
 /// leaves a field out, whose warning names the content it cannot show
 /// rather than details it did not keep. A request about that image call
 /// giving its whole action is cancelled too: the driver does not know the
 /// call's own title, so it could not show it beside a different one.
-/// Beside them, an ordinary request with a path and a diff is held, and a
+/// A running call whose diff is malformed refuses a later request the same
+/// way. Beside them, an ordinary request with a path and a diff is held, as
+/// are diffs with empty texts and with a null or absent old text, and a
 /// request about the image call is held once the agent's own update has
 /// given the call's whole action again.
 #[test]
@@ -8370,10 +8373,33 @@ fn a_request_whose_action_cannot_be_shown_whole_is_cancelled() {
         agent
     };
     let diff = |path: &str| json!({ "type": "diff", "path": path, "oldText": "a", "newText": "b" });
+    let edit = |part: Value| json!({ "toolCallId": "t1", "title": "Edit", "content": [ part ] });
     let many: Vec<Value> = (0..=DIRECT_AGENT_MAX_LIST)
         .map(|index| json!({ "path": format!("/work/f{index}") }))
         .collect();
     let cases = [
+        (
+            "a diff without its new text",
+            edit(json!({ "type": "diff", "path": "/work/a.rs", "oldText": "a" })),
+        ),
+        (
+            "a diff whose new text is null",
+            edit(json!({ "type": "diff", "path": "/work/a.rs", "oldText": "a", "newText": null })),
+        ),
+        (
+            "a diff whose new text is not a string",
+            edit(
+                json!({ "type": "diff", "path": "/work/a.rs", "oldText": "a",
+                         "newText": { "chunks": ["b"] } }),
+            ),
+        ),
+        (
+            "a diff whose old text is not a string",
+            edit(
+                json!({ "type": "diff", "path": "/work/a.rs", "oldText": { "ref": 1 },
+                         "newText": "b" }),
+            ),
+        ),
         (
             "a path the stream cannot carry",
             json!({ "toolCallId": "t1", "title": "Edit", "locations": [ { "path": "/work/a\u{0}b" } ] }),
@@ -8428,6 +8454,51 @@ fn a_request_whose_action_cannot_be_shown_whole_is_cancelled() {
         agent.driver.view().pending_permissions.len(),
         1,
         "an ordinary request is held"
+    );
+
+    // The well-formed neighbours of the malformed diffs above: empty texts
+    // are real contents, and a new file has no old text.
+    for (part, old_text, new_text) in [
+        (json!({ "oldText": "", "newText": "" }), Some(""), ""),
+        (json!({ "oldText": "a", "newText": "" }), Some("a"), ""),
+        (json!({ "oldText": null, "newText": "b" }), None, "b"),
+        (json!({ "newText": "b" }), None, "b"),
+    ] {
+        let mut agent = started();
+        let mut whole = json!({ "type": "diff", "path": "/work/a.rs" });
+        for (key, text) in part.as_object().expect("the texts") {
+            whole[key] = text.clone();
+        }
+        agent.line(ask("ask-1", edit(whole)));
+        let held = agent.driver.view().pending_permissions;
+        assert_eq!(held.len(), 1, "{part}");
+        assert_eq!(
+            held[0].body,
+            [ToolBody::Diff {
+                path: "/work/a.rs".to_string(),
+                old_text: old_text.map(str::to_string),
+                new_text: new_text.to_string(),
+            }],
+            "{part}"
+        );
+    }
+
+    let mut agent = started();
+    agent.update(
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Edit",
+        "kind": "edit", "status": "pending",
+        "content": [ { "type": "diff", "path": "/work/a.rs", "oldText": "a", "newText": 1 } ] }),
+    );
+    agent.line(ask("ask-1", json!({ "toolCallId": "t1" })));
+    assert!(answered_cancelled(&agent, "ask-1"), "a malformed kept diff");
+    assert!(agent.driver.view().pending_permissions.is_empty());
+    assert!(
+        agent
+            .notices()
+            .iter()
+            .any(|(_, text)| text.contains("earlier details hold what Farhelm cannot show")),
+        "{:?}",
+        agent.notices()
     );
 
     let mut agent = started();
