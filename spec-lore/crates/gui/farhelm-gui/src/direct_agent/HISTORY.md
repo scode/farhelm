@@ -492,5 +492,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-21 (R-F8PMQ): The draft keeps recordings across a history walk or a remount. Up still recalls text alone.
 - 2026-12-21 (R-04EA0): Track where dictation inserted an instruction so matching text the user wrote never folds.
 - 2026-12-21 (R-NFHM0): Only the full path inside a recording can link to it. The file name could point elsewhere.
+- 2026-12-22 (R-F20D9): the maintainer chose to fold completed commands even when the exit status is unknown, and to say
+  `exit unknown` on the row. This supersedes the 2026-12-21 decision to fold only on documented evidence of exit zero.
+  Antigravity (ACP) supplies no exit code, so every completed command had stayed open and buried the replies. Failures,
+  documented nonzero exits, refusals, cancellations and unfinished commands still start open.
 
 retired: R-89Q4W

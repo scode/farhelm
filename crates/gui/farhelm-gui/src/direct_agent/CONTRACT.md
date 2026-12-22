@@ -63,14 +63,15 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   when empty; Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The key hint names the menu's keys while
   it is drawn.
 - R-F20D9: By default fold thoughts, recordings in prompts (R-MQKCY), completed or cancelled read/search/fetch/think
-  calls and completed commands with documented exit zero. Group only adjacent successful reads and searches within a
-  turn. Manually opened calls break the group (R-W4Y0S). Other calls stay open. Click to expand or collapse a 12-line
-  preview. A folded row takes one line, cut with `…`, and shows its whole first title line once open. A turn's start
-  draws no row. Answered asks leave one line, queued/`sending…` rows show host-queued and in-flight prompts, startup
-  notices hide on ready/lost, and closed surfaces replace the editor with a calm status line. A ready agent's header
-  shows a running turn's current operation on one line, else `● Ready`. Shrink permission details before scrolling
-  options to keep the draft visible. For R-3WY57's reply ages and live and frozen turn, tool and approval times, use one
-  shared clock at a time and expose values on demand (detail).
+  calls and completed commands, except refused ones and documented nonzero exits. A completed command without a
+  documented exit status says `exit unknown` and never suggests success. Group only adjacent successful reads and
+  searches within a turn. Manually opened calls break the group (R-W4Y0S). Other calls stay open. Click to expand or
+  collapse a 12-line preview. A folded row takes one line, cut with `…`, and shows its whole first title line once open.
+  A turn's start draws no row. Answered asks leave one line, queued/`sending…` rows show host-queued and in-flight
+  prompts, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line. A ready
+  agent's header shows a running turn's current operation on one line, else `● Ready`. Shrink permission details before
+  scrolling options to keep the draft visible. For R-3WY57's reply ages and live and frozen turn, tool and approval
+  times, use one shared clock at a time and expose values on demand (detail).
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9: on macOS, remote loopback links require visible tunnel hover at press (a click
@@ -438,10 +439,18 @@ test:tests.rs::off_a_mac_a_remote_snapshot_still_offers_no_tunnel
 ### R-F20D9: What the transcript shows by default
 
 Running and failed calls stay open by default. A completed or cancelled read, search, fetch or think call folds to its
-header and stats. Cancelled calls never group. A cancelled command stays open. A completed command folds only with
-positive evidence of exit zero under the harness's documented contract (R-K9N6P). Tool completion alone leaves the
-outcome unknown, including on replay from an older checkpoint. Neither the title nor the output proves success. All
-other calls stay open.
+header and stats. Cancelled calls never group.
+
+A command stays open while it runs and when it failed, was cancelled or refused, or has a documented nonzero exit. It
+counts as refused once the user answers its permission request with a reject option, whatever the harness reports
+afterwards and whether the call's start came before or after the answer (R-5B6V2). On replay, if the retained transcript
+no longer holds the request, the reported outcome decides. Any other command folds once the harness reports that it
+completed, including on replay from an older checkpoint. A finish missing after a gap is not completion. Without a
+documented exit status the row says `exit unknown`. Only a documented zero exit with successful completion may show
+success. Neither the title nor the output is evidence of status (R-K9N6P). All other calls stay open.
+
+When a folded command's count and status don't fit their share of the row, cut the line count first. `exit unknown` and
+the duration stay readable down to a 720×560 window at the default text size.
 
 Group two or more adjacent completed reads and searches in a single turn under one folded count of reads and searches,
 without quoting targets. Any intervening item, turn boundary, Restart, gap or manually opened call breaks the group. A
@@ -541,7 +550,10 @@ test:tests.rs::voice_handoff_keeps_the_draft_visible_at_the_pane_floor,
 test:tests.rs::a_startup_ask_fits_beside_both_draft_warnings,
 test:tests.rs::a_startup_ask_fits_beside_both_draft_warnings_while_recording,
 test:tests.rs::ask_oversized_answer_stays_readable_without_blocking_the_other_answers,
-test:transcript.rs::tool_completion_alone_never_confirms_command_success,
+test:transcript.rs::a_completed_command_folds_and_says_its_exit_is_unknown,
+test:transcript.rs::a_refused_command_stays_open_whatever_the_agent_reports,
+test:tests.rs::a_narrow_folded_command_cuts_its_line_count_before_its_status,
+test:tests.rs::a_commands_status_is_named_folded_and_open,
 test:transcript.rs::a_restart_closes_the_earlier_runs_open_tool_calls,
 test:transcript.rs::exploration_stops_at_every_non_member, test:tests.rs::a_group_copies_only_the_disclosed_rows,
 test:tests.rs::a_command_copies_only_the_visible_body,

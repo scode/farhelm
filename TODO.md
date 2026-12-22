@@ -39,12 +39,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Fold completed commands in direct agent sessions even when the exit status is unknown.** Show one line with the
-  command and an explicit unknown exit status when the harness confirms completion but supplies no exit code. Keep
-  failures, nonzero exits, refusals, cancellations and unfinished calls open. Manual folds win. Never infer success from
-  output. From plan `direct-agent-turn-layout`. Effort: `efforts/direct-agent-experience.md`. Plan:
-  `plans/queue/direct-agent-command-folding.md`.
-
 - **Pin a spinner above the direct agent prompt editor.** Use option A in the
   [animated comparison](https://snippets.scode.org/s/turn-spinners/). Show it immediately on submission and keep it
   moving through quiet stretches, including after a thinking update. Show the current action and elapsed time once.

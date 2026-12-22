@@ -275,11 +275,11 @@
 //!
 //! The pill counts appended rows, not the change in total rows, since the total also moves when nothing arrived. The
 //! model trims its oldest items now and then (see the transcript model's "Bounds and the view's cache"), and a fold
-//! adds or removes a drawer's body (the user's, or a read folding as it finishes), as a phase change does the startup
-//! notices it hides or shows again; the count adds back the rows trims dropped and takes out the rows fold changes
-//! added. To keep a scrolled-up reader's place across folds and trims, the model matches each item's old row range
-//! with its current one. The first surviving visible row anchors the scroll offset using both frames' actual layouts,
-//! so a newly expanded body can wrap to any height. A snapshot's rebuild replaces
+//! adds or removes a drawer's body (the user's, a read or command folding as it finishes, or a late refusal opening
+//! one), as a phase change does the startup notices it hides or shows again; the count adds back the rows trims dropped
+//! and takes out the rows fold changes added. To keep a scrolled-up reader's place across folds and trims, the model
+//! matches each item's old row range with its current one. The first surviving visible row anchors the scroll offset
+//! using both frames' actual layouts, so a newly expanded body can wrap to any height. A snapshot's rebuild replaces
 //! every row, and a reattach's snapshot can bring back rows a trim had dropped, so the count is rebased as the snapshot
 //! is applied: the rows counted as new just before it are still counted after it, whether or not a frame was drawn in
 //! between (the view goes on receiving output while a shell tab or another session is in front). Rows that arrived
@@ -5296,6 +5296,17 @@ impl Timing {
     }
 }
 
+/// A row's stat under its own label, as the time beside it has. A folded row paints the stat in a canvas and may cut it,
+/// and an open row draws it outside the title's sentence, so without a name of its own `failed` or `exit unknown`
+/// would never reach assistive technology (R-R6TZG). The name is always the whole stat.
+fn stat_label(row: &Row, stat: &str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(row_id("direct-agent-stat", row))
+        .role(Role::Label)
+        .aria_label(stat.to_owned())
+        .child(stat.to_owned())
+}
+
 /// A row tone's color in the terminal's palette: the ANSI semantic slots the design names.
 fn tone_color(tone: Tone) -> Hsla {
     let palette = &theme::TERMINAL;
@@ -5544,12 +5555,16 @@ impl DirectAgentView {
     }
 
     /// Fit both fields in the space between the gutter and clock. Cutting either field
-    /// disables every link on the row, even if the link itself fits.
+    /// disables every link on the row, even if the link itself fits. `stat` is the text to
+    /// measure and the element that draws it, which the caller names for assistive technology
+    /// where the row's own name leaves it out ([`stat_label`]). A stat that ends with how the call went
+    /// takes more than its usual share when those words need it, as they do beside a long duration
+    /// in a narrow pane (R-F20D9).
     fn folded_title(
         &self,
         sentence: HostSentence,
         color: Hsla,
-        stat: Option<String>,
+        stat: Option<(String, gpui::Stateful<gpui::Div>)>,
         probe: TextProbe,
         underline: Option<usize>,
     ) -> AnyElement {
@@ -5557,20 +5572,26 @@ impl DirectAgentView {
         let secondary = self.secondary_size();
         canvas(
             move |bounds, window, cx| {
-                let wanted = stat.as_ref().map_or(px(0.), |text| {
-                    terminal_width(
-                        window,
-                        text.clone().into(),
-                        secondary,
-                        gpui::FontWeight::NORMAL,
-                    )
-                });
+                let measure = |text: String| {
+                    terminal_width(window, text.into(), secondary, gpui::FontWeight::NORMAL)
+                };
+                let wanted = stat
+                    .as_ref()
+                    .map_or(px(0.), |(text, _)| measure(text.clone()));
+                // The cut comes from the start, so what must survive it is an ellipsis and the
+                // words after the count. The title gives up the difference, but enlarged text
+                // must not squeeze it out of the row.
+                let status = stat
+                    .as_ref()
+                    .and_then(|(text, _)| text.rsplit_once(" · "))
+                    .map_or(px(0.), |(_, status)| measure(format!("… {status}")));
                 let gap = if stat.is_some() {
                     metrics.char_width()
                 } else {
                     px(0.)
                 };
-                let width = wanted.min((bounds.size.width * 0.45).floor());
+                let share = |part: f32| (bounds.size.width * part).floor();
+                let width = wanted.min(share(0.45).max(status.min(share(0.6))));
                 let title = (bounds.size.width - gap - width).max(px(0.));
                 let sentence = if width < wanted {
                     sentence
@@ -5591,9 +5612,9 @@ impl DirectAgentView {
                         metrics.font_size(),
                         window,
                     )))
-                    .when_some(stat, |line, stat| {
+                    .when_some(stat, |line, (_, label)| {
                         line.child(
-                            div()
+                            label
                                 .flex_none()
                                 .ml(gap)
                                 .w(width)
@@ -5604,8 +5625,7 @@ impl DirectAgentView {
                                     tone_color(Tone::Dim)
                                 })
                                 .overflow_hidden()
-                                .text_ellipsis_start()
-                                .child(stat),
+                                .text_ellipsis_start(),
                         )
                     })
                     .into_any_element();
@@ -5697,7 +5717,9 @@ impl DirectAgentView {
             self.folded_title(
                 title_sentence,
                 color,
-                row.stat.clone(),
+                row.stat
+                    .as_ref()
+                    .map(|stat| (stat.clone(), stat_label(row, stat))),
                 probe.clone(),
                 underline,
             )
@@ -5799,14 +5821,13 @@ impl DirectAgentView {
                     )
                     .when_some(open_stat, |line, stat| {
                         line.child(
-                            div()
+                            stat_label(row, stat)
                                 .flex_none()
                                 .w(gpui::relative(0.4))
                                 .pl(self.metrics.char_width())
                                 .text_right()
                                 .text_size(self.secondary_size())
-                                .text_color(if row.tone == Tone::Error { color } else { dim })
-                                .child(stat.clone()),
+                                .text_color(if row.tone == Tone::Error { color } else { dim }),
                         )
                     }),
             )
@@ -6907,6 +6928,7 @@ impl DirectAgentView {
         // Reserve the status before cutting the title. A duration wrapped down beside
         // "queued" looks like time in the queue.
         let title = recording_label(HostSentence::new("recording"), path, recording.duration_ms);
+        let status = suffix.trim_start();
         div()
             .id(id)
             .role(Role::Label)
@@ -6914,7 +6936,8 @@ impl DirectAgentView {
             .child(self.folded_title(
                 title.named_by_parent(),
                 tone_color(Tone::Dim),
-                Some(suffix.trim_start().to_owned()),
+                // The row's own name already ends with the status, so it gets no label here.
+                Some((status.to_owned(), div().id("status").child(status))),
                 TextProbe::default(),
                 None,
             ))

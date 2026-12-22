@@ -1,6 +1,7 @@
 //! Two conversations rendered by the real direct-agent view. The short one stresses long folded titles and the
 //! repetition of an audio path. The other follows the quota example in docs/design/direct-agent-turn, using only
-//! events the surface supports. In particular a completed command still has an unknown exit status.
+//! events the surface supports. In particular a completed command still has an unknown exit status. A third turn runs
+//! several long commands that don't say how they exited and one that failed (R-F20D9).
 
 use super::{SceneState, once_ui_session};
 use crate::direct_agent::{DirectAgentTarget, DirectAgentView, tests::*};
@@ -52,6 +53,7 @@ pub(super) enum Frame {
     Reply,
     Reconnected,
     Aged,
+    Commands,
 }
 
 /// Keep the stream and the view alive together. Only the view slot has to be shared with the connection observer.
@@ -235,6 +237,7 @@ fn conversation(frame: Frame, cx: &App) -> Event {
         | Frame::VoiceMixed
         | Frame::VoiceEdited
         | Frame::VoiceReconnected => testing(frame, now),
+        Frame::Commands => commands(now),
         _ => quota(frame, now),
     }
 }
@@ -387,6 +390,83 @@ fn previous_exchange() -> Vec<Event> {
             observed_at_ms: None,
         },
     ]
+}
+
+/// A short question answered after several long commands. The harness reports that each one completed
+/// without saying how it exited, so only the reported failure deserves the reader's attention.
+fn commands(now: u64) -> Event {
+    let at = |s: u64| now - (90 - s) * 1000;
+    let output = |line: &str, count: usize| {
+        (1..=count)
+            .map(|n| format!("{line} {n}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut events = vec![
+        prompt("Are the upload tests still slow?"),
+        Event::TurnStarted {
+            turn: 1,
+            started_at_ms: at(0),
+        },
+    ];
+    for (id, title, from, to, outcome, text) in [
+        (
+            "list",
+            "rg --files --glob '*.test.ts' src/upload src/quota",
+            2,
+            3,
+            ToolOutcome::Completed,
+            output("src/upload/case.test.ts", 40),
+        ),
+        (
+            "time",
+            "npm test -- --reporter=verbose --testTimeout=60000 src/upload src/quota",
+            4,
+            46,
+            ToolOutcome::Completed,
+            output("ok upload case", 212),
+        ),
+        (
+            "log",
+            "git log --oneline --since='2 weeks ago' -- src/upload",
+            47,
+            48,
+            ToolOutcome::Completed,
+            output("a41c9e2 upload change", 18),
+        ),
+        (
+            "profile",
+            "npm test -- --cpu-prof",
+            49,
+            52,
+            ToolOutcome::Failed,
+            "Error: ENOSPC: no space left".into(),
+        ),
+        (
+            "clean",
+            "rm -rf coverage",
+            53,
+            54,
+            ToolOutcome::Completed,
+            String::new(),
+        ),
+    ] {
+        events.push(start(id, ToolKind::Execute, title, at(from), vec![]));
+        events.push(finish(
+            id,
+            at(to),
+            outcome,
+            (!text.is_empty()).then_some(text.as_str()),
+        ));
+    }
+    events.extend([
+        reply(
+            "Yes. They took 42 seconds, almost all of it in one retry test that waits on a real clock.",
+            at(60),
+        ),
+        done(1, at(60)),
+    ]);
+    snapshot(events, None, vec![])
 }
 
 /// Seconds on the mock's clock. A replayed exchange precedes this run's first turn. The snapshot carries the
