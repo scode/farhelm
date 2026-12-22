@@ -79,13 +79,6 @@ constraints and the larger designs that were rejected. Item numbers refer to it.
 
 ## Plan follow-ups
 
-- **Render Markdown tables in direct agent replies.** Keep comparisons in columns even in a narrow pane. Wrap cells
-  first, then pan all columns together. Vertical scrolling always moves the transcript. Never switch to vertical
-  records. Preserve links, selection and the reader's place as rows arrive. See the
-  [table design and acceptance cases](efforts/direct-agent-experience.md#tables-in-replies). From plan
-  `direct-agent-readable-replies`. Effort: `efforts/direct-agent-experience.md`. Plan:
-  `plans/queue/direct-agent-reply-tables.md`.
-
 - **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated
   on Antigravity advertising standard `sessionCapabilities.systemPrompt` append support. Keep sending
   `_meta.antigravity.systemPrompt.append` until then so instruction delivery never breaks; once Antigravity supports the

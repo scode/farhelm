@@ -296,7 +296,9 @@ test:transcript.rs::fold_changes_are_counted_apart_from_new_rows,
 test:transcript.rs::a_phase_change_that_hides_startup_notices_is_no_new_output,
 test:tests/tables.rs::panning_does_not_follow_new_output,
 test:tests/tables.rs::a_table_forms_when_its_delimiter_completes, test:tests/tables.rs::a_reattach_counts_no_delimiter,
-test:tests/tables.rs::a_table_that_rewraps_keeps_the_readers_place
+test:tests/tables.rs::a_table_that_rewraps_keeps_the_readers_place,
+test:tests/tables.rs::a_heading_that_comes_into_view_covers_no_row,
+test:tests/tables.rs::redraws_move_nothing_while_a_heading_is_pushed_out
 
 ### R-9AFFA: The bounded model and the row cache
 
@@ -976,7 +978,7 @@ over the transcript with no press or selection drag under way, the hover is look
 that moved away loses its hover and its display, and one that moved under the pointer gains them unless opening or
 closing a line or a tool call's drawer, or a table's layout or pan, put it there (R-Q76YA's scrolling is untouched). The
 same link found again keeps its hover, its check and any hold, except that all three go when the table under the pointer
-is panned or its columns change.
+is panned or its columns change, or when the rows move because a pinned heading comes, goes or changes its height.
 
 A link click needs one primary press and its matching release on the same link. The press also starts a row selection.
 Another press or a release of a different button anywhere in the window cancels both the pending click and the
@@ -1044,6 +1046,7 @@ test:tests.rs::a_shorter_serialization_cannot_qualify_an_overlong_link_for_a_tun
 test:tests.rs::a_refused_loopback_address_stays_held_back_under_a_still_pointer,
 test:tests.rs::a_newer_file_status_replaces_a_link_refusal, test:tests/tables.rs::a_panned_link_waits_for_the_pointer,
 test:tests/tables.rs::a_press_ends_when_its_table_is_panned,
+test:tests/tables.rs::a_link_moved_by_a_heading_waits_for_the_pointer,
 test:tests/tables.rs::a_table_elsewhere_leaves_a_link_alone,
 test:tests.rs::a_file_display_drawn_over_its_pointer_is_held_back_and_a_click_explains_why,
 test:tests.rs::a_link_refusal_is_raised_above_an_approval_card_while_the_link_is_held_back,

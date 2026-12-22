@@ -898,11 +898,11 @@ impl TranscriptLinks {
         })
     }
 
-    /// A table's text moved, because it was panned or its columns changed. A link this brings under the pointer does
-    /// nothing until the pointer moves.
+    /// A table's text moved, because it was panned or its columns changed, or all rows did, because a pinned heading
+    /// came, went or changed its height. A link this brings under the pointer does nothing until the pointer moves.
     ///
-    /// `over` says that the pointer is on that table, where a press or hover is on text that may be elsewhere now, so
-    /// both are off. A link anywhere else keeps them if it is still under the pointer in the next frame
+    /// `over` says that the pointer is on that table, or that all rows moved. A press or hover is then on text that may
+    /// be elsewhere now, so both are off. Otherwise a link keeps them if it is still under the pointer in the next frame
     /// ([`Self::repainted`]). A table further down must not take away a link the user is about to click.
     pub(super) fn table_moved(
         &mut self,
