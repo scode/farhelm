@@ -508,5 +508,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   as a warning that names no prompt, so any live warning or error notice ends it for the prompts sent before. Settling
   those prompts on the warning was rejected, because an unrelated warning would hand back a prompt the agent has. A
   timer was rejected too. It would be a guess about the host.
+- 2026-12-22 (R-K1HWE): the maintainer chose that covering, deactivating or hiding the ask bar starts its guard and each
+  option's presentation over (R-N40W8). Checking `is_live` and the inert flag only when the key arrived left the 400 ms
+  to run out underneath; source: triage outcome `trailing-ask-bar-guard-arms-while-covered.md`
 
 retired: R-89Q4W

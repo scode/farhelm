@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-22 (R-N40W8, R-K1HWE): the maintainer chose to start the permission guard, and the check that each option was
+  shown in full, only from an uncovered view in an active window. Both used to run underneath a reconnect card, a dialog
+  or a dimmed view, in an inactive window and behind another tab or session. A key pressed just as the request came into
+  view could then approve it unread. The highlighted option stays, since the request is the same; source: triage outcome
+  `trailing-ask-bar-guard-arms-while-covered.md`
 - 2026-12-22 (R-ZASES): the maintainer chose to correct the folder-trust help in Settings and to pin what it must
   disclose. A plain-language rewrite had shortened it to say that restarting a session keeps its trust choice and that
   sandbox sessions trust their folder. Restart with and sandboxes created with Add host follow the switch, so both were

@@ -57,9 +57,9 @@ links are found and followed.
 **Keys, attachments, drafts and copy**
 
 - R-K1HWE: Beyond R-N40W8, read answer keys in root `capture_key_down` and editor arrow/Enter hooks against the executor
-  clock's 400 ms guard; ignore repeats, IME composition, and plain keys without native key identity (mapping resets in
-  detail). Keys and clicks require a wholly visible, presented option. A key scrolls to a hidden answer without taking
-  it.
+  clock's 400 ms guard; ignore repeats, IME composition, and plain keys without native key identity (mapping, cover,
+  inactivity and hide resets in detail). Keys and clicks require a wholly visible, presented option in an uncovered,
+  active window. A key scrolls to a hidden answer without taking it.
 - R-1S9PD: Drafts share 32 attachment slots across chips and in-flight uploads; refuse over-budget offers whole before
   upload, keep refusals beside prompt notes, send only finished chips' paths, and refuse new offers on closed surfaces
   while their draft's chips (uploads admitted before closure that finish after it included) stay visible and removable
@@ -731,24 +731,30 @@ Beyond R-N40W8 and the GUI's R-AMSNJ: `y`, `a`, `n`, the digits 1 to 9 and Alt w
 surface's root `capture_key_down` (an option past the ninth has no key, so neither its button nor the bar's line of keys
 shows one), which stops a key it takes so it never types; Kit's field binds none of them. Up, Down and Enter are Kit's
 bindings, so they reach the surface through the editor's `on_vertical_if` hook and its `Submitted` event instead. Every
-one checks the guard against `cx.background_executor().now()`, the clock the tests advance, from presentation of the
-current request and checks composition. Keys and clicks act only on that same connection, request, action details and
-ordered choices. Rebuild the option mapping and restart the 400 ms guard on any change to them. Identical redraws keep
-the guard. Refuse ambiguous or stale answers. A new connection that shows the identical request restarts the guard but
-keeps the highlighted answer. A change to the request puts the highlight back on its first answer. The time the
-supervisor observed the request is display metadata (R-6A50T). Omitting it to fit a snapshot changes neither the answer
-target nor the options and must never move the highlight from Reject to Allow.
+one checks the guard against `cx.background_executor().now()`, the clock the tests advance, from uncovered presentation
+of the current request in an active window (`ticker::is_active`, never the platform's flag, R-ARD2Y, R-SF45Q), and
+checks composition. Keys and clicks act only on that same connection, request, action details and ordered choices, while
+the surface is live, not inert and not behind a focus-taking layer (`layers::focus_layer_open`, so the slash menu, which
+never takes focus, does not count) and the window is active. Rebuild the option mapping and restart the 400 ms guard on
+any change to them. Losing any of those conditions, or hiding the surface (`tab_hidden`, parking included), disarms the
+guard, each option's presentation and a click begun before it, and keeps the highlighted answer. The next uncovered
+frame shown in an active window starts the guard over and presents each option again. Identical uncovered redraws in an
+active window keep the guard. Refuse ambiguous or stale answers. A new connection that shows the identical request
+restarts the guard but keeps the highlighted answer. A change to the request puts the highlight back on its first
+answer. The time the supervisor observed the request is display metadata (R-6A50T). Omitting it to fit a snapshot
+changes neither the answer target nor the options and must never move the highlight from Reject to Allow.
 
 Key each button and its label by request presentation and option identity (R-SAMRN). Keep ambiguous duplicates distinct
 and unanswerable. Help prefers below on hover and keyboard focus (R-RKT1Z).
 
-Require the target button wholly visible and presented in the options viewport for all shortcuts above, editor Enter, a
-focused button's Enter or Space, and clicks. Check again after scrolling, resize or reconnect. A click on a clipped
-option cannot answer, even if the option scrolls into view before release. Consume an otherwise valid answer key for a
-partly or wholly hidden option and scroll to it without answering. Show it in full if it fits. A taller option can be
-read by scrolling but cannot be chosen until it fits. Require a fresh press after presentation. Scrolling alone changes
-neither the highlight nor the guard. The editor's `on_vertical_if` scrolls to the new highlight on Up or Down. This
-exception to R-P2EH0 leaves slash-menu choices alone (R-51AQN).
+Require the target button wholly visible and presented in the options viewport of an uncovered, active view for all
+shortcuts above, editor Enter, a focused button's Enter or Space, and clicks. Check again after scrolling, resize or
+reconnect, and after the bar was covered, its window inactive or its surface hidden. A click on a clipped option cannot
+answer, even if the option scrolls into view before release. Consume an otherwise valid answer key for a partly or
+wholly hidden option and scroll to it without answering. Show it in full if it fits. A taller option can be read by
+scrolling but cannot be chosen until it fits. Require a fresh press after presentation. Scrolling alone changes neither
+the highlight nor the guard. The editor's `on_vertical_if` scrolls to the new highlight on Up or Down. This exception to
+R-P2EH0 leaves slash-menu choices alone (R-51AQN).
 
 Only a fresh press answers or moves the highlighted answer. The listener reads the key-down's `is_held` and lets an
 auto-repeat, Alt with a digit included, go on to the editor unanswered, where it types as any held key does. The
@@ -784,6 +790,16 @@ test:tests.rs::a_reconnect_that_reorders_a_requests_answers_restarts_the_guard_a
 test:tests.rs::a_changed_request_restarts_the_guard_and_an_unchanged_redraw_does_not,
 test:tests.rs::ambiguous_requests_and_answers_send_nothing,
 test:tests.rs::the_guard_starts_when_the_request_is_shown_not_drawn,
+test:tests.rs::the_guard_starts_over_when_the_reconnect_card_goes,
+test:tests.rs::the_guard_starts_over_when_an_inert_surface_comes_back,
+test:tests.rs::the_guard_starts_over_when_a_dialog_closes,
+test:tests.rs::the_guard_starts_over_when_the_window_is_active_again,
+test:tests.rs::the_guard_starts_over_when_no_frame_was_drawn_while_inactive,
+test:tests.rs::the_guard_starts_over_when_a_hidden_surface_returns,
+test:tests.rs::a_click_on_the_frame_before_a_cover_answers_nothing,
+test:tests.rs::a_window_pinned_active_answers_though_the_platform_calls_it_inactive,
+test:tests.rs::the_slash_menu_leaves_the_guard_alone,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surfaces_waiting_request_gets_a_new_guard_on_return,
 test:tests.rs::a_request_resolved_and_asked_again_in_one_delivery_is_a_new_request,
 test:transcript.rs::a_second_request_under_a_waiting_id_never_takes_its_record,
 test:transcript.rs::a_waiting_requests_record_outlasts_a_replayed_request_under_its_id,

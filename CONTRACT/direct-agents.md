@@ -50,9 +50,10 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition
   (`/clear` and lost connection in detail).
 - R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options; keys and
-  clicks act only on the shown request and option on the current connection after a 400 ms guard, requiring fresh
-  keypresses (`Alt+1/2/3` with a draft; guard reset and empty-editor rules in detail). An answer key consumed by
-  dictation (R-6VHWT) neither answers nor selects an option.
+  clicks act only on the shown request and option on the current connection after a 400 ms guard measured from an
+  uncovered, visible presentation in an active window, requiring fresh keypresses (`Alt+1/2/3` with a draft; guard
+  reset, visibility and empty-editor rules in detail). An answer key consumed by dictation (R-6VHWT) neither answers nor
+  selects an option.
 - R-ATSYP: Prompts typed in a connected session go straight to the host's single prompt queue and are sent in order once
   the agent is ready or the turn ends (surviving session switches, app restarts, disconnects, and supervisor restarts),
   except that an agent that takes a prompt mid-turn (its harness part says which) gets each one typed while ready and
@@ -292,9 +293,13 @@ The ask bar shows the exact command, path or diff the agent asks about, untrunca
 the bar showed, never on a position the agent may since have reordered.
 
 Keys and clicks apply only to the displayed request and option on the same connection. An ambiguous or stale choice does
-nothing. The 400 ms guard applies to both keys and clicks. It starts again when the request is presented on a new
-connection or a new request, changed action, changed details or changed or reordered answers appear. An unchanged redraw
-leaves the guard alone.
+nothing. The 400 ms guard applies to both keys and clicks. Neither the guard nor the check that an option has been shown
+in full starts while the ask bar is covered (by a reconnect card, an inert dimmed surface, or a focus-taking dialog,
+menu or popover), while the window is inactive, or while the surface is hidden behind another tab or parked out of view.
+Returning to an uncovered, active view restarts the guard and requires each option to be shown again, while keeping the
+highlighted option for an unchanged request. The guard also starts again when the request is presented on a new
+connection or a new request, changed action, changed details or changed or reordered answers appear. An unchanged
+uncovered redraw in an active window leaves the guard alone.
 
 For permission shortcuts and option navigation, an empty editor has neither text nor completed attachments. Alt plus a
 digit can still answer with either in the draft. An answer key consumed by dictation (R-6VHWT) neither answers nor
@@ -305,6 +310,12 @@ Answering by keyboard requires a fresh keypress, including for Alt plus a digit.
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_when_the_reconnect_card_goes,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_when_an_inert_surface_comes_back,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_when_a_dialog_closes,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_when_the_window_is_active_again,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_when_a_hidden_surface_returns,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surfaces_waiting_request_gets_a_new_guard_on_return,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_precedes_permission_answers,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_the_whole_call_it_asks_about,

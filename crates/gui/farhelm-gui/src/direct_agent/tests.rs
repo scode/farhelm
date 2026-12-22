@@ -5418,6 +5418,351 @@ fn the_guard_starts_when_the_request_is_shown_not_drawn(cx: &mut TestAppContext)
     assert_eq!(h.sent(), [answered("r1", "o-once")]);
 }
 
+/// What can come between the user and a waiting request while its surface stays attached. The reconnect card has a
+/// test of its own, since getting it involves a new connection.
+#[derive(Clone, Copy)]
+enum Cover {
+    /// The unavailable host's card, over a surface made inert.
+    Veil,
+    /// A dialog over the whole window.
+    Dialog,
+    /// The window loses the platform's activation.
+    Inactive,
+    /// The ticker's override says inactive, which GPUI's own activation events never announce (R-SF45Q).
+    PinnedInactive,
+    /// A shell tab in front. Parking the session hides the surface through the same call.
+    Tab,
+}
+
+impl Harness<'_> {
+    /// Open an empty dialog over the window, with focus in it.
+    fn open_dialog(&mut self) -> crate::layers::LayerId {
+        let opened = self.cx.update(open_empty_dialog);
+        settle(self.cx);
+        opened
+    }
+
+    /// Put `cover` between the user and the surface, and show the frame that has it. The returned step takes it away
+    /// again, with focus back in the editor where the app would put it, and shows no frame.
+    fn cover(&mut self, cover: Cover) -> Box<dyn FnOnce(&mut Self)> {
+        let inert = |h: &mut Self, inert| {
+            let view = h.view.clone();
+            h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(inert, cx)));
+        };
+        let pinned = |h: &mut Self, active| {
+            h.cx.update(|_, cx| crate::ticker::set_active_override(Some(active), cx));
+            test_support::redraw(h.cx);
+        };
+        let uncover: Box<dyn FnOnce(&mut Self)> = match cover {
+            Cover::Veil => {
+                inert(self, true);
+                Box::new(move |h| {
+                    inert(h, false);
+                    h.choose();
+                })
+            }
+            Cover::Dialog => {
+                let layer = self.open_dialog();
+                Box::new(move |h| {
+                    h.cx.update(|window, cx| crate::layers::close(layer, window, cx));
+                    settle(h.cx);
+                })
+            }
+            Cover::Inactive => {
+                self.cx.deactivate_window();
+                Box::new(|h| {
+                    h.cx.update(|window, _| window.activate_window());
+                    settle(h.cx);
+                })
+            }
+            Cover::PinnedInactive => {
+                pinned(self, false);
+                Box::new(move |h| pinned(h, true))
+            }
+            Cover::Tab => {
+                let view = self.view.clone();
+                self.cx
+                    .update(|_, cx| view.update(cx, DirectAgentView::tab_hidden));
+                self.show(false);
+                Box::new(|h| {
+                    h.show(true);
+                    h.choose();
+                })
+            }
+        };
+        self.present();
+        uncover
+    }
+
+    /// With an answerable request back in view and no frame shown since, `key` must do nothing until a whole
+    /// [`ASK_GUARD`] has passed from the frame that shows it, and must then send `option`.
+    fn answers_only_after_a_new_guard(&mut self, key: &'static str, option: &str) {
+        assert!(
+            test_support::drawn(self.cx, ASK_BAR_ID),
+            "the premise: the bar is drawn again"
+        );
+        keyboard(self, key, false);
+        assert!(
+            self.sent().is_empty(),
+            "the uncovered bar is drawn but not shown yet"
+        );
+        test_support::show_next_frame(self.cx);
+        keyboard(self, key, false);
+        assert!(self.sent().is_empty(), "shown only now");
+        advance(self.cx, ASK_GUARD - Duration::from_millis(1));
+        keyboard(self, key, false);
+        assert!(self.sent().is_empty(), "the guard runs its full length");
+        advance(self.cx, Duration::from_millis(1));
+        keyboard(self, key, false);
+        assert_eq!(self.sent(), [answered("r1", option)]);
+    }
+}
+
+/// Open a dialog that draws nothing and takes focus.
+fn open_empty_dialog(window: &mut Window, cx: &mut gpui::App) -> crate::layers::LayerId {
+    let container = cx.focus_handle();
+    let dialog = crate::layers::Dialog {
+        view: cx.new(|_| gpui::Empty).into(),
+        start: container.clone(),
+        container,
+        subject: None,
+        main_action: None,
+        keeps_focus_on_empty_click: false,
+        returns_to: focus::ReturnTo::Opener,
+        on_dismiss: None,
+        placement: crate::layers::DialogPlacement::Centered,
+        dismiss_on_outside_press: false,
+    };
+    let mark = focus::Mark::take(cx);
+    crate::layers::open_dialog(dialog, &mark, window, cx).expect("the dialog opened")
+}
+
+/// The two ways a cover could spend the guard, checked in an app each.
+///
+/// A request the user already read past its guard, with the second answer highlighted, is covered and uncovered. Enter
+/// must wait out a new guard and then send the highlighted answer, so the cover restarted the guard and kept the pick.
+///
+/// A request that arrives while covered waits there for longer than the guard. `y` must still wait out a whole guard
+/// from the frame that first shows it uncovered.
+fn a_cover_restarts_the_guard(cx: &mut TestAppContext, cover: Cover) {
+    let mut app = cx.new_app();
+    let mut h = harness(&mut app);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    keyboard(&mut h, "down", false);
+    let uncover = h.cover(cover);
+    advance(h.cx, ASK_GUARD * 2);
+    uncover(&mut h);
+    h.answers_only_after_a_new_guard("enter", "o-always");
+    app.quit();
+
+    let mut app = cx.new_app();
+    let mut h = harness(&mut app);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    let uncover = h.cover(cover);
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r1", None,
+    )));
+    h.present();
+    assert_eq!(
+        h.read(|view, _| view.rendered_request().is_some()),
+        !matches!(cover, Cover::Tab),
+        "the premise: the request is drawn behind the cover, except on a hidden surface, which draws nothing"
+    );
+    advance(h.cx, ASK_GUARD * 2);
+    uncover(&mut h);
+    h.answers_only_after_a_new_guard("y", "o-once");
+    app.quit();
+}
+
+/// Why: the guard stands between a key already on its way and an approval nobody read (R-N40W8, R-K1HWE). Under the
+/// unavailable host's card it used to run out unseen, so the first key after the card went could approve.
+///
+/// Spec: [`a_cover_restarts_the_guard`], for the inert surface under that card.
+#[gpui::test]
+fn the_guard_starts_over_when_an_inert_surface_comes_back(cx: &mut TestAppContext) {
+    a_cover_restarts_the_guard(cx, Cover::Veil);
+}
+
+/// Why: closing a dialog hands focus back to the empty editor, where Enter and `y` answer. A user pressing Enter to
+/// leave the dialog can easily press it once more, and a request that arrived behind the dialog must not take that press
+/// (R-N40W8, R-K1HWE).
+///
+/// Spec: [`a_cover_restarts_the_guard`], for a dialog over the window.
+#[gpui::test]
+fn the_guard_starts_over_when_a_dialog_closes(cx: &mut TestAppContext) {
+    a_cover_restarts_the_guard(cx, Cover::Dialog);
+}
+
+/// Why: a request can arrive while the user works in another app. Coming back must give them the guard's time to notice
+/// it before their typing can answer (R-N40W8, R-K1HWE). Both sources of "active" are checked, since the app asks the
+/// ticker, whose override the headless runs pin, and never GPUI alone (R-ARD2Y, R-SF45Q).
+///
+/// Spec: [`a_cover_restarts_the_guard`], for a window that loses activation and for one the override calls inactive.
+#[gpui::test]
+fn the_guard_starts_over_when_the_window_is_active_again(cx: &mut TestAppContext) {
+    a_cover_restarts_the_guard(cx, Cover::Inactive);
+    a_cover_restarts_the_guard(cx, Cover::PinnedInactive);
+}
+
+/// Why: a window behind others may draw nothing until it is back. No draw then sees it inactive, and the one on return
+/// would find the bar uncovered and its old guard spent. Only the activation event can restart the guard there
+/// (R-K1HWE).
+///
+/// Spec: with a request past its guard, the window goes inactive and active again without the surface being drawn in
+/// between. `y` must wait out a whole new guard from the next frame shown, and then answers.
+#[gpui::test]
+fn the_guard_starts_over_when_no_frame_was_drawn_while_inactive(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    advance(h.cx, ASK_GUARD);
+    // Take the surface out of the drawn tree without `tab_hidden`, which would disarm the bar itself. GPUI's test window
+    // redraws on every activation change, so this is what stands in for a window the platform stops drawing.
+    h.show(false);
+    h.cx.deactivate_window();
+    h.cx.update(|window, _| window.activate_window());
+    settle(h.cx);
+    h.show(true);
+    h.choose();
+    h.answers_only_after_a_new_guard("y", "o-once");
+}
+
+/// Why: a surface behind a shell tab isn't drawn, so no draw can notice that the request left the screen. Its guard used
+/// to run on, and the first key after the switch back could approve before the bar was even shown (R-N40W8, R-K1HWE).
+///
+/// Spec: [`a_cover_restarts_the_guard`], for a surface hidden and drawn again.
+#[gpui::test]
+fn the_guard_starts_over_when_a_hidden_surface_returns(cx: &mut TestAppContext) {
+    a_cover_restarts_the_guard(cx, Cover::Tab);
+}
+
+/// Why: a reattach brings the waiting request back in its snapshot, but the reconnect card stays up until the catch-up
+/// ends, which can take seconds. The request used to be drawn and its guard spent behind the card, so a key could
+/// approve it the moment the card went (R-N40W8, R-K1HWE).
+///
+/// Spec: with the second answer of a waiting request highlighted, the link drops and a new connection's snapshot holds
+/// the same request. The bar is drawn and shown under the card for longer than the guard. Once the catch-up ends, Enter
+/// waits out a whole new guard and then sends the highlighted answer.
+#[gpui::test]
+fn the_guard_starts_over_when_the_reconnect_card_goes(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let ask = three_way_ask("r1", None);
+    h.attach(snapshot(Vec::new(), turn_one(), vec![ask.clone()]));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    keyboard(&mut h, "down", false);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.fake().attach();
+    h.fake()
+        .output(snapshot(Vec::new(), turn_one(), vec![ask.clone()]));
+    h.present();
+    assert!(
+        h.read(|view, _| view.reconnecting() && view.rendered_request() == Some(&ask)),
+        "the premise: the new connection's request is drawn behind the card"
+    );
+    advance(h.cx, ASK_GUARD * 2);
+    h.fake().replay_complete();
+    settle(h.cx);
+    assert!(h.read(|view, _| view.is_live() && !view.reconnecting()));
+    h.answers_only_after_a_new_guard("enter", "o-always");
+}
+
+/// Why: a click goes to the controls of the last frame drawn, so one can land on an answer after a dialog opened or the
+/// window went inactive but before either reached the screen. The check at the press has to ask about the cover itself,
+/// not rely on the draw that will notice it (R-K1HWE, R-TS3VJ).
+///
+/// Spec: with a request past its guard, a click on its first answer sends nothing when a dialog opens in the same update,
+/// just before the click, and nothing when the window turns inactive the same way. Without either it answers.
+#[gpui::test]
+fn a_click_on_the_frame_before_a_cover_answers_nothing(cx: &mut TestAppContext) {
+    for cover in [Some(Cover::Dialog), Some(Cover::PinnedInactive), None] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot(
+            Vec::new(),
+            turn_one(),
+            vec![three_way_ask("r1", None)],
+        ));
+        advance(h.cx, ASK_GUARD);
+        let at = option_node(&test_support::frame(h.cx), 0).bounds.center();
+        h.cx.update(|window, cx| {
+            let mut dialog = None;
+            match cover {
+                Some(Cover::Dialog) => dialog = Some(open_empty_dialog(window, cx)),
+                Some(_) => crate::ticker::set_active_override(Some(false), cx),
+                None => {}
+            }
+            test_support::click_before_redraw(at, window, cx);
+            // The old frame's button took focus from the dialog, which the harness rightly refuses to see in a drawn
+            // frame. The answer was sent or refused during the click, so the dialog has done its part.
+            if let Some(dialog) = dialog {
+                assert!(crate::layers::focus_layer_open(window, cx));
+                crate::layers::close(dialog, window, cx);
+            }
+        });
+        settle(h.cx);
+        let expected = match cover {
+            Some(_) => Vec::new(),
+            None => vec![answered("r1", "o-once")],
+        };
+        assert_eq!(h.sent(), expected);
+        app.quit();
+    }
+}
+
+/// Why: headless Mutter calls every window inactive for good (R-ARD2Y). A guard that asked GPUI would never start there,
+/// and the end-to-end runs could answer no request at all. They pin the ticker's override instead (R-SF45Q).
+///
+/// Spec: in a window GPUI reports inactive with the override pinned active, a request's first answer can be clicked once
+/// the guard has passed.
+#[gpui::test]
+fn a_window_pinned_active_answers_though_the_platform_calls_it_inactive(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.cx.update(|_, cx| crate::ticker::set_active_override(Some(true), cx));
+    h.cx.deactivate_window();
+    assert!(!h.cx.update(|window, _| window.is_window_active()));
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    advance(h.cx, ASK_GUARD);
+    h.click_option(0);
+    assert_eq!(h.sent(), [answered("r1", "o-once")]);
+}
+
+/// Why: the slash menu opens over a draft and takes no focus, so the user still sees the whole request beside it.
+/// Treating it as a cover would make Alt with a digit wait again each time a `/` is typed (R-RWZ0K, R-N40W8).
+///
+/// Spec: with a request past its guard, typing `/` opens the menu, and Alt+2 at once answers with the second option.
+#[gpui::test]
+fn the_slash_menu_leaves_the_guard_alone(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    h.cx.simulate_input("/");
+    settle(h.cx);
+    assert!(h.menu_open(), "the premise: the slash menu is open");
+    keyboard(&mut h, "alt-2", false);
+    assert_eq!(h.sent(), [answered("r1", "o-always")]);
+}
+
 /// Why: the supervisor answers the first waiting request with the ID an answer names, and the first option with the
 /// option ID, so an ID two requests or two answers share can approve something other than what the user chose. Such a
 /// choice must do nothing, and the request's history line must name the request the bar showed (R-N40W8).
