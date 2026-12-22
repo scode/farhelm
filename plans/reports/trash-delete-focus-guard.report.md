@@ -83,3 +83,78 @@ Skipped:
 - Spec-compliance review: reviewed clean by one reviewer, then corrected locally: two comments used an old name for part
   of the dialog. No rule changed. The reviewer agreed that holding the button longer than the plan says fits the rules.
 - User-facing text review: skipped, because no text shown in the app changed.
+
+### Landing
+
+#### What else landed
+
+This plan landed in the same round as the rules for the marked-session questions (`bulk-modal-failed-run-spec`, #5952),
+directly above it. That plan changes no code. Since this one branched, main had also gained:
+
+- Settings switches that act only on the value on screen (`settings-consent-switches-presentation`, #5944);
+- a **Replace with** question that keeps the failed agent it was asked about (`replace-with-failed-run-pin`, #5945);
+- Settings help that says which launches the folder-trust switches cover (`agent-trust-scope-disclosure`, #5946);
+- a recipe list that shows hidden characters in recipe summaries (`settings-recipes-summary-escape`, #5947);
+- no automatic Enter when you type right after sending a voice prompt (`terminal-voice-drain-guard`, #5948);
+- a longer time limit for fetching the agents' own records (#5949).
+
+None of them touches the Trash dialog. #5944 uses the same mechanism as this plan, which makes a control ignore a press
+until it has been shown, and did not change it.
+
+The rebase had conflicts only in the triage records and the review queue's index. Every plan's entry was kept.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased change and was clean. A separate code review found one problem, which the
+landing fixed.
+
+**A question that disappears by itself could leave focus on a Delete.** Say focus is on one checkout's **Delete**, and
+you click **Delete all on** for another host. If that host's trash is then emptied from another window, or the host is
+removed, the question goes away. Focus has to move somewhere, and with this plan's change it could land on that
+**Delete**, which deletes for good without asking. An Enter meant for the question, pressed after the 0.7-second pause,
+would then delete that checkout. Before this plan, focus could not land there. The fix restores that: when a question
+disappears by itself, focus moves to another control in the dialog and does not jump to that **Delete** after the pause.
+Canceling or closing the question yourself still returns focus at once, as the report says.
+
+A new test covers this for both an emptied and a removed host, and it fails without the fix. A second, smaller review of
+the fix was clean.
+
+The executor's report otherwise still stands, except that the plan now adds six tests, not five.
+
+#### Checks
+
+Checks run now, on Linux, on the round's two plans together (commit abf6cd12). The landing's fix to the Trash dialog
+came after them, and what was run again for it (commit 253f08ee) is listed below.
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`, in two halves at the same time
+  on two boat sandboxes: 4866 passed in all (runs a0bd9de5-5db4-4c7d-a18d-d0f7eab682fa and
+  8548458b-eb64-459c-a4a4-5305cdaf336c). The 4 other tests in the suite are ignored by design.
+- `python3 scripts/check-gui-goldens.py` for every Trash scene: all still match their pictures (run
+  ba82f79b-cac2-4ac1-85ca-63a028156ce1).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed, on a third boat sandbox.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py` and `python3 -B scripts/test-gui-agent.py`
+  passed.
+
+Run again after the landing's fix:
+
+- The Trash tests, the new one included, with the same `cargo nextest` command and the filter `test(trash)`, on a boat
+  sandbox: 68 passed (run d7e3e56c-3501-4c13-8539-183971db9193). With the fix taken out, the new test fails, as it
+  should (run 1e911b1f-b21d-4734-842e-5e8ab39fa463).
+- The workspace clippy command, formatting, the check for fixed sleeps in tests and `scripts/spec-for check`: passed.
+- The Trash pictures, one of which shows the dialog after a host with an open question is removed: all still match (run
+  161669d4-991a-4089-b5a0-3dbf7c33b2c1).
+- Not run again: the rest of the suite, because the fix is one line that only matters when a Trash question disappears
+  by itself.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's records are not edited, so they were left alone. This round's entries are clean.
+
+Skipped:
+
+- The helm, supervisor and end-to-end tests, because the round's only code change is in the desktop app's Trash dialog.
+- A macOS run, because the landing's checks run on Linux only. The Trash tests switch on the macOS click behavior
+  directly.
+- On-demand CI. Landing does not require it.
