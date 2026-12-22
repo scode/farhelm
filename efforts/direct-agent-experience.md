@@ -1154,6 +1154,37 @@ If we get an opportunity to ask Anthropic, ask whether this exact SDK design req
 differs for CLI-only use, whether we may distribute the SDK helper without the CLI and what SDK/executable version skew
 they support. Record the scope of any answer here.
 
+### Required account risk decision
+
+The maintainer decides whether Farhelm can offer direct Claude. The person whose subscription is at stake then decides
+whether to use it. Neither decision substitutes for the other or overrides Anthropic's terms.
+
+Before opening a subscription-backed SDK session, show a dialog in Farhelm identifying the destination and the Claude
+login the user is about to use, to the extent the documented interface permits. Explain the uncertainty in the dialog
+itself. Link to Anthropic's legal and SDK guidance for the details. Here's a draft for planning.
+
+> **Use your Claude subscription with direct Claude?**
+>
+> Farhelm uses Anthropic's Agent SDK to run your installed Claude Code with your existing sign-in. Anthropic allows
+> subscription sign-in to the unmodified CLI, but restricts how third-party apps can offer subscription access. We
+> believe this use fits the rules. Anthropic hasn't confirmed that for Farhelm. If it disagrees, it could restrict or
+> suspend your account. You can still use Claude Code in a terminal instead.
+>
+> **Cancel** · **I accept the risk to my account**
+
+Require an explicit choice by the user. Default to Cancel. Dismissing the dialog leaves the draft intact and starts
+nothing. Never switch to API billing or send the prompt elsewhere. Keep this decision separate from workspace trust,
+tool permissions and approval of an agent-requested launch.
+
+Enforce the decision at the shared launch boundary before starting Query, including cold resume, which can start work
+without a prompt. Cover GUI and CLI launches, templates, clones, replacements and agent requests. No flag, saved
+template or agent can accept for the user. If the user can't be asked and no applicable acceptance exists, refuse with
+instructions for completing the decision in Farhelm. Reattaching to the same running process isn't a new launch.
+
+Settle how long to remember acceptance during planning. Never reuse it across accounts, destinations or a material
+change to the disclosed risk. If the documented interface can't reliably distinguish accounts without keeping
+credentials or exposing private account details, ask again on each new process.
+
 ### Subscription preflight if approved
 
 Use the user's destination installation and existing login. Don't start a login flow, handle a token, request a new
@@ -1583,6 +1614,11 @@ I'd plan the first two pieces together without waiting for private correspondenc
 provider for that work. The usual opt-in for real harness tests still applies. Resolve distribution rights and the
 maintainer's release decision before shipping. Refresh against the then-current Codex and ACP drivers before deciding
 what can be shared.
+
+**Required when scheduling.** Include the [account risk dialog](#required-account-risk-decision) and enforcement in the
+first plan that enables subscription-backed launches, or make it an explicit prerequisite. Don't defer it to UI polish.
+Test cancellation, account changes and unattended launches. Verify that no query starts or resumes without applicable
+consent, that explicit acceptance permits the intended launch and that terminal Claude is unaffected.
 
 1. **Supported launch profile.** Prove or rule out one trusted host profile through the real wrapper with a local
    scripted provider. Exercise cold startup with no prompt, trust off with inert hook and MCP markers, all settings
