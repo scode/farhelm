@@ -227,7 +227,7 @@
 //! The view's own focus handle
 //! is no tab stop (see "Focus"). A press on the transcript still sends focus to the editor, since the
 //! innermost focus target under a press wins and the transcript's own is the view's handle. Group headings,
-//! drawer heads and body previews toggle by click only. None adds a tab stop between the editor and transcript.
+//! drawer heads, body previews and links' labels toggle by click only. None adds a tab stop between the editor and transcript.
 //!
 //! ## Links
 //!
@@ -753,6 +753,7 @@ pub(super) fn control_id(
     let kind = match drawer.key {
         FoldKey::Recording(_) => "recording",
         FoldKey::Group(_) => "group",
+        FoldKey::Line(_) => "line",
         FoldKey::Full(_) => "body",
         FoldKey::Tool(_) | FoldKey::Thought { .. } => "head",
     };
@@ -5332,59 +5333,88 @@ const CODE_SPAN: theme::Token = theme::TERMINAL.ansi[11];
 /// host value escaped by the host-text element. What the row draws and what a copy of it holds
 /// ([`HostSentence::shown_text`]) are both the sentence.
 ///
-/// A Markdown line is one host value. Run the link recognizers and the escape check on the same text the user can
-/// copy, after removing the markers. The app's words separate distinct host values and never offer links.
+/// Names include the expanded destinations even when the drawn and copied line only shows labels.
+/// In either form, contiguous Markdown runs share escaping and link recognition across style boundaries.
 fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTarget>) {
-    let mut found = Vec::new();
     let mut sentence = HostSentence::new(id);
     if !row.prefix.is_empty() {
         sentence = sentence.text(row.prefix);
     }
-    let mut host = |sentence: HostSentence, text: &str, styles: Vec<_>| {
-        links::linked(
-            sentence,
-            &HostText::from_host(text),
-            |sentence, value| {
-                if styles.is_empty() {
-                    sentence.host(value)
-                } else {
-                    sentence.emphasized(value, styles)
-                }
-            },
-            index,
-            &mut found,
-        )
-    };
+    let mut markdown = None;
+    let open = row.line.as_ref().is_some_and(|(_, open)| *open);
     sentence = match &row.text {
         RowText::App(words) => sentence.text(words.clone()),
-        // The basename by itself could resolve to an unrelated file in the session's directory.
-        RowText::Recording { path, duration_ms } => recording_label(sentence, path, *duration_ms),
-        RowText::Host(text) => host(sentence, text, Vec::new()),
+        // The basename by itself could resolve to an unrelated file in the session's directory,
+        // so the header never goes through link recognition (R-NFHM0).
+        RowText::Recording { path, duration_ms } => {
+            return (recording_label(sentence, path, *duration_ms), Vec::new());
+        }
+        RowText::Host(text) => sentence.host(&HostText::from_host(text.as_str())),
         RowText::Markdown(spans) => {
-            let mut line = String::new();
-            let mut styles = Vec::with_capacity(spans.len());
-            for span in spans {
-                let (text, emphasis) = match span {
-                    Span::Plain(text) => (
-                        text,
-                        (row.block == Block::Heading).then_some(Emphasis::Strong),
-                    ),
-                    Span::Strong(text) => (text, Some(Emphasis::Strong)),
-                    Span::Code(text) => (text, Some(Emphasis::Tinted(CODE_SPAN))),
-                };
-                line.push_str(text);
-                styles.push((text.chars().count(), emphasis));
+            let heading = row.block == Block::Heading;
+            if row.line.is_some() && !open {
+                let (expanded, _) = markdown_line(sentence.clone(), spans, heading, true);
+                sentence = sentence.named_by_expansion(&expanded);
             }
-            host(sentence, &line, styles)
+            let (drawn, parts) = markdown_line(sentence, spans, heading, open);
+            markdown = Some(parts);
+            drawn
         }
     };
     if let Some((words, suffix)) = &row.suffix {
         sentence = sentence.text(*words);
         if let Some(suffix) = suffix {
-            sentence = host(sentence, suffix, Vec::new());
+            sentence = sentence.host(&HostText::from_host(suffix.as_str()));
         }
     }
-    (sentence, found)
+    links::linked(sentence, index, markdown.as_deref())
+}
+
+/// Only app punctuation separates host values. In an open line each prose part ends with a
+/// label and the next part is its complete destination, so even RTL text stays within the
+/// parentheses. Keep one style entry per span for the hit regions in `links::linked`.
+fn markdown_line(
+    mut sentence: HostSentence,
+    spans: &[Span],
+    heading: bool,
+    open: bool,
+) -> (HostSentence, Vec<links::MarkdownPart<'_>>) {
+    let dim = theme::TERMINAL.ansi[7];
+    let mut parts = Vec::new();
+    let mut first = 0;
+    let mut line = String::new();
+    let mut styles = Vec::new();
+    for (i, span) in spans.iter().enumerate() {
+        let style = Emphasis {
+            strong: span.strong || (heading && !span.code),
+            italic: span.italic,
+            tint: if span.target.is_some() {
+                Some(theme::TERMINAL.ansi[12])
+            } else {
+                span.code.then_some(CODE_SPAN)
+            },
+        };
+        line.push_str(&span.text);
+        styles.push((span.text.chars().count(), Some(style)));
+        if open && let Some(target) = &span.target {
+            parts.push(links::MarkdownPart::Prose(&spans[first..=i]));
+            parts.push(links::MarkdownPart::Destination);
+            first = i + 1;
+            sentence = sentence
+                .emphasized(
+                    &HostText::from_host(std::mem::take(&mut line)),
+                    std::mem::take(&mut styles),
+                )
+                .tinted_text(" (", dim)
+                .host(&HostText::from_host(target.as_str()))
+                .tinted_text(")", dim);
+        }
+    }
+    if !line.is_empty() {
+        parts.push(links::MarkdownPart::Prose(&spans[first..]));
+        sentence = sentence.emphasized(&HostText::from_host(line), styles);
+    }
+    (sentence, parts)
 }
 
 /// Measure escaped text once at the compact button's size. Repeated sizing probes on an entire list of
@@ -5571,6 +5601,21 @@ impl DirectAgentView {
         cx.notify();
     }
 
+    /// Reflow can put a different link under the same pointer, even on another row.
+    /// The opening click must never authorize that link (R-Z6HX9).
+    pub(super) fn toggle_line(
+        &mut self,
+        key: &super::transcript::FoldKey,
+        open: bool,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.selection = None;
+        self.links.line_toggled(at, cx);
+        self.transcript.toggle(key, open);
+        cx.notify();
+    }
+
     /// One transcript row: the gutter mark, the row's sentence ([`sentence`]), and its stat and time right-aligned, on
     /// the selection's tint when selected and a faint well inside a code block, with the row's links as drawn. A press
     /// starts a row selection; a drawer's head folds or opens its drawer on a click, but not at the end of a drag and
@@ -5600,8 +5645,8 @@ impl DirectAgentView {
             .drawer
             .as_ref()
             .filter(|head| matches!(head.key, super::transcript::FoldKey::Recording(_)));
-        // The recording's control announces the sentence together with its disclosure state.
-        let title_sentence = if recording.is_some() {
+        // A recording's or a line's control announces the sentence together with its disclosure state.
+        let title_sentence = if recording.is_some() || row.line.is_some() {
             sentence.clone().named_by_parent()
         } else {
             sentence.clone()
@@ -5784,59 +5829,112 @@ impl DirectAgentView {
                 }),
             )
             .child(line);
-        let element = match row.drawer.clone() {
-            Some(drawer) => {
-                let help: SharedString = match &drawer.key {
-                    super::transcript::FoldKey::Full(_) if drawer.open => format!(
-                        "Show only the first {} lines",
-                        super::transcript::DRAWER_LINES
-                    )
-                    .into(),
-                    super::transcript::FoldKey::Full(_) => "Show every line".into(),
-                    super::transcript::FoldKey::Group(_) => {
-                        "Show or hide individual tool calls".into()
-                    }
-                    _ => DRAWER_HELP.into(),
-                };
-                let id = control_id(DRAWER_ID, &drawer);
-                // Through the shared click filter like every control (R-CEG08), although the head never takes
-                // focus today, so a key's synthetic click cannot reach it.
-                let head = activate_on_click(
-                    div()
-                        .id(ElementId::Name(id.clone()))
-                        .when_some(recording, |head, state| {
-                            let suffix = if state.open {
-                                ", expanded"
-                            } else {
-                                ", collapsed"
-                            };
-                            head.role(Role::Label)
-                                .aria_label(sentence.clone().text(suffix).accessible_name())
-                        })
-                        .debug_selector(move || format!("{DRAWER_ID}-{index}"))
-                        .cursor_pointer(),
-                    Some(Rc::new(cx.listener(
-                        move |view, event: &gpui::ClickEvent, _, cx| {
-                            // A hidden row has lost its link probes. Don't mistake a late click on a link for a
-                            // click to fold the drawer. A selection drag also leaves the drawer alone.
-                            if !view.links.row_drawn(index)
-                                || view.selected_rows().is_some()
-                                || view.links.on_link(index, event.position())
-                            {
-                                return;
-                            }
-                            // No selection to drop: the guard above returned while there was one. A selection made
-                            // later is checked against the changed rows by `refresh_rows`. The row's own drawn state
-                            // goes with the key, so the click flips the drawer it landed on.
-                            view.toggle_drawer(&drawer, cx);
-                        },
-                    ))),
+        let element = if let Some((key, open)) = row.line.clone() {
+            let id = row_id("direct-agent-line", row);
+            let help = if open {
+                "Hide link destinations"
+            } else {
+                "Click a label to show link destinations"
+            };
+            let control = activate_on_click(
+                div()
+                    .id(id.clone())
+                    .role(Role::Button)
+                    .aria_label(sentence.accessible_name())
+                    .when(open && self.links.line_help(index, open), |line| {
+                        line.cursor_pointer()
+                    }),
+                Some(Rc::new(cx.listener(
+                    move |view, event: &gpui::ClickEvent, _, cx| {
+                        if view.inert
+                            || !view.links.row_drawn(index)
+                            || view.selected_rows().is_some()
+                        {
+                            return;
+                        }
+                        if let gpui::ClickEvent::Mouse(click) = event
+                            && !view.links.toggles_line(index, click.down.position, open)
+                        {
+                            return;
+                        }
+                        if view.links.toggles_line(index, event.position(), open) {
+                            view.toggle_line(&key, open, event.position(), cx);
+                        }
+                    },
+                ))),
+            )
+            .child(line);
+            // Don't offer the line's tooltip over a file or loopback disclosure. The
+            // painted probe tells us which part of a wrapped line the pointer is over.
+            if self.links.line_help(index, open) {
+                with_hover_help(
+                    control,
+                    &id,
+                    &HoverHelp::tooltip(help),
+                    true,
+                    None,
+                    window,
+                    cx,
                 )
-                .child(line);
-                with_hover_help(head, &id, &HoverHelp::tooltip(help), true, None, window, cx)
-                    .into_any_element()
+            } else {
+                control
             }
-            None => line.into_any_element(),
+            .into_any_element()
+        } else {
+            match row.drawer.clone() {
+                Some(drawer) => {
+                    let help: SharedString = match &drawer.key {
+                        super::transcript::FoldKey::Full(_) if drawer.open => format!(
+                            "Show only the first {} lines",
+                            super::transcript::DRAWER_LINES
+                        )
+                        .into(),
+                        super::transcript::FoldKey::Full(_) => "Show every line".into(),
+                        super::transcript::FoldKey::Group(_) => {
+                            "Show or hide individual tool calls".into()
+                        }
+                        _ => DRAWER_HELP.into(),
+                    };
+                    let id = control_id(DRAWER_ID, &drawer);
+                    // Through the shared click filter like every control (R-CEG08), although the head never takes
+                    // focus today, so a key's synthetic click cannot reach it.
+                    let head = activate_on_click(
+                        div()
+                            .id(ElementId::Name(id.clone()))
+                            .when_some(recording, |head, state| {
+                                let suffix = if state.open {
+                                    ", expanded"
+                                } else {
+                                    ", collapsed"
+                                };
+                                head.role(Role::Label)
+                                    .aria_label(sentence.clone().text(suffix).accessible_name())
+                            })
+                            .debug_selector(move || format!("{DRAWER_ID}-{index}"))
+                            .cursor_pointer(),
+                        Some(Rc::new(cx.listener(
+                            move |view, event: &gpui::ClickEvent, _, cx| {
+                                // A hidden row has lost its link probes. Don't mistake a late click on a link for a
+                                // click to fold the drawer. A selection drag also leaves the drawer alone.
+                                if !view.links.row_drawn(index)
+                                    || view.selected_rows().is_some()
+                                    || view.links.on_link(index, event.position())
+                                {
+                                    return;
+                                }
+                                // No selection to drop: the guard above returned while there was one. A selection made
+                                // later is checked against the changed rows by `refresh_rows`. The row's own drawn state
+                                // goes with the key, so the click flips the drawer it landed on.
+                                view.toggle_drawer(&drawer, cx);
+                            },
+                        ))),
+                    )
+                    .child(line);
+                    with_hover_help(head, &id, &HoverHelp::tooltip(help), true, None, window, cx)
+                        .into_any_element()
+                }
+                None => line.into_any_element(),
+            }
         };
         (
             element,

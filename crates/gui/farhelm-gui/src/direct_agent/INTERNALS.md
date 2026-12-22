@@ -16,8 +16,9 @@ links are found and followed.
 
 **The transcript**
 
-- R-W4Y0S: Manual folds and full-body expansion survive updates and reattachment. Group folds follow surviving calls
-  across trims and snapshot cuts independently of drawer folds (exceptions after lost output in detail).
+- R-W4Y0S: Manual folds, full-body expansion and lines opened to their full text survive updates and reattachment. A
+  growing line closes unless its new text already has an open fold. Identical lines share a fold. Group folds follow
+  surviving calls across trims and snapshot cuts independently of drawer folds (exceptions after lost output in detail).
 - R-Q76YA: Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets; upward scroll clears);
   otherwise preserve the reader's row and count appended rows on `↓ N new lines`, excluding folds, expansion and
   regrouping (gaps in detail).
@@ -31,8 +32,8 @@ links are found and followed.
   inert surface keeps none.
 - R-7Q1B1: Transcript, permission details and the upload strip each have a named scroll stop; Shift+Tab from the editor
   reaches the transcript (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor. Fold rows, group
-  headers, body toggles and the surface handle are not tab stops. Overflowing answers scroll from their buttons even
-  while busy. Only fully visible, presented options can answer.
+  headers, body toggles, link labels and the surface handle are not tab stops. Overflowing answers scroll from their
+  buttons even while busy. Only fully visible, presented options can answer.
 
 **The slash-command menu**
 
@@ -71,10 +72,12 @@ links are found and followed.
 **Links**
 
 - R-NFHM0: Beyond R-Z6HX9/R-99F5K, match links across styled host text (excluding recording headers, escapes, ambiguous
-  fragments and every link in a cut folded row) via painted `TextProbe` layout. Clicks require one undisturbed primary
-  press/release on the same link, with its disclosure visible when it has one; a clamped self-covering display is held
-  back like a terminal's (R-8CCXS), and a refused click's explanation is raised above approval cards while its link is
-  held back (cancellation, hold and tunnel rules in detail).
+  fragments, anything touching a label that opens a line and every link in a cut folded row) via painted `TextProbe`
+  layout. Require a whole disclosed target except for a path's `:line` suffix. A link moved under the pointer by a line
+  toggle gets no hover, check or click until the pointer moves. Clicks require one undisturbed primary press/release on
+  the same link, with its disclosure visible when it has one. A clamped self-covering display is held back like a
+  terminal's (R-8CCXS), and a refused click's explanation is raised above approval cards while its link is held back
+  (cancellation, hold and tunnel rules in detail).
 
 ## Rules
 
@@ -194,8 +197,12 @@ surviving member carries it through regrouping, a local trim or a snapshot cut. 
 drawer or group. Split at conflicting choices. A group toggle acts on the clicked group even where R-5B6V2 allows a
 shared ID. Across a snapshot, match repeated IDs from the newest end.
 
+A reply line opened to its full text (R-Z6HX9) has a fold of its own, keyed by its source text. Identical lines open and
+close together. When the line grows it takes the new text's fold, closed by default.
+
 enforced_by: test:tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
 test:transcript.rs::recordings_keep_their_folds_and_scroll_anchors,
+test:transcript.rs::a_link_line_stays_open_across_replay_until_it_grows,
 test:transcript.rs::a_late_finish_respects_conflicting_group_and_individual_folds,
 test:transcript.rs::a_reused_id_does_not_toggle_another_group,
 test:transcript.rs::appended_members_remember_their_group_across_a_snapshot_cut,
@@ -370,9 +377,9 @@ The surface's own focus handle is the programmatic home that R-40VYY hands on to
 hand Shift+Tab straight back to the editor and trap it there.
 
 From the editor, Shift+PageUp and Shift+PageDown scroll the transcript as they scroll a terminal's scrollback, so a
-keyboard user can read back without leaving the prompt. Drawer folds, exploration group headers and the `… N more lines`
-expansion and collapse controls are click-only, with hover help. Making each a tab stop could put hundreds of stops
-between the editor and the rest of the window.
+keyboard user can read back without leaving the prompt. Drawer folds, exploration group headers, the `… N more lines`
+expansion and collapse controls and the lines a link label opens are click-only, with hover help. Making each a tab stop
+could put hundreds of stops between the editor and the rest of the window.
 
 enforced_by: test:tests.rs::tab_reaches_the_transcript_and_the_scroll_keys_scroll_it,
 test:tests.rs::ask_arrows_reveal_the_pick_and_enter_checks_it_after_reconnect_and_resize,
@@ -905,6 +912,13 @@ a hover, check or click. Judge that from the painted layout. The ask bar's copy 
 The file name in a recording's header, open or closed, offers no link (R-MQKCY). It could resolve to another file in the
 session's directory. Apply the usual link rules to the full path inside.
 
+A label that differs from its target is a control that opens the line. No link may contain or touch it. A target spelled
+out in an opened line is a link only if the recognizer accepts all of it, apart from a `:line` suffix. Opening or
+closing a line holds back whatever link lands under the pointer until the pointer moves. It gets no hover or check, and
+a click there does nothing, without a refusal. Neither rebuilding the row nor pressing a key ends this hold. This keeps
+the second click of a double-click from following a link the first click just moved into place. Otherwise, in an opened
+line, a click on a live link belongs to the link and a click anywhere else closes the line.
+
 The pointer is mapped to a link by the row's drawn text itself (`TextProbe`: the GPUI text layout of the last painted
 frame), never by measuring the monospace face, so wrapping and emphasis cannot shift a link from where it is drawn. A
 probe answers nothing until its row has been painted. A hover is the row, the link's number in the row and what it does;
@@ -912,10 +926,11 @@ a redraw in which the row does not hold that link at that number ends it. The di
 belong to that hovered copy, so another copy of the same address gets its own display. Scrolling, following new output
 and rows rebuilt in place move text under a pointer that has not moved, so after every paint, while the pointer rests
 over the transcript with no press or selection drag under way, the hover is looked up again where the pointer is: a link
-that moved away loses its hover and its display, and one that moved under the pointer gains them (R-Q76YA's scrolling is
-untouched). The same link found again keeps its hover, its check and any hold.
+that moved away loses its hover and its display, and one that moved under the pointer gains them unless opening or
+closing a line put it there (R-Q76YA's scrolling is untouched). The same link found again keeps its hover, its check and
+any hold.
 
-A click needs one primary press and its matching release on the same link. The press also starts a row selection.
+A link click needs one primary press and its matching release on the same link. The press also starts a row selection.
 Another press or a release of a different button anywhere in the window cancels both the pending click and the
 unfinished selection. So does the set choosing a shell tab, which also withdraws the row probes until the next draw, so
 a press dispatched to the old frame starts nothing. A completed selection survives the switch while its rows stay the
@@ -954,6 +969,9 @@ top overlay, hidden while the surface is inert.
 
 enforced_by: test:tests.rs::a_printed_web_address_opens_on_click,
 test:tests.rs::a_recording_copies_only_what_it_discloses,
+test:tests.rs::a_label_discloses_its_escaped_target_without_opening_it,
+test:tests.rs::opening_and_closing_a_line_hold_back_the_link_under_the_pointer,
+test:tests.rs::a_printed_url_keeps_its_underscores_on_click, test:tests.rs::only_whole_disclosed_targets_link,
 test:tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
 test:tests.rs::markdown_styles_do_not_cut_web_addresses_or_paths_short,
 test:tests.rs::a_cmd_click_needs_the_whole_unescaped_markdown_address,

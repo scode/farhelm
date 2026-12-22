@@ -6,14 +6,15 @@
 //! so its host check, disclosure, click, refusals, download and copy are the ones `CONTRACT/file-links.md` describes
 //! for a terminal. This module only maps the pointer to a link and back, through each row's [`TextProbe`].
 //!
-//! - **Only unescaped host text links.** [`HostText::plain_stretches`] checks a whole Markdown line at once. Even
+//! - **Only unescaped host text links.** [`crate::host_text::HostText::plain_stretches`] checks each uninterrupted host value. Even
 //!   across a style change a link never contains or touches an escape (R-07RYQ), and an address hidden behind a
 //!   `<U+…>` stays plain text.
 //! - **An ordinary web address opens on click.** The printed address is the target, so it needs no destination
 //!   display (R-2VP7A). The click opens it through the platform opener, as a terminal's intercepted link click does.
 //!   The Terminal settings' link-click choice is about which of Farhelm and a terminal program gets a
-//!   click (R-VSRPH, R-MMYJW), and there is no program here to give it to. The transcript has no program hyperlinks, so
-//!   no label can differ from its target and no mismatch warning arises.
+//!   click (R-VSRPH, R-MMYJW), and there is no program here to give it to. A Markdown label with a different
+//!   destination is only a disclosure control (R-Z6HX9). Neither its text nor anything touching it is actionable.
+//!   Opening or closing the line holds back a link moved under a stationary pointer, silently.
 //! - **A loopback address in a remote session offers a tunnel, on a Mac, as in a terminal** (R-EAST9, R-Z6HX9,
 //!   R-99F5K). The session's tunnels, which its terminals share ([`Tunnels`]), are read as a terminal reads them
 //!   ([`tunnels::follow_loopback_hover`]), and the hover shows the terminal's destination display ([`DisclosureView`])
@@ -58,7 +59,7 @@ use gpui::{
 use super::view::DirectAgentView;
 use crate::actions::THIS_PLATFORM;
 use crate::focus::Mark;
-use crate::host_text::{HostSentence, HostText, TextProbe};
+use crate::host_text::{HostSentence, TextProbe};
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::terminal::attached::CLICK_JITTER;
 use crate::terminal::disclosure::{
@@ -96,56 +97,111 @@ pub(super) enum LinkTarget {
     /// The exact text [`web_target`] accepted. The terminal and the helm count these UTF-8 bytes for the
     /// tunnel limit (R-NFHM0). Percent encoding can make a path longer, and resolving `..` can make it shorter.
     Web(String),
+    /// A hit on a disclosure belongs to the line control. There is no destination to check or follow.
+    Label,
     /// A printed path, checked and acted on by the file links.
     File(LinkRange),
 }
 
-/// Append a complete host value and record its links in `found` in drawing order. A link has one hit region and
-/// one underline even when it spans several Markdown styles. A path's [`LinkRange::Span`] is keyed by `row` and
-/// its byte range in [`HostSentence::shown_text`], which includes any app words before the value.
-///
-/// A printed address that the strict rule refuses ([`web_target`]) is no link at all: it is drawn, but neither
-/// underlined nor opened, as a terminal row's is.
+/// Identify destinations where the sentence is built. A partial match in a destination
+/// must never become a live link, even if the layout of the surrounding prose changes.
+pub(super) enum MarkdownPart<'a> {
+    Prose(&'a [super::transcript::Span]),
+    Destination,
+}
+
+/// Match Markdown as one displayed line, including the app's separators in the length limit. A
+/// match must belong to one host value. The other rows retain their independent host values (e.g.
+/// the two sides of an answered request), so app words can't affect their recognition.
 pub(super) fn linked(
-    sentence: HostSentence,
-    value: &HostText,
-    append: impl FnOnce(HostSentence, &HostText) -> HostSentence,
+    mut sentence: HostSentence,
     row: usize,
-    found: &mut Vec<LinkTarget>,
-) -> HostSentence {
-    let mut kinds = Vec::new();
-    let stretches = value.plain_stretches(|text| {
-        kinds = text_links(text);
-        kinds.iter().map(|(_, range)| range.clone()).collect()
-    });
-    let offset = if stretches.is_empty() {
-        0
-    } else {
-        sentence.shown_text().len()
-    };
-    let mut sentence = append(sentence, value);
-    // Escape checks can drop ranges but keep their order. Scanning from the start for each match would make
-    // finding all the links on one long, formatted line quadratic.
-    let mut kinds = kinds.into_iter();
-    for (range, text) in stretches {
-        let kind = kinds
-            .find(|(_, found)| *found == range)
-            .map(|(kind, _)| kind);
-        let target = match kind {
-            Some(LinkKind::Text) => web_target(&text, true).map(|_| LinkTarget::Web(text)),
-            Some(LinkKind::Path) => Some(LinkTarget::File(LinkRange::Span {
-                row,
-                range: offset + range.start..offset + range.end,
-                path: text,
-            })),
-            Some(LinkKind::Osc { .. }) | None => None,
+    markdown: Option<&[MarkdownPart<'_>]>,
+) -> (HostSentence, Vec<LinkTarget>) {
+    let mut whole = markdown.map(|_| text_links(&sentence.shown_text()).into_iter().peekable());
+    let mut hits = Vec::new();
+    for (ordinal, part) in sentence.host_parts().enumerate() {
+        let role = markdown.and_then(|parts| parts.get(ordinal));
+        let target = matches!(role, Some(MarkdownPart::Destination));
+        let labels: Vec<_> = if let Some(MarkdownPart::Prose(spans)) = role {
+            debug_assert_eq!(part.styles.len(), spans.len());
+            part.styles
+                .iter()
+                .zip(spans.iter())
+                .filter_map(|((range, _), span)| span.target.as_ref().map(|_| range.clone()))
+                .collect()
+        } else {
+            Vec::new()
         };
-        if let Some(target) = target {
-            sentence = sentence.link(range);
-            found.push(target);
+        let mut kinds = Vec::new();
+        let stretches = part.value.plain_stretches(|text| {
+            if let Some(whole) = &mut whole {
+                while let Some((kind, range)) =
+                    whole.next_if(|(_, range)| range.start < part.offset + text.len())
+                {
+                    if range.start < part.offset || range.end > part.offset + text.len() {
+                        continue;
+                    }
+                    let range = range.start - part.offset..range.end - part.offset;
+                    if target && !whole_target(text, &kind, &range) {
+                        continue;
+                    }
+                    if labels
+                        .iter()
+                        .any(|label| label.start <= range.end && range.start <= label.end)
+                    {
+                        continue;
+                    }
+                    kinds.push((kind, range));
+                }
+            } else {
+                kinds = text_links(text);
+            }
+            kinds.iter().map(|(_, range)| range.clone()).collect()
+        });
+        hits.extend(
+            labels
+                .into_iter()
+                .map(|range| (part.index, range, LinkTarget::Label)),
+        );
+        // An escape may have removed matches, but can't change their order.
+        let mut kinds = kinds.into_iter();
+        for (range, text) in stretches {
+            let kind = kinds
+                .find(|(_, found)| *found == range)
+                .map(|(kind, _)| kind);
+            let action = match kind {
+                Some(LinkKind::Text) => web_target(&text, true).map(|_| LinkTarget::Web(text)),
+                Some(LinkKind::Path) => Some(LinkTarget::File(LinkRange::Span {
+                    row,
+                    range: part.offset + range.start..part.offset + range.end,
+                    path: text,
+                })),
+                Some(LinkKind::Osc { .. }) | None => None,
+            };
+            if let Some(action) = action {
+                hits.push((part.index, range, action));
+            }
         }
     }
-    sentence
+    hits.sort_by_key(|(part, range, _)| (*part, range.start));
+    let mut found = Vec::with_capacity(hits.len());
+    for (part, range, action) in hits {
+        sentence = sentence.link(part, range);
+        found.push(action);
+    }
+    (sentence, found)
+}
+
+/// A disclosed destination can't donate a smaller actionable token. The only exception
+/// is a printed path's decimal line number. Even a second (column) number stays plain.
+fn whole_target(text: &str, kind: &LinkKind, range: &std::ops::Range<usize>) -> bool {
+    range.start == 0
+        && (range.end == text.len()
+            || (matches!(kind, LinkKind::Path)
+                && text[range.end..].strip_prefix(':').is_some_and(|line| {
+                    !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit())
+                })))
 }
 
 /// One transcript row's links as last drawn: where its sentence reports the pointer, and what each link does.
@@ -235,6 +291,10 @@ pub(super) struct TranscriptLinks {
     /// Indexed by transcript row, replaced on every draw and emptied when a shell tab hides the transcript.
     rows: Vec<RowLinks>,
     hover: Option<Hover>,
+    /// A fold can move a link under a stationary pointer. Capture that link on the next paint,
+    /// separately from a refusal (which row rebuilds invalidate). A different link brought
+    /// there later by scrolling or following new output gets its usual hover.
+    folded_at: Option<(Point<Pixels>, Option<Hover>)>,
     press: Option<Press>,
     /// The press's disclosure disposition, taken in the capture phase, before the layer manager can close the display.
     press_visibility: Option<Result<(), Hidden>>,
@@ -299,6 +359,7 @@ impl TranscriptLinks {
             files,
             rows: Vec::new(),
             hover: None,
+            folded_at: None,
             press: None,
             press_visibility: None,
             disclosure: None,
@@ -332,7 +393,7 @@ impl TranscriptLinks {
     fn destination(&self, target: &LinkTarget, cx: &App) -> tunnels::Destination {
         match target {
             LinkTarget::Web(url) => self.tunnels.read(cx).destination(url, self.platform, cx),
-            LinkTarget::File(_) => tunnels::Destination::Direct,
+            LinkTarget::File(_) | LinkTarget::Label => tunnels::Destination::Direct,
         }
     }
 
@@ -392,7 +453,7 @@ impl TranscriptLinks {
     /// Hover feedback identifies web links before click admission. A path needs a ready file at that very place.
     fn acts(&self, target: &LinkTarget, cx: &App) -> bool {
         match target {
-            LinkTarget::Web(_) => true,
+            LinkTarget::Web(_) | LinkTarget::Label => true,
             LinkTarget::File(link) => self.file_ready(link, cx),
         }
     }
@@ -426,7 +487,7 @@ impl TranscriptLinks {
             .filter(|_| self.refused.is_none())
             .and_then(|hover| match &hover.target {
                 LinkTarget::File(link) => Some(link.clone()),
-                LinkTarget::Web(_) => None,
+                LinkTarget::Web(_) | LinkTarget::Label => None,
             });
         if self.files.read(cx).tracking() != wanted.as_ref() {
             let (files, platform) = (self.files.clone(), self.platform);
@@ -455,7 +516,7 @@ impl TranscriptLinks {
             .filter(|_| self.refused.is_none())
             .and_then(|hover| match &hover.target {
                 LinkTarget::File(link) if self.file_disclosed(link, cx) => Some((hover, None)),
-                LinkTarget::File(_) => None,
+                LinkTarget::File(_) | LinkTarget::Label => None,
                 LinkTarget::Web(_) => self
                     .destination(&hover.target, cx)
                     .hint()
@@ -585,6 +646,7 @@ impl TranscriptLinks {
         let anchor = self.disclosure_anchor.clone()?;
         let drawn = shown.drawn.clone();
         let content: AnyView = match &shown.link {
+            LinkTarget::Label => return None,
             LinkTarget::File(link) => {
                 let stat = self.files.read(cx).disclosure_stat(link)?.clone();
                 let platform = self.platform;
@@ -701,6 +763,33 @@ impl TranscriptLinks {
         Some((link, links.targets.get(link)?.clone()))
     }
 
+    /// Suppress only the link reached by reflow. A label itself must still close the line,
+    /// and clicking a suppressed link must do nothing (including no fold or refusal).
+    pub(super) fn line_toggled(
+        &mut self,
+        position: Point<Pixels>,
+        cx: &mut Context<DirectAgentView>,
+    ) {
+        self.hover_to(None, cx);
+        self.folded_at = Some((position, None));
+    }
+
+    /// Row help belongs to a label or the open line's plain text. A live link owns its own display.
+    pub(super) fn line_help(&self, row: usize, open: bool) -> bool {
+        match self.hover.as_ref().filter(|hover| hover.row == row) {
+            Some(hover) => hover.target == LinkTarget::Label,
+            None => open && self.folded_at.is_none(),
+        }
+    }
+
+    /// A closed line opens only on a label. An open one closes anywhere except on a live link.
+    pub(super) fn toggles_line(&self, row: usize, position: Point<Pixels>, open: bool) -> bool {
+        match self.link_at(row, position) {
+            Some((_, target)) => target == LinkTarget::Label,
+            None => open,
+        }
+    }
+
     /// Whether a click at `position` on row `row` lands on a link, which a drawer's head leaves to the link.
     pub(super) fn on_link(&self, row: usize, position: Point<Pixels>) -> bool {
         self.link_at(row, position).is_some()
@@ -713,6 +802,16 @@ impl TranscriptLinks {
         position: Point<Pixels>,
         cx: &mut Context<DirectAgentView>,
     ) {
+        if self
+            .folded_at
+            .as_ref()
+            .is_some_and(|(at, _)| *at == position)
+        {
+            return;
+        }
+        if self.folded_at.take().is_some() {
+            cx.notify();
+        }
         let hover = self.link_at(row, position).map(|(link, target)| Hover {
             row,
             link,
@@ -763,7 +862,7 @@ impl TranscriptLinks {
         if let Some(hover) = self.hover.as_ref().filter(|_| covered) {
             self.held_back_file = match &hover.target {
                 LinkTarget::File(link) => self.file_ready(link, cx),
-                LinkTarget::Web(_) => false,
+                LinkTarget::Web(_) | LinkTarget::Label => false,
             };
             self.refused = Some((hover.row, hover.link, hover.target.clone()));
             cx.notify();
@@ -805,6 +904,18 @@ impl TranscriptLinks {
                 at: pointer,
             })
         });
+        if let Some((at, landed)) = &mut self.folded_at
+            && *at == pointer
+            && let Some(hit) = &found
+            && hit.target != LinkTarget::Label
+            && landed.as_ref().is_none_or(|old| old.same_link(hit))
+        {
+            *landed = found;
+            return;
+        }
+        if self.folded_at.take().is_some() {
+            cx.notify();
+        }
         self.hover_to(found, cx);
     }
 
@@ -903,6 +1014,15 @@ impl TranscriptLinks {
             self.press = None;
             return;
         };
+        if target == LinkTarget::Label
+            || self
+                .folded_at
+                .as_ref()
+                .is_some_and(|(at, _)| *at == position)
+        {
+            self.press = None;
+            return;
+        }
         let destination = self.destination(&target, cx);
         // Ordinary printed addresses can open without a preceding hover. Every required panel must have
         // passed the capture-phase check before this press closed it.
@@ -928,7 +1048,7 @@ impl TranscriptLinks {
                             && self.file_ready(file, cx)
                     })
                     .map(|shown| shown.generation),
-                LinkTarget::Web(_) => None,
+                LinkTarget::Web(_) | LinkTarget::Label => None,
             },
             row,
             link,
@@ -1024,6 +1144,7 @@ impl TranscriptLinks {
         let current = self.destination(&press.target, cx);
         let held = (press.row, press.link, press.target.clone());
         match press.target {
+            LinkTarget::Label => {}
             LinkTarget::Web(url) => {
                 if let Err(reason) = press.destination.check(current, press.visibility) {
                     self.refuse(reason, held, cx);
