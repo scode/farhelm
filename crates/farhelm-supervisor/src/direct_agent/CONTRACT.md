@@ -685,13 +685,13 @@ Format 3 is still read and adopted. It gives tool calls stream IDs of their own 
 run's tag, its call counter and the calls it still matches the agent's messages to, where formats 1 and 2 saved the IDs
 of the calls left running. Format 3 also keeps each pending permission request's whole action and each running call's
 last reported one, whose title is the call's own as R-2G0T3 defines it, each read as unknown when absent, and whether a
-running call's last report held content Farhelm cannot show, read as not when absent. Formats 1 and 2 are still read and
-adopted, and each call they left running keeps its ID, which also serves as the agent ID its later messages are matched
-by; a request they held, having no action, is offered and answered only as a refusal, with a warning saying why
-(R-2G0T3), and a call they left running keeps no action, so a request about it is cancelled until the agent's own update
-gives the call's whole action again (R-2G0T3). A blob whose driver state does not fit its header's format, format 3's
-fields under an older header or an older format's under format 3's, is refused as unreadable (R-HADPJ), since no writer
-produced one.
+running call keeps no action because a report about it held something Farhelm cannot read or show, read as not when
+absent. Formats 1 and 2 are still read and adopted, and each call they left running keeps its ID, which also serves as
+the agent ID its later messages are matched by; a request they held, having no action, is offered and answered only as a
+refusal, with a warning saying why (R-2G0T3), and a call they left running keeps no action, so a request about it is
+cancelled until the agent's own update gives the call's whole action again (R-2G0T3). A blob whose driver state does not
+fit its header's format, format 3's fields under an older header or an older format's under format 3's, is refused as
+unreadable (R-HADPJ), since no writer produced one.
 
 Format 2's body is format 1's, field for field; it is a new number because the driver's state and the record's message
 kinds can hold values format 1's readers refuse, those of a conversation clear in progress (R-BWGME). A blob under
@@ -937,15 +937,17 @@ reaches its drawer in the transcript, never the pending request or the option an
 after that one is answered shows the call as last reported. A field a request repeats as the driver kept it for its call
 is left out of the drawer's update.
 
-A request whose action cannot be held whole is answered cancelled at once, with a warning naming the cause: a path the
-stream cannot carry, content it cannot show (a terminal, an image), more than 512 paths or parts, more than the bounds
-above, or a running call whose action was not kept, told apart from one whose earlier report held content Farhelm cannot
-show. A request restored without its action (one adopted from a format 1 or 2 checkpoint, R-AE47K, kept its title alone)
-is listed with that title and its refusing options alone, and an answer that approves is refused; with no refusing
-option, all are listed and choosing any of them answers the request cancelled, with a warning, so the ask bar never
-waits on an answer that can only fail. The adoption that restores such a request from the older checkpoint adds a
-warning saying why it can only be refused, or why any answer cancels it, once: a later adoption of the state it leaves
-says nothing again.
+A request whose action cannot be held whole is answered cancelled at once, with a warning naming the cause: a tool call,
+or its ID, title, paths or content, given in a form Farhelm cannot read, a path the stream cannot carry, content it
+cannot show (a terminal, an image), more than 512 paths or parts, more than the bounds above, or a running call whose
+action was not kept, told apart from one with an earlier report Farhelm could not read or show. A title, paths or
+content given in a form Farhelm cannot read never counts as left out, though a null does: in a request it cancels the
+request, and in a `tool_call` or `tool_call_update` it leaves the call with no kept action. A request restored without
+its action (one adopted from a format 1 or 2 checkpoint, R-AE47K, kept its title alone) is listed with that title and
+its refusing options alone, and an answer that approves is refused; with no refusing option, all are listed and choosing
+any of them answers the request cancelled, with a warning, so the ask bar never waits on an answer that can only fail.
+The adoption that restores such a request from the older checkpoint adds a warning saying why it can only be refused, or
+why any answer cancels it, once: a later adoption of the state it leaves says nothing again.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_pending_permission_survives_readoption,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_driver_answers_the_request_the_saved_one_held,
@@ -971,6 +973,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_a_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_pending_request_keeps_the_action_it_was_asked_with,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_new_calls_request_with_paths_alone_starts_its_drawer,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_whose_action_cannot_be_shown_whole_is_cancelled,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_call_message_with_an_unreadable_field_leaves_no_action_to_approve,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_with_an_unreadable_field_is_cancelled_for_that_reason,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::running_calls_keep_their_actions_within_a_budget,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_restored_without_its_action_takes_only_a_refusal,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_before_its_calls_start_names_the_call_the_start_joins,
@@ -1328,7 +1332,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_carried_effort_i
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_two_golden_checkpoints_are_adopted,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_discards_the_queue_for_good_and_keeps_its_viewer,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent,
-test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_after_a_restart_opens_a_fresh_conversation
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_after_a_restart_opens_a_fresh_conversation,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_with_an_unreadable_field_is_cancelled_for_that_reason
 
 ### R-ZE9PQ: Serving viewers
 

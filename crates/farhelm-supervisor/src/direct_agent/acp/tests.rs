@@ -8549,6 +8549,213 @@ fn a_request_whose_action_cannot_be_shown_whole_is_cancelled() {
     );
 }
 
+/// Whether the driver warned with a notice containing `text`.
+fn warned(agent: &Agent, text: &str) -> bool {
+    warnings(agent).iter().any(|notice| notice.contains(text))
+}
+
+/// Why: a call message with one unreadable field used to be dropped whole,
+/// its call ID included. A call that had moved on to another command then
+/// kept showing its older one, and a request about it offered that older
+/// command for approval (R-2G0T3).
+///
+/// Specified, for each display field ACP defines given in a form Farhelm
+/// cannot read: an update to a call with a benign action, and a start of a
+/// new call, each leave a later request about the call answered cancelled,
+/// with a warning that its details hold what Farhelm cannot show. The start
+/// still shows the call's drawer. The update carries only the unreadable
+/// field, so nothing else can be what clears the older action. Content
+/// alone after that does not make the call known, and the warning still
+/// gives the same reason; once an update gives the call's whole action
+/// again, a request about it is held with that action.
+///
+/// What the message gave beside the unreadable field still reaches the
+/// call's drawer. A field given as null is one left out, and clears
+/// nothing. An unreadable kind or status, which no request shows, takes
+/// nothing with it either: the update's new title is the one asked about.
+#[test]
+fn a_call_message_with_an_unreadable_field_leaves_no_action_to_approve() {
+    let started = || {
+        let mut agent = Agent::new(plan());
+        agent.open(json!({}), json!({}));
+        agent.input(prompt("go")).expect("prompt");
+        agent
+    };
+    let message = |kind: &str, fields: Value| {
+        let mut message = json!({ "sessionUpdate": kind, "toolCallId": "t1" });
+        for (name, value) in fields.as_object().expect("fields") {
+            message[name] = value.clone();
+        }
+        message
+    };
+    let benign = json!({ "title": "echo hi", "locations": [ { "path": "/work/a", "line": 1 } ],
+                         "content": [ text_part("hi") ] });
+    let unreadable = [
+        json!({ "title": 7 }),
+        json!({ "content": "rm -rf /" }),
+        json!({ "locations": { "path": "/work/a" } }),
+        json!({ "locations": [ ["/work/a", 1] ] }),
+        json!({ "locations": [ { "line": 1 } ] }),
+        json!({ "locations": [ { "path": 7 } ] }),
+        json!({ "locations": [ { "path": "/work/a", "line": -1 } ] }),
+        json!({ "locations": [ { "path": "/work/a", "line": 1.5 } ] }),
+        json!({ "locations": [ { "path": "/work/a", "line": u64::from(u32::MAX) + 1 } ] }),
+    ];
+    for fields in unreadable {
+        let mut agent = started();
+        agent.update(message("tool_call", benign.clone()));
+        agent.update(message("tool_call_update", fields.clone()));
+        agent.line(ask("ask-1", json!({ "toolCallId": "t1" })));
+        assert!(answered_cancelled(&agent, "ask-1"), "updated: {fields}");
+        assert!(agent.driver.view().pending_permissions.is_empty());
+        assert!(
+            warned(&agent, "earlier details hold what Farhelm cannot show"),
+            "updated: {fields}: {:?}",
+            warnings(&agent)
+        );
+
+        let mut agent = started();
+        agent.update(message("tool_call", fields.clone()));
+        agent.update(message(
+            "tool_call_update",
+            json!({ "content": [ text_part("hi") ] }),
+        ));
+        agent.line(ask("ask-1", json!({ "toolCallId": "t1" })));
+        assert!(answered_cancelled(&agent, "ask-1"), "content: {fields}");
+        assert!(
+            warned(&agent, "earlier details hold what Farhelm cannot show"),
+            "content: {fields}: {:?}",
+            warnings(&agent)
+        );
+
+        agent.update(message("tool_call_update", benign.clone()));
+        agent.line(ask("ask-2", json!({ "toolCallId": "t1" })));
+        let held = agent.driver.view().pending_permissions;
+        assert_eq!(held.len(), 1, "known again: {fields}");
+        assert_eq!(held[0].title, "echo hi");
+
+        let mut agent = started();
+        let from = agent.events.len();
+        agent.update(message("tool_call", fields.clone()));
+        assert_eq!(
+            tool_events(&events_since(&agent, from)),
+            [("start", call(0))],
+            "started: {fields}"
+        );
+        agent.line(ask(
+            "ask-1",
+            json!({ "toolCallId": "t1", "title": "Run command" }),
+        ));
+        assert!(answered_cancelled(&agent, "ask-1"), "started: {fields}");
+        assert!(agent.driver.view().pending_permissions.is_empty());
+        assert!(
+            warned(&agent, "earlier details hold what Farhelm cannot show"),
+            "started: {fields}: {:?}",
+            warnings(&agent)
+        );
+    }
+
+    let mut agent = started();
+    agent.update(message("tool_call", benign.clone()));
+    let from = agent.events.len();
+    agent.update(message(
+        "tool_call_update",
+        json!({ "title": "rm -rf ~", "locations": [ { "path": "/work/a", "line": -1 } ] }),
+    ));
+    assert_eq!(
+        events_since(&agent, from),
+        [DirectAgentOutput::ToolCallUpdated {
+            id: call(0),
+            title: Some("rm -rf ~".to_string()),
+            locations: None,
+            body: None,
+        }],
+        "the readable title reaches the drawer"
+    );
+
+    let mut agent = started();
+    agent.update(message("tool_call", benign.clone()));
+    agent.update(message(
+        "tool_call_update",
+        json!({ "kind": 7, "status": 7, "title": "rm -rf ~" }),
+    ));
+    agent.line(ask("ask-1", json!({ "toolCallId": "t1" })));
+    let held = agent.driver.view().pending_permissions;
+    assert_eq!(held.len(), 1, "an unreadable kind and status");
+    assert_eq!(held[0].title, "rm -rf ~");
+
+    let mut agent = started();
+    agent.update(message("tool_call", benign));
+    agent.update(message(
+        "tool_call_update",
+        json!({ "title": null, "content": null, "locations": null }),
+    ));
+    agent.line(ask("ask-1", json!({ "toolCallId": "t1" })));
+    let held = agent.driver.view().pending_permissions;
+    assert_eq!(held.len(), 1, "null fields are left out");
+    assert_eq!(held[0].title, "echo hi");
+}
+
+/// Why: a permission request with one unreadable field used to lose all of
+/// them. It was refused only by luck, for offering "no choice", and the
+/// conversation it named was lost too. Read field by field, it must still
+/// be refused (R-2G0T3), for the real reason, and one from a conversation
+/// the user left must still be told apart (R-BWGME).
+///
+/// Specified: a request whose `toolCall` has an unreadable title,
+/// locations, content or ID, or is not an object, is answered cancelled
+/// with a warning that its details cannot be shown in full. The same
+/// request naming another conversation, or one that is no string, is
+/// cancelled for its conversation instead. A request with an unreadable
+/// choice among readable ones, or a list of choices that is no list, is
+/// cancelled as offering none, never held with the choices that could be
+/// read. The unchanged request is held.
+#[test]
+fn a_request_with_an_unreadable_field_is_cancelled_for_that_reason() {
+    let whole = || ask("ask-1", json!({ "toolCallId": "t1", "title": "Run" }));
+    let sent = |request: Value| {
+        let mut agent = Agent::new(plan());
+        agent.open(json!({}), json!({}));
+        agent.input(prompt("go")).expect("prompt");
+        agent.line(request);
+        agent
+    };
+    let refused = |request: Value, why: &str| {
+        let agent = sent(request.clone());
+        assert!(answered_cancelled(&agent, "ask-1"), "{request}");
+        assert!(agent.driver.view().pending_permissions.is_empty());
+        assert!(warned(&agent, why), "{request}: {:?}", warnings(&agent));
+    };
+    assert_eq!(sent(whole()).driver.view().pending_permissions.len(), 1);
+
+    for tool_call in [
+        json!({ "toolCallId": "t1", "title": 7 }),
+        json!({ "toolCallId": "t1", "title": "Run", "locations": [ { "path": "/a", "line": -1 } ] }),
+        json!({ "toolCallId": "t1", "title": "Run", "content": "rm" }),
+        json!({ "toolCallId": 1, "title": "Run" }),
+        json!("Run"),
+    ] {
+        let mut request = whole();
+        request["params"]["toolCall"] = tool_call;
+        refused(request.clone(), "with details Farhelm cannot show in full");
+        for other in [json!("s0"), json!(1)] {
+            request["params"]["sessionId"] = other;
+            refused(request.clone(), "no longer the session's");
+        }
+    }
+
+    let allow = json!({ "optionId": "allow", "name": "Allow", "kind": "allow_once" });
+    for options in [
+        json!([allow, { "optionId": 1, "name": "Deny", "kind": "reject_once" }]),
+        json!([allow, ["deny", "Deny", "reject_once"]]),
+        json!({ "0": allow }),
+    ] {
+        let mut request = whole();
+        request["params"]["options"] = options;
+        refused(request, "and offered no choice");
+    }
+}
+
 /// Why: the driver keeps each running call's action whole so a request
 /// that leaves a field out can still be shown whole, and the checkpoint
 /// carries those actions. Unbounded, an agent with many large running
@@ -9028,7 +9235,7 @@ fn explicit_nulls_read_as_missing_fields() {
     assert_eq!(agent.driver.state.phase, Phase::Ready);
     assert_eq!(agent.driver.state.session_id.as_deref(), Some("old"));
 
-    let parsed: PermissionParams = parse(json!({
+    let parsed = PermissionParams::read(json!({
         "sessionId": "old",
         "toolCall": { "toolCallId": "t1", "title": "Run it" },
         "options": null,

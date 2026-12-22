@@ -52,10 +52,6 @@ consequences.
   leaves pre-gap running `CallRef` entries and `CallAction` details intact in `AcpState::calls` and ignores calls
   started inside the gap, letting post-gap permission requests reuse stale actions or empty details before Allow.
 
-- [`trailing-acp-malformed-tool-call-dropped.md`](trailing-acp-malformed-tool-call-dropped.md) — Malformed `tool_call`
-  or `tool_call_update` payloads drop silently via `parse()` (`direct_agent/acp.rs:2846`), letting a follow-up
-  `session/request_permission` approve stale or empty tool details instead of cancelling.
-
 - [`trailing-acp-overlong-tool-call-dropped.md`](trailing-acp-overlong-tool-call-dropped.md) — `Core::on_stdout`
   drops >4 MiB (`MAX_PARTIAL`) agent stdout lines without notifying `AcpDriver`, letting a follow-up permission request
   approve with empty or stale details (retained after `DR5` `DISAGREE`; `session/load` sub-part covered by
