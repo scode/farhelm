@@ -34,11 +34,6 @@ consequences.
   `entry.direct`'s socket, and `entry_evidence` returns `Absent` on unadopted launches, letting reload drop host
   tracking, mint a `failed-before-host` Delete token, and publish `agent_ended: true` (bypassing Uninstall).
 
-- [`trailing-terminal-ignores-non-left-release-and-outside-press.md`](trailing-terminal-ignores-non-left-release-and-outside-press.md)
-  — `AttachedTerminal` lacks the window-level capture `MouseDown` and non-Left `MouseUp` cancellation added to
-  `TranscriptLinks::press_follower`, leaving `link_press` stranded while suppressing hover disclosures so a later left
-  release can open a tunnel or OSC 8 link without a preview (borderline `highest`/`high`).
-
 - [`trailing-tunnel-hint-presentation-clears-while-covered.md`](trailing-tunnel-hint-presentation-clears-while-covered.md)
   — `disclosure::witnessed` schedules `prompt::when_shown` once on the first paint and clears `awaiting_presentation`
   even when that frame was clipped or covered, allowing a later uncovered dirty draw to accept a click before

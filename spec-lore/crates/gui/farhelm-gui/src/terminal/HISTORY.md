@@ -44,3 +44,9 @@ retired: R-0P8MA
   migration kept the reset clause only for the sidebar, while the app and a test already forgot the text size hold too;
   source: the maintainer's 2026-12-12 triage decision on `trailing-citation-rewrite-misattributions.md`, carried by the
   `docs-and-comment-cleanup` plan.
+- 2026-12-22 (R-DVRZ1): the maintainer confirmed (R-SMCM7) that terminals cancel an interrupted click the way a directly
+  integrated agent's transcript does (triage question Q2). On the plan's second planning page the same day they accepted
+  that pressing another button while dragging over text stops the selection without copying it, where it used to carry
+  on and copy, and approved still copying text already selected by a double-click, triple-click or Shift-click; source:
+  the triage decision on `trailing-terminal-ignores-non-left-release-and-outside-press.md`, carried by the
+  `terminal-non-left-outside-press-cancel` plan.
