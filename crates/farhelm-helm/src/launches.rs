@@ -162,6 +162,27 @@ const CATALOG: &[CatalogModel] = &[
     CatalogModel {
         id: "claude-fable-5",
         family: "fable",
+        latest: false,
+        harness: LaunchHarness::Claude,
+        efforts: CLAUDE_EFFORTS,
+    },
+    CatalogModel {
+        id: "claude-fable-5-2",
+        family: "fable",
+        latest: true,
+        harness: LaunchHarness::Claude,
+        efforts: CLAUDE_EFFORTS,
+    },
+    CatalogModel {
+        id: "claude-opus-5-6",
+        family: "opus",
+        latest: true,
+        harness: LaunchHarness::Claude,
+        efforts: CLAUDE_EFFORTS,
+    },
+    CatalogModel {
+        id: "claude-sonnet-5-6",
+        family: "sonnet",
         latest: true,
         harness: LaunchHarness::Claude,
         efforts: CLAUDE_EFFORTS,
@@ -3005,6 +3026,33 @@ mod tests {
         let mut embedded = selection(LaunchHarness::Codex);
         embedded.model = Some("x{codex:trusted-cwd}".to_string());
         assert!(compile(embedded).is_ok());
+    }
+
+    /// The shorthand `fable` follows Fable 5.2, but saved launches on Fable 5
+    /// keep their ID and all five efforts. Keep Fable first among the current
+    /// models since the live effort test spends one turn on the first one.
+    #[test]
+    fn claude_catalog_matches_the_model_and_effort_pickers() {
+        use LaunchEffort::{High, Low, Max, Medium, Xhigh};
+
+        let catalog = super::launcher_catalog();
+        let models: Vec<_> = catalog
+            .iter()
+            .filter(|row| row.offered_by(LaunchHarness::Claude))
+            .collect();
+        let expected = [
+            ("claude-fable-5", "fable", false),
+            ("claude-fable-5-2", "fable", true),
+            ("claude-opus-5-6", "opus", true),
+            ("claude-sonnet-5-6", "sonnet", true),
+        ];
+        assert_eq!(models.len(), expected.len(), "Claude rows: {models:#?}");
+        for (row, (id, family, latest)) in models.into_iter().zip(expected) {
+            assert_eq!(row.id, id);
+            assert_eq!(row.family, family, "{id}");
+            assert_eq!(row.matches_family_word(family), latest, "{id}");
+            assert_eq!(row.efforts, [Low, Medium, High, Xhigh, Max], "{id}");
+        }
     }
 
     /// Pin each Muse row's ID, family word, latest marker and efforts.

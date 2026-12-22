@@ -49,7 +49,7 @@ fn hosts() -> Vec<HostView> {
     vec![one, two]
 }
 
-/// A catalog with one Codex model offering two efforts and one Claude model offering one.
+/// The fixture restricts Claude to High so template switches have to reconcile the previous effort.
 fn catalog() -> Vec<LaunchCatalogModel> {
     vec![
         LaunchCatalogModel {
@@ -60,7 +60,7 @@ fn catalog() -> Vec<LaunchCatalogModel> {
             efforts: vec![LaunchEffort::Low, LaunchEffort::High],
         },
         LaunchCatalogModel {
-            id: "claude-fable-5".into(),
+            id: "claude-fable-5-2".into(),
             family: "fable".into(),
             latest: true,
             harness: LaunchHarness::Claude,
@@ -238,11 +238,11 @@ fn template_switch_to_builtin_reconciles_the_custom_effort() {
     for (word, model, catalog_loaded, expected) in [
         (
             "high",
-            Some(Some("claude-fable-5")),
+            Some(Some("claude-fable-5-2")),
             true,
             Some(LaunchEffort::High),
         ),
-        ("extra-deep", Some(Some("claude-fable-5")), true, None),
+        ("extra-deep", Some(Some("claude-fable-5-2")), true, None),
         ("extra-deep", Some(None), true, None),
         ("ultra", None, false, None),
     ] {

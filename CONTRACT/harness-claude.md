@@ -1,6 +1,6 @@
 +++
 kind = "harness"
-scope = "Claude Code: Guarded flags, trust switch editing Claude's settings file and its removal, positional conversation capture with Stop hook and transcript check"
+scope = "Claude Code: model and effort choices, Guarded flags, trust switch editing Claude's settings file and its removal, positional conversation capture with Stop hook and transcript check"
 +++
 
 # Claude Code
@@ -16,6 +16,7 @@ R-ANTM3, in the launch-agent-options part, lists every harness's Guarded flags.
 
 **Launch and credentials**
 
+- R-01MKA: Offer Fable, Opus, Sonnet and custom IDs (`--model`), always five efforts (`--effort`). Lists in detail.
 - R-7GQP7: Claude Code authenticates directly with a consumer subscription, unmodified.
 - R-K9KZ9: For a tokenless Claude API endpoint, Farhelm sets `ANTHROPIC_AUTH_TOKEN` to the fixed placeholder
   `farhelm-tokenless` so Claude Code sends turns without prompting for sign-in. The endpoint receives
@@ -77,6 +78,16 @@ R-ANTM3, in the launch-agent-options part, lists every harness's Guarded flags.
   it exists; the file is never read or watched.
 
 ## Rules
+
+### R-01MKA: Claude models and efforts
+
+The launcher suggests `claude-fable-5-2` (family `fable`), `claude-opus-5-6` (`opus`) and `claude-sonnet-5-6`
+(`sonnet`), and lists `claude-fable-5` (`fable`) under Older models. It also accepts literal custom IDs. Every Claude
+launch, with or without a chosen model, offers low, medium, high, xhigh and max effort. Farhelm passes the chosen model
+with `--model` and the chosen effort with `--effort`.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::claude_catalog_matches_the_model_and_effort_pickers,
+test:crates/farhelm-helm/src/launches.rs::explicit_choices_use_each_harnesses_documented_flags
 
 ### R-7GQP7: Claude subscriptions are unmodified
 

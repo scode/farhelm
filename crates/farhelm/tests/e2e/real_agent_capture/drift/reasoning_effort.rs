@@ -165,7 +165,7 @@ async fn check_launch(
                     effort.as_cli_arg()
                 );
                 let screen = terminal.host.screen_tail(SCREEN_BYTES).to_ascii_lowercase();
-                if let Some(notice) = model_fallback_notice(harness)
+                if let Some(notice) = model_fallback_notice(harness, model)
                     && screen.contains(notice)
                 {
                     println!("{harness:?} reported a vendor model fallback during the turn");
@@ -232,11 +232,12 @@ fn effort_cols(harness: LaunchHarness) -> u16 {
 }
 
 /// Screen text by which a CLI says it moved the turn to another model, worth noting next to the effort it kept.
+/// A notice naming only Opus can't establish a fallback if the launch already requested Opus.
 #[warn(clippy::wildcard_enum_match_arm)]
-fn model_fallback_notice(harness: LaunchHarness) -> Option<&'static str> {
+fn model_fallback_notice(harness: LaunchHarness, model: &str) -> Option<&'static str> {
     use LaunchHarness::*;
     match harness {
-        Claude => Some("switched to opus"),
+        Claude => (!model.starts_with("claude-opus-")).then_some("switched to opus"),
         Codex | Antigravity | Muse | Goose | Pi | Omp | Cursor | OpenCode | GrokBuild | Grok
         | Bash | Zsh | Custom | AntigravityAcp => None,
     }
@@ -400,6 +401,20 @@ fn effort_cases_cover_every_builtin_with_catalog_efforts() {
                 && model.efforts.contains(&effort)));
         }
     }
+}
+
+/// Reordering the catalog can change which Claude model gets the live turn. A switch to Opus
+/// is evidence of a fallback from Fable, but ambiguous on an Opus launch.
+#[farhelm_testtrace::test]
+fn claude_fallback_depends_on_the_requested_model() {
+    assert_eq!(
+        model_fallback_notice(LaunchHarness::Claude, "claude-fable-5-2"),
+        Some("switched to opus")
+    );
+    assert_eq!(
+        model_fallback_notice(LaunchHarness::Claude, "claude-opus-5-6"),
+        None
+    );
 }
 
 /// Keep similarly named levels and routed levels from being mistaken for the active selection.

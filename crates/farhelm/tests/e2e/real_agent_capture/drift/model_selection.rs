@@ -184,10 +184,14 @@ fn screen_proves_model(harness: LaunchHarness, screen: &str, expected: Option<&s
     screen.lines().map(trim_frame).any(|line| match harness {
         Claude => expected.is_some_and(|id| {
             let model = id.trim_start_matches("claude-");
+            // The heading can spell "opus-5-6" as "opus 5.6". Only the dashes within the version become dots.
+            // Match the whole token so "fable 5.2" can't confirm a request for "fable 5".
             (line.contains("effort:")
                 || line.contains(" · api usage billing")
                 || line.contains(" · claude "))
-                && (has_model_token(line, model) || has_model_token(line, &model.replace('-', " ")))
+                && (has_model_token(line, model)
+                    || has_model_token(line, &model.replace('-', " "))
+                    || has_model_token(line, &model.replacen('-', " ", 1).replace('-', ".")))
         }),
         Codex => expected.is_some_and(|id| {
             (line.starts_with("model:") || line.contains(" · context "))
@@ -331,6 +335,20 @@ fn muse_startup_recognizes_the_composer_without_the_profile_model() {
     assert!(ready(
         "────\n❯\n────\n  muse-wonder-1.0 · xhigh · workspace · launch overrides"
     ));
+}
+
+/// Claude's heading can use a dotted version. Require both the family and the complete version,
+/// since two families can have the same version and an older ID can be a prefix of the current one.
+#[farhelm_testtrace::test]
+fn claude_heading_identifies_the_family_and_version() {
+    let selected = |heading, id| screen_proves_model(LaunchHarness::Claude, heading, Some(id));
+    let opus = "▝▜██████▀  opus 5.6 with max effort · api usage billing";
+    assert!(selected(opus, "claude-opus-5-6"));
+    assert!(!selected(opus, "claude-sonnet-5-6"));
+    assert!(!selected("warning about opus 5.6", "claude-opus-5-6"));
+    let fable = "fable 5.2 · claude max";
+    assert!(selected(fable, "claude-fable-5-2"));
+    assert!(!selected(fable, "claude-fable-5"));
 }
 
 /// A provider mismatch or a model appearing only in a warning does not establish selection.

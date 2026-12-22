@@ -191,7 +191,7 @@ fn model_enter_target_distinguishes_navigation_and_draft_semantics() {
 #[test]
 fn wrong_agent_refusal_names_a_sole_owner_without_listing_multiple_owners() {
     let catalog = [
-        ("claude-fable-5", "fable", LaunchHarness::Claude),
+        ("claude-fable-5-2", "fable", LaunchHarness::Claude),
         ("x-ai/grok-4.6", "grok", LaunchHarness::Pi),
         ("x-ai/grok-4.6", "grok", LaunchHarness::Goose),
     ]
@@ -204,7 +204,7 @@ fn wrong_agent_refusal_names_a_sole_owner_without_listing_multiple_owners() {
     });
     for (query, instruction) in [
         ("fable", "Switch to Claude to use it."),
-        ("claude-fable-5", "Switch to Claude to use it."),
+        ("claude-fable-5-2", "Switch to Claude to use it."),
         ("grok", "Switch to an agent that offers it."),
         ("x-ai/grok-4.6", "Switch to an agent that offers it."),
     ] {

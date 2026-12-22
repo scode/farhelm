@@ -3050,7 +3050,8 @@ fn a_family_word_highlights_and_applies_only_the_current_model(cx: &mut TestAppC
             {"id":"gpt-6.1-sol", "family":"sol", "latest":false, "harness":"codex", "efforts":["high"]},
             {"id":"openai/gpt-6.2-sol", "family":"sol", "harness":"pi", "efforts":["high"]},
             {"id":"gpt-6.2-sol", "family":"sol", "harness":"codex", "efforts":["high"]},
-            {"id":"claude-fable-5", "family":"fable", "harness":"claude", "efforts":["high"]}
+            {"id":"claude-fable-5", "family":"fable", "latest":false, "harness":"claude", "efforts":["high"]},
+            {"id":"claude-fable-5-2", "family":"fable", "harness":"claude", "efforts":["high"]}
         ])),
     );
     assert_eq!(draft(cx).agent.harness, None);
@@ -3069,7 +3070,7 @@ fn a_family_word_highlights_and_applies_only_the_current_model(cx: &mut TestAppC
 
     keys(cx, "backspace backspace backspace f a b l e enter");
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Claude));
-    assert_eq!(draft(cx).agent.model.as_deref(), Some("claude-fable-5"));
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("claude-fable-5-2"));
 
     test_support::click(cx, "launcher-harness-Codex");
     click_in_body(cx, "launcher-model");
@@ -3147,7 +3148,7 @@ fn the_model_field_explains_wrong_agent_choices_and_applies_grok_under_pi(cx: &m
         &mut helm,
         cx,
         Some(serde_json::json!([
-            {"id":"claude-fable-5", "family":"fable", "harness":"claude", "efforts":["high"]},
+            {"id":"claude-fable-5-2", "family":"fable", "harness":"claude", "efforts":["high"]},
             {"id":"x-ai/grok-4.5", "family":"grok", "latest":false, "harness":"pi", "efforts":["high"]},
             {"id":"x-ai/grok-4.6", "family":"grok", "harness":"pi", "efforts":["high"]},
             {"id":"x-ai/grok-4.6", "family":"grok", "harness":"goose", "efforts":["high"]}
@@ -3158,7 +3159,7 @@ fn the_model_field_explains_wrong_agent_choices_and_applies_grok_under_pi(cx: &m
     assert!(has_node(cx, "launcher-model-list"));
     for (query, instruction) in [
         ("fable", "Switch to Claude to use it."),
-        ("claude-fable-5", "Switch to Claude to use it."),
+        ("claude-fable-5-2", "Switch to Claude to use it."),
         ("grok", "Switch to an agent that offers it."),
         ("x-ai/grok-4.6", "Switch to an agent that offers it."),
     ] {
@@ -3187,6 +3188,62 @@ fn the_model_field_explains_wrong_agent_choices_and_applies_grok_under_pi(cx: &m
     keys(cx, "enter");
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Pi));
     assert_eq!(draft(cx).agent.model.as_deref(), Some("x-ai/grok-4.6"));
+}
+
+/// Claude accepts custom IDs, so an early Enter could silently store the literal word instead of the current model.
+/// Both opus and sonnet must wait for the catalog. Once it arrives, Enter commits the highlighted ID.
+#[gpui::test]
+fn claude_family_words_wait_for_their_full_ids(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
+    test_support::click(cx, "launcher-harness-Claude");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Claude));
+    click_in_body(cx, "launcher-model");
+    for word in ["opus", "sonnet"] {
+        assert!(read(cx, |launcher, window, cx| launcher
+            .model_input
+            .focus_handle(cx)
+            .is_focused(window)));
+        test_support::select_all_text(cx);
+        cx.simulate_input(word);
+        settle(cx);
+        assert_eq!(model_text(cx), word);
+        assert_eq!(
+            name_of(cx, "launcher-model-hint").as_deref(),
+            Some("Loading models…")
+        );
+        keys(cx, "enter");
+        assert_eq!(model_text(cx), word);
+        assert_eq!(draft(cx).agent.model, None);
+    }
+    answer_catalog(
+        &mut helm,
+        cx,
+        Some(serde_json::json!([
+            {"id":"claude-opus-5-6", "family":"opus", "harness":"claude", "efforts":["high"]},
+            {"id":"claude-sonnet-5-6", "family":"sonnet", "harness":"claude", "efforts":["high"]}
+        ])),
+    );
+    assert_eq!(draft(cx).agent.model, None);
+    assert_eq!(
+        selected_state(cx, "launcher-model-option-Claude-claude-sonnet-5-6"),
+        Some(true)
+    );
+    keys(cx, "enter");
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("claude-sonnet-5-6"));
+
+    click_in_body(cx, "launcher-model");
+    assert!(read(cx, |launcher, window, cx| launcher
+        .model_input
+        .focus_handle(cx)
+        .is_focused(window)));
+    test_support::select_all_text(cx);
+    keys(cx, "o p u s");
+    assert_eq!(
+        selected_state(cx, "launcher-model-option-Claude-claude-opus-5-6"),
+        Some(true)
+    );
+    keys(cx, "enter");
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("claude-opus-5-6"));
 }
 
 /// An Enter before the catalog returns leaves the family word in the field. Its late reply offers the real ID

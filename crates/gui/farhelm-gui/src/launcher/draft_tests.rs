@@ -16,7 +16,7 @@ use super::draft::{
     remembered_permission,
 };
 
-/// A small catalog: one Codex model with two efforts, one Claude model with one.
+/// Only Codex offers Low in this fixture, so switching to Claude must clear a Low effort.
 fn catalog() -> Vec<LaunchCatalogModel> {
     vec![
         LaunchCatalogModel {
@@ -27,7 +27,7 @@ fn catalog() -> Vec<LaunchCatalogModel> {
             efforts: vec![LaunchEffort::Low, LaunchEffort::High],
         },
         LaunchCatalogModel {
-            id: "claude-fable-5".into(),
+            id: "claude-fable-5-2".into(),
             family: "fable".into(),
             latest: true,
             harness: LaunchHarness::Claude,
@@ -590,13 +590,16 @@ fn model_choices_follow_their_owning_agent() {
     draft.choose_effort(Some(LaunchEffort::Low));
     let edit = draft.choose_catalog_model(
         LaunchHarness::Claude,
-        "claude-fable-5",
+        "claude-fable-5-2",
         Some(&catalog),
         None,
     );
     assert_eq!(draft.agent.harness, Some(LaunchHarness::Claude));
-    assert_eq!(draft.agent.model.as_deref(), Some("claude-fable-5"));
-    assert_eq!(draft.agent.effort, None, "Claude's model offers only High");
+    assert_eq!(draft.agent.model.as_deref(), Some("claude-fable-5-2"));
+    assert_eq!(
+        draft.agent.effort, None,
+        "this fixture offers only High on Claude"
+    );
     assert_eq!(
         edit.notice.as_deref(),
         Some("Cleared effort because this agent doesn't support it."),
@@ -605,7 +608,7 @@ fn model_choices_follow_their_owning_agent() {
 
     let same = draft.choose_catalog_model(
         LaunchHarness::Claude,
-        "claude-fable-5",
+        "claude-fable-5-2",
         Some(&catalog),
         None,
     );
@@ -803,7 +806,7 @@ fn restart_with_refuses_to_switch_agents() {
     let catalog = catalog();
     draft.choose_catalog_model(
         LaunchHarness::Claude,
-        "claude-fable-5",
+        "claude-fable-5-2",
         Some(&catalog),
         None,
     );

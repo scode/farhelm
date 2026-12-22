@@ -74,7 +74,9 @@ pub const CATALOG_FAMILIES: &[&str] = &[
     "hydrogen",
     "luna",
     "neon",
+    "opus",
     "sol",
+    "sonnet",
     "spark",
     "wonder",
 ];
