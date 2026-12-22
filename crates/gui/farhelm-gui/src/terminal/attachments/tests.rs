@@ -448,7 +448,7 @@ impl Harness<'_> {
             self.owner.update(cx, |owner, cx| {
                 assert!(owner.voice_focused(window, cx));
                 owner.voice_ready(window, cx).unwrap();
-                owner.voice_attach(b"recording".to_vec(), "Listen.".into(), window, cx);
+                owner.voice_attach(b"recording".to_vec(), "Listen.".into(), 6_000, window, cx);
             });
         });
         settle(self.cx);
@@ -744,7 +744,7 @@ fn a_voice_upload_stays_disarmed_after_the_veil_lifts_or_selection_returns(
     h.cx.update(|window, cx| {
         h.owner.update(cx, |owner, cx| {
             owner.voice_ready(window, cx).unwrap();
-            owner.voice_attach(vec![2], "Again.".into(), window, cx);
+            owner.voice_attach(vec![2], "Again.".into(), 6_000, window, cx);
         });
     });
     settle(h.cx);

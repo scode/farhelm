@@ -27,11 +27,15 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 **The surface**
 
 - R-P2FZ3: The surface is local and terminal-styled: flat monospace rows in the terminal palette, a 2-cell status
-  gutter, each sent prompt on a full-width tinted band, collapsible tool and thought rows that take one line while
-  folded, and a sticky turn header with the current operation on one line, plan progress (`plan n/m`) and elapsed time.
-  Consecutive successful reads and searches in a turn fold together. Manual folds stay put for retained thoughts, calls
-  and groups, even after a group loses its first members. A turn starts without a divider. A normal end shows its
-  duration when known. Other endings and a lost connection say what happened.
+  gutter, each sent prompt on a full-width tinted band, collapsible tool, thought and recording rows (R-MQKCY) that take
+  one line while folded, and a sticky turn header with the current operation on one line, plan progress (`plan n/m`) and
+  elapsed time. Consecutive successful reads and searches in a turn fold together. Manual folds stay put for retained
+  thoughts, calls, groups and recordings, even after a group loses its first members. A turn starts without a divider. A
+  normal end shows its duration when known. Other endings and a lost connection say what happened.
+- R-MQKCY: A recording dictated into a prompt shows in the transcript as one line,
+  `Voice prompt · <file name> · <m:ss>`. Opening it shows the instruction Farhelm inserted and the file's full path.
+  Fold only an instruction Farhelm recorded inserting and the user left unedited. Everything else in the prompt stays
+  visible there. A prompt on its way or queued keeps one row, which names the user's own text first (detail).
 - R-3WY57: Show the age of each completed visible reply block from its last observed text, with that instant in the
   viewer's local time on hover. Later work never makes an earlier reply younger. Show elapsed turn, tool and pending
   approval time separately, freezing each known span when it ends. Turn time includes waits and counts overlapping work
@@ -133,10 +137,10 @@ the host. Only consecutive successful reads and searches within one turn group t
 call with its own drawer. A fold the user changes stays as they left it. That includes the group fold for surviving
 members even if the start of the group drops out of the transcript, locally or on reattach (R-W4Y0S).
 
-A folded thought, tool or group takes one line at every pane width. A line too long for the pane is cut at its edge and
-wraps in full once the row is open. No row marks where a turn starts. A turn that ends normally leaves one quiet row
-with its duration, or no row when the duration is unknown (R-3WY57). A cancelled, refused, limited or failed turn and a
-lost connection each say so in their own words.
+A folded thought, tool, group or recording takes one line at every pane width. A line too long for the pane is cut at
+its edge and wraps in full once the row is open. No row marks where a turn starts. A turn that ends normally leaves one
+quiet row with its duration, or no row when the duration is unknown (R-3WY57). A cancelled, refused, limited or failed
+turn and a lost connection each say so in their own words.
 
 For a ready agent with an open turn the header shows what the harness reports. A pending permission request comes first,
 then the latest known unfinished tool action, then thinking if that is the current activity. Otherwise it says
@@ -144,6 +148,7 @@ then the latest known unfinished tool action, then thinking if that is the curre
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::recordings_keep_their_folds_and_scroll_anchors,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_turn_header_reserves_room_for_the_count_clock_and_plan,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_stat_disables_a_fully_visible_link,
@@ -155,6 +160,27 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::appended_members_rem
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_turn_header_names_the_latest_action_across_prompts,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_latest_unfinished_call_needs_evidence_after_a_gap,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_prompt_caret_and_text_start_two_cells_after_the_mark, review
+
+### R-MQKCY: Sent recordings
+
+Text the user wrote shows as an ordinary prompt with a line below it for each recording. If the user changed a
+recording's instruction, the changed instruction stays visible and the line holds only the path. The same line stands
+for a recording attached without its instruction. A recording whose chip was removed has no line. The file name is the
+last part of the host path, and the length comes from the captured sample count.
+
+A prompt on its way or queued has one row, which doesn't open. The first line the user wrote names it, or the first line
+of an instruction the user changed. With no such line, a lone recording shows its line there, and several attachments
+show their count.
+
+This survives reattaching, a supervisor restart, and a prompt that comes back into the editor with its chips and is sent
+again. A prompt recalled from the prompt history has text alone (R-A70GF), so it shows in full. Prompts from earlier
+versions and prompts the agent replays show in full, since nothing says where their text came from. Farhelm never
+guesses from a file name or matching words. The agent receives the same text and files either way.
+
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_recording_copies_only_what_it_discloses,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::waiting_recordings_name_the_users_text_first,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_off_recording_survives_handback_and_remount,
+test:crates/gui/farhelm-gui/src/voice/tests.rs::wav_duration_counts_complete_milliseconds, review
 
 ### R-3WY57: Reply age and elapsed work
 

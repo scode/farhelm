@@ -90,9 +90,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Near term
 
-- **Compact sent voice prompts in the direct-agent transcript.** After the layout work, retain enough information to
-  fold intact generated instructions without hiding user edits. Compare the result with the mock after reconnect too.
-  Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-voice-prompts.md`.
 - **Make direct-agent replies and paths easy to read.** After the layout work, shorten repeated paths and present
   Markdown links and quotes clearly. Compare with the mock and preserve link safety and copying. Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-readable-replies.md`.

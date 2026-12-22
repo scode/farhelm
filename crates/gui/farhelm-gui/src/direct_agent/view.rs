@@ -143,6 +143,8 @@
 //! A prompt that went out comes back as a prompt, which Enter sends again until its leading name is edited, even when
 //! it reads as a built-in; a kept draft comes back as the text it was (`slash::put_back`, R-51AQN). The draft and
 //! its attachments outlive the view for the UI session's lifetime (`drafts::PromptDraft`), never across a reset.
+//! The recordings follow the chips. Their instruction ranges follow only this draft, so sending a history
+//! entry can carry the WAV but never hides the recalled text (R-04EA0).
 //!
 //! A draft that starts with `/` on one line opens the slash-command menu ([`slash`] has the commands and the rows), and
 //! while it is open the menu takes some of these keys first: Up and Down move its highlight instead of walking the
@@ -321,7 +323,8 @@ use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
     ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS, DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES,
     DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput, DirectAgentOutput, DirectAgentPhase,
-    PermissionOption, PermissionOptionKind, PermissionRequest, QueuedPrompt, queued_prompt_bytes,
+    PermissionOption, PermissionOptionKind, PermissionRequest, PromptRecording, QueuedPrompt,
+    diff_common_lines, queued_prompt_bytes,
 };
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
@@ -748,18 +751,25 @@ pub(super) fn control_id(
 ) -> SharedString {
     use super::transcript::FoldKey;
     let kind = match drawer.key {
+        FoldKey::Recording(_) => "recording",
         FoldKey::Group(_) => "group",
         FoldKey::Full(_) => "body",
         FoldKey::Tool(_) | FoldKey::Thought { .. } => "head",
     };
-    format!("{component}-{kind}-{}", drawer.occurrence).into()
+    match drawer.attachment {
+        Some(slot) => format!("{component}-{kind}-{}-{slot}", drawer.occurrence).into(),
+        None => format!("{component}-{kind}-{}", drawer.occurrence).into(),
+    }
 }
 
 /// A line can move when another drawer opens. The preview toggle can move even within its own item.
 fn row_id(component: &'static str, row: &Row) -> SharedString {
     match (&row.drawer, row.source) {
         (Some(drawer), _) => control_id(component, drawer),
-        (None, Some((item, line))) => format!("{component}-text-{item}-{line}").into(),
+        (None, Some((item, line))) => match row.attachment {
+            Some(slot) => format!("{component}-attachment-{item}-{slot}-{line}").into(),
+            None => format!("{component}-text-{item}-{line}").into(),
+        },
         (None, None) => format!("{component}-cut").into(),
     }
 }
@@ -818,11 +828,16 @@ pub type OpenDirectAgent =
 /// module docs), drawn as `sending…`. It never holds a later prompt back; it is kept so that a disconnect, a refusal or
 /// a pre-echo interrupt never loses text the user just submitted (R-A70GF, R-DBDAA).
 struct InFlight {
+    /// The sending row follows this submission as earlier rows leave (R-SAMRN).
+    /// Even identical submissions need distinct labels before the host assigns queue ids.
+    label_id: u64,
     text: String,
     /// The host paths it was sent with: what a matching echo or queue entry must carry too, and what goes back into
     /// the editor as chips if a reattach cannot account for it.
     attachments: Vec<String>,
-    /// The name each of those chips showed, in the same order. The wire carries paths alone, and an upload's host
+    /// Ranges in the text sent. Never part of the match against a supervisor answer (R-A70GF).
+    recordings: Vec<PromptRecording>,
+    /// The name each of those chips showed, in the same order. The wire omits chip labels, and an upload's host
     /// name can differ from the file the user offered (the supervisor makes it shell-safe and picks a free name,
     /// R-YWXPG), so a chip handed back keeps the name the user saw only because the view kept it here.
     names: Vec<HostText>,
@@ -840,19 +855,19 @@ struct InFlight {
 
 impl InFlight {
     /// This prompt as handed back to the user, its chips under the names they showed when it was sent.
-    fn handed(self) -> Handed {
+    fn handed(self) -> (Handed, Vec<PromptRecording>) {
         // `names` and `attachments` are parallel, both built from the same chips in `send_prompt`; a length mismatch
         // would make the zip drop attachments silently.
         debug_assert_eq!(self.names.len(), self.attachments.len());
         let chips = self.names.into_iter().zip(self.attachments).collect();
-        (self.text, chips)
+        ((self.text, chips), self.recordings)
     }
 }
 
 /// A prompt handed back to the user (R-A70GF, R-ATSYP): its text, and its attachments as the chips they would go back
 /// into the editor as, each a name and a host path. A prompt this view sent keeps the names its chips showed
-/// ([`InFlight::handed`]); one known only as the supervisor listed it has paths alone, and its chips are named after
-/// them ([`named_by_path`]).
+/// ([`InFlight::handed`]). The supervisor omits those names, so queue chips use [`named_by_path`].
+/// Recordings travel alongside this pair only until we know whether the prompt can go back into the editor.
 type Handed = (String, Vec<(HostText, String)>);
 
 /// Chips for attachments known by host path alone, as the supervisor's queue lists a prompt: each is named after its
@@ -870,6 +885,7 @@ struct Retracting {
     id: u64,
     text: String,
     attachments: Vec<String>,
+    recordings: Vec<PromptRecording>,
     /// Asked under an attachment that has since ended. Its id means nothing to the next one, whose snapshot settles it
     /// by content ([`DirectAgentView::settle_stale`]).
     stale: bool,
@@ -878,6 +894,7 @@ struct Retracting {
 /// A prompt to hand back to the editor at the next draw, which has the window the editor needs.
 struct Restore {
     text: String,
+    recordings: Vec<PromptRecording>,
     /// Its attachments as the chips they go back as: each one's name and host path ([`Handed`]).
     attachments: Vec<(HostText, String)>,
     /// Why it came back, which the note says.
@@ -1095,8 +1112,49 @@ enum AttachmentRefusal {
     Limit(String),
 }
 
+/// Keep only instructions wholly in the unchanged prefix or suffix (R-04EA0). The diff
+/// gives the prefix first dibs on repeated bytes. For "read" becoming "rread", it
+/// could just as well have given the first 'r' to the suffix. Trust only the part
+/// each side would keep under *either* reading. Byte ranges can then move by the
+/// length delta without searching for matching words or reviving a lost range.
+fn follow_instructions(recordings: &mut [PromptRecording], old: &str, new: &str) {
+    if recordings.is_empty() || old == new {
+        return;
+    }
+    let (mut prefix, suffix) = diff_common_lines(old.as_bytes(), new.as_bytes());
+    if prefix + suffix == old.len().min(new.len()) {
+        let shared = old
+            .bytes()
+            .rev()
+            .zip(new.bytes().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        prefix = old.len().min(new.len()) - shared;
+    }
+    for recording in recordings {
+        let Some(range) = &mut recording.instruction else {
+            continue;
+        };
+        if range.end <= prefix {
+            continue;
+        }
+        if range.start >= old.len() - suffix {
+            *range = new.len() - (old.len() - range.start)..new.len() - (old.len() - range.end);
+        } else {
+            recording.instruction = None;
+        }
+    }
+}
+
+/// Replacing the draft can leave the chips in place. None of their text belongs to the replacement.
+fn forget_instructions(recordings: &mut [PromptRecording]) {
+    for recording in recordings {
+        recording.instruction = None;
+    }
+}
+
 /// A completed upload on the draft. Its button keeps the same identity when an earlier chip goes away, even if
-/// two uploads came back with the same name and path. Only the name and path go in the kept draft (R-F8PMQ).
+/// two uploads came back with the same name and path. The kept draft omits the button id (R-F8PMQ).
 struct Chip {
     id: usize,
     name: HostText,
@@ -1418,6 +1476,7 @@ pub struct DirectAgentView {
     /// The prompts this view sent that the supervisor's answer has not settled yet, oldest first (see "Prompts and the
     /// queue" in the module docs).
     in_flight: VecDeque<InFlight>,
+    next_send_label: u64,
     /// The held prompt a queue update just took off the list without naming it retracted: the supervisor is sending it
     /// to the agent, and its `UserPrompt` comes next (R-6A50T), so that echo is the held prompt's and settles no prompt
     /// of ours with the same text and attachments. Any event but that echo or the turn's end it may come after ends the
@@ -1450,6 +1509,9 @@ pub struct DirectAgentView {
     attachments: Entity<Attachments>,
     /// The completed attachments the next prompt carries, in upload order.
     chips: Vec<Chip>,
+    /// Like the chips these belong to the draft, even while history shows another entry.
+    /// Only stepping back to that draft can restore its ranges (R-04EA0).
+    recordings: Vec<PromptRecording>,
     /// Never reuse an id in this view. A click from an older frame must still name the upload the button showed.
     next_chip_id: usize,
     /// The newest paste waiting for its clipboard read, an ordinary paste into the editor or a paste via file upload;
@@ -1611,6 +1673,7 @@ impl DirectAgentView {
             live: false,
             transcript: Transcript::default(),
             in_flight: VecDeque::new(),
+            next_send_label: 0,
             expected_dispatch: None,
             retracting: None,
             escape_frame: ActionFrame::default(),
@@ -1621,6 +1684,7 @@ impl DirectAgentView {
             next_ask_drawing: 0,
             attachments,
             chips: Vec::new(),
+            recordings: Vec::new(),
             next_chip_id: 0,
             paste: None,
             selection: None,
@@ -2385,18 +2449,23 @@ impl DirectAgentView {
     /// Hand `prompts` back to the user, oldest first, all for the same reason: the oldest to the editor
     /// ([`Self::hand_back`]), the rest to the prompt history with their count in its note. Nothing if `prompts` is
     /// empty.
-    fn hand_back_all(&mut self, prompts: impl IntoIterator<Item = Handed>, why: HandedBack) {
+    fn hand_back_all(
+        &mut self,
+        prompts: impl IntoIterator<Item = (Handed, Vec<PromptRecording>)>,
+        why: HandedBack,
+    ) {
         let mut prompts = prompts.into_iter();
-        let Some((text, attachments)) = prompts.next() else {
+        let Some(((text, attachments), recordings)) = prompts.next() else {
             return;
         };
         let mut more = More::default();
-        for (text, attachments) in prompts {
+        for ((text, attachments), _) in prompts {
             self.cleared.push(Kept::Prompt(text));
             more.add(why, attachments.len());
         }
         self.hand_back(Restore {
             text,
+            recordings,
             attachments,
             why,
             more,
@@ -2443,10 +2512,16 @@ impl DirectAgentView {
         match still_held {
             Some((id, _)) if retracted == Some(id) => {
                 if let Some(Retracting {
-                    text, attachments, ..
+                    text,
+                    attachments,
+                    recordings,
+                    ..
                 }) = self.retracting.take()
                 {
-                    self.hand_back_all([(text, named_by_path(attachments))], HandedBack::Retracted);
+                    self.hand_back_all(
+                        [((text, named_by_path(attachments)), recordings)],
+                        HandedBack::Retracted,
+                    );
                 }
             }
             Some((_, false)) => self.retracting = None,
@@ -2509,7 +2584,7 @@ impl DirectAgentView {
                 if shown {
                     maybe_sent = Some(prompt);
                 } else {
-                    never_sent = Some(prompt);
+                    never_sent = Some((prompt, retracting.recordings));
                 }
             }
         }
@@ -2650,7 +2725,7 @@ impl DirectAgentView {
                 && !self.reached_the_supervisor(&in_flight.text, &in_flight.attachments)
             {
                 if dropped.is_none() {
-                    dropped = Some(in_flight.handed());
+                    dropped = Some(in_flight.handed().0);
                 }
             } else {
                 kept.push_back(in_flight);
@@ -2686,7 +2761,7 @@ impl DirectAgentView {
             .restore
             .take()
             .map(|restore| (restore.text, restore.attachments));
-        let first = restore.or_else(|| self.in_flight.pop_front().map(InFlight::handed));
+        let first = restore.or_else(|| self.in_flight.pop_front().map(|prompt| prompt.handed().0));
         self.in_flight.clear();
         if let Some(prompt) = first {
             self.unsent = Some(Unsent::Dropped(closed, prompt));
@@ -2930,24 +3005,33 @@ impl DirectAgentView {
     /// Asked only for a prompt the view expects the supervisor to queue ([`Self::takes_prompt_now`]): one the agent
     /// takes at once never meets the bound. Refusing here keeps the draft, where the supervisor's refusal comes back
     /// as a warning that cannot name the prompt, leaving it `sending…` until a reattach settles it (R-A70GF).
-    fn queue_would_refuse(&self, text: &str, attachments: &[String]) -> Option<&'static str> {
+    fn queue_would_refuse(
+        &self,
+        text: &str,
+        attachments: &[String],
+        recordings: &[PromptRecording],
+    ) -> Option<&'static str> {
         let held = self.transcript.held();
         let waiting = || self.in_flight.iter().filter(|in_flight| in_flight.queued);
         if held.len() + waiting().count() >= DIRECT_AGENT_MAX_QUEUED_PROMPTS {
             return Some(QUEUE_FULL_TEXT);
         }
-        let bytes =
-            held.iter()
-                .map(|prompt| {
-                    queued_prompt_bytes(&prompt.text, &prompt.attachments, &prompt.recordings)
-                })
-                .chain(waiting().map(|in_flight| {
-                    queued_prompt_bytes(&in_flight.text, &in_flight.attachments, &[])
-                }))
-                .fold(
-                    queued_prompt_bytes(text, attachments, &[]),
-                    usize::saturating_add,
-                );
+        let bytes = held
+            .iter()
+            .map(|prompt| {
+                queued_prompt_bytes(&prompt.text, &prompt.attachments, &prompt.recordings)
+            })
+            .chain(waiting().map(|in_flight| {
+                queued_prompt_bytes(
+                    &in_flight.text,
+                    &in_flight.attachments,
+                    &in_flight.recordings,
+                )
+            }))
+            .fold(
+                queued_prompt_bytes(text, attachments, recordings),
+                usize::saturating_add,
+            );
         (bytes > DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES).then_some(QUEUE_TOO_LARGE_TEXT)
     }
 
@@ -3148,6 +3232,11 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.recordings.is_empty() && self.history.is_none() {
+            // Unmarking a composition can be the last edit before Enter. Keep its
+            // text too, so retrying a refused send can't apply the shift twice.
+            self.keep_draft(cx);
+        }
         let attachments: Vec<String> = self.chips.iter().map(|chip| chip.path.clone()).collect();
         let names: Vec<HostText> = self.chips.iter().map(|chip| chip.name.clone()).collect();
         if text.trim().is_empty() && attachments.is_empty() {
@@ -3174,21 +3263,27 @@ impl DirectAgentView {
             }
             return;
         }
-        let refused = DirectAgentInput::SendPrompt {
+        // A command name can go out raw even though the editor shows it escaped. Keep the
+        // draft's ranges in its own spelling if the send fails.
+        let mut recordings = self.recordings.clone();
+        if self.history.is_some() {
+            forget_instructions(&mut recordings);
+        } else {
+            follow_instructions(&mut recordings, &state.text(cx), &text);
+        }
+        let input = DirectAgentInput::SendPrompt {
             text: text.clone(),
             attachments: attachments.clone(),
-            recordings: Vec::new(),
-        }
-        .encode()
-        .is_err();
-        if refused {
+            recordings: recordings.clone(),
+        };
+        if input.encode().is_err() {
             self.refusal = Some(ViewRefusal::Static(TOO_LONG_TEXT));
             cx.notify();
             return;
         }
         let queued = !self.takes_prompt_now();
         if let Some(reason) = queued
-            .then(|| self.queue_would_refuse(&text, &attachments))
+            .then(|| self.queue_would_refuse(&text, &attachments, &recordings))
             .flatten()
         {
             self.refusal = Some(ViewRefusal::Static(reason));
@@ -3198,17 +3293,11 @@ impl DirectAgentView {
         // The handle was checked above; it is borrowed again only here, since holding that borrow would have kept the
         // refusal paths in between from writing `self`. Nothing in between drops it.
         if let Some(handle) = &self.handle {
-            handle.input(
-                attachment,
-                vec![DirectAgentInput::SendPrompt {
-                    text: text.clone(),
-                    attachments: attachments.clone(),
-                    recordings: Vec::new(),
-                }],
-            );
+            handle.input(attachment, vec![input]);
         }
         state.set_text("", window, cx);
         self.chips.clear();
+        self.recordings.clear();
         self.end_history_walk(HistoryExit::Sent, cx);
         self.follow_slash(false, window, cx);
         self.refusal = None;
@@ -3218,13 +3307,16 @@ impl DirectAgentView {
         self.cancel_on_start = false;
         drafts::note_sent(&self.target.session, &text, command.as_deref(), cx);
         self.in_flight.push_back(InFlight {
+            label_id: self.next_send_label,
             text,
             attachments,
+            recordings,
             names,
             stale: false,
             before_clear: false,
             queued,
         });
+        self.next_send_label += 1;
         // Sending is the user looking at the newest rows: follow them again.
         self.jump = true;
         cx.notify();
@@ -3314,6 +3406,7 @@ impl DirectAgentView {
             id,
             text: prompt.text.clone(),
             attachments: prompt.attachments.clone(),
+            recordings: prompt.recordings.clone(),
             stale: false,
         });
     }
@@ -3817,6 +3910,9 @@ impl DirectAgentView {
     /// Call even outside a walk. The view still closes the menu after clearing the editor.
     fn end_history_walk(&mut self, exit: HistoryExit, cx: &mut Context<Self>) {
         let empty = !self.has_draft(cx);
+        if self.history.is_some() {
+            forget_instructions(&mut self.recordings);
+        }
         exit.apply(
             &mut self.history,
             &mut self.cleared,
@@ -3851,12 +3947,12 @@ impl DirectAgentView {
             Some(walk) => walk.step(older, newest),
             None if older => {
                 let draft = state.text(cx).to_string();
+                // Save any unreported edit before the walk takes over the editor.
+                // A hidden menu's default may also have moved since the last save.
+                self.keep_draft(cx);
                 // Up can reach history while the menu is hidden for lack of room. Keep its pick with
                 // this draft (R-51AQN). Check the live layer since dismissal can precede the next draw.
                 if self.slash.lost.is_none() && self.slash.is_open(window, cx) {
-                    // The default may have moved since the last save. A view remade during the walk
-                    // needs the same pick Down would restore, even if nothing else saves the draft.
-                    self.keep_draft(cx);
                     self.slash.lose(self.shown_pick(cx), draft.clone());
                 }
                 Browse {
@@ -3876,6 +3972,23 @@ impl DirectAgentView {
         self.slash.close(window, cx);
         cx.notify();
         true
+    }
+
+    /// Compare against the last kept draft before saving over it. Kit reports
+    /// neither marked text nor its acceptance via unmark. Even a chip or menu
+    /// change can be the first save to see an edit (R-04EA0).
+    fn follow_draft_edit(&mut self, cx: &App) {
+        if self.history.is_none()
+            && !self.recordings.is_empty()
+            && let Some(composer) = &self.composer
+            && let Some(previous) = drafts::prompt_ref(&self.target.session, cx)
+        {
+            follow_instructions(
+                &mut self.recordings,
+                &previous.text,
+                &composer.state.text(cx),
+            );
+        }
     }
 
     /// The user edited the draft: a history walk ends where it stands, the edited entry becoming the draft and the
@@ -3924,7 +4037,14 @@ impl DirectAgentView {
     /// view made again opening on that entry, while Down past the newest entry put the user's own draft back on screen
     /// only. An edit ends the walk before it keeps (`composer_changed`), so the edited entry becomes the draft. A prompt
     /// handed back mid-walk never joins the set-aside draft: it goes to the prompt history (`put_back`).
-    fn keep_draft(&self, cx: &mut App) {
+    fn keep_draft(&mut self, cx: &mut App) {
+        self.follow_draft_edit(cx);
+        self.keep_current_ranges(cx);
+    }
+
+    /// Save ranges already measured in the new text. Restoring a prompt and
+    /// inserting a voice instruction both supply their own ranges.
+    fn keep_current_ranges(&self, cx: &mut App) {
         let (text, completed, pick) = match &self.history {
             Some(walk) => walk.kept(),
             None => {
@@ -3946,6 +4066,7 @@ impl DirectAgentView {
             completed,
             pick,
             text,
+            recordings: self.recordings.clone(),
             attachments: self
                 .chips
                 .iter()
@@ -4320,6 +4441,7 @@ impl DirectAgentView {
         let Restore {
             text,
             attachments,
+            mut recordings,
             why,
             more,
         } = restore;
@@ -4334,12 +4456,14 @@ impl DirectAgentView {
         // goes to the prompt history like any other prompt that cannot come back whole.
         if empty && attachments.len() <= DIRECT_AGENT_MAX_ATTACHMENTS {
             let (shown, completed) = self.read_back(&text, cx);
+            follow_instructions(&mut recordings, &text, &shown);
+            self.recordings = recordings;
             self.slash.completed = completed;
             state.set_text(shown, window, cx);
             for (name, path) in attachments {
                 self.add_chip(name, path);
             }
-            self.keep_draft(cx);
+            self.keep_current_ranges(cx);
             if why != HandedBack::Retracted || more.count > 0 {
                 self.unsent = Some(Unsent::Restored { why, more });
             }
@@ -4476,14 +4600,18 @@ impl DirectAgentView {
         &mut self,
         bytes: Vec<u8>,
         preamble: String,
+        duration_ms: u64,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.offer(
             vec![Offered::VoiceWav {
                 bytes,
-                preamble,
-                submit_guard: attachments::SubmitGuard::Direct(self.voice_generation),
+                prompt: attachments::VoicePrompt {
+                    preamble,
+                    duration_ms,
+                    submit_guard: attachments::SubmitGuard::Direct(self.voice_generation),
+                },
             }],
             cx,
         );
@@ -4511,15 +4639,21 @@ impl DirectAgentView {
             return;
         }
         self.add_chip(uploaded.name().clone(), uploaded.path().to_owned());
-        if let Some(preamble) = uploaded.voice_preamble() {
+        // Only the existing instructions need to follow edits. The new one
+        // already has its offset in the draft after the append.
+        self.follow_draft_edit(cx);
+        if let (Some(preamble), Some(duration_ms)) =
+            (uploaded.voice_preamble(), uploaded.voice_duration_ms())
+        {
             self.voice_prompt(
                 preamble,
+                duration_ms,
                 uploaded.direct_guard() == Some(self.voice_generation),
                 window,
                 cx,
             );
         }
-        self.keep_draft(cx);
+        self.keep_current_ranges(cx);
         cx.notify();
     }
 
@@ -4529,10 +4663,21 @@ impl DirectAgentView {
     fn voice_prompt(
         &mut self,
         preamble: &str,
+        duration_ms: u64,
         same_surface: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A recording belongs to the chip even if composition prevents inserting its
+        // preamble. Record only the preamble itself, excluding the separating newline.
+        self.recordings.push(PromptRecording {
+            attachment: self.chips.len() - 1,
+            duration_ms,
+            instruction: None,
+        });
+        let Some(record) = self.recordings.last_mut() else {
+            return;
+        };
         let Some(state) = self
             .composer
             .as_ref()
@@ -4542,15 +4687,22 @@ impl DirectAgentView {
         };
         let (text, completed) =
             slash::put_back(preamble, slash::Sent::Typed, self.transcript.meta());
+        let mut append = |draft: &mut String| {
+            // A new line also prevents a preamble appended to "/model" becoming a setting change.
+            if !draft.is_empty() {
+                draft.push('\n');
+            }
+            let start = draft.len();
+            draft.push_str(&text);
+            record.instruction = (!text.is_empty()).then_some(start..draft.len());
+        };
         if let Some(walk) = &mut self.history {
             // The recalled entry may itself be empty. Leave the walk on that entry and update the user's
             // actual draft, which Down and a remount must both recover.
             if walk.draft.is_empty() {
                 walk.completed = completed;
-            } else {
-                walk.draft.push('\n');
             }
-            walk.draft.push_str(&text);
+            append(&mut walk.draft);
             walk.lost = None;
             return;
         }
@@ -4561,25 +4713,25 @@ impl DirectAgentView {
             ));
             return;
         }
-        let draft = state.text(cx);
+        let mut draft = state.text(cx).to_string();
+        let empty = draft.is_empty();
+        if empty {
+            self.slash.completed = completed;
+        }
+        append(&mut draft);
         let send = same_surface
             && self.is_live()
             && !self.inert
             && self.closed().is_none()
             && !crate::layers::focus_layer_open(window, cx)
-            && draft.is_empty()
+            && empty
             && self.chips.len() == 1
             && self.attachments.read(cx).outstanding() == 0
             && self.transcript.ask().is_none();
-        if draft.is_empty() {
-            self.slash.completed = completed;
-            state.set_text_at_end(text.clone(), window, cx);
-        } else {
-            // A new line also prevents a preamble appended to "/model" becoming a setting change.
-            state.set_text_at_end(format!("{draft}\n{text}"), window, cx);
-        }
+        state.set_text_at_end(draft, window, cx);
         self.follow_slash(false, window, cx);
         if send {
+            self.keep_current_ranges(cx);
             self.send_prompt(text, None, &state, window, cx);
         }
     }
@@ -4768,6 +4920,16 @@ impl DirectAgentView {
     fn remove_chip(&mut self, id: usize, cx: &mut Context<Self>) {
         if let Some(index) = self.chips.iter().position(|chip| chip.id == id) {
             self.chips.remove(index);
+            // Wire indices count all chips, ordinary uploads included.
+            self.recordings.retain_mut(|record| {
+                if record.attachment == index {
+                    return false;
+                }
+                if record.attachment > index {
+                    record.attachment -= 1;
+                }
+                true
+            });
             self.keep_draft(cx);
             self.retire_put_back_if_emptied(cx);
             cx.notify();
@@ -5195,6 +5357,8 @@ fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTa
     };
     sentence = match &row.text {
         RowText::App(words) => sentence.text(words.clone()),
+        // The basename by itself could resolve to an unrelated file in the session's directory.
+        RowText::Recording { path, duration_ms } => recording_label(sentence, path, *duration_ms),
         RowText::Host(text) => host(sentence, text, Vec::new()),
         RowText::Markdown(spans) => {
             let mut line = String::new();
@@ -5432,17 +5596,26 @@ impl DirectAgentView {
         };
         let gutter = self.gutter();
         let folded = !row.indented && row.drawer.as_ref().is_some_and(|head| !head.open);
+        let recording = row
+            .drawer
+            .as_ref()
+            .filter(|head| matches!(head.key, super::transcript::FoldKey::Recording(_)));
+        // The recording's control announces the sentence together with its disclosure state.
+        let title_sentence = if recording.is_some() {
+            sentence.clone().named_by_parent()
+        } else {
+            sentence.clone()
+        };
         let title = if folded {
             self.folded_title(
-                sentence.clone(),
+                title_sentence,
                 color,
                 row.stat.clone(),
                 probe.clone(),
                 underline,
             )
         } else {
-            sentence
-                .clone()
+            title_sentence
                 .probe(probe.clone())
                 .underline_link(underline)
                 .into_any_element()
@@ -5458,6 +5631,13 @@ impl DirectAgentView {
             Mark::Answered => tone_color(Tone::Added),
             Mark::Running { .. } => tone_color(Tone::Tool),
             _ => color,
+        };
+        // A lone recording heads the prompt band itself. Keep the prompt's leading mark
+        // alongside its disclosure, as on a running call.
+        let glyph = match (row.mark, recording) {
+            (Mark::Prompt, Some(head)) if head.open => "›▾",
+            (Mark::Prompt, Some(_)) => "›▸",
+            _ => row.mark.glyph(),
         };
         let quiet = row.tone == Tone::Dim
             && row.drawer.is_none()
@@ -5491,13 +5671,14 @@ impl DirectAgentView {
                     .text_color(mark)
                     // Leave space before the title even when both gutter cells carry a mark.
                     .when(
-                        matches!(row.mark, Mark::Running { .. } | Mark::Failed { .. }),
+                        matches!(row.mark, Mark::Running { .. } | Mark::Failed { .. })
+                            || (row.mark == Mark::Prompt && recording.is_some()),
                         |mark| mark.text_size(self.secondary_size()),
                     )
                     .when(row.mark == Mark::Prompt, |mark| {
                         mark.font_weight(gpui::FontWeight::BOLD)
                     })
-                    .child(row.mark.glyph()),
+                    .child(glyph),
             )
             .when(row.indented, |line| {
                 line.child(
@@ -5563,6 +5744,7 @@ impl DirectAgentView {
             // The largest gap starts an exchange. Keep continuation lines on the terminal grid.
             .pt(px(match row.mark {
                 Mark::Prompt => 14.,
+                _ if row.block == Block::Prompt => 0.,
                 Mark::Reply => 9.,
                 Mark::None if row.source.is_some_and(|(_, n)| n > 0) => 0.,
                 Mark::None if row.indented => 0.,
@@ -5622,6 +5804,15 @@ impl DirectAgentView {
                 let head = activate_on_click(
                     div()
                         .id(ElementId::Name(id.clone()))
+                        .when_some(recording, |head, state| {
+                            let suffix = if state.open {
+                                ", expanded"
+                            } else {
+                                ", collapsed"
+                            };
+                            head.role(Role::Label)
+                                .aria_label(sentence.clone().text(suffix).accessible_name())
+                        })
                         .debug_selector(move || format!("{DRAWER_ID}-{index}"))
                         .cursor_pointer(),
                     Some(Rc::new(cx.listener(
@@ -5656,14 +5847,14 @@ impl DirectAgentView {
         )
     }
 
-    /// Notices, local rows and approvals always show the whole sentence. Only transcript rows need
-    /// the measured cut for a folded title, which must never apply to a request for permission.
+    /// The gutter is shared with approval details, which must always get the full sentence.
+    /// Only the waiting recording comes here with its own measured title.
     fn line(
         &self,
         glyph: &'static str,
         indented: bool,
         color: Hsla,
-        sentence: HostSentence,
+        sentence: impl IntoElement,
         stat: Option<AnyElement>,
     ) -> gpui::Div {
         let gutter = self.gutter();
@@ -6179,6 +6370,7 @@ impl DirectAgentView {
                     draft: draft.text.clone(),
                 });
                 state.set_text(draft.text, window, cx);
+                self.recordings = draft.recordings;
                 for (name, path) in draft.attachments {
                     self.add_chip(name, path);
                 }
@@ -6530,6 +6722,49 @@ impl DirectAgentView {
         .flatten()
     }
 
+    /// A waiting prompt has no drawer. Keep the user's words or the ordinary attachment count
+    /// when present. Notes about unsent prompts still quote the original text (R-A70GF).
+    fn waiting_prompt(
+        &self,
+        id: ElementId,
+        suffix: &'static str,
+        text: &str,
+        attachments: &[String],
+        recordings: &[farhelm_proto::direct_agent::PromptRecording],
+        names: impl ExactSizeIterator<Item = HostText>,
+    ) -> AnyElement {
+        let parts = super::transcript::prompt_parts(text, recordings);
+        if let Some(line) = parts
+            .into_iter()
+            .find_map(super::transcript::first_prompt_line)
+        {
+            return HostSentence::new(id)
+                .host(&HostText::from_host(line))
+                .text(suffix)
+                .into_any_element();
+        }
+        let ([path], [recording]) = (attachments, recordings) else {
+            return with_prompt(HostSentence::new(id), "", names)
+                .text(suffix)
+                .into_any_element();
+        };
+        // Reserve the status before cutting the title. A duration wrapped down beside
+        // "queued" looks like time in the queue.
+        let title = recording_label(HostSentence::new("recording"), path, recording.duration_ms);
+        div()
+            .id(id)
+            .role(Role::Label)
+            .aria_label(title.clone().text(suffix).accessible_name())
+            .child(self.folded_title(
+                title.named_by_parent(),
+                tone_color(Tone::Dim),
+                Some(suffix.trim_start().to_owned()),
+                TextProbe::default(),
+                None,
+            ))
+            .into_any_element()
+    }
+
     /// The rows after the transcript's own: the ready cue, the prompts the supervisor holds, then those on their way.
     /// The warnings (an unsent prompt, a refused submission or command, attachment refusals and the clear's notes)
     /// stay by the editor instead, where scrolling the transcript cannot take them away ([`Self::prompt_warnings`]).
@@ -6548,7 +6783,7 @@ impl DirectAgentView {
                 .into_any_element(),
             );
         }
-        for (index, held) in self.transcript.held().iter().enumerate() {
+        for held in self.transcript.held() {
             rows.push(
                 self.line(
                     "◌",
@@ -6556,31 +6791,35 @@ impl DirectAgentView {
                     dim,
                     // The supervisor lists a held prompt's attachments by host path alone, so a prompt of
                     // attachments alone is named after its file's last part, as a chip taken back would be.
-                    with_prompt(
-                        HostSentence::new(ElementId::named_usize(HELD_ID, index)),
+                    self.waiting_prompt(
+                        ElementId::NamedInteger(HELD_ID.into(), held.id),
+                        HELD_SUFFIX,
                         &held.text,
+                        &held.attachments,
+                        &held.recordings,
                         held.attachments
                             .iter()
                             .map(|path| HostText::from_host(chip_name(path))),
-                    )
-                    .text(HELD_SUFFIX),
+                    ),
                     None,
                 )
                 .into_any_element(),
             );
         }
-        for (index, in_flight) in self.in_flight.iter().enumerate() {
+        for in_flight in &self.in_flight {
             rows.push(
                 self.line(
                     Mark::Prompt.glyph(),
                     false,
                     dim,
-                    with_prompt(
-                        HostSentence::new(ElementId::named_usize(SENDING_ID, index)),
+                    self.waiting_prompt(
+                        ElementId::NamedInteger(SENDING_ID.into(), in_flight.label_id),
+                        "  sending…",
                         &in_flight.text,
+                        &in_flight.attachments,
+                        &in_flight.recordings,
                         in_flight.names.iter().cloned(),
-                    )
-                    .text("  sending…"),
+                    ),
                     None,
                 )
                 .into_any_element(),
@@ -6763,6 +7002,15 @@ impl DirectAgentView {
     }
 }
 
+/// The host may rename the upload. Use its final name even before the supervisor echoes the prompt.
+fn recording_label(sentence: HostSentence, path: &str, duration_ms: u64) -> HostSentence {
+    let duration = crate::components::elapsed_clock(Duration::from_millis(duration_ms));
+    sentence
+        .text("Voice prompt · ")
+        .host(&HostText::from_host(chip_name(path)))
+        .text(format!(" · {duration}"))
+}
+
 /// End `sentence` with what names a prompt in a note or in its one-row queue or `sending…` entry: the first line of its
 /// text that holds more than whitespace, or, when no line does (a prompt of attachments alone, or of blank lines and
 /// attachments), its one attachment's name or how many attachments it has (`2 attachments`). The first line alone
@@ -6779,10 +7027,7 @@ pub(super) fn with_prompt(
     text: &str,
     mut names: impl ExactSizeIterator<Item = HostText>,
 ) -> HostSentence {
-    if let Some(line) = layout_lines(text)
-        .into_iter()
-        .find(|line| !line.trim().is_empty())
-    {
+    if let Some(line) = super::transcript::first_prompt_line(text) {
         return sentence.host(&HostText::from_host(line));
     }
     match names.len() {
@@ -7468,6 +7713,30 @@ impl Render for DirectAgentView {
 #[cfg(test)]
 mod history_exit_tests {
     use super::*;
+
+    /// Repeating the first or last byte of an instruction could be an edit on
+    /// either side of the edge. Never hide what the user may have typed there.
+    #[test]
+    fn ambiguous_edges_lose_the_instruction() {
+        for (old, new, expected) in [
+            ("read", "rread", None),
+            ("read", "readd", None),
+            ("read", "readread", None),
+            ("read", "read!", Some(0..4)),
+            ("read", "!read", Some(1..5)),
+            ("read", "read", Some(0..4)),
+            ("readd", "read", None),
+            ("read!", "read", Some(0..4)),
+        ] {
+            let mut recordings = [PromptRecording {
+                attachment: 0,
+                duration_ms: 1,
+                instruction: Some(0..4),
+            }];
+            follow_instructions(&mut recordings, old, new);
+            assert_eq!(recordings[0].instruction, expected, "{old} to {new}");
+        }
+    }
 
     /// A recalled /clear and a typed /clear look alike. Losing the record can turn a prompt
     /// into a command that discards the host's queue.

@@ -480,4 +480,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   The idle header now reads `● Ready` even after a turn. Only the `Agent ready` row depends on whether the conversation
   has had a turn.
 
+- 2026-12-21 (R-F20D9): A sent recording starts folded. The single row for a prompt still on its way or queued gives
+  priority to the user's own words.
+- 2026-12-21 (R-W4Y0S): The uploaded path identifies a recording across reattachment. Prompts sharing it open together.
+- 2026-12-21 (R-A70GF): A prompt handed back with its attachments keeps its recordings. Matching still uses only text
+  and attachments.
+- 2026-12-21 (R-F8PMQ): The draft keeps recordings across a history walk or a remount. Up still recalls text alone.
+- 2026-12-21 (R-04EA0): Track where dictation inserted an instruction so matching text the user wrote never folds.
+- 2026-12-21 (R-NFHM0): Only the full path inside a recording can link to it. The file name could point elsewhere.
+
 retired: R-89Q4W

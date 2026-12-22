@@ -57,21 +57,24 @@ links are found and followed.
   upload, keep refusals beside prompt notes, send only finished chips' paths, and refuse new offers on closed surfaces
   while their draft's chips (uploads admitted before closure that finish after it included) stay visible and removable
   beside the closed line unless inert (detail).
-- R-F8PMQ: The editor's draft and chips are kept per UI session and session key, with the command name Farhelm wrote
-  into the draft and the slash-command menu's pick over it, and a view made again opens on them; a history walk keeps
-  the draft it set aside, never the entry it shows, and leaving a walk without restoring it saves a non-empty set-aside
-  draft to the view's prompt history (detail).
+- R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with the command name
+  Farhelm wrote into the draft and the slash-command menu's pick over it, and a view made again opens on them; a history
+  walk keeps the draft it set aside, never the entry it shows, and leaving a walk without restoring it saves a non-empty
+  set-aside draft to the view's prompt history (detail).
+- R-04EA0: Track the instruction dictation inserts as a byte range of the draft it went into, never of an entry a
+  history walk shows. An edit that touches it drops the range for good, and other edits, including escaping a command
+  name ahead of it, move it (detail).
 - R-NZ6AQ: Select whole rows and copy displayed sentences (including the whole line of a cut folded row), stats and
   visible times via tracked clipboard write (on a Mac from anywhere in the surface, unless a drawn, focused editor has
   its own selection). Drop selection on rebuild, fold, going inert, or edits up to the last selected row (detail).
 
 **Links**
 
-- R-NFHM0: Beyond R-Z6HX9/R-99F5K, match links across styled host text (excluding escapes, ambiguous fragments and every
-  link in a cut folded row) via painted `TextProbe` layout; clicks require one undisturbed primary press/release on the
-  same link, with its disclosure visible when it has one; a clamped self-covering display is held back like a terminal's
-  (R-8CCXS), and a refused click's explanation is raised above approval cards while its link is held back (cancellation,
-  hold and tunnel rules in detail).
+- R-NFHM0: Beyond R-Z6HX9/R-99F5K, match links across styled host text (excluding recording headers, escapes, ambiguous
+  fragments and every link in a cut folded row) via painted `TextProbe` layout. Clicks require one undisturbed primary
+  press/release on the same link, with its disclosure visible when it has one; a clamped self-covering display is held
+  back like a terminal's (R-8CCXS), and a refused click's explanation is raised above approval cards while its link is
+  held back (cancellation, hold and tunnel rules in detail).
 
 ## Rules
 
@@ -181,6 +184,9 @@ a new ID or two calls share one, a fold choice resets or carries over to the oth
 from before the first `TurnStarted`, or whose turn the bound cut away) is keyed by no turn at all, so it never shares a
 key with a real turn's thought.
 
+Key a recording's fold (R-MQKCY) by its attachment's host path. Every upload gets a path of its own (R-YWXPG), so the
+choice holds across a rebuild. Two prompts that carry the same file open together.
+
 Remember full-body expansion separately under the same drawer identity. Closing a drawer, updating its content or
 rebuilding from a snapshot leaves that choice alone. Grouping is a layout of the flat items. Keep a manual group choice
 by its members' stream IDs, independently of their drawer choices. A growing group keeps its choice, and even one
@@ -189,6 +195,7 @@ drawer or group. Split at conflicting choices. A group toggle acts on the clicke
 shared ID. Across a snapshot, match repeated IDs from the newest end.
 
 enforced_by: test:tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
+test:transcript.rs::recordings_keep_their_folds_and_scroll_anchors,
 test:transcript.rs::a_late_finish_respects_conflicting_group_and_individual_folds,
 test:transcript.rs::a_reused_id_does_not_toggle_another_group,
 test:transcript.rs::appended_members_remember_their_group_across_a_snapshot_cut,
@@ -796,22 +803,25 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_r
 ### R-F8PMQ: The draft outlives the view, not the UI session
 
 Every edit, every change the surface makes itself (`set_text` reports none) and every change to the slash-command menu's
-pick (an arrow, a close that lost it) writes the draft and chips to `drafts::PromptDrafts` under the current UI session,
-with the agent command name Farhelm wrote into it (Tab's completion, or a prompt put back or retracted) while that name
-is intact (R-51AQN), and the slash-command menu's pick (the open menu's highlighted row, or a pick it lost when the
-editor went or a history walk closed the hidden menu) while the draft is still the text it was picked over (R-51AQN);
-the editor is seeded from it when made. A reset makes a new UI session, which finds nothing (R-PFA82). A history walk
-shows entries without touching the kept draft; stepping back out of the walk (Down past the newest entry, or either
-arrow when the history emptied under the walk) restores the set-aside draft, its intact command record and its lost pick
-into the editor without adding it to the prompt history. Leaving a walk any other way — sending a prompt, running a
-built-in, clearing a non-empty shown entry with Ctrl+C, editing a shown entry, or pasting over a shown entry's escaped
-command name — appends a non-empty set-aside draft to the view's in-memory prompt history (not `drafts::PromptDrafts`,
-matching a draft cleared with Ctrl+C) with its intact completed command record and without attachment chips or a lost
-slash-menu pick. On Ctrl+C over a non-empty shown entry, the shown entry is appended first and the set-aside draft after
-it, so Up recalls the set-aside draft before that entry: next, unless prompts the host holds or that are still on their
-way, which the history lists after kept drafts, come first.
+pick (an arrow, a close that lost it) writes the draft, chips and recordings (R-04EA0) to `drafts::PromptDrafts` under
+the current UI session, with the agent command name Farhelm wrote into it (Tab's completion, or a prompt put back or
+retracted) while that name is intact (R-51AQN), and the slash-command menu's pick (the open menu's highlighted row, or a
+pick it lost when the editor went or a history walk closed the hidden menu) while the draft is still the text it was
+picked over (R-51AQN); the editor is seeded from it when made. A reset makes a new UI session, which finds nothing
+(R-PFA82). A history walk shows entries without touching the kept draft; stepping back out of the walk (Down past the
+newest entry, or either arrow when the history emptied under the walk) restores the set-aside draft, its recordings, its
+intact command record and its lost pick into the editor without adding it to the prompt history. Leaving a walk any
+other way — sending a prompt, running a built-in, clearing a non-empty shown entry with Ctrl+C, editing a shown entry,
+or pasting over a shown entry's escaped command name — appends a non-empty set-aside draft to the view's in-memory
+prompt history (not `drafts::PromptDrafts`, matching a draft cleared with Ctrl+C) with its intact completed command
+record and without attachment chips, recordings or a lost slash-menu pick. On Ctrl+C over a non-empty shown entry, the
+shown entry is appended first and the set-aside draft after it, so Up recalls the set-aside draft before that entry:
+next, unless prompts the host holds or that are still on their way, which the history lists after kept drafts, come
+first.
 
 enforced_by: test:tests.rs::up_and_down_walk_the_prompt_history_back_to_the_draft,
+test:tests.rs::a_cut_off_recording_survives_handback_and_remount,
+test:tests.rs::voice_preserves_the_draft_set_aside_during_a_walk,
 test:tests.rs::hidden_clear_history_saves_the_pick_across_a_remount,
 test:tests.rs::a_remounted_view_opens_on_the_kept_draft, test:tests.rs::a_view_made_again_keeps_what_tab_completed,
 test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced,
@@ -839,6 +849,28 @@ test:tests.rs::stepping_back_out_of_a_walk_adds_nothing_to_the_history,
 test:tests.rs::a_refused_send_keeps_the_walk_and_its_draft,
 test:tests.rs::a_refused_built_in_keeps_the_walk_and_its_draft,
 test:tests.rs::ctrl_c_over_an_empty_recalled_entry_keeps_the_walk
+
+### R-04EA0: Tracking an inserted instruction
+
+The editor reports only that its text changed, and nothing for a change the surface makes itself (R-F8PMQ). Find every
+change by comparing the text before and after (common start and end). Where that is ambiguous at the instruction's edge,
+drop the range so the text shows in full. An edit that leaves the instruction's bytes in place counts as outside it.
+Putting a prompt back can escape its command name, and sending can turn the name back to its raw form (R-51AQN). Move
+the range by the same amount each time.
+
+A recording belongs to its chip. Removing the chip drops the recording and leaves the text. A dropped range leaves the
+recording with its length and path.
+
+Chips stay in place while a history walk shows another entry (R-F8PMQ), so a prompt sent or edited from that entry
+carries its recordings without a range. The range comes back only with the set-aside draft. An instruction inserted
+during a walk gets its range in the set-aside draft.
+
+enforced_by: test:tests.rs::recording_ranges_follow_edits_and_chip_removal,
+test:tests.rs::a_recording_follows_text_accepted_by_unmarking,
+test:tests.rs::an_upload_keeps_recording_ranges_current_during_composition,
+test:tests.rs::recalled_text_never_borrows_the_drafts_recording_range,
+test:tests.rs::retracted_recording_follows_the_escaped_command_name,
+test:tests.rs::voice_preserves_the_draft_set_aside_during_a_walk, test:view.rs::ambiguous_edges_lose_the_instruction
 
 ### R-NZ6AQ: A copy is the drawn text
 
@@ -870,6 +902,8 @@ gets no separate link. For example, `**https://one.example**:bad/docs` offers no
 only matches that neither contain nor touch an escape in the whole row (`HostText::plain_stretches`). A printed address
 that `web_target`'s strict rule refuses is no link. While a folded row is cut at the pane's edge, none of its links gets
 a hover, check or click. Judge that from the painted layout. The ask bar's copy of a request's own details offers none.
+The file name in a recording's header, open or closed, offers no link (R-MQKCY). It could resolve to another file in the
+session's directory. Apply the usual link rules to the full path inside.
 
 The pointer is mapped to a link by the row's drawn text itself (`TextProbe`: the GPUI text layout of the last painted
 frame), never by measuring the monospace face, so wrapping and emphasis cannot shift a link from where it is drawn. A
@@ -919,6 +953,7 @@ opener. Other web addresses have no display. The tunnel notice sits under the li
 top overlay, hidden while the surface is inert.
 
 enforced_by: test:tests.rs::a_printed_web_address_opens_on_click,
+test:tests.rs::a_recording_copies_only_what_it_discloses,
 test:tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
 test:tests.rs::markdown_styles_do_not_cut_web_addresses_or_paths_short,
 test:tests.rs::a_cmd_click_needs_the_whole_unescaped_markdown_address,

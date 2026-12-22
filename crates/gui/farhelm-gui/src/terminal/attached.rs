@@ -1744,6 +1744,7 @@ impl AttachedTerminal {
         &mut self,
         bytes: Vec<u8>,
         preamble: String,
+        duration_ms: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1762,8 +1763,11 @@ impl AttachedTerminal {
         self.offer(
             vec![Offered::VoiceWav {
                 bytes,
-                preamble,
-                submit_guard: attachments::SubmitGuard::Terminal(guard),
+                prompt: attachments::VoicePrompt {
+                    preamble,
+                    duration_ms,
+                    submit_guard: attachments::SubmitGuard::Terminal(guard),
+                },
             }],
             cx,
         );

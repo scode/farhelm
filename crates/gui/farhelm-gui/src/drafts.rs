@@ -401,6 +401,9 @@ impl DraftInput {
 pub(crate) struct PromptDraft {
     pub(crate) text: String,
     pub(crate) attachments: Vec<(HostText, String)>,
+    /// The draft's own recordings, indexed into `attachments` and measured in the editor's
+    /// spelling of `text`. A history walk keeps these with the text it set aside (R-04EA0).
+    pub(crate) recordings: Vec<farhelm_proto::direct_agent::PromptRecording>,
     /// The agent command name Farhelm wrote into `text` (Tab's completion, or a prompt put back), while `text` still
     /// holds it; the text alone cannot say what was picked (R-F8PMQ, R-51AQN).
     pub(crate) completed: Option<crate::direct_agent::Completed>,
@@ -494,9 +497,14 @@ pub(crate) fn sent_command(session: &str, text: &str, cx: &App) -> Option<Option
 
 /// Session `session`'s kept prompt draft, if the current UI session kept one.
 pub(crate) fn prompt(session: &str, cx: &App) -> Option<PromptDraft> {
+    prompt_ref(session, cx).cloned()
+}
+
+/// The last kept editor state. Comparing an edit with it needn't copy all the attachment paths.
+pub(crate) fn prompt_ref<'a>(session: &str, cx: &'a App) -> Option<&'a PromptDraft> {
     let drafts = cx.try_global::<PromptDrafts>()?;
     (drafts.ui == session::current_ui_session(cx))
-        .then(|| drafts.drafts.get(session).cloned())
+        .then(|| drafts.drafts.get(session))
         .flatten()
 }
 

@@ -7667,7 +7667,7 @@ impl Harness<'_> {
             view.update(cx, |view, cx| {
                 assert!(view.voice_focused(window, cx));
                 assert_eq!(view.voice_ready(window, cx), Ok(()));
-                view.voice_attach(b"audio".to_vec(), preamble.into(), window, cx);
+                view.voice_attach(b"audio".to_vec(), preamble.into(), 6_000, window, cx);
             })
         });
         settle(self.cx);
@@ -7754,6 +7754,59 @@ fn voice_handoff_keeps_the_draft_visible_at_the_pane_floor() {
     }
 }
 
+/// The upload fixture records six seconds. Specify the exact bytes attributed to that
+/// recording so a test can't pass just because the WAV got through.
+fn recorded_prompt(
+    text: &str,
+    path: &str,
+    instruction: Option<std::ops::Range<usize>>,
+) -> (DirectAgentInput, bool) {
+    (
+        DirectAgentInput::SendPrompt {
+            text: text.into(),
+            attachments: vec![path.into()],
+            recordings: vec![farhelm_proto::direct_agent::PromptRecording {
+                attachment: 0,
+                duration_ms: 6_000,
+                instruction,
+            }],
+        },
+        true,
+    )
+}
+
+/// A recording can put an otherwise exact fit over the queue limit. Keep the chip and
+/// instruction in the editor instead of clearing them on a send the host will refuse.
+#[gpui::test]
+fn recording_metadata_counts_toward_the_queue_limit(cx: &mut TestAppContext) {
+    use farhelm_proto::direct_agent::{DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, queued_prompt_bytes};
+    let path = "/srv/voice.wav";
+    let plain = queued_prompt_bytes("Listen", &[path.into()], &[]);
+    let remaining =
+        DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES - plain - queued_prompt_bytes("", &[], &[]);
+    // Each control character costs six JSON bytes. Keep the actual text under the prompt cap.
+    let held = "\u{1}".repeat(remaining / 6) + &"x".repeat(remaining % 6);
+    assert_eq!(
+        queued_prompt_bytes(&held, &[], &[]) + plain,
+        DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES
+    );
+    let mut h = harness(cx);
+    h.attach(holding(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        &[&held],
+    ));
+    h.choose();
+    h.voice_upload("Listen").answer(Ok(path.into()));
+    h.present();
+    assert!(h.sent().is_empty());
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("Listen"));
+    assert_eq!(h.read(|view, _| view.chips()), [path]);
+    assert_eq!(
+        test_support::label(h.cx, REFUSAL_ID).as_deref(),
+        Some(super::view::QUEUE_TOO_LARGE_TEXT)
+    );
+}
+
 /// A preamble can be the exact spelling of a destructive built-in. Even with a running turn, the one input
 /// must be the prompt and its raw attachment path. No slash dispatch and no second send on redraw.
 #[gpui::test]
@@ -7767,7 +7820,7 @@ fn voice_sends_clear_as_a_prompt(cx: &mut TestAppContext) {
     h.present();
     assert_eq!(
         h.sent(),
-        [send_prompt_with("/clear", &["/srv/voice 1.wav"])]
+        [recorded_prompt("/clear", "/srv/voice 1.wav", Some(0..6))]
     );
     assert!(h.read(|view, _| view.chips()).is_empty());
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
@@ -7787,7 +7840,10 @@ fn voice_during_an_ask_only_prepares_the_draft(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
     keys(h.cx, "enter");
-    assert_eq!(h.sent(), [send_prompt_with("/clear", &["/srv/one.wav"])]);
+    assert_eq!(
+        h.sent(),
+        [recorded_prompt("/clear", "/srv/one.wav", Some(0..6))]
+    );
 }
 
 /// Typing during upload cannot authorize sending that text. The user gets both parts and can remove the WAV
@@ -7809,6 +7865,8 @@ fn voice_appends_to_a_late_draft(cx: &mut TestAppContext) {
         h.read(|view, cx| view.draft(cx)).as_deref(),
         Some("mine\nListen")
     );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("mine\nListen")]);
 }
 
 /// A history walk can show an empty prompt of attachments alone. The preamble belongs with the draft Down
@@ -7840,6 +7898,234 @@ fn voice_preserves_the_draft_set_aside_during_a_walk(cx: &mut TestAppContext) {
         Some("mine\nListen")
     );
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [recorded_prompt("mine\nListen", "/srv/one.wav", Some(5..11))]
+    );
+}
+
+/// The second recording's index changes when the first chip goes away. Editing
+/// its instruction and typing the same letter back must leave it visible.
+#[gpui::test]
+fn recording_ranges_follow_edits_and_chip_removal(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.type_in("é");
+    h.voice_upload("Read").answer(Ok("/srv/a.wav".into()));
+    h.present();
+    h.voice_upload("Read").answer(Ok("/srv/b.wav".into()));
+    h.present();
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/a.wav", "/srv/b.wav"]);
+    let kept =
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
+            .unwrap();
+    assert_eq!(kept.text, "é\nRead\nRead");
+    assert_eq!(kept.recordings[0].instruction, Some(3..7));
+    assert_eq!(kept.recordings[1].instruction, Some(8..12));
+    keys(h.cx, "backspace");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("é\nRead\nRea")
+    );
+    h.type_in("d");
+    let kept =
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
+            .unwrap();
+    assert_eq!(kept.recordings[0].instruction, Some(3..7));
+    assert_eq!(kept.recordings[1].instruction, None);
+    click(h.cx, FIRST_CHIP_ID);
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/b.wav"]);
+    h.choose();
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [recorded_prompt("é\nRead\nRead", "/srv/b.wav", None)]
+    );
+}
+
+/// An input method can accept text without a change event. Enter must still
+/// move the fold past the user's new text, counting bytes even for one character.
+#[gpui::test]
+fn a_recording_follows_text_accepted_by_unmarking(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.type_in("mine");
+    h.voice_upload("Listen").answer(Ok("/srv/a.wav".into()));
+    h.present();
+    assert!(h.editor_focused());
+    let editor = h.read(|view, _| view.composer_state()).unwrap();
+    test_support::select_all_text(h.cx);
+    keys(h.cx, "left");
+    h.cx.update(|window, cx| editor.compose_for_test(Some("日"), window, cx));
+    settle(h.cx);
+    assert!(h.cx.update(|window, cx| editor.is_composing(window, cx)));
+    h.cx.update(|window, cx| editor.compose_for_test(None, window, cx));
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("日mine\nListen")
+    );
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [recorded_prompt("日mine\nListen", "/srv/a.wav", Some(8..14))]
+    );
+}
+
+/// An upload can save the draft mid-composition. A replacement covering the
+/// instruction must drop its range then, or the next edit starts with offsets
+/// beyond the end of the saved text.
+#[gpui::test]
+fn an_upload_keeps_recording_ranges_current_during_composition(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.type_in("mine");
+    h.voice_upload("Listen").answer(Ok("/srv/a.wav".into()));
+    h.present();
+    let path = real_file();
+    h.drop_file(&path);
+    h.choose();
+    assert!(h.editor_focused());
+    let editor = h.read(|view, _| view.composer_state()).unwrap();
+    test_support::select_all_text(h.cx);
+    h.cx.update(|window, cx| editor.compose_for_test(Some("日"), window, cx));
+    settle(h.cx);
+    assert!(h.cx.update(|window, cx| editor.is_composing(window, cx)));
+    let kept =
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
+            .unwrap();
+    assert_eq!(kept.recordings[0].instruction, Some(5..11));
+    h.finish_upload(&path, "/srv/file");
+    let kept =
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
+            .unwrap();
+    assert_eq!(kept.text, "日");
+    assert_eq!(kept.recordings[0].instruction, None);
+    h.type_in("語");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("語"));
+    let kept =
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
+            .unwrap();
+    assert_eq!(kept.text, "語");
+    assert_eq!(kept.recordings[0].instruction, None);
+}
+
+/// Even a recalled entry identical to the draft didn't get its text from this
+/// recording. Neither Enter nor editing that entry may fold it under the chip.
+#[gpui::test]
+fn recalled_text_never_borrows_the_drafts_recording_range(cx: &mut TestAppContext) {
+    for edit in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot(vec![user_prompt("Read")], None, Vec::new()));
+        h.choose();
+        let upload = h.voice_upload("Read");
+        let view = h.view.clone();
+        h.cx.update(|_, cx| view.update(cx, DirectAgentView::tab_hidden));
+        upload.answer(Ok("/srv/a.wav".into()));
+        h.present();
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("Read"));
+        keys(h.cx, "up");
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("Read"));
+        if edit {
+            h.type_in("!");
+        }
+        keys(h.cx, "enter");
+        assert_eq!(
+            h.sent(),
+            [recorded_prompt(
+                if edit { "!Read" } else { "Read" },
+                "/srv/a.wav",
+                None
+            )]
+        );
+        app.quit();
+    }
+}
+
+/// A taken-back prompt shows an escaped name and sends the original. Check
+/// both ranges so two offset errors can't cancel out on the round trip.
+#[gpui::test]
+fn retracted_recording_follows_the_escaped_command_name(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut meta = settings();
+    meta.commands.push(command("evil\u{202e}cmd", None));
+    let raw = "/evil\u{202e}cmd\nListen";
+    let shown = "/evil<U+202E>cmd\nListen";
+    let range = raw.len() - 6..raw.len();
+    h.attach(holding_prompts(
+        advertising(snapshot(Vec::new(), turn_one(), Vec::new()), meta),
+        vec![farhelm_proto::direct_agent::QueuedPrompt {
+            id: 1,
+            text: raw.into(),
+            attachments: vec!["/srv/a.wav".into()],
+            recordings: vec![farhelm_proto::direct_agent::PromptRecording {
+                attachment: 0,
+                duration_ms: 6_000,
+                instruction: Some(range.clone()),
+            }],
+        }],
+    ));
+    h.choose();
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [retract(1)]);
+    h.send(retracted(&[], 1, 1));
+    h.present();
+    let kept =
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
+            .unwrap();
+    assert_eq!(kept.text, shown);
+    assert_eq!(
+        kept.recordings[0].instruction,
+        Some(shown.len() - 6..shown.len())
+    );
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [recorded_prompt(raw, "/srv/a.wav", Some(range))]);
+}
+
+/// A missing echo hands the recording back with its chip. Reopening that draft
+/// and inserting text ahead of it must shift the range by the UTF-8 byte count.
+#[gpui::test]
+fn a_cut_off_recording_survives_handback_and_remount(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.voice_upload("Read").answer(Ok("/srv/a.wav".into()));
+    h.present();
+    assert_eq!(
+        h.sent(),
+        [recorded_prompt("Read", "/srv/a.wav", Some(0..4))]
+    );
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/a.wav"]);
+    h.remount();
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("Read"));
+    h.type_in("é");
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.sent(),
+        [recorded_prompt("éRead", "/srv/a.wav", Some(2..6))]
+    );
+    // The host's answer can lack the list. It still settles the send, and Up
+    // from the now empty draft must recover text alone.
+    h.send(DirectAgentOutput::UserPrompt {
+        text: "éRead".into(),
+        attachments: vec!["/srv/a.wav".into()],
+        recordings: Vec::new(),
+    });
+    assert!(h.in_flight().is_empty());
+    keys(h.cx, "up");
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("éRead"));
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("éRead")]);
 }
 
 /// A parked surface still receives upload completions. Even a return to the same live editor before the
@@ -9857,6 +10143,7 @@ impl Harness<'_> {
                 crate::drafts::PromptDraft {
                     text: text.into(),
                     attachments,
+                    recordings: Vec::new(),
                     completed: None,
                     pick: None,
                 },
@@ -25787,18 +26074,109 @@ fn only_disclosed_reads_show_their_durations(cx: &mut TestAppContext) {
     );
 }
 
-/// Stage an expanded call in the screenshot harness without depending on where the pane wraps its title.
-/// A missing call or one that no longer defaults to folded would invalidate the comparison.
+/// A recording's name is relative to no particular directory. Only its disclosed full path
+/// may offer a file link. The clipboard must follow the same disclosure as the prompt band.
+#[gpui::test]
+fn a_recording_copies_only_what_it_discloses(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let path = "/uploads/voice-1.wav";
+    let title = "Voice prompt · voice-1.wav · 0:06";
+    let prompt = DirectAgentOutput::UserPrompt {
+        text: "Transcribe".into(),
+        attachments: vec![path.into()],
+        recordings: vec![farhelm_proto::direct_agent::PromptRecording {
+            attachment: 0,
+            duration_ms: 6_100,
+            instruction: Some(0..10),
+        }],
+    };
+    h.attach(snapshot(vec![prompt, long_reply(1)], None, Vec::new()));
+    assert_eq!(h.rows().len(), 2);
+    let closed = format!("{title}, collapsed");
+    h.row_bounds(&closed);
+    assert!(h.read(|view, _| view.links.link_point(0, 0)).is_none());
+    h.drag_rows(&closed, "line 1");
+    assert_eq!(h.clipboard_text(), Some(format!("{title}\nline 1")));
+    h.click_drawer(0);
+    assert_eq!(h.rows().len(), 4);
+    let open = format!("{title}, expanded");
+    h.row_bounds(&open);
+    assert!(h.read(|view, _| view.links.link_point(0, 0)).is_none());
+    h.link_point(2, 0);
+    h.drag_rows(&open, "line 1");
+    assert_eq!(
+        h.clipboard_text(),
+        Some(format!("{title}\nTranscribe\n{path}\nline 1"))
+    );
+}
+
+/// A queue row can't open. Identify a lone recording by the host's file name, but prefer the
+/// first nonblank line outside an intact instruction and count mixed attachments as usual.
+#[gpui::test]
+fn waiting_recordings_name_the_users_text_first(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let prompt = |id, text: &str, instruction| farhelm_proto::direct_agent::QueuedPrompt {
+        id,
+        text: text.into(),
+        attachments: vec!["/uploads/voice-2.wav".into()],
+        recordings: vec![farhelm_proto::direct_agent::PromptRecording {
+            attachment: 0,
+            duration_ms: 65_000,
+            instruction,
+        }],
+    };
+    let mut mixed = prompt(4, "", None);
+    mixed.attachments.push("/uploads/notes.md".into());
+    h.attach(holding_prompts(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        vec![
+            prompt(1, "Listen", Some(0..6)),
+            prompt(2, "Listen\n\nMy words\nsecond line", Some(0..6)),
+            prompt(3, "Edited", None),
+            mixed,
+            // This whitespace renders as an escape. A recording mustn't hide it.
+            prompt(5, "Listen\u{85}", Some(0..6)),
+        ],
+    ));
+    let labels = h.painted().1;
+    for expected in [
+        "Voice prompt · voice-2.wav · 1:05",
+        "<U+0085>",
+        "My words",
+        "Edited",
+        "2 attachments",
+    ] {
+        assert!(
+            labels.contains(&format!("{expected}{}", super::view::HELD_SUFFIX)),
+            "{labels:?}"
+        );
+    }
+}
+
+/// Stage an expanded call without depending on where the pane wraps its title.
 pub(crate) fn open_tool(view: &Entity<DirectAgentView>, id: &str, cx: &mut gpui::App) {
+    open_drawer(view, super::transcript::FoldKey::Tool(id.into()), cx);
+}
+
+/// The screenshot must expand the recording itself even if a tool mentions the same file.
+pub(crate) fn open_recording(view: &Entity<DirectAgentView>, path: &str, cx: &mut gpui::App) {
+    open_drawer(view, super::transcript::FoldKey::Recording(path.into()), cx);
+}
+
+/// Missing the drawer or changing its default would invalidate the screenshot comparison.
+fn open_drawer(
+    view: &Entity<DirectAgentView>,
+    key: super::transcript::FoldKey,
+    cx: &mut gpui::App,
+) {
     view.update(cx, |view, cx| {
-        let key = super::transcript::FoldKey::Tool(id.into());
         let drawer = view
             .transcript()
             .rows()
             .into_iter()
             .filter_map(|row| row.drawer)
             .find(|drawer| drawer.key == key)
-            .expect("the snapshot includes the folded tool");
+            .expect("the snapshot includes the folded drawer");
         assert!(!drawer.open);
         view.toggle_drawer(&drawer, cx);
     });

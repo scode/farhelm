@@ -43,6 +43,16 @@ fn wav_preserves_signed_samples() {
     );
 }
 
+/// The transcript must measure the same prefix we encode. A partial
+/// millisecond mustn't round a recording up to the next second.
+#[test]
+fn wav_duration_counts_complete_milliseconds() {
+    assert_eq!(wav_duration_ms(15), 0);
+    assert_eq!(wav_duration_ms(15_999), 999);
+    assert_eq!(wav_duration_ms(16_016), 1_001);
+    assert_eq!(wav_duration_ms(9_600_016), 600_000);
+}
+
 /// A buffer that straddles the end of the ten minutes must never add a
 /// partial extra frame to the prompt or inflate the advertised data length.
 #[test]
