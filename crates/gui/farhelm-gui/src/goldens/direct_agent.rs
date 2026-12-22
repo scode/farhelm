@@ -10,8 +10,8 @@ use crate::{session, ticker};
 use farhelm_helm_client::fake::{FakeHelm, transfers::FakeTransfers};
 use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_proto::direct_agent::{
-    DirectAgentOutput as Event, PermissionOutcome, PlanEntry, PlanStatus, StopReason, ToolBody,
-    ToolKind, ToolOutcome,
+    DirectAgentOutput as Event, PermissionOutcome, PlanEntry, PlanStatus, PromptRecording,
+    QueuedPrompt, StopReason, ToolBody, ToolKind, ToolOutcome,
 };
 use farhelm_proto::voice::DEFAULT_VOICE_PREAMBLE;
 use gpui::{
@@ -35,6 +35,12 @@ pub(super) enum Frame {
     Typed,
     Voice,
     VoiceExpanded,
+    VoiceClosed,
+    VoiceOpen,
+    VoiceMixed,
+    VoiceEdited,
+    VoiceQueued,
+    VoiceReconnected,
     Prompt,
     Thinking,
     Parallel,
@@ -173,13 +179,20 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
             agent.voice_attach(
                 voice::wav(&vec![0; 96_000]),
                 DEFAULT_VOICE_PREAMBLE.into(),
+                6_000,
                 window,
                 cx,
             );
         }),
         Frame::VoiceExpanded => open_tool(&view, "wav", cx),
-        Frame::Reconnected => {
-            editor.set_text_at_end("What about negative quotas?", window, cx);
+        Frame::VoiceOpen => open_recording(&view, WAV, cx),
+        Frame::Reconnected | Frame::VoiceReconnected => {
+            if frame == Frame::Reconnected {
+                editor.set_text_at_end("What about negative quotas?", window, cx);
+            } else {
+                // Open it on the first attachment. The second must keep that choice on its own.
+                open_recording(&view, WAV, cx);
+            }
             let mut slot = fixture.opened.fake.borrow_mut();
             let fake = slot.as_mut().unwrap();
             fake.drop_proven_link();
@@ -206,7 +219,14 @@ fn conversation(frame: Frame, cx: &App) -> Event {
     match frame {
         Frame::Idle => snapshot(vec![], None, vec![]),
         Frame::Listening | Frame::Upload => snapshot(previous_exchange(), None, vec![]),
-        Frame::Typed | Frame::Voice | Frame::VoiceExpanded => testing(frame, now),
+        Frame::Typed
+        | Frame::Voice
+        | Frame::VoiceExpanded
+        | Frame::VoiceClosed
+        | Frame::VoiceOpen
+        | Frame::VoiceMixed
+        | Frame::VoiceEdited
+        | Frame::VoiceReconnected => testing(frame, now),
         _ => quota(frame, now),
     }
 }
@@ -215,7 +235,7 @@ fn prompt(text: &str) -> Event {
     Event::UserPrompt {
         text: text.into(),
         attachments: vec![],
-        recordings: Vec::new(),
+        recordings: vec![],
     }
 }
 
@@ -255,8 +275,36 @@ fn finish(id: &str, at: u64, outcome: ToolOutcome, output: Option<&str>) -> Even
     }
 }
 
-/// The second prompt retains the generated instruction and all three occurrences of the path (attachment,
-/// read title and reply). The fake agent never reads a file.
+/// Stage the same six seconds as the upload. Editing the instruction leaves the recording attached
+/// and all the text visible. A line typed before dictating leaves the instruction intact.
+fn dictated(frame: Frame) -> QueuedPrompt {
+    let prefix = if frame == Frame::VoiceMixed {
+        "Check the sound quality too.\n"
+    } else {
+        ""
+    };
+    let mut text = format!("{prefix}{DEFAULT_VOICE_PREAMBLE}");
+    let instruction = if frame == Frame::VoiceEdited {
+        text = text.replace("my next prompt", "a microphone test");
+        assert_ne!(text, DEFAULT_VOICE_PREAMBLE);
+        None
+    } else {
+        Some(prefix.len()..text.len())
+    };
+    QueuedPrompt {
+        id: 1,
+        text,
+        attachments: vec![WAV.into()],
+        recordings: vec![PromptRecording {
+            attachment: 0,
+            duration_ms: 6_000,
+            instruction,
+        }],
+    }
+}
+
+/// Keep the read title and reply in the two complete exchanges. Stop the prompt comparisons before
+/// the read so the reply doesn't push the expanded instruction and path out of the narrow pane.
 fn testing(frame: Frame, now: u64) -> Event {
     let first = if frame == Frame::Typed {
         now
@@ -275,9 +323,30 @@ fn testing(frame: Frame, now: u64) -> Event {
         done(1, first),
     ];
     if frame != Frame::Typed {
+        let QueuedPrompt {
+            text,
+            attachments,
+            recordings,
+            ..
+        } = dictated(frame);
         events.extend([
-            Event::UserPrompt { text: DEFAULT_VOICE_PREAMBLE.into(), attachments: vec![WAV.into()], recordings: vec![] },
-            Event::TurnStarted {turn: 2, started_at_ms: now - 8_000},
+            Event::UserPrompt {
+                text,
+                attachments,
+                recordings,
+            },
+            Event::TurnStarted {
+                turn: 2,
+                started_at_ms: now - 8_000,
+            },
+        ]);
+        if !matches!(frame, Frame::Voice | Frame::VoiceExpanded) {
+            let mut turn = turn_one().unwrap();
+            turn.turn = 2;
+            turn.started_at_ms = now - 8_000;
+            return snapshot(events, Some(turn), vec![]);
+        }
+        events.extend([
             start("wav", ToolKind::Read, WAV, now - 6_000, vec![ToolBody::Text { text: "WAV · mono · 16 kHz · 6 seconds".into() }]),
             finish("wav", now - 2_000, ToolOutcome::Completed, None),
             reply(&format!("I heard this in [voice-1.wav](file://{WAV}):\n\n> Can you hear me now?\n\nYes, loud and clear."), now),
@@ -306,7 +375,7 @@ fn quota(frame: Frame, now: u64) -> Event {
         Frame::Thinking => 8,
         Frame::Parallel => 19,
         Frame::Reads => 24,
-        Frame::Approval | Frame::VoiceApproval => 29,
+        Frame::Approval | Frame::VoiceApproval | Frame::VoiceQueued => 29,
         Frame::Failure => 49,
         Frame::Edit => 58,
         Frame::Reply => 80,
@@ -404,6 +473,10 @@ fn quota(frame: Frame, now: u64) -> Event {
         let Event::Snapshot(snapshot) = &mut output else {
             unreachable!()
         };
+        // A pending question holds the recording even for an agent that accepts mid-turn prompts.
+        if frame == Frame::VoiceQueued {
+            snapshot.queued_prompts.push(dictated(frame));
+        }
         snapshot.plan = [("Reproduce", 45), ("Fix", 60), ("Verify", 72)]
             .into_iter()
             .map(|(name, end)| PlanEntry {

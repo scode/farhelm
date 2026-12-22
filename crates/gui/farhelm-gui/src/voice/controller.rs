@@ -159,10 +159,16 @@ impl Surface {
     }
 
     /// From here the ordinary attachment queue owns both the bytes and any error.
-    fn attach(self, bytes: Vec<u8>, preamble: String, window: &mut Window, cx: &mut App) {
+    fn attach(self, samples: &[i16], preamble: String, window: &mut Window, cx: &mut App) {
+        let bytes = wav(samples);
+        let duration_ms = super::wav_duration_ms(samples.len());
         match self {
-            Self::Terminal(t) => t.update(cx, |t, cx| t.voice_attach(bytes, preamble, window, cx)),
-            Self::Direct(d) => d.update(cx, |d, cx| d.voice_attach(bytes, preamble, window, cx)),
+            Self::Terminal(t) => t.update(cx, |t, cx| {
+                t.voice_attach(bytes, preamble, duration_ms, window, cx)
+            }),
+            Self::Direct(d) => d.update(cx, |d, cx| {
+                d.voice_attach(bytes, preamble, duration_ms, window, cx)
+            }),
         }
     }
 }
@@ -871,7 +877,7 @@ impl Controller {
                     // A paste could have taken the last attachment slot.
                     // Let the queue explain a refusal at this point, since
                     // the preflight advice applies only before recording.
-                    surface.attach(wav(&capture.samples), capture.preamble, window, cx);
+                    surface.attach(&capture.samples, capture.preamble, window, cx);
                 }
             }
         }

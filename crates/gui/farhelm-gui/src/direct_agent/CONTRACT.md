@@ -1,7 +1,7 @@
 +++
 summary = "A directly integrated agent's surface: the transcript view a session's terminal set shows in place of its main terminal, its own direct-agent stream, the prompt editor and what it shows of the host's prompt queue, the ask bar, and the escaping of everything the agent wrote."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/voice"]
-wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/direct_agent"]
+wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/service"]
 implements = ["direct-agents","security","session-view","attachments","keyboard-focus","desktop-chrome-and-ui","file-links","terminal-links","open-url-and-tunnels","helm-connection","notifications-alerts","session-status-row","terminal-core","templates-quick-launch","harness-antigravity","checkouts","sessions-restart"]
 implements_rules = ["R-SD8RV", "R-DKAHM", "R-M0DN7", "R-6VHWT", "R-EF4P7", "R-2P4J5", "R-MC1DX", "R-27FD6"]
 
@@ -23,12 +23,12 @@ reason = "R-A70GF's summary names when the note over a put-back prompt retires, 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "12 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links. The slash menu's lifecycle, the two link paths, taking a queued prompt back and when an interrupt can go out before a turn's start each need their own reasoning. With the enforcing tests they take the file to about 38 KB. Splitting the file would separate the send, retraction and interrupt rules from the transcript state they read."
+reason = "13 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links. The slash menu's lifecycle, the two link paths, taking a queued prompt back and when an interrupt can go out before a turn's start each need their own reasoning. With the enforcing tests they take the file to about 83 KB. Splitting the file would separate the send, retraction and interrupt rules from the transcript state they read."
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "R-NFHM0's summary names the held-back display and the raised refusal as well as cross-style recognition and the undisturbed press; with the other 11 rule summaries it comes to about 3.5 KB, over the 3.0 KB cap; left for summary maintenance"
+reason = "R-NFHM0's summary names the held-back display and the raised refusal as well as cross-style recognition and the undisturbed press; with the other 12 rule summaries it comes to about 5.3 KB, over the 3.0 KB cap; left for summary maintenance"
 +++
 
 # Direct-agent surface: contract
@@ -62,15 +62,15 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   remade or a history walk closes a hidden menu never authorizes `/clear` in its place), or answers a waiting request
   when empty; Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The key hint names the menu's keys while
   it is drawn.
-- R-F20D9: By default fold thoughts, completed or cancelled read/search/fetch/think calls and completed commands with
-  documented exit zero. Group only adjacent successful reads and searches within a turn. Manually opened calls break the
-  group (R-W4Y0S). Other calls stay open. Click to expand or collapse a 12-line preview. A folded row takes one line,
-  cut with `…`, and shows its whole first title line once open. A turn's start draws no row. Answered asks leave one
-  line, queued/`sending…` rows show host-queued and in-flight prompts, startup notices hide on ready/lost, and closed
-  surfaces replace the editor with a calm status line. A ready agent's header shows a running turn's current operation
-  on one line, else `● Ready`. Shrink permission details before scrolling options to keep the draft visible. For
-  R-3WY57's reply ages and live and frozen turn, tool and approval times, use one shared clock at a time and expose
-  values on demand (detail).
+- R-F20D9: By default fold thoughts, recordings in prompts (R-MQKCY), completed or cancelled read/search/fetch/think
+  calls and completed commands with documented exit zero. Group only adjacent successful reads and searches within a
+  turn. Manually opened calls break the group (R-W4Y0S). Other calls stay open. Click to expand or collapse a 12-line
+  preview. A folded row takes one line, cut with `…`, and shows its whole first title line once open. A turn's start
+  draws no row. Answered asks leave one line, queued/`sending…` rows show host-queued and in-flight prompts, startup
+  notices hide on ready/lost, and closed surfaces replace the editor with a calm status line. A ready agent's header
+  shows a running turn's current operation on one line, else `● Ready`. Shrink permission details before scrolling
+  options to keep the draft visible. For R-3WY57's reply ages and live and frozen turn, tool and approval times, use one
+  shared clock at a time and expose values on demand (detail).
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9: on macOS, remote loopback links require visible tunnel hover at press (a click
@@ -134,16 +134,16 @@ not for a newer one on its way with the same text. When the attachment ends firs
 the next attachment's snapshot can settle it: it was delivered if one of the snapshot's newest prompts has its text and
 attachments, held if the snapshot's queue lists it; the rest are unsent, and the surface puts the oldest of them back in
 an empty editor (no text, attachment chips, upload or history walk under way: chips alone are a draft it never
-overwrites) with its attachment chips, each under the name it showed when sent, and a note, or otherwise names it in the
-note, and keeps the others in the prompt history with a count in the note, so the user decides whether to send each
-again. The prompt history keeps text alone, so the note says how many attached files did not come back. A retraction the
-reattach cut off is settled more strictly, since its prompt may have gone to the agent since: it goes back to the editor
-(its chips named after their host files, since the host's queue lists paths alone) only when the snapshot holds no such
-prompt and shows the whole transcript of this conversation with no prompt of its text, and is otherwise named, or, when
-the run is closed, named as dropped. A `/clear` from another viewer during the reconnect starts a conversation whose
-transcript cannot show a prompt sent before it, so such a retraction then comes back into the editor under the
-unconfirmed note though it went: an accepted gap. A prompt still on its way when a later one sent on the same attachment
-settles was refused, since the supervisor handles one attachment's input in order
+overwrites) with its attachment chips, each under the name it showed when sent, its recordings (R-Q6JN1) and a note, or
+otherwise names it in the note, and keeps the others in the prompt history with a count in the note, so the user decides
+whether to send each again. The prompt history keeps text alone, so the note says how many attached files did not come
+back. A retraction the reattach cut off is settled more strictly, since its prompt may have gone to the agent since: it
+goes back to the editor (its chips named after their host files, since the host's queue doesn't carry the names the app
+showed) only when the snapshot holds no such prompt and shows the whole transcript of this conversation with no prompt
+of its text, and is otherwise named, or, when the run is closed, named as dropped. A `/clear` from another viewer during
+the reconnect starts a conversation whose transcript cannot show a prompt sent before it, so such a retraction then
+comes back into the editor under the unconfirmed note though it went: an accepted gap. A prompt still on its way when a
+later one sent on the same attachment settles was refused, since the supervisor handles one attachment's input in order
 (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW): it is handed back the same way, with a note saying
 the host did not take it. A later refusal and the recovery note remain independently readable beside the editor even
 with the transcript scrolled away. An outstanding send predating a dispatched `/clear` could itself have been discarded.
@@ -189,15 +189,18 @@ first, and an earlier one of ours still on its way is then handed back as refuse
 Accepted gap: a lost prompt whose text and attachments equal one of the snapshot's newest prompts it is settled against
 (as many as were cut off) reads as delivered.
 
-Accepted gap: the supervisor's answers name no prompt the app sent, so they are matched by content. Of two prompts on
-their way with the same text and attachments, the first answer settles the older; when the answers differ (one sent to
-the agent, one held), the two rows can show the wrong way round until both settle, and neither is ever resent.
+Accepted gap: the supervisor's answers name no prompt the app sent, so they are matched by content (text and
+attachments, never the recording list). Of two prompts on their way with the same text and attachments, the first answer
+settles the older; when the answers differ (one sent to the agent, one held), the two rows can show the wrong way round
+until both settle, and neither is ever resent.
 
 Accepted gap: outside a history walk, replacing the entire put-back prompt's text with non-empty text in one edit or
 paste (such as Select All followed by typing or pasting) never empties the editor, so the put-back note stays until the
 editor empties, a prompt or command clears the note, or the closed status line replaces the editor.
 
 enforced_by: test:tests.rs::a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent,
+test:tests.rs::a_cut_off_recording_survives_handback_and_remount,
+test:tests.rs::retracted_recording_follows_the_escaped_command_name,
 test:tests.rs::a_replacement_run_drops_prompts_on_their_way_with_a_note_even_without_a_separator,
 test:tests.rs::a_replacement_run_drops_a_cut_off_prompt_rather_than_putting_it_back,
 test:tests.rs::a_replacement_run_drops_a_prompt_still_waiting_to_be_put_back,
@@ -451,6 +454,10 @@ Its header wraps to show the title's whole first line. Any remaining title lines
 Clicking `… N more lines` shows the whole retained body, including paths, output and the changed lines of inline edits
 (R-BGGMT). The same control returns to the preview. Both toggles count as folds for selection and copying (R-NZ6AQ).
 
+A recording starts folded to its line. The `sending…` and queued rows name a prompt as R-MQKCY says and don't open. Take
+the file name from the last component of its host path in every state, since the name its chip showed doesn't survive a
+reattach (R-A70GF).
+
 At every supported text size down to a 720×560 window, keep the exact permission request above the draft (R-N40W8).
 Allow for chips, warnings, uploads, the voice dictation status and the slash menu. Shrink the scrollable details first
 so ordinary lists of answers still fit when they wrap. Only when the answers still overflow do they scroll separately
@@ -512,6 +519,7 @@ Closing (R-0HQSX): once the agent has ended, could not be set up to take prompts
 replaces the prompt editor and says which of the three happened, without blame and without promising a way back.
 
 enforced_by: test:transcript.rs::an_answered_ask_leaves_one_record_line,
+test:tests.rs::waiting_recordings_name_the_users_text_first, test:tests.rs::a_recording_copies_only_what_it_discloses,
 test:tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
 test:tests.rs::a_cut_stat_disables_a_fully_visible_link, test:tests.rs::a_resolved_hour_long_wait_fits_at_maximum_zoom,
 test:tests.rs::folded_running_call_leaves_the_clock_visible_at_maximum_zoom,

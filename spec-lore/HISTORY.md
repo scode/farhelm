@@ -2050,6 +2050,9 @@ retired: R-0TFT7
   from harness events. The order of precedence is the plan's design.
 - 2026-12-21 (R-P2FZ3): `direct-agent-turn-layout` separates exchanges with a tint across each sent prompt. Folded rows
   take one line. Turn dividers are gone and a normal completion leaves only its known duration.
+- 2026-12-21 (R-MQKCY, R-P2FZ3): In `direct-agent-voice-prompts`, a recording gets a fold of its own so the generated
+  instruction and upload path no longer drown out what the user wrote. The maintainer confirmed that Up still recalls
+  only the text. The instruction shows in full if sent again that way.
 
 - 2026-12-21 (R-01MKA): in the `claude-5-6-models` plan the maintainer chose to offer Fable 5.2 alongside Opus 5.6 and
   Sonnet 5.6, keep Fable 5 under Older models and leave Haiku out.

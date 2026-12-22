@@ -36,7 +36,8 @@
 //!
 //! Successful reads and searches fold together until a non-member interrupts them. Grouping only affects layout.
 //! An expanded group exposes individual drawers, and opening one takes it out of the group. A thought starts folded
-//! to a dim one-line preview. Open drawers preview [`DRAWER_LINES`] lines and can expand to every retained line.
+//! to a dim one-line preview. A recording opens to its entire instruction and path (R-MQKCY).
+//! Tool and thought drawers preview [`DRAWER_LINES`] lines and can expand to every retained line.
 //! A tool call's header holds its title's first line, and the rest of the title (a command over several
 //! lines) leads the body, inside that cap. A drawer the user folded or opened keeps that state ([`Transcript::toggle`])
 //! even as its call finishes and through a reattach's rebuild, so the defaults never fight the user.
@@ -98,8 +99,9 @@ use std::time::Duration;
 
 use farhelm_proto::direct_agent::{
     ActiveTurn, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, NoticeKind,
-    PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, QueuedPrompt, RESTART_SEPARATOR,
-    SessionMeta, StopReason, ToolBody, ToolKind, ToolLocation, ToolOutcome, diff_common_lines,
+    PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, PromptRecording, QueuedPrompt,
+    RESTART_SEPARATOR, SessionMeta, StopReason, ToolBody, ToolKind, ToolLocation, ToolOutcome,
+    diff_common_lines,
 };
 
 /// How many body lines an open drawer shows before it says how many more there are: the design's "edits capped at ~12
@@ -131,7 +133,8 @@ pub(crate) const KEPT_STARTUP_ITEMS: usize = 64;
 pub(crate) const KEPT_STARTUP_BYTES: usize = 128 * 1024;
 
 /// What a drawer is, across rebuilds: a tool call by its stream ID, which names one call and is never given to another
-/// (R-5B6V2), a thought by its turn and its place among that turn's thoughts (thoughts have no ID of their own).
+/// (R-5B6V2), a recording by its host path, a thought by its turn and its place among that turn's thoughts
+/// (thoughts have no ID of their own).
 ///
 /// A turn is named by its number and its `TurnStarted`'s start time ([`TurnKey`]): a Restart's new run numbers its
 /// turns from 1 again, and once the earlier run and the separator age out of a snapshot, nothing else tells the two
@@ -141,6 +144,8 @@ pub(crate) const KEPT_STARTUP_BYTES: usize = 128 * 1024;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum FoldKey {
     Tool(String),
+    /// Key by the published path (R-YWXPG) so two sends of the same file share a choice (R-W4Y0S).
+    Recording(String),
     /// The heading belongs to this live occurrence of its first member. Replay restores choices separately.
     Group(u64),
     /// Full body vs. preview, independent of the drawer being open.
@@ -210,6 +215,7 @@ pub(crate) enum Item {
     Prompt {
         text: String,
         attachments: Vec<String>,
+        recordings: Vec<PromptRecording>,
     },
     /// The agent's visible reply, consecutive deltas joined.
     Reply {
@@ -346,6 +352,9 @@ pub(super) struct SinceDraw(Rc<Vec<ItemRows>>);
 struct ItemRows {
     heading: Option<usize>,
     rows: Range<usize>,
+    /// A prompt can have several drawers. Each attachment keeps its own offset from its header
+    /// even if a preceding recording opens or closes (R-Q76YA).
+    attachments: Vec<Range<usize>>,
     /// The body toggle survives expansion and collapse. Its old offset may now point into the body.
     toggle: Option<usize>,
 }
@@ -374,9 +383,13 @@ impl SinceDraw {
             {
                 return Some((a, b));
             }
-            let offset = top.saturating_sub(old.rows.start);
-            if offset < old.rows.len().min(new.rows.len()) {
-                return Some((old.rows.start + offset, new.rows.start + offset));
+            for (a, b) in std::iter::once((&old.rows, &new.rows))
+                .chain(old.attachments.iter().zip(&new.attachments))
+            {
+                let offset = top.saturating_sub(a.start);
+                if offset < a.len().min(b.len()) {
+                    return Some((a.start + offset, b.start + offset));
+                }
             }
             if let Some((a, b)) = old.toggle.zip(new.toggle)
                 && a >= top
@@ -640,7 +653,9 @@ impl Transcript {
                 self.fold_rows += row_delta(shown, self.startup_rows());
             }
             DirectAgentOutput::UserPrompt {
-                text, attachments, ..
+                text,
+                attachments,
+                recordings,
             } => {
                 // A starting agent's prompt may be a load's replay, which only the next event can tell
                 // ([`Transcript::settling`]). It never touches the held list: a held prompt that goes to the agent
@@ -648,7 +663,11 @@ impl Transcript {
                 if self.phase == Some(DirectAgentPhase::Starting) {
                     self.settling = true;
                 }
-                self.push(Item::Prompt { text, attachments });
+                self.push(Item::Prompt {
+                    text,
+                    attachments,
+                    recordings,
+                });
             }
             DirectAgentOutput::AssistantTextDelta {
                 text,
@@ -1023,7 +1042,9 @@ impl Transcript {
     /// alone has empty text, which an earlier prompt of other attachments alone shares.
     pub(crate) fn sent_prompts(&self) -> impl DoubleEndedIterator<Item = (&str, &[String])> {
         self.items.iter().filter_map(|item| match item {
-            Item::Prompt { text, attachments } => Some((text.as_str(), attachments.as_slice())),
+            Item::Prompt {
+                text, attachments, ..
+            } => Some((text.as_str(), attachments.as_slice())),
             _ => None,
         })
     }
@@ -1299,6 +1320,16 @@ impl Transcript {
             for (index, item) in self.items.iter().enumerate() {
                 let matches = match (item, owner) {
                     (Item::Tool(call), FoldKey::Tool(id)) => &call.id == id,
+                    (
+                        Item::Prompt {
+                            attachments,
+                            recordings,
+                            ..
+                        },
+                        FoldKey::Recording(path),
+                    ) => recordings
+                        .iter()
+                        .any(|entry| attachments.get(entry.attachment) == Some(path)),
                     (Item::Thought { key, .. }, _) => key == owner,
                     _ => false,
                 };
@@ -1385,11 +1416,24 @@ impl Transcript {
             for index in run {
                 let start = rows.len();
                 let item = &self.items[index];
+                let mut attachments: Vec<Range<usize>> = Vec::new();
                 if (heading.is_none() || open) && self.shown(index, item) {
                     self.laid_out(index, self.open(item).unwrap_or(false), &mut rows);
                     // Keep a line attached to its item when earlier groups open or leave the transcript.
+                    // In a prompt with recordings each attachment contributes a contiguous run in chip
+                    // order, at least its header or path. The first line always has offset zero in that run.
                     for (line, row) in rows[start..].iter_mut().enumerate() {
-                        row.source = Some((self.occurrences[index], line));
+                        if let Some(slot) = row.attachment {
+                            let at = start + line;
+                            if slot == attachments.len() {
+                                attachments.push(at..at);
+                            }
+                            let span = &mut attachments[slot];
+                            row.source = Some((self.occurrences[index], span.len()));
+                            span.end += 1;
+                        } else {
+                            row.source = Some((self.occurrences[index], line));
+                        }
                     }
                 }
                 let toggle = rows[start..]
@@ -1399,7 +1443,11 @@ impl Transcript {
                     .map(|_| rows.len() - 1);
                 positions.push(ItemRows {
                     heading,
-                    rows: start..toggle.unwrap_or(rows.len()),
+                    rows: start
+                        ..attachments
+                            .first()
+                            .map_or_else(|| toggle.unwrap_or(rows.len()), |span| span.start),
+                    attachments,
                     toggle,
                 });
             }
@@ -1437,11 +1485,60 @@ impl Transcript {
     fn laid_out(&self, index: usize, open: bool, rows: &mut Vec<Row>) {
         let occurrence = self.occurrences[index];
         match &self.items[index] {
-            Item::Prompt { text, attachments } => {
+            Item::Prompt {
+                text,
+                attachments,
+                recordings,
+            } => {
                 let first = rows.len();
-                lines_into(rows, text, Mark::Prompt, Tone::Prompt);
-                for path in attachments {
-                    rows.push(Row::host(Mark::None, Tone::Dim, path).prefixed("attached "));
+                for part in prompt_parts(text, recordings) {
+                    lines_into(rows, prompt_lines(part), Mark::None, Tone::Prompt);
+                }
+                for (slot, path) in attachments.iter().enumerate() {
+                    let start = rows.len();
+                    if let Some(recording) = recordings.iter().find(|r| r.attachment == slot) {
+                        let key = FoldKey::Recording(path.clone());
+                        let open = self.folds.get(&key).copied().unwrap_or(false);
+                        rows.push(
+                            Row::with(
+                                Mark::Fold { open },
+                                Tone::Prompt,
+                                RowText::Recording {
+                                    path: path.clone(),
+                                    duration_ms: recording.duration_ms,
+                                },
+                            )
+                            .drawer(key, open, occurrence),
+                        );
+                        if open {
+                            if let Some(range) = &recording.instruction {
+                                lines_into(
+                                    rows,
+                                    prompt_lines(&text[range.clone()]),
+                                    Mark::None,
+                                    Tone::Dim,
+                                );
+                            }
+                            rows.push(Row::host(Mark::None, Tone::Dim, path));
+                            for row in &mut rows[start + 1..] {
+                                row.indented = true;
+                            }
+                        }
+                    } else {
+                        rows.push(Row::host(Mark::None, Tone::Dim, path).prefixed("attached "));
+                    }
+                    if !recordings.is_empty() {
+                        for row in &mut rows[start..] {
+                            row.attachment = Some(slot);
+                            if let Some(head) = &mut row.drawer {
+                                head.attachment = Some(slot);
+                            }
+                        }
+                    }
+                }
+                // A recording can head the band itself. Keep the mark even when there's no typed text.
+                if let Some(head) = rows.get_mut(first) {
+                    head.mark = Mark::Prompt;
                 }
                 for row in &mut rows[first..] {
                     row.block = Block::Prompt;
@@ -1557,7 +1654,7 @@ impl Transcript {
                     NoticeKind::Warning | NoticeKind::OutputLost => Tone::Warning,
                     NoticeKind::Error => Tone::Error,
                 };
-                lines_into(rows, text, Mark::Notice, tone);
+                lines_into(rows, layout_lines(text), Mark::Notice, tone);
             }
             Item::Gap { omitted } => rows.push(Row::app(
                 Mark::None,
@@ -1857,9 +1954,9 @@ fn count_lines(count: usize) -> String {
 /// its own (a turn's start, a gap) counts as nothing: the item bound limits how many there are.
 fn item_bytes(item: &Item) -> usize {
     match item {
-        Item::Prompt { text, attachments } => {
-            text.len() + attachments.iter().map(String::len).sum::<usize>()
-        }
+        Item::Prompt {
+            text, attachments, ..
+        } => text.len() + attachments.iter().map(String::len).sum::<usize>(),
         Item::Reply { text, .. } | Item::Thought { text, .. } | Item::Notice { text, .. } => {
             text.len()
         }
@@ -1894,9 +1991,65 @@ fn item_bytes(item: &Item) -> usize {
     }
 }
 
-/// `text`'s lines as rows, the first with `mark` and the rest continuing it.
-fn lines_into(rows: &mut Vec<Row>, text: &str, mark: Mark, tone: Tone) {
-    for (index, line) in layout_lines(text).iter().enumerate() {
+/// Cutting at an instruction can leave a bare CR at the end of a slice. The shared
+/// layout strips it even without LF. Restore it so its escape stays visible and a
+/// path touching it stays unclickable (R-NFHM0). Real CRLF still ends a line.
+fn prompt_lines(text: &str) -> Vec<String> {
+    let mut lines = layout_lines(text);
+    if text.ends_with('\r')
+        && let Some(last) = lines.last_mut()
+    {
+        last.push('\r');
+    }
+    lines
+}
+
+/// Some whitespace, including U+0085, appears as a visible escape (R-67S0N).
+/// Check after layout so tabs and line breaks still count as separators.
+pub(super) fn first_prompt_line(text: &str) -> Option<String> {
+    prompt_lines(text).into_iter().find(|line| {
+        line.chars()
+            .any(|ch| !ch.is_whitespace() || farhelm_proto::text::is_presentation_unsafe(ch))
+    })
+}
+
+/// Sort the ranges from R-Q6JN1 before slicing the prompt. Keep the stretches between
+/// them separate so removing an instruction can't splice together a new link.
+/// Skip a line break after an instruction so the next line starts flush. A trailing break
+/// before an instruction already drops out in `layout_lines`. Keep spacing around visible text.
+pub(super) fn prompt_parts<'a>(text: &'a str, recordings: &[PromptRecording]) -> Vec<&'a str> {
+    if recordings
+        .iter()
+        .all(|recording| recording.instruction.is_none())
+    {
+        return vec![text];
+    }
+    let mut ranges: Vec<_> = recordings
+        .iter()
+        .filter_map(|r| r.instruction.clone())
+        .collect();
+    ranges.sort_unstable_by_key(|r| r.start);
+    let mut parts = Vec::new();
+    let mut start = 0;
+    // The empty final range lets the text after the last instruction follow the same rule.
+    ranges.push(text.len()..text.len());
+    for range in ranges {
+        let mut part = &text[start..range.start];
+        if start > 0 {
+            part = part.strip_prefix('\n').unwrap_or(part);
+        }
+        // Separators around a folded instruction don't warrant a blank prompt row.
+        if first_prompt_line(part).is_some() {
+            parts.push(part);
+        }
+        start = range.end;
+    }
+    parts
+}
+
+/// Only the first line of a prompt or notice carries its mark.
+fn lines_into(rows: &mut Vec<Row>, lines: Vec<String>, mark: Mark, tone: Tone) {
+    for (index, line) in lines.iter().enumerate() {
         let mark = if index == 0 { mark } else { Mark::None };
         rows.push(Row::host(mark, tone, line));
     }
@@ -2122,6 +2275,8 @@ pub(super) enum Timing {
 pub(crate) struct Row {
     /// Live item and line within it. The cut marker has no item and controls have their own identities.
     pub(super) source: Option<(u64, usize)>,
+    /// Within a prompt with recordings, the line in `source` restarts at each attachment.
+    pub(super) attachment: Option<usize>,
     pub(crate) mark: Mark,
     pub(crate) tone: Tone,
     pub(crate) prefix: &'static str,
@@ -2145,6 +2300,8 @@ pub(crate) struct Row {
 pub(crate) struct DrawerHead {
     /// Stable across live layout changes, even when multiple items share this fold key.
     pub(crate) occurrence: u64,
+    /// Two recordings can head drawers in the same occurrence.
+    pub(super) attachment: Option<usize>,
     pub(crate) key: FoldKey,
     /// The choice the reader saw, even if a finish arrives before the click.
     pub(crate) open: bool,
@@ -2157,6 +2314,8 @@ pub(crate) enum RowText {
     App(String),
     /// Host or agent text, drawn escaped.
     Host(String),
+    /// The basename belongs to a label. Only the separate full path may offer a link.
+    Recording { path: String, duration_ms: u64 },
     /// The spans style one reply line. Escape the line as a whole so changing emphasis inside a link cannot
     /// separate it from an adjacent escape.
     Markdown(Vec<Span>),
@@ -2176,6 +2335,7 @@ impl Row {
     fn with(mark: Mark, tone: Tone, text: RowText) -> Row {
         Row {
             source: None,
+            attachment: None,
             mark,
             tone,
             prefix: "",
@@ -2216,6 +2376,7 @@ impl Row {
 
     fn drawer(mut self, key: FoldKey, open: bool, occurrence: u64) -> Row {
         self.drawer = Some(DrawerHead {
+            attachment: None,
             key,
             open,
             occurrence,
@@ -2233,6 +2394,34 @@ impl Row {
 mod tests {
     use super::*;
     use farhelm_proto::direct_agent::{PermissionOption, PermissionOptionKind};
+
+    /// A space or blank line after dictation mustn't add an empty row. Keep whitespace
+    /// around real text so expanding the recording leaves the user's words alone.
+    #[test]
+    fn recording_separators_get_no_prompt_row() {
+        let recordings = [PromptRecording {
+            attachment: 0,
+            duration_ms: 6000,
+            instruction: Some(0..6),
+        }];
+        assert!(prompt_parts("Listen \n\n", &recordings).is_empty());
+        assert_eq!(prompt_parts("Listen\u{85}", &recordings), ["\u{85}"]);
+        assert_eq!(prompt_parts("Listen\n  mine ", &recordings), ["  mine "]);
+    }
+
+    /// A fold can put a control at a new line end. It must still separate a
+    /// file name from a clickable path, even if it is the only visible text.
+    #[test]
+    fn recording_boundary_keeps_a_bare_carriage_return() {
+        let recordings = [PromptRecording {
+            attachment: 0,
+            duration_ms: 6000,
+            instruction: Some(1..7),
+        }];
+        assert_eq!(prompt_parts("\rListen", &recordings), ["\r"]);
+        assert_eq!(prompt_lines("notes.md\r"), ["notes.md\r"]);
+        assert_eq!(prompt_lines("notes.md\r\n"), ["notes.md"]);
+    }
 
     /// Check drawer identity independently of which rows a collapsed group happens to show.
     fn fold_key(item: &Item) -> Option<FoldKey> {
@@ -2960,10 +3149,99 @@ mod tests {
         assert_eq!(transcript.operation(), Operation::Working);
     }
 
+    /// Two recordings in one prompt can move each other's headers. Follow the surviving header
+    /// and count the new body lines as folds. After reattaching, only the same file reopens,
+    /// even if another attachment has the same name (R-MQKCY, R-W4Y0S).
+    #[test]
+    fn recordings_keep_their_folds_and_scroll_anchors() {
+        let first = "/one/voice.wav";
+        let second = "/two/voice.wav";
+        let event = DirectAgentOutput::UserPrompt {
+            text: "é\nFirst\nSecond".into(),
+            attachments: vec![first.into(), second.into(), "/notes.txt".into()],
+            recordings: vec![
+                PromptRecording {
+                    attachment: 1,
+                    duration_ms: 2_000,
+                    instruction: Some(9..15),
+                },
+                PromptRecording {
+                    attachment: 0,
+                    duration_ms: 1_000,
+                    instruction: Some(3..8),
+                },
+            ],
+        };
+        let mut transcript = Transcript::default();
+        transcript.apply(snapshot(vec![event.clone()]));
+        let (closed, before) = transcript.layout();
+        assert_eq!(texts(&closed), ["é", first, second, "attached /notes.txt"]);
+        assert!(closed.iter().all(|row| row.block == Block::Prompt));
+        transcript.toggle(&FoldKey::Recording(first.into()), false);
+        let (opened, after) = transcript.layout();
+        assert_eq!(
+            texts(&opened),
+            ["é", first, "First", first, second, "attached /notes.txt"]
+        );
+        assert_eq!(closed[2], opened[4]);
+        assert_eq!(before.survivor(&after, 2), Some((2, 4)));
+        assert_eq!(after.survivor(&before, 3), Some((4, 2)));
+        assert_eq!(transcript.fold_rows(), 2);
+        transcript.apply(snapshot(vec![event.clone(), event]));
+        assert_eq!(
+            texts(&transcript.rows()),
+            [texts(&opened), texts(&opened)].concat()
+        );
+        transcript.toggle(&FoldKey::Recording(first.into()), true);
+        assert_eq!(
+            texts(&transcript.rows()),
+            [texts(&closed), texts(&closed)].concat()
+        );
+    }
+
+    /// File names and matching instructions prove nothing. An edited instruction stays outside
+    /// the fold, and an older prompt without origin information has no drawer at all.
+    #[test]
+    fn a_recording_without_an_intact_instruction_hides_only_the_path() {
+        let prompt = |recordings| DirectAgentOutput::UserPrompt {
+            text: "Transcribe".into(),
+            attachments: vec!["/voice.wav".into()],
+            recordings,
+        };
+        let mut transcript = Transcript::default();
+        transcript.apply(prompt(Vec::new()));
+        transcript.apply(prompt(vec![PromptRecording {
+            attachment: 0,
+            duration_ms: 1,
+            instruction: None,
+        }]));
+        assert_eq!(
+            texts(&transcript.rows()),
+            [
+                "Transcribe",
+                "attached /voice.wav",
+                "Transcribe",
+                "/voice.wav"
+            ]
+        );
+        transcript.toggle(&FoldKey::Recording("/voice.wav".into()), false);
+        assert_eq!(
+            texts(&transcript.rows()),
+            [
+                "Transcribe",
+                "attached /voice.wav",
+                "Transcribe",
+                "/voice.wav",
+                "/voice.wav"
+            ]
+        );
+    }
+
     fn texts(rows: &[Row]) -> Vec<String> {
         rows.iter()
             .map(|row| match &row.text {
                 RowText::App(text) | RowText::Host(text) => format!("{}{text}", row.prefix),
+                RowText::Recording { path, .. } => path.clone(),
                 RowText::Markdown(spans) => spans
                     .iter()
                     .map(|span| match span {

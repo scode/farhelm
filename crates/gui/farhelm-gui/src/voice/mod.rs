@@ -191,6 +191,13 @@ impl Level {
     }
 }
 
+/// Length of the audio the WAV will contain, in whole milliseconds.
+/// Count the joined samples once so switching inputs adds no time and
+/// loses no fractional milliseconds between segments.
+fn wav_duration_ms(sample_count: usize) -> u64 {
+    sample_count.min(MAX_SAMPLES) as u64 * 1_000 / u64::from(SAMPLE_RATE)
+}
+
 /// Frame the captured PCM once after joining all devices' samples. The cap
 /// also keeps both RIFF sizes well within their 32-bit fields.
 pub fn wav(samples: &[i16]) -> Vec<u8> {

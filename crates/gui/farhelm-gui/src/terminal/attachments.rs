@@ -160,11 +160,17 @@ pub(crate) enum Offered {
     Text(String),
     /// Snapshot the prompt and its destination when recording stops. Neither a later preference change nor a
     /// second recording waiting behind this one should affect what happens when this upload lands.
-    VoiceWav {
-        bytes: Vec<u8>,
-        preamble: String,
-        submit_guard: SubmitGuard,
-    },
+    VoiceWav { bytes: Vec<u8>, prompt: VoicePrompt },
+}
+
+/// Local context that follows one recording through the queue. Only
+/// the WAV bytes go into the upload. The direct agent uses the captured
+/// duration when it gets the host path back, even if the draft has changed.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct VoicePrompt {
+    pub(crate) preamble: String,
+    pub(crate) duration_ms: u64,
+    pub(crate) submit_guard: SubmitGuard,
 }
 
 /// Each surface checks its own snapshot on completion. Keep it in the queue alongside the bytes so a failure,
@@ -542,28 +548,33 @@ pub(crate) struct Uploaded {
     name: HostText,
     /// The attachment's host path, as the helm reported it.
     path: String,
-    voice: Option<(String, SubmitGuard)>,
+    voice: Option<VoicePrompt>,
 }
 
 impl Uploaded {
     /// A file pasted from disk may have the same name as a recording. Only the recording gets a preamble.
     pub(crate) fn voice_preamble(&self) -> Option<&str> {
-        self.voice.as_ref().map(|(text, _)| text.as_str())
+        self.voice.as_ref().map(|voice| voice.preamble.as_str())
+    }
+
+    /// Only local dictation supplies a duration. Never infer it from a path or file type.
+    pub(crate) fn voice_duration_ms(&self) -> Option<u64> {
+        self.voice.as_ref().map(|voice| voice.duration_ms)
     }
 
     /// The direct agent checks whether the user left its surface during this upload.
     pub(crate) fn direct_guard(&self) -> Option<u64> {
-        match &self.voice {
-            Some((_, SubmitGuard::Direct(guard))) => Some(*guard),
-            _ => None,
+        match self.voice.as_ref()?.submit_guard {
+            SubmitGuard::Direct(guard) => Some(guard),
+            SubmitGuard::Terminal(_) => None,
         }
     }
 
     /// Ordinary attachments have no guard and can still type into a reconnected terminal.
     pub(super) fn terminal_guard(&self) -> Option<super::attached::VoiceGuard> {
-        match &self.voice {
-            Some((_, SubmitGuard::Terminal(guard))) => Some(*guard),
-            _ => None,
+        match self.voice.as_ref()?.submit_guard {
+            SubmitGuard::Terminal(guard) => Some(guard),
+            SubmitGuard::Direct(_) => None,
         }
     }
 
@@ -748,7 +759,7 @@ struct Queued {
     /// The name proposed to the host: the file's own, or the generated one; empty lets the supervisor choose.
     filename: String,
     source: Source,
-    voice: Option<(String, SubmitGuard)>,
+    voice: Option<VoicePrompt>,
 }
 
 /// The upload in flight.
@@ -888,11 +899,7 @@ impl Attachments {
                         voice: None,
                     }
                 }
-                Offered::VoiceWav {
-                    bytes,
-                    preamble,
-                    submit_guard,
-                } => {
+                Offered::VoiceWav { bytes, prompt } => {
                     self.recordings += 1;
                     let filename = format!("voice-{}.wav", self.recordings);
                     Queued {
@@ -900,7 +907,7 @@ impl Attachments {
                         title: title.clone(),
                         filename,
                         source: Source::Bytes(bytes),
-                        voice: Some((preamble, submit_guard)),
+                        voice: Some(prompt),
                     }
                 }
             };
@@ -1009,7 +1016,7 @@ impl Attachments {
     fn finished(
         &mut self,
         name: HostText,
-        voice: Option<(String, SubmitGuard)>,
+        voice: Option<VoicePrompt>,
         outcome: Outcome,
         cx: &mut Context<Self>,
     ) {
