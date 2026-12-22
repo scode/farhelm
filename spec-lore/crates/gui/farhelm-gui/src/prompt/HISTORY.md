@@ -37,6 +37,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   decision on R-HJR7J and R-53Q3V); source: the maintainer's planning answers of 2026-12-22 for the
   `refused-fallible-prompt-presentation-wait` plan (triage outcome
   `trailing-refused-fallible-prompt-rearms-unpresented.md`).
+- 2026-12-22 (R-6DWQA): the maintainer chose to freeze the failed run in Replace with's YOLO and hook-setup questions so
+  that they match plain Replace's own question. This narrows the exception to R-CYFE7 rather than ending it: the rest of
+  the source warning stays live, because it visibly changes with the source; source: triage outcome
+  `trailing-replace-with-silently-rebinds-failed-run.md`, question 4.
 
 ## Earlier behavior
 

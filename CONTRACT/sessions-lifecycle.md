@@ -131,8 +131,10 @@ the environments-sandbox-sessions and environments-containers parts.
   offered wherever Clone and Replace are.
 - R-KAVJ2: Clone, Replace with and New are one launcher, differing only in what is pre-filled, what is held, and what
   launching does.
-- R-2PHC8: Replace with's launch button confirms the delete; it shows Replace's live-source warning and launches with
-  the precondition shown at the click (known gap in detail).
+- R-2PHC8: Replace with's launch button confirms the delete; before submission it shows Replace's live-source warning
+  and launches with the precondition shown at the click (accepted same-text failed-run gap and pre-create check gap in
+  detail), while an open inline YOLO or hook-setup confirmation pins its captured non-ended direct-agent failed run
+  across non-ended Error refreshes (live non-failed-run warning updates in detail).
 
 ## Rules
 
@@ -554,6 +556,18 @@ While the source's main program or any tab is alive, the launcher shows Replace'
 following the source's state as the client sees it while the launcher stays open. Launching carries the precondition
 matching what the launcher showed at the click (the consent rules R-MSEN9 and R-9BG71).
 
+A YOLO or hook-setup question asked in the launcher keeps the failed run it was asked about, as plain Replace's own
+question does. The run is the one the refused Replace named, for YOLO, or the one listed when the hook-setup question
+opened. If there was none, it is the first one listed while the question is open. While the source shows an Error whose
+agent has not ended, an answer may stop only the held run. A newer failed run is refused, whether it follows the held
+one directly or after a spell in which the source ran again. Only the failed run is held: when the source starts
+running, ends, or gains or loses tabs, the warning and the answer's precondition follow it (R-6DWQA).
+
+Accepted gap: before submission the launcher itself follows the listing, a newer failed run included. Every failed
+direct agent not shown as ended gets the same warning, so nothing visible changes when the source restarts and fails
+again, and one frame later Launch authorizes stopping the newer run. Pressing the launcher's own Launch button while a
+YOLO question is open is a new submission under the same terms.
+
 Known gap: when the source is a directly integrated agent showing Error whose agent has not ended and its failed run has
 already changed before create starts, single Replace refuses up front before creating anything. Other preconditions —
 such as an ended Error row restarted before create, an unseen shell tab opened while the launcher was open, or a source
@@ -563,4 +577,14 @@ both sessions running with Replace's both-sessions-exist error.
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_warns_about_a_running_source_and_sends_its_guard,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_follows_the_source_and_sends_the_guard_it_shows,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_follows_a_newer_failed_run_until_it_is_submitted,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::launch_beside_a_yolo_question_submits_for_the_listed_failed_run,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_yolo_answer_keeps_the_failed_run_that_was_submitted,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_yolo_answer_keeps_its_failed_run_across_a_restart,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_yolo_answer_keeps_the_first_failed_run_its_question_showed,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_permanent_yolo_answer_keeps_the_failed_run_its_request_named,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hook_setup_answer_keeps_the_failed_run_its_question_opened_on,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hook_setup_question_holds_no_failed_run_before_it_opens,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hook_setup_answer_keeps_its_failed_run_across_a_restart,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hook_setup_answer_keeps_the_first_failed_run_its_question_showed,
 review

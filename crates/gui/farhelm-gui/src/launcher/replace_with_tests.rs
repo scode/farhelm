@@ -7,9 +7,9 @@
 use std::time::Duration;
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
-use farhelm_proto::LaunchHarness;
 use farhelm_proto::launcher::{LaunchTemplate, TemplateFields};
-use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry, Preferences};
+use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry, Preferences, SessionRow};
+use farhelm_proto::{FailedRun, LaunchHarness};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
 
@@ -1072,4 +1072,298 @@ fn a_locally_refused_replace_with_keeps_the_sources_stop_report(cx: &mut TestApp
         shown_refusal(cx)
     );
     assert!(reports_the_stop(cx), "a's row still reports its Stop");
+}
+
+// ---- An open question keeps the failed run it was asked about -------------------------------------------------------
+
+/// What the helm lists for source `a` in the failed-run tests, with no terminal tab unless it says otherwise.
+#[derive(Clone, Copy, Debug)]
+enum Source {
+    /// The agent works.
+    Running,
+    /// The direct agent's run with this id byte failed, and its process may still run.
+    Failed(u8),
+    /// [`Source::Failed`] with one terminal tab open.
+    FailedWithTab(u8),
+}
+
+/// A failed run's id as requests and listings spell it.
+fn run_id(byte: u8) -> String {
+    format!("{byte:02x}").repeat(16)
+}
+
+/// Make the helm list `a` as `source`, and check that the launcher's warning says so. The launcher must be open: the
+/// tests below are about what a user looking at that warning agreed to.
+fn list_source(helm: &mut FakeHelm, cx: &mut VisualTestContext, source: Source) {
+    push_source(helm, cx, source);
+    let warning = name_of(cx, "launcher-source-warning").expect("the source may still run");
+    let (failed, tab) = match source {
+        Source::Running => (false, false),
+        Source::Failed(_) => (true, false),
+        Source::FailedWithTab(_) => (true, true),
+    };
+    assert_eq!(
+        warning.contains("agent failed and may still be running"),
+        failed,
+        "{source:?}: {warning}"
+    );
+    assert_eq!(
+        warning.contains("terminal tab"),
+        tab,
+        "{source:?}: {warning}"
+    );
+}
+
+/// [`list_source`] without looking at the launcher, for a listing that arrives while it is hidden. The warning cannot
+/// tell one failed run from another, so check in the store that the listing arrived: without a newer run listed, an
+/// answer that keeps the first one proves nothing.
+fn push_source(helm: &mut FakeHelm, cx: &mut VisualTestContext, source: Source) {
+    let a = session("a").host(9);
+    let (row, run) = match source {
+        // The kind `failed_direct` sets: a session keeps its agent across a restart.
+        Source::Running => (a.agent_kind("antigravity-acp"), None),
+        Source::Failed(byte) => (a.failed_direct(&run_id(byte)), Some(byte)),
+        Source::FailedWithTab(byte) => (a.failed_direct(&run_id(byte)).tabs(1), Some(byte)),
+    };
+    let mut update = change(listing_meta(&["a", "b", "c", "d"], 5, false), &[row], &[]);
+    update.upsert[0].value["host_identity"] = json!("identity9");
+    helm.push(update);
+    settle(cx);
+    let listed = cx.update(|_, cx| {
+        crate::session::current_store(cx)
+            .expect("the window has a store")
+            .read(cx)
+            .collections()
+            .get::<SessionRow>("a")
+            .expect("a is listed")
+            .info
+            .failed_run_guard()
+    });
+    assert_eq!(
+        listed,
+        run.map(|byte| FailedRun::Id([byte; 16])),
+        "{source:?} is listed"
+    );
+}
+
+/// Refuse Replace `id` because host9 asks before YOLO launches, which brings the launcher back with the question.
+fn ask_about_yolo(helm: &mut FakeHelm, cx: &mut VisualTestContext, id: u64) {
+    helm.reply_marked(
+        id,
+        409,
+        vec![crate::operations::HelmMarker::YoloConfirmation],
+        Some(json!("YOLO launches on host9 need --yolo")),
+    );
+    settle(cx);
+    assert!(
+        name_of(cx, "prompt-confirm").is_some(),
+        "the premise: the launcher is back with its YOLO question"
+    );
+}
+
+/// Launch Replace with while the source is listed as `submitted`, list each of `shown` while the YOLO question waits,
+/// then give the one-time answer. Returns the body of the Replace that answer sent.
+fn yolo_answer(cx: &mut TestAppContext, submitted: Source, shown: &[Source]) -> serde_json::Value {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    list_source(&mut helm, cx, submitted);
+    let refused = pressed(&mut helm, cx);
+    ask_about_yolo(&mut helm, cx, refused.id);
+    for source in shown {
+        list_source(&mut helm, cx, *source);
+    }
+    // The click presents the last listing first, so an answer that followed it would send its run.
+    test_support::click(cx, "prompt-confirm");
+    only_replace(&mut helm, cx)
+}
+
+/// Open the hook-setup question while the source is listed as `asked`, list each of `shown` while it waits, then
+/// launch without setting anything up. Returns the body of the Replace that answer sent.
+fn hook_answer(cx: &mut TestAppContext, asked: Source, shown: &[Source]) -> serde_json::Value {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    list_source(&mut helm, cx, asked);
+    assert!(replaces(&mut helm, cx).is_empty());
+    offer_grok_setup(&mut helm, cx);
+    assert_eq!(
+        name_of(cx, "prompt-alternative-1").as_deref(),
+        Some("Launch without"),
+        "the premise: the hook-setup question is open"
+    );
+    for source in shown {
+        list_source(&mut helm, cx, *source);
+    }
+    test_support::click(cx, "prompt-alternative-1");
+    only_replace(&mut helm, cx)
+}
+
+/// The body of the one Replace the answer just given sent.
+fn only_replace(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> serde_json::Value {
+    let [replace] = &replaces(helm, cx)[..] else {
+        panic!("the answer sends one Replace");
+    };
+    replace.body.clone().expect("a Replace carries a body")
+}
+
+/// Check that `body` may stop exactly failed run `run`, and closes no tab.
+fn assert_stops_only(body: &serde_json::Value, run: u8) {
+    assert_eq!(body["failed_run"], json!(run_id(run)), "{body}");
+    assert_eq!(body["refuse_if_tabs_open"], json!(true), "{body}");
+}
+
+/// Every failed direct agent gets the same warning words, so nothing beside an open YOLO question shows that the source
+/// restarted and failed again. An answer that followed the listing would kill a run the user never knew about, while
+/// plain Replace's question refuses it (R-2PHC8). Specified: a Replace refused over run 1 is retried for run 1 after
+/// run 2 is listed.
+#[gpui::test]
+fn a_yolo_answer_keeps_the_failed_run_that_was_submitted(cx: &mut TestAppContext) {
+    let body = yolo_answer(cx, Source::Failed(1), &[Source::Failed(2)]);
+    assert_stops_only(&body, 1);
+    assert_eq!(body["confirm_yolo"], json!(true));
+}
+
+/// A spell of work between two failures visibly changes the warning and back. That must not make the question forget
+/// its run: the words the user ends up looking at are the ones they started with.
+#[gpui::test]
+fn a_yolo_answer_keeps_its_failed_run_across_a_restart(cx: &mut TestAppContext) {
+    let body = yolo_answer(cx, Source::Failed(1), &[Source::Running, Source::Failed(2)]);
+    assert_stops_only(&body, 1);
+}
+
+/// A Replace submitted while its source works names no failed run, so the question takes the first one it shows. After
+/// that the next failure looks the same as the first, and is refused like any other newer run.
+#[gpui::test]
+fn a_yolo_answer_keeps_the_first_failed_run_its_question_showed(cx: &mut TestAppContext) {
+    let body = yolo_answer(cx, Source::Running, &[Source::Failed(1), Source::Failed(2)]);
+    assert_stops_only(&body, 1);
+}
+
+/// Only the failed run is held. A warning that visibly changed still decides the answer (R-6DWQA): once the source
+/// works again and the launcher says so, the answer covers a working agent and names no failed run.
+#[gpui::test]
+fn a_yolo_answer_follows_a_failed_source_that_works_again(cx: &mut TestAppContext) {
+    let body = yolo_answer(cx, Source::Failed(1), &[Source::Running]);
+    assert!(body.get("failed_run").is_none(), "{body}");
+    assert_eq!(body["refuse_if_tabs_open"], json!(true));
+    assert_eq!(body["only_if_agent_ended"], json!(false));
+}
+
+/// The tabs in the warning stay live beside a held run. Specified: with a tab shown at the press and none at the
+/// answer, the retry still names run 1 but no longer allows closing a tab.
+#[gpui::test]
+fn a_yolo_answer_holds_the_failed_run_but_not_its_tabs(cx: &mut TestAppContext) {
+    let body = yolo_answer(cx, Source::FailedWithTab(1), &[Source::Failed(2)]);
+    assert_stops_only(&body, 1);
+}
+
+/// The source can fail again while the request is out and the launcher hidden, before there is a question to watch the
+/// listing. The run therefore comes from the refused request. The permanent answer is used here because it also checks,
+/// before and after it writes the host setting, that the launcher would still send what it showed. A held run that
+/// differs from the listed one must not read as a changed launch.
+#[gpui::test]
+fn a_permanent_yolo_answer_keeps_the_failed_run_its_request_named(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    list_source(&mut helm, cx, Source::Failed(1));
+    let refused = pressed(&mut helm, cx);
+    push_source(&mut helm, cx, Source::Failed(2));
+    ask_about_yolo(&mut helm, cx, refused.id);
+    assert!(replaces(&mut helm, cx).is_empty());
+
+    test_support::click(cx, "prompt-alternative-1");
+    cx.run_until_parked();
+    let [write] = &helm.commands()[..] else {
+        panic!("expected only the host setting before the retry");
+    };
+    assert_eq!(write.path, "/api/hosts/9/yolo-without-asking");
+    push_source(&mut helm, cx, Source::Failed(3));
+    helm.reply(write.id, 200, Some(json!({})));
+    assert_stops_only(&only_replace(&mut helm, cx), 1);
+}
+
+/// Hook setup asks its question before anything is sent, so it holds the run listed when it opened. Its answers launch
+/// the Replace too, under the same unchanging words (R-2PHC8).
+#[gpui::test]
+fn a_hook_setup_answer_keeps_the_failed_run_its_question_opened_on(cx: &mut TestAppContext) {
+    let body = hook_answer(cx, Source::Failed(1), &[Source::Failed(2)]);
+    assert_stops_only(&body, 1);
+}
+
+/// Picking an agent asks nothing yet: the question comes only once the settings read says setup is off. Specified: run 1
+/// is listed at the pick, run 2 when the read answers and the question opens, and run 3 while it waits. The answer is
+/// for run 2, the one the question opened on.
+#[gpui::test]
+fn a_hook_setup_question_holds_no_failed_run_before_it_opens(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    list_source(&mut helm, cx, Source::Failed(1));
+    assert!(replaces(&mut helm, cx).is_empty());
+    test_support::click(cx, "launcher-harness-Grok Build 2.x");
+    settle(cx);
+    let [read] = &helm.commands()[..] else {
+        panic!("expected one hook setup read");
+    };
+    list_source(&mut helm, cx, Source::Failed(2));
+    assert_eq!(
+        name_of(cx, "prompt-alternative-1"),
+        None,
+        "the premise: nothing is asked while the read is out"
+    );
+    helm.reply(read.id, 200, Some(json!({"enabled": false})));
+    settle(cx);
+    list_source(&mut helm, cx, Source::Failed(3));
+    test_support::click(cx, "prompt-alternative-1");
+    assert_stops_only(&only_replace(&mut helm, cx), 2);
+}
+
+/// As for YOLO, a spell of work between two failures does not release the held run.
+#[gpui::test]
+fn a_hook_setup_answer_keeps_its_failed_run_across_a_restart(cx: &mut TestAppContext) {
+    let body = hook_answer(cx, Source::Failed(1), &[Source::Running, Source::Failed(2)]);
+    assert_stops_only(&body, 1);
+}
+
+/// A question opened on a working source holds the first failure it shows.
+#[gpui::test]
+fn a_hook_setup_answer_keeps_the_first_failed_run_its_question_showed(cx: &mut TestAppContext) {
+    let body = hook_answer(cx, Source::Running, &[Source::Failed(1), Source::Failed(2)]);
+    assert_stops_only(&body, 1);
+}
+
+/// The hook-setup question keeps following a warning that visibly changed (R-6DWQA).
+#[gpui::test]
+fn a_hook_setup_answer_follows_a_failed_source_that_works_again(cx: &mut TestAppContext) {
+    let body = hook_answer(cx, Source::Failed(1), &[Source::Running]);
+    assert!(body.get("failed_run").is_none(), "{body}");
+    assert_eq!(body["refuse_if_tabs_open"], json!(true));
+    assert_eq!(body["only_if_agent_ended"], json!(false));
+}
+
+/// The open launcher itself follows the source until Launch is pressed, a newer failed run included, although the
+/// warning reads the same: the accepted gap in R-2PHC8. This pins where the held run starts. The same launcher that
+/// sends run 2 here refuses to move past it once a question is open.
+#[gpui::test]
+fn replace_with_follows_a_newer_failed_run_until_it_is_submitted(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    list_source(&mut helm, cx, Source::Failed(1));
+    list_source(&mut helm, cx, Source::Failed(2));
+    let body = pressed(&mut helm, cx).body.expect("a body");
+    assert_stops_only(&body, 2);
+}
+
+/// Pressing Launch beside an open YOLO question asks again from what the launcher shows now, so it is a new submission
+/// under the accepted gap in R-2PHC8 and not an answer. Specified: with run 1 held by the question and run 2 listed, the
+/// new request names run 2 and claims no YOLO confirmation.
+#[gpui::test]
+fn launch_beside_a_yolo_question_submits_for_the_listed_failed_run(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    list_source(&mut helm, cx, Source::Failed(1));
+    let refused = pressed(&mut helm, cx);
+    ask_about_yolo(&mut helm, cx, refused.id);
+    list_source(&mut helm, cx, Source::Failed(2));
+    let body = pressed(&mut helm, cx).body.expect("a body");
+    assert_stops_only(&body, 2);
+    assert_eq!(body["confirm_yolo"], json!(false), "{body}");
 }

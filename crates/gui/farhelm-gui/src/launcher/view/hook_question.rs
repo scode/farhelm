@@ -7,7 +7,7 @@ use farhelm_proto::LaunchTarget;
 use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences};
 use gpui::{App, AppContext as _, Context, WeakEntity, Window};
 
-use super::{Launcher, SourceConsent};
+use super::{FailedRunPin, Launcher, SourceConsent};
 use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
 use crate::hook_setup::HookAgent;
@@ -24,6 +24,8 @@ pub(super) struct HookQuestion {
     tab: Tab,
     pick: u64,
     inline: Option<Inline<HookAnswer>>,
+    /// Empty until the question itself opens. Before that nothing has been asked about the source.
+    failed_run: FailedRunPin,
 }
 
 /// The setting can save even when the displayed draft cannot launch. The launch half of an answer belongs to the
@@ -57,6 +59,15 @@ enum HookDestination {
 }
 
 impl HookQuestion {
+    /// The live `source` as an open question may act on it: its failed run stays the one the question is about. While
+    /// the settings read is still out there is no question, and `source` passes through.
+    pub(super) fn pin_failed_run(&mut self, source: SourceConsent) -> SourceConsent {
+        if self.inline.is_none() {
+            return source;
+        }
+        self.failed_run.apply(source)
+    }
+
     /// Keep the unanswered question in step with the launch drawn beside it. A save in flight keeps the earlier
     /// snapshot even if a read settles in the meantime.
     pub(super) fn show_launch(
@@ -172,6 +183,7 @@ impl Launcher {
             tab,
             pick,
             inline: None,
+            failed_run: FailedRunPin::default(),
         });
         let mark = Mark::take(cx);
         let handle = window.window_handle();
@@ -194,8 +206,11 @@ impl Launcher {
                     {
                         let weak = cx.weak_entity();
                         let inline = ask(agent, pick, weak, &mark, window, cx);
+                        let source = launcher.source_consent(cx);
                         if let Some(state) = launcher.hook_question.as_mut() {
                             state.inline = Some(inline);
+                            // Hold the run now. The source can fail again before the question's first frame.
+                            state.pin_failed_run(source);
                         }
                     } else {
                         launcher.hook_question = None;

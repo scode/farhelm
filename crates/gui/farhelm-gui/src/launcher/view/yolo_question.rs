@@ -36,13 +36,13 @@
 
 use farhelm_proto::ui_channel::HostView;
 use farhelm_proto::{
-    CommandLaunch, LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch,
+    CommandLaunch, FailedRun, LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch,
 };
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Context, WeakEntity, Window};
 
-use super::{Launcher, Request, SourceConsent};
+use super::{FailedRunPin, Launcher, Request, SourceConsent};
 use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText};
@@ -170,9 +170,16 @@ fn yolo_reason(
 pub(in crate::launcher) struct YoloState {
     ask: YoloAsk,
     inline: Option<Inline<YoloAsk>>,
+    /// Starts with the run the refused Replace with named, if it named one.
+    failed_run: FailedRunPin,
 }
 
 impl YoloState {
+    /// The live `source` as this question may act on it: its failed run stays the one the question is about.
+    pub(super) fn pin_failed_run(&mut self, source: SourceConsent) -> SourceConsent {
+        self.failed_run.apply(source)
+    }
+
     /// Bind the launch and the option to allocate on wake to the frame with the answer and source warning.
     pub(super) fn show_launch(
         &self,
@@ -214,10 +221,14 @@ impl Launcher {
     /// The helm refused this launcher's launch because its host asks before YOLO launches: freeze what the question
     /// will ask about, from the draft that was sent (it has not changed: the launcher is hidden while its create is
     /// out). The question itself is asked when the launcher is next shown ([`Launcher::ask_pending_yolo`]).
+    ///
+    /// `target`, `checkout_path` and `failed_run` come from the refused request. The source can fail again while the
+    /// launcher is hidden, so its failed run cannot be read from the store here.
     pub(in crate::launcher) fn yolo_asked(
         &mut self,
         target: Option<YoloTarget>,
         checkout_path: Option<String>,
+        failed_run: Option<FailedRun>,
         cx: &mut Context<Self>,
     ) {
         self.pressed = false;
@@ -257,6 +268,7 @@ impl Launcher {
                 shown: None,
             },
             inline: None,
+            failed_run: FailedRunPin(failed_run),
         });
         cx.notify();
     }

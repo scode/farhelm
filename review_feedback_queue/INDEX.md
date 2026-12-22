@@ -34,12 +34,6 @@ consequences.
   `entry.direct`'s socket, and `entry_evidence` returns `Absent` on unadopted launches, letting reload drop host
   tracking, mint a `failed-before-host` Delete token, and publish `agent_ended: true` (bypassing Uninstall).
 
-- [`trailing-replace-with-silently-rebinds-failed-run.md`](trailing-replace-with-silently-rebinds-failed-run.md) —
-  `Launcher::render` recomputes `source_consent` every frame and calls `source_frame.capture` and
-  `Inline::refresh_value` on YOLO/hook questions while `replace::launcher_warning` stays byte-for-byte identical,
-  silently switching `failed_run` to a newer failed direct-agent run after one frame (borderline with
-  `R-2PHC8`/`R-6DWQA`).
-
 - [`trailing-bulk-modal-silently-switches-failed-run.md`](trailing-bulk-modal-silently-switches-failed-run.md) —
   `SessionList::reconcile_bulk_question` handles a changed `failed_run` by calling `Prompt::reword`, which re-arms
   Confirm with the new `failed_run` after one ~16 ms frame even when the modal's pixels are identical (borderline with
