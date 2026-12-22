@@ -4,7 +4,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight 28df96] `direct-agent-reply-tables.md` — Render Markdown tables in direct agent replies. (after `direct-agent-command-folding.md`, `direct-agent-pinned-spinner.md`)
 - [pending] `bulk-modal-failed-run-spec.md` — Record the accepted 1-frame same-text failed-run re-arming behavior and rationale for open bulk Stop, Delete, and Stop and suspend modals in R-G7ACS, R-5939G, and R-MSEN9. (after `replace-with-failed-run-pin.md`)
-- [landing bf8562] `agent-trust-scope-disclosure.md` — Rewrite TRUST_LAUNCHES in Settings to accurately state folder-trust launch and host scope, pin those disclosure requirements in CONTRACT/launch-agent-options.md, and map settings.md in website/CONTRACT.md.
 - [complete] `settings-recipes-summary-escape.md` — Render Settings -> Recipes base summaries with HostSentence wrapping each host-supplied field in HostText::from_host, and pin R-07RYQ on settings/recipes.
 - [in-flight 04506d] `trash-delete-focus-guard.md` — Keep whichever prior Trash button held focus focusable-while-busy for immediate focus return on cancel/dismiss, and guard individual entry Delete with ActionFrame.
 - [in-flight 17f0b8] `terminal-voice-drain-guard.md` — Capture AttachedTerminal::VoiceGuard when Send stops voice capture (before async audio drain) rather than waiting for upload start, and clarify R-D30DP.

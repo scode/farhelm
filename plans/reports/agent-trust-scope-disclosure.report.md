@@ -91,3 +91,61 @@ What the switches do did not change.
   the docs note, and the wording fixes below. None of them changes what the rule requires.
 - User-facing text review (Gemini 4 Neon, high): one finding with two small fixes, both applied. The help says "New
   session", as the button does, and two commas were removed from the last sentence.
+
+### Landing
+
+#### What else landed
+
+One other plan landed in the same round, just before this one: `replace-with-failed-run-pin` (#5945), about which failed
+agent a **Replace with** question covers. The two don't affect each other.
+
+Since this plan branched, main had gained three fixes. The closest is `skip-confirmations-help-single` (#5943), which
+corrected another sentence from the same rewrite of the app's wording. Both plans add a paragraph of context to that
+rewrite's changelog entry, and both paragraphs were kept. The other conflicts were in the triage records and the review
+queue's index.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased change and was clean. It compared every statement in the new help with the code
+that decides trust at launch, for all five agents and every way to start a session, and all of them are true. A separate
+code review agreed.
+
+The landing made one small fix, checked locally without another review. The one-line summary of the new rule (R-ZASES)
+said "local, SSH and persistent Add-host sandboxes", which could be read as local sandboxes. It now says "local hosts,
+SSH hosts and persistent Add-host sandboxes", as the rule's details already did. So that summary is no longer the plan's
+text word for word, but it means the same.
+
+The landing monitor also looked at the updated Settings pictures for Claude and Codex, and the new paragraph fits and
+reads well.
+
+The executor's report otherwise still stands. The executor left two docs pages imprecise, the Settings page and the
+agents overview, because plans don't edit docs pages. That is still so, and its note for the next docs refresh covers
+both.
+
+#### Checks
+
+Checks run now, on Linux, on both plans of the round together (commit 88c6148d). The landing's own fixes came after them
+and changed only text: the wrapping of one line in the triage archive, and one rule's summary (commit f10f9394).
+`dprint check` on the rule's file, `python3 -B scripts/spec-for check` and `python3 scripts/check-agents-md.py` ran
+again and passed.
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4855 passed and 4 were skipped
+  (run 1fd48fcf-c568-4a74-9cf6-2cfa53564175). The skipped tests are ignored by design.
+- `python3 scripts/check-gui-goldens.py` for the Settings, YOLO, Replace with, Restart with and Restart setup scenes:
+  all match their pictures (run 8199556e-fc33-472d-a549-dac65a9e4b27).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py` and `python3 -B scripts/test-gui-agent.py`
+  passed.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's records are not edited, so they were left alone. This round's entries are clean.
+
+Skipped:
+
+- The other pictures, because neither plan changes what they draw.
+- The helm, supervisor and end-to-end tests, because only the desktop app changed.
+- A macOS run, because the landing's checks run on Linux only.
+- On-demand CI. Landing does not require it.
