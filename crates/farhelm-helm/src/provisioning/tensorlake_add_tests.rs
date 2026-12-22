@@ -834,6 +834,123 @@ async fn recipe_session_refuses_oversized_snapshot_before_registration() {
     assert!(!f.root.path().join("api/events.jsonl").exists());
 }
 
+/// Add host can build a missing snapshot but never replaces one, so a plan
+/// for a recipe whose disk is now too small could only fail, after the host
+/// was registered and with nothing useful to retry. Continue must say so
+/// instead. Specified: once the recipe's disk is below its snapshot's, Add's
+/// probe is refused with the size and the remedy, before Farhelm's SSH key is
+/// made, a host is registered or the provider is called; the snapshot stays;
+/// and restoring the disk size makes the same probe answer with a plan.
+#[farhelm_testtrace::test]
+async fn an_add_probe_refuses_a_snapshot_too_large_for_the_recipes_disk() {
+    let f = fixture(false).await;
+    let store = &f.harness.store;
+    let resize = async |disk_gb: u32| {
+        let mut edit = crate::environment::recipes::tests_support::save();
+        let (recipe, _) = store
+            .tensorlake_recipe_row("test-recipe")
+            .await
+            .unwrap()
+            .unwrap();
+        edit.base = recipe.base;
+        edit.size.as_mut().unwrap().disk_gb = disk_gb;
+        store
+            .update_tensorlake_recipe("test-recipe".into(), edit)
+            .await
+            .unwrap()
+            .unwrap();
+    };
+    let probe = || {
+        f.service.probe_tensorlake(
+            ProbeRequest {
+                target: ProbeDestination::Tensorlake {
+                    name: "Workspace".into(),
+                    recipe: "test-recipe".into(),
+                },
+                remote_farhelm: None,
+                remote_state_dir: None,
+                new_entry: None,
+            },
+            f.tensorlake.clone(),
+        )
+    };
+    let hosts = store.list_hosts().await.unwrap().len();
+    assert!(!f.host_key_path().exists(), "premise: no SSH key yet");
+
+    resize(10).await;
+    let refusal = probe().await.expect_err("the probe is refused");
+    assert!(
+        refusal.to_string().contains("at least 20 GB")
+            && refusal.to_string().contains("rebuild the snapshot"),
+        "{refusal:#}"
+    );
+    assert!(!f.host_key_path().exists(), "no key was made for it");
+    assert_eq!(store.list_hosts().await.unwrap().len(), hosts);
+    assert!(!f.root.path().join("api/events.jsonl").exists());
+    let (_, state) = store
+        .tensorlake_recipe_row("test-recipe")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(state.snapshot.unwrap().disk_gb, 20, "the snapshot stays");
+
+    resize(20).await;
+    assert!(matches!(
+        probe().await.unwrap(),
+        ProbeResponse::TensorlakeProvisionable { .. }
+    ));
+}
+
+/// An offer freezes its sandbox's size, but a build can record a larger
+/// snapshot while the question is open. Without a second check, Create would
+/// register a host that setup then refuses, pinned to a size nothing can
+/// change. Specified: with the snapshot grown past the offered disk, Create is
+/// refused and points back to Continue; no host is registered, the provider is
+/// not called and no setup runs. A snapshot that still fits is accepted, which
+/// the ordinary Add tests cover.
+#[farhelm_testtrace::test]
+async fn a_snapshot_that_outgrew_an_offered_plan_refuses_before_registration() {
+    let f = fixture(false).await;
+    let store = &f.harness.store;
+    let ProbeResponse::TensorlakeProvisionable {
+        probe_id, scope, ..
+    } = f
+        .probe(ProbeDestination::Tensorlake {
+            name: "Test host".into(),
+            recipe: "test-recipe".into(),
+        })
+        .await
+    else {
+        panic!("expected a creation plan")
+    };
+    assert_eq!(
+        scope.size.unwrap().disk_gb,
+        20,
+        "premise: the plan's disk fits the snapshot it was made with"
+    );
+    store
+        .update_tensorlake_recipe_state("test-recipe", |_, state| {
+            state.snapshot.as_mut().expect("premise: built").disk_gb = 30;
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let hosts = store.list_hosts().await.unwrap().len();
+
+    let refusal = f
+        .service
+        .start_add(answered(probe_id))
+        .await
+        .expect_err("the plan no longer fits");
+    assert!(
+        format!("{refusal:#}").contains("Press Continue again"),
+        "{refusal:#}"
+    );
+    assert_eq!(store.list_hosts().await.unwrap().len(), hosts);
+    assert!(f.model().sandboxes.is_empty(), "no sandbox was created");
+    assert!(f.backend_events().is_empty(), "no setup ran");
+}
+
 /// A valid size alone cannot stand in for an answer, even when skipping
 /// would be allowed. Each mutation changes one fact. The user route must
 /// also reject a claim to have come through the agent approval path.

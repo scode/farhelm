@@ -27,11 +27,13 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 **Launching in a new sandbox**
 
 - R-X40DV: After New sandbox, Recipe lists options with a cube mark. Show size only for Tensorlake-capable bases. No
-  snapshot, no API key or no readable SSH key disables a recipe. A container-only recipe stays unavailable with its
-  reason and no size. For a missing snapshot, a separate Build snapshot or Retry action warns about billing, requires
-  the saved API key and readable SSH key, and starts or joins the Settings operation only on explicit activation. Show
-  the same progress, failure and Retry, with a path to Recipes when blocked. Never build on implicit submission, change
-  the target or launch on completion. Recipe choices show the optional display label alongside the immutable name.
+  snapshot, a snapshot larger than the recipe's disk, no API key or no readable SSH key disables a recipe. A
+  container-only recipe stays unavailable with its reason and no size. For a missing snapshot, a separate Build snapshot
+  or Retry action warns about billing, requires the saved API key and readable SSH key, and starts or joins the Settings
+  operation only on explicit activation. Show the same progress, failure and Retry, with a path to Recipes when blocked.
+  Never build on implicit submission, change the target or launch on completion. Recipe choices show the optional
+  display label alongside the immutable name. Before new creation, flag a disk smaller than the snapshot and point to
+  Rebuild snapshot.
 - R-DHHS2: Once Farhelm's SSH key exists, New sandbox shows the copyable key-registration command and says Farhelm
   cannot check registration.
 - R-8N38Y: A sandbox session launch never starts a missing software snapshot build; Add host keeps its build-if-missing
@@ -258,6 +260,9 @@ After **New sandbox** is chosen in the host picker, Recipe shows CPUs and memory
 Without a built snapshot such a recipe is disabled with **No snapshot yet**. A missing API key, or an absent or
 unreadable local Farhelm SSH key, also disables it. A saved size on a container-only recipe stays hidden.
 
+A snapshot larger than the recipe's disk disables the recipe too, with the size it needs and where to rebuild. The
+launcher's own Build snapshot is not offered then, since it only builds a missing one.
+
 Leaving the dialog keeps the work running. Refresh readiness without replacing the draft. If another build finished
 first, refresh instead of rebuilding. Check this at admission (R-327ED).
 
@@ -266,6 +271,7 @@ test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::sandbox_recipes_
 test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_container_base_never_lists_sandbox_resources,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::entering_new_sandbox_chooses_the_first_built_recipe_and_names_the_missing_key,
 test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order,
+test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_snapshot_too_large_for_the_disk_refuses_a_new_sandbox,
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_missing_snapshot_is_built_beside_its_recipe_without_touching_the_draft,
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::enter_builds_only_on_the_build_button,
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_failed_build_offers_retry_and_a_refusal_says_why,

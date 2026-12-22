@@ -990,6 +990,44 @@ fn a_built_sandbox_recipe_needs_a_valid_size_before_consent() {
     }
 }
 
+/// A sandbox starts from the recipe's snapshot, whose disk can't shrink, so a recipe whose disk was made smaller can't
+/// start one however fresh the snapshot is. The helm refuses it after a round trip; the launcher says so first, with
+/// the way out. Specified: with a 20 GB snapshot and a 10 GB disk, a new sandbox is refused with the size it needs and
+/// Settings' Rebuild snapshot, and the recipe can't be picked; Add host, which builds only a missing snapshot, refuses
+/// it in the same words but accepts a recipe with none; the launcher doesn't offer its own Build snapshot; a container
+/// on the same recipe isn't affected; an equal disk launches; and without an API key the key is asked for first, since
+/// a rebuild needs it too.
+#[test]
+fn a_snapshot_too_large_for_the_disk_refuses_a_new_sandbox() {
+    const REASON: &str = "Snapshot needs 20 GB of disk. In Settings → Recipes, choose Rebuild snapshot or increase the disk size.";
+    let hosts = fixture_hosts();
+    let read = |key_set| Account::Read(account(key_set, ready_key("tl sbx ssh keys add")).into());
+    let refusal_with = |recipe: &RecipeView, account: Account| {
+        let recipes = Recipes::Listed(vec![recipe.clone()]);
+        in_sandbox("web").refusal(target_with(&hosts, &recipes, &account), None)
+    };
+    let refusal = |recipe: &RecipeView| refusal_with(recipe, read(true));
+    let sandbox = ProviderUi(ProviderKind::Tensorlake);
+    let mut short = built("web");
+    assert_eq!(refusal(&short), None, "premise: an equal disk launches");
+    short.size.as_mut().unwrap().disk_gb = 10;
+    assert_eq!(refusal(&short).as_deref(), Some(REASON));
+    assert_eq!(
+        refusal_with(&short, read(false)).as_deref(),
+        Some("Save a Tensorlake API key in Settings → Tensorlake")
+    );
+    assert!(!sandbox.recipe_pickable(&short));
+    assert_eq!(sandbox.add_refusal(&short).as_deref(), Some(REASON));
+    assert!(
+        !sandbox.needs_snapshot(&short),
+        "a rebuild is offered only in Settings"
+    );
+    let unbuilt = recipe("web", json!({ "kind": "tensorlake_ubuntu" }));
+    assert_eq!(sandbox.add_refusal(&unbuilt), None);
+    assert!(sandbox.needs_snapshot(&unbuilt));
+    assert!(ProviderUi(ProviderKind::Podman).recipe_pickable(&short));
+}
+
 /// R-H5QV0: launching a sandbox asks first, "Only "Create Tensorlake sandboxes without asking" skips the sandbox
 /// question", and a container, which bills nothing per create, is never asked about. Asking for an account the launcher
 /// could not read keeps a billed create from going out on a setting nobody saw. Specified: a Tensorlake recipe of 2

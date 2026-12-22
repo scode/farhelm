@@ -415,7 +415,8 @@ review
 
 ### R-V9QJ4: Snapshot disk versus host disk
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_joined_build_too_large_for_the_new_disk_is_refused, review
 
 ### R-GD1VE: When setup builds
 

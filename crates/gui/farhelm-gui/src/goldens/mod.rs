@@ -2111,6 +2111,18 @@ static SCENES: &[Scene] = &[
         setup: settings_recipe_editor_in_use_setup,
     },
     Scene {
+        name: "settings-recipe-editor-disk",
+        size: (800., 830.),
+        draw: empty,
+        setup: settings_recipe_editor_disk_setup,
+    },
+    Scene {
+        name: "settings-recipes-disk",
+        size: (800., 830.),
+        draw: empty,
+        setup: settings_recipes_disk_setup,
+    },
+    Scene {
         name: "settings-recipes-rows",
         size: (800., 900.),
         draw: empty,

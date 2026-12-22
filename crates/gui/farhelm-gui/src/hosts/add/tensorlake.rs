@@ -506,7 +506,8 @@ impl TensorlakeForm {
         self.name.draft().value().clone()
     }
 
-    /// Add host prepares account resources itself. The pushed catalog only needs to establish base compatibility.
+    /// Add host prepares account resources itself, a missing snapshot included. The pushed catalog only needs to
+    /// establish that the recipe can run here and that a snapshot it already has fits its disk.
     fn recipe_refusal(&self, name: Option<&str>, cx: &App) -> Option<String> {
         let Some(name) = name else {
             return Some("Choose a recipe".to_owned());
@@ -516,7 +517,7 @@ impl TensorlakeForm {
             .as_ref()
             .and_then(|store| store.read(cx).collections().get::<RecipeView>(name))
         {
-            Some(recipe) => ProviderUi(self.ui.provider()).creation_refusal(recipe),
+            Some(recipe) => ProviderUi(self.ui.provider()).add_refusal(recipe),
             None => Some(MISSING_RECIPE.to_owned()),
         }
     }
@@ -589,7 +590,7 @@ impl TensorlakeForm {
             let words = recipe_words(ID, recipe);
             // A recipe Tensorlake can run says what choosing it does; one it cannot names itself and shows the reason
             // beside its label, since "create the sandbox from" would promise something Continue then refuses.
-            match ProviderUi(self.ui.provider()).creation_refusal(recipe) {
+            match ProviderUi(self.ui.provider()).add_refusal(recipe) {
                 Some(reason) => {
                     // The whole reason too: a long label can push it out of view.
                     let whole = words

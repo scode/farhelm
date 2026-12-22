@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use super::Section;
 use super::recipe_tests::{
-    account, answer_account, building, catalog, details, entry, idle, pressable, push,
+    account, answer_account, building, built, catalog, details, entry, idle, pressable, push,
     push_catalog, ticks, view, words,
 };
 use super::recipes::Tone;
@@ -160,6 +160,77 @@ fn a_recipe_the_place_cannot_run_is_never_promised_a_preparation() {
         prepared(&view(RecipeBase::ManagedUbuntu, 0), Some(100)).1,
         "Not prepared yet. The first new host or session will prepare it (takes about a minute)."
     );
+}
+
+/// A snapshot can be fresh, prepared and still too large for the recipe's disk, and then every new host and session is
+/// refused. "Ready" or "will prepare it" under the row's own disk warning would send the user to a launch that can't
+/// start. Specified: with a 50 GB snapshot and a 40 GB disk, a never-prepared, a stale and a ready recipe each warn with
+/// both sizes and what to do, and show no age, so the section holds no clock; a failed and a stopped preparation say
+/// what new sandboxes need instead of that the next one tries again; a preparation already running still shows its
+/// progress; and with a disk as large as the snapshot, the ready recipe says so again.
+#[test]
+fn a_disk_too_small_for_the_snapshot_is_never_called_ready() {
+    let short = |mut recipe: RecipeView| {
+        recipe.snapshot = Some(built(&[]));
+        recipe.size.as_mut().unwrap().disk_gb = 40;
+        recipe
+    };
+    let ready = short(prepared_recipe());
+    let mut stale = ready.clone();
+    if let Some(prepared) = stale.prepared.as_mut() {
+        prepared.stale_reason = Some(PreparedStaleReason::Expired);
+    }
+    for recipe in [
+        short(view(RecipeBase::ManagedUbuntu, 0)),
+        stale,
+        ready.clone(),
+    ] {
+        assert_eq!(
+            prepared(&recipe, Some(160)),
+            (
+                Tone::Warning,
+                "Not ready for new hosts and sessions: the 40 GB disk is too small for the 50 GB snapshot. Rebuild \
+                 the snapshot or increase the disk size."
+                    .into(),
+                false
+            ),
+            "{:?}",
+            recipe.prepared
+        );
+        assert!(!shows_age(&recipe, &details(&recipe)));
+    }
+
+    const NEEDS: &str = " New sandboxes need a rebuilt snapshot or a larger disk first.";
+    let mut failed = ready.clone();
+    failed.preparation = PrepareView::Failed {
+        step: PrepareStep::Creating,
+        message: "gateway refused".into(),
+        at: 200,
+    };
+    let mut stopped = ready.clone();
+    stopped.preparation = PrepareView::Interrupted { started_at: 100 };
+    for recipe in [failed, stopped] {
+        let (_, words, _) = prepared(&recipe, Some(201));
+        assert!(
+            words.ends_with(NEEDS) && !words.contains("tries again"),
+            "{words:?}"
+        );
+    }
+    let mut running = ready.clone();
+    running.preparation = PrepareView::Preparing {
+        step: PrepareStep::Creating,
+        started_at: 100,
+    };
+    assert!(prepared(&running, Some(160)).2, "admitted work still shows");
+
+    let mut fits = ready;
+    fits.size.as_mut().unwrap().disk_gb = 50;
+    assert!(
+        prepared(&fits, Some(160))
+            .1
+            .starts_with("Ready for new hosts and sessions")
+    );
+    assert!(shows_age(&fits, &details(&fits)));
 }
 
 /// Every stale reason the helm reports tells the user when the work will happen, and no client time can override it.

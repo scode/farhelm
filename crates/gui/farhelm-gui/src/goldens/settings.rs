@@ -617,6 +617,70 @@ pub(super) fn settings_recipe_editor_in_use_setup(
     );
 }
 
+/// The recipe `rust-dev`, whose 20 GB disk was made smaller than its built snapshot's 40 GB. Its prepared copy is fresh,
+/// so only the disk stops new sandboxes.
+fn shrunk_recipe() -> serde_json::Value {
+    let ubuntu = serde_json::json!({ "kind": "tensorlake_ubuntu" });
+    serde_json::json!({
+        "name": "rust-dev",
+        "size": { "cpus": 2, "memory_gb": 4, "disk_gb": 20 },
+        "base": ubuntu,
+        "packages": ["jq"],
+        "claude": null, "codex": null,
+        "github_token_credential": null,
+        "tunnels": [],
+        "snapshot": {
+            "id": "snap-1", "built_at": 1_793_714_525, "base": ubuntu, "disk_gb": 40, "packages": ["jq"],
+            "claude_version": "2.0.1 (Claude Code)", "codex_version": "codex-cli 0.40.0",
+        },
+        "build": { "state": "idle" },
+        "prepared": {
+            "id": "prepared-1", "prepared_at": 1_793_714_525, "farhelm_version": "0.38.0",
+            "source_snapshot": "snap-1", "stale_reason": null,
+        },
+        "preparation": { "state": "idle" },
+        "cleanup_pending": false,
+    })
+}
+
+/// Settings at Recipes with [`shrunk_recipe`]: the row warns with both sizes, says it is not ready instead of showing
+/// its fresh copy's age, and offers Rebuild.
+pub(super) fn settings_recipes_disk_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
+    let recipe = shrunk_recipe();
+    settings_scene_with(
+        state,
+        crate::settings::Section::Recipes,
+        SettingsFixture {
+            places: vec![account_place(&recipe)],
+            recipes: vec![recipe],
+            ..SettingsFixture::default()
+        },
+        window,
+        cx,
+    );
+}
+
+/// The editor of [`shrunk_recipe`], with the note under Size that says what the smaller disk means for new sandboxes.
+pub(super) fn settings_recipe_editor_disk_setup(
+    state: &SceneState,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let recipe = shrunk_recipe();
+    settings_scene_with(
+        state,
+        crate::settings::Section::Recipes,
+        SettingsFixture {
+            recipe_editor: Some(RecipeEditorFixture::Saved { question: None }),
+            places: vec![account_place(&recipe)],
+            recipes: vec![recipe],
+            ..SettingsFixture::default()
+        },
+        window,
+        cx,
+    );
+}
+
 /// Settings at Recipes with recipes in the states a row draws differently, against the reference `settings-recipes`,
 /// whose stack had none: one built with both agents' versions and changed packages, so it warns, and rebuilding at its
 /// fifth step, its line drawn at the pulse's full brightness and no action offered; one failed at its fourth step with

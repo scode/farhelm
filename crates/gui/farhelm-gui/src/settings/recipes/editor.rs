@@ -40,6 +40,9 @@
 //! - **Leaving asks first, and Delete confirms.** Back, Cancel and closing Add host ask "Save these changes before
 //!   leaving?" while the form has unsaved changes. Closing Settings asks about all drafts together.
 //!   Delete's confirmation stays inline in the footer. [`leaving`] has the editor's rules.
+//! - **A disk too small for the snapshot is explained before Save.** Save never rebuilds, because a build bills, so
+//!   making the disk smaller than the built snapshot stops new sandboxes until the user rebuilds from the list or
+//!   chooses a larger disk. The Size block says so with both sizes ([`Editor::disk_note`]) and refuses nothing.
 //! - **Hosts in the way are named.** A saved recipe lists the hosts known to use it, since they keep it from being
 //!   deleted, and a delete the helm refuses over hosts lists every one of them above the answers ([`users`]).
 
@@ -50,21 +53,23 @@ mod users;
 pub(super) use users::InUse as RecipeUsers;
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
-use farhelm_proto::recipes::{CreateRecipe, RecipeSave, RecipeView, check_recipe_name};
+use farhelm_proto::recipes::{
+    CreateRecipe, DiskShortfall, RecipeSave, RecipeView, check_recipe_name,
+};
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, Entity, EntityId, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 
-use super::Recipes;
 use super::draft::{Base, Draft};
+use super::{Recipes, Tone};
 use crate::components::tunnel::{Location, TunnelDraft, TunnelRow};
 use crate::components::{
     Button, HoverHelp, RadioGroup, RadioOption, TextInput, TextInputState, Tier,
     capitalize_validation,
 };
-use crate::environment_ui;
+use crate::environment_ui::{self, ProviderUi, RecipePlaceUi};
 use crate::focus::Mark;
 use crate::host_text::HostText;
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Refusal, Work};
@@ -450,6 +455,32 @@ impl Editor {
             github_token_credential: self.choices.github(),
             tunnels: self.tunnels.iter().map(|row| row.draft(cx)).collect(),
         }
+    }
+
+    /// What saving the disk size in the form would do to new sandboxes, while the recipe's snapshot needs a larger one.
+    ///
+    /// It reads the snapshot from the pushed place each time it draws, as the recipe's row does, so a rebuild that
+    /// finishes while the editor is open removes it. A new recipe has no snapshot, and a size the form can't read is
+    /// left to Save's own check.
+    fn disk_note(&self, cx: &App) -> Option<String> {
+        let place = super::places::snapshot_place(self.saved.as_deref()?, cx)?;
+        let snapshot = match ProviderUi::recipe_place(&place.details) {
+            RecipePlaceUi::Snapshots(details) => details.snapshot.as_ref()?.disk_gb,
+            RecipePlaceUi::Image(_) => return None,
+        };
+        let chosen = self.disk_gb.text(cx).trim().parse::<u32>().ok()?;
+        if chosen >= snapshot {
+            return None;
+        }
+        let short = DiskShortfall {
+            chosen_gb: chosen,
+            snapshot_gb: snapshot,
+        };
+        Some(
+            ProviderUi::SNAPSHOTS
+                .disk_shortfall_words(short)?
+                .before_save,
+        )
     }
 
     /// The text field drawn under element id `id`, for tests that move focus into it by keyboard: GPUI Kit's fields carry
@@ -1229,7 +1260,18 @@ impl Render for Editor {
                 .child(choices::help(
                     "Tensorlake decides which sizes your plan allows.",
                     cx,
-                )),
+                ))
+                // A note, not a status: it follows the digits as they are typed, and announcing every one would talk
+                // over the typing.
+                .children(self.disk_note(cx).map(|words| {
+                    choices::outcome_line(
+                        "recipe-disk-note",
+                        Role::Note,
+                        Tone::Warning.ink(palette),
+                    )
+                    .aria_label(words.clone())
+                    .child(words)
+                })),
             in_settings,
             cx,
         );

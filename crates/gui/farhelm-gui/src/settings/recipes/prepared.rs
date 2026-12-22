@@ -1,11 +1,9 @@
 //! A recipe row's prepared-snapshot line: whether the snapshot new hosts and sessions start from (the built snapshot
 //! with Farhelm installed on top) is ready, being prepared, stale, failed or not made yet.
 //!
-//! R-P2A7C: "The recipe row shows preparation below its built-snapshot status: **Ready for new hosts and sessions**
-//! with age, Farhelm version and the 24-hour policy, in the positive tone; a pulsing current phase and step count while
-//! preparing; the reason when stale; the failed phase, or an interrupted attempt, with the explanation that the next
-//! new host or session retries." R-B47CD: an idle row "qualifies readiness as 'last checked'", because "the displayed
-//! age can advance without a new helm read". `crates/farhelm-helm/src/tensorlake/INTERNALS.md` (prepared snapshots).
+//! R-P2A7C says what the line shows, R-VSMGA what it leaves out for a base Tensorlake cannot run, and R-B47CD why an
+//! idle row qualifies readiness as "last checked". `crates/farhelm-helm/src/tensorlake/INTERNALS.md` (prepared
+//! snapshots).
 //! Ported from the old app's `prepared_status` and `preparation_age` (`tensorlake/recipes.rs` at reference commit
 //! `24bc0580`), line for line.
 //!
@@ -18,6 +16,7 @@ use farhelm_proto::TensorlakeRecipeDetails;
 use farhelm_proto::recipes::{PrepareStep, PrepareView, PreparedStaleReason, RecipeView};
 
 use super::{Line, Tone, Words, snapshot_place_runs};
+use crate::environment_ui::{DiskShortfallWords, ProviderUi};
 use crate::local_time::{self, Zone};
 
 /// "1 min", "41 s", "2 h": how long ago `at` was at `now`, both in seconds since the epoch. Display only, so it
@@ -34,6 +33,12 @@ pub(in crate::settings) fn age(now: i64, at: i64) -> String {
     }
 }
 
+/// What to say when nothing new can start at this place because its snapshot is larger than the recipe's disk.
+/// Preparation copies the snapshot, so it is refused too.
+fn shortfall(view: &RecipeView, details: &TensorlakeRecipeDetails) -> Option<DiskShortfallWords> {
+    ProviderUi::SNAPSHOTS.disk_shortfall_words(view.disk_shortfall(details.snapshot.as_ref()?)?)
+}
+
 /// "step 3 of 5".
 fn step_of(step: PrepareStep) -> String {
     format!("step {} of {}", step.number(), PrepareStep::COUNT)
@@ -43,15 +48,19 @@ fn step_of(step: PrepareStep) -> String {
 /// viewer's clock cannot say, when ages are left out and readiness gives its time instead, to the minute in `zone`, the
 /// viewer's local time).
 ///
-/// A running, failed or interrupted preparation takes precedence over the prepared snapshot it may replace. Only the
-/// helm's stale reason makes the line a warning: a client's clock decides nothing about reuse. A running preparation's
-/// line is the one that pulses ([`Line::running`]).
+/// A running, failed or interrupted preparation takes precedence over the prepared snapshot it may replace. Freshness is
+/// the helm's to report: a client's clock decides nothing about reuse. A running preparation's line is the one that
+/// pulses ([`Line::running`]).
 ///
 /// A recipe whose base the snapshot's place cannot run promises nothing there, since no new host or session there can
 /// start from it: an idle one, never prepared or prepared before a base change, says only "Not prepared", and a failed
 /// or stopped preparation leaves out "The next new host or session tries again". The built-snapshot status beside it
 /// already says the base cannot run there, so the line does not say why again. The old app drew the promises for every
 /// recipe.
+///
+/// Nor does a snapshot larger than the recipe's disk promise anything, however fresh its prepared copy is: the next new
+/// host or session is refused, not prepared for. The line then says what stops it. A preparation admitted before the
+/// disk was made smaller still shows its progress.
 pub(in crate::settings) fn prepared_status(
     view: &RecipeView,
     details: &TensorlakeRecipeDetails,
@@ -59,10 +68,11 @@ pub(in crate::settings) fn prepared_status(
     zone: Zone,
 ) -> Line {
     let runs = snapshot_place_runs(view);
-    let tries_again = if runs {
-        " The next new host or session tries again."
-    } else {
-        ""
+    let shortfall = shortfall(view, details);
+    let tries_again = match (runs, &shortfall) {
+        (false, _) => "",
+        (true, Some(short)) => short.after_failure,
+        (true, None) => " The next new host or session tries again.",
     };
     match &details.preparation {
         PrepareView::Preparing { step, started_at } => {
@@ -103,6 +113,9 @@ pub(in crate::settings) fn prepared_status(
             format!("Preparation stopped when the helm stopped.{tries_again}"),
         ),
         PrepareView::Idle if !runs => Line::app("prepared", Tone::Muted, "Not prepared"),
+        PrepareView::Idle if let Some(short) = shortfall => {
+            Line::app("prepared", Tone::Warning, short.not_ready)
+        }
         PrepareView::Idle => match &details.prepared {
             None => Line::app(
                 "prepared",
@@ -149,9 +162,11 @@ pub(in crate::settings) fn shows_age(view: &RecipeView, details: &TensorlakeReci
     match &details.preparation {
         PrepareView::Preparing { .. } => true,
         PrepareView::Failed { .. } | PrepareView::Interrupted { .. } => false,
-        // A place that cannot run the base draws "Not prepared" for any idle state, which shows no age.
+        // A place that cannot run the base draws "Not prepared" for any idle state, and one whose snapshot is too large
+        // draws the disk sizes. Neither shows an age.
         PrepareView::Idle => {
             snapshot_place_runs(view)
+                && shortfall(view, details).is_none()
                 && details
                     .prepared
                     .as_ref()

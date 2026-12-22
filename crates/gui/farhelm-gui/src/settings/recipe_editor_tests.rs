@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::Refused;
 use super::Section;
 use super::recipe_place_tests::{account_place, places_state};
-use super::recipe_tests::{answer_account, catalog, entry, idle, push};
+use super::recipe_tests::{answer_account, catalog, entry, idle, push, snapshot};
 use super::recipes::Editor;
 use super::recipes::draft::Draft;
 use super::tests::{
@@ -593,6 +593,73 @@ fn a_label_pasted_with_a_line_break_is_refused_rather_than_joined(cx: &mut TestA
     click(cx, "recipe-save");
     let save = one_command(&mut helm);
     assert_eq!(save.body.unwrap()["label"], json!("Team tools"));
+}
+
+/// Making a disk smaller than the built snapshot stops new sandboxes, and rebuilding costs money, so the user has to
+/// learn both before saving and still be the one who starts the rebuild. Specified: a recipe with a 20 GB snapshot shows
+/// no disk note until its disk is set to 10, then one with both sizes and Rebuild snapshot; an emptied field and a disk
+/// large enough take it away; a rebuilt 10 GB snapshot pushed while the editor is open takes it away too; Save with the
+/// note showing sends the update and nothing else, and the row then offers Rebuild snapshot beside a warning with both
+/// sizes.
+#[gpui::test]
+fn a_disk_smaller_than_the_snapshot_is_explained_before_save(cx: &mut TestAppContext) {
+    let built = entry("rust-dev", idle(), snapshot());
+    let (mut helm, cx) = show(cx, vec![built.clone()]);
+    open_editor(&mut helm, cx, "recipe-edit-rust-dev");
+    assert!(!drawn(cx, "recipe-disk-note"));
+    type_into(cx, "recipe-disk", "10");
+    let note = label_of(cx, "recipe-disk-note").expect("the note shows");
+    for words in [
+        "needs 20 GB",
+        "size here is 10 GB",
+        "Rebuild snapshot",
+        "doesn't rebuild",
+    ] {
+        assert!(note.contains(words), "{words:?} in {note:?}");
+    }
+    for size in ["20", "30"] {
+        type_into(cx, "recipe-disk", size);
+        assert!(!drawn(cx, "recipe-disk-note"), "{size} GB");
+    }
+    type_into(cx, "recipe-disk", "10");
+    crate::test_support::select_all_text(cx);
+    keys(cx, "backspace");
+    assert!(
+        !drawn(cx, "recipe-disk-note"),
+        "an empty field says nothing"
+    );
+
+    type_into(cx, "recipe-disk", "10");
+    assert!(drawn(cx, "recipe-disk-note"));
+    let mut rebuilt = built.clone();
+    rebuilt["snapshot"]["disk_gb"] = json!(10);
+    push(&mut helm, vec![rebuilt]);
+    settle(cx);
+    assert!(!drawn(cx, "recipe-disk-note"), "the new snapshot fits");
+    push(&mut helm, vec![built.clone()]);
+    settle(cx);
+    assert!(drawn(cx, "recipe-disk-note"));
+
+    click(cx, "recipe-save");
+    let save = one_command(&mut helm);
+    assert_eq!(
+        (save.method, save.path.as_str()),
+        (Method::Put, "/api/tensorlake/recipes/rust-dev")
+    );
+    assert_eq!(save.body.unwrap()["size"]["disk_gb"], json!(10));
+    let mut smaller = built;
+    smaller["size"]["disk_gb"] = json!(10);
+    push(&mut helm, vec![smaller.clone()]);
+    helm.reply(save.id, 200, Some(smaller));
+    settle(cx);
+    assert_eq!(sent(&mut helm), [], "saving starts no rebuild");
+    let words = painted(cx);
+    for expected in [
+        "Disk size is now 10 GB, smaller than this snapshot's 20 GB",
+        "Rebuild snapshot",
+    ] {
+        assert!(words.contains(expected), "{expected:?} in {words:?}");
+    }
 }
 
 /// R-68T9A: a failed save keeps the draft and shows the reason, here beside the pinned answers. The refusal shares the

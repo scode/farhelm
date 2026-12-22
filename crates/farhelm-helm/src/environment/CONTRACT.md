@@ -269,7 +269,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   check. Late failures follow R-KF51V.
 - R-Y8CT1: The recipe-place projection qualifies provider availability with recipe state and active jobs, keeping a
   refusal apart from build failure and freshness. The helm pushes typed details keyed by immutable recipe name and
-  place, including places without a host. Catalog replies derive the same facts from that projection.
+  place, including places without a host. Catalog replies derive the same facts from that projection. Report a snapshot
+  larger than the proposed disk as incompatible for new creations, independently of freshness.
 - R-XG86S: A Podman Rebuild refuses as busy while a preparation-only job holds that recipe and place.
 - R-88QNM: A failed place check is kept in an existing recipe entry for that place, or else only in the build registry's
   memory, from which Settings shows it; it never creates an empty build record.

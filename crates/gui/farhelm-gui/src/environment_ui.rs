@@ -19,7 +19,7 @@
 
 use farhelm_proto::environment::{CreationOwnership, CreationProposal, CreationScope};
 use farhelm_proto::host_appearance::HostIcon;
-use farhelm_proto::recipes::{RecipeBase, RecipeView};
+use farhelm_proto::recipes::{DiskShortfall, RecipeBase, RecipeView};
 use farhelm_proto::tensorlake::{Settings, SshKeyStatus};
 use farhelm_proto::ui_channel::HostView;
 use farhelm_proto::{LaunchTarget, LifecycleDirection, Place, ProviderKind, SuspendCause};
@@ -31,6 +31,19 @@ use crate::components::HoverHelp;
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::identity::display_name;
 use crate::local_time::{self, Zone};
+
+/// What Settings says about a recipe whose disk is smaller than its snapshot needs, one text per place that says it
+/// ([`ProviderUi::disk_shortfall_words`]).
+pub(crate) struct DiskShortfallWords {
+    /// The recipe row's warning beside its other out-of-date reasons.
+    pub(crate) row: String,
+    /// The row's preparation line, in place of any promise of readiness.
+    pub(crate) not_ready: String,
+    /// What follows a failed or stopped preparation, in place of the promise to try again. It starts with a space.
+    pub(crate) after_failure: &'static str,
+    /// The editor's note under Size, shown before the smaller disk is saved.
+    pub(crate) before_save: String,
+}
 
 /// The launcher needs these facts even with no recipes. Keep provider settings behind
 /// this boundary so adding another place doesn't make it depend on Tensorlake.
@@ -152,9 +165,9 @@ impl LaunchAvailability {
 /// and Retry say before the press that they bill.
 pub(crate) const SNAPSHOT_BUILD_HELP: &str = "Build this recipe's snapshot in a temporary Tensorlake sandbox, which bills while it runs. Register Farhelm's SSH \
      key with Tensorlake first.";
-/// Rebuild's help: what happens to the old snapshot and to the sandboxes already made from it.
-pub(crate) const SNAPSHOT_REBUILD_HELP: &str =
-    "Build a fresh snapshot and delete the old one. Existing sandboxes keep running.";
+/// Rebuild's help: that it bills too, and what happens to the old snapshot and to the sandboxes already made from it.
+pub(crate) const SNAPSHOT_REBUILD_HELP: &str = "Build a fresh snapshot in a temporary Tensorlake sandbox, which bills while it runs. The old snapshot is deleted \
+     once the new one is ready. Existing sandboxes keep running.";
 /// Retry's help, after a failed first build or a failed rebuild.
 pub(crate) const SNAPSHOT_RETRY_HELP: &str =
     "Start the snapshot build again in a temporary Tensorlake sandbox, which bills while it runs";
@@ -301,12 +314,10 @@ pub(crate) mod tensorlake_add {
     pub(crate) const MOVED_ON: &str = "Press Continue again to see the sandbox's size and billing.";
 
     /// Only enabled options can promise to create from the named recipe.
-    pub(crate) fn recipe_choice_help(recipe: &str) -> String {
+    pub(crate) fn recipe_choice_help(recipe: &str) -> HostSentence {
         HostSentence::new("add-recipe-choice")
             .text("Create the sandbox from the recipe ")
             .host(&HostText::from_host(recipe))
-            .accessible_name()
-            .to_string()
     }
 }
 
@@ -897,7 +908,8 @@ impl ProviderUi {
     /// app's order (`ProviderUi::recipe_refusal` and `sandbox_sessions::recipe_refusal` at the reference commit, worded
     /// as they were): a base the provider cannot run or a missing required size, then what the account lacks, then what the
     /// recipe itself lacks. A Tensorlake sandbox needs an API key, Farhelm's local SSH key and a built snapshot ("No
-    /// snapshot yet"); a container place builds a missing image on first launch, so Podman needs nothing more.
+    /// snapshot yet") that fits the recipe's disk ([`ProviderUi::disk_refusal`]); a container place builds a missing
+    /// image on first launch, so Podman needs nothing more.
     ///
     /// `account` is the Tensorlake account as the launcher read it, or why it has none yet (its read is still out, or the
     /// read's own failure), which a provider that needs it gives as its reason. That and the key's unavailable reason can
@@ -950,22 +962,82 @@ impl ProviderUi {
     }
 
     /// What `recipe` must have built before this provider can start from it: a sandbox starts from the recipe's
-    /// snapshot, which the account holds; a container's place builds its own image on first launch.
+    /// snapshot, which the account holds and which must fit the recipe's disk; a container's place builds its own image
+    /// on first launch.
     fn artifact_refusal(self, recipe: &RecipeView) -> Option<String> {
+        if self.needs_first_snapshot(recipe) {
+            Some("No snapshot yet".to_owned())
+        } else {
+            self.disk_refusal(recipe)
+        }
+    }
+
+    /// Whether this provider starts from a snapshot that `recipe` does not have.
+    fn needs_first_snapshot(self, recipe: &RecipeView) -> bool {
         match self.0 {
-            ProviderKind::Tensorlake => recipe
-                .snapshot
-                .is_none()
-                .then(|| "No snapshot yet".to_owned()),
+            ProviderKind::Tensorlake => recipe.snapshot.is_none(),
+            ProviderKind::Podman => false,
+        }
+    }
+
+    /// Why nothing new can start from the snapshot `recipe` already has: its disk was made smaller than the snapshot
+    /// needs, however fresh the snapshot is. It names both ways out, the billed rebuild and a larger disk, because choosing
+    /// the recipe again never helps.
+    fn disk_refusal(self, recipe: &RecipeView) -> Option<String> {
+        match self.0 {
+            ProviderKind::Tensorlake => {
+                let short = recipe.disk_shortfall(recipe.snapshot.as_ref()?)?;
+                Some(format!(
+                    "Snapshot needs {} GB of disk. In Settings → Recipes, choose Rebuild snapshot or increase the disk size.",
+                    short.snapshot_gb
+                ))
+            }
             ProviderKind::Podman => None,
         }
     }
 
+    /// What Settings says while a recipe's disk is `short` of what its snapshot needs, `None` for a provider that starts
+    /// from no snapshot. The refusal where something new would start is [`ProviderUi::disk_refusal`].
+    pub(crate) fn disk_shortfall_words(self, short: DiskShortfall) -> Option<DiskShortfallWords> {
+        let DiskShortfall {
+            chosen_gb: chosen,
+            snapshot_gb: snapshot,
+        } = short;
+        match self.0 {
+            ProviderKind::Tensorlake => Some(DiskShortfallWords {
+                row: format!(
+                    "Disk size is now {chosen} GB, smaller than this snapshot's {snapshot} GB. Rebuild before starting \
+                     new sandboxes."
+                ),
+                not_ready: format!(
+                    "Not ready for new hosts and sessions: the {chosen} GB disk is too small for the {snapshot} GB \
+                     snapshot. Rebuild the snapshot or increase the disk size."
+                ),
+                after_failure: " New sandboxes need a rebuilt snapshot or a larger disk first.",
+                before_save: format!(
+                    "This recipe's snapshot needs {snapshot} GB of disk, but the size here is {chosen} GB. Saving \
+                     doesn't rebuild the snapshot. Until you choose Rebuild snapshot in Settings → Recipes or set the \
+                     disk to at least {snapshot} GB, new sandboxes can't start from this recipe. Existing sandboxes \
+                     keep their disks."
+                ),
+            }),
+            ProviderKind::Podman => None,
+        }
+    }
+
+    /// Why Add host cannot create this provider's environment from `recipe`. Add host builds a missing snapshot itself,
+    /// so unlike the launcher it never refuses for one, but it never replaces a snapshot that is too large either.
+    pub(crate) fn add_refusal(self, recipe: &RecipeView) -> Option<String> {
+        self.creation_refusal(recipe)
+            .or_else(|| self.disk_refusal(recipe))
+    }
+
     /// Whether `recipe` could launch here once a snapshot is built: the launcher offers its Build snapshot then
     /// ([`ProviderUi::build_notice`]). A recipe the provider cannot create from gets no build, since paying for one
-    /// would not help.
+    /// would not help. Neither does one whose snapshot is too large for its disk: replacing a snapshot is Settings' to
+    /// offer, and the refusal points there.
     pub(crate) fn needs_snapshot(self, recipe: &RecipeView) -> bool {
-        self.creation_refusal(recipe).is_none() && self.artifact_refusal(recipe).is_some()
+        self.creation_refusal(recipe).is_none() && self.needs_first_snapshot(recipe)
     }
 
     /// What the launcher says by its snapshot builds, before any press. `None` for a provider with nothing to build
@@ -1662,18 +1734,20 @@ pub(crate) fn recipe_words(id: impl Into<SharedString>, recipe: &RecipeView) -> 
     }
 }
 
-/// Hover help for a recipe choice: `help`, after everything the choice says when the recipe has a label, since a long
-/// label can push the end of the choice out of view. `shown` is the choice's own sentence, its size included, and
-/// `refusal` the reason drawn after it when it cannot be chosen.
+/// Hover help for a recipe choice: `help`, after everything the choice says when the recipe has a label or cannot be
+/// chosen. A long label can push the end of the choice out of view, and a reason that names its remedy is often too long
+/// for the list by itself. `shown` is the choice's own sentence, its size included, and `refusal` the reason drawn after
+/// it when it cannot be chosen.
 pub(crate) fn recipe_choice_help(
     id: &str,
     recipe: &RecipeView,
     shown: &HostSentence,
     refusal: Option<&Line>,
-    help: impl Into<SharedString>,
+    help: impl Into<Line>,
 ) -> HoverHelp {
-    if recipe.label.is_none() {
-        return HoverHelp::tooltip(help);
+    let help = help.into();
+    if recipe.label.is_none() && refusal.is_none() {
+        return HoverHelp::line(help);
     }
     let shown = shown.clone().with_id(ElementId::Name(
         format!("{id}-help-recipe-{}", recipe.name).into(),
@@ -1686,7 +1760,7 @@ pub(crate) fn recipe_choice_help(
         HostSentence::new(ElementId::Name(
             format!("{id}-help-words-{}", recipe.name).into(),
         ))
-        .text(help),
+        .line(&help),
     ])
 }
 

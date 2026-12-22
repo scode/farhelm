@@ -792,6 +792,44 @@ fn an_incompatible_recipe_stays_visible_and_blocks_continue(cx: &mut TestAppCont
     }));
 }
 
+/// Add host builds a missing snapshot but never replaces one, so a recipe whose disk is now smaller than its snapshot
+/// can't make a host, and Continue would only fetch a refusal. Specified: a recipe with no snapshot continues; once the
+/// pushed recipe has a 20 GB snapshot and a 10 GB disk, Continue is unavailable, Enter in Name sends no probe and shows
+/// the size it needs and Settings' Rebuild snapshot; and a rebuilt 10 GB snapshot makes Continue available again.
+#[gpui::test]
+fn a_disk_smaller_than_the_snapshot_blocks_continue(cx: &mut TestAppContext) {
+    let (mut helm, cx) = filled_form(cx, false, vec![]);
+    assert_eq!(
+        pressable(cx, "add-tensorlake-continue"),
+        Some(true),
+        "a missing snapshot is Add host's to build"
+    );
+    let mut short = recipe("rust-dev", "team/devbox");
+    short["size"]["disk_gb"] = json!(10);
+    short["snapshot"] = json!({
+        "id": "snap", "built_at": 1, "base": short["base"], "disk_gb": 20, "packages": ["jq"],
+        "claude_version": null, "codex_version": null,
+    });
+    push_catalog(&mut helm, &[short.clone()], &[]);
+    settle(cx);
+    assert_eq!(pressable(cx, "add-tensorlake-continue"), Some(false));
+    keys(cx, "shift-tab");
+    assert!(focus_in(cx, "add-tensorlake-name"));
+    keys(cx, "enter");
+    assert_eq!(
+        super::tests::error_line(cx).as_deref(),
+        Some(
+            "Snapshot needs 20 GB of disk. In Settings → Recipes, choose Rebuild snapshot or increase the disk size."
+        )
+    );
+    assert!(helm.commands().is_empty(), "no probe was sent");
+
+    short["snapshot"]["disk_gb"] = json!(10);
+    push_catalog(&mut helm, &[short], &[]);
+    settle(cx);
+    assert_eq!(pressable(cx, "add-tensorlake-continue"), Some(true));
+}
+
 /// Press Continue and take the probe it sends: its envelope id and body.
 fn continue_to_probe(cx: &mut VisualTestContext, helm: &mut FakeHelm) -> (u64, Value) {
     click(cx, "add-tensorlake-continue");

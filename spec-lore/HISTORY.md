@@ -304,6 +304,8 @@ where a later entry describes one of those decisions at more length, it repeats 
 - 2026-12-21 (R-M101V, R-S8BCN) In the `recipe-maintenance` plan's “Maintainer decisions” the maintainer chose to show
   the known hosts before Delete and every host that uses the recipe when Delete is refused, accepting that the list
   shown beforehand can lag.
+- 2026-12-21 (R-1Q83D) In the same plan the maintainer chose that saving a smaller disk only saves, and that Rebuild
+  snapshot is offered separately afterwards, so that Save never spends money.
 
 ## Durability and upgrades
 

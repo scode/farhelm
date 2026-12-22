@@ -342,6 +342,146 @@ async fn ensure_snapshot_joins_a_build_and_then_reuses_it() {
     );
 }
 
+/// Making a recipe's disk smaller leaves its old snapshot in place, so only a
+/// rebuild at the new size can start sandboxes again. Setup's own step that
+/// waits for a build must judge that rebuild by its result rather than by the
+/// snapshot it replaces. A new Add host plan is refused before it gets that
+/// far, but a host registered earlier can still reach this step. Specified:
+/// with a built 20 GB snapshot and the disk set to 10 GB, `ensure_snapshot`
+/// is refused and starts no build; a rebuild that is running is joined; when
+/// it succeeds, the new 10 GB snapshot is returned, the old one is deleted,
+/// and no further builder was made.
+#[farhelm_testtrace::test]
+async fn a_rebuild_on_a_smaller_disk_is_joined_and_then_used() {
+    let f = fixture().await;
+    f.build().await;
+    let old = f.state().await.snapshot.unwrap();
+    assert_eq!(old.disk_gb, 20);
+    let smaller = f.resize(10).await;
+    let refusal = f
+        .builds
+        .ensure_snapshot(RECIPE, &smaller, Arc::clone(&f.events), |_| async {
+            panic!("a refused snapshot starts no build")
+        })
+        .await
+        .unwrap_err();
+    assert!(refusal.to_string().contains("larger disk"), "{refusal:#}");
+    assert_eq!(f.builder_ids().len(), 1);
+
+    let already_started = *f.shell.started.borrow();
+    f.shell.hold.send_replace(true);
+    f.start().await;
+    f.shell.started(already_started + 1).await;
+    let builds = Arc::clone(&f.builds);
+    let events = Arc::clone(&f.events);
+    let definition = smaller.clone();
+    let (observed, mut observation) = watch::channel(false);
+    let waiting = tokio::spawn(async move {
+        builds
+            .ensure_snapshot(RECIPE, &definition, events, move |_| {
+                observed.send_replace(true);
+                std::future::ready(())
+            })
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), observation.wait_for(|seen| *seen))
+        .await
+        .unwrap()
+        .unwrap();
+    f.shell.hold.send_replace(false);
+    let used = waiting.await.unwrap().unwrap();
+    f.finish().await;
+    let new = f.state().await.snapshot.unwrap();
+    assert_ne!(new.id, old.id);
+    assert_eq!((used, new.disk_gb), (new.id.clone(), 10));
+    assert_eq!(f.snapshot_ids(), [new.id], "the larger snapshot is gone");
+    assert_eq!(f.builder_ids().len(), 2, "the rebuild was the only one");
+}
+
+/// The joined build can be the one that no longer fits: it started before the
+/// disk was made smaller. Taking its snapshot unchecked would hand the
+/// provider a disk size it refuses, after the host was registered.
+/// Specified: with the disk lowered from 20 GB to 10 GB while the first build
+/// runs, `ensure_snapshot` for 10 GB joins that build and is refused once it
+/// ends; the finished 20 GB snapshot stays, and no second builder was made.
+#[farhelm_testtrace::test]
+async fn a_joined_build_too_large_for_the_new_disk_is_refused() {
+    let f = fixture().await;
+    f.shell.hold.send_replace(true);
+    f.start().await;
+    f.shell.started(1).await;
+    let smaller = f.resize(10).await;
+    let builds = Arc::clone(&f.builds);
+    let events = Arc::clone(&f.events);
+    let (observed, mut observation) = watch::channel(false);
+    let waiting = tokio::spawn(async move {
+        builds
+            .ensure_snapshot(RECIPE, &smaller, events, move |_| {
+                observed.send_replace(true);
+                std::future::ready(())
+            })
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), observation.wait_for(|seen| *seen))
+        .await
+        .unwrap()
+        .unwrap();
+    f.shell.hold.send_replace(false);
+    let refusal = waiting.await.unwrap().unwrap_err();
+    assert!(refusal.to_string().contains("larger disk"), "{refusal:#}");
+    f.finish().await;
+    let built = f
+        .state()
+        .await
+        .snapshot
+        .expect("the build itself succeeded");
+    assert_eq!(built.disk_gb, 20);
+    assert_eq!(f.snapshot_ids(), [built.id]);
+    assert_eq!(f.builder_ids().len(), 1, "joined, not started again");
+}
+
+/// A rebuild can fail (the packages no longer fit, say), and until one
+/// succeeds the old snapshot is all the recipe has: a larger disk makes it
+/// usable again at once. Specified: with the disk below the snapshot's, a
+/// failed rebuild records its failure and keeps the old snapshot;
+/// `ensure_snapshot` still refuses the smaller disk without building; and it
+/// returns the old snapshot once the disk is restored.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_failed_smaller_rebuild_keeps_the_old_snapshot_and_the_refusal() {
+    let f = fixture().await;
+    f.build().await;
+    let old = f.state().await.snapshot.unwrap();
+    let smaller = f.resize(10).await;
+    f.shell.answer(
+        "packages",
+        Err(ShellFailure::Exited {
+            code: 1,
+            stderr: "No space left on device".into(),
+        }),
+    );
+    f.build().await;
+    let state = f.state().await;
+    assert_eq!(state.snapshot, Some(old.clone()));
+    assert_eq!(
+        state.last_failure.expect("the failure is recorded").message,
+        "No space left on device"
+    );
+    assert_eq!(f.snapshot_ids(), std::slice::from_ref(&old.id));
+
+    let ensure = async |definition: &StoredRecipe| {
+        f.builds
+            .ensure_snapshot(RECIPE, definition, Arc::clone(&f.events), |_| async {
+                panic!("neither answer builds anything")
+            })
+            .await
+    };
+    let refusal = ensure(&smaller).await.unwrap_err();
+    assert!(refusal.to_string().contains("larger disk"), "{refusal:#}");
+    let restored = f.resize(20).await;
+    assert_eq!(ensure(&restored).await.unwrap(), old.id);
+    assert_eq!(f.builder_ids().len(), 2, "only the failed rebuild ran");
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     store: HelmStore,
@@ -477,6 +617,18 @@ impl Fixture {
     async fn build(&self) {
         self.start().await;
         self.finish().await;
+    }
+
+    /// Save the recipe with a disk of `disk_gb`, changing nothing else, and
+    /// return the definition a new host would then freeze.
+    async fn resize(&self, disk_gb: u32) -> StoredRecipe {
+        let mut save = tests_support::save();
+        save.size.as_mut().unwrap().disk_gb = disk_gb;
+        self.store
+            .update_tensorlake_recipe(RECIPE.into(), save)
+            .await
+            .unwrap()
+            .unwrap()
     }
 
     async fn state(&self) -> RecipeState {
