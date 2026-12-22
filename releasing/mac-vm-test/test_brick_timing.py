@@ -19,6 +19,57 @@ class HostTiming(unittest.TestCase):
         self.run_state = SimpleNamespace(directory=Path(directory.name), skydive=True,
                                          data=dict(passes=dict(installer=self.entry, next=dict(tasks=[]))))
 
+    def test_supervision_includes_transitions_but_excludes_readiness_and_teardown(self):
+        """A delayed start and an operator restart mustn't inflate the time at the laptop."""
+        run = self.run_state
+        with brick_timing.phase(run, 'init', started=0, clock=lambda: 2):
+            pass
+        self.entry['tasks'] = [dict(id='first', issued=11, received=16), dict(id='second', issued=20, received=27)]
+        for kind, at in [('ready', 4), ('start', 10), ('release', 30), ('ready', 37),
+                         ('start', 40), ('release', 45), ('finish', 52)]:
+            brick_timing.mark(run, kind, at)
+        report = brick_timing.report(run)
+        attention = report['attention']
+        self.assertEqual(attention['preparation_seconds'], 4)
+        self.assertEqual(attention['readiness_wait_seconds'], 9)
+        self.assertEqual(attention['supervised_seconds'], 25)
+        self.assertEqual(attention['teardown_seconds'], 7)
+        self.assertEqual(report['between_assignments'], [dict(previous='first', following='second', seconds=4)])
+        self.assertEqual(report['host_seconds'], 2)
+        self.assertEqual(report['elapsed_seconds'], 52)
+
+    def test_cancelled_before_dispatch(self):
+        """Closing an untouched prepared run has no release to record."""
+        run = self.run_state
+        brick_timing.mark(run, 'ready', 2)
+        brick_timing.mark(run, 'finish', 5)
+        attention = brick_timing.report(run)['attention']
+        self.assertNotIn('issue', attention)
+        self.assertIsNone(attention['supervised_seconds'])
+
+    def test_incomplete_supervision(self):
+        """Distinguish a live interval from duplicated coordinator markers."""
+        run = self.run_state
+        brick_timing.mark(run, 'start', 5)
+        self.assertEqual(brick_timing.report(run)['attention']['issue'], 'open supervision interval')
+        brick_timing.mark(run, 'start', 8)
+        brick_timing.mark(run, 'release', 10)
+        attention = brick_timing.report(run)['attention']
+        self.assertEqual(attention['issue'], 'unpaired supervision markers')
+        self.assertIsNone(attention['supervised_seconds'])
+
+    def test_triggers_use_only_guest_receipts(self):
+        """Count a command once across several steps. Legacy counts are unknown."""
+        steps = [dict(action=action, started=i, at=i+1, source=source)
+                 for i, (action, source) in enumerate([('stage', 'automatic'), ('installed', 'terminal'),
+                                                      ('launch', 'automatic'), ('frame1', 'control')])]
+        self.assertEqual(brick_timing.guest_actions(steps),
+                         dict(first_guest_start=1, last_guest_end=4, observed_terminal_commands=1,
+                              observed_control_clicks=1, observed_automatic_steps=1, frame_markers=1))
+        self.assertIsNone(brick_timing.guest_actions(steps, 'frame2')['observed_control_clicks'])
+        del steps[-1]['source']
+        self.assertIsNone(brick_timing.guest_actions(steps)['observed_terminal_commands'])
+
     def test_parallel_preparation_is_counted_once(self):
         """Work during the handoff can't extend elapsed time or hide later inter-command gaps."""
         run = self.run_state

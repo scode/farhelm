@@ -2215,6 +2215,9 @@ def main():
             scope.add_argument('--stop-after-p2', action='store_true',
                                help='complete P0, P1 and both P2 checks, then refuse bonus fixtures')
     sub.add_parser('smoke')
+    attention = sub.add_parser('attention', help='record a diagnostic supervision boundary')
+    attention.add_argument('run_dir', type=Path)
+    attention.add_argument('boundary', choices=brick_timing.BOUNDARIES)
     for name in ('pool', 'drain'):
         sub.add_parser(name).add_argument('run_dir', type=Path)
     operator_commands = ('ask', 'reply', 'inspect', 'collect')
@@ -2286,6 +2289,11 @@ def main():
         brick_pool.serve(run)
         return
     with run.locked():
+        if args.action == 'attention':
+            if not run.skydive:
+                raise Refused('attention is only for supervised Skydive runs')
+            brick_timing.mark(run, args.boundary, started)
+            return
         if args.action == 'drain':
             with brick_timing.phase(run, 'drain', started=started):
                 brick_pool.drain(run)

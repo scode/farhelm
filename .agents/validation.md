@@ -1399,17 +1399,17 @@ systemd or SSH substrate ran.
   upgrade cap, a prerelease plan without an updater pair, stable discovery failure, explicit scope restoration with
   feedback consent, refusal to continue runs planned under the earlier layout, and remote launcher visibility guidance.
   Formal Skydive tests cover restored guest windows, Uninstall notice guidance, absolute guest helper paths, operator
-  window limits, historical selection before reservations, supervised headless startup, parallel guest downloads, host
-  timing, assignment counts by scope and release kind, old and new session identities, retained evidence, consent,
-  interrupted imports, owner loss and the cleanup fence while a reply is outstanding. The operator trial tests use
-  fictional guests to check bounded sampling, redaction, whole-pair assignments, ordered guest commands, one
-  consolidated reply, independent results, failed exports and retained disks. Use a substrate that permits process-group
-  inspection. Linux continuity cases skip on macOS. These tests prove harness contracts, not native GUI behavior or a
-  release pass. Actual native fixture probes and release checks retain their own private evidence. The guest-only Swift
-  geometry helper needs separate SDK type-check and read-only runtime validation in an owned disposable guest; the
-  portable suite does not exercise that OS API. It also checks retained permission blocks and failure claims, release of
-  fixtures with intact scoped evidence, a seeded Linux menu-test baseline, and Skydive reconnect guidance during
-  automatic Linux updates.
+  window limits, historical selection before reservations, supervision intervals, supervised headless startup, parallel
+  guest downloads, host timing, assignment counts by scope and release kind, old and new session identities, retained
+  evidence, consent, interrupted imports, owner loss and the cleanup fence while a reply is outstanding. The operator
+  trial tests use fictional guests to check bounded sampling, redaction, whole-pair assignments, ordered guest commands,
+  one consolidated reply, independent results, failed exports and retained disks. Use a substrate that permits
+  process-group inspection. Linux continuity cases skip on macOS. These tests prove harness contracts, not native GUI
+  behavior or a release pass. Actual native fixture probes and release checks retain their own private evidence. The
+  guest-only Swift geometry helper needs separate SDK type-check and read-only runtime validation in an owned disposable
+  guest; the portable suite does not exercise that OS API. It also checks retained permission blocks and failure claims,
+  release of fixtures with intact scoped evidence, a seeded Linux menu-test baseline, and Skydive reconnect guidance
+  during automatic Linux updates.
 - `python3 releasing/check-changelog.py format` and `python3 releasing/check-changelog.py --self-test` — the changelog
   layout lint the release gate runs on every tag, and the checker's own fixtures (format variants, including v0.40.0's
   one-time notes policy section, the optional `General release commentary` category at the top of modern sections, the
