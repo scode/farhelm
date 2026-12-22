@@ -2,7 +2,6 @@
 
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
-- [landing 6584ab] `direct-agent-reply-tables.md` — Render Markdown tables in direct agent replies. (after `direct-agent-command-folding.md`, `direct-agent-pinned-spinner.md`)
 - [complete] `terminal-non-left-outside-press-cancel.md` — Add window-level non-left MouseUp and capture outside MouseDown cancellation inside AttachedTerminal's canvas listener and document the single-undisturbed-gesture rule. (after `terminal-tab-switch-link-press.md`)
 - [complete] `osc8-file-disclosure-presentation-wait.md` — Remove the tunnel_hint-only opt-out from disclosure::witnessed so OSC 8 hyperlink and file disclosures also wait for a presented frame, and update R-7RPY1, R-M5XPE, R-PZMVY, and R-E8249.
 - [pending] `tunnel-hint-covered-presentation-wait.md` — Clear awaiting_presentation in disclosure::witnessed only after a presented frame where the panel fit and was uncovered, re-arming whenever clipped or covered. (after `osc8-file-disclosure-presentation-wait.md`)
