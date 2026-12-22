@@ -60406,3 +60406,33 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `oyvmlunxttnw`, bookmark
   `plan/slash-tab-unseen-moved-default/01-slash-tab-default-guard`,
   [#5960](https://github.com/scode/farhelm/pull/5960/changes).
+
+## trailing-layout-lines-strips-trailing-cr.md
+
+- Outcome: `fix code`
+- Assessment: Partly correct on `main` (`649b5362`). `layout_lines`
+  (`crates/farhelm-proto/src/direct_agent.rs:1152-1166`) still strips a lone trailing `\r` at EOF (`layout_lines("a\r")`
+  returns `["a"]`), hiding trailing `\r` in tool titles, ask-bar commands, replies, notices, and diff display
+  (`diff_line_shown`). The sub-claim that `ToolBody::Diff` draws zero changed lines for `old = "KEY=val"` ->
+  `new = "KEY=val\r"` is outdated since `#5654` (`a01cf8ac9`) switched diffing to raw `diff_lines`, though
+  `diff_line_shown` still hides the `\r` so `- KEY=val` and `+ KEY=val` look identical. Stripping a lone EOF `\r`
+  contradicts `CONTRACT/security.md` (`R-07RYQ`: "Host-supplied text the GUI shows outside a terminal is escaped so
+  invisible and direction-changing characters are visible, accessible names included; raw terminal output is exempt, a
+  directly integrated agent's transcript is not."), `CONTRACT/direct-agents.md` (`R-TVR0D`: "Every piece of host or
+  agent text in the surface, controls and transcript alike, is escaped (R-07RYQ)."),
+  `crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md` (`R-67S0N`), and `layout_lines`'s own doc comment ("A lone `\r`
+  and every other control character stay, to be escaped.").
+- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
+  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-07RYQ`, `R-TVR0D`, and `R-67S0N` state the
+  required behavior directly and fixing `layout_lines` to strip only `\r\n` or `\n` follows directly with no spec
+  change.
+- Completion criteria: Fix `layout_lines` in `crates/farhelm-proto/src/direct_agent.rs` so only `\r\n` or `\n` line
+  breaks are stripped while a lone trailing `\r` stays for escaping. Preserve `diff_as_drawn`'s v0.47 wire compatibility
+  (`R-BGGMT`) by keeping its internal `drawn_prefix` calculation on v0.47's exact layout behavior (avoiding a protocol
+  bump). Add unit tests in `crates/farhelm-proto/src/direct_agent/tests.rs` (and a transcript/escaping check) confirming
+  lone EOF `\r` is retained and escaped. Size gate: block and return to the user if the diff (code, tests, and docs,
+  excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100
+  lines.
+- Execution: Fixed. `diff_as_drawn` uses the fixed `layout_lines` too, without v0.47's layout kept beside it, as the
+  plan decided on 2026-12-22: v0.47 speaks protocol 107 and `main` is past it. Change `mnmruvwpuztl`, bookmark
+  `plan/layout-lines-keep-lone-cr/01-layout-lines-lone-cr`, [#5962](https://github.com/scode/farhelm/pull/5962/changes).

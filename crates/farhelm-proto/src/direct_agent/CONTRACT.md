@@ -46,7 +46,8 @@ than a grid is R-HJEGZ.
   notices pinned before the newest suffix while starting or failed). No nested snapshot or replayed phase, queue or
   uncertainty change. Replay and adoption never date history (prompt and turn ordering in detail).
 - R-BGGMT: A viewer draws a diff as changed lines only; permission request diffs drop only byte-identical surrounding
-  lines so both draw identically (R-2G0T3); changing either side bumps the protocol (detail).
+  lines so both draw identically (R-2G0T3); changing either side bumps the protocol unless every desktop at that version
+  still draws the same lines (detail).
 - R-Q6JN1: A prompt can list the recordings Farhelm's dictation attached to it (which attachment, audio length, byte
   range of the inserted instruction). Only the app that captured the audio creates this list. The agent never gets it.
   No list means the origin is unknown. Every field is bounded (detail).
@@ -284,12 +285,12 @@ as the agent wrote it. It keeps the identical lines the viewer's comparison need
 draw, and one beside a pure insertion or deletion; a new file is sent whole. The reduction serves two ways of comparing
 lines, and which a viewer uses is its own behavior, not this rule: as written, line breaks included, as the desktop
 compares them, so a change of only a tab against spaces, a line ending or the final line break draws as a changed line;
-and as laid out (`layout_lines`), drawing such a change as none, as desktops before that comparison did (v0.47 among
-them), which a supervisor at the same protocol version can still serve. The request carries such a change either way. A
-viewer comparing lines any other way may need lines the reduction drops, so adopting one changes the reduction with it.
-Drawing more of a diff (context, line numbers) would make the ask bar show less than the agent asked about. A supervisor
-and a desktop of other builds meet at one protocol version (R-AF6SM), so changing the drawing or the reduction bumps the
-protocol (R-BHMV9).
+and as laid out (`layout_lines`), drawing such a change as none. The request carries such a change either way. A viewer
+comparing lines any other way may need lines the reduction drops, so adopting one changes the reduction with it. Drawing
+more of a diff (context, line numbers) would make the ask bar show less than the agent asked about. A supervisor and a
+desktop of other builds meet at one protocol version (R-AF6SM), so changing the drawing or the reduction bumps the
+protocol (R-BHMV9), unless every desktop build at that version still draws the whole texts' changed lines from either
+build's reduction.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::a_diff_reduced_to_what_is_drawn_draws_the_same,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_small_edit_to_a_large_file_reduces_to_the_changed_lines,

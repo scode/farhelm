@@ -1138,9 +1138,9 @@ fn check_list(name: &str, len: usize) -> Result<(), DirectAgentError> {
 // a large file does not fill the pending requests' budget with lines nobody is shown. It drops only lines identical to
 // the byte, so every changed line reaches the request, and it keeps what a viewer needs to draw the same region whether
 // it compares lines as written (the desktop, so a tab against spaces or a line ending shows as a change) or as laid out
-// ([`layout_lines`], which shows neither). No viewer in this tree compares as laid out any more: that is the v0.47
-// desktop's comparison, kept because such a desktop still meets supervisors at the same protocol version. A viewer that
-// starts drawing context or line numbers must change [`diff_as_drawn`] with it, under a protocol bump (R-BHMV9).
+// ([`layout_lines`], which shows neither). No viewer in this tree compares as laid out, but R-BGGMT lets one do so. A
+// viewer that starts drawing context or line numbers must change [`diff_as_drawn`] with it, under a protocol bump
+// (R-BHMV9).
 
 /// How many columns a tab in agent text stands for when a viewer lays it out: the terminal's tab stop.
 pub const DIRECT_AGENT_TAB_WIDTH: usize = 8;
@@ -1150,17 +1150,15 @@ pub const DIRECT_AGENT_TAB_WIDTH: usize = 8;
 /// layout. A lone `\r` and every other control character stay, to be escaped. An empty text is one empty line; a
 /// trailing line break adds no empty line, as a terminal would not.
 pub fn layout_lines(text: &str) -> Vec<String> {
-    raw_lines(text)
+    exact_lines(text)
         .into_iter()
-        .map(|line| expand_tabs(line.strip_suffix('\r').unwrap_or(line)))
-        .collect()
-}
-
-/// `text` split the way [`layout_lines`] splits it, each line as written.
-fn raw_lines(text: &str) -> Vec<&str> {
-    text.strip_suffix('\n')
-        .unwrap_or(text)
-        .split('\n')
+        .map(|line| {
+            let shown = line
+                .strip_suffix("\r\n")
+                .or_else(|| line.strip_suffix('\n'))
+                .unwrap_or(line);
+            expand_tabs(shown)
+        })
         .collect()
 }
 
@@ -1205,8 +1203,8 @@ pub fn diff_common_lines<T: PartialEq>(old: &[T], new: &[T]) -> (usize, usize) {
 /// from the whole text.
 ///
 /// A viewer comparing lines exactly as written (the desktop) draws the same from any cut of identical lines around the
-/// change. One comparing them as laid out ([`layout_lines`]), as the v0.47 desktop does and a desktop at the same
-/// protocol version still may, can count more lines as shared than exact equality does; the keeping below is for it.
+/// change. One comparing them as laid out ([`layout_lines`]) can count more lines as shared than exact equality does,
+/// and the keeping below is for it.
 /// Where its shared leading lines would reach into the identical trailing lines of the shorter text, those trailing
 /// lines are kept, unless both texts have as many lines (then that viewer draws nothing either way): cut, they could
 /// let its comparison of the cut text pair different lines and draw the change elsewhere. Where one side would be cut

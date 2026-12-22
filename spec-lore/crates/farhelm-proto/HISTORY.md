@@ -97,6 +97,13 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   resets or lands on the other call; closing them would mean numbering calls by their position in the agent's output.
   The cases came with PR 1 of the `permission-request-integrity` plan; decided by the landing monitor's answer of
   2026-12-13, on the maintainer's behalf, to that plan's question at landing (option 1)
+- 2026-12-22 (R-BGGMT): when the desktop stopped comparing diff lines as laid out (#5654), the reduction of a permission
+  request's diff kept serving viewers that do, because the released v0.47 desktop did and shared protocol 107 with
+  `main`. Protocol 108 ended that overlap, so when `layout_lines` stopped dropping a `\r` that ends the text,
+  `diff_as_drawn` took the change as it was, with no copy of v0.47's layout beside it (R-5V0X2, R-JS9B1). That needed no
+  bump: every desktop at protocol 112 compares lines as written and finds the same changed lines in either cut, and
+  R-BGGMT's bump clause now says so; source: `TRIAGE_OUTCOMES_ARCHIVE.md`,
+  "trailing-layout-lines-strips-trailing-cr.md", and the `layout-lines-keep-lone-cr` plan
 
 ## Recipe schema changes
 
