@@ -346,22 +346,6 @@
   before presentation does not invert an in-flight or concurrently updated switch state.
 - Execution: planned in `plans/queue/settings-consent-switches-presentation.md`
 
-## trailing-refused-fallible-prompt-rearms-unpresented.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on `main` (`649b5362`) by source inspection. `Prompt::settle`
-  (`crates/gui/farhelm-gui/src/prompt.rs:886-921`) clears `in_flight` on failure without incrementing `self.wording`, so
-  non-Cancel consequential answers (such as "Remove, don't ask again" or permanent YOLO opt-out) re-arm immediately and
-  accept Enter/Space while the prompt still appears busy on screen.
-- Decision: Maintainer chose "Fix all 5" on Q1 (`fix spec+code` for this item): require a presented frame before a
-  re-armed non-Cancel answer on a refused fallible prompt acts, and record that rule in
-  `crates/gui/farhelm-gui/src/prompt/CONTRACT.md` (`R-VMEW7`).
-- Completion criteria: Increment `self.wording` in `Prompt::settle` when `reason.is_some()` so non-Cancel answers wait
-  for presentation (keeping Cancel/Escape immediately available), update `R-VMEW7` in
-  `crates/gui/farhelm-gui/src/prompt/CONTRACT.md` to state that re-armed non-Cancel answers after a refusal wait for
-  presentation, and add a GPUI regression test.
-- Execution: planned in `plans/queue/refused-fallible-prompt-presentation-wait.md`
-
 ## trailing-restart-with-skips-presentation-guards.md
 
 - Outcome: `fix code`

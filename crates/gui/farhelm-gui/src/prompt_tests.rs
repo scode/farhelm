@@ -2086,6 +2086,8 @@ fn a_failing_answer_keeps_its_question_up_with_the_reason(cx: &mut TestAppContex
             .any(|text| text.contains("build-box<U+202E>")),
         "the reason is painted inside the question, its host value escaped; painted: {painted:?}"
     );
+    // Show the refusal first, so that only the key being held stops this Enter (R-VMEW7 holds back an earlier one).
+    show_next_frame(cx);
     cx.simulate_event(KeyDownEvent {
         native_key: None,
         keystroke: Keystroke::parse("enter").unwrap(),
@@ -2125,6 +2127,8 @@ fn a_failing_answer_keeps_its_question_up_with_the_reason(cx: &mut TestAppContex
 
 /// A primary action that saves a setting needs somewhere to show a refusal. Confirm owns one attempt at a time,
 /// keeps its focus and displays the refusal, then a successful retry closes the question and restores the opener.
+/// Since focus never leaves Confirm here, an Enter that arrives before the refusal is on screen must not retry
+/// (R-VMEW7).
 #[gpui::test]
 fn an_inline_fallible_confirmation_can_retry_after_a_refusal(cx: &mut TestAppContext) {
     let (cx, launcher) = open_launcher(cx);
@@ -2158,6 +2162,15 @@ fn an_inline_fallible_confirmation_can_retry_after_a_refusal(cx: &mut TestAppCon
     );
     assert!(cx.update(|_, cx| inline.is_open(cx) && !inline.in_flight(cx)));
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    // Raw input, unlike `keys`, reaches the question before a frame showing the refusal is on screen.
+    cx.simulate_keystrokes("enter");
+    check(cx);
+    assert_eq!(
+        *ran.borrow(),
+        ["save alpha"],
+        "an Enter before the refusal was shown did not retry"
+    );
+    assert!(cx.update(|_, cx| inline.is_open(cx) && !inline.in_flight(cx)));
     assert!(
         painted_in_question(cx)
             .iter()
@@ -2366,6 +2379,99 @@ fn a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason(
             "{ending}: focus went back to the opener"
         );
         assert_eq!(*ran.borrow(), twice, "{ending}: and nothing else ran");
+    }
+}
+
+/// Why this matters: a refusal re-arms the answers of a question that still looks busy on screen until the next frame.
+/// Focus may be on a consequential answer by then: on Remove after input the busy question took (R-53Q3V), or on the
+/// permanent answer after Shift-Tab. An Enter or click already on its way would then remove the host again, or stop
+/// Farhelm asking about removals, before the user could see that anything was refused. Cancel changes nothing, so making
+/// it wait too would only swallow the user's dismissal.
+///
+/// Specified, on the host remove confirmation's shape (R-VMEW7): after a refusal that left focus on the confirming or
+/// the extra answer, Enter and a click on that answer run nothing and leave the question open while the refusal is
+/// drawn but not yet shown. Once it is shown, the same Enter or click runs that answer once. After a refusal that moved
+/// focus to Cancel, Enter there or Escape closes the question without waiting for a frame, focus returns to the opener
+/// and nothing else runs.
+#[gpui::test]
+fn a_refused_question_takes_only_cancel_until_the_refusal_is_shown(cx: &mut TestAppContext) {
+    let (cx, row) = open_row(cx);
+    let refusal = || HostSentence::new("prompt-reason").text("Farhelm refused the removal");
+    // The two cases retry differently, so that both early presses are known to reach the answer: one that missed it
+    // would also run nothing.
+    let enter: Press = |cx| keys(cx, "enter");
+    let click_extra: Press = |cx| click(cx, "prompt-alternative-0");
+    for (key_in_flight, on, retry, retried) in [
+        ("escape", "prompt-confirm", enter, "remove alpha"),
+        (
+            "shift-tab",
+            "prompt-alternative-0",
+            click_extra,
+            "always alpha",
+        ),
+    ] {
+        let (ran, attempts): (Ran, Attempts) = Default::default();
+        click(cx, "opener");
+        let layer = ask_removal(cx, None, &ran, &attempts);
+        keys(cx, "enter");
+        keys(cx, key_in_flight);
+        settle_attempt(cx, &attempts, Some(refusal()));
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some(on),
+            "{on}, the premise: the refusal left focus on the answer"
+        );
+
+        // Raw input, unlike `keys` and `click`, arrives before the frame drawn for the refusal is shown.
+        cx.simulate_keystrokes("enter");
+        check(cx);
+        let at = center(cx, on);
+        cx.simulate_click(at, Modifiers::none());
+        check(cx);
+        assert_eq!(
+            *ran.borrow(),
+            ["remove alpha"],
+            "{on}: a press before the refusal was shown ran nothing"
+        );
+        assert!(is_open(cx, layer), "{on}: and left the question open");
+
+        show_next_frame(cx);
+        retry(cx);
+        assert_eq!(
+            *ran.borrow(),
+            ["remove alpha", retried],
+            "{on}: the press ran the answer once the refusal was shown"
+        );
+        cx.update(|window, cx| layers::close(layer, window, cx));
+        settle(cx);
+    }
+
+    for dismissal in ["enter", "escape"] {
+        let (ran, attempts): (Ran, Attempts) = Default::default();
+        click(cx, "opener");
+        let layer = ask_removal(cx, None, &ran, &attempts);
+        keys(cx, "enter");
+        settle_attempt(cx, &attempts, Some(refusal()));
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("prompt-cancel"),
+            "{dismissal}, the premise: the refusal moved focus to Cancel"
+        );
+        cx.simulate_keystrokes(dismissal);
+        check(cx);
+        assert!(
+            !is_open(cx, layer),
+            "{dismissal}: it closed the question before the refusal was shown"
+        );
+        assert!(
+            focused(cx, &row.opener),
+            "{dismissal}: focus went back to the opener"
+        );
+        assert_eq!(
+            *ran.borrow(),
+            ["remove alpha"],
+            "{dismissal}: nothing else ran"
+        );
     }
 }
 

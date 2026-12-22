@@ -89,8 +89,9 @@ never on what is current when the answer arrives.
   leaving it unknown whether its action took effect may close it instead (R-D49ES).
 - R-TRBNN: The host remove confirmation stays up through its request and shows the helm's refusal.
 - R-VMEW7: A focused answer keeps focus while busy unless moved; after a refusal, inline questions keep focus and
-  centered ones move it to Cancel (R-HJR7J); once settled, Escape or fresh Enter on Cancel dismisses, and fresh Enter on
-  a refused or enabled answer retries or runs it (detail).
+  centered ones move it to Cancel (R-HJR7J); once settled, Escape or fresh Enter on Cancel dismisses immediately, while
+  non-Cancel answers wait until a frame showing the refusal is on screen before a fresh press retries or runs them
+  (detail).
 - R-HJR7J: After a refusal a centered question moves focus to Cancel, inside the question, unless the user has moved on
   by the product's test: any key press or click inside Farhelm since the answer was pressed.
 - R-53Q3V: Presses on the busy question itself (including attempts to dismiss it) and macOS clicks that focus nothing
@@ -404,12 +405,15 @@ A focused answer keeps focus while busy unless the user moves it. On macOS, clic
 Cancel. After a failure an inline question leaves focus where it is, while a centered one moves it to Cancel unless the
 user has moved on (R-HJR7J). A retry takes a fresh press on the answer.
 
-Moving focus to Cancel prevents an accidental retry for a user who waited. A fresh Enter there dismisses the question.
-After intervening input (R-53Q3V), the refused answer may still have focus when it is re-armed, so a fresh Enter retries
-the action. If the user moved focus to another enabled answer, such as "Remove, don't ask again", Enter runs that
-answer's action. Once the attempt has settled, Escape on the question dismisses it.
+Moving focus to Cancel prevents an accidental retry for a user who waited. Once the attempt has settled, Escape on the
+question or a fresh press on Cancel dismisses it immediately. Non-Cancel answers do nothing until a frame showing the
+refusal is on screen (shown, not merely drawn, as in R-TS3VJ and R-45WFZ), after which a fresh press on the refused
+answer retries (for example, when intervening input left focus there, R-53Q3V) or on another enabled answer, such as
+"Remove, don't ask again", runs that answer's action.
 
-enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_inline_fallible_confirmation_can_retry_after_a_refusal,
+enforced_by:
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_refused_question_takes_only_cancel_until_the_refusal_is_shown,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_inline_fallible_confirmation_can_retry_after_a_refusal,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason
 
 ### R-HJR7J: The move to Cancel respects a user who moved on
