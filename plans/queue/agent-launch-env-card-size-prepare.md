@@ -50,6 +50,8 @@ conditional billed preparation via exhaustive `ProviderUi` / `CreationSummary::n
 - Run the step-11 user-facing text review per `.agents/user-facing-text-review.md` (`gemini-4-neon`, `high`).
 - Remove `review_feedback_queue/trailing-agent-launch-env-card-omits-size-and-prepare.md` and its entry in
   `review_feedback_queue/INDEX.md` in the same PR.
+- Remove the TODO.md entry "Show what an environment launch approval covers." in the same PR: this plan does the work it
+  describes (2026-12-22, second planning page).
 - Move the `## trailing-agent-launch-env-card-omits-size-and-prepare.md` entry from `TRIAGE_OUTCOMES.md` to the end of
   `TRIAGE_OUTCOMES_ARCHIVE.md` with its final `Execution:` field recording the commit/bookmark and PR URL in the same PR
   (`review_feedback_queue/AGENTS.md`, "Lifecycle").

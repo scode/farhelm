@@ -42,36 +42,40 @@ The nine entries below come from the
 constraints and the larger designs that were rejected. Item numbers refer to it.
 
 - **Always clear old agent credentials from a host.** When removing settings left by an older version fails, Farhelm can
-  skip the write that would have replaced the old credentials, so they stay on the host. Item 1.
+  skip the write that would have replaced the old credentials, so they stay on the host. Item 1. Plan:
+  `plans/queue/clear-withheld-credentials.md`.
 
 - **Fix four small gaps in how the helm handles hosts and launches.** New host states must not be allowed to run setup
   or update by default. Farhelm's own Codex options must keep working when Custom flags contain `--`. Emptying a host's
   checkout Trash must hold off idle suspend. Importing a configuration file must limit how far it unpacks and refuse
-  impossible host IDs. Items 8, 9, 11 and 15.
+  impossible host IDs. Items 8, 9, 11 and 15. Plan: `plans/queue/helm-hosts-and-launch-gaps.md`.
 
 - **Act only on what the window has shown.** Confirmation dialogs ignore an answer until they have been on screen, and
   again after a refusal. Bulk Stop and suspend leaves a host alone when one of its selected sessions drops out of the
-  selection. Items 3 and 10.
+  selection. Items 3 and 10. Plan: `plans/queue/act-on-shown-frame.md`.
 
 - **Refuse a direct agent's permission request when its details were lost.** The user could otherwise be asked to allow
   a command or edit shown with old or missing details. Measure how often agents ask before reporting the tool, since
-  some legitimate requests will be refused too. Item 2.
+  some legitimate requests will be refused too. Item 2. Plan: `plans/queue/lost-tool-details.md`.
 
 - **Keep a direct agent's state consistent when its host goes away.** Bulk Replace must decide a deletion from one
   reading of the session. Unsaved model and effort choices and the last error output must survive. Stop, Delete and
-  Restart must keep reaching the process Farhelm adopted. Items 4 and 7.
+  Restart must keep reaching the process Farhelm adopted. Items 4 and 7. Plan: `plans/queue/direct-agent-host-loss.md`.
 
 - **Make screen readers speak label text by default.** Most plain labels are silent, and the tests can't tell. Item 5.
+  Plan: `plans/queue/screen-reader-labels.md`.
 
 - **Show what an environment launch approval covers.** The card must show the sandbox size and any billed snapshot build
-  or preparation that Allow authorizes. Item 6.
+  or preparation that Allow authorizes. Item 6. Plan: `plans/queue/agent-launch-env-card-size-prepare.md`.
 
-- **Fix where held link presses in a terminal land.** Switching tabs, pressing elsewhere or using another button cancels
-  a held link press, as it does in a direct agent's transcript. Item 13.
+- **Fix where terminal dictation and held link presses land.** A dictated prompt leaves Enter to the user if they were
+  composing text when its audio was handed over for upload. Switching tabs, pressing elsewhere or using another button
+  cancels a held link press, as it does in a direct agent's transcript. Items 12 and 13. Plan:
+  `plans/queue/terminal-dictation-and-links.md`.
 
 - **Give each prompt to a direct agent an ID.** Answers and history then name the prompt they mean, so a lost prompt
   can't look delivered and a refused one can't stay on `sending…`. Do this after the two direct agent entries above and
-  before the direct Codex driver. Item 16.
+  before the direct Codex driver. Item 16. Plan: `plans/queue/direct-agent-prompt-ids.md`.
 
 ## Plan follow-ups
 
