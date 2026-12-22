@@ -5,7 +5,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 28df96] `direct-agent-reply-tables.md` — Render Markdown tables in direct agent replies. (after `direct-agent-command-folding.md`, `direct-agent-pinned-spinner.md`)
 - [in-flight af5cfb] `plain-replace-yolo-presentation-wait.md` — Require plain Replace's inline YOLO confirmation to wait for a presented frame before accepting non-Cancel answers.
 - [in-flight fea5f1] `async-stop-suspend-presentation-wait.md` — Start async single-session Stop/Suspend prompts on Cancel and require presentation before confirming on both session and host Suspend prompts.
-- [in-flight 9e1aeb] `async-bulk-env-presentation-wait.md` — Start async bulk Suspend / Stop and suspend prompts on Cancel and ignore Confirm until presented.
+- [complete] `async-bulk-env-presentation-wait.md` — Start async bulk Suspend / Stop and suspend prompts on Cancel and ignore Confirm until presented.
 - [pending] `refused-fallible-prompt-presentation-wait.md` — Require a presented frame showing a fallible prompt's refusal before re-armed non-Cancel answers act, while keeping Cancel and Escape immediate.
 - [pending] `restart-with-presentation-guards.md` — Gate Restart With availability, template-application revisions, and hook-question withdrawal on presentation alongside Replace With.
 - [pending] `replace-with-failed-run-pin.md` — Pin any captured non-ended direct-agent failed_run across live source refreshes once Replace With enters an inline YOLO or hook-setup confirmation.
