@@ -235,6 +235,27 @@ consequences.
   `Intent::Send` drains, so terminal typing, pastes, or dialogs during the drain window still receive auto-Enter (`\r`)
   on upload completion (`R-D30DP`; borderline `highest`/`high`).
 
+- [`trailing-settings-recipes-summary-unescaped.md`](trailing-settings-recipes-summary-unescaped.md) — Settings →
+  Recipes renders `summary(view)` raw via `.child(summary(view))` (`settings/recipes.rs:766`) without `HostText`
+  escaping, letting Unicode BiDi overrides or control characters in an imported `ContainerImage` recipe's reference or
+  login user display unescaped (`R-07RYQ`; borderline `highest`/`other`).
+
+- [`trailing-agent-launch-env-card-omits-size-and-prepare.md`](trailing-agent-launch-env-card-omits-size-and-prepare.md)
+  — `ApprovalAction::LaunchEnvironment` (`agent_requests.rs:4844-4905`, `approvals/model.rs:502-543`) omits the bound
+  sandbox CPU/memory/disk size and conditional billed snapshot preparation that `Allow` authorizes (`R-623VR`,
+  `R-VC2HW`; `possible_cover`: `R-GHTWC`; borderline `highest`/`high`).
+
+- [`trailing-launcher-creation-question-reads-live-state.md`](trailing-launcher-creation-question-reads-live-state.md) —
+  `Launcher::hold_for_creation_question` (`launcher/view/sandbox_question.rs:84-150`, and
+  `hook_question::continue_launch`) reads live `Collection::Recipes` and `Collection::RecipePlaces` at press time
+  instead of a shown-frame snapshot (`R-DT3YT`, `R-TS3VJ`), letting a skipped Launch silently create a larger billed
+  sandbox than the pressed frame displayed (borderline `highest`/`high`).
+
+- [`trailing-add-host-skip-ignores-displayed-size.md`](trailing-add-host-skip-ignores-displayed-size.md) —
+  `TensorlakeForm::planned` (`hosts/add/tensorlake.rs:430-460`) auto-submits `SetupConsent::Skipped` without checking
+  that `plan.creation.resources` matches the recipe summary size displayed when Continue was pressed (`R-DT3YT`,
+  `R-TS3VJ`; borderline `highest`/`high`).
+
 ## High priority: material UX degradation
 
 - [`trailing-grok-enrichment-overwrites-resumable.md`](trailing-grok-enrichment-overwrites-resumable.md) —
@@ -399,6 +420,11 @@ consequences.
   `Notice::VoiceInputFailed` (`main_view.rs:598`) renders via `gpui::Text::new` (`Role::Label`, static text) inside
   `Role::Region` instead of a live `Role::Status`/`Role::Alert`, leaving async voice discards and mic-shutdown warnings
   unannounced by screen readers on arrival (borderline `high`/`other`, elevated from reviewer's `other`).
+
+- [`trailing-direct-agent-composer-dark-caret-light-mode.md`](trailing-direct-agent-composer-dark-caret-light-mode.md) —
+  Direct-agent prompt editor caret (`Field::Composer`, `direct_agent/view.rs:6206`, `text_input.rs:1495-1515`,
+  `theme.rs:785`) stays dark (`#1b2130` from `LIGHT.fg_0`) on the dark `#282c34` terminal background in Light appearance
+  (~1.15:1 contrast).
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
@@ -1250,3 +1276,37 @@ consequences.
   `control.py:start_pair` (`releasing/mac-vm-test/control.py:306-314`) checks warmed peer liveness inside `_parallel`
   alongside `start('mac')`, while `brick_pool.serve` ignores exited children, spawning and booting a doomed graphical
   Mac VM before refusing activation.
+
+- [`trailing-voice-modified-escape-focus-layer.md`](trailing-voice-modified-escape-focus-layer.md) —
+  `voice_cancellation` (`actions.rs:789-792`) checks `key == "escape"` without `!modifiers.modified()` when
+  `focus_layer_open` is true, cancelling the hold without consuming modified Escape (`alt-escape`, etc.) or its repeats
+  and without closing the layer (`R-6VHWT`).
+
+- [`trailing-recipe-delete-local-timestamps-api-key.md`](trailing-recipe-delete-local-timestamps-api-key.md) —
+  `RecipeBuilds::clean_tensorlake` (`tensorlake/build.rs:1317-1324`) demands a Tensorlake API key whenever
+  `tensorlake_needs_cleanup()` is true, including when only local interrupted `build_started_at`/`prepare_started_at`
+  timestamps remain with zero remote Tensorlake resources and zero API calls needed (`R-ST7V9`, `R-GR406`).
+
+- [`trailing-tensorlake-cleanup-rebuild-drops-storage-error.md`](trailing-tensorlake-cleanup-rebuild-drops-storage-error.md)
+  — `Tensorlake::clean_recipe` and `Tensorlake::rebuild_recipe` (`tensorlake/hosts.rs:167-189`) drop
+  `CleanupRefusal::Storage(_error)` and `StartRefusal::Storage(_)` without logging via `tracing::warn!`.
+
+- [`trailing-stale-unavailable-place-promises-renewal.md`](trailing-stale-unavailable-place-promises-renewal.md) —
+  `RecipeBuilds::place_view` (`environment/build.rs:580-599`) formats stale-preparation `"runs at next launch"` promises
+  whenever `supported` is true without checking `unavailable_reason.is_none()`, displaying launch-renewal promises on
+  unavailable or removed container host rows in Settings → Recipes.
+
+- [`trailing-add-host-skips-oversized-snapshot-refusal.md`](trailing-add-host-skips-oversized-snapshot-refusal.md) — Add
+  host (`TensorlakeForm::recipe_refusal`, `probe_tensorlake_owned`, `start_tensorlake_add` at
+  `tensorlake_add.rs:860-935,1028-1120`) never checks `source_refusal` for an oversized built snapshot before offering
+  confirmation and registering a broken host row (partial UI cover in unlanded `plans/queue/recipe-maintenance.md`).
+
+- [`trailing-shared-prepare-poisons-larger-disk-waiters.md`](trailing-shared-prepare-poisons-larger-disk-waiters.md) —
+  `RecipeBuilds::create_preparer` (`tensorlake/build.rs:1882-1892`) persists per-caller disk-limit refusals
+  (`source.disk_gb > ctx.size.disk_gb`) into shared `state.last_prepare_failure` and fails concurrent larger-disk
+  launches that joined `registry.preparing`.
+
+- [`trailing-turn-header-ready-with-pending-ask.md`](trailing-turn-header-ready-with-pending-ask.md) —
+  `DirectAgentView::header_state` and `shows_ready_cue` (`direct_agent/view.rs:5811-5873`) check `operation()` only
+  inside `if let Some(turn)`, showing green `● Ready` (and `● Agent ready`) when a permission request is pending with no
+  active turn (`R-0STE1`, `R-7SXR6`).
