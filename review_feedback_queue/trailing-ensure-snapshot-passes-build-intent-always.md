@@ -57,6 +57,16 @@ active build before checking `state.snapshot.is_some()` and rechecks atomically 
 recorded `state.snapshot` (still checking `state.last_failure` and `disk_gb`), and returns it without billing a second
 build.
 
+### Additional consequence from `ee83080a` review (`launcher-recipe-build/l2`)
+
+Because `ensure_snapshot` passes `Some(frozen.clone())` (the recipe definition frozen when Add host planned its
+confirmation) into `start_definition(..., BuildIntent::Always)` across the multi-await window (`tensorlake_recipe_row`,
+`api_key`, `ssh_access`, `registry_namespace`), Race 1 does not merely bill a redundant build: if an explicit Settings
+Rebuild for an edited recipe just finished in that window, `ensure_snapshot` can overwrite and retire the newly rebuilt
+snapshot in favor of the older `frozen` Add-host definition. Reviewer `launcher-recipe-build/l2` noted borderline
+`other`/`high` severity for the unexpected billing and snapshot replacement; kept in `other` matching the existing queue
+placement.
+
 ### Provenance
 
 Trailing code review of `47a0a6f85288a3a81cad91b8d58f3862e950823b..f7c380967876199507cee652fc7ab56e9749c3ba` (run
@@ -64,3 +74,9 @@ Trailing code review of `47a0a6f85288a3a81cad91b8d58f3862e950823b..f7c3809678761
 `persistent-review`.
 
 - `launcher-recipe-build/f2` (finding), group `launcher-recipe-build`, findings log line 2
+
+Extended by trailing code review of `47a0a6f85288a3a81cad91b8d58f3862e950823b..ee83080ac531a020e31579c8274936a4ec8ba21a`
+(run `029acdd0-64be-4a03-9003-266b486426ca`), Antigravity CLI `agy -p` (`gemini-4-neon` at xhigh effort) under
+`persistent-review`.
+
+- `launcher-recipe-build/l2` (finding, closed from lead), group `launcher-recipe-build`, findings log line 4

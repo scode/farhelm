@@ -58,6 +58,18 @@ Fix: Split the zoom loop check so `if same(before, zoomed, rectangle): unchanged
 `if same(zoomed, restored, rectangle): unchanged = True; break`, and finally
 `if not same(before, restored, rectangle): raise RuntimeError(...)`.
 
+### Additional uncovered scope from `ee83080a` review (`skydive-brick-test-tooling/l1`, `DR1` narrow `AGREE`)
+
+Even after splitting the enlargement check from `same(zoomed, restored, rectangle)`, breaking out of the zoom loop on
+the first unchanged toggle (`(states[2], states[3], states[4])`) leaves `states[4..6]` unchecked for independent
+regression evidence (such as shrinking below the unzoomed `states[2]` frame or resizing to a bogus frame while
+`states[6:]` stay stationary). The comment at `window_geometry.py:202-203` ("Losing just one toggle reverses the meaning
+of every subsequent double-click. Stationary controls still count.") explains why `(states[4], states[5], states[6])`
+cannot assert normal enlarge-then-restore polarity once toggle parity flips, but it does not cover skipping area/frame
+sanity checks on `states[4..6]` entirely. Retained per independent drop check `DR1`
+(`306867f4-53f2-47f0-8f66-e0ff8de0bfba`: narrow `AGREE` on primary duplication only, `DISAGREE` on dropping this
+remainder).
+
 ### Provenance
 
 Trailing code review of `47a0a6f85288a3a81cad91b8d58f3862e950823b..f7c380967876199507cee652fc7ab56e9749c3ba` (run
@@ -65,3 +77,10 @@ Trailing code review of `47a0a6f85288a3a81cad91b8d58f3862e950823b..f7c3809678761
 `persistent-review`.
 
 - `skydive-tooling/f1` (finding), group `skydive-tooling`, findings log line 5
+
+Extended by trailing code review of `47a0a6f85288a3a81cad91b8d58f3862e950823b..ee83080ac531a020e31579c8274936a4ec8ba21a`
+(run `029acdd0-64be-4a03-9003-266b486426ca`), Antigravity CLI `agy -p` (`gemini-4-neon` at xhigh effort) under
+`persistent-review`.
+
+- `skydive-brick-test-tooling/l1` (finding, closed from lead), group `skydive-brick-test-tooling`, findings log line 7;
+  independent drop check `DR1` (`306867f4-53f2-47f0-8f66-e0ff8de0bfba`, narrow `AGREE`)
