@@ -88,3 +88,92 @@ Both PRs and the combined stack were reviewed, then verified by independent delt
 the unfinished-link case. Gemini 4 Neon High flagged two tooltips. I corrected both locally to explain the reveal and
 return to short text. The shared Rust emphasis type changed from an enum to a struct. All workspace users were updated.
 External code matching its old variants would need adapting.
+
+### Landing
+
+#### What else landed
+
+This plan landed last in a round with two others. Sandbox creation (#5899) does not touch the conversation pane. Voice
+prompts in direct Antigravity sessions (#5895, #5897) changes the same rows as this plan, and the two conflicted, so the
+landing monitor combined them by hand. A folded recording's file name is not a link. An opened recording always shows
+its whole path, which this plan's shortening leaves alone, as both plans asked. A new test covers that. Recordings and
+shortened lines each remember separately whether you opened them.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased stack, in two parts, because main had gained code and the conflict was resolved
+by hand. A separate review read the code of all three plans against each other. They found one bug and some imprecise
+wording. Fresh independent reviews of the fixes found a flaw in the first version of the bug fix, and a second bug in
+the italics this plan added. Both bugs were fixed before landing and are described below. The last review raised one
+more point: a deliberately crafted line could be slow to format. That was fixed the way the review proposed and checked
+by the landing monitor, without another independent review.
+
+#### Fixes the landing made
+
+- As delivered, this plan stopped formatting bold and code inside square brackets unless the brackets were a link. An
+  agent that wrote a severity as a bold word in brackets, or listed code names in brackets, would have shown bare
+  asterisks and backticks. Main formatted these correctly before this plan, and the bug was fixed before landing. A
+  single `*` or `_` inside such brackets stays plain text, so addresses and index expressions print exactly as written.
+  New tests cover both, and the rule on reply formatting now says so (R-Z6HX9).
+- A stray `*` or `_` could be taken as the start of italics that ended at a later word. For example,
+  `see _build/out.txt and _then_ go` lost the underscore from the path, which would also have made the link point at a
+  different file. A stray marker now stays as written and the later word is still italic. A new test covers this.
+- The report says to move the pointer before following a link that appeared under it. That applies only after you open
+  or close a line or a tool call. A link that new output or scrolling brings under the pointer responds as usual. The
+  app already worked this way, and the rules now say so (R-NFHM0, R-Z6HX9).
+- One code comment said that an opened or closed line announces its state to screen readers. Only recordings do, and the
+  comment now says so. The report's statement that screen readers get full paths and destinations still holds.
+- The pictures shared with the voice prompts plan were rendered again. Eight changed, all as expected.
+
+#### Left for later
+
+- Folded tool titles shorten any path longer than 17 characters, however wide the pane is. So `docs/architecture.md`
+  shows as `d…/architecture.md`, which hides most of the directory name to save two characters. Opening the row shows
+  the whole path. The executor chose 17 because the narrowest pane needs the room. The landing monitor left it because
+  it is a design tradeoff, and recommends judging it in the Mac walkthrough of layout, replies and voice prompts that
+  the report proposes. A small fix would be to shorten only when that saves eight characters or more.
+- The docs guides do not mention that the first click on a shortened path only reveals it, so a reader may think the
+  link did not work. The executor raised this in the report. The landing monitor also left it, because code plans do not
+  edit docs pages. It belongs in the next docs refresh.
+
+#### Checks
+
+Checks run now, on Linux, with the round's three plans stacked on the latest main, so they cover the plans together. The
+full suites ran at bc1fdf39. The code that landed, 8aec1090, differs from it only in one test, described below.
+
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed. Clippy passed again on the desktop app at 8aec1090.
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4758 passed, 1 failed and 4
+  were skipped (run 1a5813d5-61a6-4bf4-8ac9-319bcb41da93). The failure was in a test the landing had just written for
+  opened recordings. It checked the recording's heading instead of the path below it. The app's behavior was right. With
+  the test corrected, every conversation, host text and link test passed at 8aec1090, 587 tests in all (run
+  2d72c484-7a5c-40ec-9176-7296ce3786bb).
+- The whole protocol, helm client, helm and supervisor library suites,
+  `cargo nextest run --locked -p farhelm-proto -p farhelm-helm-client -p farhelm-helm -p farhelm-supervisor --lib`: 4975
+  passed and 15 were skipped (run 96a699d2-b294-402e-8d03-a94c665c27c9).
+- The end-to-end tests for direct sessions, their viewers and structured launches, after
+  `cargo build --locked -p farhelm --bin farhelm`:
+  `cargo nextest run --locked -p farhelm --test e2e -E 'test(/^direct_agents::/) | test(/^direct_viewer::/) | test(/^structured_launches::/)'`,
+  reported 55 passes, of which 54 tested something (run dcfdf7b1-e03c-4006-be1e-53a0bde18488). The other, the check that
+  a direct session starts under a zsh login shell, did nothing because the machine has no zsh.
+- The first readable replies PR lands on its own before the second, so its conversation, host text and link tests also
+  ran at that commit: 579 passed (run 37edf227-830e-4316-bcfd-ee2b2bb9d6a8).
+- The full screenshot comparison, `python3 scripts/check-gui-goldens.py`, passed (run
+  0374c845-9cce-4644-8e76-e5927eccf434), so every new picture is published.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter (319 delays, none
+  without a reason), `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py` and `dprint check` on the changed Markdown
+  files passed.
+
+The tests skipped in the library suites are ignored by design: screenshot helpers, fixture and image writers,
+measurements run by hand, and helper processes that other tests start.
+
+Reused: the executors' walkthroughs of the real app and their macOS runs, listed in the reports above. The landing
+changed only how replies are formatted inside brackets and around stray markers, which those runs did not depend on.
+
+Skipped:
+
+- The rest of the workspace and end-to-end tests. The suites above cover every crate the plans changed.
+- A real sandbox, a real microphone and real vendor agents. The plans leave the microphone to the maintainer, and the
+  others cost money.
+- On-demand CI. Landing does not require it.
