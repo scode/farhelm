@@ -647,6 +647,10 @@ pub(crate) fn lifecycle_refusal(host: i64, cx: &App) -> Option<&'static str> {
 /// The Suspend or Stop and suspend question for `asked`, in `ui`'s words: titled "Suspend sandbox?" or "Stop and
 /// suspend sandbox?", its line the question and the provider's Suspend help, its answer in the danger tier, and Cancel
 /// saying what it keeps running (the old `Controls`' question).
+///
+/// It always opens from a background reply ([`begin_shown`]'s activity read), so a key meant for whatever was on
+/// screen can arrive just as it opens. Focus therefore starts on Cancel (R-DJG9G), and the danger answer does nothing
+/// until the question has been on screen (R-MSEN9).
 pub(crate) fn question(asked: &Asked, ui: ProviderUi) -> Question<Asked> {
     let stop = asked.verb == Verb::StopAndSuspend;
     let host = asked.host;
@@ -670,6 +674,8 @@ pub(crate) fn question(asked: &Asked, ui: ProviderUi) -> Question<Asked> {
         HoverHelp::tooltip(ui.suspend_cancel(asked.stops)),
         Tier::Neutral,
     ))
+    .starts_on_cancel()
+    .wait_until_shown()
     .keeps_focus_on_empty_click()
 }
 

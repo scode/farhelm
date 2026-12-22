@@ -696,6 +696,56 @@ fn suspend_reads_its_hosts_own_listing_before_going_ahead(cx: &mut TestAppContex
     );
 }
 
+/// Why this matters: the activity read's reply opens these questions whenever it lands, so an Enter or a click already
+/// on its way could freeze the environment, or stop the agent and close its tabs, before the user saw a question
+/// (R-MSEN9, R-DJG9G).
+///
+/// Specified: the row menu's Suspend and the header's Stop and suspend of a running sandbox session with a tab each
+/// open with focus on Cancel. Until a frame showing the question is presented, Enter there cancels and sends nothing,
+/// while Tab then Enter, and a click, on the danger answer leave the question open and send nothing. Once it is
+/// presented, Enter on that answer sends the request. The raw events matter: the `click` and `keys` helpers present a
+/// frame first.
+#[gpui::test]
+fn an_unpresented_suspend_question_takes_only_cancel(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 1)], false, &host);
+    pending(&mut fake);
+    for (stop, request) in [
+        (false, "/api/hosts/2/suspend"),
+        (true, "/api/sessions/a/stop-and-suspend"),
+    ] {
+        for cancel in [true, false] {
+            if stop {
+                test_support::click(cx, "session-header-stop");
+            } else {
+                choose(cx, "session-menu-a", "session-menu-suspend");
+            }
+            let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+            fake.reply(read, 200, Some(listing(&[session("a")], false)));
+            test_support::settle(cx);
+            assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+            if cancel {
+                cx.simulate_keystrokes("enter");
+                assert!(!any_layer(cx), "Cancel needs no presented frame");
+                assert!(pending(&mut fake).is_empty());
+                continue;
+            }
+            cx.simulate_keystrokes("tab");
+            assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+            cx.simulate_keystrokes("enter");
+            assert!(pending(&mut fake).is_empty(), "unseen Enter: {request}");
+            assert!(drawn(cx, "prompt-confirm"), "still asking: {request}");
+            let confirm = test_support::center(cx, "prompt-confirm");
+            cx.simulate_click(confirm, gpui::Modifiers::none());
+            assert!(pending(&mut fake).is_empty(), "unseen click: {request}");
+            test_support::keys(cx, "enter");
+            let (sent, _) = one(&mut fake, Method::Post, request);
+            fake.reply(sent, 200, Some(json!({})));
+            test_support::settle(cx);
+        }
+    }
+}
+
 /// The usual Stop answers describe the tabs after shell exit. The extra answer also names the environment-wide
 /// suspend, and its note explains that only the processes still running can resume.
 #[gpui::test]
@@ -1210,7 +1260,8 @@ fn stop_and_suspend_line(cx: &mut VisualTestContext) -> Option<crate::operations
 
 /// The same status can mean a timed-out Suspend or the helm's reply bound. Only the former, and a
 /// Stop that left cleanup unfinished, offer recovery. Each button checks activity anew, including
-/// the clicked session, and sends Suspend alone even with session confirmations skipped.
+/// the clicked session, and sends Suspend alone even with session confirmations skipped. The question it opens is
+/// centered, unlike the menu's and header's, and also starts on Cancel and ignores a click before it is presented.
 #[gpui::test]
 fn both_post_stop_markers_offer_only_checked_suspend(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
@@ -1255,6 +1306,9 @@ fn both_post_stop_markers_offer_only_checked_suspend(cx: &mut TestAppContext) {
         fake.reply(read, 200, Some(listing(&[session("a")], false)));
         test_support::settle(cx);
         assert_eq!(label_of(cx, "prompt").as_deref(), Some("Suspend sandbox?"));
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        let confirm = test_support::center(cx, "prompt-confirm");
+        cx.simulate_click(confirm, gpui::Modifiers::none());
         assert!(pending(&mut fake).is_empty());
         test_support::click(cx, "prompt-confirm");
         let (id, _) = one(&mut fake, Method::Post, "/api/hosts/2/suspend");
