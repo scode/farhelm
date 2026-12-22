@@ -873,144 +873,373 @@ def _group_review_plans(
     return groups
 
 
+EFFORT_SUMMARY_KEYS = frozenset({"recommendation", "status", "proposed_todos"})
+PLAN_SUMMARY_KEYS = frozenset({"slug", "prs", "summary", "done", "leftovers"})
+LEFTOVER_KEYS = frozenset({"text", "decision_needed"})
+
+
+def _load_json(path: pathlib.Path, label: str) -> object:
+    """Read and parse a JSON file, turning I/O and syntax failures into a clean `Refusal`."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as err:
+        raise Refusal(f"cannot read {label} ({path}): {err}") from err
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as err:
+        raise Refusal(f"invalid JSON in {label} ({path}): {err}") from err
+
+
+def _validate_plans(plans: object) -> list[dict]:
+    """Validate plan summary objects before rendering so malformed input never crashes or misclassifies leftovers.
+
+    In particular, plan slugs must be non-empty and free of `:` (keeping `effort:<effort-slug>` pickers disjoint),
+    `prs` must contain positive non-boolean integers, and `decision_needed` must be an actual boolean so strings such
+    as `"false"` cannot silently elevate an FYI note into a warning callout.
+    """
+    if not isinstance(plans, list) or not plans:
+        raise Refusal("expected a non-empty list of plan summaries")
+    seen_slugs: set[str] = set()
+    validated: list[dict] = []
+    for index, raw in enumerate(plans):
+        if not isinstance(raw, dict):
+            raise Refusal(f"plan summary #{index + 1} must be a JSON object")
+        slug = raw.get("slug")
+        if not isinstance(slug, str) or not slug.strip():
+            raise Refusal(f"plan summary #{index + 1}: slug must be a non-empty string")
+        slug = slug.strip()
+        if ":" in slug:
+            raise Refusal(f"{slug}: plan slug may not contain ':'")
+        if slug in seen_slugs:
+            raise Refusal(f"duplicate plan slug {slug!r}")
+        seen_slugs.add(slug)
+        if "recommendation" in raw:
+            raise Refusal(
+                f"{slug}: per-plan 'recommendation' is no longer used; pass one summary per effort via --efforts"
+            )
+        unknown_keys = sorted(set(raw) - PLAN_SUMMARY_KEYS)
+        if unknown_keys:
+            raise Refusal(f"{slug}: unknown plan summary field(s): {', '.join(unknown_keys)}")
+
+        prs_raw = raw.get("prs")
+        if not isinstance(prs_raw, list) or not prs_raw:
+            raise Refusal(f"{slug}: prs must be a non-empty list of positive integers")
+        prs: list[int] = []
+        for pr in prs_raw:
+            if isinstance(pr, bool) or not isinstance(pr, int) or pr <= 0:
+                raise Refusal(f"{slug}: each PR number must be a positive integer, got {pr!r}")
+            prs.append(pr)
+
+        summary = raw.get("summary")
+        if not isinstance(summary, str) or not summary.strip():
+            raise Refusal(f"{slug}: summary must be a non-empty string")
+        done = raw.get("done")
+        if not isinstance(done, str) or not done.strip():
+            raise Refusal(f"{slug}: done must be a non-empty string")
+
+        leftovers_raw = raw.get("leftovers")
+        if not isinstance(leftovers_raw, list):
+            raise Refusal(f"{slug}: leftovers must be a list")
+        leftovers: list[dict] = []
+        for lo_index, lo in enumerate(leftovers_raw):
+            if not isinstance(lo, dict):
+                raise Refusal(f"{slug}: leftover #{lo_index + 1} must be a JSON object")
+            lo_unknown = sorted(set(lo) - LEFTOVER_KEYS)
+            if lo_unknown:
+                raise Refusal(f"{slug}: leftover #{lo_index + 1} has unknown field(s): {', '.join(lo_unknown)}")
+            text = lo.get("text")
+            if not isinstance(text, str) or not text.strip():
+                raise Refusal(f"{slug}: leftover #{lo_index + 1} text must be a non-empty string")
+            decision_needed = lo.get("decision_needed", False)
+            if not isinstance(decision_needed, bool):
+                raise Refusal(f"{slug}: leftover #{lo_index + 1} decision_needed must be a boolean")
+            leftovers.append({"text": text.strip(), "decision_needed": decision_needed})
+
+        validated.append({
+            "slug": slug,
+            "prs": prs,
+            "summary": summary.strip(),
+            "done": done.strip(),
+            "leftovers": leftovers,
+        })
+    return validated
+
+
+def _validate_effort_summaries(
+    efforts_present: dict[str, str],
+    effort_summaries: dict[str, dict] | None,
+) -> dict[str, dict]:
+    """Validate that `--efforts` covers exactly the effort slugs linked to plans on this page.
+
+    Failing closed before writing `page.html` prevents a typo in an effort slug or an omitted recommendation from
+    silently producing a broken or misleading decision section.
+    """
+    if effort_summaries is None:
+        raw: dict[str, dict] = {}
+    elif isinstance(effort_summaries, dict):
+        raw = effort_summaries
+    else:
+        raise Refusal("--efforts must be a JSON object keyed by effort slug")
+
+    extra = sorted(set(raw) - set(efforts_present))
+    if extra:
+        raise Refusal(f"unknown effort(s) in --efforts not linked to any plan on this page: {', '.join(extra)}")
+
+    validated: dict[str, dict] = {}
+    for effort_slug in efforts_present:
+        entry = raw.get(effort_slug)
+        if not isinstance(entry, dict):
+            raise Refusal(f"effort {effort_slug}: include an effort summary via --efforts")
+        unknown_keys = sorted(set(entry) - EFFORT_SUMMARY_KEYS)
+        if unknown_keys:
+            raise Refusal(f"effort {effort_slug}: unknown field(s) in --efforts: {', '.join(unknown_keys)}")
+        rec = entry.get("recommendation")
+        if not isinstance(rec, str) or not rec.strip():
+            raise Refusal(f"effort {effort_slug}: include a non-empty recommendation via --efforts")
+        status_val = entry.get("status")
+        if status_val is not None and not isinstance(status_val, str):
+            raise Refusal(f"effort {effort_slug}: status must be a string")
+        todos_raw = entry.get("proposed_todos")
+        todos: list[str] = []
+        if todos_raw is not None:
+            if not isinstance(todos_raw, list):
+                raise Refusal(f"effort {effort_slug}: proposed_todos must be a list of strings")
+            for item in todos_raw:
+                if not isinstance(item, str) or not item.strip():
+                    raise Refusal(f"effort {effort_slug}: each proposed_todos entry must be a non-empty string")
+                todos.append(item.strip())
+        validated[effort_slug] = {
+            "recommendation": rec.strip(),
+            "status": status_val.strip() if status_val else "",
+            "proposed_todos": todos,
+        }
+    return validated
+
+
+def _split_leftovers(plan: dict) -> tuple[list[dict], list[dict]]:
+    """Separate leftovers that require a maintainer decision from routine FYI notes."""
+    decisions = [lo for lo in plan["leftovers"] if lo["decision_needed"]]
+    fyis = [lo for lo in plan["leftovers"] if not lo["decision_needed"]]
+    return decisions, fyis
+
+
+def _attention_badges(decisions: list[dict], fyis: list[dict]) -> str:
+    """Return status badge HTML summarizing whether a plan is clean, has FYI notes, or needs a decision."""
+    badges: list[str] = []
+    if decisions:
+        noun = "decision" if len(decisions) == 1 else "decisions"
+        badges.append(f'<span class="badge red">{len(decisions)} {noun}</span>')
+    if fyis:
+        badges.append(f'<span class="badge amber">{len(fyis)} FYI</span>')
+    if not badges:
+        badges.append('<span class="badge green">Clean</span>')
+    return " ".join(badges)
+
+
+def _render_overview_table(
+    grouped: list[tuple[tuple[str, str] | None, list[dict]]],
+) -> list[str]:
+    """Render a scannable top-of-page index table in the same grouped order as the detailed sections below."""
+    e = html.escape
+    rows: list[str] = []
+    for effort, group_plans in grouped:
+        if effort is None:
+            effort_cell = '<span class="muted">Standalone</span>'
+        else:
+            effort_slug, title = effort
+            effort_cell = f'<a href="#effort-{e(effort_slug)}">{e(title)}</a>'
+        for plan in group_plans:
+            slug = plan["slug"]
+            decisions, fyis = _split_leftovers(plan)
+            badges = _attention_badges(decisions, fyis)
+            rows.append(
+                "<tr>"
+                f'<td><a href="#plan-{e(slug)}"><code>{e(slug)}</code></a></td>'
+                f"<td>{effort_cell}</td>"
+                f"<td>{badges}</td>"
+                f'<td>{e(plan["summary"])}</td>'
+                "</tr>"
+            )
+    return [
+        "<h2>At a glance</h2>",
+        "<table><thead><tr><th>Plan</th><th>Effort</th><th>Attention</th><th>Summary</th></tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table>",
+    ]
+
+
 def _render_plan(repo: str, plan: dict, report_text: str, heading: str) -> list[str]:
-    """Render one landed plan's summary, leftovers, collapsed report and approve picker under `heading` (`h2` or `h3`)."""
+    """Render one landed plan's summary, decision callout, FYI leftovers, collapsed report and approve picker.
+
+    Headings carry only the literal plan slug so `interactive-artifact` anchors comments cleanly by plan name; status
+    badges sit on the metadata line directly below.
+    """
     e = html.escape
     slug = plan["slug"]
-    links = ", ".join(f'<a href="https://github.com/{e(repo)}/pull/{int(n)}/changes">#{int(n)}</a>'
-                      for n in plan["prs"])
+    decisions, fyis = _split_leftovers(plan)
+    badges = _attention_badges(decisions, fyis)
+    links = ", ".join(f'<a href="https://github.com/{e(repo)}/pull/{n}/changes">#{n}</a>' for n in plan["prs"])
     parts = [
-        f"<{heading}>{e(slug)}</{heading}>",
-        f'<p class="muted">{links} · {e(plan["summary"])}</p>',
+        f'<{heading} id="plan-{e(slug)}">{e(slug)}</{heading}>',
+        f'<p class="muted">{badges} {links} · {e(plan["summary"])}</p>',
         f"<p>{e(plan['done'])}</p>",
     ]
-    if plan["leftovers"]:
-        items = "".join(
-            f"<li>{'<strong>Decision needed:</strong> ' if lo.get('decision_needed') else ''}{e(lo['text'])}</li>"
-            for lo in plan["leftovers"])
-        parts.append(f"<p><strong>Left over:</strong></p><ul>{items}</ul>")
-    else:
-        parts.append("<p><strong>Left over:</strong> nothing.</p>")
+    if decisions:
+        title = "Decision needed" if len(decisions) == 1 else "Decisions needed"
+        if len(decisions) == 1:
+            body = f"<p>{e(decisions[0]['text'])}</p>"
+        else:
+            body = "<ul>" + "".join(f"<li>{e(lo['text'])}</li>" for lo in decisions) + "</ul>"
+        parts.append(f'<div class="callout warn"><span class="title">{title}</span>{body}</div>')
+    if fyis:
+        items = "".join(f"<li>{e(lo['text'])}</li>" for lo in fyis)
+        parts.append(f"<p><strong>Left over (FYI):</strong></p><ul>{items}</ul>")
     url = f"https://github.com/{e(repo)}/blob/main/plans/reports/{e(slug)}.report.md"
     parts.append(f'<details><summary>Full report (<a href="{url}">on GitHub</a>)</summary>'
                  f"<pre>{e(report_text)}</pre></details>")
     parts.append(f'<div data-pick="{e(slug)}" data-label="{e(slug)}" '
-                 'data-placeholder="Comment or instruction: follow-up, TODO entry, question">'
+                 'data-placeholder="Follow-up, TODO, or question (optional)">'
                  '<span data-value="approve">Approve</span></div>')
     return parts
 
 
-def _effort_picker_widget(plan: dict, effort: str, label: str) -> tuple[str, str]:
-    """Validate a linked plan's recommendation and return `(escaped_recommendation, picker_div)`.
+def effort_picker(repo: str, effort: str, title: str, summary: dict) -> str:
+    """Render one consolidated effort decision block keyed by `effort:<effort-slug>`.
 
-    A colon cannot occur in a plan slug, so keying the picker as `effort:<plan-slug>` keeps approval independent of
-    the effort decision even for a plan named `effort`.
+    An effort has one status and direction regardless of how many plans from it landed in this batch, so the page asks
+    once per effort instead of repeating recommendations and pickers per plan. A colon cannot occur in a plan slug, so
+    `effort:<effort-slug>` stays disjoint from every plan picker.
     """
-    recommendation = plan.get("recommendation")
-    if not isinstance(recommendation, str) or not recommendation.strip():
-        raise Refusal(f"{plan['slug']}: include a recommendation for effort {effort}")
     e = html.escape
+    url = f"https://github.com/{e(repo)}/blob/main/efforts/{e(effort)}.md"
+    rec_body = f"<p>{e(summary['recommendation'])}</p>"
+    if summary["proposed_todos"]:
+        todo_items = "".join(f"<li>{e(item)}</li>" for item in summary["proposed_todos"])
+        rec_body += f"<p><strong>Proposed TODOs if you pick Continue:</strong></p><ul>{todo_items}</ul>"
     picker = (
-        f'<div data-pick="effort:{e(plan["slug"])}" data-label="{e(label)}" '
-        'data-placeholder="Next steps, change of direction or question">'
+        f'<div data-pick="effort:{e(effort)}" data-label="Effort: {e(title)}" '
+        'data-placeholder="Adjust next steps, change direction, or ask a question">'
         '<span data-value="continue">Continue</span>'
         '<span data-value="reconsider">Reconsider</span>'
         '<span data-value="pause">Pause</span>'
         '<span data-value="finish">Finish</span></div>'
     )
-    return e(recommendation), picker
-
-
-def effort_picker(repo: str, group_plans: list[dict], effort: str, title: str) -> str:
-    """Render the effort decision section that follows an effort group's landed plan(s).
-
-    Each plan in `group_plans` keeps its own `effort:<plan-slug>` picker so approvals, follow-ups and per-plan brief
-    headings stay independent while the reader sees the whole effort before deciding what is next.
-    """
-    e = html.escape
-    url = f"https://github.com/{e(repo)}/blob/main/efforts/{e(effort)}.md"
-    if len(group_plans) == 1:
-        recommendation, picker = _effort_picker_widget(group_plans[0], effort, title)
-        return (
-            f'<h3>What next for <a href="{url}">{e(title)}</a>?</h3>'
-            f"<p>{recommendation}</p>"
-            "<p>Approve above to close this plan. Leave blank to keep an earlier decision or decide later. "
-            "Continue captures any agreed next TODO(s) or keeps existing work moving.</p>"
-            f"{picker}"
-        )
-    parts = [
+    return "\n".join([
         f'<h3>What next for <a href="{url}">{e(title)}</a>?</h3>',
-        "<p>Approve each plan above to close it. Each plan keeps its own effort picker below so approvals and "
-        "follow-ups stay independent; leave blank to keep an earlier decision or decide later. Continue captures any "
-        "agreed next TODO(s) or keeps existing work moving.</p>",
-    ]
-    for plan in group_plans:
-        slug = plan["slug"]
-        recommendation, picker = _effort_picker_widget(plan, effort, f"{title} ({slug})")
-        parts.append(f"<h4>{e(slug)}</h4>")
-        parts.append(f"<p>{recommendation}</p>")
-        parts.append(picker)
-    return "\n".join(parts)
+        f'<div class="callout"><span class="title">Recommendation</span>{rec_body}</div>',
+        '<p class="muted">One decision for the whole effort. Leave blank to keep an earlier settled decision, or to '
+        "leave the effort open as-is with no new TODOs if none is settled (approving or holding back plans above "
+        "works either way).</p>",
+        picker,
+    ])
 
 
 def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: str, total: str, note: str,
-                *, efforts: dict[str, tuple[str, str]]) -> str:
-    """The review page's body fragment (reviewing.md, "Reviewing the plans"): standalone plans get an `h2` with their
-    PRs, summary, what was done, leftovers ("Decision needed:" marked), collapsed report and approve picker; effort-
-    linked plans are grouped up front under an effort `h2` (with the effort title and brief link before any plan),
-    then each plan as an `h3`, followed by the effort decision section (`effort:<plan-slug>` picker(s)).
+                *, efforts: dict[str, tuple[str, str]],
+                effort_summaries: dict[str, dict] | None = None) -> str:
+    """The review page's body fragment (reviewing.md, "Reviewing the plans").
 
-    The reviewer supplies the summaries and recommendations. The checkout supplies the effort links keyed
-    by plan, so omitting a field in a summary cannot silently drop a decision from the page.
-    Every string from a report or a summary is HTML-escaped; only the page's own markup is not.
+    Multi-plan pages open with an "At a glance" summary table linking to each plan with Clean / FYI / Decision badges.
+    Standalone plans get an `h2`; effort-linked plans are grouped up front under an effort `h2` (with the effort title,
+    brief link and optional queue status before any plan), then each plan as an `h3`, followed by one consolidated
+    effort decision block (`effort:<effort-slug>` picker).
+
+    The reviewer supplies the plan summaries and one effort summary per effort via `--efforts`. The checkout supplies
+    the effort links keyed by plan, so omitting an effort summary cannot silently drop a decision from the page. Every
+    string from a report or a summary is HTML-escaped; only the page's own markup is not.
     """
+    validated_plans = _validate_plans(plans)
+    for plan in validated_plans:
+        slug = plan["slug"]
+        if slug not in reports or not isinstance(reports[slug], str):
+            raise Refusal(f"{slug}: missing report text")
+
+    grouped = _group_review_plans(validated_plans, efforts)
+    efforts_present = {effort[0]: effort[1] for effort, _ in grouped if effort is not None}
+    validated_efforts = _validate_effort_summaries(efforts_present, effort_summaries)
+
     e = html.escape
-    grouped = _group_review_plans(plans, efforts)
-    has_efforts = any(effort is not None for effort, _ in grouped)
+    has_efforts = bool(efforts_present)
     order_note = " (effort-linked plans are grouped under their effort)" if has_efforts else ""
     tldr = f"<p><strong>Landing monitor:</strong> {e(status)}</p>"
     if note:
         tldr += f"<p>{e(note)}</p>"
+    effort_help = (
+        " For an effort, make one decision at the end of its section — leaving it blank keeps an earlier settled "
+        "decision, or leaves the effort open as-is with no new TODOs if none is settled."
+        if has_efforts else ""
+    )
     parts = [
         "<h1>Landed plans to review</h1>",
-        f"<p>The {len(plans)} oldest of {e(total)} landed plans awaiting review, oldest first{order_note}.</p>",
+        f"<p>The {len(validated_plans)} oldest of {e(total)} landed plans awaiting review, oldest first{order_note}.</p>",
         f'<div class="tldr">{tldr}'
-        "<p>Pick <strong>Approve</strong> to end a plan's tracking (its work stays on main). Write in a plan's box to "
-        "ask for a follow-up round, a TODO entry, or an answer; a plan you leave untouched stays for later.</p></div>",
+        "<p>Pick <strong>Approve</strong> on each plan you want to close (its work stays on main). Write in a plan's "
+        "box for a follow-up, TODO, or question; leave a plan untouched to keep it for later."
+        f"{effort_help}</p></div>",
     ]
+    if len(validated_plans) > 1:
+        parts.extend(_render_overview_table(grouped))
+        parts.append("<hr>")
     for effort, group_plans in grouped:
         if effort is None:
             plan = group_plans[0]
             parts.extend(_render_plan(repo, plan, reports[plan["slug"]], "h2"))
         else:
             effort_slug, title = effort
+            effort_summary = validated_efforts[effort_slug]
             effort_url = f"https://github.com/{e(repo)}/blob/main/efforts/{e(effort_slug)}.md"
             slug_list = ", ".join(f"<code>{e(p['slug'])}</code>" for p in group_plans)
             if len(group_plans) == 1:
-                lead = f"1 landed plan in this effort: {slug_list}. Review the plan below, then decide what is next for the effort."
+                lead = f"1 landed plan: {slug_list}"
             else:
-                lead = (f"{len(group_plans)} landed plans in this effort, oldest first: {slug_list}. "
-                        "Review each plan below, then decide what is next for the effort.")
-            parts.append(f'<h2><span class="badge blue">Effort</span> <a href="{effort_url}">{e(title)}</a></h2>')
+                lead = f"{len(group_plans)} landed plans (oldest first): {slug_list}"
+            if effort_summary["status"]:
+                lead += f" · {e(effort_summary['status'])}"
+            parts.append(
+                f'<h2 id="effort-{e(effort_slug)}"><span class="badge blue">Effort</span> '
+                f'<a href="{effort_url}">{e(title)}</a></h2>'
+            )
             parts.append(f'<p class="muted">{lead}</p>')
             for plan in group_plans:
                 parts.extend(_render_plan(repo, plan, reports[plan["slug"]], "h3"))
-            parts.append(effort_picker(repo, group_plans, effort_slug, title))
+            parts.append(effort_picker(repo, effort_slug, title, effort_summary))
         parts.append("<hr>")
     return "\n".join(parts) + "\n"
 
 
 def cmd_review_page(ctx: Ctx, args) -> None:
     """Write the review page fragment, reading each report from the checkout (the reviewer's fresh clone of main)."""
-    plans = []
+    plans: list[dict] = []
     for part in args.parts:
-        plans += json.loads(pathlib.Path(part).read_text(encoding="utf-8"))
-    reports = {p["slug"]: (ctx.checkout / "plans/reports" / f"{p['slug']}.report.md").read_text(encoding="utf-8")
-               for p in plans}
-    efforts = review_efforts(ctx, [p["slug"] for p in plans])
-    args.out.write_text(review_page(plans, reports, ctx.repo, args.monitor_status, args.total, args.note, efforts=efforts),
-                        encoding="utf-8")
-    print(args.out, len(plans))
+        loaded = _load_json(pathlib.Path(part), "summaries")
+        if not isinstance(loaded, list):
+            raise Refusal(f"summaries ({part}): expected a JSON array of plan summaries")
+        plans.extend(loaded)
+    validated_plans = _validate_plans(plans)
+
+    effort_summaries: dict[str, dict] | None = None
+    if args.efforts is not None:
+        loaded_efforts = _load_json(pathlib.Path(args.efforts), "--efforts")
+        if not isinstance(loaded_efforts, dict):
+            raise Refusal("--efforts must be a JSON object keyed by effort slug")
+        effort_summaries = loaded_efforts
+
+    reports: dict[str, str] = {}
+    for p in validated_plans:
+        slug = p["slug"]
+        report_path = ctx.checkout / "plans/reports" / f"{slug}.report.md"
+        try:
+            reports[slug] = report_path.read_text(encoding="utf-8")
+        except OSError as err:
+            raise Refusal(f"{slug}: cannot read report {report_path}: {err}") from err
+    efforts = review_efforts(ctx, [p["slug"] for p in validated_plans])
+    args.out.write_text(
+        review_page(
+            validated_plans, reports, ctx.repo, args.monitor_status, args.total, args.note,
+            efforts=efforts, effort_summaries=effort_summaries,
+        ),
+        encoding="utf-8",
+    )
+    print(args.out, len(validated_plans))
 
 
 # --- Command line ---------------------------------------------------------------------------------------------------
@@ -1065,6 +1294,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--monitor-status", required=True, help="the monitor log's Status line")
     p.add_argument("--total", required=True, help="how many landed plans await review in all")
     p.add_argument("--note", default="", help="one more sentence for the page's summary box")
+    p.add_argument("--efforts", type=pathlib.Path,
+                   help="JSON object keyed by effort slug with {recommendation, status?, proposed_todos?}")
     p.add_argument("parts", nargs="+", metavar="SUMMARIES_JSON")
     return parser
 

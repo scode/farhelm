@@ -1239,12 +1239,12 @@ systemd or SSH substrate ran.
   GitHub-changing step and a failed push stopping the command before it (against an injected stand-in for
   `cargo xtask records` and the queue script, never the real tool), the round files and their `r<n> started` and
   `r<n> ended` log entries in the shape the plan-status skill parses, the claim check before every push and merge (exact
-  slug and claim id), the landing notes' placeholder and line-length rules, the review page's escaping, effort-first
-  grouping and separate effort decisions after TODO removal, the idle watcher's slow-mode timing after an error
-  (`--interval 1800 --max-wait 3600`, then back to the default cap), and its reading of `queue status` (between rounds,
-  and in its mid-round `--blocks-only` mode, blocks alone) and of the origin remote. The jj and gh sequences themselves
-  are exercised only by real landings. Run them when those files change; seconds, no network beyond Deno's first fetch
-  of its `jsr:` imports.
+  slug and claim id), the landing notes' placeholder and line-length rules, the review page's escaping, overview table,
+  decision callouts, effort-first grouping and single per-effort decision after TODO removal, the idle watcher's
+  slow-mode timing after an error (`--interval 1800 --max-wait 3600`, then back to the default cap), and its reading of
+  `queue status` (between rounds, and in its mid-round `--blocks-only` mode, blocks alone) and of the origin remote. The
+  jj and gh sequences themselves are exercised only by real landings. Run them when those files change; seconds, no
+  network beyond Deno's first fetch of its `jsr:` imports.
 - `python3 scripts/record-test-run.py --kind development --selection 'xtask records tool' --concurrency 'cargo test default threads' -- cargo test --manifest-path xtask/Cargo.toml --target-dir target/xtask`
   — the agent records tool behind `cargo xtask records` (`xtask/`, its own workspace; `.agents/agent-records.md`): unit
   tests of the config, record names, push permissions, command line, git environment, git version floor, push-retry

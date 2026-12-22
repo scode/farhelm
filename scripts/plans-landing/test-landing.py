@@ -426,21 +426,65 @@ class Notes(unittest.TestCase):
 
 class ReviewPage(unittest.TestCase):
     def test_report_and_summary_text_is_escaped(self):
-        """Reports are executor-written text shown on a page the maintainer acts on; none of it may become markup."""
+        """Reports and summaries carry untrusted text shown on an interactive page; none of it may become markup.
+
+        Specified: `review_page` HTML-escapes report bodies, plan summaries, `done` text, decision callouts and FYI
+        leftovers, separates `decision_needed` items into a warning callout from FYI items, omits the "At a glance"
+        table for a single-plan page, and emits no effort picker when no effort is linked.
+        """
         plans = [{"slug": "a", "prs": [7], "summary": "<b>s</b>", "done": "d&d",
-                  "leftovers": [{"text": "<i>x</i>", "decision_needed": True}]}]
-        page = landing.review_page(plans, {"a": "<script>r</script>"}, "o/n", "running", "3", "", efforts={})
+                  "leftovers": [
+                      {"text": "<i>x</i>", "decision_needed": True},
+                      {"text": "<em>fyi</em>", "decision_needed": False},
+                  ]}]
+        page = landing.review_page(plans, {"a": "<script>r</script>"}, "o/n", "running", "1", "", efforts={})
         self.assertNotIn("<script>", page)
         self.assertNotIn("<b>s</b>", page)
+        self.assertNotIn("<h2>At a glance</h2>", page)
         self.assertIn("&lt;script&gt;", page)
-        self.assertIn("<strong>Decision needed:</strong> &lt;i&gt;x&lt;/i&gt;", page)
+        self.assertIn('<div class="callout warn"><span class="title">Decision needed</span><p>&lt;i&gt;x&lt;/i&gt;</p></div>', page)
+        self.assertIn("<p><strong>Left over (FYI):</strong></p><ul><li>&lt;em&gt;fyi&lt;/em&gt;</li></ul>", page)
+        self.assertIn('<span class="badge red">1 decision</span> <span class="badge amber">1 FYI</span>', page)
         self.assertIn('href="https://github.com/o/n/pull/7/changes"', page)
         self.assertIn('data-pick="a"', page)
         self.assertNotIn('data-pick="effort:', page)
 
+    def test_clean_plan_and_multiple_decisions_rendering(self):
+        """Clean plans should stay compact without leftover filler, while multiple decisions stay inside one callout.
+
+        Specified: a plan with no leftovers renders a green `Clean` badge and no `Left over` block; a plan with two
+        `decision_needed` items groups them into a single `callout warn` titled `Decisions needed` with a `2 decisions`
+        badge; and a multi-plan page includes the "At a glance" table with jump links to each plan heading.
+        """
+        plans = [
+            {"slug": "clean-one", "prs": [1], "summary": "all tidy", "done": "did clean work", "leftovers": []},
+            {"slug": "two-calls", "prs": [2], "summary": "two choices", "done": "did work", "leftovers": [
+                {"text": "First question?", "decision_needed": True},
+                {"text": "Second question?", "decision_needed": True},
+            ]},
+        ]
+        reports = {"clean-one": "r1", "two-calls": "r2"}
+        page = landing.review_page(plans, reports, "o/n", "ok", "2", "", efforts={})
+        self.assertIn("<h2>At a glance</h2>", page)
+        self.assertIn('href="#plan-clean-one"', page)
+        self.assertIn('href="#plan-two-calls"', page)
+        self.assertIn('<h2 id="plan-clean-one">clean-one</h2>', page)
+        self.assertIn('<span class="badge green">Clean</span>', page)
+        self.assertNotIn("Left over", page)
+        self.assertIn(
+            '<div class="callout warn"><span class="title">Decisions needed</span>'
+            "<ul><li>First question?</li><li>Second question?</li></ul></div>",
+            page,
+        )
+        self.assertIn('<span class="badge red">2 decisions</span>', page)
+
     def test_review_recovers_the_effort_after_the_source_is_gone(self):
-        """The recommendation must accompany approval even when the reviewer forgot the link.
-        A separate picker leaves approval alone meaningful, including on a page of unrelated reports.
+        """The effort decision must accompany approval even after the plan's source TODO was removed.
+
+        Specified: `cmd_review_page` recovers the effort link from the plan file via `todo-picker.py efforts --review`,
+        refuses to write the page when `--efforts` omits that effort, renders one `effort:<effort-slug>` picker with
+        escaped title, status, recommendation and proposed TODOs after the effort's plan, and `require_review_record`
+        enforces a `## Review of <plan-slug>` heading before deleting linked reports.
         """
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -463,30 +507,41 @@ class ReviewPage(unittest.TestCase):
             (root / "plans/REPORTS.md").write_text("\n".join(lines), encoding="utf-8")
             summaries = root / "summaries.json"
             summaries.write_text(json.dumps(plans), encoding="utf-8")
-            args = argparse.Namespace(parts=[summaries], out=root / "page.html", monitor_status="ok", total="2", note="")
+            efforts_file = root / "efforts.json"
+            args = argparse.Namespace(parts=[summaries], efforts=None, out=root / "page.html",
+                                      monitor_status="ok", total="2", note="")
             ctx = landing.Ctx(root, "o/n")
-            with self.assertRaisesRegex(landing.Refusal, "recommendation for effort bigger"):
+            with self.assertRaisesRegex(landing.Refusal, "effort bigger: include an effort summary via --efforts"):
                 landing.cmd_review_page(ctx, args)
             self.assertFalse(args.out.exists())
-            plans[0]["recommendation"] = "Test <more> next."
-            summaries.write_text(json.dumps(plans), encoding="utf-8")
+
+            efforts_file.write_text(json.dumps({
+                "bigger": {
+                    "status": "1 in flight (<next>)",
+                    "recommendation": "Test <more> next.",
+                    "proposed_todos": ["Add <next> step"],
+                }
+            }), encoding="utf-8")
+            args.efforts = efforts_file
             with contextlib.redirect_stdout(io.StringIO()):
                 landing.cmd_review_page(ctx, args)
             page = args.out.read_text(encoding="utf-8")
-            self.assertEqual(re.findall(r'data-pick="([^"]+)"', page), ["one", "effort:one", "two"])
+            self.assertEqual(re.findall(r'data-pick="([^"]+)"', page), ["one", "effort:bigger", "two"])
             effort_heading = (
-                '<h2><span class="badge blue">Effort</span> '
+                '<h2 id="effort-bigger"><span class="badge blue">Effort</span> '
                 '<a href="https://github.com/o/n/blob/main/efforts/bigger.md">A &lt;goal&gt;</a></h2>'
             )
             self.assertIn(effort_heading, page)
+            self.assertIn("1 in flight (&lt;next&gt;)", page)
             self.assertIn("Test &lt;more&gt; next.", page)
+            self.assertIn("<li>Add &lt;next&gt; step</li>", page)
             # The effort header and brief link must appear before the linked plan's own heading, details and approve
             # picker, followed by the effort decision; the standalone plan stays a top-level h2.
-            self.assertLess(page.index(effort_heading), page.index("<h3>one</h3>"))
-            self.assertLess(page.index("<h3>one</h3>"), page.index('data-pick="one"'))
+            self.assertLess(page.index(effort_heading), page.index('<h3 id="plan-one">one</h3>'))
+            self.assertLess(page.index('<h3 id="plan-one">one</h3>'), page.index('data-pick="one"'))
             self.assertLess(page.index('data-pick="one"'), page.index("<h3>What next for "))
-            self.assertLess(page.index("<h3>What next for "), page.index('data-pick="effort:one"'))
-            self.assertLess(page.index('data-pick="effort:one"'), page.index("<h2>two</h2>"))
+            self.assertLess(page.index("<h3>What next for "), page.index('data-pick="effort:bigger"'))
+            self.assertLess(page.index('data-pick="effort:bigger"'), page.index('<h2 id="plan-two">two</h2>'))
             for choice in ("continue", "reconsider", "pause", "finish"):
                 self.assertEqual(page.count(f'data-value="{choice}"'), 1)
 
@@ -499,10 +554,12 @@ class ReviewPage(unittest.TestCase):
             self.assertEqual(landing.review_efforts(ctx, ["one"]), {"one": ("bigger", "A <goal>")})
             landing.require_review_record(ctx, "one")
 
-    def test_multiple_landed_plans_for_one_effort_all_appear_in_review(self):
-        """An effort can land multiple plans before review; they must sit together under one up-front effort header
-        followed by the shared effort-decision section, with each plan keeping its own `effort:<plan-slug>` picker and
-        requiring its own Review heading in the brief before approval deletes its report.
+    def test_multiple_landed_plans_for_one_effort_share_one_effort_decision(self):
+        """Multiple plans from one effort must share a single effort decision instead of duplicating pickers per plan.
+
+        Specified: two landed plans linked to `bigger` sit together under one up-front effort `h2`, keep independent
+        plan approval pickers, and end with exactly one `effort:bigger` picker and one recommendation callout; each
+        plan still requires its own `## Review of <plan-slug>` heading in the brief before approval deletes its report.
         """
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -518,12 +575,16 @@ class ReviewPage(unittest.TestCase):
                 (queue / f"{slug}.md").write_text("## Effort\n\n`efforts/bigger.md`\n", encoding="utf-8")
                 (root / f"plans/reports/{slug}.report.md").write_text("done", encoding="utf-8")
                 lines.append(f"- [`{slug}`](reports/{slug}.report.md) landed 2026-10-01 in #{n}: done")
-                plans.append(dict(slug=slug, prs=[n], summary="summary", done="done", leftovers=[],
-                                  recommendation=f"After {slug}."))
+                plans.append(dict(slug=slug, prs=[n], summary="summary", done="done", leftovers=[]))
             (root / "plans/REPORTS.md").write_text("\n".join(lines), encoding="utf-8")
             summaries = root / "summaries.json"
             summaries.write_text(json.dumps(plans), encoding="utf-8")
-            args = argparse.Namespace(parts=[summaries], out=root / "page.html", monitor_status="ok", total="2", note="")
+            efforts_file = root / "efforts.json"
+            efforts_file.write_text(json.dumps({
+                "bigger": {"recommendation": "Both parts landed; move to wave 2."}
+            }), encoding="utf-8")
+            args = argparse.Namespace(parts=[summaries], efforts=efforts_file, out=root / "page.html",
+                                      monitor_status="ok", total="2", note="")
             ctx = landing.Ctx(root, "o/n")
             self.assertEqual(
                 landing.review_efforts(ctx, ["part-a", "part-b"]),
@@ -533,25 +594,25 @@ class ReviewPage(unittest.TestCase):
                 landing.cmd_review_page(ctx, args)
             page = args.out.read_text(encoding="utf-8")
             effort_heading = (
-                '<h2><span class="badge blue">Effort</span> '
+                '<h2 id="effort-bigger"><span class="badge blue">Effort</span> '
                 '<a href="https://github.com/o/n/blob/main/efforts/bigger.md">Bigger</a></h2>'
             )
             self.assertEqual(page.count(effort_heading), 1)
-            self.assertIn("2 landed plans in this effort, oldest first: <code>part-a</code>, <code>part-b</code>.", page)
+            self.assertIn("2 landed plans (oldest first): <code>part-a</code>, <code>part-b</code>", page)
             self.assertEqual(
                 re.findall(r'data-pick="([^"]+)"', page),
-                ["part-a", "part-b", "effort:part-a", "effort:part-b"],
+                ["part-a", "part-b", "effort:bigger"],
             )
-            self.assertLess(page.index(effort_heading), page.index("<h3>part-a</h3>"))
-            self.assertLess(page.index("<h3>part-a</h3>"), page.index("<h3>part-b</h3>"))
+            self.assertEqual(page.count("Both parts landed; move to wave 2."), 1)
+            self.assertLess(page.index(effort_heading), page.index('<h3 id="plan-part-a">part-a</h3>'))
+            self.assertLess(page.index('<h3 id="plan-part-a">part-a</h3>'), page.index('<h3 id="plan-part-b">part-b</h3>'))
             self.assertLess(page.index('data-pick="part-b"'), page.index("<h3>What next for "))
-            self.assertLess(page.index("<h3>What next for "), page.index("<h4>part-a</h4>"))
-            self.assertLess(page.index("<h4>part-a</h4>"), page.index("<h4>part-b</h4>"))
-            # A missing recommendation on a later plan in the group must still fail before writing the page.
-            plans[1]["recommendation"] = "  "
-            summaries.write_text(json.dumps(plans), encoding="utf-8")
+            self.assertLess(page.index("<h3>What next for "), page.index('data-pick="effort:bigger"'))
+
+            # A blank effort recommendation must fail before writing the page.
+            efforts_file.write_text(json.dumps({"bigger": {"recommendation": "  "}}), encoding="utf-8")
             args.out.unlink()
-            with self.assertRaisesRegex(landing.Refusal, "part-b: include a recommendation for effort bigger"):
+            with self.assertRaisesRegex(landing.Refusal, "effort bigger: include a non-empty recommendation"):
                 landing.cmd_review_page(ctx, args)
             self.assertFalse(args.out.exists())
 
@@ -561,22 +622,135 @@ class ReviewPage(unittest.TestCase):
             with self.assertRaisesRegex(landing.Refusal, "Review of part-b"):
                 landing.require_review_record(ctx, "part-b")
 
+    def test_review_page_validation_refuses_legacy_and_malformed_inputs(self):
+        """Fail closed with `Refusal` on legacy fields, duplicate slugs, and mistyped plan or effort inputs.
+
+        Specified: `review_page` refuses empty plans, slugs containing `:`, duplicate slugs, legacy per-plan
+        `recommendation`, non-boolean `decision_needed` (such as `"false"`), boolean or empty `prs`, malformed
+        leftovers, unknown keys, non-dict/unknown `--efforts` entries, non-string `status`, non-list `proposed_todos`,
+        and blank `proposed_todos` items; `cmd_review_page` refuses JSON `null` in `--efforts`, invalid JSON, non-list
+        summaries and missing report files while accepting an empty `{}` `--efforts` on a standalone-only page.
+        """
+        base_plan = dict(slug="a", prs=[1], summary="s", done="d", leftovers=[])
+        reports = {"a": "report"}
+        with self.assertRaisesRegex(landing.Refusal, "non-empty list of plan summaries"):
+            landing.review_page([], reports, "o/n", "ok", "0", "", efforts={})
+        with self.assertRaisesRegex(landing.Refusal, "may not contain ':'"):
+            landing.review_page([{**base_plan, "slug": "effort:a"}], {"effort:a": "r"}, "o/n", "ok", "1", "", efforts={})
+        with self.assertRaisesRegex(landing.Refusal, "per-plan 'recommendation' is no longer used"):
+            landing.review_page([{**base_plan, "recommendation": "old"}], reports, "o/n", "ok", "1", "", efforts={})
+        with self.assertRaisesRegex(landing.Refusal, "duplicate plan slug"):
+            landing.review_page([base_plan, base_plan], reports, "o/n", "ok", "2", "", efforts={})
+        with self.assertRaisesRegex(landing.Refusal, "positive integers"):
+            landing.review_page([{**base_plan, "prs": []}], reports, "o/n", "ok", "1", "", efforts={})
+        with self.assertRaisesRegex(landing.Refusal, "each PR number must be a positive integer"):
+            landing.review_page([{**base_plan, "prs": [True]}], reports, "o/n", "ok", "1", "", efforts={})
+        with self.assertRaisesRegex(landing.Refusal, "decision_needed must be a boolean"):
+            landing.review_page(
+                [{**base_plan, "leftovers": [{"text": "fyi", "decision_needed": "false"}]}],
+                reports, "o/n", "ok", "1", "", efforts={},
+            )
+        with self.assertRaisesRegex(landing.Refusal, "leftover #1 must be a JSON object"):
+            landing.review_page(
+                [{**base_plan, "leftovers": ["just a string"]}],
+                reports, "o/n", "ok", "1", "", efforts={},
+            )
+        with self.assertRaisesRegex(landing.Refusal, "missing report text"):
+            landing.review_page([base_plan], {}, "o/n", "ok", "1", "", efforts={})
+        with self.assertRaisesRegex(landing.Refusal, "--efforts must be a JSON object"):
+            landing.review_page([base_plan], reports, "o/n", "ok", "1", "", efforts={}, effort_summaries=[])  # type: ignore[arg-type]
+        with self.assertRaisesRegex(landing.Refusal, "unknown effort"):
+            landing.review_page(
+                [base_plan], reports, "o/n", "ok", "1", "",
+                efforts={}, effort_summaries={"typo": {"recommendation": "x"}},
+            )
+        with self.assertRaisesRegex(landing.Refusal, "include an effort summary via --efforts"):
+            landing.review_page(
+                [base_plan], reports, "o/n", "ok", "1", "",
+                efforts={"a": ("eff", "Eff")}, effort_summaries={"eff": "not a dict"},  # type: ignore[dict-item]
+            )
+        with self.assertRaisesRegex(landing.Refusal, "unknown field"):
+            landing.review_page(
+                [base_plan], reports, "o/n", "ok", "1", "",
+                efforts={"a": ("eff", "Eff")},
+                effort_summaries={"eff": {"recommendation": "x", "todos": ["y"]}},
+            )
+        with self.assertRaisesRegex(landing.Refusal, "status must be a string"):
+            landing.review_page(
+                [base_plan], reports, "o/n", "ok", "1", "",
+                efforts={"a": ("eff", "Eff")},
+                effort_summaries={"eff": {"recommendation": "x", "status": 123}},
+            )
+        with self.assertRaisesRegex(landing.Refusal, "proposed_todos must be a list of strings"):
+            landing.review_page(
+                [base_plan], reports, "o/n", "ok", "1", "",
+                efforts={"a": ("eff", "Eff")},
+                effort_summaries={"eff": {"recommendation": "x", "proposed_todos": "one"}},
+            )
+        with self.assertRaisesRegex(landing.Refusal, "must be a non-empty string"):
+            landing.review_page(
+                [base_plan], reports, "o/n", "ok", "1", "",
+                efforts={"a": ("eff", "Eff")},
+                effort_summaries={"eff": {"recommendation": "x", "proposed_todos": ["  "]}},
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            queue = root / "plans/queue"
+            queue.mkdir(parents=True)
+            (queue / "INDEX.md").touch()
+            (queue / "solo.md").write_text("# Solo\n", encoding="utf-8")
+            (root / "plans/reports").mkdir()
+            (root / "plans/REPORTS.md").write_text(
+                "- [`solo`](reports/solo.report.md) landed 2026-10-01 in #1: done\n", encoding="utf-8",
+            )
+            ctx = landing.Ctx(root, "o/n")
+            summaries = root / "summaries.json"
+            efforts_file = root / "efforts.json"
+            out = root / "page.html"
+
+            summaries.write_text("{not valid json", encoding="utf-8")
+            args = argparse.Namespace(parts=[summaries], efforts=None, out=out, monitor_status="ok", total="1", note="")
+            with self.assertRaisesRegex(landing.Refusal, "invalid JSON in summaries"):
+                landing.cmd_review_page(ctx, args)
+
+            summaries.write_text('{"slug": "solo"}', encoding="utf-8")
+            with self.assertRaisesRegex(landing.Refusal, "expected a JSON array"):
+                landing.cmd_review_page(ctx, args)
+
+            summaries.write_text(json.dumps([dict(slug="solo", prs=[1], summary="s", done="d", leftovers=[])]),
+                                 encoding="utf-8")
+            efforts_file.write_text("null", encoding="utf-8")
+            args.efforts = efforts_file
+            with self.assertRaisesRegex(landing.Refusal, "--efforts must be a JSON object"):
+                landing.cmd_review_page(ctx, args)
+
+            efforts_file.write_text("{}", encoding="utf-8")
+            with self.assertRaisesRegex(landing.Refusal, "cannot read report"):
+                landing.cmd_review_page(ctx, args)
+
+            (root / "plans/reports/solo.report.md").write_text("report body", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                landing.cmd_review_page(ctx, args)
+            self.assertTrue(out.is_file())
+
     def test_interleaved_effort_and_standalone_plans_group_by_oldest_plan(self):
         """Landed plans from one effort often interleave with standalone plans or another effort in `REPORTS.md`.
 
         Specified: `review_page` groups every plan belonging to an effort under one up-front effort `h2` (preserving
         oldest-first order within the effort), orders top-level effort groups and standalone `h2` plans by their oldest
-        plan in the input, places each effort's `effort:<plan-slug>` pickers after all plans in that effort, and keeps
-        standalone plans free of effort headings or pickers.
+        plan in the input, matches that grouped order in the "At a glance" overview table with escaped effort and
+        summary text, places one `effort:<effort-slug>` picker after all plans in each effort with the earlier-decision
+        caveat intact, and keeps standalone plans free of effort headings or pickers.
         """
         plans = [
-            dict(slug="solo-0", prs=[1], summary="first solo", done="d0", leftovers=[]),
-            dict(slug="alpha-1", prs=[2], summary="a1", done="da1", leftovers=[], recommendation="Rec alpha 1."),
+            dict(slug="solo-0", prs=[1], summary="first <solo>", done="d0", leftovers=[]),
+            dict(slug="alpha-1", prs=[2], summary="a1", done="da1", leftovers=[]),
             dict(slug="solo-1", prs=[3], summary="mid solo", done="d1", leftovers=[]),
-            dict(slug="beta-1", prs=[4], summary="b1", done="db1", leftovers=[], recommendation="Rec beta 1."),
-            dict(slug="alpha-2", prs=[5], summary="a2", done="da2", leftovers=[], recommendation="Rec alpha 2."),
+            dict(slug="beta-1", prs=[4], summary="b1", done="db1", leftovers=[]),
+            dict(slug="alpha-2", prs=[5], summary="a2", done="da2", leftovers=[]),
             dict(slug="solo-2", prs=[6], summary="last solo", done="d2", leftovers=[]),
-            dict(slug="beta-2", prs=[7], summary="b2", done="db2", leftovers=[], recommendation="Rec beta 2."),
+            dict(slug="beta-2", prs=[7], summary="b2", done="db2", leftovers=[]),
         ]
         reports = {p["slug"]: f"report for {p['slug']}" for p in plans}
         efforts = {
@@ -585,28 +759,47 @@ class ReviewPage(unittest.TestCase):
             "beta-1": ("beta", "Beta"),
             "beta-2": ("beta", "Beta"),
         }
-        page = landing.review_page(plans, reports, "o/n", "ok", "7", "", efforts=efforts)
+        effort_summaries = {
+            "alpha": {"recommendation": "Keep Alpha going.", "status": "1 in flight"},
+            "beta": {"recommendation": "Pause Beta for walkthrough."},
+        }
+        page = landing.review_page(
+            plans, reports, "o/n", "ok", "7", "",
+            efforts=efforts, effort_summaries=effort_summaries,
+        )
         self.assertEqual(
             re.findall(r'data-pick="([^"]+)"', page),
             [
                 "solo-0",
                 "alpha-1",
                 "alpha-2",
-                "effort:alpha-1",
-                "effort:alpha-2",
+                "effort:alpha",
                 "solo-1",
                 "beta-1",
                 "beta-2",
-                "effort:beta-1",
-                "effort:beta-2",
+                "effort:beta",
                 "solo-2",
             ],
         )
-        # Top-level h2 sections appear in the order of their oldest plan: solo-0, Alpha, solo-1, Beta, solo-2.
-        h2s = re.findall(r"<h2>(.*?)</h2>", page)
+        # The "At a glance" table follows the grouped order (alpha-2 moves beside alpha-1) and escapes cell values.
+        table_match = re.search(r"<tbody>(.*?)</tbody>", page)
+        self.assertIsNotNone(table_match)
+        table_body = table_match.group(1)
+        self.assertEqual(
+            re.findall(r'href="#plan-([^"]+)"', table_body),
+            ["solo-0", "alpha-1", "alpha-2", "solo-1", "beta-1", "beta-2", "solo-2"],
+        )
+        self.assertIn('<td><a href="#effort-alpha">Alpha &amp; Co</a></td>', table_body)
+        self.assertIn('<td><span class="muted">Standalone</span></td>', table_body)
+        self.assertIn("<td>first &lt;solo&gt;</td>", table_body)
+        # Reopened-review semantics: blank picker copy must keep the earlier-settled-decision caveat.
+        self.assertIn("keep an earlier settled decision", page)
+        # Top-level h2 sections start with "At a glance", then follow each top-level item's oldest plan.
+        h2s = re.findall(r"<h2[^>]*>(.*?)</h2>", page)
         self.assertEqual(
             h2s,
             [
+                "At a glance",
                 "solo-0",
                 '<span class="badge blue">Effort</span> <a href="https://github.com/o/n/blob/main/efforts/alpha.md">Alpha &amp; Co</a>',
                 "solo-1",
@@ -614,19 +807,18 @@ class ReviewPage(unittest.TestCase):
                 "solo-2",
             ],
         )
-        # Each effort's plans and closing decision pickers sit strictly before the next top-level section.
-        self.assertLess(page.index("<h2>solo-0</h2>"), page.index("efforts/alpha.md"))
-        self.assertLess(page.index("efforts/alpha.md"), page.index("<h3>alpha-1</h3>"))
-        self.assertLess(page.index("<h3>alpha-1</h3>"), page.index("<h3>alpha-2</h3>"))
-        self.assertLess(page.index('data-pick="alpha-2"'), page.index('data-pick="effort:alpha-1"'))
-        self.assertLess(page.index('data-pick="effort:alpha-2"'), page.index("<h2>solo-1</h2>"))
-        self.assertLess(page.index("<h2>solo-1</h2>"), page.index("efforts/beta.md"))
-        self.assertLess(page.index("efforts/beta.md"), page.index("<h3>beta-1</h3>"))
-        self.assertLess(page.index("<h3>beta-1</h3>"), page.index("<h3>beta-2</h3>"))
-        self.assertLess(page.index('data-pick="effort:beta-2"'), page.index("<h2>solo-2</h2>"))
-        # Multi-plan effort pickers carry distinct labels so submissions identify which plan each picker belongs to.
-        self.assertIn('data-pick="effort:alpha-1" data-label="Alpha &amp; Co (alpha-1)"', page)
-        self.assertIn('data-pick="effort:alpha-2" data-label="Alpha &amp; Co (alpha-2)"', page)
+        # Each effort's plans and single closing decision picker sit strictly before the next top-level section.
+        self.assertLess(page.index('<h2 id="plan-solo-0">solo-0</h2>'), page.index('<h2 id="effort-alpha">'))
+        self.assertLess(page.index('<h2 id="effort-alpha">'), page.index('<h3 id="plan-alpha-1">alpha-1</h3>'))
+        self.assertLess(page.index('<h3 id="plan-alpha-1">alpha-1</h3>'), page.index('<h3 id="plan-alpha-2">alpha-2</h3>'))
+        self.assertLess(page.index('data-pick="alpha-2"'), page.index('data-pick="effort:alpha"'))
+        self.assertLess(page.index('data-pick="effort:alpha"'), page.index('<h2 id="plan-solo-1">solo-1</h2>'))
+        self.assertLess(page.index('<h2 id="plan-solo-1">solo-1</h2>'), page.index('<h2 id="effort-beta">'))
+        self.assertLess(page.index('<h2 id="effort-beta">'), page.index('<h3 id="plan-beta-1">beta-1</h3>'))
+        self.assertLess(page.index('<h3 id="plan-beta-1">beta-1</h3>'), page.index('<h3 id="plan-beta-2">beta-2</h3>'))
+        self.assertLess(page.index('data-pick="effort:beta"'), page.index('<h2 id="plan-solo-2">solo-2</h2>'))
+        self.assertIn('data-pick="effort:alpha" data-label="Effort: Alpha &amp; Co"', page)
+        self.assertIn('data-pick="effort:beta" data-label="Effort: Beta"', page)
 
 
 class Repo(unittest.TestCase):
