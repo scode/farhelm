@@ -31,12 +31,13 @@ Have the reviewers compare the rendered result with the mock and correct discrep
 - Match the mock's terminal pane, excluding the replay controls. Give each prompt a subtle full-width tint, a strong
   leading mark and breathing room. Let the reply stand out. Separate exchanges more than adjacent lines within one. Keep
   the monospace grid. Make secondary text quieter through weight, size and spacing while keeping it legible.
-- Give current work a distinct one-line header, with plan progress and elapsed time. Keep reply ages and durations
-  visually aligned with what they measure. Keep the frozen duration on a quiet completion row. Drop redundant turn
-  dividers and the repeated “turn N done” header. Keep cancellations, refusals, limits and recovery states unmistakable.
+- Pin the [current activity line](#pinned-turn-spinner) above the editor, with plan progress and elapsed time. Keep
+  reply ages and durations visually aligned with what they measure. Keep the frozen duration on a quiet completion row.
+  Drop redundant turn dividers and the repeated “turn N done” header. Keep cancellations, refusals, limits and recovery
+  states unmistakable.
 - A folded thought or tool gets one visual line even with a long title. Make disclosure obvious. Nest expanded output
-  under the action with an indented rule. Use restrained color for changed lines and a clear failure marker. Keep failed
-  and unknown command outcomes open. Preserve access to the full retained details, manual folds and scrollback.
+  under the action with an indented rule. Use restrained color for changed lines and a clear failure marker. Follow the
+  [command folding decision](#command-folding) below. Preserve access to the full retained details and scrollback.
 - Retain the quiet experimental notice (R-X7A0R). Handle the documented session information update quietly at its source
   so new turns don't show `unhandled session_info_update`. Preserve notices for genuinely unknown updates (R-GB1W8),
   older history, actionable errors and lost-output warnings.
@@ -64,12 +65,50 @@ Have the reviewers compare the rendered result with the mock and correct discrep
   existing checks on fully displayed web addresses and file paths, escaping and copy of visible text (R-Z6HX9). Keep
   approval details exact throughout.
 
+### Command folding
+
+**2026-12-22.** In RC.9 a short question left several screens of command output between the prompt and the answer.
+Antigravity can report a completed tool without a documented process exit code. Each such command stayed open with up to
+12 lines of output. This decision supersedes the expanded default in the audit and earlier reviews below.
+
+- Keep a command open while it runs. Once the tool reports completion, fold it to one line. Show the command, duration
+  and output count where available. When the exit code is missing, show `exit unknown` without a success mark. Only a
+  documented zero exit with successful completion warrants a success indication.
+- Keep reported failures, nonzero exits, refusals and cancellations open. Missing completion evidence after a gap
+  doesn't count as completion. Never parse the title or output for status, even a line saying the command exited with
+  code 0 (R-K9N6P).
+- Manual choices win over these defaults. Keep the retained output available on expansion. Apply the same defaults on
+  replay and preserve the reader's scroll position.
+
+Update R-F20D9 with the implementation. Compare the Command stage with compact output on and off in the
+[animated example](https://snippets.scode.org/s/turn-spinners/). Include several long completed commands without exit
+codes followed by a reported failure in the desktop comparison. Only the failure should start expanded.
+
+### Pinned turn spinner
+
+**2026-12-22.** Use [option A, pinned above the editor](https://snippets.scode.org/s/turn-spinners/). In RC.9, the pane
+can look idle both immediately after Enter and after a thinking update. Keep one compact line outside the scrolling
+transcript with a teal dot spinner, the current action and elapsed turn time when known. Use this line for the running
+turn's existing header information, including plan progress. Don't repeat the action or clock at the top of the pane.
+
+- Show the spinner with “Sending” as soon as the user submits an idle prompt. Hand off to the running turn without a
+  blank interval. A queued prompt doesn't start a new clock or replace the current activity.
+- Keep the spinner moving between events, including while a thought is folded, while a tool runs and while reading
+  earlier output. Animate locally without adding transcript rows, moving the scroll position or announcing every frame.
+  With reduced motion, keep the label and clock visible with a static indicator.
+- When the turn needs an answer, replace the spinner with a steady waiting indicator. Keep the request, voice controls
+  and draft accessible. Resume motion when work continues. Stop on rejection, completion, cancellation, failure or
+  disconnect. On reconnect show activity only from current state.
+
+Reconcile the sticky header in `CONTRACT/direct-agents.md` and R-F20D9 with this placement during implementation. Check
+motion in the running desktop pane. Hold back the first update, pause again after a thought and scroll a long command
+offscreen. A still image can't establish that the indicator keeps moving.
+
 ### How to judge the result
 
 At planning, save fixed reference frames from Prompt, Thinking, Approval, Voice + approval, Failure, Edit and Reply. Use
-the following expected differences. Antigravity leaves commands without confirmed exit status open with the existing
-preview, shows only available edit details and has no pinned children. Identify any required changes to the transcript
-defaults and startup rules (R-F20D9, R-0STE1) before execution.
+the command folding defaults above. Antigravity shows only available edit details and has no pinned children. Identify
+any required changes to the transcript defaults and startup rules (R-F20D9, R-0STE1) before execution.
 
 Start the layout plan with reproducible scenes in the real desktop renderer using synthetic data. Capture the current
 pane before changing it. Reuse the scenes across plans and for future visual regression checks.
@@ -93,14 +132,12 @@ the remaining live behavior with opt-in as described below.
 
 ## What the turn should feel like
 
-- Keep the flat terminal layout, local editor and streaming replies. Show the current operation in one line. Prefer a
-  concrete action over an older progress report. Only say “Thinking” when reported. Fall back to “Working” when that is
-  all we know. Show plan progress when supplied.
-- Group consecutive reads and searches. Show live command output, fold successful commands to a result, keep failures
-  open and show small diffs inline. Keep the command, paths and available details accessible. Respect manual folds,
-  selection, copying and scrolling back through output. The maintainer chose to fold successful commands by default.
-  Update R-F20D9, which keeps them open today, with the change. If the harness confirms only that the tool finished and
-  leaves the command's outcome unknown, keep it open.
+- Keep the flat terminal layout, local editor and streaming replies. Show the current operation on the
+  [pinned line](#pinned-turn-spinner). Prefer a concrete action over an older progress report. Only say “Thinking” when
+  reported. Fall back to “Working” when that is all we know. Show plan progress when supplied.
+- Group consecutive reads and searches. Show live command output, apply the [command folding defaults](#command-folding)
+  and show small diffs inline. Keep the command, paths and available details accessible. Respect manual folds,
+  selection, copying and scrolling back through output.
 - Show reply age by default, with exact local time on hover. Distinguish that from elapsed turn, operation, subagent and
   approval wait times. Freeze durations on completion. Include waits in turn time and count parallel work once. Preserve
   timestamps across reattachment. Omit unavailable times. Never date replayed history by when it was loaded.
@@ -488,16 +525,16 @@ without a start can supply a result but no invented start time. Preserve the dif
 empty content. The current append-only text stream needs an explicit plan for keyed correction and snapshot equivalence
 before claiming this works.
 
-| Evidence                                                                                     | Result in Farhelm                                                                                                                                                                                                                                                                                            |
-| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `userMessage`, `agentMessage`, `item/agentMessage/delta`                                     | Reconcile the user's echo, stream commentary and answer blocks, style Markdown. Phase may be absent. An answer can precede turn completion. Don't turn a hook prompt or tool result into user speech.                                                                                                        |
-| `reasoning.summary`, `item/reasoning/summaryPartAdded`, `summaryTextDelta`                   | Group by item and summary index. Show only provider-supplied summaries. Ignore raw reasoning content and text deltas. Show thinking on actual current evidence, working otherwise.                                                                                                                           |
-| `turn/plan/updated`, plan items and deltas                                                   | Replace the checklist from structured steps. A plan's streamed prose is separate. Don't count lines in it as steps.                                                                                                                                                                                          |
-| `commandExecution`, output deltas and terminal interactions                                  | Show command, cwd, latest output and accessible retained details. Use structured `commandActions` for reads/searches only where unambiguous. Don't reclassify a compound shell command from its spelling. Fold a completed success only with exit code zero. Keep failure, refusal and unknown exit visible. |
-| `fileChange`, `item/fileChange/patchUpdated`, output and `turn/diff/updated`                 | Render typed add/delete/update/move and the actual patch. Keep apply output separate. Don't fabricate old/new file bodies from a unified diff or display the cumulative turn diff again as an edit. Proposed, applied and failed changes must look different.                                                |
-| `mcpToolCall`, `item/mcpToolCall/progress`, dynamic tools, web search, image view/generation | Show bounded supplied names, progress, paths, outcomes and safe details. No automatic link opening, executable UI from tools, fetching remote resources or dumping binary/base64 data.                                                                                                                       |
-| Hook, automatic review, sleep, review mode, compaction and limits                            | Report concrete activity and consequential warnings. Don't create a human approval from automatic review. Avoid raw hook payloads, duplicated lifecycle noise and fake progress. Usage, cost and quota displays can wait.                                                                                    |
-| Unknown item or method                                                                       | Preserve a bounded notice where relevant, keep the transcript usable, and disable any dependent inference. An unrecognized request never implies consent.                                                                                                                                                    |
+| Evidence                                                                                     | Result in Farhelm                                                                                                                                                                                                                                                                                      |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `userMessage`, `agentMessage`, `item/agentMessage/delta`                                     | Reconcile the user's echo, stream commentary and answer blocks, style Markdown. Phase may be absent. An answer can precede turn completion. Don't turn a hook prompt or tool result into user speech.                                                                                                  |
+| `reasoning.summary`, `item/reasoning/summaryPartAdded`, `summaryTextDelta`                   | Group by item and summary index. Show only provider-supplied summaries. Ignore raw reasoning content and text deltas. Show thinking on actual current evidence, working otherwise.                                                                                                                     |
+| `turn/plan/updated`, plan items and deltas                                                   | Replace the checklist from structured steps. A plan's streamed prose is separate. Don't count lines in it as steps.                                                                                                                                                                                    |
+| `commandExecution`, output deltas and terminal interactions                                  | Show command, cwd, latest output and accessible retained details. Use structured `commandActions` for reads/searches only where unambiguous. Don't reclassify a compound shell command from its spelling. Apply [command folding](#command-folding) using the reported status and optional `exitCode`. |
+| `fileChange`, `item/fileChange/patchUpdated`, output and `turn/diff/updated`                 | Render typed add/delete/update/move and the actual patch. Keep apply output separate. Don't fabricate old/new file bodies from a unified diff or display the cumulative turn diff again as an edit. Proposed, applied and failed changes must look different.                                          |
+| `mcpToolCall`, `item/mcpToolCall/progress`, dynamic tools, web search, image view/generation | Show bounded supplied names, progress, paths, outcomes and safe details. No automatic link opening, executable UI from tools, fetching remote resources or dumping binary/base64 data.                                                                                                                 |
+| Hook, automatic review, sleep, review mode, compaction and limits                            | Report concrete activity and consequential warnings. Don't create a human approval from automatic review. Avoid raw hook payloads, duplicated lifecycle noise and fake progress. Usage, cost and quota displays can wait.                                                                              |
+| Unknown item or method                                                                       | Preserve a bounded notice where relevant, keep the transcript usable, and disable any dependent inference. An unrecognized request never implies consent.                                                                                                                                              |
 
 Check display restrictions before projecting a message. Honor `agentMessage.moderation.display` on recovered answers,
 including hide and block. Don't leak withheld content through copy, search, accessibility or a stale preview. Verify
@@ -813,9 +850,9 @@ of boilerplate.
 
 ## Interface audit findings
 
-**Keep command results expanded.** A successful tool call leaves the command's exit status unknown. Sending another
-prompt while Antigravity is working steers the same turn according to Google. Farhelm ends one turn and starts another.
-Don't use that boundary to measure how long the agent worked.
+**The original folding decision is superseded by [command folding](#command-folding).** A successful tool call can leave
+the command's exit status unknown. Sending another prompt while Antigravity is working steers the same turn according to
+Google. Farhelm ends one turn and starts another. Don't use that boundary to measure how long the agent worked.
 
 This audit covers local `agy acp` in Guarded and YOLO over ACP v1, targeting Antigravity CLI 1.6.1 and checking the
 assumptions behind the 1.5.28 adapter observation and the 1.5.30 notes in TODO.md.
@@ -842,7 +879,7 @@ and streamed edits. Neither reference promises a complete command line or a live
   running code. Neither Google nor ACP v1 says a completed execution implies exit zero or specifies a reliable exit
   field here. `rawOutput` is arbitrary JSON and the driver doesn't read it.
   [ACP client terminals](https://agentclientprotocol.com/protocol/v1/terminals) have a nullable `exitCode`, but Farhelm
-  disables that capability. For `antigravity-acp-turn-transcript`, keep even completed commands expanded by default
+  disables that capability. This is why `antigravity-acp-turn-transcript` kept completed commands expanded by default
   (R-F20D9). Never infer success from the title or output.
 - [Content blocks](https://agentclientprotocol.com/protocol/v1/content) support text and resource links. A file URI
   doesn't establish access. Farhelm shows assistant and thought text as it arrives, and treats each replayed user text
