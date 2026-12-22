@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`refused-fallible-prompt-presentation-wait`](reports/refused-fallible-prompt-presentation-wait.report.md) landed 2026-12-22 in #5941: Require a presented frame showing a fallible prompt's refusal before re-armed non-Cancel answers act, while keeping Cancel and Escape immediate.
 - [`restart-with-presentation-guards`](reports/restart-with-presentation-guards.report.md) landed 2026-12-22 in #5942: Gate Restart With availability, template-application revisions, and hook-question withdrawal on presentation alongside Replace With.
 - [`skip-confirmations-help-single`](reports/skip-confirmations-help-single.report.md) landed 2026-12-22 in #5943: Restore the word 'single' in skip_session_confirmations_help so Settings accurately states that deleting a single session with open terminal tabs still asks.
 - [`settings-consent-switches-presentation`](reports/settings-consent-switches-presentation.report.md) landed 2026-12-22 in #5944: Add ActionFrame presentation guards across Tensorlake, Choices, Checkouts, and Terminal Settings switches via Configured::consent_switch and a settings-local helper.
