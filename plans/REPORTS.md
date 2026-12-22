@@ -3,7 +3,6 @@
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
 - [`recipe-place-readiness`](reports/recipe-place-readiness.report.md) landed 2026-12-22 in #5878, #5880, #5881: Recipe readiness by destination.
-- [`environment-create-consent`](reports/environment-create-consent.report.md) landed 2026-12-22 in #5892: Confirm billed work.
 - [`direct-agent-turn-layout`](reports/direct-agent-turn-layout.report.md) landed 2026-12-22 in #5887, #5888, #5890, #5893: Make the direct-agent pane match the animated proposal.
 - [`sandbox-create-flows`](reports/sandbox-create-flows.report.md) landed 2026-12-22 in #5899: Add host and New sandbox.
 - [`direct-agent-voice-prompts`](reports/direct-agent-voice-prompts.report.md) landed 2026-12-22 in #5895, #5897: Show a sent recording as one line that opens.
