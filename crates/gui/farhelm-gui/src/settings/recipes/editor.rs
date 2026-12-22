@@ -40,9 +40,14 @@
 //! - **Leaving asks first, and Delete confirms.** Back, Cancel and closing Add host ask "Save these changes before
 //!   leaving?" while the form has unsaved changes. Closing Settings asks about all drafts together.
 //!   Delete's confirmation stays inline in the footer. [`leaving`] has the editor's rules.
+//! - **Hosts in the way are named.** A saved recipe lists the hosts known to use it, since they keep it from being
+//!   deleted, and a delete the helm refuses over hosts lists every one of them above the answers ([`users`]).
 
 mod credentials;
 mod leaving;
+mod users;
+
+pub(super) use users::InUse as RecipeUsers;
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::recipes::{CreateRecipe, RecipeSave, RecipeView, check_recipe_name};
@@ -62,7 +67,7 @@ use crate::components::{
 use crate::environment_ui;
 use crate::focus::Mark;
 use crate::host_text::HostText;
-use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
+use crate::operations::{Command, NotStarted, OpKey, Outcome, Refusal, Work};
 use crate::prompt::Inline;
 use crate::session;
 use crate::settings::Refused;
@@ -228,6 +233,22 @@ impl Host {
     }
 }
 
+/// Why the last Save or Delete did nothing, as the editor's footer shows it.
+enum Problem {
+    /// Words alone: the form's own, or the helm's.
+    Words(HostText),
+    /// A delete refused over the hosts that use the recipe, which are listed rather than described.
+    InUse(users::InUse),
+}
+
+impl Problem {
+    /// What `refusal` leaves to show: the hosts it lists, or its words for every other refusal.
+    fn of(refusal: &Refusal) -> Problem {
+        users::InUse::of(refusal)
+            .map_or_else(|| Problem::Words(refusal.words.clone()), Problem::InUse)
+    }
+}
+
 /// What an editor hosted by Add host calls when it leaves: with its entity id, so a late reply never moves an editor
 /// opened since; where it goes; the recipe's name once it is saved (a done create included), which Add host chooses;
 /// the press the departure answers; and the window, when a press is at hand rather than a reply.
@@ -260,9 +281,9 @@ pub(crate) struct Editor {
     next_tunnel: u64,
     /// The GitHub token and each agent's choices, and the credential catalog they are chosen from.
     choices: Choices,
-    /// Why the last Save sent nothing or was refused, with the draft as it stood then; shown while the draft is still
-    /// that ([`Editor::error`]).
-    error: Option<(HostText, Draft)>,
+    /// Why the last Save or Delete sent nothing or was refused, with the draft as it stood then; shown while the draft
+    /// is still that ([`Editor::error`]).
+    error: Option<(Problem, Draft)>,
     /// Whether this editor's save is out.
     saving: bool,
     /// Settings' save loop and a waiting close hear this editor's save through it. Add host handles departure on its
@@ -388,6 +409,20 @@ impl Editor {
         );
     }
 
+    /// Show a Delete refused over `hosts`, each an id and the name the helm sent, as the helm's reply would.
+    #[cfg(test)]
+    pub(in crate::settings) fn refuse_delete_for_golden(
+        &mut self,
+        hosts: &[(i64, &str)],
+        cx: &mut Context<Self>,
+    ) {
+        self.error = Some((
+            Problem::InUse(users::InUse::for_golden(hosts)),
+            self.draft(cx),
+        ));
+        cx.notify();
+    }
+
     /// The draft the form holds now: every field's text, the chosen base, the tunnel rows and the credential choices.
     ///
     /// Every field is listed here, with no struct update from the baseline, so a field added to [`Draft`] fails to
@@ -450,11 +485,11 @@ impl Editor {
     }
 
     /// The error to show: the last one, while the draft is still what it was when it came.
-    fn error(&self, cx: &App) -> Option<&HostText> {
+    fn error(&self, cx: &App) -> Option<&Problem> {
         self.error
             .as_ref()
             .filter(|(_, draft)| *draft == self.draft(cx))
-            .map(|(words, _)| words)
+            .map(|(problem, _)| problem)
     }
 
     /// Every text field, for locking them all while a save is out.
@@ -559,7 +594,7 @@ impl Editor {
                         editor.save_receipt.finish(false, cx);
                         // A refused save keeps the editor open, so a leave its question asked for does not happen.
                         editor.leaving = None;
-                        editor.error = Some((refusal, sent));
+                        editor.error = Some((Problem::Words(refusal), sent));
                         cx.notify();
                     })
                     .is_ok();
@@ -576,7 +611,7 @@ impl Editor {
 
     /// Record `words` as why Save sent nothing, against `draft`, the form as it stood.
     fn fail(&mut self, words: String, draft: Draft, cx: &mut Context<Self>) {
-        self.error = Some((HostText::from_host(words), draft));
+        self.error = Some((Problem::Words(HostText::from_host(words)), draft));
         cx.notify();
     }
 
@@ -768,9 +803,25 @@ impl Editor {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .children(
-                    error.map(|reason| choices::failure_outcome("recipe-editor-error", reason, cx)),
-                )
+                .children(error.map(|problem| {
+                    match problem {
+                        Problem::Words(reason) => {
+                            choices::failure_outcome("recipe-editor-error", reason, cx)
+                                .into_any_element()
+                        }
+                        Problem::InUse(hosts) => {
+                            let recipe = this.saved.as_deref().unwrap_or_default();
+                            let reason = HostText::from_host(hosts.reason(recipe));
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(LABEL_GAP))
+                                .child(choices::failure_outcome("recipe-editor-error", &reason, cx))
+                                .child(hosts.list(cx))
+                                .into_any_element()
+                        }
+                    }
+                }))
                 .children(busy_line)
                 .into_any_element()
         });
@@ -1147,6 +1198,21 @@ impl Render for Editor {
                 "Optional. Shown beside the name when you choose a recipe.",
                 cx,
             )));
+        // Right under the name, so the user meets the hosts that hold the recipe before reaching Delete in the footer.
+        let users = self
+            .saved
+            .as_deref()
+            .and_then(|recipe| users::preview(recipe, cx))
+            .map(|hosts| {
+                editor_group(
+                    caption_with_dot(users::HEADING, false),
+                    hosts,
+                    in_settings,
+                    cx,
+                )
+                .id("recipe-users-group")
+                .debug_selector(|| "recipe-users-group".to_owned())
+            });
         let base = self.draft(cx).recipe_base();
         let size_heading = if in_settings {
             crate::settings::card::heading("Size", Some("Tensorlake sandboxes only"), None, cx)
@@ -1208,6 +1274,7 @@ impl Render for Editor {
                 cx,
             ))
             .child(name)
+            .children(users)
             .children(base.requires_size().then_some(size))
             .child(software)
             .child(tunnels)

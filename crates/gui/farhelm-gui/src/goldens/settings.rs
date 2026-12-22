@@ -14,13 +14,16 @@ use std::rc::Rc;
 
 use super::SceneState;
 
-/// The recipe editor's footer differs for an unsaved recipe, a saved recipe and an open delete question.
+/// The recipe editor's footer differs for an unsaved recipe, a saved recipe, an open delete question and a delete refused
+/// over hosts.
 #[derive(Clone, Copy)]
 enum RecipeEditorFixture {
     New,
     Saved {
         question: Option<SavedRecipeQuestion>,
     },
+    /// A saved recipe whose Delete the helm refused, with the hosts it named.
+    InUse,
 }
 
 /// The Settings dialog over the fake helm's preference row, opened at `section` as the gear opens it (references
@@ -187,6 +190,9 @@ fn settings_scene_with(
                 }
                 Some(RecipeEditorFixture::Saved { question }) => {
                     crate::settings::open_saved_recipe_for_opened(question, window, cx);
+                }
+                Some(RecipeEditorFixture::InUse) => {
+                    crate::settings::open_refused_recipe_for_opened(window, cx);
                 }
                 None => {}
             }
@@ -505,11 +511,24 @@ fn recipe_editor_scene(
     window: &mut Window,
     cx: &mut App,
 ) {
+    recipe_editor_scene_with_hosts(state, editor, Vec::new(), window, cx);
+}
+
+/// [`recipe_editor_scene`], with `hosts` in the pushed host list, which is where the editor finds the hosts using its
+/// recipe.
+fn recipe_editor_scene_with_hosts(
+    state: &SceneState,
+    editor: RecipeEditorFixture,
+    hosts: Vec<farhelm_proto::ui_channel::HostView>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     settings_scene_with(
         state,
         crate::settings::Section::Recipes,
         SettingsFixture {
             recipe_editor: Some(editor),
+            hosts,
             ..SettingsFixture::default()
         },
         window,
@@ -573,6 +592,26 @@ pub(super) fn settings_recipe_editor_delete_anyway_setup(
         RecipeEditorFixture::Saved {
             question: Some(SavedRecipeQuestion::DeleteAnyway),
         },
+        window,
+        cx,
+    );
+}
+
+/// A recipe two known hosts use, after Delete was refused over three: the hosts known beforehand are listed under the
+/// name, and the footer lists every host the helm named, the one the app had not heard of last.
+pub(super) fn settings_recipe_editor_in_use_setup(
+    state: &SceneState,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    use crate::hosts::tests::made_from;
+    recipe_editor_scene_with_hosts(
+        state,
+        RecipeEditorFixture::InUse,
+        vec![
+            made_from(4, "gpubox", "rust-dev", false),
+            made_from(5, "parser-rewrite", "rust-dev", true),
+        ],
         window,
         cx,
     );

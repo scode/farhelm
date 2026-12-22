@@ -27,6 +27,7 @@ use gpui::{
     Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
+use super::editor::RecipeUsers;
 use super::places;
 use super::{Line, SnapshotStatus, Source, Tone, Words, choices, snapshot_status, status_line};
 use crate::components::{Button, HoverHelp, Tier};
@@ -351,17 +352,22 @@ pub(super) const NOTHING_BUILT: TensorlakeRecipeDetails = TensorlakeRecipeDetail
 
 /// What the operation store holds for the recipe `name`: whether work is out on its key, and the helm's words for the
 /// last refused work, until the next work starts or [`settle_refusals`] drops them. The key is the recipe's, so this
-/// can be a refused container rebuild, or a save or delete whose editor closed before it could show the refusal.
-pub(crate) fn recipe_work(name: &str, cx: &App) -> (bool, Option<HostText>) {
+/// can be a refused container rebuild, or a save or delete whose editor closed before it could show the refusal. Such a
+/// delete refused over hosts names them ([`RecipeUsers::sentence`]).
+pub(crate) fn recipe_work(name: &str, cx: &App) -> (bool, Option<HostSentence>) {
     let key = OpKey::recipe(name);
     session::current_operations(cx)
         .map(|operations| {
             let operations = operations.read(cx);
             (
                 operations.in_flight(&key).is_some(),
-                operations
-                    .failure(&key)
-                    .map(|failure| failure.message.clone()),
+                operations.failure(&key).map(|failure| {
+                    if failure.recipe_users.is_empty() {
+                        HostSentence::new("recipe-refusal").host(&failure.message)
+                    } else {
+                        RecipeUsers::new(&failure.recipe_users).sentence(name, cx)
+                    }
+                }),
             )
         })
         .unwrap_or_default()
@@ -371,10 +377,10 @@ pub(crate) fn recipe_work(name: &str, cx: &App) -> (bool, Option<HostText>) {
 pub(crate) fn refusal_line(
     surface: Surface,
     name: &str,
-    reason: &HostText,
+    reason: HostSentence,
     cx: &App,
 ) -> AnyElement {
-    choices::failure_outcome(surface.id(format!("recipe-{name}-build-error")), reason, cx)
+    choices::failure_sentence(surface.id(format!("recipe-{name}-build-error")), reason, cx)
         .text_color(surface.tone(Tone::Error).ink(theme::palette(cx)))
         .into_any_element()
 }

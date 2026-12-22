@@ -49,7 +49,9 @@
 //! - A refusal is more than words. Its completion gets a [`Refusal`]: the words, the reply's status and the helm-only
 //!   markers the reply carried ([`HelmMarker`]), so a feature tells a refusal it answers (a YOLO launch to confirm, a
 //!   host busy with another operation, a timeout whose work goes on) from one it only shows, without reading the
-//!   words, which can quote a supervisor. Only the words are kept on the key.
+//!   words, which can quote a supervisor. The key keeps the words and any typed metadata the completion attaches, such
+//!   as a Stop and suspend's host ([`Tone`]) or the hosts that refused a recipe Delete ([`Failure::recipe_users`]), but
+//!   not the status or the markers (R-4NHYT).
 //!
 //! A reset retires the store with its UI session ([`crate::session`]): every task, and with it every completion
 //! callback, is dropped, as are the recorded failures. A completion that was already on its way reaches nobody, and
@@ -73,6 +75,7 @@ use std::collections::HashMap;
 
 use farhelm_helm_client::{ApiPath, ChannelHandle, CommandError, Lane, Method, PathError};
 use farhelm_proto::DeleteGuard;
+use farhelm_proto::recipes::RecipeHost;
 /// Re-exported so a feature that branches on a refusal names its markers from the module that hands them over.
 pub use farhelm_proto::ui_channel::HelmMarker;
 use farhelm_proto::ui_channel::Reply;
@@ -900,6 +903,9 @@ pub struct Failure {
     /// Bulk actions can skip a session while its Stop and suspend outcome still matters. This explanation
     /// belongs to that line and goes away with it, including when the host suspends or starts deleting.
     pub(crate) bulk_skip: Option<String>,
+    /// The hosts a refused recipe Delete listed, when no editor was left to list them. They stay a list, not words in
+    /// [`Failure::message`], so the view can isolate each name and use the one Hosts shows. Empty for all other work.
+    pub(crate) recipe_users: Vec<RecipeHost>,
 }
 
 /// A refusal or incomplete result needs attention. Stop and suspend notices and recovery offers belong to
@@ -1144,6 +1150,7 @@ impl Operations {
                     detail: None,
                     tone: Tone::Danger,
                     bulk_skip: None,
+                    recipe_users: Vec::new(),
                 },
             );
         }
@@ -1169,6 +1176,21 @@ impl Operations {
         cx: &mut Context<Operations>,
     ) {
         self.record_line(key, work, message, None, Tone::Danger, cx);
+    }
+
+    /// [`Operations::note`] for a recipe Delete refused over `users`. The recipe's row names those hosts in a sentence of
+    /// its own, so `message` shows only where nothing reads [`Failure::recipe_users`].
+    pub(crate) fn note_recipe_users(
+        &mut self,
+        key: &OpKey,
+        message: HostText,
+        users: Vec<RecipeHost>,
+        cx: &mut Context<Operations>,
+    ) {
+        self.note(key, Work::Save, message, cx);
+        if let Some(failure) = self.failures.get_mut(key) {
+            failure.recipe_users = users;
+        }
     }
 
     /// An excluded session has started no new work. Retain its deadline notice or Suspend remedy and
@@ -1274,6 +1296,7 @@ impl Operations {
                 detail,
                 tone,
                 bulk_skip: None,
+                recipe_users: Vec::new(),
             },
         );
         cx.notify();

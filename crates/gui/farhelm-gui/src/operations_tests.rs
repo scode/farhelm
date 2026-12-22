@@ -480,6 +480,7 @@ fn a_partial_result_shows_where_a_refusal_does_until_the_next_start(cx: &mut Tes
             detail: None,
             tone: Tone::Danger,
             bulk_skip: None,
+            recipe_users: Vec::new(),
         }),
         "the later note is what the row shows"
     );

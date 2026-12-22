@@ -276,6 +276,9 @@ pub enum HelmMarker {
     /// [`crate::http::RECIPE_CAPTURE_CONFIRMATION_HEADER`]: recipe Delete
     /// can continue if the user accepts forgetting an unanswered capture.
     RecipeCaptureConfirmation,
+    /// [`crate::http::RECIPE_IN_USE_HEADER`]: recipe Delete refused because
+    /// hosts use the recipe. The body lists them.
+    RecipeInUse,
     /// [`crate::http::STOP_AND_SUSPEND_TIMEOUT_HEADER`]: the helm's wait for
     /// Stop and suspend elapsed. The host state can still change.
     StopAndSuspendReplyBound,
@@ -288,7 +291,7 @@ pub enum HelmMarker {
 impl HelmMarker {
     /// Every marker, in the order a [`Reply`] lists them: what the helm
     /// checks a response's headers against.
-    pub const ALL: [HelmMarker; 10] = [
+    pub const ALL: [HelmMarker; 11] = [
         HelmMarker::Precondition,
         HelmMarker::CreateUnaccepted,
         HelmMarker::YoloConfirmation,
@@ -296,6 +299,7 @@ impl HelmMarker {
         HelmMarker::HostBusy,
         HelmMarker::EnvironmentUnasked,
         HelmMarker::RecipeCaptureConfirmation,
+        HelmMarker::RecipeInUse,
         HelmMarker::StopAndSuspendReplyBound,
         HelmMarker::StopAndSuspendSuspendFailed,
         HelmMarker::StopAndSuspendCleanupIncomplete,
@@ -326,6 +330,7 @@ impl HelmMarker {
                 http::RECIPE_CAPTURE_CONFIRMATION_HEADER,
                 http::RECIPE_CAPTURE_CONFIRMATION_REQUIRED,
             ),
+            HelmMarker::RecipeInUse => (http::RECIPE_IN_USE_HEADER, http::RECIPE_IN_USE),
             HelmMarker::StopAndSuspendReplyBound => (
                 http::STOP_AND_SUSPEND_TIMEOUT_HEADER,
                 http::STOP_AND_SUSPEND_REPLY_BOUND,
@@ -1956,6 +1961,12 @@ mod tests {
                 "x-farhelm-recipe-capture-confirmation",
                 "confirmation-required",
                 "recipe_capture_confirmation",
+            ),
+            (
+                HelmMarker::RecipeInUse,
+                "x-farhelm-recipe-in-use",
+                "hosts-listed",
+                "recipe_in_use",
             ),
             (
                 HelmMarker::StopAndSuspendReplyBound,

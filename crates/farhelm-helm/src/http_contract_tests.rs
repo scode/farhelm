@@ -1,4 +1,5 @@
-//! Golden JSON for the helm's HTTP views of sessions and hosts.
+//! Golden JSON for the helm's HTTP views of sessions and hosts, and for the
+//! recipe Delete refusal that lists hosts.
 //!
 //! The files under `crates/farhelm-helm/http-contract/` are the contract. The
 //! tests here prove that the helm serializes exactly those bytes' JSON value,
@@ -26,6 +27,9 @@ const SESSION_LIST_JSON: &str = include_str!("../http-contract/session-list.json
 
 /// The one host-list fixture.
 const HOST_LIST_JSON: &str = include_str!("../http-contract/host-list.json");
+
+/// The one recipe-in-use refusal fixture.
+const RECIPE_IN_USE_JSON: &str = include_str!("../http-contract/recipe-in-use.json");
 
 /// A `GET /api/sessions` body whose single row sets every field the wire
 /// carries, including the helm's own row fields beside the flattened
@@ -407,5 +411,34 @@ fn host_list_serializes_to_the_shared_fixture() {
         "the helm's host-list JSON changed; update \
          crates/farhelm-helm/http-contract/host-list.json to:\n{}",
         serde_json::to_string_pretty(&actual).unwrap()
+    );
+}
+
+/// Why this matters: the desktop app reads this refusal as a list of hosts and
+/// replays the same file in its own tests, so neither side can change the
+/// shape alone.
+///
+/// Specification: the refusal of a Delete whose recipe two hosts use has
+/// exactly the shared fixture as its body.
+#[farhelm_testtrace::test]
+async fn the_recipe_in_use_refusal_serializes_to_the_shared_fixture() {
+    use farhelm_proto::recipes::RecipeHost;
+    let host = |id, name: &str| RecipeHost {
+        id,
+        name: name.to_string(),
+    };
+    let response = crate::environment::recipes::refusal_response(
+        "rust-dev",
+        crate::environment::recipes::Refusal::InUse(vec![
+            host(7, "farhelm-host-k7q2-host7-m3x9"),
+            host(12, "gpu box"),
+        ]),
+    );
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        fixture("recipe-in-use.json", RECIPE_IN_USE_JSON)
     );
 }

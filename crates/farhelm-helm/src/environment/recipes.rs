@@ -17,8 +17,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use farhelm_proto::recipes::{
-    CreateRecipe, EndpointSave, EndpointView, RecipeBase, RecipeSave, RecipeSize, RecipeView,
-    RecipesView, Tunnel, check_recipe, check_recipe_name, recipe_label,
+    CreateRecipe, EndpointSave, EndpointView, RecipeBase, RecipeHost, RecipeInUse, RecipeSave,
+    RecipeSize, RecipeView, RecipesView, Tunnel, check_recipe, check_recipe_name, recipe_label,
 };
 use rusqlite::{Connection, OptionalExtension as _};
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use crate::{
     AppState,
-    store::{HelmStore, HostId, HostRow},
+    store::{HelmStore, HostId, HostKind, HostRow},
     tensorlake::{
         build::{BuiltSnapshot, FailureRecord, PrepareFailureRecord},
         prepared::PreparedSnapshot,
@@ -648,26 +648,61 @@ pub(crate) enum Refusal {
     Missing,
     /// The name or definition fails validation; the message says why.
     Invalid(String),
-    /// Delete: this many hosts use the recipe.
-    InUse(u32),
+    /// Delete: these hosts use the recipe, all of them, from one read.
+    InUse(Vec<RecipeHost>),
     /// The final transaction still sees ownership on these providers.
     Cleanup(Vec<farhelm_proto::ProviderKind>),
 }
 
-/// How many hosts use the recipe named `name`, read inside the delete's own
-/// transaction so a host cannot start using it between the check and the
-/// delete.
+/// Every host that uses the recipe named `name`, in registry order.
+///
+/// Delete asks twice: at admission, before anything is cancelled, and again
+/// inside the deleting transaction, so a host cannot start using the recipe
+/// between the check and the delete. Both ask here so the two refusals can't
+/// disagree about what counts as use.
 ///
 /// A host uses a recipe when its `tensorlake_recipe` column names it (schema
-/// 71). That column is a plain name with no foreign key, so this count is
-/// the whole rule.
-fn hosts_using_recipe(conn: &Connection, name: &str) -> anyhow::Result<u32> {
-    conn.query_row(
-        "SELECT count(*) FROM hosts WHERE tensorlake_recipe = ?1",
-        [name],
-        |row| row.get(0),
-    )
-    .context("counting the hosts that use a Tensorlake recipe")
+/// 71). That column is a plain name with no foreign key, so this query is the
+/// whole rule. It asks nothing about the host's state: a suspended host reads
+/// the recipe again when it resumes, and an offline, unfinished or
+/// session-owned one still names it.
+fn hosts_using_recipe(conn: &Connection, name: &str) -> anyhow::Result<Vec<RecipeHost>> {
+    let mut statement = conn
+        .prepare(
+            "SELECT id, kind, destination, alias, tensorlake_sandbox, environment_provider
+             FROM hosts WHERE tensorlake_recipe = ?1 ORDER BY id",
+        )
+        .context("reading the hosts that use a recipe")?;
+    let rows = statement
+        .query_map([name], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
+        })
+        .context("reading the hosts that use a recipe")?
+        .collect::<Result<Vec<_>, _>>()
+        .context("reading the hosts that use a recipe")?;
+    rows.into_iter()
+        .map(|(id, kind, destination, alias, environment, provider)| {
+            // A row this build cannot decode fails the delete. Leaving it out
+            // would hide a host that still blocks it.
+            let kind = HostKind::from_columns(&kind, environment.as_deref(), provider.as_deref())?;
+            Ok(RecipeHost {
+                id,
+                name: crate::aggregate::host_display_name(
+                    kind,
+                    destination.as_deref(),
+                    alias.as_deref(),
+                    environment.as_deref(),
+                ),
+            })
+        })
+        .collect()
 }
 
 impl RecipeState {
@@ -930,11 +965,14 @@ impl HelmStore {
     /// Reject a missing or used recipe before reserving its name. Even a
     /// short-lived deletion guard would exclude a configuration import.
     /// These local checks cannot replace the final transaction's checks.
-    async fn recipe_delete_refusal(&self, name: String) -> anyhow::Result<Option<Refusal>> {
+    pub(crate) async fn recipe_delete_refusal(
+        &self,
+        name: String,
+    ) -> anyhow::Result<Option<Refusal>> {
         self.conn()
             .call("Tensorlake recipe read task panicked", move |conn| {
                 let users = hosts_using_recipe(conn, &name)?;
-                if users > 0 {
+                if !users.is_empty() {
                     return Ok(Some(Refusal::InUse(users)));
                 }
                 let exists: bool = conn.query_row(
@@ -960,7 +998,7 @@ impl HelmStore {
                     .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                     .context("starting the Tensorlake recipe delete")?;
                 let users = hosts_using_recipe(&tx, &name)?;
-                if users > 0 {
+                if !users.is_empty() {
                     return Ok(Err(Refusal::InUse(users)));
                 }
                 let state: Option<String> = tx
@@ -1002,7 +1040,9 @@ impl HelmStore {
 // ---------------------------------------------------------------------------
 
 /// The HTTP answer for a refused write. The messages are shown to the user
-/// as they are, and none quotes a token.
+/// as they are, and none quotes a token. The one refusal that is not prose is
+/// a Delete of a recipe in use: its body lists every host ([`RecipeInUse`]),
+/// under a header that tells the client so.
 pub(crate) fn refusal_response(name: &str, refusal: Refusal) -> Response {
     match refusal {
         Refusal::Exists => (
@@ -1014,11 +1054,11 @@ pub(crate) fn refusal_response(name: &str, refusal: Refusal) -> Response {
         Refusal::Invalid(reason) => (StatusCode::BAD_REQUEST, reason).into_response(),
         Refusal::InUse(hosts) => (
             StatusCode::CONFLICT,
-            if hosts == 1 {
-                format!("a host uses recipe {name}; delete that host first")
-            } else {
-                format!("{hosts} hosts use recipe {name}; delete those hosts first")
-            },
+            [(
+                farhelm_proto::http::RECIPE_IN_USE_HEADER,
+                farhelm_proto::http::RECIPE_IN_USE,
+            )],
+            Json(RecipeInUse { hosts }),
         )
             .into_response(),
         Refusal::Cleanup(providers) => (
@@ -1279,7 +1319,19 @@ async fn delete_recipe_owned(
     state.manager.events().bump();
     match deleted {
         Ok(Ok(())) => Json(serde_json::json!({})).into_response(),
-        Ok(Err(refusal)) => refusal_response(&name, refusal),
+        Ok(Err(refusal)) => {
+            // Cleanup can outlast the reply bound, and then the log is the
+            // only place this shows. The late-failure line quotes just the
+            // body, which lists hosts but names neither recipe nor reason.
+            if let Refusal::InUse(hosts) = &refusal {
+                tracing::warn!(
+                    recipe = %name,
+                    hosts = hosts.len(),
+                    "recipe not deleted: hosts started using it during cleanup"
+                );
+            }
+            refusal_response(&name, refusal)
+        }
         Err(error) => storage_failure("delete the recipe", error),
     }
 }

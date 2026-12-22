@@ -2157,6 +2157,25 @@ impl DeleteFixture {
         path: &str,
         body: Option<String>,
     ) -> tokio::task::JoinHandle<(axum::http::StatusCode, String, Duration)> {
+        let call = self.send_for_headers(method, path, body);
+        tokio::spawn(async move {
+            let (status, _, body, waited) = call.await.unwrap();
+            (status, body, waited)
+        })
+    }
+
+    /// [`Self::send`], with the reply's headers too.
+    fn send_for_headers(
+        &self,
+        method: &'static str,
+        path: &str,
+        body: Option<String>,
+    ) -> tokio::task::JoinHandle<(
+        axum::http::StatusCode,
+        axum::http::HeaderMap,
+        String,
+        Duration,
+    )> {
         use tower::ServiceExt as _;
         let request = axum::http::Request::builder()
             .method(method)
@@ -2170,15 +2189,31 @@ impl DeleteFixture {
         tokio::spawn(async move {
             let response = router.oneshot(request).await.unwrap();
             let status = response.status();
+            let headers = response.headers().clone();
             let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
                 .await
                 .unwrap();
             (
                 status,
+                headers,
                 String::from_utf8(bytes.to_vec()).unwrap(),
                 started.elapsed(),
             )
         })
+    }
+
+    /// Plant a host made from [`RECIPE`] straight into the store, past the
+    /// registration guard a running Delete holds. The final check exists for
+    /// a host that got in some way the guard does not cover.
+    async fn plant_user(&self) -> crate::store::HostId {
+        crate::tensorlake::hosts::test_support::plant(
+            &self.harness.store,
+            "late",
+            "farhelm-host-k7q2-late-aaaa",
+            RECIPE,
+            None,
+        )
+        .await
     }
 
     /// Send a DELETE of `recipe` and wait for its reply, failing once
@@ -2227,6 +2262,16 @@ impl DeleteFixture {
             .active
             .get(RECIPE)
             .is_some_and(|active| *active.cancel.borrow())
+    }
+
+    /// Wait until the recipe's running build has been asked to stop, which is
+    /// the first thing a Delete does once its early in-use check has passed.
+    async fn cancel_requested(&self) {
+        let mut cancel = {
+            let registry = self.harness.state.tensorlake.builds().registry();
+            registry.active[RECIPE].cancel.subscribe()
+        };
+        cancel.wait_for(|cancelled| *cancelled).await.unwrap();
     }
 }
 
@@ -2341,14 +2386,14 @@ async fn a_delete_waiting_for_a_create_answers_at_the_reply_bound_and_finishes_a
 /// a refused Delete of a recipe in use must leave its running build alone.
 ///
 /// Spec: with the recipe's build parked inside its create, a Delete of a
-/// recipe a host uses answers 409 "a host uses recipe …; delete that host
-/// first" at once and leaves the build running and not cancelled, and a Delete
+/// recipe a host uses answers 409 listing that host at once and leaves the
+/// build running and not cancelled, and a Delete
 /// of a recipe that does not exist answers 404 "no recipe has that name" at
 /// once.
 #[farhelm_testtrace::test]
 async fn a_delete_local_state_refuses_answers_at_once_and_cancels_nothing() {
     let f = DeleteFixture::new().await;
-    crate::tensorlake::hosts::test_support::plant(
+    let host = crate::tensorlake::hosts::test_support::plant(
         &f.harness.store,
         "one",
         "farhelm-host-k7q2-one-aaaa",
@@ -2361,7 +2406,7 @@ async fn a_delete_local_state_refuses_answers_at_once_and_cancels_nothing() {
         f.delete_at_once(RECIPE).await,
         (
             axum::http::StatusCode::CONFLICT,
-            "a host uses recipe rust-dev; delete that host first".into()
+            serde_json::json!({ "hosts": [{ "id": host, "name": "one" }] }).to_string()
         )
     );
     assert!(
@@ -2376,6 +2421,71 @@ async fn a_delete_local_state_refuses_answers_at_once_and_cancels_nothing() {
         )
     );
     f.api.hold_create.send_replace(false);
+}
+
+/// Why: a host can start using the recipe after the early check passed. The
+/// deleting transaction is then the last thing between that host and a recipe
+/// it needs again on Resume, and its refusal has to reach the user in the same
+/// form as the early one, or the app shows no list (R-S8BCN).
+///
+/// Spec: with a Delete admitted and waiting in cleanup, a host made from the
+/// recipe appears. Once cleanup finishes, still inside the reply bound, the
+/// Delete answers 409 with the in-use marker and that host, and the recipe is
+/// still listed.
+#[farhelm_testtrace::test]
+async fn a_host_that_appears_during_cleanup_refuses_the_delete_with_the_list() {
+    use farhelm_proto::http::{RECIPE_IN_USE, RECIPE_IN_USE_HEADER};
+    let f = DeleteFixture::new().await;
+    let path = format!("/api/tensorlake/recipes/{RECIPE}");
+    let call = f.send_for_headers("DELETE", &path, None);
+    f.cancel_requested().await;
+    let host = f.plant_user().await;
+    f.api.hold_create.send_replace(false);
+    let (status, headers, body, _) = call.await.unwrap();
+    assert_eq!(status, axum::http::StatusCode::CONFLICT, "{body}");
+    assert_eq!(headers[RECIPE_IN_USE_HEADER], RECIPE_IN_USE);
+    assert_eq!(
+        body,
+        serde_json::json!({ "hosts": [{ "id": host, "name": "late" }] }).to_string()
+    );
+    assert_eq!(f.listed().await, [RECIPE]);
+}
+
+/// Why: past the reply bound nobody is waiting for the refusal, so the log is
+/// where an operator finds out why a recipe the app said was going is still
+/// there. A list of hosts alone would not say which recipe or what happened.
+///
+/// Spec: a Delete answered 504 at the bound, then refused by its final check
+/// over a host that appeared during cleanup, keeps the recipe and logs a
+/// warning naming the recipe and how many hosts use it.
+#[farhelm_testtrace::test]
+async fn an_in_use_refusal_after_the_reply_bound_keeps_the_recipe_and_logs_why() {
+    let f = DeleteFixture::new().await;
+    let mut bumps = f.harness.manager.events().subscribe();
+    tokio::time::pause();
+    let (status, body, _) = f.delete(RECIPE).await;
+    assert_eq!(status, axum::http::StatusCode::GATEWAY_TIMEOUT, "{body}");
+    f.plant_user().await;
+    bumps.borrow_and_update();
+    f.api.hold_create.send_replace(false);
+    let builds = Arc::clone(f.harness.state.tensorlake.builds());
+    tokio::time::timeout(FINISH_WINDOW, async {
+        while builds.is_deleting(RECIPE) {
+            bumps.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("the refused deletion ends after its reply");
+    assert_eq!(f.listed().await, [RECIPE]);
+    // The late-failure line comes last, so its arrival means the work is over.
+    assert!(late_failure_logged().await.is_some());
+    let events = crate::test_capture::current();
+    let refused = crate::test_capture::matching(&events, "recipe not deleted: hosts started using");
+    let [event] = &refused[..] else {
+        panic!("one warning names the refusal: {}", refused.len());
+    };
+    assert_eq!(event.field("recipe"), Some(RECIPE));
+    assert_eq!(event.field("hosts"), Some("1"));
 }
 
 /// Wait for the late failure log and return its reply text. The caller

@@ -9,7 +9,7 @@
 
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
-use farhelm_proto::ui_channel::Preferences;
+use farhelm_proto::ui_channel::{CollectionState, HostView, Preferences};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -43,14 +43,31 @@ pub(super) fn show(
     cx: &mut TestAppContext,
     recipes: Vec<Value>,
 ) -> (FakeHelm, &mut VisualTestContext) {
-    let (mut helm, cx, _gear) = open_rail_with(
-        cx,
-        &Preferences::default(),
-        vec![
-            places_state(recipes.iter().map(account_place).collect()),
-            catalog(recipes),
-        ],
-    );
+    show_beside(cx, recipes, Vec::new())
+}
+
+/// [`show`], with `hosts` as the helm's host list. A test that pushes host changes later needs this even for no hosts:
+/// the client ignores changes to a collection its first snapshot didn't carry.
+pub(super) fn show_with_hosts<'a>(
+    cx: &'a mut TestAppContext,
+    recipes: Vec<Value>,
+    hosts: &[HostView],
+) -> (FakeHelm, &'a mut VisualTestContext) {
+    show_beside(cx, recipes, vec![crate::hosts::tests::hosts(hosts)])
+}
+
+/// [`show`], with `others` in the first snapshot beside the recipes and their places.
+fn show_beside(
+    cx: &mut TestAppContext,
+    recipes: Vec<Value>,
+    others: Vec<CollectionState>,
+) -> (FakeHelm, &mut VisualTestContext) {
+    let mut collections = vec![
+        places_state(recipes.iter().map(account_place).collect()),
+        catalog(recipes),
+    ];
+    collections.extend(others);
+    let (mut helm, cx, _gear) = open_rail_with(cx, &Preferences::default(), collections);
     open_settings(cx);
     click(cx, section_button(Section::Recipes));
     answer_account(&mut helm, cx, true);

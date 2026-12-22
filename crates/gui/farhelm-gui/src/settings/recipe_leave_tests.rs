@@ -12,11 +12,14 @@ use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::Section;
-use super::recipe_editor_tests::{draft, one_command, open_editor_with, show};
+use super::recipe_editor_tests::{draft, one_command, open_editor_with, show, show_with_hosts};
 use super::recipe_tests::{answer_account, entry, idle};
 use super::tests::{
-    available, drawn, fill, into_view, label_of, open_settings, painted, section_button, sent,
+    available, drawn, fill, into_view, label_of, open_settings, painted, push_hosts, reach,
+    section_button, sent,
 };
+use crate::host_text::tests::paints_isolated;
+use crate::hosts::tests::{connected, host, made_from};
 use crate::operations::{HelmMarker, OpKey, Work};
 use crate::session;
 use crate::test_support::{any_open, bounds, center, click, focused_id, frame, keys, settle};
@@ -493,6 +496,290 @@ fn a_refused_delete_stays_in_the_editor(cx: &mut TestAppContext) {
     );
     fill(cx, "recipe-disk", "30");
     assert_eq!(draft(cx).disk_gb, "30", "editable again");
+}
+
+/// The hosts a list draws, as assistive technology hears them, in order. `id` is the element id of the box around the
+/// list (`recipe-users` before Delete, `recipe-in-use` after a refusal). Hosts must be announced as a list, or a screen
+/// reader cannot say how many there are, so this also checks that one with the list role is drawn exactly when hosts
+/// are.
+fn listed_hosts(cx: &mut VisualTestContext, id: &str) -> Vec<String> {
+    let line = format!("{id}-");
+    let list = format!("{id}-list");
+    let nodes = frame(cx);
+    let has_list = nodes.iter().any(|node| {
+        node.role == Some(gpui::Role::List) && node.element_id.as_deref() == Some(list.as_str())
+    });
+    let hosts: Vec<String> = nodes
+        .into_iter()
+        .filter(|node| {
+            node.role == Some(gpui::Role::ListItem)
+                && node
+                    .element_id
+                    .as_deref()
+                    .is_some_and(|element| element.starts_with(&line))
+        })
+        .filter_map(|node| node.label.map(|label| label.to_string()))
+        .collect();
+    assert_eq!(has_list, !hosts.is_empty(), "{id} is announced as a list");
+    hosts
+}
+
+/// A recipe can't be deleted while a host uses it, so the user should learn that, and which hosts to look for, before
+/// pressing Delete rather than from a refusal (R-M101V). The list only advises: it can lag, so it never takes Delete
+/// away.
+/// Specified: the editor lists exactly the pushed hosts made from its recipe, one a session owns included, and says to
+/// delete them in Hosts; Delete's question counts them and still offers Delete; the list follows the pushed hosts and
+/// goes with the last of them; a new recipe shows no list.
+#[gpui::test]
+fn the_editor_lists_the_hosts_using_its_recipe_before_delete(cx: &mut TestAppContext) {
+    let own = made_from(4, "gpubox", "rust-dev", false);
+    let (mut helm, cx) = show_with_hosts(
+        cx,
+        vec![entry("rust-dev", idle(), Value::Null)],
+        &[
+            host(1, "local", connected()),
+            own.clone(),
+            made_from(5, "other", "web", false),
+            made_from(6, "session box", "rust-dev", true),
+        ],
+    );
+    open_editor_with(&mut helm, cx, "recipe-new", json!([]));
+    assert!(
+        !drawn(cx, "recipe-users-group"),
+        "a new recipe has no hosts"
+    );
+    click(cx, "recipe-back");
+    open_editor_with(&mut helm, cx, "recipe-edit-rust-dev", json!([]));
+    assert_eq!(listed_hosts(cx, "recipe-users"), ["gpubox", "session box"]);
+    assert!(
+        painted(cx).contains("Delete these hosts in Hosts first."),
+        "{}",
+        painted(cx)
+    );
+    click(cx, "recipe-delete");
+    let (title, answers) = question(cx).expect("Delete still asks");
+    assert!(
+        title.starts_with(
+            "Delete recipe rust-dev? 2 hosts use it. Delete them in Hosts first, or this will be refused. Any running"
+        ),
+        "{title}"
+    );
+    assert_eq!(answers, ["Cancel", "Delete"]);
+    click(cx, "prompt-cancel");
+
+    push_hosts(&mut helm, &[own], cx);
+    assert_eq!(listed_hosts(cx, "recipe-users"), ["gpubox"]);
+    click(cx, "recipe-delete");
+    let (title, _) = question(cx).expect("Delete still asks");
+    assert!(
+        title.contains(
+            "? A host uses it. Delete that host in Hosts first, or this will be refused. Any"
+        ),
+        "{title}"
+    );
+    click(cx, "prompt-cancel");
+    push_hosts(&mut helm, &[], cx);
+    assert!(!drawn(cx, "recipe-users-group"), "the last host went");
+}
+
+/// The helm's refusal is the complete answer to "what is in the way", so the editor has to show every host in it, even
+/// ones the app's own list missed (R-M101V). It is told from the route's other 409s by its marker, and the reply is the
+/// file the helm's own test produces.
+/// Specified: with no host known, a delete refused with the shared in-use reply keeps the editor open, says how many
+/// hosts use the recipe and to delete them in Hosts, and lists each one: by its row's name when the app has the host,
+/// otherwise by the reply's. The recipe's key keeps no refusal, and an edit takes the refusal away.
+#[gpui::test]
+fn a_delete_refused_over_hosts_lists_every_one_of_them(cx: &mut TestAppContext) {
+    let recipe = vec![entry("rust-dev", idle(), Value::Null)];
+    let (mut helm, cx) = show_with_hosts(cx, recipe, &[host(1, "local", connected())]);
+    open_editor_with(&mut helm, cx, "recipe-edit-rust-dev", json!([]));
+    assert!(
+        !drawn(cx, "recipe-users-group"),
+        "the premise: the app knows of no host using the recipe"
+    );
+    click(cx, "recipe-delete");
+    click(cx, "prompt-confirm");
+    let delete = one_command(&mut helm);
+    helm.reply_marked(
+        delete.id,
+        409,
+        vec![HelmMarker::RecipeInUse],
+        Some(
+            serde_json::from_str(include_str!(
+                "../../../../farhelm-helm/http-contract/recipe-in-use.json"
+            ))
+            .unwrap(),
+        ),
+    );
+    settle(cx);
+    assert!(drawn(cx, "recipe-editor"));
+    assert_eq!(
+        label_of(cx, "recipe-editor-error").as_deref(),
+        Some(
+            "Recipe rust-dev can't be deleted because 2 hosts use it. Delete them in Hosts, then try again."
+        )
+    );
+    assert_eq!(
+        listed_hosts(cx, "recipe-in-use"),
+        ["farhelm-host-k7q2-host7-m3x9", "gpu box"]
+    );
+    assert_eq!(recipe_key(cx, "rust-dev"), (None, None));
+
+    push_hosts(&mut helm, &[made_from(7, "renamed", "rust-dev", false)], cx);
+    assert_eq!(
+        listed_hosts(cx, "recipe-in-use"),
+        ["renamed", "gpu box"],
+        "a host the app has goes by its row's name"
+    );
+    fill(cx, "recipe-disk", "30");
+    assert!(!drawn(cx, "recipe-in-use"), "an edit drops the refusal");
+}
+
+/// One host is a sentence of its own, and a reply this build can't read as a list must still reach the user.
+/// Specified: a marked refusal with one host says "a host uses it"; a marked refusal whose body isn't the list shows
+/// that body as the words of an ordinary refusal.
+#[gpui::test]
+fn a_delete_refused_over_one_host_or_an_unreadable_list(cx: &mut TestAppContext) {
+    let (mut helm, cx) = edit_rust_dev(cx);
+    for (body, shown, listed) in [
+        (
+            json!({ "hosts": [{ "id": 9, "name": "solo" }] }),
+            "Recipe rust-dev can't be deleted because a host uses it. Delete that host in Hosts, then try again.",
+            vec!["solo"],
+        ),
+        (json!("in use somehow"), "in use somehow", vec![]),
+    ] {
+        click(cx, "recipe-delete");
+        click(cx, "prompt-confirm");
+        let delete = one_command(&mut helm);
+        helm.reply_marked(delete.id, 409, vec![HelmMarker::RecipeInUse], Some(body));
+        settle(cx);
+        assert_eq!(label_of(cx, "recipe-editor-error").as_deref(), Some(shown));
+        assert_eq!(listed_hosts(cx, "recipe-in-use"), listed);
+    }
+}
+
+/// A long list must neither be cut short nor push the editor's answers off a small window: it scrolls in place.
+/// Specified: at the minimum window size and for a recipe with the longest name, a refusal naming 40 hosts keeps all 40
+/// in the list, the footer's own scroll area cuts none of the list off, and Delete, Cancel and Save stay fully visible
+/// under it; the last host starts out of sight, and with the list focused by Tab, End brings it into view.
+#[gpui::test]
+fn a_long_list_of_hosts_scrolls_above_the_answers(cx: &mut TestAppContext) {
+    // 32 characters, the longest name a recipe can have, so the refusal's sentence is as long as it gets.
+    let longest = entry("rust-dev-with-the-longest-name-1", idle(), Value::Null);
+    let (mut helm, cx) = show(cx, vec![longest]);
+    open_editor_with(
+        &mut helm,
+        cx,
+        "recipe-edit-rust-dev-with-the-longest-name-1",
+        json!([]),
+    );
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    settle(cx);
+    click(cx, "recipe-delete");
+    click(cx, "prompt-confirm");
+    let delete = one_command(&mut helm);
+    let names: Vec<String> = (1..=40).map(|id| format!("sandbox-{id}")).collect();
+    let hosts: Vec<Value> = names
+        .iter()
+        .zip(1..)
+        .map(|(name, id)| json!({ "id": id, "name": name }))
+        .collect();
+    helm.reply_marked(
+        delete.id,
+        409,
+        vec![HelmMarker::RecipeInUse],
+        Some(json!({ "hosts": hosts })),
+    );
+    settle(cx);
+    assert_eq!(listed_hosts(cx, "recipe-in-use"), names);
+    let notices = bounds(cx, "settings-notices");
+    let list = bounds(cx, "recipe-in-use");
+    assert_eq!(notices.intersect(&list), list, "the list isn't cut off");
+    let shown = frame(cx);
+    for id in ["recipe-delete", "recipe-cancel", "recipe-save"] {
+        let answer = shown
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("{id} was not drawn"));
+        assert_eq!(answer.visible_bounds, answer.bounds, "{id}");
+    }
+
+    let last = |cx: &mut VisualTestContext| {
+        frame(cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some("recipe-in-use-40"))
+            .expect("the last host is in the list")
+    };
+    let hidden = last(cx);
+    assert_ne!(
+        hidden.visible_bounds, hidden.bounds,
+        "the premise: the last host starts below the list's edge"
+    );
+    reach(cx, "recipe-in-use");
+    keys(cx, "end");
+    let reached = last(cx);
+    assert_eq!(reached.visible_bounds, reached.bounds, "End shows it");
+}
+
+/// Settings closes at once while a delete is out, and the helm's last check comes after cleanup, so a refusal over
+/// hosts can arrive with no editor to list them. The recipe's row is then the only place left to say it, and the reply
+/// is data the user must never be shown raw (R-M101V). Names can be in any script, so two of them run together in the
+/// app's words could be drawn in the wrong order (R-N9C6S).
+/// Specified: Settings closed while the delete is out, then the shared in-use reply. With one of its hosts pushed under a
+/// right-to-left name of its own, opening Recipes again shows the row's refusal with that name, the helm's name for the
+/// host the app doesn't have, each painted in its own isolate, and Hosts; nothing on screen holds the reply's JSON.
+#[gpui::test]
+fn a_delete_refused_over_hosts_after_the_editor_closed_names_them_on_the_row(
+    cx: &mut TestAppContext,
+) {
+    let recipe = vec![entry("rust-dev", idle(), Value::Null)];
+    // The host list has to be known before the push below, since a change to a list the app never got is ignored.
+    let (mut helm, cx) = show_with_hosts(cx, recipe, &[host(1, "local", connected())]);
+    open_editor_with(&mut helm, cx, "recipe-edit-rust-dev", json!([]));
+    click(cx, "recipe-delete");
+    click(cx, "prompt-confirm");
+    let delete = one_command(&mut helm);
+    click(cx, "settings-close");
+    assert!(!any_open(cx), "the premise: nothing is left open");
+    helm.reply_marked(
+        delete.id,
+        409,
+        vec![HelmMarker::RecipeInUse],
+        Some(
+            serde_json::from_str(include_str!(
+                "../../../../farhelm-helm/http-contract/recipe-in-use.json"
+            ))
+            .unwrap(),
+        ),
+    );
+    settle(cx);
+    let alias = "\u{5d0}\u{5d1}\u{5d2}";
+    push_hosts(&mut helm, &[made_from(7, alias, "rust-dev", false)], cx);
+    open_settings(cx);
+    click(cx, section_button(Section::Recipes));
+    answer_account(&mut helm, cx, true);
+    let line = label_of(cx, "recipe-rust-dev-build-error").expect("the row shows the refusal");
+    assert_eq!(
+        line,
+        format!(
+            "Recipe rust-dev wasn't deleted because hosts use it: {alias}, gpu box. Delete them in Hosts, then try \
+             again."
+        )
+    );
+    // A narrow window may wrap the sentence, so each name is looked for on any painted line.
+    let lines: Vec<String> = frame(cx)
+        .into_iter()
+        .flat_map(|node| node.texts.into_iter().map(|line| line.text.to_string()))
+        .collect();
+    for name in [alias, "gpu box"] {
+        assert!(
+            lines.iter().any(|line| paints_isolated(line, name)),
+            "{name:?} in {lines:?}"
+        );
+    }
+    let shown = painted(cx);
+    assert!(!shown.contains("\"hosts\""), "{shown}");
 }
 
 /// The helm answers a delete within 20 seconds; a cleanup still running then carries on, and the helm says so with a
