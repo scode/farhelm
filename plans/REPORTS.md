@@ -3,4 +3,3 @@
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
 - [`recipe-place-readiness`](reports/recipe-place-readiness.report.md) landed 2026-12-22 in #5878, #5880, #5881: Recipe readiness by destination.
-- [`direct-agent-pinned-spinner`](reports/direct-agent-pinned-spinner.report.md) landed 2026-12-22 in #5916, #5918, #5919: Pin the activity line and its spinner above the direct agent prompt editor.
