@@ -487,24 +487,26 @@ chips and asking the user to choose again, until a frame drawn after the refusal
 (the agent listing it is not enough, R-TS3VJ, and Tab meanwhile completes nothing; a later withdrawal is then an
 ordinary one), another row is chosen, the draft is edited or the menu closes; a close that loses it leaves a lost pick
 like any other. Plain Tab completes the highlighted row with the caret after it, in the agent's parts' escaped spelling,
-and Enter or a click runs it. Enter on an automatic highlight (the default, which no arrow, Tab onto an agent command or
-a choice, or comeback of a submitted prompt chose; Tab onto a built-in keeps no pick) requires that row to be wholly
-visible in the list's viewport, both in the frame last shown for the draft, which must also have drawn it highlighted,
-so a default that moved since is refused rather than run in place of the one seen (R-2TZ5M; R-TS3VJ, as far as that
-signal tells: a frame whose list the wheel moved before its callback only narrows the rows counted in view; with none
-shown yet for it, the one drawn for the key alone decides, R-5NHH8) and in the one drawn for the key, since the wheel
-scrolls the list without moving the highlight; otherwise Enter scrolls the row into view and leaves the draft and chips
-alone (R-G9KB0). A default that moved since that shown frame (the frame drew another row highlighted, as when the agent
-replaces or reorders its commands or moves a value command's current choice before the next frame is presented) is
-refused, keeping the draft and chips, with the note asking the user to choose again, until they edit the draft, choose
-another row or dismiss the menu, the menu closes or is hidden for want of room, or the default is again the row they saw
-and a shown frame draws it highlighted; Enter once a shown frame draws the new default highlighted in view acts on it,
-ending the note whether that runs it or is refused for another reason. A default merely out of view is scrolled into
-view without a note. The menu keeps its highlight scrolled into view as it moves or the draft changes, a menu just
-opened included. An explicit choice runs out of view (for the arrows, R-P2EH0; Tab's pick and a recalled prompt's own
-row have their name in the editor, so the target is shown, R-G9KB0), subject only to the hidden-menu and withdrawal
-checks. Sending reads a command's name back to the raw value only while the name Farhelm inserted for the chosen command
-is intact and the agent still advertises it; typed or pasted lookalikes stay literal (R-TVR0D, R-P8XKC). A choice is
+and Enter or a click runs it. Enter or Tab on an automatic highlight (the default, which no arrow, Tab onto an agent
+command or a choice, or comeback of a submitted prompt chose; Tab onto a built-in keeps no pick) requires that row to be
+wholly visible in the list's viewport, both in the frame last shown for the draft, which must also have drawn it
+highlighted, so a default that moved since is refused rather than run or completed in place of the one seen (R-2TZ5M;
+R-TS3VJ, as far as that signal tells: a frame whose list the wheel moved before its callback only narrows the rows
+counted in view; with none shown yet for it, the one drawn for the key alone decides, R-5NHH8) and in the one drawn for
+the key, since the wheel scrolls the list without moving the highlight; otherwise the key scrolls the row into view and
+leaves the draft and chips alone (R-G9KB0), Tab keeping focus in the editor. Tab is held to this because an Enter in the
+same frame acts on what it completed, which the screen never showed. A default that moved since that shown frame (the
+frame drew another row highlighted, as when the agent replaces or reorders its commands or moves a value command's
+current choice before the next frame is presented) is refused, keeping the draft and chips, with the note asking the
+user to choose again, until they edit the draft, choose another row or dismiss the menu, the menu closes or is hidden
+for want of room, or the default is again the row they saw and a shown frame draws it highlighted; Enter or Tab once a
+shown frame draws the new default highlighted in view acts on it, ending the note whether that runs or completes it or
+is refused for another reason. A default merely out of view is scrolled into view without a note. The menu keeps its
+highlight scrolled into view as it moves or the draft changes, a menu just opened included. An explicit choice runs, and
+Tab completes it, out of view (for Enter on an arrow's pick, R-P2EH0; Tab's pick and a recalled prompt's own row have
+their name in the editor, so the target is shown, R-G9KB0), subject only to the hidden-menu and withdrawal checks.
+Sending reads a command's name back to the raw value only while the name Farhelm inserted for the chosen command is
+intact and the agent still advertises it; typed or pasted lookalikes stay literal (R-TVR0D, R-P8XKC). A choice is
 matched by its escaped ID as well as its raw one. A choice the typed filter names exactly is highlighted ahead of the
 active one, by the precedence Enter with the menu closed also uses, so the choice Tab completed is the one sent. The
 highlight is held by the row's identity, never its index: the agent changing its rows never moves it to another; a
@@ -641,8 +643,10 @@ test:tests.rs::tab_then_enter_on_a_relisted_pick_waits_for_a_frame_showing_it,
 test:tests.rs::a_relisted_pick_shown_only_before_its_refusal_waits_for_a_frame_after_it,
 test:tests.rs::escape_ends_the_refusal_of_an_unseen_withdrawn_pick,
 test:tests.rs::a_default_the_wheel_scrolled_out_of_view_is_not_run,
+test:tests.rs::tab_then_enter_on_a_default_scrolled_out_of_view_waits_until_it_is_shown,
 test:tests.rs::a_default_scrolled_back_but_not_yet_shown_is_not_run,
 test:tests.rs::an_arrow_pick_scrolled_out_of_view_still_runs,
+test:tests.rs::tab_completes_an_arrow_pick_scrolled_out_of_view,
 test:tests.rs::a_wheel_turn_past_the_top_does_not_leave_enter_refusing,
 test:tests.rs::a_scroll_away_and_back_in_one_gesture_is_not_run_unseen,
 test:tests.rs::an_edit_scrolls_the_new_default_into_view,
@@ -650,6 +654,7 @@ test:tests.rs::a_menu_opened_fresh_scrolls_its_default_into_view,
 test:tests.rs::a_default_partly_scrolled_out_of_view_is_not_run,
 test:tests.rs::a_default_moved_since_it_was_shown_is_not_run,
 test:tests.rs::a_default_the_agent_swapped_before_redraw_asks_to_choose_again,
+test:tests.rs::tab_on_a_default_the_agent_swapped_before_redraw_asks_to_choose_again,
 test:tests.rs::an_edit_ends_the_note_for_a_swapped_default, test:tests.rs::an_arrow_ends_the_note_for_a_swapped_default,
 test:tests.rs::the_agent_restoring_the_seen_default_ends_its_note,
 test:tests.rs::undo_between_press_and_release_cancels_the_click,

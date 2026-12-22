@@ -22477,6 +22477,62 @@ fn a_default_the_wheel_scrolled_out_of_view_is_not_run() {
     });
 }
 
+/// Why: the triage of `trailing-tab-completes-unseen-moved-slash-default`. Tab completed a default the wheel had
+/// scrolled off screen. For Farhelm's `/clear` that put `/clear` in the editor, a draft no frame had shown yet, so an
+/// Enter in the same frame passed the check on what is in view and discarded the queue for a row the user could not see
+/// (R-51AQN, R-G9KB0).
+///
+/// Spec: with thirty agent commands listed under `/` and a frame up that shows `/clear`, the default, scrolled out of
+/// view, a Tab scrolls `/clear` back into view and completes nothing: the draft stays `/`, no note shows and the editor
+/// keeps focus. An Enter that also beats the next shown frame sends nothing and leaves `keep` on its way. Once a frame
+/// shows `/clear` in view, Tab completes `/clear` and Enter asks for a new conversation.
+#[test]
+fn tab_then_enter_on_a_default_scrolled_out_of_view_waits_until_it_is_shown() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.thirty_commands_listed();
+        h.wheel_menu(-400.);
+        test_support::show_next_frame(h.cx);
+        assert!(
+            !h.read(|view, _| view.presented_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "the premise: the frame shown has `/clear` out of view"
+        );
+        assert!(h.editor_focused(), "the premise: the keys reach the editor");
+        // Raw keys: `keys` would show a frame first, and these are keys that beat it.
+        h.cx.simulate_keystrokes("tab");
+        settle(h.cx);
+        h.assert_default_held();
+        assert!(h.editor_focused(), "Tab took the key without moving focus");
+        assert!(
+            h.read(|view, _| view.drawn_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "Tab scrolled `/clear` back into view"
+        );
+        assert!(
+            !h.has_element(CLEAR_REFUSAL_ID),
+            "a default only scrolled away is no command gone: no note"
+        );
+        h.cx.simulate_keystrokes("enter");
+        settle(h.cx);
+        h.assert_default_held();
+
+        test_support::show_next_frame(h.cx);
+        assert!(
+            h.read(|view, _| view.presented_in_view("/"))
+                .unwrap()
+                .contains(&clear_row()),
+            "the premise: the frame shown has `/clear` back in view"
+        );
+        keys(h.cx, "tab");
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+        keys(h.cx, "enter");
+        assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    });
+}
+
 /// Why: a default the user last saw out of view stays unseen until a frame shows it, even once the list has scrolled
 /// back: the frame drawn for a key is not on screen yet (R-TS3VJ), so the drawn frame alone would run a row the user
 /// has not seen return (R-51AQN).
@@ -22676,27 +22732,7 @@ fn an_edit_scrolls_the_new_default_into_view() {
 fn an_arrow_pick_scrolled_out_of_view_still_runs() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
-        h.thirty_commands_listed();
-        // Down until `cmd00`, wherever the settings' own commands put it.
-        for _ in 0..10 {
-            keys(h.cx, "down");
-            if matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cmd00")
-            {
-                break;
-            }
-        }
-        assert!(
-            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cmd00"),
-            "the premise: the arrows picked `cmd00`"
-        );
-        h.wheel_menu(-400.);
-        test_support::show_next_frame(h.cx);
-        assert!(
-            !h.read(|view, _| view.presented_in_view("/"))
-                .unwrap()
-                .contains(&agent_row("cmd00")),
-            "the premise: the frame shown has `cmd00` out of view"
-        );
+        h.arrow_pick_scrolled_out_of_view();
         keys(h.cx, "enter");
         assert_eq!(
             h.sent(),
@@ -22704,6 +22740,26 @@ fn an_arrow_pick_scrolled_out_of_view_still_runs() {
             "the agent's command, as a prompt"
         );
         assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/cmd00"]);
+    });
+}
+
+/// Why: Tab is held to the screen only for the default, a row the user did not choose. An arrow pick is their explicit
+/// choice, which works out of view (R-P2EH0, R-51AQN), so a check that held every scrolled-away row would leave Tab
+/// dead on a row the user picked.
+///
+/// Spec: with thirty agent commands listed under `/`, Down picks `cmd00`; a wheel turn scrolls it out of view and that
+/// frame is shown; Tab then completes `/cmd00 ` and sends nothing.
+#[test]
+fn tab_completes_an_arrow_pick_scrolled_out_of_view() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.arrow_pick_scrolled_out_of_view();
+        keys(h.cx, "tab");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("/cmd00 ")
+        );
+        assert!(h.sent().is_empty(), "Tab only completes");
     });
 }
 
@@ -22864,12 +22920,40 @@ fn a_default_moved_since_it_was_shown_is_not_run() {
 }
 
 impl Harness<'_> {
+    /// Thirty agent commands listed under `/`, `cmd00` picked with the arrows, and a frame on screen that shows it
+    /// scrolled out of view by the wheel. The start of the tests that an explicit pick works unseen (R-P2EH0).
+    fn arrow_pick_scrolled_out_of_view(&mut self) {
+        self.thirty_commands_listed();
+        // Down until `cmd00`, wherever the settings' own commands put it.
+        for _ in 0..10 {
+            keys(self.cx, "down");
+            if matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cmd00")
+            {
+                break;
+            }
+        }
+        assert!(
+            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "cmd00"),
+            "the premise: the arrows picked `cmd00`"
+        );
+        self.wheel_menu(-400.);
+        test_support::show_next_frame(self.cx);
+        assert!(
+            !self
+                .read(|view, _| view.presented_in_view("/"))
+                .unwrap()
+                .contains(&agent_row("cmd00")),
+            "the premise: the frame shown has `cmd00` out of view"
+        );
+    }
+
     /// A chip attached and the menu over `/a` listing only the agent's `alpha` and `ant` (no built-in starts with
     /// `a`), with `alpha` the default and a frame showing it highlighted on screen; then the agent advertises `ant`
     /// first, so the live default is `ant`, and the view draws that without the frame going up, as when the update
-    /// lands just before a key (GPUI draws a dirty frame to dispatch it, R-TS3VJ). Finally an Enter that beats the next
-    /// shown frame. The start of the tests of a default the agent swapped before redraw.
-    fn enter_on_a_default_swapped_unseen(&mut self) {
+    /// lands just before a key (GPUI draws a dirty frame to dispatch it, R-TS3VJ). The start of the tests of a default
+    /// the agent swapped before redraw. The key under test must be a raw one (`simulate_keystrokes`): `keys` would show
+    /// a frame first, which would make it a key on a default the user saw move.
+    fn swap_the_default_unseen(&mut self) {
         let commands = |names: &[&str]| SessionMeta {
             commands: names.iter().map(|name| command(name, None)).collect(),
             ..SessionMeta::default()
@@ -22908,13 +22992,17 @@ impl Harness<'_> {
             self.editor_focused(),
             "the premise: the keys reach the editor"
         );
-        // A raw key: `keys` would show a frame first, which would make this the test of a default the user saw move.
+    }
+
+    /// [`Harness::swap_the_default_unseen`], then an Enter that beats the next shown frame.
+    fn enter_on_a_default_swapped_unseen(&mut self) {
+        self.swap_the_default_unseen();
         self.cx.simulate_keystrokes("enter");
         settle(self.cx);
     }
 
-    /// Enter refused the swapped default: nothing sent, the draft `/a` and its chip kept, and the editor saying the
-    /// command is no longer shown, in a fresh frame (so the note outlives the draw after the refusal).
+    /// Enter or Tab refused the swapped default: nothing sent, the draft `/a` and its chip kept, and the editor saying
+    /// the command is no longer shown, in a fresh frame (so the note outlives the draw after the refusal).
     fn assert_swapped_default_refused(&mut self) {
         assert!(self.sent().is_empty(), "nothing was sent");
         assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some("/a"));
@@ -22960,6 +23048,61 @@ fn a_default_the_agent_swapped_before_redraw_asks_to_choose_again() {
             "sending `/ant` ended the note"
         );
     });
+}
+
+/// Why: the triage of `trailing-tab-completes-unseen-moved-slash-default`. Tab completed whatever the live rows
+/// highlighted, and its completion became the user's own pick, so Tab and then Enter sent a command the agent had
+/// swapped in unseen, chips and all, even right after Enter alone had refused it (R-51AQN, R-2TZ5M). Tab must refuse a
+/// moved default exactly as Enter does.
+///
+/// Spec: with a chip attached, a frame showing `alpha` highlighted over `/a` and the agent then listing `ant` first,
+/// a Tab and an Enter that beat the next shown frame complete and send nothing, whether or not an Enter was refused
+/// before them: the draft `/a` and its chip stay, the editor keeps focus and says the command is no longer shown. Once
+/// a frame showing `ant` highlighted goes up, Tab completes `/ant ` and ends the note, and Enter sends `/ant` with the
+/// chip.
+#[test]
+fn tab_on_a_default_the_agent_swapped_before_redraw_asks_to_choose_again() {
+    for enter_first in [false, true] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            if enter_first {
+                h.enter_on_a_default_swapped_unseen();
+                h.assert_swapped_default_refused();
+                assert_eq!(
+                    h.read(|view, _| view.presented_highlight("/a")),
+                    Some(agent_row("alpha")),
+                    "the premise: still no frame drawing `ant` highlighted went up"
+                );
+            } else {
+                h.swap_the_default_unseen();
+            }
+            h.cx.simulate_keystrokes("tab");
+            settle(h.cx);
+            h.assert_swapped_default_refused();
+            assert!(
+                h.editor_focused(),
+                "Tab took the key without moving focus (enter_first: {enter_first})"
+            );
+            h.cx.simulate_keystrokes("enter");
+            settle(h.cx);
+            h.assert_swapped_default_refused();
+
+            test_support::show_next_frame(h.cx);
+            assert_eq!(
+                h.read(|view, _| view.presented_highlight("/a")),
+                Some(agent_row("ant")),
+                "the premise: a frame drawing `ant` highlighted went up"
+            );
+            keys(h.cx, "tab");
+            assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/ant "));
+            assert!(
+                !h.has_element(CLEAR_REFUSAL_ID),
+                "completing the row on screen ended the note (enter_first: {enter_first})"
+            );
+            keys(h.cx, "enter");
+            assert_eq!(h.sent(), [send_prompt_with("/ant", &["/srv/keep"])]);
+        });
+    }
 }
 
 /// Why: the choose-again note for a swapped default holds itself up past the next draw, so it needs its own end; an

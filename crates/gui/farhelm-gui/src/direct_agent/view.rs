@@ -3399,30 +3399,10 @@ impl DirectAgentView {
         let selected = shown_open
             .as_ref()
             .and_then(|shown| shown.selected().cloned());
-        // A highlight the user did not choose (the default for the draft: no arrow pick, no completion or recalled name
-        // holding it) runs only while its row is wholly in view, in the frame shown and in the one drawn for this key:
-        // the wheel scrolls the list without moving it, and an unseen target is ignored (R-G9KB0, R-51AQN). Enter then
-        // brings the row into view instead, so the next Enter acts on a row the user can see. A row the user chose
-        // runs scrolled out of view too (R-51AQN; the arrows' case is R-P2EH0).
-        //
-        // A default that moved since the frame on screen (the agent replaced or reordered its commands, or moved a
-        // value command's current choice, and the frame the user saw highlighted another row) is a refusal the user
-        // must hear about: Enter was aimed at a command that is no longer the one it would run, and a silent no-op
-        // reads as a lost key. That gets the choose-again note, held up past the next draw by the marker
-        // ([`slash::Slash::moved_default`]). A default merely scrolled away is still the row the user saw highlighted,
-        // so bringing it back is answer enough (R-51AQN).
-        if self.slash.highlighted.is_none()
-            && let Some(entry) = &selected
-            && !self.slash.in_view(&text, &slash::row_id(entry))
+        // A highlight the user did not choose has to be on screen before Enter runs it ([`Self::hold_unseen_default`]).
+        if let Some(shown) = &shown_open
+            && self.hold_unseen_default(shown, cx)
         {
-            if let Some(moved) = self.slash.moved_default_over(&text, &slash::row_id(entry)) {
-                self.slash.moved_default = Some(moved);
-                self.refuse_pick_gone();
-            }
-            if let Some(shown) = &shown_open {
-                self.slash.bring_into_view(shown);
-            }
-            cx.notify();
             return;
         }
         // A pick in the open menu that Enter refused as gone and the agent has since listed again is not back until a
@@ -4835,12 +4815,49 @@ impl DirectAgentView {
         });
     }
 
-    /// Put up the note asking the user to choose again, after Enter refused a pick as no longer shown, and date it
-    /// against the shown frames ([`slash::Slash::note_refusal`]) so that only a frame shown after it can count as
-    /// showing that pick back ([`Self::refused_pick_unshown`]).
+    /// Put up the note asking the user to choose again, after Enter refused a pick as no longer shown (or either key
+    /// a moved default), and date it against the shown frames ([`slash::Slash::note_refusal`]) so that only a frame
+    /// shown after it can count as showing that pick back ([`Self::refused_pick_unshown`]).
     fn refuse_pick_gone(&mut self) {
         self.clear_refusal = Some(PICK_GONE_TEXT);
         self.slash.note_refusal();
+    }
+
+    /// Whether Enter and Tab must leave the open menu's default highlight in `shown` alone because the user has not
+    /// seen it there. `true` means the key was answered here and must change and send nothing.
+    ///
+    /// A highlight the user did not choose (the default for the draft: no arrow pick, no completion or recalled name
+    /// holding it) counts only while its row is wholly in view, in the frame shown and in the one drawn for this key:
+    /// the wheel scrolls the list without moving it, and an unseen target is ignored (R-G9KB0, R-51AQN). The key then
+    /// brings the row into view instead, so the next one acts on a row the user can see. A row the user chose is never
+    /// held here, scrolled out of view or not (R-51AQN; the arrows' case is R-P2EH0).
+    ///
+    /// A default that moved since the frame on screen (the agent replaced or reordered its commands, or moved a value
+    /// command's current choice, and the frame the user saw highlighted another row) is a refusal the user must hear
+    /// about: the key was aimed at a command that is no longer the one it would act on, and a silent no-op reads as a
+    /// lost key. That gets the choose-again note, held up past the next draw by the marker
+    /// ([`slash::Slash::moved_default`]). A default merely scrolled away is still the row the user saw highlighted, so
+    /// bringing it back is answer enough (R-51AQN).
+    ///
+    /// Tab needs this as much as Enter. Its completion turns the default into the user's own pick, or into a draft no
+    /// frame has shown yet, and either gets an Enter in the same frame past this check.
+    fn hold_unseen_default(&mut self, shown: &Shown, cx: &mut Context<Self>) -> bool {
+        if self.slash.highlighted.is_some() {
+            return false;
+        }
+        let Some(row) = shown.selected().map(slash::row_id) else {
+            return false;
+        };
+        if self.slash.in_view(&shown.draft, &row) {
+            return false;
+        }
+        if let Some(moved) = self.slash.moved_default_over(&shown.draft, &row) {
+            self.slash.moved_default = Some(moved);
+            self.refuse_pick_gone();
+        }
+        self.slash.bring_into_view(shown);
+        cx.notify();
+        true
     }
 
     /// Whether Enter and Tab must leave the open menu's pick alone over `draft` because Enter refused it as gone (the
@@ -4880,6 +4897,11 @@ impl DirectAgentView {
         let Some(entry) = shown.selected() else {
             return false;
         };
+        // Like Enter, Tab acts only on a default the screen shows highlighted. It still takes the key: focus stays in
+        // the editor for the next one.
+        if self.hold_unseen_default(&shown, cx) {
+            return true;
+        }
         // Enter's gate for a relisted pick the screen has not shown back holds for Tab too: a completion closes most
         // agent commands' menus and drops the highlight, and Enter then sends what Tab wrote through the completion
         // record, which the gate never sees. Tab takes the key and does nothing, rather than moving focus, so the

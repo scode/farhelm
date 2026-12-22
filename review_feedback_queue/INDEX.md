@@ -126,11 +126,6 @@ consequences.
   handler (`press_slash_menu`/`click_slash_entry`) accepts clicks on a dirty, unshown frame where `/clear` shifted under
   the pointer.
 
-- [`trailing-tab-completes-unseen-moved-slash-default.md`](trailing-tab-completes-unseen-moved-slash-default.md) —
-  `DirectAgentView::complete_slash` skips `in_view` and `moved_default` when `highlighted` is `None`, letting Tab+Enter
-  bypass the default guard and run an unseen swapped command or scrolled-out-of-view `/clear` (borderline
-  `highest`/`high`).
-
 - [`trailing-moved-default-refusal-retires-on-pre-refusal-frame.md`](trailing-moved-default-refusal-retires-on-pre-refusal-frame.md)
   — `Slash::moved_default_held` and `in_view` ignore `Frame::refusals`, retiring `"Choose again"` and letting Enter send
   on a pre-refusal shown frame when the agent restores the seen default before the refusal frame is admitted (borderline
