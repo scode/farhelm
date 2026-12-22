@@ -19,16 +19,21 @@
 //! It is not a tab stop, and a press on it leaves focus where it was: R-W4PPP has
 //! the terminal scroll by keyboard with Shift+PageUp and Shift+PageDown, and the old bar's press prevented its default,
 //! so the terminal kept focus while the bar was dragged.
+//!
+//! [`Scrollbar::horizontal`] lays the same bar on its side, for a reply's table that is wider than its pane. Its owner
+//! pans the table from the keyboard with Left and Right ([`super::split_scroll_stop_on`]), and keeps the bar shown
+//! ([`Scrollbar::shown`]) as a sign that there is more of the table to see. It is drawn stronger and thinner than the
+//! terminal's for that.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, DispatchPhase, Element, ElementId, Entity, GlobalElementId, Hitbox,
+    Along, App, Axis, Bounds, DispatchPhase, Element, ElementId, Entity, GlobalElementId, Hitbox,
     HitboxBehavior, Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce,
-    Role, SharedString, Size, StatefulInteractiveElement, Style, Styled, Window, div, fill, point,
-    px, relative, size,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
+    RenderOnce, Role, SharedString, Size, StatefulInteractiveElement, Style, Styled, Window, div,
+    fill, point, px, relative, size,
 };
 
 use super::HoverHelp;
@@ -40,8 +45,11 @@ pub const SLIDER_MIN_HEIGHT: f32 = 20.;
 /// The scrollbar's width: the column the terminal's fit leaves free (`SCROLLBAR_WIDTH` in grid-terminal.js).
 pub const SCROLLBAR_WIDTH: f32 = 14.;
 
+/// How thick a horizontal bar's slider is, in pixels. The rest of the track's height takes presses too.
+const HORIZONTAL_SLIDER: f32 = 6.;
+
 /// What the bar shows: `visible` lines of `total`, the view's top at `top`, counted from the oldest line (so `top`
-/// runs from 0 to `total - visible`, the live screen).
+/// runs from 0 to `total - visible`, the live screen). A horizontal bar counts pixels across instead, from the left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScrollbarLines {
     pub visible: usize,
@@ -61,8 +69,8 @@ impl ScrollbarLines {
     }
 }
 
-/// The slider's place in a track `track` pixels tall: its top offset and height, rounded to whole pixels as the old
-/// bar's were.
+/// The slider's place in a track `track` pixels long: its offset and length, rounded to whole pixels as the old bar's
+/// were.
 pub fn slider(lines: ScrollbarLines, track: f32) -> (f32, f32) {
     let total = lines.total.max(1) as f32;
     let height = (track * lines.visible as f32 / total)
@@ -110,6 +118,7 @@ pub struct Scrollbar {
     role: Role,
     lines: ScrollbarLines,
     color: Hsla,
+    axis: Axis,
     shown: bool,
     on_scroll: Option<OnScroll>,
 }
@@ -131,13 +140,21 @@ impl Scrollbar {
         Scrollbar {
             id: id.into(),
             label: label.into(),
-            help: help.beside_tall(TallSide::Left),
+            help,
             role,
             lines,
             color,
+            axis: Axis::Vertical,
             shown: false,
             on_scroll: None,
         }
+    }
+
+    /// A bar along the bottom of what it scrolls, for scrolling sideways. Its lines are pixels, or any other measure of
+    /// the width.
+    pub fn horizontal(mut self) -> Self {
+        self.axis = Axis::Horizontal;
+        self
     }
 
     /// Whether the slider is drawn now (its owner's showing rule; a drag in progress shows it regardless).
@@ -156,7 +173,7 @@ impl Scrollbar {
     }
 }
 
-/// A drag in progress, kept across frames in the bar's own keyed state: the pointer's offset from the slider's top
+/// A drag in progress, kept across frames in the bar's own keyed state: the pointer's offset from the slider's start
 /// when the press started, or `None` while nothing is dragged.
 #[derive(Default)]
 struct Drag {
@@ -168,18 +185,27 @@ struct Drag {
 #[derive(Clone, Copy)]
 struct Painted {
     lines: ScrollbarLines,
+    axis: Axis,
     bounds: Bounds<Pixels>,
     slider: Bounds<Pixels>,
 }
 
 impl Painted {
-    /// The view's top position for the slider's top at `y` (window coordinates) less `grab`.
-    fn top_at(&self, y: Pixels, grab: f32) -> f32 {
+    /// The view's position for the slider's start at `at` (window coordinates) less `grab`.
+    fn top_at(&self, at: Point<Pixels>, grab: f32) -> f32 {
         top_at(
             self.lines,
-            f32::from(self.bounds.size.height),
-            f32::from(y - self.bounds.origin.y) - grab,
+            f32::from(self.bounds.size.along(self.axis)),
+            f32::from((at - self.bounds.origin).along(self.axis)) - grab,
         )
+    }
+
+    /// Whether `at` is over the slider's part of the track. The whole thickness counts, since a horizontal slider is
+    /// drawn thinner than is easy to hit.
+    fn on_slider(&self, at: Point<Pixels>) -> bool {
+        let start = self.slider.origin.along(self.axis);
+        self.bounds.contains(&at)
+            && (start..start + self.slider.size.along(self.axis)).contains(&at.along(self.axis))
     }
 }
 
@@ -216,22 +242,27 @@ impl RenderOnce for Scrollbar {
                 if event.button != MouseButton::Left {
                     return;
                 }
-                let on_slider = painted.slider.contains(&event.position);
+                let on_slider = painted.on_slider(event.position);
                 let grab = if on_slider {
-                    f32::from(event.position.y - painted.slider.origin.y)
+                    f32::from((event.position - painted.slider.origin).along(painted.axis))
                 } else {
-                    f32::from(painted.slider.size.height) / 2.
+                    f32::from(painted.slider.size.along(painted.axis)) / 2.
                 };
                 drag.update(cx, |drag, _| drag.grab = Some(grab));
                 if !on_slider && let Some(on_scroll) = &on_scroll {
                     on_scroll(
-                        ScrollbarEvent::Scroll(painted.top_at(event.position.y, grab)),
+                        ScrollbarEvent::Scroll(painted.top_at(event.position, grab)),
                         window,
                         cx,
                     );
                 }
                 window.refresh();
             }
+        };
+        // Help beside a tall bar follows the pointer down it. A flat one's sits above or below like any control's.
+        let help = match self.axis {
+            Axis::Vertical => self.help.beside_tall(TallSide::Left),
+            Axis::Horizontal => self.help,
         };
         let bar = div()
             .id(ElementId::Name(self.id.clone()))
@@ -243,12 +274,13 @@ impl RenderOnce for Scrollbar {
             .child(SliderElement {
                 lines: self.lines,
                 color: self.color,
+                axis: self.axis,
                 shown: self.shown,
                 on_scroll: self.on_scroll,
                 drag,
                 painted,
             });
-        super::with_hover_help(bar, &self.id, &self.help, true, None, window, cx).into_any_element()
+        super::with_hover_help(bar, &self.id, &help, true, None, window, cx).into_any_element()
     }
 }
 
@@ -259,6 +291,7 @@ impl RenderOnce for Scrollbar {
 struct SliderElement {
     lines: ScrollbarLines,
     color: Hsla,
+    axis: Axis,
     shown: bool,
     on_scroll: Option<OnScroll>,
     drag: Entity<Drag>,
@@ -327,37 +360,57 @@ impl Element for SliderElement {
         // While there is something to scroll the bar takes presses even when it is not drawn, as the old transparent
         // bar did; with nothing to scroll it is not here at all (see `render`).
         let lines = self.lines;
-        let track = f32::from(bounds.size.height);
-        let (offset, height) = slider(lines, track);
-        let slider_bounds = Bounds::new(
-            bounds.origin + point(px(0.), px(offset)),
-            size(bounds.size.width, px(height)),
-        );
-        self.painted.set(Some(Painted {
+        let axis = self.axis;
+        let (offset, length) = slider(lines, f32::from(bounds.size.along(axis)));
+        let slider_bounds = match axis {
+            Axis::Vertical => Bounds::new(
+                bounds.origin + point(px(0.), px(offset)),
+                size(bounds.size.width, px(length)),
+            ),
+            Axis::Horizontal => Bounds::new(
+                bounds.origin
+                    + point(
+                        px(offset),
+                        (bounds.size.height - px(HORIZONTAL_SLIDER)) / 2.,
+                    ),
+                size(px(length), px(HORIZONTAL_SLIDER)),
+            ),
+        };
+        let painted = Painted {
             lines,
+            axis,
             bounds,
             slider: slider_bounds,
-        }));
+        };
+        self.painted.set(Some(painted));
         let dragging = self.drag.read(cx).grab.is_some();
-        let hovered = hitbox.is_hovered(window) && slider_bounds.contains(&window.mouse_position());
+        let hovered = hitbox.is_hovered(window) && painted.on_slider(window.mouse_position());
         if self.shown || dragging {
-            let opacity = if dragging {
-                0.5
-            } else if hovered {
-                0.4
-            } else {
-                0.2
+            let [resting, over, held] = match axis {
+                Axis::Vertical => [0.2, 0.4, 0.5],
+                Axis::Horizontal => [0.5, 0.7, 0.8],
             };
-            window.paint_quad(fill(slider_bounds, self.color.opacity(opacity)));
+            let opacity = if dragging {
+                held
+            } else if hovered {
+                over
+            } else {
+                resting
+            };
+            let color = self.color.opacity(opacity);
+            window.paint_quad(match axis {
+                Axis::Vertical => fill(slider_bounds, color),
+                Axis::Horizontal => {
+                    fill(slider_bounds, color).corner_radii(px(HORIZONTAL_SLIDER / 2.))
+                }
+            });
         }
-        let top = bounds.origin.y;
         // The drag's moves, window-wide, so they arrive wherever the pointer goes.
         let scroll_to = {
             let on_scroll = self.on_scroll.clone();
-            move |grab: f32, y: Pixels, window: &mut Window, cx: &mut App| {
+            move |grab: f32, at: Point<Pixels>, window: &mut Window, cx: &mut App| {
                 if let Some(on_scroll) = &on_scroll {
-                    let at = top_at(lines, track, f32::from(y - top) - grab);
-                    on_scroll(ScrollbarEvent::Scroll(at), window, cx);
+                    on_scroll(ScrollbarEvent::Scroll(painted.top_at(at, grab)), window, cx);
                 }
             }
         };
@@ -371,7 +424,7 @@ impl Element for SliderElement {
                 }
                 if let Some(grab) = drag.read(cx).grab {
                     if event.pressed_button == Some(MouseButton::Left) {
-                        scroll_to(grab, event.position.y, window, cx);
+                        scroll_to(grab, event.position, window, cx);
                     } else {
                         // The release happened where the window never saw it (outside it, say): a move with the
                         // button up ends the drag, so the bar does not stay grabbed.
@@ -381,7 +434,7 @@ impl Element for SliderElement {
                         }
                         window.refresh();
                     }
-                } else if (hitbox.is_hovered(window) && slider_bounds.contains(&event.position))
+                } else if (hitbox.is_hovered(window) && painted.on_slider(event.position))
                     != hovered
                 {
                     // The slider's hover brightness is painted from where the pointer was at this frame.

@@ -81,7 +81,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
   `Scrollbar`).
 - R-KNSJK: A region with nothing focusable gets its named tab stop from the component layer's one scroll stop.
 - R-2ZY9Q: Scroll stops take the region role (the status role for a direct agent's upload strip), the inset ring and the
-  scroll keys, and count as text fields for macOS Tab reach.
+  scroll keys, and count as text fields for macOS Tab reach. Only a reply table splits axes. Unmodified Left and Right
+  pan it and the other scroll keys scroll its transcript.
 - R-PQ114: Scroll stops are built on `components::focus_stop`, on a focus handle the caller passes.
 - R-Q56DY: A place where focus rests uses `focus_stop` (or `scroll_stop_on` if it scrolls) on a handle it owns.
 - R-N004A: A stop's keys are its own only while the stop itself holds focus.
@@ -278,10 +279,12 @@ test:crates/gui/farhelm-gui/src/components/tests/option_row.rs::an_option_row_ac
 
 A second exception: a pointer control whose action its owner offers by keyboard may take no focus. Two controls use it:
 `MarkToggle`, a session row's status dot that marks it read or unread, which the row's menu item does by keyboard, and
-the terminal's `Scrollbar`, whose terminal pages its history with Shift+PageUp and Shift+PageDown.
+`Scrollbar`, whose owner offers keyboard scrolling through the terminal's Shift+PageUp/PageDown or a reply table's Left
+and Right.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/mark_toggle.rs::a_mark_toggle_takes_its_click_from_the_control_around_it_and_no_focus,
+test:crates/gui/farhelm-gui/src/components/tests/scrollbar.rs::a_press_on_the_track_jumps_there_and_a_drag_follows_the_pointer,
 review
 
 ### R-KNSJK: One scroll stop
@@ -302,12 +305,14 @@ Scroll stops take the region role, the inset focus ring and the scroll keys (unm
 Space, Home and End). The one exception to the role is a direct agent's upload strip (R-7Q1B1), which takes the status
 role: it is a live status, so a screen reader announces a failure as it arrives (R-R6TZG, R-EDBS2), and as a region it
 would be read only when the user went to it. A stop that scrolls sideways (`scroll_stop_on_axis`, for a line too wide to
-show) also takes Left and Right, and its other scroll keys move it sideways. They count as text fields for macOS's Tab
-reach, so plain Tab reaches them whatever the Keyboard navigation setting.
+show) also takes Left and Right, and its other scroll keys move it sideways. Only a reply table splits axes
+(`split_scroll_stop_on`). Unmodified Left and Right pan it and the other scroll keys scroll its transcript. Scroll stops
+count as text fields for macOS's Tab reach, so plain Tab reaches them whatever the Keyboard navigation setting.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::the_scroll_keys_scroll_a_dialog_body_through_its_stop,
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_is_a_tab_stop_with_its_role_and_every_scroll_key_scrolls_it,
+test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_split_stop_pans_with_left_and_right_and_scrolls_its_region_with_the_rest,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_named_launch_draws_and_names_the_escaped_conversation,
 review
 

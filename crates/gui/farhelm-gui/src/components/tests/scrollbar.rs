@@ -236,6 +236,58 @@ fn a_drag_ends_when_the_bar_goes_away(cx: &mut TestAppContext) {
     );
 }
 
+/// The bar under a wide table is the same control on its side, so the same grabs have to work along the other axis.
+/// Specified for a track 200 pixels across and 24 tall over a table twice as wide as its pane: a press on the track
+/// centers the slider on the pointer, and only sideways movement counts from then on. The slider is drawn thinner than
+/// the track, but a press above or below it still grabs it instead of jumping.
+#[gpui::test]
+fn a_horizontal_bar_follows_the_pointer_across(cx: &mut TestAppContext) {
+    let events: Events = Rc::default();
+    let seen = events.clone();
+    let cx = open(cx, move |_, cx| {
+        let seen = seen.clone();
+        div()
+            .w(px(200.))
+            .h(px(24.))
+            .child(
+                Scrollbar::new(
+                    "bar",
+                    "Table",
+                    HoverHelp::tooltip("Drag to scroll"),
+                    Role::ScrollBar,
+                    ScrollbarLines {
+                        visible: 200,
+                        total: 400,
+                        top: 0,
+                    },
+                    crate::theme::color(crate::theme::palette(cx).fg_dim),
+                )
+                .horizontal()
+                .shown(true)
+                .on_scroll(move |event, _, _| seen.borrow_mut().push(event)),
+            )
+            .into_any_element()
+    });
+    let none = Modifiers::none();
+    let origin = bounds(cx, "bar").origin;
+    let at = |x: f32, y: f32| origin + point(px(x), px(y));
+    let take = || std::mem::take(&mut *events.borrow_mut());
+
+    // The slider is the left half. A press at 150 puts its middle there, at the end of its travel.
+    cx.simulate_mouse_down(at(150., 12.), MouseButton::Left, none);
+    assert_eq!(take(), [ScrollbarEvent::Scroll(200.)]);
+    cx.simulate_mouse_move(at(100., 300.), MouseButton::Left, none);
+    assert_eq!(take(), [ScrollbarEvent::Scroll(100.)]);
+    cx.simulate_mouse_up(at(100., 300.), MouseButton::Left, none);
+    assert_eq!(take(), [ScrollbarEvent::Released]);
+
+    // The scene keeps the slider at the left, so this presses on it, at the very top of the track.
+    cx.simulate_mouse_down(at(30., 1.), MouseButton::Left, none);
+    assert_eq!(take(), []);
+    cx.simulate_mouse_move(at(55., 1.), MouseButton::Left, none);
+    assert_eq!(take(), [ScrollbarEvent::Scroll(50.)]);
+}
+
 /// With nothing to scroll the bar is not there at all, as the old one was `display: none`: nothing is drawn under its
 /// id (so no hover help and no scrollbar for assistive technology), and a press where it would be goes on to what is
 /// under it, here the area that a press focuses, as the terminal's grid is.

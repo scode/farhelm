@@ -1,16 +1,18 @@
 //! Tests of the scroll box: plain Tab reaches it where Tab skips buttons, it reports its region role and name, every
 //! scroll key scrolls it, a press focuses it, modified keys and a control inside it keep their keys, and the old app's
-//! case of an approval's long initial prompt reached by Shift+Tab from Allow.
+//! case of an approval's long initial prompt reached by Shift+Tab from Allow. The stop of a table that pans inside a
+//! scrolling region is here too, since it shares those keys.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    IntoElement, Modifiers, ParentElement as _, Styled as _, TestAppContext, div, point, px,
+    InteractiveElement as _, IntoElement, Modifiers, ParentElement as _, ScrollHandle,
+    StatefulInteractiveElement as _, Styled as _, TestAppContext, div, point, px,
 };
 
-use crate::components::{Button, HoverHelp, Role, ScrollBox};
-use crate::focus::TabReach;
+use crate::components::{Button, HoverHelp, Ring, Role, ScrollBox, split_scroll_stop_on};
+use crate::focus::{OnPress, TabReach, track};
 use crate::test_support::{bounds, click, focused, focused_id, follow, keys, open, settle};
 
 use super::{each_scroll_key_scrolls, lines, role_and_name};
@@ -250,4 +252,100 @@ fn a_press_focuses_the_box_and_neither_modified_keys_nor_its_controls_scroll_it(
 /// A tab-stop focus handle made before the window opens, for a control the test draws and then asks about.
 fn handle_for(cx: &mut TestAppContext) -> gpui::FocusHandle {
     cx.update(|cx| cx.focus_handle().tab_stop(true))
+}
+
+/// Why this matters: a wide table in the transcript is a tab stop, so the user can pan it by keyboard. They got there
+/// while reading, and the keys they read with have to go on scrolling the transcript from there (R-2ZY9Q).
+///
+/// Specified: with focus on such a table inside a region that scrolls, every vertical scroll key scrolls the region and
+/// pans nothing. Left and Right pan by equal steps, positive to the right, scroll nothing and go no further. With a
+/// modifier they do neither and go on to whatever is around the region, since that is some other shortcut. While a
+/// button inside the table holds focus, its keys pan nothing.
+#[gpui::test]
+fn a_split_stop_pans_with_left_and_right_and_scrolls_its_region_with_the_rest(
+    cx: &mut TestAppContext,
+) {
+    let stop = handle_for(cx);
+    let region = ScrollHandle::new();
+    let pans: Rc<RefCell<Vec<gpui::Pixels>>> = Rc::default();
+    let outside: Rc<RefCell<Vec<String>>> = Rc::default();
+    let inner = handle_for(cx);
+    let (drawn, scroll, panned) = (stop.clone(), region.clone(), pans.clone());
+    let (button, heard) = (inner.clone(), outside.clone());
+    let cx = open(cx, move |window, cx| {
+        let (panned, heard) = (panned.clone(), heard.clone());
+        let button = Button::new("inner", "Copy", HoverHelp::tooltip("Copy it"), Role::Button)
+            .focus(&button);
+        let table = split_scroll_stop_on(
+            div().id("table").child(lines(40, "row")).child(button),
+            &"table".into(),
+            &drawn,
+            &scroll,
+            move |step, _, _| panned.borrow_mut().push(step),
+            "Table".into(),
+            Ring::default(),
+            window,
+            cx,
+        );
+        div()
+            .id("region")
+            .w(px(200.))
+            .h(px(100.))
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .on_key_down(move |event, _, _| heard.borrow_mut().push(event.keystroke.key.clone()))
+            .child(table)
+            .into_any_element()
+    });
+    keys(cx, "tab");
+    assert!(focused(cx, &stop), "the premise: the table holds focus");
+    assert_eq!(
+        role_and_name(cx, "table"),
+        (Some(Role::Region), Some("Table".into()))
+    );
+    each_scroll_key_scrolls(cx, "line-0");
+    assert_eq!(pans.borrow().as_slice(), []);
+
+    keys(cx, "down");
+    let offset = region.offset();
+    outside.borrow_mut().clear();
+    keys(cx, "right right left shift-left ctrl-right");
+    assert_eq!(*outside.borrow(), ["left", "right"], "the modified ones");
+    let panned = pans.take();
+    assert!(panned[0] > px(0.));
+    assert_eq!(panned, [panned[0], panned[0], -panned[0]]);
+    assert_eq!(region.offset(), offset, "panning leaves the region alone");
+
+    keys(cx, "tab");
+    assert!(focused(cx, &inner), "the premise: the button holds focus");
+    keys(cx, "right left");
+    assert_eq!(pans.borrow().as_slice(), []);
+}
+
+/// Why this matters: clicking in the transcript leaves the prompt editor ready to type in, and to the user a wide table
+/// is just more transcript. If the table took the click, the next thing they typed would go nowhere.
+///
+/// Specified: pressing inside a table that is a stop focuses what a press on the region around it focuses.
+#[gpui::test]
+fn a_press_on_a_split_stop_belongs_to_its_region(cx: &mut TestAppContext) {
+    let around = handle_for(cx);
+    let (drawn, outer) = (handle_for(cx), around.clone());
+    let cx = open(cx, move |window, cx| {
+        let table = split_scroll_stop_on(
+            div().id("table").child(lines(4, "row")),
+            &"table".into(),
+            &drawn,
+            &ScrollHandle::new(),
+            |_, _, _| {},
+            "Table".into(),
+            Ring::default(),
+            window,
+            cx,
+        );
+        let region = div().id("region").w(px(200.)).child(table);
+        track(region, &outer, OnPress::Focus).into_any_element()
+    });
+    assert!(!focused(cx, &around), "the premise: focus is elsewhere");
+    click(cx, "line-1");
+    assert!(focused(cx, &around));
 }
