@@ -72,3 +72,77 @@ Skipped:
 - The spec-compliance review: reviewed clean, covering the whole change. Only the PR's number in the triage record
   changed afterwards.
 - The user-facing text review was skipped, because no wording in the app changed.
+
+### Landing
+
+#### What else landed
+
+This plan landed in the same round as tables in direct agent replies (`direct-agent-reply-tables`, #5922 to #5951) and a
+fix that cancels a held click on the slash menu when its session is hidden (`slash-menu-tab-inert-release`, #5956), both
+directly below it. Since it branched, main had also gained a fix for clicks held on terminal links during a tab switch
+(`terminal-tab-switch-link-press`, #5954), a fix to where focus goes after a canceled question in the Trash (#5950) and
+new wording in the rules for marked sessions (#5952). None of these changes how an older prompt is read back or how a
+command's name is shown.
+
+The rebase had conflicts only in the triage records and the review queue's index. Every plan's entry was kept.
+
+#### The landing's review
+
+One reviewer checked the rebased change against the specs and for bugs. It was clean, and the landing made no fixes to
+this plan. The executor's report still stands.
+
+#### Checks
+
+Checks run now, on Linux, on the round's three plans together: `direct-agent-reply-tables`,
+`slash-menu-tab-inert-release` and `slash-put-back-leading-space-escape`. What landed is commit 7ddb938c. The landing
+changed only the tables plan, so every "landing's fix" below is about tables, and that plan's landing notes describe
+them. Checks that ran on an earlier version of those fixes say so.
+
+On the version that landed:
+
+- The tests of the direct session view, the shared controls and the shared text code,
+  `cargo nextest run --locked -p farhelm-gui --lib` with a filter, on a boat sandbox: 842 passed (run
+  b066a3fa-0e4b-4da2-af0a-74a1956fb0ed).
+- `cargo clippy --locked -p farhelm-gui --all-targets -- -D warnings`, `cargo fmt --all --check`,
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py`
+  and `python3 -B scripts/test-gui-agent.py` passed.
+
+Just before the last change to the app's code, which took one of the landing's fixes out again (commit e2bb6016):
+
+- The whole desktop app library suite, with the same `cargo nextest` command, in two halves on two boat sandboxes: 4937
+  passed in all (runs fa09cd5b-87e3-42db-9f27-0cf2a52030b6 and fea4550e-3fca-46ed-9f70-d3f5affd7b08). The 4 other tests
+  in the suite are ignored by design. It was not run again, because the last change only put one text function back to
+  what the executor had delivered.
+- The tests of the shared code that finds links in text, `cargo nextest run --locked -p farhelm-grid-model`: 139 passed
+  (run 16bc14ed-e7ba-4400-aec2-53b5a7b2b596).
+- `python3 scripts/check-gui-goldens.py` for every direct session scene, the tables included: all match their pictures
+  (run df078f07-0c38-4ec4-b5da-77388c42bc7d). Before the landing's fixes, every scene of the app matched (run
+  60e4b30b-474d-4ac4-a158-a702c046f987).
+
+The link tests and the pictures were not repeated either, because the last change touched only the column title that
+screen readers hear for each cell.
+
+After that last change to the app's code, but before a change to one test (commit a70d1ab7):
+`cargo clippy --locked --workspace --all-targets -- -D warnings` and
+`cargo clippy --locked -p farhelm --bins -- -D warnings` passed, on a boat sandbox. They were not repeated, because only
+that test changed afterwards, and the desktop app's own clippy run above covers it.
+
+Two of the landing's fixes to the tables taken out on purpose, to see their tests fail:
+
+- The fix for a scrollbar still being dragged when the session is dimmed: its test fails, as it should (run
+  a65a881d-3df0-4476-8ac9-50621dab795c).
+- The fix for links at a fractional display scale: my first test passed without it (run
+  6bc3482b-e979-4a59-8171-ec7d05f38a2d), so it proved nothing. I rewrote it to try tables at several places, at 150%.
+  The new one never finishes without the fix and is ended by the test runner's time limit (run
+  8515f9ba-c2fc-4a38-9c7a-a29479234b98), and passes with it (run bb3606f9-c9bb-4537-b5d6-f189e2063b1f). The same happens
+  at 125% and 175%.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's records are not edited, so they were left alone. This round's entries are clean.
+
+Skipped:
+
+- The helm, supervisor and end-to-end tests, because only the desktop app and the link code it uses changed.
+- A real trackpad, a Mac and a real screen reader, because the landing has none of them.
+- On-demand CI. Landing does not require it.
