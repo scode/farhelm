@@ -267,6 +267,7 @@ test:crates/farhelm-helm/src/ntfy_tests.rs::a_zero_grace_period_sends_at_once,
 test:crates/farhelm-helm/src/ntfy_tests.rs::the_grace_period_saves_within_its_bound,
 test:crates/farhelm-helm/src/ntfy_tests.rs::attention_keeps_a_held_alert_from_being_sent,
 test:crates/gui/farhelm-gui/src/session_pane/interaction_tests.rs::acting_inside_a_waiting_open_session_tells_the_helm,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::panning_a_reply_table_counts_as_attending_to_the_session,
 test:crates/farhelm-helm/src/attention.rs::only_acting_on_the_agent_counts_as_direct_attention
 
 ### R-Q43TG: When attention counts

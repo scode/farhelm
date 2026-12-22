@@ -171,6 +171,12 @@ fn path_tokens(text: &str) -> Vec<(usize, usize)> {
     found
 }
 
+/// Whether a line is short enough for [`text_links`] to look for links in it. A caller that shows a line in several
+/// pieces asks this about the whole line first, since each piece may be short enough.
+pub fn within_link_limit(line: &str) -> bool {
+    line.encode_utf16().take(MAX_TEXT_UNITS + 1).count() <= MAX_TEXT_UNITS
+}
+
 /// The web addresses and file paths in one line of plain text that has no terminal cells (a directly integrated agent's
 /// transcript row), as byte ranges with their kind, in text order: [`LinkKind::Text`] for a printed web address,
 /// [`LinkKind::Path`] for a printed path. Never [`LinkKind::Osc`]: plain text has no program hyperlinks.
@@ -188,7 +194,7 @@ fn path_tokens(text: &str) -> Vec<(usize, usize)> {
 /// This is recognition only, as everywhere in this crate: a web range still passes [`crate::web_target`] before a click
 /// opens it, and a path still needs the session's host to say what it names (R-F53V8).
 pub fn text_links(text: &str) -> Vec<(LinkKind, std::ops::Range<usize>)> {
-    if text.encode_utf16().take(MAX_TEXT_UNITS + 1).count() > MAX_TEXT_UNITS {
+    if !within_link_limit(text) {
         return Vec::new();
     }
     let web = crate::links::text_web_ranges(text);

@@ -20,7 +20,7 @@ use crate::{test_support, ticker};
 /// `{"kind": "interaction"}` with no age (sent at once) on the unordered lane. Everything sent is answered with
 /// success, so nothing waits behind it. Switch signals and trailing signals would fail the check; [`aged`] reads the
 /// latter.
-pub(super) fn interactions(fake: &mut FakeHelm) -> Vec<String> {
+pub(crate) fn interactions(fake: &mut FakeHelm) -> Vec<String> {
     aged(fake)
         .into_iter()
         .map(|(path, age)| {

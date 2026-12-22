@@ -96,6 +96,10 @@ linux/direct-agent-sending--dark.png 2be4ac48772dad4cb64d294bf2eee0da666eb09b
 linux/direct-agent-sending--light.png 10034cb0c860d6a4eee928929cac6bb6b963c1d6
 linux/direct-agent-sending-compact--dark.png 7e21f850da9342d4b41b51c9355083c7f1890903
 linux/direct-agent-sending-compact--light.png ce2fedd71afa7d977faec4dfb57bcd2f9df1b606
+linux/direct-agent-table--dark.png 53a43bee12d9c9cd8f9bed8bdadc984ba3b98a03
+linux/direct-agent-table--light.png e93ce0febcd56355646772c9f51c2d10e1949f7c
+linux/direct-agent-table-compact--dark.png 0056b2f44b318e87e9bb89ba51ab91f13a192811
+linux/direct-agent-table-compact--light.png 3a0ee653a3ad539f1211c2d373d90f7655c7f9ae
 linux/direct-agent-thinking--dark.png d7ce8de54096e37d595c14afffc69e573d78cd54
 linux/direct-agent-thinking--light.png 2ae7b88e356525503a7b6ce70cf0f8095f91b99f
 linux/direct-agent-thinking-compact--dark.png d3b3fb8a769d908e398b737c1d873f3977bf44f1

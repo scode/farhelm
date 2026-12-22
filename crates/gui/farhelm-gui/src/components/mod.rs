@@ -811,7 +811,6 @@ fn with_scroll_keys(
 /// Unlike any other stop, it doesn't take focus when it is pressed. It is part of what `region` shows, so a press on it
 /// is one on the region, and in the transcript that keeps the prompt editor ready to type in. Only if Tab had already
 /// focused it does a press leave focus there, as on any focused control.
-#[cfg_attr(not(test), expect(dead_code, reason = "tables aren't drawn yet"))]
 #[allow(
     clippy::too_many_arguments,
     reason = "the parts of scroll_stop_on plus what pans"

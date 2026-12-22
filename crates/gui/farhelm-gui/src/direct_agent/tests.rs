@@ -54,6 +54,8 @@ use crate::terminal::{CellMetrics, text_size};
 use crate::test_support::{self, advance, click, keys, settle};
 use crate::{focus, root};
 
+mod tables;
+
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
 /// The default pane in logical pixels, roomy enough for the rows here to fit without wrapping.

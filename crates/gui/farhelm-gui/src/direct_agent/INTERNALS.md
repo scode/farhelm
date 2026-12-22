@@ -21,10 +21,14 @@ links are found and followed.
   surviving calls across trims and snapshot cuts independently of drawer folds (exceptions after lost output in detail).
 - R-Q76YA: Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets; upward scroll clears);
   otherwise preserve the reader's row and count appended rows on `↓ N new lines`, excluding folds, expansion and
-  regrouping (gaps in detail).
+  regrouping (gaps in detail). Through table reflow keep the first surviving readable logical row below any pinned
+  heading at its pixel inset where possible. Count logical rows within a reply separately. Reclassification, delimiter
+  removal, wrapping and sticking are not new output. Panning never sets following.
 - R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping newest and shown startup notices,
   excluding waiting permission requests). Count rows lost from the grouped layout. Rebuild rows on generation bumps,
-  reusing unchanged index entries. Clock ticks leave generation, row identity and selection alone (detail).
+  reusing unchanged index entries. Clock ticks leave generation, row identity and selection alone (detail). Recompute
+  geometry separately from content. Panning redraws without rebuilding row content. Keep sparse rows sparse and retire
+  horizontal state with its table occurrence.
 
 **Focus**
 
@@ -33,7 +37,9 @@ links are found and followed.
 - R-7Q1B1: Transcript, permission details and the upload strip each have a named scroll stop; Shift+Tab from the editor
   reaches the transcript (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor. Fold rows, group
   headers, body toggles, link labels, shortened paths and the surface handle are not tab stops. Overflowing answers
-  scroll from their buttons even while busy. Only fully visible, presented options can answer.
+  scroll from their buttons even while busy. Only fully visible, presented options can answer. A reply table's controls
+  come before the transcript in forward Tab order and hand focus back to it when they disappear, and a table's stop
+  splits its axes (R-2ZY9Q).
 
 **The slash-command menu**
 
@@ -67,7 +73,10 @@ links are found and followed.
   name ahead of it, move it (detail).
 - R-NZ6AQ: Select whole rows and copy displayed sentences (including the whole line of a cut folded row), stats and
   visible times via tracked clipboard write (on a Mac from anywhere in the surface, unless a drawn, focused editor has
-  its own selection). Drop selection on rebuild, fold, going inert, or edits up to the last selected row (detail).
+  its own selection). Drop selection on rebuild, fold, going inert, or edits up to the last selected row (detail). Use
+  R-Z6HX9's table spelling across all cells, including offscreen ones. Selection keeps the usual metadata. Copy table
+  writes the complete retained table including headings without metadata through the same tracked writer. Neither reflow
+  nor an append below the selection changes it.
 
 **Links**
 
@@ -78,7 +87,10 @@ links are found and followed.
   click until the pointer moves. Clicks require one undisturbed primary press/release on the same link, with its
   disclosure visible when it has one. A clamped self-covering display is held back like a terminal's (R-8CCXS), and a
   refused click's explanation is raised above approval cards while its link is held back (cancellation, hold and tunnel
-  rules in detail).
+  rules in detail). Within tables recognize across styles only inside one cell, applying length limits to the original
+  line. Never link an altered target or fragment. Use clipped painted probes and require the whole target in view.
+  Discard stale hits, checks and presses on pan or reflow. Apply the toggle hold to links moved under the pointer by
+  table layout or pan, keeping ordinary vertical scroll hover refresh.
 
 ## Rules
 
@@ -233,15 +245,20 @@ in view; otherwise output never moves the reader.
 
 The pill counts the rows appended since the reader left the bottom: the model's rows plus the rows its trims dropped
 (`Transcript::trimmed_rows`), less the marker and the net rows fold changes added (`Transcript::fold_rows`), against
-that count when the bottom was last seen. Count the change in visual rows across the whole affected stretch. A single
-finish can fold a drawer and join two groups. Include every drawer for that call (R-5B6V2), changes to group folds and
-body expansion, and startup notices hidden on ready (R-20EX4). None is new output. Count a change of default on live
-finish only once, never again when a snapshot replays it.
+that count when the bottom was last seen. Leave out a delimiter that is still arriving, since its row goes away once it
+completes a table (R-PW8TS). Count the change in visual rows across the whole affected stretch. A single finish can fold
+a drawer and join two groups. Include every drawer for that call (R-5B6V2), changes to group folds and body expansion,
+and startup notices hidden on ready (R-20EX4). None is new output. Count a change of default on live finish only once,
+never again when a snapshot replays it.
 
 Keep the last layout's row positions per item in `SinceDraw`, tracking a group heading separately from the member's own
 rows. Keep the first surviving row at or below the top of the viewport at its previous pixel offset, allowing for a new
 trim marker. A trim, fold, regrouping, full-body toggle or change in a tool's row count must preserve that row even in
 the frame that hides startup notices above it.
+
+Through table reflow keep the first surviving readable logical row below any pinned heading at its pixel inset where
+possible. Count logical rows within a reply separately. Reclassification, delimiter removal, wrapping and sticking are
+not new output. Panning never sets following.
 
 Accepted gap on the move to ready: a snapshot rebuild has no matching layout to adjust, so a reattach whose snapshot
 first reports ready can move the reader's rows by the hidden notices' height.
@@ -276,7 +293,10 @@ test:tests.rs::distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one,
 test:tests.rs::hiding_startup_notices_above_a_reader_keeps_their_place,
 test:tests.rs::ready_and_a_trim_in_one_frame_keep_a_scrolled_up_readers_rows,
 test:transcript.rs::fold_changes_are_counted_apart_from_new_rows,
-test:transcript.rs::a_phase_change_that_hides_startup_notices_is_no_new_output
+test:transcript.rs::a_phase_change_that_hides_startup_notices_is_no_new_output,
+test:tests/tables.rs::panning_does_not_follow_new_output,
+test:tests/tables.rs::a_table_forms_when_its_delimiter_completes, test:tests/tables.rs::a_reattach_counts_no_delimiter,
+test:tests/tables.rs::a_table_that_rewraps_keeps_the_readers_place
 
 ### R-9AFFA: The bounded model and the row cache
 
@@ -309,13 +329,11 @@ resolution is applied, whether or not the surface is drawn then, so nothing of t
 its one record line among the bounded items and, after a rejection, the fact that its call was refused (R-F20D9), which
 goes once neither the call nor that line is retained.
 
-Laying out rows, building their host sentences and finding their links is the costly part of a frame. The model counts a
-generation that every change to the model's rows bumps (an applied event, a fold toggled, a trim), and the view lays its
-rows out again only when that generation moves. Even then the rows themselves are made again from the whole model, but a
-row equal to the row at the same index before keeps its sentence and link targets, which are made for that index, so
-while a reply streams only its last row's sentence is built and its links found again. Scrolling changes none of it;
-GPUI's own scroll handling redraws the view, so the view adds no notify of its own. The selection is dropped when the
-rows up to its last row change, since its indices would then name other rows.
+Laying out rows, building their host sentences and finding their links is the costly part of a frame. Model changes bump
+the row generation. Reuse sentences and link targets for unchanged entries at the same index. A completed delimiter can
+also change the preceding row. Recompute geometry separately from content. Panning redraws without rebuilding row
+content. Keep sparse rows sparse and retire horizontal state with its table occurrence. The selection is dropped when
+the rows up to its last row change, since its indices would then name other rows.
 
 Keep the timing metadata on the stable row. Format ages and elapsed times at draw time outside `RowCache`. A clock tick
 redraws the visible values without bumping `Transcript::generation`, changing row identity or clearing selection.
@@ -350,10 +368,13 @@ test:tests.rs::a_closed_surfaces_chips_are_hidden_while_it_is_inert, review
 
 ### R-7Q1B1: Keyboard scrolling
 
-The transcript, the text of a permission request and the upload strip hold nothing focusable, so each gets the component
-layer's scroll stop (R-A06TZ, R-KNSJK). The scroll keys scroll whichever has focus. "Permission details" scrolls the
-title and details together, leaving the answers in place. That way the user can read the whole request before answering,
-even when the editor and its warnings leave room for only part of it.
+Permission details and the upload strip have no focusable content. Keep the named Transcript stop even with controls
+inside. In forward Tab order put table controls in reading order before Transcript, with a named stop for each
+overflowing table (R-2ZY9Q) and a Copy table button for each complete table. Reveal keyboard focus clear of sticky
+content. Return to Transcript if the focused table control disappears and the surface still owns focus. Omit these stops
+and controls while inert. "Permission details" scrolls the title and details together, leaving the answers in place.
+That way the user can read the whole request before answering, even when the editor and its warnings leave room for only
+part of it.
 
 When shrinking the details still leaves too many answers to fit, the buttons scroll in their own region
 (`focus::scroll_region` with `scroll_from_controls`). Start a new request at the top. Tab and Shift+Tab reveal the
@@ -398,7 +419,11 @@ test:tests.rs::shift_tab_passes_the_permission_details_and_the_upload_strip_on_i
 test:tests.rs::shift_tab_passes_recording_controls_before_the_upload_strip,
 test:tests.rs::the_ask_bar_shows_the_whole_call_it_asks_about,
 test:tests.rs::a_reader_scrolled_up_stays_put_and_the_pill_counts_what_arrived,
-test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_transcript
+test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_transcript,
+test:tests/tables.rs::the_keyboard_reaches_and_pans_a_wide_table,
+test:tests/tables.rs::reaching_a_table_from_the_editor_keeps_the_readers_place,
+test:tests/tables.rs::focus_returns_to_the_transcript_when_a_table_fits,
+test:tests/tables.rs::an_inert_table_has_no_controls
 
 ### R-51AQN: The slash-command menu's lifecycle
 
@@ -897,6 +922,10 @@ row's timing metadata and the clock reading from the draw so a copy between tick
 disclosure marks, body rule and hover-only text. Write with `components::write_clipboard`, which counts the write
 (R-1JGRX).
 
+Use R-Z6HX9's table spelling across all cells, including offscreen ones, with `shown_text` giving each explicit cell.
+Selection keeps the usual metadata. Copy table writes the complete retained table including headings without metadata
+through the same tracked writer. Neither reflow nor an append below the selection changes it.
+
 On a Mac, the Edit menu's Copy and Cmd+C copy them from anywhere in the surface (R-C65ZF, R-KJ5VF). Either copies the
 editor's own text selection instead while the editor is drawn, holds focus and has text selected. A selection Kit kept
 in an editor that lost focus or is not drawn never takes precedence.
@@ -907,7 +936,8 @@ test:tests.rs::a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_
 test:tests.rs::a_selection_goes_when_the_rows_above_it_change,
 test:tests.rs::the_edit_menus_copy_copies_selected_rows_from_the_transcripts_stop,
 test:tests.rs::a_selection_left_in_a_hidden_editor_does_not_block_copying_the_rows,
-test:tests.rs::a_selection_left_in_an_unfocused_editor_does_not_block_copying_the_rows
+test:tests.rs::a_selection_left_in_an_unfocused_editor_does_not_block_copying_the_rows,
+test:tests/tables.rs::copy_table_copies_what_every_cell_shows, test:tests/tables.rs::a_selection_copies_whole_table_rows
 
 ### R-NFHM0: How a row's links are found and followed
 
@@ -920,15 +950,21 @@ a hover, check or click. Judge that from the painted layout. The ask bar's copy 
 The file name in a recording's header, open or closed, offers no link (R-MQKCY). It could resolve to another file in the
 session's directory. The full path inside is never shortened and links only as a whole, like an attachment row's.
 
+Within tables recognize across styles only inside one cell, applying length limits to the original line. Never link an
+altered target or fragment. Use clipped painted probes and require the whole target in view. Discard stale hits, checks
+and presses on pan or reflow. Apply the toggle hold to links moved under the pointer by table layout or pan, keeping
+ordinary vertical scroll hover refresh.
+
 A shortened path and a label that differs from its target are controls that reveal the line. No link may contain or
 touch either one. Never check or link a shortened path, even if its visible tail looks like a path on its own. A target
 spelled out in an opened line is a link only if the recognizer accepts all of it, apart from a `:line` suffix on a
 Markdown target. An attachment links only as one recognized path, with no suffix exception. Opening or closing a line or
-a tool call's drawer holds back whatever link lands under the pointer until the pointer moves. It gets no hover or
-check, and a click there does nothing, without a refusal. Neither a rebuild that draws the same link there nor a key
-press ends this hold. A different link that scrolling or new output brings there later responds as usual. This keeps the
-second click of a double-click from following a link the first click just moved into place. Otherwise, in an opened
-line, a click on a live link belongs to the link and a click anywhere else closes the line.
+a tool call's drawer, and a table's layout or pan, hold back whatever link lands under the pointer until the pointer
+moves. It gets no hover or check, and a click there does nothing, without a refusal. Neither a rebuild that draws the
+same link there nor a key press ends this hold. A different link that scrolling or new output brings there later
+responds as usual. This keeps the second click of a double-click from following a link the first click just moved into
+place. Otherwise, in an opened line, a click on a live link belongs to the link, a click on a table's address or path
+that is cut off does nothing, and a click anywhere else closes the line.
 
 The pointer is mapped to a link by the row's drawn text itself (`TextProbe`: the GPUI text layout of the last painted
 frame), never by measuring the monospace face, so wrapping and emphasis cannot shift a link from where it is drawn. A
@@ -938,8 +974,9 @@ belong to that hovered copy, so another copy of the same address gets its own di
 and rows rebuilt in place move text under a pointer that has not moved, so after every paint, while the pointer rests
 over the transcript with no press or selection drag under way, the hover is looked up again where the pointer is: a link
 that moved away loses its hover and its display, and one that moved under the pointer gains them unless opening or
-closing a line or a tool call's drawer put it there (R-Q76YA's scrolling is untouched). The same link found again keeps
-its hover, its check and any hold.
+closing a line or a tool call's drawer, or a table's layout or pan, put it there (R-Q76YA's scrolling is untouched). The
+same link found again keeps its hover, its check and any hold, except that all three go when the table under the pointer
+is panned or its columns change.
 
 A link click needs one primary press and its matching release on the same link. The press also starts a row selection.
 Another press or a release of a different button anywhere in the window cancels both the pending click and the
@@ -1005,7 +1042,9 @@ test:tests.rs::a_link_inside_escaped_text_stays_escaped_and_plain,
 test:tests.rs::a_tunnel_at_the_printed_byte_limit_needs_the_whole_encoded_display,
 test:tests.rs::a_shorter_serialization_cannot_qualify_an_overlong_link_for_a_tunnel,
 test:tests.rs::a_refused_loopback_address_stays_held_back_under_a_still_pointer,
-test:tests.rs::a_newer_file_status_replaces_a_link_refusal,
+test:tests.rs::a_newer_file_status_replaces_a_link_refusal, test:tests/tables.rs::a_panned_link_waits_for_the_pointer,
+test:tests/tables.rs::a_press_ends_when_its_table_is_panned,
+test:tests/tables.rs::a_table_elsewhere_leaves_a_link_alone,
 test:tests.rs::a_file_display_drawn_over_its_pointer_is_held_back_and_a_click_explains_why,
 test:tests.rs::a_link_refusal_is_raised_above_an_approval_card_while_the_link_is_held_back,
 test:tests.rs::the_link_hover_follows_rows_that_move_under_a_still_pointer,

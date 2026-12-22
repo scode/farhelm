@@ -1176,6 +1176,46 @@ fn track_raw<E: InteractiveElement>(element: E, handle: &FocusHandle) -> E {
     element.track_focus(handle)
 }
 
+/// Move the Tab stop `element`, which already tracks `handle`, behind the controls inside it. Of a stop and its
+/// contents, GPUI has the stop first.
+///
+/// A direct agent's transcript is such a stop, so that the controls in its rows don't come between it and the prompt
+/// editor (R-7Q1B1). So is a wide table in it, whose Copy table button is above its rows.
+///
+/// GPUI orders stops by when they are painted, and its tab indexes can't express this: they order a stop among all of
+/// the window's, and a tab group comes after every stop that is in none. So the element itself is painted as no stop,
+/// and an empty child painted last takes its place in the order.
+pub fn stop_after_contents<E: InteractiveElement + ParentElement>(
+    element: E,
+    handle: &FocusHandle,
+) -> E {
+    debug_assert!(handle.tab_stop, "only a Tab stop has a place in the order");
+    // Whether a handle is a stop is kept once for all its clones, and a clone takes over what is true as it is made. So
+    // the element's own clone is made while the handle is no stop, and stays one that isn't.
+    let element = track_raw(element, &handle.clone().tab_stop(false));
+    let handle = handle.clone().tab_stop(true);
+    element.child(
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, cx| {
+                // Painted without the prepaint that would also make it the element that keys go to and that assistive
+                // technology has as focused.
+                track_raw(gpui::div(), &handle).interactivity().paint(
+                    None,
+                    None,
+                    bounds,
+                    None,
+                    window,
+                    cx,
+                    |_, _, _| {},
+                );
+            },
+        )
+        .absolute()
+        .size_0(),
+    )
+}
+
 /// Record where `control` (of `kind`) was drawn this frame, and whether it held focus there.
 ///
 /// It is also the hook a pending [`focus_in_layer`] move waits on: when `control` is that move's target, the frame
@@ -1520,13 +1560,17 @@ const REVEAL_MARGIN: Pixels = px(3.);
 /// Scroll `region`, whose visible box is `view`, vertically by the least distance that puts `control` and
 /// [`REVEAL_MARGIN`] around it inside that box, as far as the region can scroll, and return how far the content moved
 /// (down is positive; zero when nothing changed). Both boxes are in the window's coordinates as they are now. A control
-/// taller than the region shows from its top, as in a browser. Every region opted in today scrolls vertically only, and
-/// the handle does not say which axes its container scrolls, so the horizontal offset is left alone.
+/// taller than the region shows from its top, as in a browser, unless it already fills the region: a table the reader
+/// is halfway down stays where it is when Tab reaches it. Every region opted in today scrolls vertically only, and the
+/// handle does not say which axes its container scrolls, so the horizontal offset is left alone.
 fn scroll_into_view(
     region: &ScrollHandle,
     view: Bounds<Pixels>,
     control: Bounds<Pixels>,
 ) -> Pixels {
+    if control.top() <= view.top() && control.bottom() >= view.bottom() {
+        return px(0.);
+    }
     let control = control.dilate(REVEAL_MARGIN);
     let shift = if control.top() < view.top() || control.size.height > view.size.height {
         view.top() - control.top()

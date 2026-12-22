@@ -867,6 +867,18 @@ static SCENES: &[Scene] = &[
         setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Commands, cx),
     },
     Scene {
+        name: "direct-agent-table",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Plans, cx),
+    },
+    Scene {
+        name: "direct-agent-table-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Plans, cx),
+    },
+    Scene {
         name: "buttons",
         size: (560., 152.),
         draw: buttons,
