@@ -455,3 +455,24 @@ if the recipe editor layout is already clear).
   splitting the Tensorlake handles back out.
 - **Decision (2026-12-22):** **Continue** (`Status: open`) with no new TODOs now. Wait until `recipe-maintenance`
   finishes landing before capturing and planning Wave 3.
+
+## Review of recipe-maintenance
+
+- **Landed PRs:** [#5917](https://github.com/scode/farhelm/pull/5917/changes),
+  [#5920](https://github.com/scode/farhelm/pull/5920/changes),
+  [#5921](https://github.com/scode/farhelm/pull/5921/changes).
+- **What was learned:** Editable display labels (up to 64 characters) alongside immutable recipe names, pre-delete and
+  refusal host lists, and non-billing smaller-disk saves with explicit readiness warnings and Rebuild snapshot guidance
+  complete all six planned Wave 2 pieces. Per-place recipe readiness held up cleanly for disk-too-small refusals across
+  Add host, New sandbox, and quick launch shortcuts while leaving container hosts unaffected. Recipe-aligned agent
+  selection stays in the brief pending trust and cost decisions for installing missing harnesses.
+- **Decision (2026-12-22):** **Continue** (`Status: open`). Capture two focused Wave 3 TODOs in `TODO.md`
+  (`## Plan follow-ups`) to plan together in one sitting as separate plans, keeping Wave 4 (Settings tabs, setup wizard,
+  exiting Experimental, and Add host's redundant SSH-key warning) and Wave 5 (credentials) in the brief until after Wave
+  3:
+  - **Wave 3: session launcher polish.** (`## Plan follow-ups`, remove the permanent `tl sbx ssh keys add` block in
+    favor of a Settings/setup link, restore `Save as template` for sandbox launches saving `(recipe, place)`, and
+    surface Tensorlake sandboxes in the launcher before setup is complete.)
+  - **Wave 3: provider-neutral template placement, CLI defaults, and latent launch cleanup.** (`## Plan follow-ups`,
+    replace binary `container_hosts` vs. `TensorlakeAccount` placement in templates, `last_container_host`, and agent
+    CLI `--container-host` defaults, and clean up the remaining latent admission/launch leaks.)

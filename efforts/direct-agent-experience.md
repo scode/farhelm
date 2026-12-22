@@ -1,6 +1,6 @@
 # Make a direct agent turn easy to follow
 
-Status: open
+Status: paused
 
 When I return to a session, I want to see what the agent is doing, who needs me and how long I've been waiting. Start
 with Antigravity (ACP). Once the basic experience works there, add direct Codex support to the same surface. Keep the
@@ -296,12 +296,19 @@ offscreen. A still image can't establish that the indicator keeps moving.
 
 ### Redraw CPU on long conversations
 
-**2026-12-22 (added during `direct-agent-pinned-spinner` review).** Every 4 Hz redraw currently rebuilds the entire
-direct-agent conversation. Measurements during `direct-agent-pinned-spinner` (in an optimized build with debug checks
-on) put the main thread at 72% of a core at 400 entries and 98% at about 8,000 entries even without moving dots — which
-also forced the spinner down from 10 Hz to 4 Hz. Rendering a single conversation should not consume that much CPU. Keep
-this inside the effort so we design a real architectural fix for direct-agent conversation redraws later (preserving
-screen-reader accessibility rather than dropping it behind a naive cache wrapper).
+**2026-12-22 (added during `direct-agent-pinned-spinner` review, updated during `direct-agent-reply-tables` review).**
+Every 4 Hz redraw currently rebuilds the entire direct-agent conversation, even for content scrolled out of view.
+Measurements during `direct-agent-pinned-spinner` (in an optimized build with debug checks on) put the main thread at
+72% of a core at 400 entries and 98% at about 8,000 entries even without moving dots — which also forced the spinner
+down from 10 Hz to 4 Hz. Measurements during `direct-agent-reply-tables` (optimized build, rough under host load) showed
+that Markdown tables amplify this by roughly 3× compared to the same text without a table: one redraw took ~26 ms for a
+40-row table (8 ms plain text), ~129 ms for 200 rows (44 ms plain text), ~0.86 s for 2,000 rows (0.27 s plain text), and
+~0.58 s for a mostly empty 512-column × 2,000-row table. Because the whole conversation redraws whenever anything
+changes (including the 4 Hz spinner), a table stays that expensive for as long as it remains in the conversation even
+after you scroll past it — causing scrolling stutter at hundreds of rows and falling behind during turns at thousands.
+Rendering a single conversation should not consume that much CPU. Keep this inside the effort so we design a real
+architectural fix for direct-agent conversation redraws (covering both long plain transcripts and large tables, while
+preserving screen-reader accessibility rather than dropping it behind a naive cache wrapper).
 
 ### How to judge the result
 
@@ -1523,3 +1530,26 @@ to the maintainer before planning it.
 - **Decision (2026-12-22):** **Continue** (`Status: open`) with no new TODOs now. Incorporate the direct-agent
   conversation redraw CPU problem into this effort to design an architectural fix later, let `direct-agent-reply-tables`
   finish and land, and then do the combined Mac walkthrough before planning direct Codex support.
+
+## Review of direct-agent-reply-tables
+
+- **Landed PRs:** [#5922](https://github.com/scode/farhelm/pull/5922/changes),
+  [#5924](https://github.com/scode/farhelm/pull/5924/changes),
+  [#5927](https://github.com/scode/farhelm/pull/5927/changes),
+  [#5928](https://github.com/scode/farhelm/pull/5928/changes),
+  [#5932](https://github.com/scode/farhelm/pull/5932/changes),
+  [#5933](https://github.com/scode/farhelm/pull/5933/changes),
+  [#5940](https://github.com/scode/farhelm/pull/5940/changes),
+  [#5951](https://github.com/scode/farhelm/pull/5951/changes).
+- **What was learned:** Antigravity (ACP) Markdown tables now render as aligned, horizontally pannable columns with
+  sticky headers, edge arrows, and whole-table TSV copy, completing every planned piece of the visual redesign phase.
+  Landing fixed fractional-scale Linux link hits, scrollbar drag leaks on session hide/dim, and two quadratic/per-cell
+  slow spots. Trackpad panning thresholds (`1.5×` sideways-to-down, `6 px` minimum) and allowing swipes started over
+  plain text to pan a table scrolling under the pointer remain synthetic guesses to judge on a real Mac trackpad. Large
+  tables also redraw ~3× slower than plain text (~129 ms at 200 rows, ~0.86 s at 2,000 rows, even when scrolled off
+  screen), compounding the existing full-conversation redraw CPU problem recorded under "Redraw CPU on long
+  conversations" above.
+- **Decision (2026-12-22):** **Pause** (`Status: paused`) with no new TODOs. Incorporate the large-table redraw numbers
+  into the brief's "Redraw CPU on long conversations" section so they are addressed together later, and pause here for
+  the combined Mac walkthrough with a real Antigravity session before planning a follow-up polish/redraw-CPU pass or
+  direct Codex support.

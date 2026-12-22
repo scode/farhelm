@@ -97,6 +97,19 @@ constraints and the larger designs that were rejected. Item numbers refer to it.
 
 ## Plan follow-ups
 
+- **Wave 3: session launcher polish.** Remove the permanent `tl sbx ssh keys add` registration command block from the
+  session launcher in favor of a Settings/setup link (preserving the registration-failure remedy), restore
+  `Save as template` in the launcher footer for sandbox launches saving `(recipe, place)`, and surface Tensorlake
+  sandboxes in the session launcher before setup is complete. From plan `recipe-maintenance`. Effort:
+  `efforts/disposable-environments-and-tensorlake-v1.md`.
+
+- **Wave 3: provider-neutral template placement, CLI defaults, and latent launch cleanup.** Replace binary
+  `container_hosts` vs. `TensorlakeAccount` placement in templates (`apply_template`),
+  `Preferences::last_container_host`, and the agent CLI's `--container-host` default (coordinating with v2
+  agent-requested hosts so the CLI changes once), and clean up the remaining latent admission/launch leaks
+  (`ProviderHandle::preflight_agent_launch`, `remove_host_for_agent` wording, and `probe_owned`'s synthetic-destination
+  / copied-state guard). From plan `recipe-maintenance`. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+
 - **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated
   on Antigravity advertising standard `sessionCapabilities.systemPrompt` append support. Keep sending
   `_meta.antigravity.systemPrompt.append` until then so instruction delivery never breaks; once Antigravity supports the
