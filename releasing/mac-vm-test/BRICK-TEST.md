@@ -176,6 +176,11 @@ eligible P2 and installer cleanup comes `p1-remote-mac` when in scope. Full runs
 for RC/stable P0, 3/4 through P1, 4/5 through P2, and 5/6 plus the number of selected historical upgrades. Dev follows
 RC. Explain any extra exchanges.
 
+Finish any assignment with the checkout that staged it. For F1–F19 check every gesture against its own receipt. Each
+needs three consecutive equal samples of the original Farhelm window after the marker. An unsettled window leaves the
+measurement unavailable. A settled contradiction fails the check. Stationary bounds can't establish what was clicked.
+Require the visual account as well.
+
 ### Preparing ahead
 
 Only one pair can receive product actions. The pool clones the in-scope disks from the stopped bases in plan order. Each

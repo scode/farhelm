@@ -19,6 +19,7 @@ import skydive_commands
 import trial
 from trial_guest import track_desktop
 from trial_lifecycle import require_owner
+from window_geometry import NoGestureEffect, require_frame_changes
 
 
 REPLY_LIMIT = 64 * 1024
@@ -103,6 +104,13 @@ def cross_check(action, facts, completed):
         frames = [completed[name]['frame'] for name in skydive_commands.FRAMES[:-1]]
         if frames + [facts['frame']] != facts['frames']:
             raise Refused('window measurements changed')
+    if action in skydive_commands.FRAMES:
+        if facts['desktop'] != completed['launch']['desktop']:
+            raise Refused('measured desktop changed since launch')
+        if action != skydive_commands.FRAMES[0]:
+            first = completed[skydive_commands.FRAMES[0]]['frame']
+            if facts['frame']['window_id'] != first['window_id']:
+                raise Refused('measured window changed since first marker')
 
 
 def reconcile(run, pair, steps):
@@ -128,7 +136,9 @@ def reconcile(run, pair, steps):
         if i >= len(order) or order[i] != action:
             return completed, failures, 'unexpected order of guest commands'
         facts = step['facts']
-        if step.get('ok') is not True:
+        # Even a failed final marker may contain a complete, contradictory
+        # trace. Check the individual samples before blaming the release.
+        if step.get('ok') is not True and not (action == skydive_commands.FRAMES[-1] and 'frames' in facts):
             if facts.get('product_failure'):
                 failures[action] = facts['product_failure']
             return completed, failures, f'{action} stopped: {step.get("error", "incomplete")}'
@@ -141,6 +151,19 @@ def reconcile(run, pair, steps):
                     raise Refused('staging evidence changed')
             skydive_commands.validate(run, pair, action, facts)
             cross_check(action, facts, completed)
+            if action == skydive_commands.FRAMES[-1]:
+                try:
+                    require_frame_changes(facts['frames'])
+                except RuntimeError as error:
+                    # A failed Finder delivery check can explain unchanged
+                    # bounds. It cannot explain a resize or a control move.
+                    visual = task.get('reply', {}).get('checks', {}).get('window-drag', {})
+                    if isinstance(error, NoGestureEffect) and visual.get('status') == 'blocked':
+                        return completed, failures, str(error)
+                    failures[action] = str(error)
+                    return completed, failures, f'{action} failed: {error}'
+                if step.get('ok') is not True:
+                    raise Refused('last window measurement did not complete')
             if action == 'select-update':
                 latest = facts['latest']
                 if 'latest_at_selection' not in entry:
@@ -155,7 +178,7 @@ def reconcile(run, pair, steps):
                 track_desktop(desktop, action, identity)
                 entry.update(desktop)
             completed[action] = facts
-        except (KeyError, TypeError, RuntimeError, ValueError) as error:
+        except (KeyError, TypeError, RuntimeError, ValueError, OverflowError) as error:
             return completed, failures, f'{action} evidence rejected: {error}'
     return completed, failures, None
 

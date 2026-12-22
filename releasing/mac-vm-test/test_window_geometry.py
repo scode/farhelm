@@ -9,7 +9,7 @@ import copy
 import unittest
 
 from test_guest_tester import PNG
-from window_geometry import calibrate, image_metadata, require_window_trace, select_frame
+from window_geometry import calibrate, image_metadata, require_samples, require_window_trace, select_frame, settle
 
 
 def observation():
@@ -32,6 +32,60 @@ def trace():
 
 class WindowGeometryTests(unittest.TestCase):
     """A plausible image or rectangle is insufficient without the whole same-window trace."""
+
+    def test_animated_zoom(self):
+        """Intermediate frames can repeat. Only the first three consecutive matches count."""
+        widths = iter([800, 810, 810, 910, 1024, 1024, 1024])
+
+        def query(request, deadline):
+            """Repeat a mid-animation size twice before reaching the zoomed size."""
+            value = observation()
+            value['windows'][0]['bounds']['Width'] = next(widths)
+            return dict(value, request=request)
+
+        proof = {}
+        proof['frame'] = settle(query, 'frame4', 101, None, proof, clock=lambda: 0, pause=lambda _: None)
+        require_samples('frame4', proof, 101)
+        self.assertEqual(proof['frame']['width'], 1024)
+        self.assertEqual([row['request'] for row in proof['samples']], ['frame4-4', 'frame4-5', 'frame4-6'])
+        # None of these corruptions changes the final, plausible rectangle.
+        for change in (dict(request='frame3-5'), dict(request='frame4-4'), dict(frame=dict(proof['frame'], pid=99)),
+                       dict(frame=dict(proof['frame'], height=float('nan')))):
+            damaged = copy.deepcopy(proof)
+            damaged['samples'][1].update(change)
+            with self.subTest(change=change), self.assertRaises((ValueError, RuntimeError)):
+                require_samples('frame4', damaged, 101)
+        with self.assertRaises(ValueError):
+            require_samples('frame4', proof, 202)
+        with self.assertRaises(ValueError):
+            require_samples('frame4', dict(proof, samples=proof['samples'][1:]), 101)
+
+    def test_no_settled_sample(self):
+        """Continuous motion must time out without accepting the last observed rectangle."""
+        elapsed = [0]
+
+        def query(request, deadline):
+            """Every interval changes the position, even as the deadline approaches."""
+            value = observation()
+            value['windows'][0]['bounds']['X'] += sum(elapsed)
+            return dict(value, request=request)
+
+        proof = {}
+        with self.assertRaisesRegex(RuntimeError, 'did not settle'):
+            settle(query, 'frame5', 101, None, proof, clock=lambda: sum(elapsed), pause=elapsed.append)
+        self.assertAlmostEqual(sum(elapsed), 2)
+        self.assertEqual(len(proof['samples']), 3)
+        self.assertNotIn('frame', proof)
+
+    def test_lost_window_during_settling(self):
+        """A second window cannot replace the first, even halfway through the initial marker."""
+        initial, other = observation(), observation()
+        other['windows'][0]['window_id'] += 1
+        for value, reason in ((other, 'absent'), (dict(observation(), windows=[]), 'absent'),
+                              (dict(observation(), request='frame1-0'), 'stale')):
+            with self.subTest(value=value), self.assertRaisesRegex(RuntimeError, reason):
+                replies = iter([dict(initial, request='frame1-0'), {'request': 'frame1-1', **value}])
+                settle(lambda *_: next(replies), 'frame1', 101, None, {}, clock=lambda: 0, pause=lambda _: None)
 
     def test_native_image_dimensions_use_bytes_not_a_display_scale_guess(self):
         """The native provider's image can have a different scale from the virtual display's reported pixels."""

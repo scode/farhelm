@@ -1,7 +1,9 @@
 """Exercise the commands independently of release verdicts and any real guest."""
 
+import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -10,6 +12,7 @@ from checkpoint_contract import REMOTE_MAC_PASS
 from guest_operations import Operations
 import skydive_commands as sky
 import trial_commands as commands
+from test_window_geometry import observation, trace
 from trial_guest import INSTALLER, UPDATER
 
 
@@ -124,6 +127,80 @@ class Commands(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'out of sequence'):
                     commands.advance(root, state, 'frame')
                 self.assertEqual(probe.call_count, 19)
+
+    def test_frame_driver_lifetime(self):
+        """Two marker commands share one child. Stopping early must release it by EOF."""
+        desktop = dict(pid=101, start='earlier')
+        ops = Mock(task=dict(pass_id='fresh'), context=dict(skydive=['window-drag'], candidate='v1.2.3'))
+        ops.version.return_value = dict(installed='1.2.3', bundle='1.2.3', cli=dict(stdout='farhelm 1.2.3'),
+                                        running_versions=['1.2.3'], desktop_pids=[101])
+        state = dict(trial_desktop=desktop)
+        # Exercise real pipes with a fictional window server. Each fresh
+        # observation echoes the request just as the Swift helper does.
+        program = """import json, sys
+value = json.loads(sys.argv[1])
+print('ready', flush=True)
+for request in sys.stdin:
+    if request.startswith('frame2-'):
+        value['windows'][0]['bounds']['X'] = 197
+    print(json.dumps(dict(value, request=request.strip())), flush=True)
+"""
+        children = []
+        spawn = subprocess.Popen
+
+        def substitute(argv, **options):
+            """Use the driver's actual pipe configuration and keep the child for the exit assertion."""
+            self.assertEqual(argv[-2:], ['--serve', '101'])
+            child = spawn([sys.executable, '-B', '-c', program, json.dumps(observation())], **options)
+            children.append(child)
+            return child
+
+        with (patch.object(commands, 'desktop', return_value=desktop),
+              patch.object(subprocess, 'Popen', side_effect=substitute), sky.frame_sampler()):
+            self.assertFalse(children)
+            for marker, x in [('frame1', 112), ('frame2', 197)]:
+                facts = {}
+                sky.probe(ops, state, marker, facts)
+                self.assertEqual(facts['proof']['frame']['x'], x)
+                self.assertEqual(len(children), 1)
+                self.assertIsNone(children[0].poll())
+        self.assertEqual(children[0].returncode, 0)
+
+    def test_partial_frame_response_and_stuck_helper(self):
+        """A partial line is no measurement. A child ignoring EOF must be killed and reaped."""
+        child = Mock()
+        child.stdout.read.side_effect = [b'ready\n', b'{"unfinished"']
+        child.wait.side_effect = subprocess.TimeoutExpired('swift', 2)
+        with (patch.object(subprocess, 'Popen') as spawn,
+              patch.object(sky.select, 'select', side_effect=[([1], [], []), ([1], [], []), ([], [], [])])):
+            spawn.return_value.__enter__.return_value = child
+            with self.assertRaises(subprocess.TimeoutExpired) as error:
+                with sky._swift(101) as query:
+                    query('frame1-0', float('inf'))
+            self.assertIsInstance(error.exception.__context__, TimeoutError)
+            child.stdin.close.assert_called_once()
+            child.kill.assert_called_once()
+            spawn.return_value.__exit__.assert_called_once()
+
+    def test_settled_wrong_geometry(self):
+        """An intermediate control move still fails after the window returns to its prior position."""
+        desktop = dict(pid=101, start='earlier')
+        ops = Mock(task=dict(pass_id='fresh'), context=dict(skydive=['window-drag'], candidate='v1.2.3'))
+        ops.version.return_value = dict(installed='1.2.3', bundle='1.2.3', cli=dict(stdout='farhelm 1.2.3'),
+                                        running_versions=['1.2.3'], desktop_pids=[101])
+        frames = [row['observation']['frame'] for row in trace()]
+        frames.extend([frames[-1]] * 8)
+        frames[8]['x'] += 3
+        facts = {}
+        state = dict(trial_desktop=desktop, frames=frames)
+        restored = observation()
+        restored['windows'][0]['bounds'].update(X=137, Y=76)
+        with (patch.object(commands, 'desktop', return_value=desktop), patch.object(sky, '_swift') as helper,
+              self.assertRaisesRegex(RuntimeError, 'control interaction')):
+            helper.return_value.__enter__.return_value.side_effect = lambda request, _: dict(restored, request=request)
+            sky.probe(ops, state, 'frame19', facts)
+        self.assertEqual(frames[-1], frames[6])
+        self.assertEqual(facts['proof']['frames'], frames)
 
     def test_p2_stage(self):
         """The second assignment must still be operating on the installer pair's candidate."""

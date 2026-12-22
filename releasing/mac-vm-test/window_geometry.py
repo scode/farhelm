@@ -9,6 +9,7 @@ import base64
 import hashlib
 import math
 import struct
+import time
 
 
 def image_metadata(value, sequence):
@@ -56,15 +57,75 @@ def select_frame(value, process_ids, pinned=None):
     if len(windows) != 1:
         raise RuntimeError('the original owned native window is absent or ambiguous')
     window = windows[0]
-    if type(window['window_id']) is not int or window['window_id'] <= 0:
-        raise RuntimeError('native window identity is invalid')
     bounds = window['bounds']
     coordinates = [bounds[key] for key in ('X', 'Y', 'Width', 'Height')]
+    frame = {'window_id': window['window_id'], 'pid': window['pid'],
+             **dict(zip(('x', 'y', 'width', 'height'), coordinates))}
+    require_frame(frame)
+    return frame
+
+
+def require_frame(frame):
+    """Apply the same geometry checks to a native selection and a retained Skydive sample."""
+    if (not isinstance(frame, dict)
+            or any(type(frame[key]) is not int or frame[key] <= 0 for key in ('window_id', 'pid'))):
+        raise RuntimeError('native window identity is invalid')
+    coordinates = [frame[key] for key in ('x', 'y', 'width', 'height')]
     if (any(type(number) not in (int, float) or not math.isfinite(number) for number in coordinates)
             or coordinates[2] <= 0 or coordinates[3] <= 0):
         raise RuntimeError('native window bounds are not finite positive geometry')
-    return {'window_id': window['window_id'], 'pid': window['pid'],
-            **dict(zip(('x', 'y', 'width', 'height'), coordinates))}
+
+
+# Skydive's button tells us which gesture to measure. The guest asks
+# for fresh geometry only during this bounded interval after the click.
+MATCHES = 3
+SAMPLE_INTERVAL = 0.06
+SETTLE_SECONDS = 2
+MAX_SAMPLES = math.ceil(SETTLE_SECONDS / SAMPLE_INTERVAL)
+
+
+def settle(query, action, pid, pinned, proof, *, clock=time.monotonic, pause=time.sleep):
+    """Give zoom and restore time to finish. Never wait for a *particular* result.
+
+    Sample only after an explicit marker. Keep the three most recent
+    observations even on failure. Once the window holds still for two
+    60 ms intervals, the gesture oracle must judge those bounds.
+    """
+    samples = proof['samples'] = []
+    deadline = clock() + SETTLE_SECONDS
+    for index in range(MAX_SAMPLES):
+        if clock() >= deadline:
+            break
+        request = f'{action}-{index}'
+        value = query(request, deadline)
+        if value.get('request') != request or clock() >= deadline:
+            raise RuntimeError('missing or stale window measurement')
+        frame = select_frame(value, {pid}, pinned)
+        pinned = frame
+        samples.append(dict(request=request, frame=frame))
+        del samples[:-MATCHES]
+        if len(samples) == MATCHES and all(row['frame'] == frame for row in samples):
+            return frame
+        pause(min(SAMPLE_INTERVAL, max(0, deadline - clock())))
+    raise RuntimeError('window did not settle')
+
+
+def require_samples(action, facts, pid):
+    """A final rectangle alone cannot establish that this marker had settled."""
+    frame, samples = facts['frame'], facts['samples']
+    require_frame(frame)
+    if frame['pid'] != pid or not isinstance(samples, list) or len(samples) != MATCHES:
+        raise ValueError('missing owned window measurements')
+    first = samples[0]['request']
+    if not isinstance(first, str) or not first.startswith(action + '-'):
+        raise ValueError('wrong window marker')
+    start = int(first.removeprefix(action + '-'))
+    if not 0 <= start <= MAX_SAMPLES - MATCHES:
+        raise ValueError('unexpected window sample number')
+    for index, row in enumerate(samples, start):
+        require_frame(row['frame'])
+        if row['request'] != f'{action}-{index}' or row['frame'] != frame:
+            raise ValueError('missing or unsettled window measurement')
 
 
 def calibrate(frame, image, previous=None):
@@ -111,6 +172,10 @@ The native event stream separately proves the gestures and image provenance.
     require_frame_changes(states[:6] + [row['frame'] for row in owned[control_start:]])
 
 
+class NoGestureEffect(RuntimeError):
+    """Unchanged bounds alone can't distinguish a lost gesture from an app bug."""
+
+
 def require_frame_changes(states):
     """Check window-server facts common to operator and native evidence.
 
@@ -125,12 +190,23 @@ def require_frame_changes(states):
         """Compare window-server coordinates with only floating-point representation tolerance."""
         return all(math.isclose(left[key], right[key], abs_tol=0.000001, rel_tol=0) for key in keys)
     rectangle = ('x', 'y', 'width', 'height')
+    # Defer unchanged gestures until we've ruled out independent evidence
+    # of a regression (e.g. a control interaction moving the window).
+    unchanged = False
     for before, after in ((states[0], states[1]), (states[1], states[2])):
-        if same(before, after, ('x', 'y')) or not same(before, after, ('width', 'height')):
+        unchanged |= same(before, after, rectangle)
+        if not same(before, after, ('width', 'height')):
             raise RuntimeError('title-bar drag did not move the same-sized window')
     for before, zoomed, restored in ((states[2], states[3], states[4]), (states[4], states[5], states[6])):
+        if same(before, zoomed, rectangle) or same(zoomed, restored, rectangle):
+            # Losing just one toggle reverses the meaning of every
+            # subsequent double-click. Stationary controls still count.
+            unchanged = True
+            break
         if zoomed['width'] * zoomed['height'] <= before['width'] * before['height'] or not same(before, restored, rectangle):
             raise RuntimeError('title-bar zoom did not enlarge and restore the prior frame')
     baseline = states[6]
     if any(not same(row, baseline, rectangle) for row in states[6:]):
         raise RuntimeError('a control interaction moved or resized the window')
+    if unchanged:
+        raise NoGestureEffect('title-bar gesture had no effect')
