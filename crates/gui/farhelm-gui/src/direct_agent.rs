@@ -12,7 +12,7 @@
 //! - **The transcript model** (`transcript`): a pure model of what the stream's events add up to, and the flat rows
 //!   it lays them out as. No GPUI, so its folding, layout and escaping boundaries are tested without a window.
 //! - **The tables** (`table`): where a reply's pipe tables and their cells are, read from the reply's text alone. How
-//!   wide their columns are is `columns`.
+//!   wide their columns are is `columns`, and how far a table that doesn't fit is panned is `pan`.
 //! - **The view** ([`DirectAgentView`], `view`): the stream's owner and the surface itself. It shares the terminal's
 //!   stream client (one state machine over two codecs) and the terminal's stream notices
 //!   ([`crate::terminal::chrome`]), so an outage reads the same on either surface.
@@ -26,6 +26,8 @@
 #[cfg_attr(not(test), expect(dead_code))]
 mod columns;
 mod links;
+#[cfg_attr(not(test), expect(dead_code))]
+mod pan;
 mod slash;
 #[cfg_attr(not(test), expect(dead_code))]
 mod table;
