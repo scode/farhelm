@@ -230,7 +230,8 @@ test:crates/farhelm-supervisor/src/service/core.rs::a_retry_whose_directory_was_
 Beyond R-75ND8 (Restart resumes the session's own conversation): the agent relay has no selector for a different
 conversation. The exceptions are named Restart with (R-RG0ME) and a Claude Restart whose reported transcript does not
 exist, which runs the start command instead (R-0ZB62, R-KFY26) unless that start command fails the pre-stop checks
-(R-3NW63). Grok Build 2.x can itself open a new conversation after a visible lookup failure (R-75ND8).
+(R-3NW63). Grok Build 2.x can itself open a new conversation after a visible lookup failure (R-75ND8). R-Q6EV7's older
+launches with a bare `--` in Custom flags don't resume either.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_restart_runs_the_filled_resume_command, review
 

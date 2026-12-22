@@ -39,6 +39,15 @@ where a later entry describes one of those decisions at more length, it repeats 
   has checked the host, so an Enter pressed just after one appeared went ahead. R-YNKQ8 listed setup and uninstall among
   the confirmations that start on the confirming button, while R-DJG9G said that questions arriving later start on their
   harmless answer; source: the maintainer's second planning page of 2026-12-22 for the `act-on-shown-frame` plan.
+- 2026-12-22 (R-RA9ED, R-V0VJX, R-Q6EV7, R-75ND8, R-3XDE5, R-3VMY2, R-NWSAY, R-T7RS3, R-EM332, R-HDBQ0): On the planning
+  page of the `helm-hosts-and-launch-gaps` plan the maintainer accepted that existing sessions whose Custom flags
+  contain a bare `--` aren't repaired. Farhelm used to save its own arguments after that `--`, where the agent reads
+  them as plain text. Codex sessions saved like that, and copies of their stored command, keep running without
+  `--no-daemon` and without the effort, trust and API endpoint Farhelm's per-session profile carries. Claude, Codex,
+  Muse and OMP sessions saved like that never report their conversation, and Restart doesn't resume one captured before
+  Restart with saved such a launch, because the agent reads the selector as plain text too. For the same reason Restart
+  doesn't resume Antigravity (TUI) sessions saved before #5021, although those can report their conversation. New
+  launches put the arguments before the `--`.
 - 2026-12-22 (R-ZASES): the maintainer chose to correct the folder-trust help in Settings and to pin what it must
   disclose. A plain-language rewrite had shortened it to say that restarting a session keeps its trust choice and that
   sandbox sessions trust their folder. Restart with and sandboxes created with Add host follow the switch, so both were

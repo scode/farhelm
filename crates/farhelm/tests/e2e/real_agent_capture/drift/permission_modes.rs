@@ -122,7 +122,7 @@ async fn check_mode(profile: &Harness, harness: LaunchHarness, mode: &Mode) -> D
         workspace_trust: profile.trust_at_launch.then_some(true),
     };
     with_drift_supervisor(profile, selection, None, async |env, launch| {
-        require_words(
+        require_start_words(
             &launch.start_argv().map_err(anyhow::Error::msg)?,
             mode.words,
         )?;
@@ -181,8 +181,8 @@ fn reads_non_yolo_footer(harness: LaunchHarness) -> bool {
     }
 }
 
-/// A Custom launch ending in a bare `--`, for a CLI that reads `--` as the end of its options: anything Restart adds
-/// after it would be taken as an operand, so the conversation option has to stay before it.
+/// A Custom launch ending in a bare `--`, which ends the CLI's options: anything Restart adds after it would be taken
+/// as an operand, so the conversation option has to stay before it.
 struct DelimitedCustom {
     /// The Custom words to launch, ending in `--`.
     words: &'static [&'static str],
@@ -190,7 +190,8 @@ struct DelimitedCustom {
     selector: &'static str,
 }
 
-/// The harnesses whose CLI ends its options at `--` get a second Custom launch that ends in one.
+/// The harnesses that get a second Custom launch ending in `--`. Only Antigravity has such a live case, although every
+/// agent that offers Custom ends its options there (R-72T7N).
 #[warn(clippy::wildcard_enum_match_arm)]
 fn delimited_custom(harness: LaunchHarness) -> Option<DelimitedCustom> {
     use LaunchHarness::*;
@@ -275,9 +276,33 @@ fn require_words(argv: &[String], words: &[&str]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// For a CLI whose `--` ends its option list (Antigravity's does), independent checks for the Custom option words and
-/// the delimiter leave space for the conversation selector between them while rejecting a selector that would be
-/// parsed as an operand.
+/// Check a composed start command for the mode's words, whichever harness it is for. A new launch puts
+/// `{farhelm_args}` before a bare `--` in Custom flags (R-DHX8N), so words containing one are not a single run there:
+/// the option words before the `--` have to stand before the command's, and the words from it on have to end the
+/// command.
+fn require_start_words(argv: &[String], words: &[&str]) -> anyhow::Result<()> {
+    let Some(marker) = words.iter().position(|word| *word == "--") else {
+        return require_words(argv, words);
+    };
+    let (options, tail) = words.split_at(marker);
+    let boundary = argv
+        .iter()
+        .position(|word| word == "--")
+        .ok_or_else(|| anyhow::anyhow!("the start command dropped Custom's -- marker: {argv:?}"))?;
+    require_words(&argv[..boundary], options)?;
+    anyhow::ensure!(
+        argv[boundary..]
+            .iter()
+            .map(String::as_str)
+            .eq(tail.iter().copied()),
+        "expected the start command to end in {tail:?}: {argv:?}"
+    );
+    Ok(())
+}
+
+/// For a harness with a live case ending in `--` (only Antigravity's, though every agent that offers Custom ends its
+/// options there, R-72T7N), independent checks for the Custom option words and the delimiter leave space for the
+/// conversation selector between them while rejecting a selector that would be parsed as an operand.
 fn require_resume_words(
     harness: LaunchHarness,
     argv: &[String],
@@ -439,6 +464,25 @@ fn permission_modes_check_every_footer_the_supervisor_reads() {
     }
     // The premise that the loop reached the readers at all.
     assert!(!checked.is_empty(), "the supervisor reads no footer");
+}
+
+/// The launcher puts `{farhelm_args}` right before Custom's `--`. The live check has to accept that, or the next live
+/// run fails on a correct command, and still has to catch a command that lost the `--` or carries an option behind it,
+/// where the CLI would read it as text.
+#[farhelm_testtrace::test]
+fn antigravity_start_words_allow_farhelm_args_before_the_delimiter() {
+    let check = |words: &[&str]| {
+        let argv = words
+            .iter()
+            .map(|word| (*word).to_owned())
+            .collect::<Vec<_>>();
+        require_start_words(&argv, &["--settings", "{}", "--"])
+    };
+    let slot = farhelm_proto::session_launch::FARHELM_ARGS_PLACEHOLDER;
+    assert!(check(&["agy", "--settings", "{}", slot, "--"]).is_ok());
+    assert!(check(&["agy", "--settings", "{}", slot]).is_err());
+    assert!(check(&["agy", "--settings", "{}", "--", slot]).is_err());
+    assert!(check(&["agy", slot, "--", "--settings", "{}"]).is_err());
 }
 
 /// Antigravity may insert the selector between the retained settings and the boundary. Moving either option after

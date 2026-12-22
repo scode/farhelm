@@ -52,3 +52,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   harness-reserved options R-QTED7 refuses. R-CDEEH now says that the supervisor reads the stored selection wherever its
   own work needs it, which from then on includes Codex's effort and trust; the supervisor already read it before
   (wrapper prefix, direct-agent mode and model, permission normalization), so no obligation changed.
+- 2026-12-22 (R-EC7RJ): the `helm-hosts-and-launch-gaps` plan made a bare `--` in Custom flags end the options on every
+  harness, not only Antigravity (TUI) and Grok Build 2.x, and put `{farhelm_args}` before it (R-72T7N).

@@ -94,8 +94,8 @@ run. The map of where each per-harness answer lives is the module docs of
   custom endpoint a recipe or SSH host selects in a per-launch profile the shim writes before exec, only when non-empty;
   argv holds only `--no-daemon`, `--dangerously-bypass-hook-trust`, `--enable hooks` and `--profile <name>`.
 - R-FMHBT: Every spawn re-expands the stored `{farhelm_args}`, so an existing Codex agent session or declared-Codex
-  command session (excluding legacy sessions, R-89EZQ) gains `--no-daemon` at its next start, restart or resume; a
-  running process keeps its old command.
+  command session (not legacy sessions, R-89EZQ; see R-RA9ED) gains `--no-daemon` at its next start, restart or resume;
+  a running process keeps its old command.
 - R-Y307A: A Goose resume carries no reporter argument, because Goose persists its reporter in the conversation;
   `FARHELM_GOOSE_REPORTER_ENABLED` switches that reporter through the environment, R-SRHNS's one named exception.
 - R-1555T: A custom agent uses the generic screen reader and gets no injected arguments or hook assets.

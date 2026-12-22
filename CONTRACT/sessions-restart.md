@@ -16,10 +16,11 @@ part.
 
 - R-75ND8: Restart relaunches the agent in the same working directory and resumes the session's own conversation; it
   always preserves the conversation, except R-KFY26's missing Claude transcript and R-X7AK4 (accepted tracking gaps:
-  R-BPTZ2, R-J0AV3, R-GC9N8, R-WB6GW, R-T7RS3; evidence loss: R-XH7Z4).
+  R-BPTZ2, R-J0AV3, R-GC9N8, R-WB6GW, R-T7RS3, and R-Q6EV7's older launches with a bare `--` in Custom flags; evidence
+  loss: R-XH7Z4).
 - R-3XDE5: Restart is offered only when Farhelm knows the agent type, has captured the conversation and can resume it;
   otherwise Restart is unavailable, never a fresh start or another command (only R-KFY26 runs a fresh command, see also
-  R-X7AK4).
+  R-X7AK4 and R-Q6EV7's older launches).
 - R-KFY26: When Claude's reported transcript file is missing after stop, Restart runs the start command and clears
   capture silently (R-XV9Y4) — the only case Restart runs a fresh command (see R-X7AK4; named/bare-ID/pre-stop
   exceptions in detail).
@@ -71,7 +72,7 @@ part.
   matching conversation and transcript it selected if a clear completes after that decision. It still refuses a mismatch
   already visible at the decision.
 - R-Q6EV7: A new conversation Farhelm never learns of, leaving it undiscoverable long term, is a defect, except where an
-  accepted gap names it (R-WB6GW, R-T7RS3).
+  accepted gap names it (R-WB6GW, R-T7RS3, and older launches with a bare `--` in Custom flags, in detail).
 - R-J0AV3: When tracking silently stops updating under a recorded conversation, resuming that conversation is an
   accepted consequence of the underlying bug, not a separate defect.
 - R-GC9N8: A conversation learned just before an OS crash or power loss may be forgotten; Restart may then have nothing
@@ -80,7 +81,7 @@ part.
 **Conversation identity**
 
 - R-3VMY2: For agents with conversation-identity integration, Restart resumes exactly the conversation captured for that
-  session, even when sessions share a working directory (exceptions in R-KFY26 and R-X7AK4).
+  session, even when sessions share a working directory (exceptions in R-KFY26, R-X7AK4 and R-Q6EV7's older launches).
 - R-4JAN2: Conversation-identity integration is required for Claude Code, Codex, Goose, Pi, Muse, Grok, Antigravity
   (TUI) and the directly integrated harnesses (Antigravity (ACP)), subject to the accepted gaps in this part and the
   harness parts.
@@ -149,7 +150,8 @@ part.
 - R-0ASFV: The capture-evidence allowance of R-XH7Z4 never permits turning a valid Resume offer into a fresh launch, or
   silently substituting another conversation.
 - R-NWSAY: Historical captures are never rewritten to look proven, and Resume is never silently turned into a fresh
-  start. Only R-KFY26's missing Claude transcript makes Farhelm run a fresh command. R-X7AK4 is visible.
+  start (accepted exception: R-Q6EV7's older launches). Only R-KFY26's missing Claude transcript makes Farhelm run a
+  fresh command. R-X7AK4 is visible.
 
 ## Rules
 
@@ -158,8 +160,8 @@ part.
 R-3VMY2 says exactly which conversation that is. Restart always means the conversation is preserved. A Claude session
 whose reported transcript does not exist has nothing to resume and starts fresh (R-KFY26). Grok Build 2.x itself can
 open a new conversation after a visible failure (R-X7AK4). The accepted tracking gaps under which Restart may resume an
-earlier conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8, R-WB6GW and R-T7RS3; R-XH7Z4 only lets capture evidence go
-once the session cannot resume, bounded by R-0ASFV.
+earlier conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8, R-WB6GW, R-T7RS3 and R-Q6EV7's older launches with a bare
+`--` in Custom flags; R-XH7Z4 only lets capture evidence go once the session cannot resume, bounded by R-0ASFV.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_restart_runs_the_filled_resume_command,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_interrupted_hook_reported_session_resumes_its_conversation
@@ -170,8 +172,8 @@ Restart is offered for an agent launch of an agent type with conversation report
 such an agent type and opted into Resume. When Farhelm knows it cannot resume, Restart is unavailable rather than
 starting fresh or running some other command; Replace or Replace with is how such a session starts over. A Restart that
 silently loses the conversation is a bug, not a fallback, apart from the accepted cases R-BPTZ2, R-J0AV3, R-GC9N8,
-R-WB6GW and R-T7RS3 name. Only R-KFY26 runs a fresh command. Grok Build 2.x may itself open a new conversation after a
-visible failure (R-X7AK4).
+R-WB6GW and R-T7RS3 name, and R-Q6EV7's older launches with a bare `--` in Custom flags. Only R-KFY26 runs a fresh
+command. Grok Build 2.x may itself open a new conversation after a visible failure (R-X7AK4).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::only_a_resume_offer_relaunches,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_restart_offer_reflects_exactly_what_could_honestly_be_run
@@ -367,6 +369,13 @@ to (a structured launch's wrapper that runs Codex with its own home in a contain
 which is not probed — that uses a home other than the login shell's `$CODEX_HOME` or `$HOME/.codex`, such as inline
 `CODEX_HOME=`, a `PATH` wrapper that changes `CODEX_HOME`, or another program).
 
+A Claude, Codex, Muse or OMP launch saved before Farhelm put its arguments ahead of a bare `--` in Custom flags
+(R-DHX8N) is also an accepted exception, as are copies of the stored command. The agent reads the reporting arguments
+and the conversation selector there as plain text. So Farhelm never learns a conversation such a launch starts, and
+Restart doesn't resume one captured before Restart with saved the launch. An Antigravity (TUI) launch saved while
+Farhelm still put its conversation selector after the `--` is an accepted exception to resuming too: its conversation
+can be learned, but Restart doesn't resume it.
+
 enforced_by: review
 
 ### R-J0AV3: Tracking that silently stops
@@ -385,10 +394,10 @@ enforced_by: review
 ### R-3VMY2: Restart resumes the session's own conversation
 
 The supervisor captures which agent conversation belongs to each session, and Restart resumes exactly that conversation
-(for example `claude --resume <conversation-id>`). The exceptions are R-KFY26 and R-X7AK4. After a Linux host reboot its
-sessions show as Interrupted, and resuming one restores that session's own conversation, not just the most recent one in
-its directory. Two Claude Code sessions in one directory, both restarted, each resume their own conversation, and so do
-two Codex sessions.
+(for example `claude --resume <conversation-id>`). The exceptions are R-KFY26, R-X7AK4 and R-Q6EV7's older launches with
+a bare `--` in Custom flags. After a Linux host reboot its sessions show as Interrupted, and resuming one restores that
+session's own conversation, not just the most recent one in its directory. Two Claude Code sessions in one directory,
+both restarted, each resume their own conversation, and so do two Codex sessions.
 
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_reported_identity_is_offered_for_resume,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_interrupted_session_resumes_its_conversation_in_a_fresh_terminal,
@@ -632,7 +641,9 @@ enforced_by: review
 
 A historical capture's ownership version is never upgraded to look proven. R-KFY26's missing Claude transcript is
 outside this rule: with the reported file gone there is no Resume to turn into anything, so Restart starts fresh,
-without telling the user, and that is the only case in which Farhelm runs a fresh command. R-X7AK4 is visible.
+without telling the user, and that is the only case in which Farhelm runs a fresh command. R-X7AK4 is visible. R-Q6EV7's
+older launches with a bare `--` in Custom flags are an accepted exception: Farhelm runs their resume command, but the
+agent reads the conversation selector as plain text and doesn't resume.
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::codex_pin_migration_preserves_old_capture_without_backfill,
 test:crates/farhelm-supervisor/src/service/core.rs::a_historical_codex_row_without_provenance_offers_no_resume_after_reload,

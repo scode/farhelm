@@ -480,6 +480,11 @@ reason = "47 rule summaries come to 6.5 KB, over the 5.0 KB summary cap for a pr
 
 [[allowance]]
 file = "CONTRACT/harness-codex.md"
+kind = "size"
+reason = "34 rules on Codex launches, the per-session profile, credentials, trust and hooks, with the exceptions that saved launches keep; 25.8 KB, just over the 25 KB part budget"
+
+[[allowance]]
+file = "CONTRACT/harness-codex.md"
 kind = "summary"
 reason = "38 rule summaries come to 6.1 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
