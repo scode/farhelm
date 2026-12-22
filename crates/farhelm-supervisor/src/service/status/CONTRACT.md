@@ -185,16 +185,17 @@ Uninstall's session check treat a failed directly integrated agent as ended whil
 consent that never mentioned it, so the flag is set only on authoritative evidence:
 
 - the runtime's liveness answer (`DirectStatus::agent_running` in `crates/farhelm-supervisor/src/direct_agent`, R-N0Z5E)
-  says the agent ended: its host is gone, or the runtime witnessed the exit on a host it has not refused for good;
+  says the agent ended: its host is gone, or an open runtime witnessed the exit on a host it has not refused for good;
 - or, with no runtime and no terminal, the stored row proves the launch failed before any host started (a retained
   create refusal, say, or a named Restart that failed before starting anything), so no agent ever ran.
 
-Everything else leaves it false: a running agent, a host still unread, a host the runtime refused for good, even after
-an exit it witnessed (R-1PMHJ, R-BQ832), and a direct session with no runtime for any other reason, since a missing
-runtime proves nothing about its process. The same rule applies whichever of the three sources the Error comes from: the
-runtime's own failure report, the durable recorded Error, or a cached launch error. A grid session's Error never sets
-it: its program never ran, and `SessionStatus::has_ended` already answers for it. A change in the runtime's liveness
-answer alone hints connected helms (R-MQYER), since the durable Error's text does not change with it.
+Everything else leaves it false: a running agent, a host still unread, a closed runtime (`Link::Closed`) or a host the
+runtime refused for good, even after an exit it witnessed (R-1PMHJ, R-BQ832), and a direct session with no runtime for
+any other reason, since a closed or missing runtime proves nothing about its process. The same rule applies whichever of
+the three sources the Error comes from: the runtime's own failure report, the durable recorded Error, or a cached launch
+error. A grid session's Error never sets it: its program never ran, and `SessionStatus::has_ended` already answers for
+it. A change in the runtime's liveness answer alone hints connected helms (R-MQYER), since the durable Error's text does
+not change with it.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/status.rs::a_direct_errors_agent_ended_needs_authoritative_exit_evidence,

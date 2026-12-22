@@ -60,12 +60,6 @@ consequences.
   `SessionPane::park` and `tab_hidden` never clear `escape_frame`, letting Escape cancel/pop unpresented state across
   session switches (borderline `highest`/`high`).
 
-- [`trailing-refused-direct-agent-closed-flips-ended.md`](trailing-refused-direct-agent-closed-flips-ended.md) —
-  `DirectStatus::agent_running()` (`direct_agent/runtime.rs:1931`) matches
-  `core.exit.is_some() && stopped_for_good().is_none()` ahead of `Link::Closed => None`, flipping a permanently refused
-  runtime to `agent_ended: true` during teardown or shutdown (borderline `highest`/`high`/`other`; retained after `DR6`
-  `DISAGREE`).
-
 - [`trailing-exited-unusable-direct-agent-delete-deadlock.md`](trailing-exited-unusable-direct-agent-delete-deadlock.md)
   — An `Exited` direct-agent session whose host becomes `Stopped::NewerCheckpoint`/`Unusable` keeps listing `Exited`,
   deadlocking GUI Delete at `core.rs:14724` with a false retry message, stranding single Replace, and letting Uninstall

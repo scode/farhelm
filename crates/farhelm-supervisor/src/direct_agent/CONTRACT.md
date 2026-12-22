@@ -588,11 +588,11 @@ reaped within R-650Q4's five seconds: the session is Exited with the stop's anno
 had already failed keeps its Error after a Stop.
 
 The Error's `agent_ended` says whether the runtime knows the agent's process has ended: set when nothing serves the host
-any more (`Link::Gone`) or the runtime witnessed the exit on a host it has not refused for good, and clear while the
+any more (`Link::Gone`) or an open runtime witnessed the exit on a host it has not refused for good, and clear while the
 agent runs, while the runtime cannot tell (a host it has not read yet or cannot reach, unless it found the host gone),
-and once the runtime refused the host for good, even after an exit it witnessed, since the host it refused may run
-another run of the agent (R-1PMHJ). It is what lets the app and the helm treat a stopped failed agent as ended while the
-session keeps showing its Error.
+once the runtime is closed (`Link::Closed`), and once the runtime refused the host for good, even after an exit it
+witnessed, since a closed or refused runtime cannot speak for the host (R-1PMHJ). It is what lets the app and the helm
+treat a stopped failed agent as ended while the session keeps showing its Error.
 
 A failed start stays failed: an answer the agent gives late to a request the start was waiting on changes nothing, and
 nothing more is sent to the agent.
@@ -604,6 +604,7 @@ a Stop afterwards does not read it as one that never opened. An agent that ends 
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::status_follows_the_session_state,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_core_reads_unknown_unless_its_host_is_connected,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::closing_a_runtime_that_refused_its_host_never_reports_its_agent_ended,
 test:crates/farhelm-supervisor/src/service/core/direct_agents.rs::losing_the_host_alone_changes_the_listing,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_agent_ending_while_clearing_is_an_ordinary_exit,
