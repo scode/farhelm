@@ -128,6 +128,10 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 
 ## Decisions
 
+- 2026-12-22 (R-1Z8ZE): the maintainer chose to have the tunnel counts of an inspected or imported configuration cover
+  only what the import installs, leaving out an SSH host whose identity matches the importing machine's. The fields and
+  their defaults are unchanged; source: triage outcome `trailing-import-colliding-ssh-host-keeps-grants-and-creds.md`
+
 - 2026-12-19 (R-W991D) The maintainer confirmed during planning of `redaction-audit` that recipe writes and listings
   should report JSON decode diagnostics. Recipes now refer to credentials by name, so suppressing the diagnostic no
   longer protects a stored token.

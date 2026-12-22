@@ -26,6 +26,14 @@ rule.
   rows, whose cause is unknown) and the nullable `preferences.idle_auto_suspend_minutes`. Only the preference travels in
   a configuration bundle.
 
+## Decisions
+
+- 2026-12-22 (R-YQD2C): the maintainer chose "Fix both trust boundaries": when an import drops an SSH host's identity
+  because it matches this machine's, it also clears the row's five permission grants, credential choices and outbound
+  tunnels. An import used to keep them all. For the tunnels, that was on the reasoning that they apply to the first
+  installation accepted for the entry, as on a host configured before first contact; source: triage outcome
+  `trailing-import-colliding-ssh-host-keeps-grants-and-creds.md`
+
 ## Leftover tables
 
 - undated (R-WK3VG): the `web_token` and `device_sessions` tables belonged to the old browser sign-in; older helms left

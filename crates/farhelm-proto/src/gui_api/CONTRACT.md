@@ -140,7 +140,8 @@ See `crates/farhelm-proto/src/ui_channel.rs` and its `path` module for the chann
   `used_by_hosts` is untrusted and any host may carry a delivery warning (detail).
 - R-1Z8ZE: Only ordinary SSH hosts carry their own outbound tunnel list and separate live status. Save requires the
   identity seen at open and the whole list, rejecting unknown fields. Export defaults off independently of credentials.
-  Inspection and import count tunnels and affected hosts from the database (wire defaults in detail).
+  Inspection and import count only the tunnels an import installs and their hosts, excluding a host whose identity
+  matches this machine's (wire defaults in detail).
 - R-TQJ0F: Preferences carry optional voice shortcut, preamble and input device UID strings. The helm and GUI share
   their validators, independent of the platform and which devices are connected.
 - R-X423Y: `farhelm_proto::gui_api::config_bundle` is the single shared home for the non-secret configuration-bundle
@@ -296,9 +297,10 @@ opened. Explicit `null` matches only a still unknown identity at commit (R-MXNY1
 mapping are errors. The same checks apply as for recipe tunnels (R-MV2BV).
 
 `ExportConfigRequest.include_ssh_host_tunnels` defaults to false independently of credentials. In `ConfigBundleCounts`,
-`ssh_host_tunnels` counts the mappings and `ssh_hosts_with_tunnels` counts ordinary SSH hosts with at least one mapping.
-Both default to zero on decode. Inspection and import derive them from the validated bundle database, so neither the
-manifest nor its layout version changes (R-X423Y).
+`ssh_host_tunnels` counts the mappings an import installs (none on a host with this machine's identity, R-YQD2C) and
+`ssh_hosts_with_tunnels` the ordinary SSH hosts with at least one. Both default to zero on decode. Inspection and import
+derive them from the validated bundle and this machine's identity, so neither the manifest nor its layout version
+changes (R-X423Y).
 
 enforced_by: test:crates/farhelm-proto/src/ui_channel.rs::host_tunnel_saves_require_identity_and_a_complete_strict_list,
 test:crates/farhelm-proto/src/gui_api/config_bundle.rs::omitted_tunnel_fields_grant_no_access, review

@@ -80,16 +80,18 @@ pub struct ExportConfigRequest {
     pub include_ssh_host_tunnels: bool,
 }
 
-/// How many of each kind of configuration a bundle holds, for the import
-/// confirmation and the import's reply. Counts only: no names, destinations or
-/// secrets.
+/// How many of each kind of configuration importing a bundle installs, for the
+/// import confirmation and the import's reply. Counts only: no names,
+/// destinations or secrets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigBundleCounts {
     /// Ordinary remote SSH hosts (the importing machine's own host is not
     /// counted: it is always kept).
     pub ssh_hosts: u32,
-    /// Outbound mappings on ordinary SSH hosts, counted from the bundled
-    /// database. Recipe tunnels don't count toward either number.
+    /// Outbound mappings on ordinary SSH hosts that the import installs,
+    /// counted from the bundled database. A host whose identity matches the
+    /// importing machine's arrives without its tunnels, so they count toward
+    /// neither number (R-1Z8ZE). Recipe tunnels don't either.
     #[serde(default)]
     pub ssh_host_tunnels: u32,
     /// How many of those hosts have at least one mapping.

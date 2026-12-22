@@ -77,10 +77,6 @@ consequences.
   build/rebuild admission TOCTOU across configuration import can build with pre-import recipe and revoked API key
   (borderline `highest`/`high`/`other`).
 
-- [`trailing-import-colliding-ssh-host-keeps-grants-and-creds.md`](trailing-import-colliding-ssh-host-keeps-grants-and-creds.md)
-  — Importing an SSH host whose identity matches this machine strips its identity without clearing its permission
-  grants, credential choices, or outbound tunnels (`tunnels_json`).
-
 - [`trailing-moved-default-refusal-retires-on-pre-refusal-frame.md`](trailing-moved-default-refusal-retires-on-pre-refusal-frame.md)
   — `Slash::moved_default_held` and `in_view` ignore `Frame::refusals`, retiring `"Choose again"` and letting Enter send
   on a pre-refusal shown frame when the agent restores the seen default before the refusal frame is admitted (borderline

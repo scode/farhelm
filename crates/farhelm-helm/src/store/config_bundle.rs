@@ -347,7 +347,9 @@ const HOST_COLUMNS: &[(&str, Column)] = &[
     // Carried on SSH rows, which keep their identity. On this machine's own row
     // the grants judged the exporting install, so the export resets them
     // ([`scrub_hosts`]) and the import keeps the destination's (R-SFYZQ,
-    // R-NQMYN; adoption resets them for the same reason).
+    // R-NQMYN; adoption resets them for the same reason). An import that
+    // strips an SSH row's identity clears its grants, credential choices and
+    // tunnels too ([`BundleSshHost::collides_with`]).
     ("yolo_without_asking", Special),
     ("commands_without_asking", Special),
     ("links_without_asking", Special),
@@ -601,17 +603,24 @@ impl LoadedConfigBundle {
         &self.manifest
     }
 
-    /// Inspection and apply both count the validated rows. The manifest
-    /// doesn't say whether any SSH host can reach services on this machine.
-    pub(crate) fn counts(&self) -> ConfigBundleCounts {
+    /// What importing this bundle installs on the machine whose own identity
+    /// is `local_identity`. Inspection and apply both count the validated
+    /// rows, because the manifest doesn't say whether any SSH host can reach
+    /// services on this machine. A host the import strips of its trust still
+    /// arrives, so it counts as a host, but its tunnels don't count.
+    pub(crate) fn counts(&self, local_identity: Option<&str>) -> ConfigBundleCounts {
         let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         let hosts = &self.contents.ssh_hosts;
+        let installed_tunnels = || {
+            hosts
+                .iter()
+                .filter(|host| !host.collides_with(local_identity))
+                .map(|host| host.tunnels.len())
+        };
         ConfigBundleCounts {
             ssh_hosts: count(hosts.len()),
-            ssh_host_tunnels: count(hosts.iter().map(|host| host.tunnels.len()).sum()),
-            ssh_hosts_with_tunnels: count(
-                hosts.iter().filter(|host| !host.tunnels.is_empty()).count(),
-            ),
+            ssh_host_tunnels: count(installed_tunnels().sum()),
+            ssh_hosts_with_tunnels: count(installed_tunnels().filter(|n| *n > 0).count()),
             launch_templates: count(self.contents.templates.len()),
             recipes: count(self.contents.recipes.len()),
             custom_agents: count(self.contents.custom_agents.len()),
@@ -725,8 +734,12 @@ impl HelmStore {
         bytes: Vec<u8>,
     ) -> Result<ConfigBundleInspection, ConfigBundleError> {
         let loaded = self.load_config_bundle(bytes, None).await?;
-        let blockers = self
-            .config_import_database_blockers()
+        let (blockers, local_identity) = self
+            .conn()
+            .call("config bundle inspection read task panicked", |conn| {
+                let (_, local_identity) = local_host(conn)?;
+                Ok((destination_blockers(conn)?, local_identity))
+            })
             .await
             .map_err(ConfigBundleError::Storage)?;
         Ok(ConfigBundleInspection {
@@ -735,7 +748,7 @@ impl HelmStore {
             current_version: farhelm_proto::BUILD_VERSION.to_string(),
             schema_version: loaded.manifest.schema_version,
             includes_credentials: loaded.manifest.includes_credentials,
-            counts: loaded.counts(),
+            counts: loaded.counts(local_identity.as_deref()),
             blockers,
         })
     }
@@ -744,11 +757,11 @@ impl HelmStore {
     /// shows it (environment hosts, recipes with artifacts), read without a
     /// write transaction or a sync.
     ///
-    /// For an inspection, and for an import the caller already refuses for
-    /// its own reasons (a busy host) and wants to name everything at once:
-    /// such a refusal must not open a `BEGIN IMMEDIATE` at FULL sync just to
-    /// say no. A point-in-time answer; [`Self::apply_config_bundle`] checks
-    /// again inside its transaction.
+    /// For an import the caller already refuses for its own reasons (a busy
+    /// host) and wants to name everything at once: such a refusal must not
+    /// open a `BEGIN IMMEDIATE` at FULL sync just to say no. A point-in-time
+    /// answer; [`Self::apply_config_bundle`] checks again inside its
+    /// transaction.
     pub(crate) async fn config_import_database_blockers(
         &self,
     ) -> anyhow::Result<Vec<ConfigImportBlocker>> {
@@ -1385,8 +1398,9 @@ struct BundleContents {
     repositories: Vec<String>,
 }
 
-/// The per-host permission switches, which travel with every kept row.
-#[derive(Clone, Copy)]
+/// The per-host permission switches, which travel with every kept row. The
+/// default grants nothing.
+#[derive(Clone, Copy, Default)]
 struct HostPermissions {
     yolo: bool,
     commands: bool,
@@ -1419,6 +1433,21 @@ struct BundleSshHost {
     tailscale: bool,
     credentials: Option<StoredHostCredentials>,
     tunnels: Vec<Tunnel>,
+}
+
+impl BundleSshHost {
+    /// Whether this remote row names the importing machine itself, whose own
+    /// identity is `local_identity`. The import then strips the row's
+    /// identity, so nothing pins it to an installation any more, and with it
+    /// everything that trusted that installation (R-YQD2C).
+    ///
+    /// The counts shown before and after an import and the rows it writes all
+    /// ask this one question, so the confirmation can't promise tunnels the
+    /// import then drops. A machine without an identity yet collides with
+    /// nothing, and the imported row keeps its identity as its pin.
+    fn collides_with(&self, local_identity: Option<&str>) -> bool {
+        self.host_identity.is_some() && self.host_identity.as_deref() == local_identity
+    }
 }
 
 /// The shared checkout settings row.
@@ -2655,6 +2684,21 @@ impl From<serde_json::Error> for ApplyError {
     }
 }
 
+/// This machine's own row: its ID, and its identity once it has one.
+/// Inspection and apply both read it here, so they judge an imported host
+/// against the same row (see [`BundleSshHost::collides_with`]).
+fn local_host(conn: &Connection) -> rusqlite::Result<(HostId, Option<String>)> {
+    conn.query_row(
+        concat!(
+            "SELECT id, host_identity FROM hosts WHERE kind = '",
+            host_kind_sql!(local),
+            "'"
+        ),
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+}
+
 /// What on the destination an import would orphan: environment hosts (their
 /// sandbox or container keeps running and billing) and recipes that still
 /// record artifacts or unfinished work only their Delete cleans up. Unused
@@ -2811,15 +2855,7 @@ fn apply_contents(
     // Hosts: this machine's own row keeps its ID, identity and everything
     // filed under it; only its user choices change. Every ordinary SSH row is
     // replaced, and their dependants cascade.
-    let (local_id, local_identity): (HostId, Option<String>) = tx.query_row(
-        concat!(
-            "SELECT id, host_identity FROM hosts WHERE kind = '",
-            host_kind_sql!(local),
-            "'"
-        ),
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+    let (local_id, local_identity) = local_host(tx)?;
     let BundleLocalHost {
         source_id: local_source,
         alias,
@@ -2849,17 +2885,22 @@ fn apply_contents(
         // A remote row claiming this machine's own install identity would
         // break the identity claim index; cleared, the host reports
         // Duplicate on first contact instead (R-JWFRY, R-K156Q).
-        // The confirmed import still installs the mappings it counted
-        // (R-YQD2C). As on a host configured before first contact, they
-        // apply to the first installation accepted for this entry.
-        let host_identity = host_identity
-            .as_ref()
-            .filter(|identity| Some(*identity) != local_identity.as_ref());
+        // Without its identity the row would accept whichever installation
+        // answers first, so what the user granted the stripped one goes too:
+        // the permissions, the credential choices and the tunnels (R-YQD2C).
+        let collides = host.collides_with(local_identity.as_deref());
+        let host_identity = host_identity.as_ref().filter(|_| !collides);
+        let permissions = if collides {
+            HostPermissions::default()
+        } else {
+            *permissions
+        };
         let credentials = credentials
             .as_ref()
+            .filter(|_| !collides)
             .map(serde_json::to_string)
             .transpose()?;
-        let tunnels = (!tunnels.is_empty())
+        let tunnels = (!collides && !tunnels.is_empty())
             .then(|| serde_json::to_string(tunnels))
             .transpose()?;
         tx.execute(
@@ -3034,7 +3075,7 @@ fn apply_contents(
 
     Ok(ConfigImportApplied {
         result: ConfigImportResult {
-            imported: loaded.counts(),
+            imported: loaded.counts(local_identity.as_deref()),
             removed_ssh_hosts: u32::try_from(replaced.len()).unwrap_or(u32::MAX),
         },
         removed_ssh_hosts: replaced,
@@ -4391,6 +4432,101 @@ mod tests {
             "SELECT host_identity FROM hosts WHERE kind = 'local'",
         );
         assert_eq!(local.as_deref(), Some("remote-identity-1"));
+    }
+
+    /// Why: permission grants, credential choices and outbound tunnels were
+    /// given to one installation, and the identity is what holds them to it.
+    /// Left on a row whose identity the import strips, they would go to
+    /// whichever machine answers that destination first. The confirmation
+    /// also must not announce tunnels the import drops.
+    /// Specifies: an imported SSH host claiming this machine's identity
+    /// arrives without all five grants, its credential choices and its
+    /// tunnels, the last two as SQL NULL; another host in the same bundle
+    /// keeps all of them. Inspection and import count both hosts but only the
+    /// tunnels installed, which is none when the claiming host has the
+    /// bundle's only ones.
+    #[farhelm_testtrace::test]
+    async fn an_imported_host_claiming_this_machine_arrives_without_its_trust() {
+        const TUNNELS: &str = r#"[{"sandbox_port":8080,"host":"private.example","port":80}]"#;
+        /// The five grants together, whether the credential choices are other
+        /// than SQL NULL (an import re-encodes their text), and the tunnels.
+        type Trust = (i64, bool, Option<String>);
+        let trust = |store: &HelmStore, destination: &str| -> Trust {
+            store
+                .conn()
+                .lock()
+                .query_row(
+                    "SELECT yolo_without_asking + commands_without_asking + links_without_asking \
+                         + local_links_without_asking + own_sessions_without_asking, \
+                         credentials_json IS NOT NULL, tunnels_json FROM hosts WHERE destination = ?1",
+                    [destination],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .expect("the host's row")
+        };
+        let (_dir, source) = store().await;
+        populate_source(&source);
+        exec(
+            &source,
+            &format!(
+                "UPDATE hosts SET yolo_without_asking = 1, commands_without_asking = 1, links_without_asking = 1,
+                     local_links_without_asking = 1, own_sessions_without_asking = 1, tunnels_json = '{TUNNELS}'
+                     WHERE destination = 'dev@build.example';
+                 INSERT INTO hosts (kind, destination, entry_uuid, host_identity, yolo_without_asking,
+                     commands_without_asking, links_without_asking, local_links_without_asking,
+                     own_sessions_without_asking, credentials_json, tunnels_json)
+                 SELECT kind, 'other.example', '{}', 'remote-identity-2', 1, 1, 1, 1, 1, credentials_json, tunnels_json
+                     FROM hosts WHERE destination = 'dev@build.example';",
+                uuid::Uuid::new_v4()
+            ),
+        );
+        let granted = trust(&source, "dev@build.example");
+        assert!(
+            matches!(&granted, (5, true, Some(_))),
+            "premise: the host holds everything the import must clear: {granted:?}"
+        );
+        assert_eq!(trust(&source, "other.example"), granted);
+
+        for other_has_tunnels in [true, false] {
+            if !other_has_tunnels {
+                exec(
+                    &source,
+                    "UPDATE hosts SET tunnels_json = NULL WHERE destination = 'other.example'",
+                );
+            }
+            let bundle = source
+                .export_config_bundle(ExportConfigRequest {
+                    include_credentials: true,
+                    include_ssh_host_tunnels: true,
+                })
+                .await
+                .expect("export");
+            let destination = destination(Some("remote-identity-1")).await;
+            let inspection = destination
+                .store
+                .inspect_config_bundle(bundle.bytes.clone())
+                .await
+                .expect("inspect");
+            assert_eq!(inspection.counts.ssh_hosts, 2);
+            assert_eq!(
+                inspection.counts.ssh_host_tunnels,
+                u32::from(other_has_tunnels)
+            );
+            assert_eq!(
+                inspection.counts.ssh_hosts_with_tunnels,
+                u32::from(other_has_tunnels)
+            );
+            let applied = import(&destination.store, &bundle.bytes).await;
+            assert_eq!(applied.result.imported, inspection.counts);
+            assert_eq!(
+                trust(&destination.store, "dev@build.example"),
+                (0, false, None)
+            );
+            assert_eq!(
+                trust(&destination.store, "other.example"),
+                (5, true, other_has_tunnels.then(|| TUNNELS.to_string()))
+            );
+        }
     }
 
     /// Scrubbing rebuilds the recipe to remove credential names. It must

@@ -60662,3 +60662,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   row by its own launch record, so that refusals kept from before schema 44 stay deletable. Change `mrvkktnl`, bookmark
   `plan/direct-agent-failed-before-host-column/01-failed-before-host-column`,
   [#5977](https://github.com/scode/farhelm/pull/5977/changes).
+
+## trailing-import-colliding-ssh-host-keeps-grants-and-creds.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on `main` (`649b5362`) by source inspection for both the original finding (all five
+  `*_without_asking` permission grants and `credentials_json`) and the `#5775`/`#5782` extension (`tunnels_json`).
+  `apply_contents` (`crates/farhelm-helm/src/store/config_bundle.rs:2803-2840`) strips `host_identity` when it matches
+  `local_identity` but retains all permissions, credentials, and outbound tunnels on the now-unpinned SSH host row,
+  letting them silently attach to an unjudged machine on first dial or after editing the destination.
+- Decision: Maintainer chose "Fix both trust boundaries" on Q8 (`fix spec+code` for this item): clear all five
+  permission grants, saved credential choices, and outbound TCP tunnels whenever a colliding SSH host's identity is
+  stripped on import, and update inspection/import counts and specs accordingly.
+- Completion criteria: When an imported SSH host's `host_identity` matches `local_identity` and is stripped during
+  configuration import (`crates/farhelm-helm/src/store/config_bundle.rs`), also clear all five `*_without_asking`
+  permissions, `credentials_json`, and `tunnels_json` on that row, and ensure inspection and import counts reflect only
+  what will actually be installed. Update `crates/farhelm-helm/src/store/CONTRACT.md` (`R-YQD2C`),
+  `crates/farhelm-proto/src/gui_api/CONTRACT.md` (`R-1Z8ZE`), and `CONTRACT/destructive-consent.md` (`R-D49ES`) to
+  match, and add tests covering colliding SSH hosts with grants, credentials, and tunnels.
+- Execution: Fixed as decided. Change `oxqylrnp`, bookmark
+  `plan/import-colliding-ssh-host-clear-trust/01-colliding-ssh-host-trust`,
+  [#5972](https://github.com/scode/farhelm/pull/5972/changes).
