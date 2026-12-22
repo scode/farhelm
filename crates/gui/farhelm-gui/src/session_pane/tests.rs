@@ -2173,6 +2173,7 @@ mod voice {
         controller,
     };
     use farhelm_helm_client::fake::terminal::{FakeDirectAgent, FakeDirectAgentRequest};
+    use farhelm_helm_client::fake::transfers::FakeAnswer;
     use farhelm_helm_client::transfers::UploadSource;
     use farhelm_proto::direct_agent::{DirectAgentInput, PermissionRequest};
     use std::cell::Cell;
@@ -2652,7 +2653,7 @@ mod voice {
         fleet.cx.deactivate_window();
         settle(fleet.cx);
         test_support::advance(fleet.cx, Duration::from_secs(540));
-        fleet.cx.update(|_, cx| controller::send(cx));
+        fleet.cx.update(|window, cx| controller::send(window, cx));
         assert!(mic.starts.borrow()[0].stopped.get());
         mic.starts.borrow()[0]
             .events
@@ -4244,7 +4245,7 @@ mod voice {
                 .update(|_, cx| controller::status(cx).unwrap().toggle)
         );
         assert!(transfers.take().is_empty());
-        fleet.cx.update(|_, cx| controller::send(cx));
+        fleet.cx.update(|window, cx| controller::send(window, cx));
         assert!(starts[2].stopped.get());
         assert_eq!(fleet.helm.recording_host(), Some(2));
         starts[2]
@@ -4309,5 +4310,246 @@ mod voice {
             assert_eq!(mic.starts.borrow().len(), index + 1);
             assert!(transfers.take().is_empty());
         }
+    }
+
+    /// Tap to record and wait until the pill says Listening. `index` is the new stream's.
+    fn listen(fleet: &mut Fleet<'_>, mic: &Mic, index: usize) {
+        assert!(terminal_focused(fleet.cx));
+        assert!(fleet.cx.update(controller::press));
+        fleet.cx.update(controller::release);
+        ready(fleet, mic, index);
+    }
+
+    fn ready(fleet: &mut Fleet<'_>, mic: &Mic, index: usize) {
+        mic.starts.borrow()[index]
+            .events
+            .try_send(VoiceEvent::Ready)
+            .unwrap();
+        settle(fleet.cx);
+        assert!(fleet.cx.update(|_, cx| matches!(
+            controller::status(cx).unwrap().phase,
+            controller::Phase::Listening { .. }
+        )));
+    }
+
+    /// Check that Send took effect and that the recorder still owes the last buffer. Without this a
+    /// test could type after the upload had already started and pass on the old guard.
+    fn assert_draining(
+        fleet: &mut Fleet<'_>,
+        mic: &Mic,
+        index: usize,
+        transfers: &mut FakeTransfers,
+    ) {
+        assert!(mic.starts.borrow()[index].stopped.get());
+        assert!(!mic.starts.borrow()[index].events.is_closed());
+        assert!(fleet.cx.update(|_, cx| controller::status(cx).is_none()));
+        assert!(transfers.take().is_empty());
+    }
+
+    /// Deliver the last buffer and return the upload it starts, still unanswered.
+    fn hand_off(
+        fleet: &mut Fleet<'_>,
+        mic: &Mic,
+        index: usize,
+        capped: bool,
+        transfers: &mut FakeTransfers,
+    ) -> FakeAnswer<String> {
+        mic.starts.borrow()[index]
+            .events
+            .try_send(VoiceEvent::Finished {
+                samples: vec![17],
+                capped,
+            })
+            .unwrap();
+        settle(fleet.cx);
+        let [FakeTransfer::Upload { answer, .. }]: [FakeTransfer; 1] =
+            transfers.take().try_into().unwrap()
+        else {
+            panic!("expected a recording upload");
+        };
+        answer
+    }
+
+    /// Finish the upload and check what the program receives. The prompt always arrives. `submitted`
+    /// says whether Enter follows it. `case` names the round in a test that runs several.
+    #[track_caller]
+    fn assert_delivery(
+        fleet: &mut Fleet<'_>,
+        answer: FakeAnswer<String>,
+        submitted: bool,
+        case: &str,
+    ) {
+        answer.answer(Ok("/state/voice.wav".into()));
+        settle(fleet.cx);
+        let mut expected = vec![(
+            GridInput::Paste {
+                data: format!(
+                    "{} /state/voice.wav ",
+                    farhelm_proto::voice::DEFAULT_VOICE_PREAMBLE
+                ),
+                last: true,
+            },
+            true,
+        )];
+        if submitted {
+            expected.push((GridInput::Text { data: "\r".into() }, true));
+        }
+        assert_eq!(fleet.input(0), expected, "{case}");
+    }
+
+    /// The pill disappears at Send, so the user can go back to typing before the recorder delivers its
+    /// last buffer. Enter would submit that text along with the prompt (R-D30DP). Releasing a hold,
+    /// pressing the shortcut again and clicking Send must all start watching right away. The quiet
+    /// round for each shows that Enter would have followed if not for the typing. Neither a repeated
+    /// Send nor a last buffer that also reaches the ten-minute limit may start the watch over.
+    #[gpui::test]
+    fn voice_typing_while_the_last_audio_drains_suppresses_enter(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+        let mut index = 0;
+        for trigger in ["release", "shortcut", "pill"] {
+            for typed in [false, true] {
+                if trigger == "release" {
+                    fleet.cx.simulate_event(option(61, true));
+                    advance(fleet.cx, Duration::from_millis(350));
+                    ready(&mut fleet, &mic, index);
+                    fleet.cx.simulate_event(option(61, false));
+                } else {
+                    listen(&mut fleet, &mic, index);
+                    if trigger == "shortcut" {
+                        fleet.cx.simulate_event(option(61, true));
+                        fleet.cx.simulate_event(option(61, false));
+                    } else {
+                        click(fleet.cx, "voice-send");
+                    }
+                }
+                settle(fleet.cx);
+                assert_draining(&mut fleet, &mic, index, &mut transfers);
+                assert!(terminal_focused(fleet.cx), "{trigger}");
+                assert!(fleet.input(0).is_empty(), "{trigger}");
+                if typed {
+                    keys(fleet.cx, "x");
+                    assert_eq!(fleet.input(0), [letter("x", 88)], "{trigger}");
+                    fleet.cx.update(|window, cx| controller::send(window, cx));
+                }
+                let capped = typed && trigger == "pill";
+                let answer = hand_off(&mut fleet, &mic, index, capped, &mut transfers);
+                let case = format!("{trigger}, typed: {typed}");
+                assert_delivery(&mut fleet, answer, !typed, &case);
+                index += 1;
+            }
+        }
+    }
+
+    /// A dialog can take the keyboard and give it back before the last buffer arrives, leaving nothing
+    /// to see once the upload starts. Cover one that opens after Send and one already open at Send
+    /// (it appeared during the hold, since the shortcut won't start a recording behind a dialog).
+    #[gpui::test]
+    fn voice_dialog_while_the_last_audio_drains_suppresses_enter(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        for (index, open_at_send) in [false, true].into_iter().enumerate() {
+            let start = test_support::handle(fleet.cx);
+            let open = |fleet: &mut Fleet<'_>| {
+                let (id, _, _) =
+                    test_support::open_dialog(fleet.cx, vec![("inside", start.clone())], &start);
+                assert!(test_support::is_open(fleet.cx, id));
+                id
+            };
+            fleet.cx.simulate_event(option(61, true));
+            advance(fleet.cx, Duration::from_millis(350));
+            ready(&mut fleet, &mic, index);
+            let early = open_at_send.then(|| open(&mut fleet));
+            fleet.cx.simulate_event(option(61, false));
+            settle(fleet.cx);
+            assert_draining(&mut fleet, &mic, index, &mut transfers);
+            let id = early.unwrap_or_else(|| open(&mut fleet));
+            keys(fleet.cx, "escape");
+            settle(fleet.cx);
+            assert!(!test_support::is_open(fleet.cx, id));
+            assert!(terminal_focused(fleet.cx));
+            assert!(fleet.input(0).is_empty());
+            let answer = hand_off(&mut fleet, &mic, index, false, &mut transfers);
+            let case = format!("open at Send: {open_at_send}");
+            assert_delivery(&mut fleet, answer, false, &case);
+        }
+    }
+
+    /// An unfinished composition is input the user hasn't decided on. Giving it up sends nothing to the
+    /// program and leaves no trace by the time the upload starts, so only a look at Send can see it.
+    /// Send from the pill, since pressing the shortcut leaves the key to the input method.
+    #[gpui::test]
+    fn voice_composition_at_send_suppresses_enter(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        // As on macOS, clicking Send leaves focus and the composition in the terminal.
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+        listen(&mut fleet, &mic, 0);
+        let terminal = fleet.cx.update(|_, cx| {
+            let (_, set) = fleet.pane.read(cx).voice_set(cx).unwrap();
+            set.read(cx).shown().unwrap().clone()
+        });
+        terminal.update(fleet.cx, |terminal, _| terminal.mark_text("に"));
+        click(fleet.cx, "voice-send");
+        settle(fleet.cx);
+        assert_draining(&mut fleet, &mic, 0, &mut transfers);
+        fleet.cx.update(|window, cx| {
+            assert!(terminal.read(cx).is_composing(window));
+        });
+        terminal.update(fleet.cx, |terminal, _| terminal.mark_text(""));
+        let answer = hand_off(&mut fleet, &mic, 0, false, &mut transfers);
+        assert!(fleet.input(0).is_empty());
+        assert_delivery(&mut fleet, answer, false, "composing at Send");
+    }
+
+    /// At ten minutes nobody presses Send, so the handoff itself has to start the watch. Typing during
+    /// the recording is fine, because hands-free mode leaves the terminal usable (R-6VHWT). Typing
+    /// during the upload still holds back Enter.
+    #[gpui::test]
+    fn voice_cap_watches_for_input_from_the_handoff(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        for (index, typed) in [false, true].into_iter().enumerate() {
+            listen(&mut fleet, &mic, index);
+            keys(fleet.cx, "x");
+            assert_eq!(fleet.input(0), [letter("x", 88)]);
+            let answer = hand_off(&mut fleet, &mic, index, true, &mut transfers);
+            assert!(!mic.starts.borrow()[index].stopped.get());
+            if typed {
+                keys(fleet.cx, "x");
+                assert_eq!(fleet.input(0), [letter("x", 88)]);
+            }
+            assert_delivery(&mut fleet, answer, !typed, &format!("typed: {typed}"));
+        }
+    }
+
+    /// The microphone can fail after Send with earlier audio still worth keeping. The recording goes
+    /// back to waiting for another input, and the user may type before finishing it. Only what happens
+    /// after the second Send counts, or that prompt could never submit itself.
+    #[gpui::test]
+    fn voice_retry_after_a_failed_send_watches_from_the_new_send(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        switch_with_audio(&mut fleet, &mic);
+        ready(&mut fleet, &mic, 1);
+        fleet.cx.update(|window, cx| controller::send(window, cx));
+        assert_draining(&mut fleet, &mic, 1, &mut transfers);
+        mic.starts.borrow()[1]
+            .events
+            .try_send(VoiceEvent::Failed("Disconnected.".into()))
+            .unwrap();
+        settle(fleet.cx);
+        assert!(fleet.cx.update(|_, cx| matches!(
+            controller::status(cx).unwrap().phase,
+            controller::Phase::Error(_)
+        )));
+        keys(fleet.cx, "x");
+        assert_eq!(fleet.input(0), [letter("x", 88)]);
+        fleet.cx.update(|_, cx| controller::switch(None, cx));
+        ready(&mut fleet, &mic, 2);
+        fleet.cx.update(|window, cx| controller::send(window, cx));
+        assert_draining(&mut fleet, &mic, 2, &mut transfers);
+        let answer = hand_off(&mut fleet, &mic, 2, false, &mut transfers);
+        assert_delivery(&mut fleet, answer, true, "second Send");
     }
 }

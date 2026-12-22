@@ -332,7 +332,7 @@ pub(crate) fn draw(
                 .compact()
                 .on_dark(!terminal)
                 .tier(Tier::Primary)
-                .on_click(|_, _, cx| controller::send(cx)),
+                .on_click(|_, window, cx| controller::send(window, cx)),
             );
         }
     }

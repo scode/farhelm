@@ -18,7 +18,7 @@ use super::{Level, MAX_SAMPLES, Recording, SAMPLE_RATE, VoiceEvent, recorder, wa
 use crate::direct_agent::DirectAgentView;
 use crate::notices::{self, Notice};
 use crate::session_pane::SessionPane;
-use crate::terminal::attached::AttachedTerminal;
+use crate::terminal::attached::{AttachedTerminal, VoiceGuard};
 use crate::{session, ticker};
 
 /// The window outlives reconnects. Only this weak route from keyboard input
@@ -158,13 +158,31 @@ impl Surface {
         }
     }
 
-    /// From here the ordinary attachment queue owns both the bytes and any error.
-    fn attach(self, samples: &[i16], preamble: String, window: &mut Window, cx: &mut App) {
+    /// What the terminal looked like just now, to compare with when the upload lands. A direct agent
+    /// needs nothing from Send. It takes its own guard at the handoff and checks the live draft
+    /// when the upload lands (R-27FD6).
+    fn guard(&self, window: &Window, cx: &App) -> Option<VoiceGuard> {
+        match self {
+            Self::Terminal(t) => Some(t.read(cx).voice_guard(window, cx)),
+            Self::Direct(_) => None,
+        }
+    }
+
+    /// From here the ordinary attachment queue owns both the bytes and any error. `guard` is the
+    /// terminal's snapshot from Send, or `None` if the recording ended without one.
+    fn attach(
+        self,
+        samples: &[i16],
+        preamble: String,
+        guard: Option<VoiceGuard>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let bytes = wav(samples);
         let duration_ms = super::wav_duration_ms(samples.len());
         match self {
             Self::Terminal(t) => t.update(cx, |t, cx| {
-                t.voice_attach(bytes, preamble, duration_ms, window, cx)
+                t.voice_attach(bytes, preamble, duration_ms, guard, window, cx)
             }),
             Self::Direct(d) => d.update(cx, |d, cx| {
                 d.voice_attach(bytes, preamble, duration_ms, window, cx)
@@ -233,6 +251,10 @@ struct Capture {
     preamble: String,
     samples: Vec<i16>,
     intent: Intent,
+    /// The terminal as it was when the user chose Send. The last buffer can take a while to arrive
+    /// after the controls disappear, and anything typed in between must hold back Enter (R-D30DP).
+    /// `None` until Send, and throughout for a direct agent.
+    guard: Option<VoiceGuard>,
     stream: Option<Stream>,
     tap: Option<ticker::Deadline>,
     /// Each opening or pause gets one deadline. Switching starts it
@@ -372,7 +394,7 @@ fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> boo
             return true;
         }
         if capture.status.toggle {
-            send(cx);
+            send(window, cx);
         }
         return true;
     }
@@ -439,6 +461,7 @@ fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> boo
                 preamble,
                 samples: Vec::new(),
                 intent: Intent::Record,
+                guard: None,
                 stream: None,
                 tap: Some(tap),
                 wait_timeout: None,
@@ -454,7 +477,7 @@ fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> boo
 
 /// Only the first release of the starting gesture decides between hold
 /// and toggle. The microphone can still be opening in either case.
-pub(crate) fn release(_window: &mut Window, cx: &mut App) {
+pub(crate) fn release(window: &mut Window, cx: &mut App) {
     let Some(controller) = current(cx) else {
         return;
     };
@@ -473,7 +496,7 @@ pub(crate) fn release(_window: &mut Window, cx: &mut App) {
             capture.status.toggle = true;
             App::notify(cx, capture.status.target);
         } else {
-            capture.stop(Intent::Send, cx);
+            capture.send(window, cx);
         }
     });
 }
@@ -554,11 +577,11 @@ pub(crate) fn cancel_target(id: EntityId, cx: &mut App) {
 
 /// Both the shortcut and the pill stop the same stream. The handle stays
 /// alive solely to receive the final buffer.
-pub(crate) fn send(cx: &mut App) {
+pub(crate) fn send(window: &Window, cx: &mut App) {
     if let Some(c) = current(cx) {
         c.update(cx, |state, cx| {
             if let Some(capture) = &mut state.capture {
-                capture.stop(Intent::Send, cx);
+                capture.send(window, cx);
             }
         });
     }
@@ -629,6 +652,24 @@ fn wait_deadline(cx: &mut Context<Controller>) -> ticker::Deadline {
 }
 
 impl Capture {
+    /// Every way for the user to send comes through here, so each one takes the terminal's snapshot
+    /// before asking the recorder for its last buffer. `window` must be the pane's own, where the
+    /// terminal's dialogs open. A second Send keeps the first snapshot. Paused audio has no stream
+    /// to stop and stays paused, so it takes no snapshot either.
+    fn send(&mut self, window: &Window, cx: &mut App) {
+        if self.stream.is_none() {
+            return;
+        }
+        if self.guard.is_none() {
+            self.guard = Surface::shown(cx)
+                .filter(|(surface, _)| surface.id() == self.status.target)
+                .and_then(|(surface, _)| surface.guard(window, cx));
+        }
+        self.stop(Intent::Send, cx);
+    }
+
+    /// Use [`Capture::send`] to send. On its own this takes no snapshot of the terminal.
+    ///
     /// Send wins over a switch already draining its final buffer. In either
     /// order each native stream gets exactly one stop request. Keep any
     /// opening deadline until completion. A blocked native start can't
@@ -713,6 +754,9 @@ impl Controller {
         capture.tap = None;
         capture.wait_timeout = Some(wait_deadline(cx));
         capture.intent = Intent::Record;
+        // Resuming starts a new take. Its own Send, or the ten-minute limit, decides what counts as
+        // intervening input, so whatever the user types while it's paused must not hold back Enter.
+        capture.guard = None;
         capture.status.toggle = false;
         capture.status.phase = Phase::Error(format!(
             "{reason} Recording paused. Choose a microphone to continue with your earlier audio, or press Escape to discard it."
@@ -877,7 +921,13 @@ impl Controller {
                     // A paste could have taken the last attachment slot.
                     // Let the queue explain a refusal at this point, since
                     // the preflight advice applies only before recording.
-                    surface.attach(&capture.samples, capture.preamble, window, cx);
+                    surface.attach(
+                        &capture.samples,
+                        capture.preamble,
+                        capture.guard,
+                        window,
+                        cx,
+                    );
                 }
             }
         }

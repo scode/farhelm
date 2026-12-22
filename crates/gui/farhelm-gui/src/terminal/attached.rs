@@ -364,8 +364,9 @@ pub(super) enum InitialTabAttach {
 /// session view's terminal set hands it on to the terminals it is not drawing.
 pub type Measured = Rc<dyn Fn(Bounds<Pixels>, f32, &mut App)>;
 
-/// What must still be true when a recording lands. Losing the destination rules out even a paste. Typing or
-/// opening a dialog only rules out Enter. All three counts survive a change back before the upload completes.
+/// The terminal as it was when the user sent a recording, compared with how it is once the upload lands (R-D30DP).
+/// Losing the destination rules out even a paste. Typing or opening a dialog only rules out Enter. All three counts
+/// survive a change back before the upload completes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct VoiceGuard {
     destination: u64,
@@ -1737,14 +1738,29 @@ impl AttachedTerminal {
         crate::voice::controller::cancel_target(cx.entity_id(), cx);
     }
 
-    /// Track intervening input and dialogs from before joining the queue. Time spent waiting behind a
-    /// file upload counts too. The agent can start asking a question at any point, so check its status
-    /// only when deciding what to type.
+    /// Start watching for input and dialogs that would make an automatic Enter unsafe. Call this as soon as the
+    /// user sends, since they can already type while the recorder delivers its last buffer. `window` must be the
+    /// one drawing this terminal, because its open dialogs are part of the snapshot.
+    pub(crate) fn voice_guard(&self, window: &Window, cx: &App) -> VoiceGuard {
+        VoiceGuard {
+            destination: self.voice_destination,
+            input: self.user_inputs,
+            window: window.window_handle(),
+            layer: layers::last_focus_layer(window, cx),
+            can_submit: !layers::focus_layer_open(window, cx) && self.marked.is_none(),
+        }
+    }
+
+    /// Queue a finished recording for upload. Pass the `guard` taken at Send. At the ten-minute limit there was no
+    /// Send, so `None` starts watching here, before joining the queue. Time spent waiting behind a file upload counts
+    /// either way. The agent can start asking a question at any point, so check its status only when deciding what
+    /// to type.
     pub(crate) fn voice_attach(
         &mut self,
         bytes: Vec<u8>,
         preamble: String,
         duration_ms: u64,
+        guard: Option<VoiceGuard>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1753,13 +1769,7 @@ impl AttachedTerminal {
                 .update(cx, |attachments, cx| attachments.refuse(self.inert, cx));
             return;
         }
-        let guard = VoiceGuard {
-            destination: self.voice_destination,
-            input: self.user_inputs,
-            window: window.window_handle(),
-            layer: layers::last_focus_layer(window, cx),
-            can_submit: !layers::focus_layer_open(window, cx) && self.marked.is_none(),
-        };
+        let guard = guard.unwrap_or_else(|| self.voice_guard(window, cx));
         self.offer(
             vec![Offered::VoiceWav {
                 bytes,
@@ -4403,7 +4413,7 @@ impl AttachedTerminal {
     }
 
     /// An input method is composing `text` (empty when it gave up): recorded, neither drawn nor sent.
-    pub(super) fn mark_text(&mut self, text: &str) {
+    pub(crate) fn mark_text(&mut self, text: &str) {
         self.set_marked((!text.is_empty()).then(|| text.encode_utf16().count()));
     }
 
