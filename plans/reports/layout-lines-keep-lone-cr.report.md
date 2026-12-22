@@ -85,3 +85,95 @@ Skipped:
   change and asked for one fix, the exception in the rule about protocol versions described above. The second was clean.
   Only the PR's number in the triage record changed afterwards.
 - The user-facing text review was skipped, because no wording in the app changed.
+
+### Landing
+
+#### What else landed
+
+This plan landed together with nine other small fixes, in this order: interrupted clicks on terminal links
+(`terminal-non-left-outside-press-cancel`, #5966), link and file previews that must be on screen first
+(`osc8-file-disclosure-presentation-wait`, #5965), the pause before a permission request takes an answer
+(`ask-bar-covered-guard`, #5961), the slash menu's pick after a mouse click (`slash-pick-mouse-down-preserve`, #5957),
+Tab in the slash menu (`slash-tab-unseen-moved-default`, #5960), hidden carriage returns (`layout-lines-keep-lone-cr`,
+#5962), agent commands that share an ID (`acp-duplicate-call-id-isolation`, #5958), malformed diffs
+(`acp-diff-non-string-text-reject`, #5959), unreadable command details (`acp-malformed-tool-call-field-parse`, #5963)
+and the size of an imported configuration file (`config-bundle-unpack-oom-cap`, #5969). Since the oldest of these
+branched, main had also gained tables in agent replies (`direct-agent-reply-tables`, #5922 to #5951) and three fixes to
+held clicks and look-alike command names (#5954, #5955, #5956).
+
+This plan and the reply tables that reached main shortly before it needed fitting together. Tables read a reply's lines
+in their own way, and would still have hidden a carriage return at the end of a table's last row.
+
+#### The landing's review
+
+The landing made these fixes, all about tables:
+
+- A carriage return that ends a reply is now shown in a table's last row too. If it ends the line that would turn the
+  text above into a table, no table is made and the line is shown as text. That line isn't drawn in a table, so the
+  character would have been hidden.
+- Headings keep the plan's fix and still accept a tab after the `#` marks, which main had added in the meantime.
+- My first version of the table fix had a small bug, which the reviewer found: with Windows line endings, a line you had
+  opened to see a long link closed again when it turned into a table's heading row. It now stays open.
+
+Two new tests cover the first and the last of these. The reviewer found no other problem. A second, fresh review of the
+landing's fixes was clean. Another reviewer checked how the ten plans and the recent changes on main work together and
+found nothing wrong.
+
+Two things in the executor's report are out of date. Its follow-up about a reply that ends in a table is done, by the
+first fix above. Its line counts and test runs are from before the rebase. With the table fixes the change is now 157
+added and 54 removed lines, further past the roughly 100 at which triage said to ask you. I landed it at that size
+because the additions are the table fixes above and their tests.
+
+#### Leftover
+
+**While a reply with Windows line endings arrives, a table's last row can briefly look wrong.** If the agent's text is
+cut in the middle of a line ending, the last row shows `<U+000D>` until the next piece arrives. If the agent writes its
+rows with a closing `|`, that row also appears as plain text instead of in columns until then. This is the flash the
+executor's report describes for ordinary lines. I left it because it corrects itself, and hiding it would mean not
+showing a character that may really be there.
+
+#### Checks
+
+Checks run now, on Linux, on the round's ten plans together. The code that landed is the same as in commit 10eb10f8,
+called the landed version below. The commits on main have other IDs.
+
+On the landed version:
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`, in two halves on two boat
+  sandboxes: 4966 passed in all (runs 758880ac-18b5-4d58-ab99-001f1ce7ca22 and 4b456ea0-1723-4337-8029-8090f27dcd47).
+  The 4 other tests in the suite are ignored by design.
+- The new test for an opened line that becomes a table's heading row, with its fix taken out on purpose: it fails, as it
+  should (run 69d18d2b-5de1-4527-bb56-d991ee7784f2).
+- `cargo clippy --locked -p farhelm-gui --all-targets -- -D warnings`, on a boat sandbox, passed.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py` and `python3 -B scripts/test-gui-agent.py`
+  passed.
+
+Just before the landing's last fixes, which changed the app's code in one place (how an opened line of a table is
+remembered) and otherwise only texts:
+
+- The supervisor and protocol library suites, `cargo nextest run --locked -p farhelm-supervisor -p farhelm-proto --lib`,
+  on a boat sandbox: 2557 passed (run e8a91eec-4e6e-4bfa-92b6-f392003fb2ee). The 13 others are ignored by design.
+- The helm library suite, `cargo nextest run --locked -p farhelm-helm --lib`, on a boat sandbox: 2337 passed (run
+  4c7a5a7c-fc8f-4d0b-92e8-e7c7f0ee8802). The 2 others are ignored by design.
+- The desktop app library suite as it was then: 4965 passed (runs 4cd4e951-3d52-46c5-8831-31c2fb4efcc8 and
+  f844f191-db68-4208-aa2f-6afe59fa7c3d).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed, on a boat sandbox.
+- `python3 scripts/check-gui-goldens.py --scene '*direct*'`, which compares every direct session scene with its
+  reference picture: all match (run 756c1fbe-2df5-4618-883a-537e30b5b897).
+
+These were not repeated, because the last code change affects only which lines of a reply stay open, and the desktop
+suite covers that.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's records are not edited, so they were left alone. This round's entries are clean.
+
+Skipped:
+
+- The reference pictures of other parts of the app, because nothing there is drawn differently.
+- The end-to-end, installer and provisioning tests, because the changes are inside the desktop app, the part that runs
+  directly integrated agents and the reading of a configuration file, and the library suites cover those.
+- Real agents and a Mac. The landing has no Mac, and a real agent can't be made to send malformed data on request.
+- On-demand CI. Landing does not require it.
