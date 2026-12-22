@@ -60491,3 +60491,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `yqkwtrmn`, bookmark
   `plan/acp-diff-non-string-text-reject/01-acp-diff-strict-text`,
   [#5959](https://github.com/scode/farhelm/pull/5959/changes).
+
+## trailing-acp-malformed-tool-call-dropped.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on `main` (`649b5362`) by source inspection. `on_update`
+  (`crates/farhelm-supervisor/src/direct_agent/acp.rs:3904-3911`) deserializes `tool_call` and `tool_call_update`
+  all-or-nothing via `parse(update)` (`unwrap_or_default()`), silently dropping the entire message—including
+  `toolCallId`—whenever any field has an unexpected shape (e.g., negative/non-integer `AcpLocation.line`), so a
+  follow-up `session/request_permission` approves stale or empty details instead of cancelling under `R-2G0T3`.
+- Decision: Maintainer chose "Fix all 4 with a unified lost-tool-state guard + field-by-field parsing" on Q6 (`fix code`
+  for this item): replace all-or-nothing `parse()` on tool-call payloads with field-by-field parsing so malformed
+  display fields mark the call unshowable.
+- Completion criteria: Parse `tool_call` and `tool_call_update` payloads (and `PermissionParams.tool_call`)
+  field-by-field from `serde_json::Value` in `crates/farhelm-supervisor/src/direct_agent/acp.rs`, preserving
+  `toolCallId`/`kind`/`status` and recording any malformed non-null display field (`title`, `locations`, `content`) so
+  `Supplied::of` marks the call `unshowable = true` and subsequent permission requests cancel with a clear cause. Add
+  unit tests covering malformed `tool_call`, `tool_call_update`, and `PermissionParams`.
+- Execution: Fixed as decided. Change `klyukwpo`, bookmark
+  `plan/acp-malformed-tool-call-field-parse/01-acp-field-by-field-parse`,
+  [#5963](https://github.com/scode/farhelm/pull/5963/changes).

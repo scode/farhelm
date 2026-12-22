@@ -509,8 +509,9 @@ struct CallRef {
     action: Option<CallAction>,
     /// The running call's action is unknown because the agent reported
     /// something of it the stream cannot carry (content it cannot show, a
-    /// path it cannot hold, too many parts), not because it was too large
-    /// to keep: only so a request that leans on it is cancelled naming the
+    /// path it cannot hold, too many parts) or Farhelm cannot read
+    /// ([`ToolCallFields::malformed`]), not because it was too large to
+    /// keep: only so a request that leans on it is cancelled naming the
     /// real cause. Written only when set.
     #[serde(default, skip_serializing_if = "is_false")]
     unshowable: bool,
@@ -1039,6 +1040,10 @@ impl AcpState {
 // `default` covers only a missing field, and a `null` in one field failed
 // the whole message, which [`parse`] then read as entirely default (a
 // `"loadSession": null` lost the agent's other capabilities with it).
+//
+// Messages about tool calls and permission requests are read by hand
+// instead ([`ToolCallFields::read`]): there, a field that cannot be read
+// must be told from one left out, and must not take the others with it.
 
 /// Deserialize a field an agent may send as `null` as its default.
 fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
@@ -1084,8 +1089,12 @@ struct PromptResult {
     stop_reason: Option<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+/// What one agent message (a `tool_call`, a `tool_call_update`, a
+/// permission request's `toolCall`) says about a call. Each field is read
+/// on its own ([`ToolCallFields::read`]), so one Farhelm cannot read never
+/// loses the call's ID with it: dropping the whole message would leave the
+/// call showing its older details to a later permission request (R-2G0T3).
+#[derive(Debug)]
 struct ToolCallFields {
     tool_call_id: Option<String>,
     title: Option<String>,
@@ -1093,24 +1102,126 @@ struct ToolCallFields {
     status: Option<String>,
     content: Option<Vec<Value>>,
     locations: Option<Vec<AcpLocation>>,
+    /// The message gave an ID, title, content or locations Farhelm cannot
+    /// read. The field itself reads as left out, so this is the only sign
+    /// that the agent said something about the call the driver does not
+    /// know, and [`Supplied::of`] refuses the message for it. An unreadable
+    /// `kind` or `status` does not count: neither is part of what a user
+    /// approves.
+    malformed: bool,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
+impl ToolCallFields {
+    /// Read `message` field by field. A field that is null reads as left
+    /// out, as everywhere in ACP.
+    fn read(mut message: Value) -> Self {
+        let mut malformed = !message.is_object() && !message.is_null();
+        let kind = given(&mut message, "kind").and_then(string);
+        let status = given(&mut message, "status").and_then(string);
+        let tool_call_id = read_field(&mut message, "toolCallId", string, &mut malformed);
+        let title = read_field(&mut message, "title", string, &mut malformed);
+        let content = read_field(&mut message, "content", array, &mut malformed);
+        let locations = read_field(
+            &mut message,
+            "locations",
+            |locations| array(locations)?.iter().map(AcpLocation::read).collect(),
+            &mut malformed,
+        );
+        Self {
+            tool_call_id,
+            title,
+            kind,
+            status,
+            content,
+            locations,
+            malformed,
+        }
+    }
+}
+
+#[derive(Debug)]
 struct AcpLocation {
-    #[serde(deserialize_with = "null_as_default")]
     path: String,
     line: Option<u32>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+impl AcpLocation {
+    /// `None` for anything but an object with a string `path` and, when it
+    /// gives a `line`, one a `u32` holds.
+    fn read(location: &Value) -> Option<Self> {
+        Some(Self {
+            path: location.get("path")?.as_str()?.to_string(),
+            line: match location.get("line") {
+                None | Some(Value::Null) => None,
+                Some(line) => Some(u32::try_from(line.as_u64()?).ok()?),
+            },
+        })
+    }
+}
+
+/// Take the field `name` out of `message`; `None` when it is left out or
+/// null.
+fn given(message: &mut Value, name: &str) -> Option<Value> {
+    message
+        .get_mut(name)
+        .map(Value::take)
+        .filter(|value| !value.is_null())
+}
+
+/// Take the field `name` out of `message` as `read` reads it, setting
+/// `malformed` when the message gave one `read` cannot.
+fn read_field<T>(
+    message: &mut Value,
+    name: &str,
+    read: impl FnOnce(Value) -> Option<T>,
+    malformed: &mut bool,
+) -> Option<T> {
+    let field = read(given(message, name)?);
+    *malformed |= field.is_none();
+    field
+}
+
+fn string(value: Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text),
+        _ => None,
+    }
+}
+
+fn array(value: Value) -> Option<Vec<Value>> {
+    match value {
+        Value::Array(items) => Some(items),
+        _ => None,
+    }
+}
+
+/// A `session/request_permission`'s parameters, each read on its own, so a
+/// malformed `toolCall` hides neither the conversation the request names
+/// (R-BWGME) nor its choices, and is refused for what it is.
+#[derive(Debug)]
 struct PermissionParams {
-    session_id: Option<String>,
-    #[serde(deserialize_with = "null_as_default")]
+    /// As given: a value that is not a string must not read as naming no
+    /// conversation, and as it is it never equals the run's own.
+    session_id: Option<Value>,
     tool_call: ToolCallFields,
-    #[serde(deserialize_with = "null_as_default")]
+    /// Empty when any choice, or the list, cannot be read, so a choice that
+    /// cannot be read is never silently missing from the ones offered.
     options: Vec<AcpPermissionOption>,
+}
+
+impl PermissionParams {
+    fn read(mut params: Value) -> Self {
+        Self {
+            session_id: given(&mut params, "sessionId"),
+            tool_call: ToolCallFields::read(given(&mut params, "toolCall").unwrap_or_default()),
+            options: given(&mut params, "options")
+                .and_then(array)
+                // serde would also read a struct from an array's items.
+                .filter(|options| options.iter().all(Value::is_object))
+                .and_then(|options| serde_json::from_value(Value::Array(options)).ok())
+                .unwrap_or_default(),
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -3574,7 +3685,7 @@ impl AcpDriver {
             );
             return;
         }
-        let params: PermissionParams = parse(params);
+        let params = PermissionParams::read(params);
         // A failed run takes no answer from anyone (`fail`), so a request
         // then could only wait for good.
         //
@@ -3585,7 +3696,7 @@ impl AcpDriver {
         // request that names no conversation, or comes before the driver
         // knows its own, is taken as the run's, as before any clear.
         let other_conversation = matches!(
-            (params.session_id.as_deref(), self.state.session_id.as_deref()),
+            (params.session_id.as_ref(), self.state.session_id.as_deref()),
             (Some(theirs), Some(ours)) if theirs != ours
         );
         let refusal = if let Phase::Failed { .. } = self.state.phase {
@@ -3693,8 +3804,9 @@ impl AcpDriver {
             return;
         };
         // A running call whose action the driver did not keep (past the
-        // bounds on kept actions, holding content the stream cannot show, or
-        // adopted from a format 1 or 2 checkpoint) is never asked about,
+        // bounds on kept actions, holding a field Farhelm cannot read or
+        // content the stream cannot show, or adopted from a format 1 or 2
+        // checkpoint) is never asked about,
         // even by a request that gives every field: the driver does not know
         // the call's own title then, so it cannot tell whether the request's
         // title hides a command the user would then approve unseen (below).
@@ -3894,12 +4006,10 @@ impl AcpDriver {
                 }
             }
             "tool_call" => {
-                let fields: ToolCallFields = parse(update);
-                self.start_tool(&fields, out);
+                self.start_tool(&ToolCallFields::read(update), out);
             }
             "tool_call_update" => {
-                let fields: ToolCallFields = parse(update);
-                self.update_tool(fields, out);
+                self.update_tool(ToolCallFields::read(update), out);
             }
             "plan" => {
                 let entries = update
@@ -4112,7 +4222,9 @@ impl AcpDriver {
     ///
     /// The call's kept action takes what the update gives in place of what
     /// it had, field by field, as a later permission request about the call
-    /// does; an update that gives none of them leaves it be.
+    /// does; an update that gives none of them leaves it be. One that gives
+    /// a field Farhelm cannot read leaves the call keeping no action, even
+    /// when that is all it gives.
     fn update_tool(&mut self, fields: ToolCallFields, out: &mut Effects) {
         let key = tool_wire_id(fields.tool_call_id.as_deref().unwrap_or(""));
         let outcome = tool_outcome(fields.status.as_deref());
@@ -4139,7 +4251,10 @@ impl AcpDriver {
                 });
             }
             None => {
-                if fields.title.is_some() || fields.locations.is_some() || fields.content.is_some()
+                if fields.malformed
+                    || fields.title.is_some()
+                    || fields.locations.is_some()
+                    || fields.content.is_some()
                 {
                     let base = self.state.calls[index].action.clone();
                     self.note_report(index, base.as_ref(), &fields);
@@ -4155,15 +4270,17 @@ impl AcpDriver {
     /// update over what the call kept) gave about the call at `index`
     /// as the action it keeps ([`AcpDriver::keep_action`]). A message
     /// holding something the stream cannot carry leaves the call keeping
-    /// nothing and marked [`CallRef::unshowable`]; one that replaces the
-    /// call's content clears that mark, since what could not be shown is
-    /// gone.
+    /// nothing and marked [`CallRef::unshowable`]. Only a message giving the
+    /// call's whole action again clears the mark: until then its action is
+    /// unknown because of what could not be shown, even once a later
+    /// message has replaced that part.
     fn note_report(&mut self, index: usize, base: Option<&CallAction>, fields: &ToolCallFields) {
         match Supplied::of(fields) {
             None => self.keep_action(index, None, true),
             Some(supplied) => {
-                let unshowable = supplied.body.is_none() && self.state.calls[index].unshowable;
-                self.keep_action(index, CallAction::merged(base, &supplied), unshowable);
+                let action = CallAction::merged(base, &supplied);
+                let unshowable = action.is_none() && self.state.calls[index].unshowable;
+                self.keep_action(index, action, unshowable);
             }
         }
     }
@@ -5285,14 +5402,18 @@ impl Supplied {
     };
 
     /// What `fields` gives, or `None` when a field it gives cannot be held
-    /// whole: a path the stream cannot carry, a content part it cannot
-    /// show, or more locations or parts than its list bound. Such a field
+    /// whole: one Farhelm cannot read ([`ToolCallFields::malformed`]), a
+    /// path the stream cannot carry, a content part it cannot show, or
+    /// more locations or parts than its list bound. Such a field
     /// is never kept in part, since a permission request would then show
     /// part of what the user approves. A diff is kept without the
     /// byte-identical lines around its change that a viewer does not draw
     /// ([`diff_as_drawn`], R-BGGMT): every line that differs in any byte
     /// stays, and the viewer draws it as it would the whole texts.
     fn of(fields: &ToolCallFields) -> Option<Self> {
+        if fields.malformed {
+            return None;
+        }
         let locations = match &fields.locations {
             None => None,
             Some(locations) if locations.len() > DIRECT_AGENT_MAX_LIST => return None,

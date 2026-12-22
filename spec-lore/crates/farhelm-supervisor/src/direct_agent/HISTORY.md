@@ -321,6 +321,12 @@ cited rule; nothing here is a current rule.
   replay again right after it, ahead of the events of the step that ends the load, since the replay takes the carried
   transcript's place; a recovery's lost-input warnings are among them; source: PR 02 of the
   `acp-supervisor-prompt-queue` plan.
+- 2026-12-22 (R-2G0T3, R-AE47K): a tool call message or permission request is read field by field, and a title, paths or
+  content Farhelm cannot read leaves the call with no kept action, or cancels the request. Until then one such field
+  dropped the whole message, its call ID included, so the call kept its older action and a later request about it could
+  be approved on that. The saved mark that words the cancellation (`CallRef.unshowable`) now covers this too, and lasts
+  until the agent gives the whole action again rather than until it gives new content; source: triage outcome
+  `trailing-acp-malformed-tool-call-dropped.md`, plan acp-malformed-tool-call-field-parse.
 
 ## Direct-agent timing
 
