@@ -476,5 +476,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   maintainer chose to copy the entire escaped line and disable all its links while cut. Opening it shows the whole first
   title line above the existing preview. Turn starts still separate groups but cost no row. A normal completion without
   a duration costs none either. Secondary text follows R-Q52B9.
+- 2026-12-21 (R-F20D9): `direct-agent-turn-layout` keeps the turn number in the running header's accessible name only.
+  The idle header now reads `● Ready` even after a turn. Only the `Agent ready` row depends on whether the conversation
+  has had a turn.
 
 retired: R-89Q4W

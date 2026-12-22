@@ -28,10 +28,10 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 
 - R-P2FZ3: The surface is local and terminal-styled: flat monospace rows in the terminal palette, a 2-cell status
   gutter, each sent prompt on a full-width tinted band, collapsible tool and thought rows that take one line while
-  folded, and a sticky turn header with the current operation on one line and plan progress (`plan n/m`). Consecutive
-  successful reads and searches in a turn fold together. Manual folds stay put for retained thoughts, calls and groups,
-  even after a group loses its first members. A turn starts without a divider. A normal end shows its duration when
-  known. Other endings and a lost connection say what happened.
+  folded, and a sticky turn header with the current operation on one line, plan progress (`plan n/m`) and elapsed time.
+  Consecutive successful reads and searches in a turn fold together. Manual folds stay put for retained thoughts, calls
+  and groups, even after a group loses its first members. A turn starts without a divider. A normal end shows its
+  duration when known. Other endings and a lost connection say what happened.
 - R-3WY57: Show the age of each completed visible reply block from its last observed text, with that instant in the
   viewer's local time on hover. Later work never makes an earlier reply younger. Show elapsed turn, tool and pending
   approval time separately, freezing each known span when it ends. Turn time includes waits and counts overlapping work
@@ -42,7 +42,8 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   continuity, unavailable starts, inverted completion times or tools first seen complete. Trimming a row alone never
   invalidates a retained start. Clock skew and unusable clocks are covered in detail.
 - R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition and
-  a pre-first-turn ready cue that clears on the first turn (`/clear`, lost connection, and reconnect gaps in detail).
+  an `Agent ready` row that clears as soon as the first prompt is submitted or a turn begins (`/clear`, lost connection,
+  and reconnect gaps in detail).
 - R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options; keys and
   clicks act only on the shown request and option on the current connection after a 400 ms guard, requiring fresh
   keypresses (`Alt+1/2/3` with a draft; guard reset and empty-editor rules in detail). An answer key consumed by
@@ -143,6 +144,7 @@ then the latest known unfinished tool action, then thinking if that is the curre
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_turn_header_reserves_room_for_the_count_clock_and_plan,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_stat_disables_a_fully_visible_link,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_resolved_hour_long_wait_fits_at_maximum_zoom,
@@ -198,15 +200,16 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::only_disclosed_reads_show
 
 An agent takes a while to start: a managed checkout may be cloned or updated first, and the agent itself has to set up
 its protocol session. The turn header says where that stands. It reads `connecting…` until the desktop app has the
-session's transcript, `◐ starting…` in amber while the agent sets up, `● ready` in green once it takes prompts, and a
-red line when its setup failed, and the prompt editor's `›` stays dim until the agent is ready. The move from starting
-to ready is the visible transition: the header turns green, the `›` lights up, and an `Agent ready` row appears below
-the transcript, which goes once the first prompt or turn begins; when a launch prompt's turn already runs at that move,
-the header shows that turn instead and no row appears. An earlier conversation the agent replays into the transcript as
-it starts is no turn of this run, so the cue still appears after it. After a Restart the new run starts again from
-`◐ starting…` and gets its own ready cue. When `/clear` opens a fresh conversation, the cue shows again until that
-conversation's first prompt or turn. Accepted gap: reconnecting to a run whose turns have all aged out of the transcript
-the session keeps shows the cue again too, since what the desktop app then holds shows no turn.
+session's transcript, `◐ starting…` in amber while the agent sets up, `● Ready` in green whenever it takes prompts and
+no turn is running, before and after turns alike, and a red line when its setup failed. The prompt editor's `›` stays
+dim until the agent is ready. The move from starting to ready is the visible transition: the header turns green, the `›`
+lights up, and an `Agent ready` row appears below the transcript, which goes once the first prompt or turn begins. When
+a launch prompt's turn already runs at that move, the header shows that turn instead and no row appears. An earlier
+conversation the agent replays into the transcript as it starts is no turn of this run, so the row still appears after
+it. After a Restart the new run starts again from `◐ starting…` and gets its own `Agent ready` row. When `/clear` opens
+a fresh conversation, the row shows again until that conversation's first prompt or turn. Accepted gap: reconnecting to
+a run whose turns have all aged out of the transcript the session keeps shows the row again too, since what the desktop
+app then holds shows no turn.
 
 A `/clear` that opens a fresh conversation (R-BWGME) but fails the run during setup (R-3CZP5) reads as failed in the
 same words, which say that the setup failed rather than naming startup. A failed agent keeps its transcript and takes no

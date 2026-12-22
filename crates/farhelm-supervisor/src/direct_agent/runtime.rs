@@ -1867,13 +1867,9 @@ impl Core {
         // step that opens the session can also send a prompt (the launch's,
         // or one held while the agent started), and every viewer must have
         // that prompt's `UserPrompt` and `TurnStarted` by the time it reads
-        // `Ready` (R-6A50T). A viewer reads `Ready` with no turn known as an
-        // idle agent: the desktop app shows its ready cue and `● ready`
-        // header then, and takes a prompt typed next for one the agent
-        // starts at once, which Escape may interrupt before its echo. Told
-        // before the launch prompt's turn, `Ready` would show an idle agent
-        // that is in fact working. A failure or
-        // a lost session still comes first, ahead of the notice saying why.
+        // `Ready` (R-6A50T). Sending `Ready` first would briefly make a busy
+        // agent look idle to the viewer (R-0STE1, R-DBDAA). A failure or a
+        // lost session still comes first, ahead of the notice saying why.
         // [`Self::apply`] tells a deferred `Ready` once its events are out,
         // so a prompt of any later step follows it.
         if self.direct_agent_phase() != DirectAgentPhase::Ready {

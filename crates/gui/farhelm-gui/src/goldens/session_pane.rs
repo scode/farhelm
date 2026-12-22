@@ -82,6 +82,30 @@ pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyEl
             &Phase::Note("10-minute limit reached. Preparing your recording for upload.".into()),
             None,
         ))
+        // A disconnected microphone uses a scrollable message in the dark pane.
+        // The floating terminal notice above follows the window's appearance.
+        .child(
+            div()
+                .id("above-composer-error")
+                .w_full()
+                .flex_none()
+                .bg(theme::color(theme::DARK.bg_0))
+                .child(overlay::draw(
+                    &Phase::Error(
+                        "Microphone disconnected. Choose another microphone or System Default."
+                            .into(),
+                    ),
+                    overlay::Controls::Neither,
+                    Some("Unavailable".into()),
+                    overlay::Placement::AboveComposer {
+                        clock: None,
+                        asking: false,
+                    },
+                    1.,
+                    None,
+                    cx,
+                )),
+        )
         // The direct agent reserves space in the column. Hands-free controls
         // must fit there even before the first buffer gives us a meter.
         .child(

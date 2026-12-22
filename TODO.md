@@ -97,10 +97,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Near term
 
-- **Match the direct-agent conversation and activity layout to the animated proposal.** Start with reproducible desktop
-  screenshots. Redesign the transcript, current work, tool details, approvals and composer. Compare the result side by
-  side with the mock using the effort's scenes. Effort: `efforts/direct-agent-experience.md`. Plan:
-  `plans/queue/direct-agent-turn-layout.md`.
 - **Compact sent voice prompts in the direct-agent transcript.** After the layout work, retain enough information to
   fold intact generated instructions without hiding user edits. Compare the result with the mock after reconnect too.
   Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-voice-prompts.md`.

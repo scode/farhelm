@@ -1730,6 +1730,9 @@ retired: R-0TFT7
   bring them back. Each side reports what it discarded. A send that could have been discarded and is missing on reattach
   stays out of the editor. R-0STE1 now says explicitly that the ready cue starts over when a new conversation opens.
   Source is the approved `acp-clear-queue` plan.
+- 2026-12-21 (R-0STE1, R-P2FZ3): in `direct-agent-turn-layout` the header shows elapsed time beside the operation and
+  plan while the turn runs, then returns to `● Ready`. The separate `Agent ready` row still clears on the first prompt
+  or turn.
 - 2026-12-12 (R-QHC43): the summary now also says the menu row warns about the discard and each side reports how many
   prompts and attachment references it discarded, duties only the detail had stated; no change of meaning; source: the
   landing spec-compliance review of the `acp-clear-queue` plan, fixed by the landing monitor

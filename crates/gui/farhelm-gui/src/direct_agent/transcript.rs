@@ -269,9 +269,9 @@ pub(crate) struct Transcript {
     last_gap: u64,
     /// A tool finish edits an earlier row in place, so a thought can be last on screen long after reasoning stopped.
     thinking: bool,
-    /// The current run's highest turn number seen, by a `TurnStarted`, a `TurnFinished` or the snapshot's running
-    /// turn; `None` before any. A Restart separator starts it over, as the new run numbers its turns from 1.
-    last_turn: Option<u64>,
+    /// A trim can drop every turn record without making this run fresh again. Keep that fact until a Restart
+    /// separator or a snapshot replaces the run's history.
+    saw_turn: bool,
     /// The current run's last turn whose start was seen, running or finished: the turn a thought between turns belongs
     /// to ([`Transcript::current_turn`]). A finish of another turn (one whose start an output gap lost) clears it, and so
     /// does a Restart separator.
@@ -454,9 +454,7 @@ impl Transcript {
         // A replayed startup prompt is history the snapshot already accounts for, so none is left undecided.
         self.settling = false;
         self.turn = snapshot.turn;
-        if let Some(turn) = snapshot.turn {
-            self.last_turn = self.last_turn.max(Some(turn.turn));
-        }
+        self.saw_turn |= snapshot.turn.is_some();
         // The waiting requests' records go in only now, after the replay. The replay can hold an earlier request under
         // an ID a waiting one reuses (IDs can repeat after a recovery), and its record must not stand for the waiting
         // request when that is resolved. Nor may the waiting request's record stand for a replayed resolution whose
@@ -795,7 +793,7 @@ impl Transcript {
                 turn,
                 started_at_ms,
             } => {
-                self.last_turn = self.last_turn.max(Some(turn));
+                self.saw_turn = true;
                 self.turn = Some(ActiveTurn {
                     turn,
                     started_at_ms,
@@ -818,7 +816,7 @@ impl Transcript {
                 finished_at_ms,
             } => {
                 // A finish whose start the bound cut away still says the run had this turn.
-                self.last_turn = self.last_turn.max(Some(turn));
+                self.saw_turn = true;
                 let start = self
                     .turn
                     .take_if(|active| active.turn == turn)
@@ -854,7 +852,7 @@ impl Transcript {
                     self.run_start = self.items.len();
                     self.exited = false;
                     self.turn = None;
-                    self.last_turn = None;
+                    self.saw_turn = false;
                     self.last_started = None;
                     self.asks.clear();
                     self.seen_asks.clear();
@@ -969,11 +967,6 @@ impl Transcript {
     /// The turn in progress, if any.
     pub(crate) fn turn(&self) -> Option<ActiveTurn> {
         self.turn
-    }
-
-    /// The highest turn number seen, for the turn header between turns; `None` before any turn.
-    pub(crate) fn last_turn(&self) -> Option<u64> {
-        self.last_turn
     }
 
     /// Counts the changes that can change [`Transcript::rows`]: every applied event and every fold. Equal numbers mean
@@ -1122,12 +1115,11 @@ impl Transcript {
     }
 
     /// Whether the current run has had no turn yet that this model saw: none runs, and no turn's start or end came
-    /// since the last Restart separator ([`Transcript::last_turn`], which the separator starts over). What the ready
-    /// cue and the turn header's `ready` ask, so a Restart whose transcript carries earlier turns still reads as
-    /// freshly ready.
+    /// since the last Restart separator. Only the `Agent ready` row needs that distinction. The header says
+    /// `Ready` between turns as well.
     ///
-    /// It reads the run's turn count, not the rows the model keeps, so a trim that drops the run's turn records during
-    /// a live attachment never makes the run fresh again. A rebuild counts from what its snapshot holds (the retained
+    /// Remembering a turn independently of the rows keeps a trim during a live attachment from making the run
+    /// fresh again. A rebuild starts from what its snapshot holds (the retained
     /// transcript and the running turn), so two cases read as fresh by design: a reattach whose retained transcript
     /// holds no turn of the run, and a `/clear`, whose new conversation's snapshot holds no turn. Both are true: the
     /// agent is ready and the conversation on screen has had no turn.
@@ -1137,7 +1129,7 @@ impl Transcript {
     /// start at once. A finished turn counts even when the bound cut its start away. The view adds what only it knows:
     /// a prompt on its way, queued, held, or relayed without its turn's start yet.
     pub(crate) fn fresh_run(&self) -> bool {
-        self.turn.is_none() && self.last_turn.is_none()
+        !self.saw_turn
     }
 
     // ---- Startup output ---------------------------------------------------------------------------------------------
@@ -3662,7 +3654,7 @@ mod tests {
             finished_at_ms: Some(2_000),
         });
         assert_eq!(transcript.turn(), None);
-        assert_eq!(transcript.last_turn(), Some(4));
+        assert!(!transcript.fresh_run());
     }
 
     /// Why: R-W4Y0S keys a thought's fold by its turn and its place in that turn. A snapshot cut before a turn's
@@ -4453,10 +4445,9 @@ mod tests {
         assert_eq!(transcript.fold_rows(), 0, "a rebuild changes no fold count");
     }
 
-    /// Why: the view's ready cue and its `● ready` header mean the agent can take its first prompt in this run, and a
-    /// Restart carries the earlier run's turns; if they asked the whole transcript, a restarted agent would never read
-    /// as freshly ready. A prompt is no evidence of a turn in this run: a `session/load` replays the conversation's
-    /// earlier prompts with no turns of their own. The earlier run's exit and turn count are its own too: carried
+    /// Why: a Restart carries the earlier run's turns. If the ready row depended on the whole transcript,
+    /// a restarted agent would never read as freshly ready. A `session/load` replays the conversation's
+    /// earlier prompts with no turns of their own. The earlier run's exit is its own too. Carried
     /// over, the exit closed the new run's editor for good. A snapshot rebuild must also take its phase, plan and
     /// metadata from the snapshot: a live change it missed while away reached only the viewers attached then, and a
     /// Restart carried by an earlier supervisor holds the earlier run's plan and metadata updates.
@@ -4486,7 +4477,6 @@ mod tests {
             !transcript.fresh_run(),
             "a finished turn ends the fresh run"
         );
-        assert_eq!(transcript.last_turn(), Some(4));
         transcript.apply(in_phase(
             DirectAgentPhase::Starting,
             vec![
@@ -4522,7 +4512,6 @@ mod tests {
             "the run after the separator has had nothing yet"
         );
         assert!(!transcript.exited(), "the earlier run's exit is its own");
-        assert_eq!(transcript.last_turn(), None, "so is its turn count");
         assert_eq!(
             transcript.plan_progress(),
             None,

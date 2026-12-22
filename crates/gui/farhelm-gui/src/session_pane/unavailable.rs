@@ -494,6 +494,7 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
         .child(focus::scroll_region(scroller, scroll));
     // A two-pixel ring along the region's own edge, drawn inside it, as the old region's outline was.
     let ring = Ring {
+        ink: None,
         inset_x: px(0.),
         inset_y: px(0.),
         radius: px(0.),

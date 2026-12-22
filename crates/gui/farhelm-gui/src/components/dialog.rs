@@ -547,6 +547,7 @@ impl RenderOnce for DialogFrame {
                 &format!("{}-body", self.id),
                 label,
                 Ring {
+                    ink: None,
                     inset_x: px(0.),
                     inset_y: px(0.),
                     radius: px(0.),
@@ -659,6 +660,7 @@ impl RenderOnce for DialogFrame {
             // gap above the answers' row (under the row, [`DialogFrame::notices_below`]: the gap below it and the
             // footer's bottom padding), rather than over the text.
             let ring = Ring {
+                ink: None,
                 inset_x: -foot_x,
                 inset_y: px(-2.),
                 radius: px(0.),

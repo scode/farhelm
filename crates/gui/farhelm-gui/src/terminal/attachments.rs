@@ -317,6 +317,7 @@ fn strip(
     if busy.is_none() && lines.is_empty() {
         return None;
     }
+    let palette = theme::palette(cx);
     let strip = strip_ground(
         div()
             .id(STRIP_ID)
@@ -329,7 +330,7 @@ fn strip(
             .py(STRIP_PADDING.0)
             .flex()
             .flex_col()
-            .children(strip_lines(busy, lines, cx)),
+            .children(strip_lines(busy, lines, palette.fg_dim, palette.danger)),
         cx,
     );
     Some(strip.into_any_element())
@@ -359,7 +360,7 @@ fn strip(
 ///   sits ([`overflow_cue`]), the busy line scrolled out of view included.
 #[derive(IntoElement)]
 pub(crate) struct InFlowStrip {
-    /// What is uploading now, drawn first and dim ([`Attachments::busy`]); `None` with nothing running.
+    /// What is uploading now, drawn first ([`Attachments::busy`]). `None` with nothing running.
     busy: Option<HostSentence>,
     /// The failures and refusals standing, oldest first, drawn below the busy line in the danger color.
     lines: Vec<HostSentence>,
@@ -385,22 +386,27 @@ impl RenderOnce for InFlowStrip {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .px(STRIP_PADDING.1)
+            .px(px(8.))
             .py(STRIP_PADDING.0)
-            .children(strip_lines(self.busy, &self.lines, cx));
-        let row = strip_ground(
-            div()
-                .id(STRIP_ID)
-                .debug_selector(|| STRIP_ID.into())
-                .relative()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .max_h(self.max_height)
-                .child(scroller)
-                .child(overflow_cue(&self.scroll, cx)),
-            cx,
-        );
+            // This placement sits directly on the transcript's dark ground in both appearances.
+            .children(strip_lines(
+                self.busy,
+                &self.lines,
+                theme::TERMINAL.ansi[14],
+                theme::DARK.danger,
+            ));
+        let row = div()
+            .id(STRIP_ID)
+            .debug_selector(|| STRIP_ID.into())
+            .text_size(theme::metrics::TEXT_SM)
+            .line_height(px(17.))
+            .relative()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .max_h(self.max_height)
+            .child(scroller)
+            .child(overflow_cue(&self.scroll));
         if self.stop {
             scroll_stop(
                 row,
@@ -408,7 +414,10 @@ impl RenderOnce for InFlowStrip {
                 &self.scroll,
                 Role::Status,
                 label,
-                Ring::default(),
+                Ring {
+                    ink: Some(theme::DARK.accent),
+                    ..Ring::default()
+                },
                 window,
                 cx,
             )
@@ -424,9 +433,9 @@ impl RenderOnce for InFlowStrip {
 /// It is painted from the scroll state of the frame being drawn, which the scrolling element has laid out by the time
 /// this canvas paints, so it never lags a line added or a key that scrolled. It is a cue only: it takes no pointer
 /// input and is not in the accessibility tree, which already reads every line from the stop's name.
-fn overflow_cue(scroll: &ScrollHandle, cx: &App) -> impl IntoElement {
+fn overflow_cue(scroll: &ScrollHandle) -> impl IntoElement {
     let scroll = scroll.clone();
-    let ink = theme::color(theme::palette(cx).fg_dim);
+    let ink = theme::color(theme::DARK.fg_dim);
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
@@ -479,25 +488,24 @@ fn strip_label(busy: Option<&HostSentence>, lines: &[HostSentence]) -> SharedStr
         .into()
 }
 
-/// The strip's lines, as both placements draw them: the busy line dim, then the failures and refusals in the danger
-/// color, oldest first.
+/// Both placements show progress first, then failures and refusals oldest first. Each supplies
+/// colors for its own background.
 fn strip_lines(
     busy: Option<HostSentence>,
     lines: &[HostSentence],
-    cx: &App,
+    progress: theme::Token,
+    danger: theme::Token,
 ) -> impl Iterator<Item = Div> + use<> {
-    let palette = theme::palette(cx);
-    let (dim, danger) = (theme::color(palette.fg_dim), theme::color(palette.danger));
-    let busy = busy.map(move |busy| div().text_color(dim).child(busy));
+    let busy = busy.map(move |busy| div().text_color(theme::color(progress)).child(busy));
     let lines: Vec<Div> = lines
         .iter()
         .cloned()
-        .map(|line| div().text_color(danger).child(line))
+        .map(|line| div().text_color(theme::color(danger)).child(line))
         .collect();
     busy.into_iter().chain(lines)
 }
 
-/// The strip's ground and type, in both placements.
+/// The overlay has to obscure the terminal text behind it.
 fn strip_ground<E: Styled>(strip: E, cx: &App) -> E {
     let palette = theme::palette(cx);
     strip

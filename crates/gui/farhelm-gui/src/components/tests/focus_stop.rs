@@ -143,6 +143,7 @@ fn card(focus: &FocusHandle, window: &mut Window, cx: &mut App) -> AnyElement {
         .h(px(80.))
         .child("Session ended");
     let ring = Ring {
+        ink: None,
         inset_x: px(0.),
         inset_y: px(0.),
         radius: px(4.),

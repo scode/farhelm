@@ -329,6 +329,7 @@ pub(crate) const BUTTON_JOIN_GAP: Pixels = px(1.);
 /// A button with a visible text label (and optionally a leading icon).
 #[derive(IntoElement)]
 pub struct Button {
+    on_dark: bool,
     id: SharedString,
     label: SharedString,
     help: HoverHelp,
@@ -392,6 +393,13 @@ type KeyHandler = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 type SecondaryHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 impl Button {
+    /// Keep the fill, ink and keyboard ring legible on a surface that stays dark
+    /// when the rest of the window switches to light appearance.
+    pub(crate) fn on_dark(mut self, on_dark: bool) -> Self {
+        self.on_dark = on_dark;
+        self
+    }
+
     /// A button. `id` must be stable and unique among its siblings (it keys the button's element state, the tooltip
     /// owner among it, and the test bridge finds the button by it);
     /// `label` is its visible text and accessible name; `role` is what assistive technology and the test bridge see
@@ -422,6 +430,7 @@ impl Button {
             expanded: None,
             pressed: None,
             quiet: false,
+            on_dark: false,
             keeps_focus: false,
             content: None,
             badge: None,
@@ -976,7 +985,11 @@ impl Button {
 
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let palette = theme::palette(cx);
+        let palette = if self.on_dark {
+            &theme::DARK
+        } else {
+            theme::palette(cx)
+        };
         let (_, _, edge, text) = self.colors(palette);
         let radius = match self.tier {
             Tier::ColorChoice => px(COLOR_CHOICE_SIZE / 2.),
