@@ -244,6 +244,8 @@ manifest's `farhelm_version` (validated as printable ASCII of at most 64 bytes) 
 (R-TD045); a state folder that is not valid UTF-8 is refused by name (R-039HR).
 
 enforced_by: test:crates/farhelm-helm/src/store/config_bundle.rs::hostile_archives_and_databases_are_refused,
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_oversized_extended_header_is_refused_unread,
+test:crates/farhelm-helm/src/store/config_bundle.rs::the_unpacking_limit_fails_the_read_past_it,
 test:crates/farhelm-helm/src/store/config_bundle.rs::bundles_with_inconsistent_hosts_or_references_are_refused,
 test:crates/farhelm-helm/src/store/config_bundle.rs::a_manifest_without_credentials_must_match_its_database,
 test:crates/farhelm-helm/src/store/config_bundle.rs::refusals_never_echo_bundle_values,

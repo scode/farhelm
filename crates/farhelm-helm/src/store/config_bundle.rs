@@ -109,9 +109,14 @@ pub(crate) const MAX_BUNDLE_BYTES: usize = 64 * 1024 * 1024;
 /// hundred bytes plus template names.
 const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 /// The largest decompressed `helm.db` an import writes to disk. Configuration
-/// is small once session state and history are scrubbed; the cap bounds what a
-/// compressed bundle can expand to.
+/// is small once session state and history are scrubbed.
+/// [`MAX_UNPACKED_BYTES`] bounds what the whole bundle can expand to.
 const MAX_DATABASE_BYTES: u64 = 128 * 1024 * 1024;
+/// The most a bundle may decompress to in total, members and tar framing
+/// together. An export with both members at their caps stays under it: its
+/// headers, padding and end marker come to at most about 3 KiB of the 16 KiB
+/// allowed for them.
+const MAX_UNPACKED_BYTES: u64 = MAX_MANIFEST_BYTES + MAX_DATABASE_BYTES + 16 * 1024;
 
 /// What an imported template that ran on the exporting machine's own host is
 /// bound to when this machine's own host has not recorded its install identity
@@ -1526,15 +1531,49 @@ fn load_bundle(
     })
 }
 
+/// A reader that fails once more than `left` bytes have come out of `inner`, so
+/// a small compressed bundle cannot expand without bound whatever the tar reader
+/// does with the bytes. It fails instead of ending the stream there, as
+/// [`std::io::Read::take`] would, because the tar reader can take an early end
+/// for the archive's own.
+struct Bounded<R> {
+    inner: R,
+    left: u64,
+}
+
+impl<R: std::io::Read> std::io::Read for Bounded<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(buf)?;
+        let Some(left) = self.left.checked_sub(read as u64) else {
+            // The bytes just read are lost to the caller, so a retry must not
+            // carry on after them.
+            self.left = 0;
+            return Err(std::io::ErrorKind::InvalidData.into());
+        };
+        self.left = left;
+        Ok(read)
+    }
+}
+
 /// The two members' bytes, refusing anything but exactly two regular files
 /// with exactly the expected names, each within its cap.
+///
+/// The archive is read raw, so a PAX or GNU long-name or long-link header
+/// arrives as an entry of its own and is refused as not a plain file. Outside
+/// raw mode the tar reader takes those headers in itself, reading their whole
+/// content into memory before yielding anything this function could check. An
+/// export never has them, but a bundle repacked with an ordinary archive tool
+/// may, and is refused too.
 fn unpack(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>), ConfigBundleError> {
     const NOT_A_BUNDLE: ConfigBundleError =
         ConfigBundleError::Malformed("this is not a Farhelm configuration file");
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
+    let mut archive = tar::Archive::new(Bounded {
+        inner: flate2::read::GzDecoder::new(bytes),
+        left: MAX_UNPACKED_BYTES,
+    });
     let mut manifest = None;
     let mut database = None;
-    let entries = archive.entries().map_err(|_| NOT_A_BUNDLE)?;
+    let entries = archive.entries().map_err(|_| NOT_A_BUNDLE)?.raw(true);
     for entry in entries {
         let entry = entry.map_err(|_| NOT_A_BUNDLE)?;
         if entry.header().entry_type() != tar::EntryType::Regular {
@@ -5070,8 +5109,9 @@ mod tests {
     /// whose schema lost a constraint would let duplicates reach the import's
     /// inserts. Each case asserts its exact refusal so it cannot pass for an
     /// unrelated reason (a link refused for its size, say).
-    /// Specifies: symbolic and hard links and device members are refused as
-    /// not plain files; traversing, absolute and unknown names as files
+    /// Specifies: symbolic and hard links, device members and small GNU
+    /// long-name and PAX headers (before otherwise valid members) are refused
+    /// as not plain files; traversing, absolute and unknown names as files
     /// Farhelm does not export; a duplicate and a missing member; a member
     /// over its cap even when its content is otherwise valid; data that is not
     /// a gzip archive; a database without SQLite's header; a truncated
@@ -5139,6 +5179,27 @@ mod tests {
                 archive(&[
                     member(regular, b"manifest.json", &manifest),
                     member(tar::EntryType::Char, b"helm.db", b""),
+                ]),
+                NOT_PLAIN,
+            ),
+            // Small, so that only the header check can refuse them and not a
+            // size limit. Each describes the member after it the way its
+            // format does, so a reader that honored it would accept the file.
+            (
+                "GNU long name",
+                archive(&[
+                    member(tar::EntryType::GNULongName, b"long", b"manifest.json\0"),
+                    member(regular, b"manifest.json", &manifest),
+                    member(regular, b"helm.db", &database),
+                ]),
+                NOT_PLAIN,
+            ),
+            (
+                "PAX header",
+                archive(&[
+                    member(tar::EntryType::XHeader, b"pax", b"22 path=manifest.json\n"),
+                    member(regular, b"manifest.json", &manifest),
+                    member(regular, b"helm.db", &database),
                 ]),
                 NOT_PLAIN,
             ),
@@ -5253,6 +5314,64 @@ mod tests {
                 Ok(_) => panic!("{case}: accepted"),
             }
         }
+    }
+
+    /// Why: the tar reader reads the content of a GNU long-name, long-link or
+    /// PAX header into memory without a limit of its own, so a small compressed
+    /// file could exhaust the helm's memory while it was only being inspected
+    /// (R-GTD84).
+    /// Specifies: such a header holding more than a whole bundle may decompress
+    /// to is refused as not a plain file. That sentence is what shows the
+    /// content was never read: reading it runs into the decompression limit,
+    /// which refuses the file as not a configuration file at all.
+    #[farhelm_testtrace::test]
+    async fn an_oversized_extended_header_is_refused_unread() {
+        let content = vec![0; MAX_UNPACKED_BYTES as usize + 1];
+        for kind in [
+            tar::EntryType::GNULongName,
+            tar::EntryType::GNULongLink,
+            tar::EntryType::XHeader,
+        ] {
+            let bomb = archive(&[Member {
+                kind,
+                name: b"header",
+                data: &content,
+            }]);
+            assert!(
+                bomb.len() < MAX_BUNDLE_BYTES,
+                "premise: the compressed file is small enough to reach the unpacker"
+            );
+            match unpack(&bomb) {
+                Err(ConfigBundleError::Malformed(message)) => assert_eq!(
+                    message, "this configuration file holds something other than plain files",
+                    "{kind:?}"
+                ),
+                other => panic!("{kind:?}: expected a malformed-bundle refusal, got {other:?}"),
+            }
+        }
+    }
+
+    /// Why: the header check refuses the known decompression bombs before the
+    /// total limit applies, so no bundle fixture can reach the limit. This
+    /// covers the reader alone; no test fails if `unpack` stops using it. A
+    /// limit that quietly ended the stream could pass a cut-off archive for a
+    /// whole one.
+    /// Specifies: input of exactly the limit reads through to its end, and one
+    /// byte more fails with `InvalidData`.
+    #[farhelm_testtrace::test]
+    async fn the_unpacking_limit_fails_the_read_past_it() {
+        let read = |input: &[u8]| {
+            let mut out = Vec::new();
+            Bounded {
+                inner: input,
+                left: 4,
+            }
+            .read_to_end(&mut out)
+            .map(|_| out)
+        };
+        assert_eq!(read(b"1234").expect("input at the limit"), b"1234");
+        let refused = read(b"12345").expect_err("input over the limit");
+        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidData);
     }
 
     /// Why: the decode trusts nothing about how the exporting helm filled its
