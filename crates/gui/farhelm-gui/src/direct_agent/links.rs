@@ -13,7 +13,7 @@
 //!   display (R-2VP7A). The click opens it through the platform opener, as a terminal's intercepted link click does.
 //!   The Terminal settings' link-click choice is about which of Farhelm and a terminal program gets a
 //!   click (R-VSRPH, R-MMYJW), and there is no program here to give it to. A Markdown label with a different
-//!   destination is only a disclosure control (R-Z6HX9). Neither its text nor anything touching it is actionable.
+//!   destination and a shortened path are disclosure controls (R-Z6HX9). No link may contain or touch either.
 //!   Opening or closing the line holds back a link moved under a stationary pointer, silently.
 //! - **A loopback address in a remote session offers a tunnel, on a Mac, as in a terminal** (R-EAST9, R-Z6HX9,
 //!   R-99F5K). The session's tunnels, which its terminals share ([`Tunnels`]), are read as a terminal reads them
@@ -97,7 +97,7 @@ pub(super) enum LinkTarget {
     /// The exact text [`web_target`] accepted. The terminal and the helm count these UTF-8 bytes for the
     /// tunnel limit (R-NFHM0). Percent encoding can make a path longer, and resolving `..` can make it shorter.
     Web(String),
-    /// A hit on a disclosure belongs to the line control. There is no destination to check or follow.
+    /// A Markdown label or shortened path. Only its line or drawer can act on the click.
     Label,
     /// A printed path, checked and acted on by the file links.
     File(LinkRange),
@@ -117,9 +117,13 @@ pub(super) fn linked(
     mut sentence: HostSentence,
     row: usize,
     markdown: Option<&[MarkdownPart<'_>]>,
+    limit: Option<usize>,
+    attachment: bool,
 ) -> (HostSentence, Vec<LinkTarget>) {
     let mut whole = markdown.map(|_| text_links(&sentence.shown_text()).into_iter().peekable());
     let mut hits = Vec::new();
+    let mut label_paths = Vec::new();
+    let mut literal_links = Vec::new();
     for (ordinal, part) in sentence.host_parts().enumerate() {
         let role = markdown.and_then(|parts| parts.get(ordinal));
         let target = matches!(role, Some(MarkdownPart::Destination));
@@ -128,7 +132,12 @@ pub(super) fn linked(
             part.styles
                 .iter()
                 .zip(spans.iter())
-                .filter_map(|((range, _), span)| span.target.as_ref().map(|_| range.clone()))
+                .filter_map(|((range, _), span)| {
+                    if span.literal_link && limit.is_some() {
+                        literal_links.push(range.clone());
+                    }
+                    span.target.as_ref().map(|_| range.clone())
+                })
                 .collect()
         } else {
             Vec::new()
@@ -146,30 +155,41 @@ pub(super) fn linked(
                     if target && !whole_target(text, &kind, &range) {
                         continue;
                     }
-                    if labels
-                        .iter()
-                        .any(|label| label.start <= range.end && range.start <= label.end)
-                    {
-                        continue;
-                    }
                     kinds.push((kind, range));
                 }
             } else {
                 kinds = text_links(text);
+                // No prose surrounds an attachment. Even a trailing ":12" belongs to
+                // the name, so the exception in whole_target doesn't apply here.
+                if attachment
+                    && !matches!(kinds.as_slice(), [(LinkKind::Path, r)] if *r == (0..text.len()))
+                {
+                    kinds.clear();
+                }
             }
             kinds.iter().map(|(_, range)| range.clone()).collect()
         });
-        hits.extend(
-            labels
-                .into_iter()
-                .map(|range| (part.index, range, LinkTarget::Label)),
-        );
         // An escape may have removed matches, but can't change their order.
         let mut kinds = kinds.into_iter();
         for (range, text) in stretches {
             let kind = kinds
                 .find(|(_, found)| *found == range)
                 .map(|(kind, _)| kind);
+            // A path inside a label can be drawn short, but the label still owns
+            // the entire hit. Never make a second control or link inside it.
+            if let Some(label) = labels
+                .iter()
+                .find(|label| label.start <= range.end && range.start <= label.end)
+            {
+                if limit.is_some()
+                    && matches!(kind, Some(LinkKind::Path))
+                    && label.start <= range.start
+                    && range.end <= label.end
+                {
+                    label_paths.push(range);
+                }
+                continue;
+            }
             let action = match kind {
                 Some(LinkKind::Text) => web_target(&text, true).map(|_| LinkTarget::Web(text)),
                 Some(LinkKind::Path) => Some(LinkTarget::File(LinkRange::Span {
@@ -183,10 +203,54 @@ pub(super) fn linked(
                 hits.push((part.index, range, action));
             }
         }
+        hits.extend(
+            labels
+                .into_iter()
+                .map(|range| (part.index, range, LinkTarget::Label)),
+        );
     }
     hits.sort_by_key(|(part, range, _)| (*part, range.start));
     let mut found = Vec::with_capacity(hits.len());
-    for (part, range, action) in hits {
+    // Closed replies, attachments and folded titles have just one host value.
+    // Recognize once, before shortening. Re-scanning could turn a visible tail
+    // into a file link, or bring an over-limit line back under the limit.
+    let mut shift = 0isize;
+    let mut label_paths = label_paths.into_iter().peekable();
+    for (part, mut range, mut action) in hits {
+        if let Some(limit) = limit {
+            let original_start = range.start;
+            let original_end = range.end;
+            let shifted = |r: &std::ops::Range<usize>| {
+                r.start.saturating_add_signed(shift)..r.end.saturating_add_signed(shift)
+            };
+            range = shifted(&range);
+            if let LinkTarget::File(LinkRange::Span { range: shown, .. }) = &mut action {
+                // Literal links keep their spelling, including while streaming.
+                // Compare original offsets, then account for earlier cuts even
+                // when the visible path itself stays whole.
+                let next = literal_links.partition_point(|r| r.end <= original_start);
+                if literal_links
+                    .get(next)
+                    .is_none_or(|r| r.start >= original_end)
+                    && let Some(short) = sentence.shorten_path(part, range.clone(), limit)
+                {
+                    shift += short.end as isize - range.end as isize;
+                    range = short;
+                    action = LinkTarget::Label;
+                } else {
+                    *shown = shifted(shown);
+                }
+            } else if action == LinkTarget::Label {
+                while let Some(path) = label_paths.next_if(|path| path.end <= original_end) {
+                    let path = path.start.saturating_add_signed(shift)
+                        ..path.end.saturating_add_signed(shift);
+                    if let Some(short) = sentence.shorten_path(part, path.clone(), limit) {
+                        shift += short.end as isize - path.end as isize;
+                    }
+                }
+                range.end = original_end.saturating_add_signed(shift);
+            }
+        }
         sentence = sentence.link(part, range);
         found.push(action);
     }
@@ -442,12 +506,16 @@ impl TranscriptLinks {
     /// only once their check finds a downloadable file.
     pub(super) fn underlined(&self, row: usize, cx: &App) -> Option<usize> {
         let hover = self.hover.as_ref().filter(|hover| hover.row == row)?;
-        self.acts(&hover.target, cx).then_some(hover.link)
+        // Disclosure controls get the hand but no underline. An underline on
+        // a path would claim that its host had already vouched for the file.
+        (hover.target != LinkTarget::Label && self.acts(&hover.target, cx)).then_some(hover.link)
     }
 
-    /// The pointing hand follows the underline, including while a tunnel read is pending.
+    /// The hand also invites a click on a disclosure control.
     pub(super) fn points_at(&self, row: usize, cx: &App) -> bool {
-        self.underlined(row, cx).is_some()
+        self.hover
+            .as_ref()
+            .is_some_and(|hover| hover.row == row && self.acts(&hover.target, cx))
     }
 
     /// Hover feedback identifies web links before click admission. A path needs a ready file at that very place.
@@ -774,7 +842,8 @@ impl TranscriptLinks {
         self.folded_at = Some((position, None));
     }
 
-    /// Row help belongs to a label or the open line's plain text. A live link owns its own display.
+    /// Row help belongs to disclosure controls and the plain parts of an open line
+    /// or drawer title. A live link owns its own display.
     pub(super) fn line_help(&self, row: usize, open: bool) -> bool {
         match self.hover.as_ref().filter(|hover| hover.row == row) {
             Some(hover) => hover.target == LinkTarget::Label,
@@ -782,7 +851,8 @@ impl TranscriptLinks {
         }
     }
 
-    /// A closed line opens only on a label. An open one closes anywhere except on a live link.
+    /// A closed line opens only on a label or a shortened path. An open one
+    /// closes anywhere except on a live link.
     pub(super) fn toggles_line(&self, row: usize, position: Point<Pixels>, open: bool) -> bool {
         match self.link_at(row, position) {
             Some((_, target)) => target == LinkTarget::Label,
@@ -790,9 +860,10 @@ impl TranscriptLinks {
         }
     }
 
-    /// Whether a click at `position` on row `row` lands on a link, which a drawer's head leaves to the link.
+    /// A drawer leaves clicks on live links alone. A shortened path belongs to the drawer itself.
     pub(super) fn on_link(&self, row: usize, position: Point<Pixels>) -> bool {
-        self.link_at(row, position).is_some()
+        self.link_at(row, position)
+            .is_some_and(|(_, target)| target != LinkTarget::Label)
     }
 
     /// The pointer moved over row `row`: follow the link under it, if any.

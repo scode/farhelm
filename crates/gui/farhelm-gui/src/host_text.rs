@@ -3,10 +3,9 @@
 //! R-07RYQ (confirmed 2026-10-10): text a host supplied that the GUI shows outside a terminal is escaped so invisible
 //! and direction-changing characters are visible, including in accessible names, wherever it appears and however it
 //! reached the helm. R-7KPFS makes that a type: a [`HostText`] is made from a host's value
-//! where the GUI first reads it, and the only strings that ever come out of it are its escaped spellings (the
-//! presentation for display and the accessible spelling for accessible names, the same string except for an abbreviated
-//! identity; produced inside this module and drawn only by this module's elements) and its raw value (for editing and
-//! operations, through [`HostText::raw`]). There is no `Display`, `Deref` or `AsRef<str>`, and `Debug` prints the
+//! where the GUI first reads it. This module owns the escaped spellings for display and accessible names. The
+//! two differ only for abbreviated identities and shortened paths, which are named in full. The raw value is for
+//! editing and operations, through [`HostText::raw`]. There is no `Display`, `Deref` or `AsRef<str>`, and `Debug` prints the
 //! escaped form, so a host's bytes cannot slip into a label, a log line or a tooltip by accident.
 //!
 //! Escaping uses the one table and notation shared with the rest of Farhelm (`farhelm_proto::text::escaped`): every
@@ -74,11 +73,11 @@ use crate::assets;
 
 /// Text a host supplied, as the GUI holds it from the moment it reads it.
 ///
-/// Holds the raw value and two spellings of it, computed once and chosen by the constructor: the presentation, which is
+/// Holds the raw value and two spellings of it. The presentation is
 /// drawn, and the accessible spelling, which names it (in a sentence's accessible name, and in `Debug`). For ordinary
 /// values ([`HostText::from_host`]) both are the escaped text, and for an identity ([`HostText::identity`]) both are its
-/// stricter spelling. Only [`HostText::identity_abbreviated`] makes them differ: drawn short, named in full. A view
-/// never picks a spelling at drawing time.
+/// stricter spelling. Abbreviated identities and paths shortened by [`HostSentence::shorten_path`]
+/// are drawn short and named in full (R-Z6HX9).
 ///
 /// Equality compares the raw value and both spellings: two different host values are different values even when they
 /// look alike on screen (a homoglyph, say), and two presentations of one value are different values because they draw
@@ -621,6 +620,69 @@ impl HostSentence {
             })
     }
 
+    /// Shorten one path from `plain_stretches` and return its new hit range (R-Z6HX9).
+    /// Its bytes are identical before and after escaping. Change only the presentation,
+    /// leaving the raw value and the accessible name intact. The caller registers hits in
+    /// reading order so earlier ones stay put and later ones can account for the new end.
+    pub(crate) fn shorten_path(
+        &mut self,
+        index: usize,
+        path: Range<usize>,
+        limit: usize,
+    ) -> Option<Range<usize>> {
+        let part = &mut self.parts[index];
+        let (value, styles) = match part {
+            Part::Host(value) => (value, None),
+            Part::Emphasized(value, styles) => (value, Some(styles)),
+            Part::App(..) | Part::Mono(_) => return None,
+        };
+        let text = value.presentation.get(path.clone())?;
+        if text.chars().count() <= limit {
+            return None;
+        }
+        // Keep the slash with the filename, however long it is. Prefer a complete
+        // leading directory when it fits. A bare filename has no middle to lose.
+        let end = text.trim_end_matches('/').rfind('/')?;
+        let budget = limit.saturating_sub(1 + text[end..].chars().count()).max(1);
+        let (limit, _) = text[..end].char_indices().nth(budget)?;
+        let start = text[..limit]
+            .rfind('/')
+            .filter(|&i| i > 0)
+            .map_or(limit, |i| i + 1);
+        if text[start..end].chars().count() < 2 {
+            return None;
+        }
+        let cut = path.start + start..path.start + end;
+        let mut shown = value.presentation.to_string();
+        shown.replace_range(cut.clone(), "…");
+        value.presentation = shown.into();
+        let mut styles = styles.map(std::mem::take).unwrap_or_default();
+
+        // One path can cross emphasis boundaries. A boundary in the omitted
+        // text collapses to the ellipsis. Give that glyph the app's own tint.
+        let after = cut.start + '…'.len_utf8();
+        let shift = |at: usize| {
+            if at >= cut.end {
+                after + (at - cut.end)
+            } else {
+                at.min(cut.start)
+            }
+        };
+        for (range, _) in &mut styles {
+            *range = shift(range.start)..shift(range.end);
+        }
+        styles.retain(|(range, _)| !range.is_empty());
+        styles.push((
+            cut.start..after,
+            Emphasis {
+                tint: Some(crate::theme::TERMINAL.ansi[12]),
+                ..Default::default()
+            },
+        ));
+        *part = Part::Emphasized(value.clone(), styles);
+        Some(path.start..shift(path.end))
+    }
+
     /// Register a hit region on a host part. The caller checks actionable links with
     /// `plain_stretches`. A disclosure control can include escaped bytes because it opens nothing.
     pub(crate) fn link(mut self, index: usize, range: Range<usize>) -> Self {
@@ -667,7 +729,7 @@ impl HostSentence {
         font_size: Pixels,
         window: &Window,
     ) -> gpui::AnyElement {
-        let text = self.drawn_with_links().0;
+        let (text, _, emphasized, _) = self.drawn_with_links();
         let shape = |value: SharedString| {
             let run = gpui::TextStyle {
                 font_family: assets::TERMINAL_FONT.into(),
@@ -706,11 +768,17 @@ impl HostSentence {
             }
             end = text.floor_char_boundary(end - (end / 4).max(1));
         };
+        // Preserve the tint of a path's ellipsis even when the pane cuts
+        // the title farther to the right and adds its own ellipsis.
+        let highlights = emphasized
+            .into_iter()
+            .filter(|(range, _)| range.end <= end)
+            .map(|(range, style)| (range, style.highlight()));
         div()
             .id(self.id.clone())
             .role(Role::Label)
             .aria_label(self.accessible_name())
-            .child(StyledText::new(shown))
+            .child(StyledText::new(shown).with_highlights(highlights))
             .into_any_element()
     }
 
@@ -740,9 +808,9 @@ impl HostSentence {
 
     /// The sentence as assistive technology reads it: the app's words as they are and each host value escaped, so an
     /// accessible name shows a hidden character exactly as the screen does (R-07RYQ: "accessible names included").
-    /// A host value is named by its accessible spelling, which is what is drawn except for an abbreviated identity,
-    /// named in full ([`HostText::identity_abbreviated`]). A folded reply line takes its
-    /// name from the expanded sentence, so each label includes its destination (R-Z6HX9).
+    /// A host value is named by its accessible spelling. Abbreviated identities and
+    /// shortened paths are named in full.
+    /// A folded reply takes its name from the expanded sentence, so each label includes its destination (R-Z6HX9).
     pub fn accessible_name(&self) -> SharedString {
         if let Some(name) = self
             .links

@@ -367,7 +367,7 @@ fn testing(frame: Frame, now: u64) -> Event {
             finish("wav", now - 2_000, ToolOutcome::Completed, None),
             reply(
                 &format!(
-                    "{}\n\n> Can you hear me now?\n\nYes, *loud and clear*.",
+                    "{}\n\n> Can you hear me now?\n\nYes, *loud and clear*.\nRecording: {WAV}",
                     recording_line()
                 ),
                 now,

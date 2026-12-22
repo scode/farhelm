@@ -8842,6 +8842,205 @@ fn reply_with_links() -> DirectAgentOutput {
     }
 }
 
+/// One repeated path across a prompt, its attachment and two replies. The prompt stays literal.
+/// Dragging copies the short spellings. A modified click reveals the matching lines, but
+/// even a second click can't start a check until the pointer moves (R-Z6HX9).
+#[test]
+fn a_shortened_path_discloses_before_its_first_check() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let path = "/workspace/inbox/recordings/voice-1.wav";
+        let short = "/workspace/inbox/…/voice-1.wav";
+        h.attach(snapshot(
+            vec![
+                DirectAgentOutput::UserPrompt {
+                    text: path.into(),
+                    attachments: vec![path.into()],
+                    recordings: Vec::new(),
+                },
+                DirectAgentOutput::AssistantTextDelta {
+                    observed_at_ms: None,
+                    text: format!("{path}\n{path}"),
+                },
+            ],
+            None,
+            vec![],
+        ));
+        let (painted, names) = h.painted();
+        assert!(names.contains(&format!("attached {path}")));
+        assert!(names.iter().filter(|name| name.as_str() == path).count() >= 3);
+        assert!(
+            painted.iter().any(|line| line.contains(path)),
+            "{painted:?}"
+        );
+        let at = h.link_point(1, 0);
+        h.rest_on(at);
+        assert!(h.points_at(1));
+        assert!(h.read(|view, cx| view.links.underlined(1, cx)).is_none());
+        let to = h.link_point(3, 0);
+        drag_rows(&mut h, at, to);
+        assert_eq!(
+            h.clipboard_text(),
+            Some(format!("attached {short}\n{short}\n{short}"))
+        );
+        h.rest_on(at);
+        h.click_with(at, cmd());
+        assert!(
+            h.rows()[1..]
+                .iter()
+                .all(|r| r.line.as_ref().is_some_and(|(_, open)| *open))
+        );
+        assert!(h.read(|view, _| view.links.on_link(1, at)));
+        h.click_at(at);
+        assert!(!h.points_at(1));
+        assert!(h.transfers.take().is_empty());
+        h.rest_on(at + gpui::point(px(5.), px(0.)));
+        let (file, answer) = h.file_check();
+        assert_eq!(file, path);
+        answer.answer(Ok(ready_file(path)));
+        settle(h.cx);
+        test_support::redraw(h.cx);
+        assert!(test_support::drawn(h.cx, FILE_DISCLOSURE));
+    });
+}
+
+/// A shortened title opens its existing drawer, even with a modifier. The link under
+/// the pointer is inert until movement, and the open title and body both copy in full.
+#[test]
+fn a_shortened_tool_path_opens_its_drawer() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let path = "/workspace/inbox/recordings/voice-1.wav";
+        let mut call = running_read("audio");
+        if let DirectAgentOutput::ToolCallStarted { title, body, .. } = &mut call {
+            *title = path.into();
+            *body = vec![ToolBody::Text { text: path.into() }];
+        }
+        h.attach(snapshot(vec![call, read_finished("audio")], None, vec![]));
+        let (painted, names) = h.painted();
+        assert!(names.contains(&format!("read {path}")));
+        assert!(
+            painted
+                .iter()
+                .any(|line| line.contains("/wor…/voice-1.wav"))
+        );
+        let at = h.link_point(0, 0);
+        h.rest_on(at);
+        h.click_with(at, cmd());
+        assert!(h.rows()[0].drawer.as_ref().unwrap().open);
+        assert!(h.read(|view, _| view.links.on_link(0, at)));
+        h.click_at(at);
+        assert!(h.transfers.take().is_empty());
+        let to = h.link_point(1, 0);
+        drag_rows(&mut h, at, to);
+        let copied = h.clipboard_text().unwrap();
+        assert!(
+            copied.starts_with(&format!("read {path}")) && copied.ends_with(&format!("\n{path}")),
+            "{copied}"
+        );
+    });
+}
+
+/// Match the complete escaped line before any cut. A scheme or an escape
+/// across a style boundary must never leave a shorter hit.
+/// After two cuts the address and disclosure still own their painted bytes.
+#[gpui::test]
+fn only_plain_paths_shorten_and_later_links_keep_their_positions(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let path = "/workspace/inbox/recordings/voice-1.wav";
+    let uri = format!("file://{path}");
+    h.attach(snapshot(vec![DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
+        text: format!("{uri}\n**{path}**\u{202e}\n\u{202e}`{path}`\n**/workspace**`/inbox/recordings/voice-1.wav` {path}:12 [docs]({uri}) https://example.org"),
+    }], None, vec![]));
+    for row in [0, 1, 2] {
+        assert!(
+            h.read(|view, _| view.links.link_point(row, 0)).is_none(),
+            "{row}"
+        );
+    }
+    let at = h.link_point(3, 0);
+    let web = h.link_point(3, 3);
+    h.rest_on(at);
+    drag_rows(&mut h, at, web);
+    assert_eq!(
+        h.clipboard_text().as_deref(),
+        Some(
+            "/workspace/inbox/…/voice-1.wav /workspace/inbox/…/voice-1.wav:12 docs https://example.org"
+        )
+    );
+    h.rest_on(web);
+    h.click_at(web);
+    assert_eq!(h.cx.opened_url().as_deref(), Some("https://example.org/"));
+    let label = h.link_point(3, 2);
+    h.rest_on(label);
+    h.click_at(label);
+    assert!(h.rows()[3].line.as_ref().unwrap().1);
+    assert!(h.read(|view, _| view.links.link_point(3, 4)).is_none());
+}
+
+/// Approval text must stay exact both before and after an answer. Nor should a
+/// path in a prompt, thought, notice or code block become a disclosure control.
+#[gpui::test]
+fn approvals_and_literal_rows_keep_paths_exact(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let path = "/workspace/inbox/recordings/voice-1.wav";
+    let mut ask = ask_offering(
+        "r",
+        path,
+        &[("reject", "Reject", PermissionOptionKind::RejectOnce)],
+    );
+    ask.locations.push(ToolLocation {
+        path: path.into(),
+        line: None,
+    });
+    h.attach(snapshot(
+        vec![
+            DirectAgentOutput::UserPrompt {
+                text: path.into(),
+                attachments: vec![
+                    format!("{path} notes.txt"),
+                    format!("{path}\u{202e}"),
+                    format!("{path}\u{202e} notes.txt"),
+                ],
+                recordings: Vec::new(),
+            },
+            DirectAgentOutput::ThoughtDelta { text: path.into() },
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Info,
+                text: path.into(),
+            },
+            DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
+                text: format!("```\n{path}\n```"),
+            },
+        ],
+        turn_one(),
+        vec![ask],
+    ));
+    let (painted, _) = h.painted();
+    assert!(test_support::drawn(h.cx, ASK_BAR_ID));
+    assert!(
+        painted.iter().filter(|line| line.contains(path)).count() >= 8,
+        "{painted:?}"
+    );
+    h.send(resolved("r", "reject"));
+    let (painted, names) = h.painted();
+    assert!(names.contains(&format!("asked: {path} → Reject")));
+    assert!(names.contains(&format!("attached {path} notes.txt")));
+    assert!(
+        painted
+            .iter()
+            .any(|line| line.contains("/workspace/…/voice-1.wav notes.txt")),
+        "{painted:?}"
+    );
+    assert!(
+        painted.iter().filter(|line| line.contains(path)).count() >= 7,
+        "{painted:?}"
+    );
+    assert!(!painted.iter().any(|line| line.contains("/wor…")));
+}
+
 /// The accessible line names both escaped values while copying follows the visible label.
 /// A drag from a label must still select, and even a modified click only discloses the target.
 #[gpui::test]
@@ -8962,7 +9161,7 @@ fn opening_and_closing_a_line_hold_back_the_link_under_the_pointer() {
         for (label, open) in [(1, true), (2, false)] {
             let at = h.link_point(0, label);
             h.rest_on(at);
-            assert_eq!(h.hovered_link(), Some(label));
+            assert!(h.points_at(0) && h.read(|view, _| view.links.toggles_line(0, at, false)));
             h.click_at(at);
             assert_eq!(h.rows()[0].line.as_ref().unwrap().1, open);
             assert!(
@@ -24911,8 +25110,9 @@ fn folded_running_call_leaves_the_clock_visible_at_maximum_zoom() {
 }
 
 /// A cut can hide the end of an address. Even the first, fully visible link must stay
-/// inert until the drawer opens. Selection and assistive technology still get the whole
-/// escaped title. Use real glyphs so the ellipsis and the wrap exercise the painted layout.
+/// inert until the drawer opens. The copy keeps the shortened path beyond the cut.
+/// Assistive technology gets the whole escaped title. Use real glyphs so the ellipsis
+/// and the wrap exercise the painted layout.
 #[test]
 fn a_cut_drawer_copies_its_whole_line_and_offers_no_links() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -24925,10 +25125,11 @@ fn a_cut_drawer_copies_its_whole_line_and_offers_no_links() {
         });
         let url = "https://example.com";
         let escapes = "\u{202e}".repeat(12);
-        let title = format!("read {url} {} end", "<U+202E>".repeat(12));
+        let path = "/workspace/inbox/recordings/voice-1.wav";
+        let title = format!("read {url} {} {path}", "<U+202E>".repeat(12));
         let mut call = running_read("a");
         if let DirectAgentOutput::ToolCallStarted { title, .. } = &mut call {
-            *title = format!("{url} {escapes} end");
+            *title = format!("{url} {escapes} {path}");
         }
         h.attach(snapshot(
             vec![call, read_finished("a"), long_reply(1)],
@@ -24945,7 +25146,10 @@ fn a_cut_drawer_copies_its_whole_line_and_offers_no_links() {
         h.drag_rows(&title, "line 1");
         assert_eq!(
             h.cx.read_from_clipboard().and_then(|item| item.text()),
-            Some(format!("{title}  5 lines\nline 1"))
+            Some(format!(
+                "{}  5 lines\nline 1",
+                title.replace(path, "/wor…/voice-1.wav")
+            ))
         );
         h.click_drawer(0);
         assert!(h.row_bounds(&title).size.height > folded.size.height);

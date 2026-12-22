@@ -479,9 +479,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-21 (R-F20D9): `direct-agent-turn-layout` keeps the turn number in the running header's accessible name only.
   The idle header now reads `● Ready` even after a turn. Only the `Agent ready` row depends on whether the conversation
   has had a turn.
-- 2026-12-21 (R-NFHM0, R-W4Y0S): `direct-agent-readable-replies` keys a reply line's fold by source text so the choice
-  survives reattachment without numbering lines. Identical lines share it. Opening or closing a line can put a live link
-  under the pointer, so that link waits for pointer movement before it can respond even to a second click.
+- 2026-12-21 (R-NFHM0, R-W4Y0S): `direct-agent-readable-replies` keys the fold of a reply line or attachment row by
+  source text so the choice survives reattachment without numbering lines. Identical lines share it. Opening or closing
+  a line can put a live link under the pointer, so that link waits for pointer movement before it can respond even to a
+  second click.
 
 - 2026-12-21 (R-F20D9): A sent recording starts folded. The single row for a prompt still on its way or queued gives
   priority to the user's own words.
