@@ -1,0 +1,419 @@
+//! Two conversations rendered by the real direct-agent view. The short one stresses long folded titles and the
+//! repetition of an audio path. The other follows the quota example in docs/design/direct-agent-turn, using only
+//! events the surface supports. In particular a completed command still has an unknown exit status.
+
+use super::{SceneState, once_ui_session};
+use crate::direct_agent::{DirectAgentTarget, DirectAgentView, tests::*};
+use crate::terminal::{CellMetrics, text_size};
+use crate::voice::{self, controller};
+use crate::{session, ticker};
+use farhelm_helm_client::fake::{FakeHelm, transfers::FakeTransfers};
+use farhelm_helm_client::terminal::AttachmentLease;
+use farhelm_proto::direct_agent::{
+    DirectAgentOutput as Event, PermissionOutcome, PlanEntry, PlanStatus, StopReason, ToolBody,
+    ToolKind, ToolOutcome,
+};
+use farhelm_proto::voice::DEFAULT_VOICE_PREAMBLE;
+use gpui::{
+    AnyElement, App, AppContext as _, Entity, IntoElement, ParentElement, Styled, Window, div,
+};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::{Duration, UNIX_EPOCH};
+
+/// A 1020×700 pane plus the harness's 12 px on each side.
+pub(super) const NORMAL: (f32, f32) = (1044., 724.);
+/// Leave the 320×420 the view tests use for a 720×560 window with the sidebar at its widest.
+pub(super) const COMPACT: (f32, f32) = (344., 444.);
+
+/// Each frame is a fresh attachment. The comparison across widths and appearances should vary only the layout.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Frame {
+    Idle,
+    Listening,
+    Upload,
+    Typed,
+    Voice,
+    VoiceExpanded,
+    Prompt,
+    Thinking,
+    Parallel,
+    Reads,
+    Approval,
+    VoiceApproval,
+    Failure,
+    Edit,
+    Reply,
+    Reconnected,
+    Aged,
+}
+
+/// Keep the stream and the view alive together. Only the view slot has to be shared with the connection observer.
+struct Fixture {
+    frame: Frame,
+    opened: Opened,
+    view: Rc<RefCell<Option<Entity<DirectAgentView>>>>,
+    staged: Cell<bool>,
+}
+
+/// Open against the same fake helm as the input tests. The fake transfer service leaves the recording in flight
+/// until the screenshot has been taken.
+pub(super) fn setup(state: &SceneState, frame: Frame, cx: &mut App) {
+    let (mut helm, handle, events) = FakeHelm::new();
+    let connection = session::start(handle, events, None, cx);
+    let (transfers, served) = FakeTransfers::new();
+    connection.update(cx, |connection, _| connection.serve_transfers(served));
+    helm.connect(vec![direct_sessions(), empty_preferences()]);
+    let opened = Opened::default();
+    let view = Rc::new(RefCell::new(None));
+    state.keep.borrow_mut().push(Box::new(Fixture {
+        frame,
+        opened: opened.clone(),
+        view: view.clone(),
+        staged: Cell::new(false),
+    }));
+    let source = connection.clone();
+    once_ui_session(state, (helm, transfers), connection, cx, move |cx| {
+        let session = source.read(cx).session().unwrap().clone();
+        let target = DirectAgentTarget {
+            session: "s1".into(),
+            lease: AttachmentLease::new(),
+        };
+        let metrics = CellMetrics::measure(text_size::current(cx), cx).unwrap();
+        let agent = cx
+            .new(|cx| DirectAgentView::new(&session, target, metrics, opener(opened.clone()), cx));
+        let mut slot = opened.fake.borrow_mut();
+        let fake = slot.as_mut().unwrap();
+        fake.attach();
+        fake.output(conversation(frame, cx));
+        fake.replay_complete();
+        *view.borrow_mut() = Some(agent);
+    });
+}
+
+/// Before setup and while the fake helm is connecting, the first frame has no view yet.
+pub(super) fn draw(state: &SceneState, _: &mut Window, _: &mut App) -> AnyElement {
+    let view = state.keep.borrow().iter().find_map(|item| {
+        item.downcast_ref::<Fixture>()
+            .and_then(|fixture| fixture.view.borrow().clone())
+    });
+    div()
+        .relative()
+        .size_full()
+        .children(view)
+        .into_any_element()
+}
+
+/// Distinguish a missing editor from a stalled initial connection or replay when the frame budget runs out.
+pub(super) fn staging_status(state: &SceneState, cx: &App) -> Option<String> {
+    let keep = state.keep.borrow();
+    let fixture = keep
+        .iter()
+        .find_map(|item| item.downcast_ref::<Fixture>())?;
+    let slot = fixture.view.borrow();
+    let Some(view) = slot.as_ref() else {
+        return Some("still connecting to the fake helm".into());
+    };
+    let agent = view.read(cx);
+    Some(format!(
+        "live={}, editor={}, staged={}",
+        agent.is_live(),
+        agent.composer_state().is_some(),
+        fixture.staged.get()
+    ))
+}
+
+/// A live view's first draw creates the editor. Stage the draft, recording or second attachment once at that
+/// boundary, then let the golden harness settle the resulting frames before it compares pixels.
+pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> bool {
+    let keep = state.keep.borrow();
+    let Some(fixture) = keep.iter().find_map(|item| item.downcast_ref::<Fixture>()) else {
+        return false;
+    };
+    let Some(view) = fixture.view.borrow().clone() else {
+        return true;
+    };
+    let Some(editor) = view
+        .read(cx)
+        .composer_state()
+        .filter(|_| view.read(cx).is_live())
+    else {
+        return true;
+    };
+    let frame = fixture.frame;
+    if fixture.staged.replace(true) {
+        if frame == Frame::Upload {
+            assert!(
+                view.read(cx)
+                    .attachment_lines(cx)
+                    .iter()
+                    .any(|line| line.contains("voice-1.wav"))
+            );
+            assert_eq!(view.read(cx).attachments().read(cx).outstanding(), 1);
+        }
+        return false;
+    }
+    if matches!(frame, Frame::Approval | Frame::VoiceApproval) {
+        assert!(view.read(cx).rendered_request().is_some());
+        editor.set_text_at_end("Keep the missing quota case.", window, cx);
+    }
+    match frame {
+        Frame::Listening | Frame::VoiceApproval => {
+            // An inactive window deliberately leaves the level meter at rest.
+            window.activate_window();
+            controller::show_listening(view.entity_id(), frame == Frame::Listening, cx);
+            let controller::Phase::Listening { level, .. } = controller::status(cx).unwrap().phase
+            else {
+                unreachable!()
+            };
+            level.publish(&[4096, -4096]);
+            state.advance_clock.set(Some(Duration::from_secs(3)));
+        }
+        Frame::Upload => view.update(cx, |agent, cx| {
+            agent.voice_attach(
+                voice::wav(&vec![0; 96_000]),
+                DEFAULT_VOICE_PREAMBLE.into(),
+                window,
+                cx,
+            );
+        }),
+        Frame::VoiceExpanded => open_tool(&view, "wav", cx),
+        Frame::Reconnected => {
+            editor.set_text_at_end("What about negative quotas?", window, cx);
+            let mut slot = fixture.opened.fake.borrow_mut();
+            let fake = slot.as_mut().unwrap();
+            fake.drop_proven_link();
+            fake.attach();
+            fake.output(conversation(frame, cx));
+            fake.replay_complete();
+        }
+        _ => {}
+    }
+    true
+}
+
+const WAV: &str = "/workspace/.local/share/farhelm/supervisor/sessions/63e7bce0-32a6-47ee-9543-a81718f25d2a/attachments/recordings/voice-1.wav";
+
+/// Use host times relative to the renderer's frozen clock so the running counts and the reply ages are reproducible.
+fn conversation(frame: Frame, cx: &App) -> Event {
+    let now = u64::try_from(
+        ticker::wall_now(cx)
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    match frame {
+        Frame::Idle => snapshot(vec![], None, vec![]),
+        Frame::Listening | Frame::Upload => snapshot(previous_exchange(), None, vec![]),
+        Frame::Typed | Frame::Voice | Frame::VoiceExpanded => testing(frame, now),
+        _ => quota(frame, now),
+    }
+}
+
+fn prompt(text: &str) -> Event {
+    Event::UserPrompt {
+        text: text.into(),
+        attachments: vec![],
+    }
+}
+
+fn reply(text: &str, at: u64) -> Event {
+    Event::AssistantTextDelta {
+        text: text.into(),
+        observed_at_ms: Some(at),
+    }
+}
+
+fn done(turn: u64, at: u64) -> Event {
+    Event::TurnFinished {
+        turn,
+        stop_reason: StopReason::EndTurn,
+        finished_at_ms: Some(at),
+    }
+}
+
+fn start(id: &str, kind: ToolKind, title: &str, at: u64, body: Vec<ToolBody>) -> Event {
+    Event::ToolCallStarted {
+        id: id.into(),
+        kind,
+        title: title.into(),
+        started_at_ms: Some(at),
+        locations: vec![],
+        body,
+    }
+}
+
+/// Keep the original body unless the command reported its output on completion.
+fn finish(id: &str, at: u64, outcome: ToolOutcome, output: Option<&str>) -> Event {
+    Event::ToolCallFinished {
+        id: id.into(),
+        outcome,
+        finished_at_ms: Some(at),
+        body: output.map(|text| vec![ToolBody::Text { text: text.into() }]),
+    }
+}
+
+/// The second prompt retains the generated instruction and all three occurrences of the path (attachment,
+/// read title and reply). The fake agent never reads a file.
+fn testing(frame: Frame, now: u64) -> Event {
+    let first = if frame == Frame::Typed {
+        now
+    } else {
+        now - 24_000
+    };
+    let mut events = vec![
+        prompt("Testing, testing."),
+        Event::TurnStarted { turn: 1, started_at_ms: first - 8_000 },
+        Event::ThoughtDelta { text: "The user is checking that the session can receive a prompt and return an answer. I’ll check the project instructions before replying.\nThere’s no change to make.".into() },
+        start("guide", ToolKind::Read, "AGENTS.md", first - 6_000, vec![]),
+        finish("guide", first - 4_000, ToolOutcome::Completed, None),
+        start("readme", ToolKind::Read, "README.md", first - 3_000, vec![]),
+        finish("readme", first - 1_000, ToolOutcome::Completed, None),
+        reply("I got your message.", first),
+        done(1, first),
+    ];
+    if frame != Frame::Typed {
+        events.extend([
+            Event::UserPrompt { text: DEFAULT_VOICE_PREAMBLE.into(), attachments: vec![WAV.into()] },
+            Event::TurnStarted {turn: 2, started_at_ms: now - 8_000},
+            start("wav", ToolKind::Read, WAV, now - 6_000, vec![ToolBody::Text { text: "WAV · mono · 16 kHz · 6 seconds".into() }]),
+            finish("wav", now - 2_000, ToolOutcome::Completed, None),
+            reply(&format!("I heard this in [voice-1.wav](file://{WAV}):\n\n> Can you hear me now?\n\nYes, loud and clear."), now),
+            done(2, now),
+        ]);
+    }
+    snapshot(events, None, vec![])
+}
+
+/// The recording and approval scenes share the same history so we can see how much room the controls take.
+fn previous_exchange() -> Vec<Event> {
+    vec![
+        prompt("What does a missing quota mean?"),
+        Event::AssistantTextDelta {
+            text: "It means unlimited. A quota of zero should block all uploads.".into(),
+            observed_at_ms: None,
+        },
+    ]
+}
+
+/// Seconds on the mock's clock. A replayed exchange precedes this run's first turn. The snapshot carries the
+/// plan and any pending question separately from the transcript, just as it would on reattachment.
+fn quota(frame: Frame, now: u64) -> Event {
+    let second = match frame {
+        Frame::Prompt => 4,
+        Frame::Thinking => 8,
+        Frame::Parallel => 19,
+        Frame::Reads => 24,
+        Frame::Approval | Frame::VoiceApproval => 29,
+        Frame::Failure => 49,
+        Frame::Edit => 58,
+        Frame::Reply => 80,
+        Frame::Reconnected => 95,
+        Frame::Aged => 260,
+        _ => unreachable!(),
+    };
+    let at = |s: u64| now - (second - s) * 1000;
+    let mut events = previous_exchange();
+    events.extend([
+        prompt("Zero still allows uploads. Fix it and add a regression test."),
+        Event::TurnStarted {
+            turn: 1,
+            started_at_ms: at(4),
+        },
+    ]);
+    let mut turn = turn_one();
+    turn.as_mut().unwrap().started_at_ms = at(4);
+    let mut pending = vec![];
+    if second >= 8 {
+        events.push(Event::ThoughtDelta {text: "I’ll check how the upload limit is applied.\nZero and a missing value might be treated alike.".into()});
+    }
+    if second >= 19 {
+        events.extend([
+            reply("I’ll trace the quota check and reproduce the bug.", at(14)),
+            start("search", ToolKind::Search, "canUpload", at(15), vec![]),
+            start("upload", ToolKind::Read, "src/upload.ts", at(18), vec![]),
+        ]);
+    }
+    if second >= 24 {
+        events.extend([
+            finish("search", at(20), ToolOutcome::Completed, None),
+            finish("upload", at(21), ToolOutcome::Completed, None),
+            start("quota", ToolKind::Read, "src/quota.ts", at(21), vec![]),
+            finish("quota", at(23), ToolOutcome::Completed, None),
+            reply(
+                "The check uses `!quota`. Both zero and undefined take the unlimited path.",
+                at(24),
+            ),
+        ]);
+    }
+    const COMMAND: &str = "npm test -- quota";
+    if second >= 26 {
+        let mut ask = three_way_ask("test", Some("run"));
+        ask.title = COMMAND.into();
+        ask.requested_at_ms = Some(at(26));
+        events.push(start("run", ToolKind::Execute, COMMAND, at(26), vec![]));
+        events.push(Event::PermissionRequested(ask.clone()));
+        if second < 35 {
+            pending.push(ask);
+        } else {
+            events.push(Event::PermissionResolved {
+                request_id: ask.request_id,
+                outcome: PermissionOutcome::Selected {
+                    option_id: ask.options[0].id.clone(),
+                },
+                resolved_at_ms: Some(at(35)),
+            });
+        }
+    }
+    if second >= 45 {
+        events.push(finish(
+            "run",
+            at(45),
+            ToolOutcome::Failed,
+            Some("FAIL  quota.test.ts:16  zero blocks uploads\nExpected: false\nReceived: true"),
+        ));
+    }
+    if second >= 54 {
+        events.push(reply("Reproduced. I’ll check for a missing value explicitly and keep the positive quota check.", at(53)));
+        events.push(start(
+            "fix",
+            ToolKind::Edit,
+            "src/quota.ts",
+            at(54),
+            vec![ToolBody::Diff {
+                path: "src/quota.ts".into(),
+                old_text: Some("  return !quota || quota > 0".into()),
+                new_text: "  return quota === undefined || quota > 0".into(),
+            }],
+        ));
+    }
+    if second >= 80 {
+        events.extend([
+            finish("fix", at(60), ToolOutcome::Completed, None),
+            start("again", ToolKind::Execute, COMMAND, at(61), vec![]),
+            finish("again", at(72), ToolOutcome::Completed, Some("RUN   quota.test.ts\n6 passed")),
+            reply("**Zero now blocks uploads.** A missing quota still allows them. I added a regression test and all six quota tests pass.", at(80)),
+            done(1, at(80)),
+        ]);
+        turn = None;
+    }
+    let mut output = snapshot(events, turn, pending);
+    if second >= 14 {
+        let Event::Snapshot(snapshot) = &mut output else {
+            unreachable!()
+        };
+        snapshot.plan = [("Reproduce", 45), ("Fix", 60), ("Verify", 72)]
+            .into_iter()
+            .map(|(name, end)| PlanEntry {
+                content: name.into(),
+                status: if second >= end {
+                    PlanStatus::Completed
+                } else {
+                    PlanStatus::Pending
+                },
+            })
+            .collect();
+    }
+    output
+}

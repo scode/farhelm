@@ -109,13 +109,13 @@ impl Render for Pane {
 
 /// Where the view's opener leaves the fake stream it opened last, and how many it opened.
 #[derive(Clone, Default)]
-struct Opened {
-    fake: Rc<RefCell<Option<FakeDirectAgent>>>,
+pub(crate) struct Opened {
+    pub(crate) fake: Rc<RefCell<Option<FakeDirectAgent>>>,
     count: Rc<Cell<usize>>,
 }
 
 /// An opener that hands out a fake stream for each attach and keeps the newest in `slot`.
-fn opener(slot: Opened) -> OpenDirectAgent {
+pub(crate) fn opener(slot: Opened) -> OpenDirectAgent {
     Box::new(move |attach| {
         let (fake, handle, events) = FakeDirectAgent::open(&attach);
         *slot.fake.borrow_mut() = Some(fake);
@@ -140,7 +140,7 @@ fn more_text(lead: HandedBack, count: usize, why: HandedBack) -> String {
 
 /// Session `s1` as the helm lists a directly integrated, experimental agent's session: the pinned session fixture with
 /// its agent kind and launch harness set to Antigravity (ACP).
-fn direct_sessions() -> CollectionState {
+pub(crate) fn direct_sessions() -> CollectionState {
     let mut sessions = test_support::sessions(&["s1"]);
     let row = &mut sessions.entries[0].value;
     row["agent_kind"] = serde_json::json!("antigravity-acp");
@@ -150,7 +150,7 @@ fn direct_sessions() -> CollectionState {
 
 /// An empty preferences row, as a fresh helm pushes it. A test changes a preference (the tunnel consent) by pushing to
 /// it, and the client ignores changes to a collection it has no snapshot of, as the terminal's harness notes.
-fn empty_preferences() -> CollectionState {
+pub(crate) fn empty_preferences() -> CollectionState {
     CollectionState {
         collection: farhelm_proto::ui_channel::Collection::Preferences,
         meta: test_support::meta(&[farhelm_proto::ui_channel::PREFERENCES_KEY]),
@@ -233,7 +233,7 @@ fn harness_with(cx: &mut TestAppContext, more: Vec<CollectionState>) -> Harness<
 const RUN: FailedRun = FailedRun::Id([7; 16]);
 
 /// A snapshot holding `transcript`, with `turn` running and `asks` waiting.
-fn snapshot(
+pub(crate) fn snapshot(
     transcript: Vec<DirectAgentOutput>,
     turn: Option<ActiveTurn>,
     asks: Vec<PermissionRequest>,
@@ -252,7 +252,7 @@ fn snapshot(
 }
 
 /// Turn 1, started at the epoch.
-fn turn_one() -> Option<ActiveTurn> {
+pub(crate) fn turn_one() -> Option<ActiveTurn> {
     Some(ActiveTurn {
         uncertain: false,
         turn: 1,
@@ -4589,7 +4589,7 @@ impl Harness<'_> {
 }
 
 /// A request with the three answers the keys name, in the agent's order, optionally about tool call `tool_call`.
-fn three_way_ask(request_id: &str, tool_call: Option<&str>) -> PermissionRequest {
+pub(crate) fn three_way_ask(request_id: &str, tool_call: Option<&str>) -> PermissionRequest {
     let option = |id: &str, label: &str, kind| PermissionOption {
         id: id.into(),
         label: label.into(),
@@ -25482,4 +25482,21 @@ fn only_disclosed_reads_show_their_durations(cx: &mut TestAppContext) {
         copied(&mut h),
         "2 reads\nread the plan  5 lines  0:05\nread the plan  5 lines  0:07\nline 1"
     );
+}
+
+/// Stage an expanded call in the screenshot harness without depending on where the pane wraps its title.
+/// A missing call or one that no longer defaults to folded would invalidate the comparison.
+pub(crate) fn open_tool(view: &Entity<DirectAgentView>, id: &str, cx: &mut gpui::App) {
+    view.update(cx, |view, cx| {
+        let key = super::transcript::FoldKey::Tool(id.into());
+        let drawer = view
+            .transcript()
+            .rows()
+            .into_iter()
+            .filter_map(|row| row.drawer)
+            .find(|drawer| drawer.key == key)
+            .expect("the snapshot includes the folded tool");
+        assert!(!drawer.open);
+        view.toggle_drawer(&drawer, cx);
+    });
 }

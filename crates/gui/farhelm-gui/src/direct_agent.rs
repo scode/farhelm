@@ -31,7 +31,7 @@ pub(crate) use view::is_experimental;
 pub use view::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 // The session pane routes voice shortcuts before a permission key reaches this view.
 // Its tests need the same overflowing request and presentation order as the view tests.
