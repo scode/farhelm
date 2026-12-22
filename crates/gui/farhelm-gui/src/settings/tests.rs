@@ -3701,14 +3701,6 @@ fn agent_trust_reads_each_agent_once_when_shown_and_waits_for_the_answer(cx: &mu
     assert_eq!(switch_on(cx, TrustAgent::Claude.id()), Some(true));
     assert!(accessible_help_contains(
         cx,
-        "on local and remote hosts, including sessions an agent asks to start"
-    ));
-    assert!(accessible_help_contains(
-        cx,
-        "Sandbox and container sessions trust their folder by default"
-    ));
-    assert!(accessible_help_contains(
-        cx,
         "can occasionally overwrite Farhelm's edit"
     ));
     assert!(!drawn(cx, TrustAgent::Codex.id()));
@@ -3729,10 +3721,6 @@ fn agent_trust_reads_each_agent_once_when_shown_and_waits_for_the_answer(cx: &mu
     assert!(sent(&mut helm).is_empty(), "Codex's late read was retained");
     assert_eq!(available(cx, TrustAgent::Codex.id()), Some(true));
     assert_eq!(switch_on(cx, TrustAgent::Codex.id()), Some(false));
-    assert!(accessible_help_contains(
-        cx,
-        "on local and remote hosts, including sessions an agent asks to start"
-    ));
     assert!(!drawn(cx, TrustAgent::Claude.id()));
     click(cx, TrustAgent::Codex.id());
     let (save, _) = one_put(&mut helm, TRUST_PATHS[1]);
@@ -3892,7 +3880,7 @@ fn a_trust_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut Tes
     open_trust_at(&mut helm, cx, &gear, TrustAgent::Antigravity);
     assert!(accessible_help_contains(
         cx,
-        "including sessions an agent asks to start"
+        "An agent whose requests are approved automatically can choose any folder"
     ));
     assert!(accessible_help_contains(
         cx,
@@ -3929,6 +3917,46 @@ fn a_trust_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut Tes
     helm.reply(retry, 204, None);
     settle(cx);
     assert_eq!(switch_on(cx, switch), Some(true), "saved on retry");
+}
+
+/// Every agent's trust switch says which launches it covers, both in the help on its page and in the description a
+/// screen reader gives with the switch (R-ZASES).
+///
+/// The switch lets a repository's hooks and commands run unasked. An earlier shortening of the help said that restarting
+/// always keeps a session's trust choice and that every sandbox trusts its folder, so someone could turn the switch on
+/// and use Restart with on a session they meant to leave untrusted.
+///
+/// Specified: each agent's page states four things. The switch covers agent launches and not Command launches, on
+/// local hosts, SSH hosts and sandboxes created with Add host. It names the launches it covers, agent requests
+/// included, and warns that an automatically approved agent can choose any folder. A session's own sandbox or container
+/// trusts its folder whatever the switch says. Plain Restart and a Replace that reuses the saved command keep the saved
+/// choice.
+#[gpui::test]
+fn every_trust_switch_says_which_launches_it_covers(cx: &mut TestAppContext) {
+    let disclosures = [
+        "Applies to agent launches, not Command launches, on local hosts, SSH hosts, and sandboxes you created with \
+         Add host.",
+        "That includes New session, Clone, Restart with, Replace with, Replace as guarded instead, and sessions an \
+         agent asks to start. An agent whose requests are approved automatically can choose any folder, and this switch applies there \
+         without asking you.",
+        "A session in its own sandbox or container trusts its folder automatically, even with this switch off.",
+        "Plain Restart and a Replace that reuses the saved command keep the session's saved trust choice.",
+    ];
+    let (mut helm, cx, gear) = open_rail(cx, &Preferences::default());
+    for agent in TrustAgent::ALL {
+        open_trust_at(&mut helm, cx, &gear, agent);
+        for disclosure in disclosures {
+            assert!(
+                accessible_help_contains(cx, disclosure),
+                "{agent:?}'s page lacks: {disclosure}"
+            );
+            assert!(
+                agent.switch_description().contains(disclosure),
+                "{agent:?}'s switch description lacks: {disclosure}"
+            );
+        }
+        keys(cx, "escape");
+    }
 }
 
 /// Claude's failed read keeps its switch unavailable and explains the refusal. Codex's independent read still

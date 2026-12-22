@@ -60115,3 +60115,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rktmkrkv`, bookmark
   `plan/replace-with-failed-run-pin/01-replace-with-pin-failed-run`,
   [#5945](https://github.com/scode/farhelm/pull/5945/changes).
+
+## trailing-agent-trust-scope-disclosure-inaccurate.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on `main` (`649b5362`) by source and git history inspection (`#5669` / `6add9ae0`).
+  `TRUST_LAUNCHES` (`crates/gui/farhelm-gui/src/settings/agent_trust.rs:60-62`) misstates `Restart with` (and
+  `Replace with`) as keeping original trust ("restarting a session keeps its original trust setting"), misstates
+  persistent Tensorlake sandbox hosts created via Add host as trusting by default, omits the Command-launch exclusion,
+  and softened the warning about auto-approved agents choosing arbitrary folders.
+- Decision: Maintainer chose "Fix both (and pin folder-trust disclosures in spec)" on Q14 (`fix spec+code` for this
+  item): rewrite `TRUST_LAUNCHES` in accurate plain language and pin the required scope disclosures in the
+  launch-agent-options spec.
+- Completion criteria: Rewrite `TRUST_LAUNCHES` in `crates/gui/farhelm-gui/src/settings/agent_trust.rs` in concise plain
+  language distinguishing plain Restart from Restart with / Replace with, persistent sandbox hosts from a session's own
+  sandbox/container, agent launches from Command launches, and warning about auto-approved agent-chosen folders; pin
+  those required disclosure points in `CONTRACT/launch-agent-options.md`; add a unit test; and run the user-facing text
+  review per `AGENTS.md`.
+- Execution: Fixed as decided. Change `ukkwtkuz`, bookmark
+  `plan/agent-trust-scope-disclosure/01-agent-trust-disclosure`,
+  [#5946](https://github.com/scode/farhelm/pull/5946/changes).
