@@ -212,9 +212,6 @@ with these overrides on top of the skill's own rules:
   then write what was agreed into the goal file in words: the executor cannot ask about it later, and the page lives
   outside the repository. Skip the mockup when the maintainer says to, or when the change has no visible design to
   decide.
-- In the review gate menu, add a fresh-context Opus 5.5 agent at high effort with the skill's general review charter, as
-  a pinned-model option, and present it first, as the default. The goal file records the choice as a demand for that
-  model and effort, like any pinned option.
 - The goal file is `plans/queue/<slug>.md` in this checkout, not the parent-directory default.
 - The goal file contains no absolute paths: the repository may become public, and the plan will likely be executed from
   a different checkout than the one that wrote it. Refer to the repository as "the checkout the executing session runs
