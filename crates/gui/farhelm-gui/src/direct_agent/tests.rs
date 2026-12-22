@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use farhelm_helm_client::fake::FakeHelm;
-use farhelm_helm_client::fake::terminal::{FakeDirectAgent, FakeDirectAgentRequest};
+use farhelm_helm_client::fake::terminal::{FakeDirectAgent, FakeDirectAgentRequest, FakePhase};
 use farhelm_helm_client::fake::transfers::{FakeAnswer, FakeTransfer, FakeTransfers};
 use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_helm_client::{TransferError, UploadSource};
@@ -42,9 +42,9 @@ use super::transcript::Tone;
 use super::view::{
     ASK_BAR_ID, ASK_DETAILS_ID, ASK_GUARD, ASK_OPTIONS_ID, ATTACHMENT_NOTE_ID, CLEAR_REFUSAL_ID,
     CLOSED_UNSENT_TEXT, COMPOSER_ID, CONNECTING_ID, CONNECTING_TEXT, ENDED_ID, ENDED_TEXT, EXP_ID,
-    FAILED_TEXT, HEADER_CONNECTING, HEADER_ENDED, HEADER_FAILED, HEADER_LOST, HEADER_READY,
-    HEADER_STARTING, HandedBack, LOST_TEXT, More, NOT_READY_TEXT, NOTE_ID, READY_TEXT, REFUSAL_ID,
-    REPLACED_UNSENT_TEXT, TURN_HEADER_ID, UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID, elapsed,
+    FAILED_TEXT, HEADER_CONNECTING, HEADER_ENDED, HEADER_FAILED, HEADER_LOST, HEADER_NOT_CONNECTED,
+    HEADER_READY, HEADER_STARTING, HandedBack, LOST_TEXT, More, NOT_READY_TEXT, NOTE_ID,
+    REFUSAL_ID, REPLACED_UNSENT_TEXT, TURN_HEADER_ID, UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID, elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 use crate::session::Connection;
@@ -16304,12 +16304,12 @@ fn a_reconnect_retires_the_not_connected_refusal(cx: &mut TestAppContext) {
 
 /// Why: `/clear` has a refusal row of its own, apart from the editor's other refusal, and going live used to retire
 /// neither (#5360 made it retire both), so a `/clear` refused while the view was still connecting kept saying the agent
-/// was not connected beside the ready cue until the user edited the draft. The other row's reconnect case has its own
-/// test (`a_reconnect_retires_the_not_connected_refusal`); this one pins `/clear`'s row on the first attach.
+/// was not connected beside the header's `● Ready` until the user edited the draft. The other row's reconnect case has
+/// its own test (`a_reconnect_retires_the_not_connected_refusal`); this one pins `/clear`'s row on the first attach.
 ///
 /// Spec: on the view's first attach, before the first snapshot, `/clear` and Enter send nothing and say the agent is
-/// not connected; once the Ready snapshot arrives and the catch-up ends, the ready cue shows, the refusal is gone,
-/// nothing has been sent, and the draft stays for the user to send.
+/// not connected; once the Ready snapshot arrives and the catch-up ends, the header reads `● Ready`, the refusal is
+/// gone, nothing has been sent, and the draft stays for the user to send.
 #[gpui::test]
 fn going_live_retires_a_clear_refused_during_the_first_catch_up(cx: &mut TestAppContext) {
     use super::view::NOT_CONNECTED_TEXT;
@@ -16340,9 +16340,9 @@ fn going_live_retires_a_clear_refused_during_the_first_catch_up(cx: &mut TestApp
         h.read(|view, _| view.is_live()),
         "the premise: the catch-up ended"
     );
-    let (texts, labels) = h.painted();
-    assert!(
-        texts.iter().chain(&labels).any(|text| text == READY_TEXT),
+    assert_eq!(
+        h.header_painted(),
+        HEADER_READY.shown(),
         "the premise: the agent is ready"
     );
     assert!(
@@ -23556,7 +23556,7 @@ fn a_lost_completed_command_advertised_again_retires_the_refusal(cx: &mut TestAp
     assert_eq!(h.read(|view, _| view.in_flight()), ["keep", "/clear"]);
 }
 
-// ---- Startup, the ready cue and a closed agent ---------------------------------------------------------------------
+// ---- Startup, readiness and a closed agent -------------------------------------------------------------------------
 
 /// `snapshot` naming `run` as the run it shows, as a replacement's snapshot (or one that cannot name its run) does.
 fn of_run(run: FailedRun, snapshot: DirectAgentOutput) -> DirectAgentOutput {
@@ -23629,12 +23629,6 @@ impl Harness<'_> {
             .map(|(label, bounds)| (label, bounds.top()))
             .expect("a reply row is in view")
     }
-
-    /// Whether a fresh frame draws the `Agent ready` row, by its painted words or its accessible name.
-    fn shows_ready_cue(&mut self) -> bool {
-        let (texts, labels) = self.painted();
-        texts.iter().chain(&labels).any(|text| text == READY_TEXT)
-    }
 }
 
 /// Why: R-0STE1. Before this, nothing told a user whether an agent had started: the transcript showed only dim
@@ -23642,8 +23636,8 @@ impl Harness<'_> {
 /// eyes already are, so they carry the startup phase, and the move to ready has to be a change the user can see.
 ///
 /// Spec: before any snapshot the header reads `connecting…` and the `›` is dim; a snapshot taken while the agent
-/// starts makes it `◐ starting…`, the `›` still dim and no `Agent ready` row; the agent becoming ready makes it
-/// `● Ready`, the `›` takes the prompt tone, and the `Agent ready` row is drawn.
+/// starts makes it `◐ starting…`, the `›` still dim; the agent becoming ready makes it `● Ready` and the `›` takes the
+/// prompt tone.
 #[gpui::test]
 fn the_header_and_gutter_show_the_agent_starting_then_ready(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -23657,7 +23651,6 @@ fn the_header_and_gutter_show_the_agent_starting_then_ready(cx: &mut TestAppCont
     assert!(h.paints(&HEADER_STARTING.shown()), "{:?}", h.painted().0);
     assert!(!h.paints(&HEADER_CONNECTING.shown()));
     assert_eq!(h.read(|view, _| view.prompt_gutter_tone()), Tone::Dim);
-    assert!(!h.shows_ready_cue(), "no ready cue while starting");
     assert!(
         h.has_element(COMPOSER_ID),
         "the editor takes a draft already"
@@ -23666,7 +23659,6 @@ fn the_header_and_gutter_show_the_agent_starting_then_ready(cx: &mut TestAppCont
     assert!(h.paints(&HEADER_READY.shown()), "{:?}", h.painted().0);
     assert!(!h.paints(&HEADER_STARTING.shown()));
     assert_eq!(h.read(|view, _| view.prompt_gutter_tone()), Tone::Prompt);
-    assert!(h.shows_ready_cue());
 }
 
 /// Why: R-R6TZG. The header was drawn as bare strings, which GPUI gives no accessibility node, so a screen reader user
@@ -24021,33 +24013,200 @@ fn a_closed_surface_names_its_header_and_announces_why_the_editor_went(cx: &mut 
     }
 }
 
-/// Why: R-0STE1's ready cue marks the moment the agent can take its first prompt; left in place afterwards it would
-/// sit under a conversation that is long under way, and the header would keep saying `ready` over a running turn.
+/// Why: R-0STE1. The header is the only place that says the agent takes prompts, so it has to say so before the first
+/// turn and again after it, and never while a turn runs.
 ///
-/// Spec: with a ready agent and an empty transcript the `Agent ready` row is drawn; submitting a prompt removes it at
-/// once (the prompt is on its way); the prompt's `UserPrompt` and turn 1's start make the header read turn 1's work,
-/// and turn 1's end makes it `● Ready`, with the row still gone throughout.
+/// Spec: with a ready agent and an empty transcript the header reads `● Ready`; the prompt's `UserPrompt` and turn 1's
+/// start make it read turn 1's work, and turn 1's end makes it `● Ready` again.
 #[gpui::test]
-fn the_ready_cue_shows_before_the_first_turn_and_clears_when_it_begins(cx: &mut TestAppContext) {
+fn the_header_reads_ready_before_and_after_a_turn(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
-    assert!(h.shows_ready_cue(), "the premise: a fresh ready agent");
-    assert!(h.paints(&HEADER_READY.shown()));
+    assert_eq!(h.header_painted(), HEADER_READY.shown());
     h.submit("hello");
     assert_eq!(h.sent(), [send_prompt("hello")]);
-    assert!(!h.shows_ready_cue(), "a prompt on its way ends the cue");
     h.send(user_prompt("hello"));
     h.send(turn_one_started());
-    assert!(!h.shows_ready_cue());
-    let (texts, _) = h.painted();
-    assert!(
-        texts.iter().any(|text| text.starts_with("● working")),
-        "{texts:?}"
-    );
+    let header = h.header_painted();
+    assert!(header.starts_with("● working"), "{header:?}");
     h.send(turn_one_done());
-    assert!(!h.shows_ready_cue(), "the cue never comes back in this run");
-    assert_eq!(h.header_painted(), "● Ready");
+    assert_eq!(h.header_painted(), HEADER_READY.shown());
+}
+
+/// Why: R-0STE1 and R-P2FZ3. An agent can ask between turns (R-S4ME6), or a restored request can wait with no turn
+/// open. A review found the header saying a green `● Ready` then, though the host holds every prompt until the request
+/// is answered and the sidebar reads Waiting.
+///
+/// Spec: a ready snapshot with a waiting request and no turn heads the pane `◆ waiting for your answer`, with no turn
+/// number, clock or plan though the snapshot has a plan; the answer makes it `● Ready`; a request that arrives after a
+/// turn ended shows the same way.
+#[gpui::test]
+fn a_request_waiting_between_turns_shows_in_the_header(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let DirectAgentOutput::Snapshot(mut waiting) =
+        snapshot(Vec::new(), None, vec![three_way_ask("r1", None)])
+    else {
+        unreachable!()
+    };
+    waiting.plan = vec![PlanEntry {
+        content: "one".into(),
+        status: PlanStatus::InProgress,
+    }];
+    h.attach(DirectAgentOutput::Snapshot(waiting));
+    assert_eq!(h.read(|view, _| view.transcript().turn()), None);
+    assert_eq!(h.header_painted(), "◆ waiting for your answer");
+    assert_eq!(
+        h.exposed(TURN_HEADER_ID),
+        Some((
+            Some(gpui::Role::Label),
+            Some("waiting for your answer".to_owned())
+        ))
+    );
+    h.send(resolved("r1", "o-no"));
+    assert_eq!(h.header_painted(), HEADER_READY.shown());
+    h.send(turn_one_started());
+    h.send(turn_one_done());
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r2", None,
+    )));
+    assert_eq!(h.header_painted(), "◆ waiting for your answer");
+}
+
+/// Why: R-0STE1. A stream that stopped on the red band has nothing current to show. The header used to go on naming the
+/// last action, or a green `● Ready`, over a connection that was gone. A refusal can also come before any snapshot,
+/// where it read `connecting…` though nothing was connecting any more.
+///
+/// Spec: after a detach during a turn, a detach between turns, a refusal before any snapshot, and a stream error past
+/// the last restart, the header reads `not connected` and nothing else, with no plan or clock. The user's Reconnect
+/// makes it `connecting…` in each case.
+#[gpui::test]
+fn a_stopped_stream_reads_not_connected_until_the_user_reconnects(cx: &mut TestAppContext) {
+    let stalled = |h: &mut Harness<'_>| {
+        h.fake().detach(
+            Some(farhelm_proto::DetachCode::Stalled),
+            farhelm_proto::DETACH_REASON_STALLED,
+        );
+    };
+    type Stop = Box<dyn Fn(&mut Harness<'_>)>;
+    let cases: [(&str, Stop); 4] = [
+        (
+            "detached during a turn",
+            Box::new(move |h| {
+                let turn = ActiveTurn {
+                    uncertain: false,
+                    turn: 1,
+                    started_at_ms: h.pin_timing() - 10_000,
+                };
+                h.attach(snapshot(vec![running_read("a")], Some(turn), Vec::new()));
+                h.send(DirectAgentOutput::PlanUpdated {
+                    entries: vec![PlanEntry {
+                        content: "one".into(),
+                        status: PlanStatus::InProgress,
+                    }],
+                });
+                let shown = h.header_painted();
+                assert!(
+                    shown.contains("plan 0/1") && shown.ends_with("0:10"),
+                    "the premise: a plan and a clock to lose: {shown:?}"
+                );
+                stalled(h);
+            }),
+        ),
+        (
+            "detached between turns",
+            Box::new(move |h| {
+                h.attach(snapshot(Vec::new(), None, Vec::new()));
+                assert_eq!(h.header_painted(), HEADER_READY.shown(), "the premise");
+                stalled(h);
+            }),
+        ),
+        (
+            "refused before any snapshot",
+            Box::new(|h| h.fake().refuse(404)),
+        ),
+        (
+            "faulted past the last restart",
+            Box::new(|h| {
+                h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+                h.undecodable();
+                for (fault, ms) in (1..).zip(RUNGS) {
+                    h.restart_after(fault, ms);
+                    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+                    h.undecodable();
+                }
+            }),
+        ),
+    ];
+    for (case, stop) in cases {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        settle(h.cx);
+        stop(&mut h);
+        settle(h.cx);
+        assert!(
+            h.read(|view, _| view.status_line()).is_some(),
+            "{case}: the premise: the red band is up"
+        );
+        assert_eq!(h.header_painted(), HEADER_NOT_CONNECTED.shown(), "{case}");
+        let view = h.view.clone();
+        h.cx.update(|_, cx| view.update(cx, |view, cx| view.reconnect(cx)));
+        assert_eq!(
+            h.fake().phase(),
+            FakePhase::Attaching,
+            "{case}: the premise: Reconnect started another attach"
+        );
+        settle(h.cx);
+        assert_eq!(h.header_painted(), HEADER_CONNECTING.shown(), "{case}");
+        app.quit();
+    }
+}
+
+/// Why: R-0STE1. The words for an agent that takes no more prompts stay true without a connection, and say more than
+/// `not connected` would.
+///
+/// Spec: for an agent that failed its setup, lost its connection or exited, a detach that stops the stream leaves the
+/// header as it was. Pressing Reconnect reads `connecting…` like any other attach, since the new snapshot decides what
+/// the agent is.
+#[gpui::test]
+fn a_closed_agent_keeps_its_own_words_after_the_stream_stops(cx: &mut TestAppContext) {
+    let cases = [
+        (phase_changed(DirectAgentPhase::Failed), HEADER_FAILED),
+        (phase_changed(DirectAgentPhase::SessionLost), HEADER_LOST),
+        (
+            DirectAgentOutput::Exited {
+                code: Some(0),
+                signal: None,
+            },
+            HEADER_ENDED,
+        ),
+    ];
+    for (closing, header) in cases {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        h.send(closing);
+        h.fake().detach(
+            Some(farhelm_proto::DetachCode::Stalled),
+            farhelm_proto::DETACH_REASON_STALLED,
+        );
+        settle(h.cx);
+        assert!(
+            h.read(|view, _| view.status_line()).is_some(),
+            "the premise: the red band is up"
+        );
+        assert_eq!(h.header_painted(), header.shown());
+        let view = h.view.clone();
+        h.cx.update(|_, cx| view.update(cx, |view, cx| view.reconnect(cx)));
+        assert_eq!(
+            h.fake().phase(),
+            FakePhase::Attaching,
+            "the premise: Reconnect started another attach"
+        );
+        settle(h.cx);
+        assert_eq!(h.header_painted(), HEADER_CONNECTING.shown());
+        app.quit();
+    }
 }
 
 /// Why: R-ATSYP. A prompt typed while the agent starts cannot reach it yet, but it must not wait in the app either,
@@ -24231,15 +24390,14 @@ fn the_not_ready_note_shows_beside_a_dropped_prompt_after_a_restart(cx: &mut Tes
 
 /// Why: R-20EX4 and R-0STE1. A Restart carries the earlier run's transcript, checkout notices included, and starts
 /// the agent again. The earlier run's notices describe a start that is over, so they stay hidden; the new run's say
-/// how this start is going until the agent is ready. The header, the ready cue and the editor start over with the new
-/// run, though the transcript holds earlier turns and the earlier run's exit. Carrying over that exit closed the
-/// new run's editor for good.
+/// how this start is going until the agent is ready. The header and the editor start over with the new run, though the
+/// transcript holds earlier turns and the earlier run's exit. Carrying over that exit closed the new run's editor for
+/// good.
 ///
 /// Spec: a starting snapshot holding run 1's checkout notice, its prompt, turns 1 and 8, its exit, the Restart
 /// separator and run 2's checkout notice paints run 2's notice and the separator but not run 1's notice, with the
-/// header `◐ starting…`; the agent becoming ready hides run 2's notice too, reads `● Ready` and draws the
-/// `Agent ready` row and the editor; a prompt submitted then is sent, and once run 2's turn 1 ends the header reads
-/// `● Ready`.
+/// header `◐ starting…`; the agent becoming ready hides run 2's notice too, reads `● Ready` and draws the editor; a
+/// prompt submitted then is sent, and once run 2's turn 1 ends the header reads `● Ready`.
 #[gpui::test]
 fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -24280,7 +24438,6 @@ fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut Test
     assert!(paints(RESTART_SEPARATOR), "{texts:?}");
     assert!(!paints("Cloning into"), "{texts:?}");
     assert!(h.paints(&HEADER_STARTING.shown()));
-    assert!(!h.shows_ready_cue());
     h.send(phase_changed(DirectAgentPhase::Ready));
     let (texts, _) = h.painted();
     assert!(
@@ -24290,7 +24447,6 @@ fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut Test
         "{texts:?}"
     );
     assert!(h.paints(&HEADER_READY.shown()), "{texts:?}");
-    assert!(h.shows_ready_cue());
     assert!(
         h.has_element(COMPOSER_ID),
         "the earlier run's exit does not close this run's editor"
@@ -24348,7 +24504,6 @@ fn a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts(cx: &mut Tes
     );
     assert!(h.read(|view, _| view.in_flight().is_empty()));
     assert!(h.sent().is_empty());
-    assert!(!h.shows_ready_cue());
     assert_eq!(
         test_support::focused_id(h.cx).as_deref(),
         Some(super::view::TRANSCRIPT_STOP_ID),
@@ -24879,14 +25034,13 @@ fn a_connection_lost_before_the_next_draw_drops_the_prompt_waiting_to_be_put_bac
     assert!(h.sent().is_empty(), "nothing is resent");
 }
 
-/// Why: R-0STE1. The ready cue marks an agent that has had no turn in this run. A `session/load` replays the
-/// conversation's earlier prompts and replies into the transcript while the agent starts; they are history, not a
-/// turn of this run, so the cue still shows once the load is done.
+/// Why: R-0STE1. A `session/load` replays the conversation's earlier prompts and replies into the transcript while the
+/// agent starts. They are history, not work this run is doing, so the header must not take them for a turn.
 ///
 /// Spec: a starting snapshot whose transcript holds a replayed prompt and reply (no turn events), then the agent
-/// becoming ready, reads `● Ready` and draws the `Agent ready` row.
+/// becoming ready, reads `● Ready`.
 #[gpui::test]
-fn the_ready_cue_shows_after_a_loads_replay(cx: &mut TestAppContext) {
+fn a_loads_replay_leaves_the_header_ready(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(in_phase(
         DirectAgentPhase::Starting,
@@ -24902,33 +25056,9 @@ fn the_ready_cue_shows_after_a_loads_replay(cx: &mut TestAppContext) {
             Vec::new(),
         ),
     ));
-    assert!(!h.shows_ready_cue(), "no cue while starting");
+    assert_eq!(h.header_painted(), HEADER_STARTING.shown());
     h.send(phase_changed(DirectAgentPhase::Ready));
-    assert!(h.paints(&HEADER_READY.shown()), "{:?}", h.painted().0);
-    assert!(
-        h.shows_ready_cue(),
-        "a load's replay is no turn of this run"
-    );
-}
-
-/// Why: R-0STE1. The ready cue marks an agent that has had no turn in this run. A finished turn whose start the
-/// transcript bound cut away still retires that row. The header continues to show readiness between turns.
-///
-/// Spec: a ready snapshot holding only turn 3's end draws no `Agent ready` row and reads `● Ready`.
-#[gpui::test]
-fn a_finished_turn_whose_start_was_cut_away_ends_the_ready_cue(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    h.attach(snapshot(
-        vec![DirectAgentOutput::TurnFinished {
-            turn: 3,
-            stop_reason: StopReason::EndTurn,
-            finished_at_ms: Some(1),
-        }],
-        None,
-        Vec::new(),
-    ));
-    assert!(!h.shows_ready_cue(), "a turn whose start was cut away");
-    assert_eq!(h.header_painted(), "● Ready");
+    assert_eq!(h.header_painted(), HEADER_READY.shown());
 }
 
 /// Why: R-6A50T and R-A70GF. While the agent starts, a `UserPrompt` is either a `session/load` replaying history or a
@@ -24978,11 +25108,12 @@ fn a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text(cx: &mut TestAp
 /// Why: R-6A50T and R-0STE1. The step that opens the session also sends the launch prompt and starts its turn, and the
 /// supervisor tells the move to ready after that step's events, so the launch prompt and its `TurnStarted` come while
 /// the phase still reads starting. The launch turn must count although it starts before the move to ready, so the
-/// ready cue never shows for it; and the app, which holds no queue, must send nothing on its own when it ends.
+/// header goes from starting straight to that turn; and the app, which holds no queue, must send nothing on its own
+/// when it ends.
 ///
 /// Spec: with the agent starting, `mine` goes out at once, bound for the queue; the launch prompt's `UserPrompt` and
-/// turn 1's start, delivered while starting, draw no ready cue; a separate `Ready` keeps `mine` on its way and draws no
-/// cue; turn 1's end sends nothing more.
+/// turn 1's start, delivered while starting, leave the header at `◐ starting…`; a separate `Ready` keeps `mine` on its
+/// way and makes the header read the turn's work; turn 1's end sends nothing more.
 #[gpui::test]
 fn a_launch_turn_before_ready_is_a_turn_of_this_run(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -24996,12 +25127,13 @@ fn a_launch_turn_before_ready_is_a_turn_of_this_run(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, _| view.bound_for_queue()), [true]);
     h.send(user_prompt("launch"));
     h.send(turn_one_started());
-    assert!(!h.shows_ready_cue());
+    assert_eq!(h.header_painted(), HEADER_STARTING.shown());
     h.send(phase_changed(DirectAgentPhase::Ready));
     assert_eq!(h.in_flight(), ["mine"]);
+    let header = h.header_painted();
     assert!(
-        !h.shows_ready_cue(),
-        "the launch turn is a turn of this run"
+        header.starts_with("● working"),
+        "the launch turn is a turn of this run: {header:?}"
     );
     h.send(turn_one_done());
     assert!(h.sent().is_empty(), "the host sends what it holds");
@@ -25823,34 +25955,6 @@ fn ready_and_a_trim_in_one_frame_keep_a_scrolled_up_readers_rows(cx: &mut TestAp
     assert_eq!(h.pill().as_deref(), Some("↓ 1 new line"));
 }
 
-/// Why: R-0STE1. The `Agent ready` row marks an agent that has had no turn in this run. Read from the rows the model
-/// keeps, it came back once the transcript bound dropped the run's turn records, over a conversation long under way.
-///
-/// Spec: a ready snapshot holding a prompt, turn 1's start and end, and six heavy thoughts with their replies, just
-/// under the byte bound, draws no `Agent ready` row and reads `● Ready`; a seventh thought trims the model past
-/// both turn records, and the row still does not show and the header still reads `● Ready`.
-#[gpui::test]
-fn a_trim_past_the_runs_turns_does_not_bring_the_ready_cue_back(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    let mut transcript = vec![user_prompt("hello"), turn_one_started(), turn_one_done()];
-    transcript.extend((0..6).flat_map(|n| [heavy_thought(n), tagged_reply(n)]));
-    h.attach(snapshot(transcript, None, Vec::new()));
-    assert!(!h.shows_ready_cue(), "the premise: the run has had a turn");
-    assert_eq!(h.header_painted(), "● Ready");
-    h.send(heavy_thought(6));
-    assert!(
-        !h.read(
-            |view, _| view.transcript().items().iter().any(|item| matches!(
-                item,
-                super::transcript::Item::TurnStarted | super::transcript::Item::TurnFinished { .. }
-            ))
-        ),
-        "the premise: the trim dropped both turn records"
-    );
-    assert!(!h.shows_ready_cue(), "the cue stays gone");
-    assert_eq!(h.header_painted(), "● Ready");
-}
-
 /// Why: R-51AQN and R-0STE1. A starting agent may not have advertised its settings yet, so `/model` or `/effort` with
 /// a value cannot be judged against them: a review found that it was refused as a setting the agent does not offer,
 /// though the same draft would run once the agent is ready. It waits as a `/clear` does, with the not-ready note and
@@ -26549,6 +26653,126 @@ fn an_inactive_surface_switches_between_one_clock_and_none(cx: &mut TestAppConte
         !h.paints("0:03"),
         "an unfinished tool has no frozen duration"
     );
+}
+
+/// Why: R-F20D9. Without a live stream the view can't learn that a turn, a tool or a request ended. A review found all
+/// three counting up forever on a surface stopped on its red band, and the tool and the request still counting while it
+/// reconnected. A reply's age is different. The reply is over, so its age stays true.
+///
+/// Spec: with a turn, a tool, a request and a dated reply all counting, a detach that stops the stream and a dropped
+/// link that comes back by itself each leave no `Turn elapsed`, `Tool elapsed` or `Approval waiting`, on screen or in a
+/// copy, with the view on the 30-second clock for the reply alone, whose age goes on. The new snapshot after the
+/// reconnect brings the counts back.
+#[gpui::test]
+fn running_counts_stop_with_the_stream_and_reply_ages_go_on(cx: &mut TestAppContext) {
+    for reconnects in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let now = h.pin_timing();
+        let request = PermissionRequest {
+            requested_at_ms: Some(now - 3_000),
+            ..three_way_ask("r1", None)
+        };
+        let working = || {
+            snapshot(
+                vec![
+                    DirectAgentOutput::AssistantTextDelta {
+                        text: "I will check".into(),
+                        observed_at_ms: Some(now - 40_000),
+                    },
+                    timed_read("a", now - 22_000),
+                ],
+                Some(ActiveTurn {
+                    turn: 1,
+                    started_at_ms: now - 70_000,
+                    uncertain: false,
+                }),
+                vec![request.clone()],
+            )
+        };
+        let counts = |h: &mut Harness<'_>| {
+            let labels = h.painted().1;
+            ["Turn elapsed", "Tool elapsed", "Approval waiting"]
+                .map(|kind| labels.iter().any(|label| label.starts_with(kind)))
+        };
+        h.attach(working());
+        assert_eq!(counts(&mut h), [true; 3], "the premise");
+        assert_eq!(h.clock_handles(), (1, 0), "the premise");
+        if reconnects {
+            h.fake().drop_proven_link();
+        } else {
+            h.fake().detach(
+                Some(farhelm_proto::DetachCode::Stalled),
+                farhelm_proto::DETACH_REASON_STALLED,
+            );
+        }
+        settle(h.cx);
+        assert_eq!(h.read(|view, _| view.reconnecting()), reconnects);
+        h.present();
+        assert_eq!(counts(&mut h), [false; 3], "reconnects: {reconnects}");
+        assert_eq!(h.clock_handles(), (0, 1), "only the reply still ages");
+        assert!(h.paints("<1m"));
+        h.drag_rows("I will check", "read the plan");
+        let copied = h.clipboard_text().unwrap();
+        assert!(copied.starts_with("I will check  <1m\n"), "{copied:?}");
+        assert!(!copied.contains("0:"), "{copied:?}");
+        if reconnects {
+            h.attach(working());
+            assert_eq!(counts(&mut h), [true; 3], "back with the stream");
+            assert_eq!(h.clock_handles(), (1, 0));
+        } else {
+            advance(h.cx, crate::ticker::CLOCK_PERIOD);
+            assert!(h.paints("1m"), "{:?}", h.painted().0);
+        }
+        app.quit();
+    }
+}
+
+/// Why: R-F20D9 and R-43P5B. Only a draw settles which clock and spinner the view holds, and a surface hidden behind a
+/// shell tab or parked for another session isn't drawn. A review found both left ticking for as long as it stayed
+/// hidden, waking the app for nothing.
+///
+/// Spec: a view counting a turn, one showing only a reply's age, and one behind its reconnect card each hold no clock
+/// and no spinner once hidden, and drawing the surface again takes back what it had.
+#[gpui::test]
+fn a_hidden_surface_holds_no_clock_or_spinner(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let now = h.pin_timing();
+    let held = |h: &mut Harness<'_>| {
+        let spins = h.read(|view, _| view.holds_spinner());
+        (h.clock_handles(), spins)
+    };
+    let hide_and_show = |h: &mut Harness<'_>, expected: ((usize, usize), bool)| {
+        h.present();
+        assert_eq!(held(h), expected, "the premise");
+        let view = h.view.clone();
+        h.cx.update(|_, cx| {
+            view.update(cx, DirectAgentView::tab_hidden);
+            assert_eq!(crate::ticker::clock_holders(view.entity_id(), cx), (0, 0));
+            assert!(!view.read(cx).holds_spinner());
+        });
+        h.present();
+        assert_eq!(held(h), expected, "drawn again");
+    };
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: "Checked".into(),
+            observed_at_ms: Some(now),
+        }],
+        Some(ActiveTurn {
+            turn: 1,
+            started_at_ms: now - 10_000,
+            uncertain: false,
+        }),
+        Vec::new(),
+    ));
+    hide_and_show(&mut h, ((1, 0), false));
+    h.send(turn_one_done());
+    hide_and_show(&mut h, ((0, 1), false));
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    assert!(h.read(|view, _| view.reconnecting()));
+    hide_and_show(&mut h, ((0, 1), true));
 }
 
 /// A dictation count above the composer is a running count like any other, so it must join the view's one

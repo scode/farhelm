@@ -1754,6 +1754,14 @@ retired: R-0TFT7
 - 2026-12-21 (R-0STE1, R-P2FZ3): in `direct-agent-turn-layout` the header shows elapsed time beside the operation and
   plan while the turn runs, then returns to `● Ready`. The separate `Agent ready` row still clears on the first prompt
   or turn.
+- 2026-12-22 (R-0STE1): in the `direct-agent-pinned-spinner` plan the maintainer approved, word for word, a summary
+  without the `Agent ready` row. The header already reads `● Ready` whenever the agent can take a prompt, and the row
+  would sit directly above it once that line moves below the transcript. This supersedes the row chosen on 2026-12-10.
+  The gap accepted on 2026-12-11, where reconnecting to a run whose turns had aged out showed the row again, went with
+  it.
+- 2026-12-22 (R-0STE1, R-P2FZ3): in the same plan, a permission request that waits with no turn open shows in the header
+  ahead of `● Ready`, and a stopped connection reads `not connected`. Trailing review had found the header calling the
+  agent ready in the first case and repeating its last action in the second.
 - 2026-12-12 (R-QHC43): the summary now also says the menu row warns about the discard and each side reports how many
   prompts and attachment references it discarded, duties only the detail had stated; no change of meaning; source: the
   landing spec-compliance review of the `acp-clear-queue` plan, fixed by the landing monitor

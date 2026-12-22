@@ -497,4 +497,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   Antigravity (ACP) supplies no exit code, so every completed command had stayed open and buried the replies. Failures,
   documented nonzero exits, refusals, cancellations and unfinished commands still start open.
 
+- 2026-12-22 (R-F20D9): `direct-agent-pinned-spinner` removes the `Agent ready` row (R-0STE1), so nothing depends any
+  more on whether the conversation has had a turn, as the 2026-12-21 entry on the running header said.
+- 2026-12-22 (R-F20D9): Counts of running work stop with the stream. They used to go on until the view was replaced,
+  long after the work could have ended. Reply ages go on because a finished reply only gets older.
+
 retired: R-89Q4W

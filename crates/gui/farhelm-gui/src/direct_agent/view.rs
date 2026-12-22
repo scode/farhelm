@@ -20,14 +20,16 @@
 //!
 //! The stream says where the agent's protocol session stands (its phase: starting, ready, failed or lost), in every
 //! snapshot and in a live change after it, and the transcript model keeps it. The surface shows the way from launch to
-//! the first prompt in three places at once (R-0STE1): the turn header reads `connecting…` until the attachment is
-//! live, then an amber `◐ starting…`, then a green `● Ready` whenever no turn runs. The editor's `›` gutter is dim
-//! until the agent is ready. An `Agent ready` row marks that moment, gone again once the current run's first prompt
-//! exists. A run that opened its conversation by loading it gets the conversation's earlier prompts replayed while it
-//! starts; they are history, not this run's, so neither the cue nor the header reads them as turns. Output from
-//! preparing the session (a clone, the post-clone command, the shell's startup messages) shows as notices while the
-//! agent starts and stays if the start fails, and the transcript model leaves it out once the agent is ready, so a
-//! ready session opens on a clean transcript (R-20EX4).
+//! the first prompt in two places at once (R-0STE1): the turn header reads `connecting…` until the attachment is
+//! live, then an amber `◐ starting…`, then a green `● Ready` whenever no turn runs and no request waits. The editor's
+//! `›` gutter is dim until the agent is ready. A run that opened its conversation by loading it gets the conversation's
+//! earlier prompts replayed while it starts; they are history, not this run's, so the header reads none of them as a
+//! turn. Output from preparing the session (a clone, the post-clone command, the shell's startup messages) shows as
+//! notices while the agent starts and stays if the start fails, and the transcript model leaves it out once the agent
+//! is ready, so a ready session opens on a clean transcript (R-20EX4).
+//!
+//! A stream that stopped on the red band has nothing current to show, so the header reads `not connected` until the
+//! user's Reconnect starts another attach. A stream the helm closed offers no Reconnect, so there the words stay.
 //!
 //! A run that failed (its start, or a `/clear` it could not set up) or whose protocol stream ended while the agent
 //! still ran takes no more prompts, as an ended agent takes none: the header says so in red, a calm line replaces the
@@ -53,11 +55,10 @@
 //!
 //! The supervisor sends `TurnStarted` right after a `UserPrompt`, but the two can reach the view in different
 //! deliveries, so a `UserPrompt` while the agent is ready marks a turn about to start (`turn_pending`) until a turn
-//! starts or ends or the agent exits. That feeds the header, the ready cue and an early interrupt (R-F20D9, R-DBDAA),
-//! and the guess at send time of whether the supervisor will send a prompt at once or queue it ([`InFlight::queued`]),
-//! which only Escape and the full-queue check below read. One that comes while the agent starts is either a load's
-//! replay, with no turn to follow, or a prompt sent as the agent became ready (the launch's, say), whose `TurnStarted`
-//! comes before the move to ready is told.
+//! starts or ends or the agent exits. That feeds an early interrupt (R-DBDAA) and the guess at send time of whether the
+//! supervisor will send a prompt at once or queue it ([`InFlight::queued`]), which only Escape and the full-queue check
+//! below read. One that comes while the agent starts is either a load's replay, with no turn to follow, or a prompt sent
+//! as the agent became ready (the launch's, say), whose `TurnStarted` comes before the move to ready is told.
 //!
 //! The view refuses a prompt the supervisor's queue would refuse (more than [`DIRECT_AGENT_MAX_QUEUED_PROMPTS`]
 //! waiting, or [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`] of them) before it clears the editor, by the same measure, so
@@ -242,7 +243,7 @@
 //!
 //! The pinned turn header sits below any red stream banner. It shows the agent's state or the current operation
 //! and plan with elapsed time on the right. The scrolling transcript starts with the experimental notice, then the
-//! model's rows, the `Agent ready` cue, the prompts the supervisor holds and the prompts on their way.
+//! model's rows, the prompts the supervisor holds and the prompts on their way.
 //!
 //! The upload strip, recording controls and ask bar (R-N40W8) each have their own space above the editor so they
 //! never cover the newest rows. Once the agent takes no more prompts a calm line replaces the editor beside any
@@ -421,7 +422,7 @@ pub(crate) const HEADER_STARTING: HeaderState = HeaderState {
     words: "starting…",
 };
 pub(crate) const HEADER_READY: HeaderState = HeaderState {
-    glyph: Some(HEADER_READY_GLYPH),
+    glyph: Some("●"),
     words: "Ready",
 };
 pub(crate) const HEADER_FAILED: HeaderState = HeaderState {
@@ -436,9 +437,12 @@ pub(crate) const HEADER_ENDED: HeaderState = HeaderState {
     glyph: None,
     words: "ended",
 };
-
-/// The ready cue row's gutter glyph, the one `● Ready` in the header leads with.
-const HEADER_READY_GLYPH: &str = "●";
+/// The stream stopped on the red band, which says why and offers Reconnect where the user can restart it. The header
+/// only says that nothing here is current any more.
+pub(crate) const HEADER_NOT_CONNECTED: HeaderState = HeaderState {
+    glyph: None,
+    words: "not connected",
+};
 
 /// What the turn header shows now ([`DirectAgentView::header_state`]), in the parts its drawing and its accessible name
 /// take differently: the glyph and the running turn's elapsed time are drawn but left out of the name
@@ -449,7 +453,7 @@ struct HeaderLine {
     /// The count goes outside the part a long title can truncate.
     more: String,
     /// The running turn keeps its number even when its start is unknown or a gap cost us the clock.
-    /// Only the accessible name includes the number.
+    /// Only the accessible name includes the number. `None` without a turn, a request waiting between turns included.
     running: Option<(u64, Option<String>)>,
     tone: Tone,
 }
@@ -466,10 +470,6 @@ impl HeaderLine {
         }
     }
 }
-
-/// The row under the transcript once the agent is ready and before the current run's first prompt (see "Startup" in
-/// the module docs).
-pub(crate) const READY_TEXT: &str = "Agent ready";
 
 /// A prompt the editor refuses, because the stream's codec would refuse it.
 pub(crate) const TOO_LONG_TEXT: &str = "This prompt is too long to send. Shorten it and try again.";
@@ -736,7 +736,6 @@ pub(crate) const STATUS_ID: &str = "direct-agent-status";
 pub(crate) const EXP_ID: &str = "direct-agent-exp";
 pub(crate) const NEW_LINES_ID: &str = "direct-agent-new-lines";
 pub(crate) const ENDED_ID: &str = "direct-agent-ended";
-pub(crate) const READY_ID: &str = "direct-agent-ready";
 pub(crate) const CONNECTING_ID: &str = "direct-agent-connecting";
 pub(crate) const ASK_DETAILS_ID: &str = "direct-agent-ask-details";
 pub(crate) const ASK_KEYS_ID: &str = "direct-agent-ask-keys";
@@ -1777,10 +1776,15 @@ impl DirectAgentView {
 
     /// The set chose a shell tab or the session pane parked this set. Withdraw the row probes until the next
     /// draw and disarm dictation. The agent and the prompts on their way stay live in the background.
+    ///
+    /// Drop the clock and spinner here, since only a draw settles what this view subscribes to and a hidden view isn't
+    /// drawn. They would tick for as long as it stayed hidden. The next draw takes back whichever it needs.
     pub(crate) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
         self.cancel_voice(cx);
         self.cancel_gesture(cx);
         self.links.drawn(Vec::new(), cx);
+        self.clock = None;
+        self.spinner = None;
     }
 
     /// Draw the surface dimmed and inert, or stop, as an attached terminal does (`AttachedTerminal::set_inert`, the
@@ -2121,6 +2125,13 @@ impl DirectAgentView {
     #[cfg(test)]
     pub(crate) fn following(&self) -> bool {
         self.following
+    }
+
+    /// Whether the view holds the animation its reconnect card moves by, for tests: a held one costs redraws even when
+    /// nothing on screen would show it.
+    #[cfg(test)]
+    pub(crate) fn holds_spinner(&self) -> bool {
+        self.spinner.is_some()
     }
 
     /// Whether the slash-command menu is open, for tests.
@@ -5059,7 +5070,7 @@ impl DirectAgentView {
                     line.push_str("  ");
                     line.push_str(stat);
                 }
-                if let Some(text) = row.timing.and_then(|time| time.shown(self.drawn_at)) {
+                if let Some(text) = row.timing.and_then(|time| self.time_shown(time)) {
                     line.push_str("  ");
                     line.push_str(&text);
                 }
@@ -6158,69 +6169,97 @@ impl DirectAgentView {
             .into_any_element()
     }
 
-    /// The turn header's state and its tone, the first that applies (see "Startup" in the module docs): `connecting…`
-    /// until the attachment is live (or before any snapshot said a phase), `ended` once the agent ended (ahead of the
-    /// phase, so a Stop during startup reads as ended), then the phase's own words while it is not ready, the running
-    /// turn, then `● Ready` before and between turns. Static glyphs distinguish work from an approval without
-    /// needing another ticker.
+    /// The turn header's state and its tone, the first that applies (see "Startup" in the module docs). `connecting…`
+    /// comes first while an attach is under way. Then the reason the agent takes no more prompts, if there is one
+    /// ([`DirectAgentView::closed`]), since that holds with or without a stream. `not connected` follows, because
+    /// everything after it describes work we can only know about from a live stream: `starting…`, a waiting request,
+    /// the running turn, and `● Ready` before and between turns. Static glyphs distinguish work from an approval
+    /// without needing another ticker.
     ///
-    /// Only a running turn shows an operation. The harness can announce a call before it starts executing.
-    /// Use the drawer's action word and first line without claiming that any two calls are running in parallel.
+    /// A request can wait with no turn open (R-S4ME6), so it needs no turn to show here. Any other operation does. The
+    /// harness can announce a call before it starts executing. Use the drawer's action word and first line without
+    /// claiming that any two calls are running in parallel.
     fn header_state(&self) -> HeaderLine {
-        let connecting = !self.live && !self.retired && self.status_line().is_none();
-        let Some(phase) = self.transcript.phase().filter(|_| !connecting) else {
+        let stopped = self.status_line().is_some();
+        if !self.live && !self.retired && !stopped {
             return HeaderLine::state(HEADER_CONNECTING, Tone::Dim);
-        };
-        if self.transcript.exited() {
-            return HeaderLine::state(HEADER_ENDED, Tone::Dim);
         }
-        match phase {
-            DirectAgentPhase::Starting => return HeaderLine::state(HEADER_STARTING, Tone::Warning),
-            DirectAgentPhase::Failed => return HeaderLine::state(HEADER_FAILED, Tone::Error),
-            DirectAgentPhase::SessionLost => return HeaderLine::state(HEADER_LOST, Tone::Error),
-            DirectAgentPhase::Ready => {}
+        match self.closed() {
+            Some(Closed::Ended) => return HeaderLine::state(HEADER_ENDED, Tone::Dim),
+            Some(Closed::Failed) => return HeaderLine::state(HEADER_FAILED, Tone::Error),
+            Some(Closed::Lost) => return HeaderLine::state(HEADER_LOST, Tone::Error),
+            None => {}
         }
-        if let Some(turn) = self.transcript.turn() {
-            let words = HostSentence::new(TURN_STATE_ID);
-            let mut more = String::new();
-            let operation = self.transcript.operation();
-            let waiting = matches!(operation, Operation::Waiting);
-            let words = match operation {
-                Operation::Waiting => words.text("waiting for your answer"),
-                Operation::Tool { call, more: others } => {
-                    if others > 0 {
-                        more = format!(" (+{others} more)");
-                    }
-                    let title = layout_lines(&call.title)
-                        .into_iter()
-                        .next()
-                        .unwrap_or_default();
-                    let action = tool_word(call.kind);
-                    if title.is_empty() {
-                        words.text(action.trim_end())
-                    } else {
-                        words.text(action).host(&HostText::from_host(title))
-                    }
+        if stopped {
+            return HeaderLine::state(HEADER_NOT_CONNECTED, Tone::Dim);
+        }
+        match self.transcript.phase() {
+            // Only a view retired before its first snapshot gets here.
+            None => return HeaderLine::state(HEADER_CONNECTING, Tone::Dim),
+            Some(DirectAgentPhase::Starting) => {
+                return HeaderLine::state(HEADER_STARTING, Tone::Warning);
+            }
+            Some(
+                DirectAgentPhase::Ready | DirectAgentPhase::Failed | DirectAgentPhase::SessionLost,
+            ) => {}
+        }
+        let turn = self.transcript.turn();
+        if turn.is_none() && self.transcript.ask().is_none() {
+            return HeaderLine::state(HEADER_READY, Tone::Added);
+        }
+        let operation = self.transcript.operation();
+        let waiting = matches!(operation, Operation::Waiting);
+        let words = HostSentence::new(TURN_STATE_ID);
+        let mut more = String::new();
+        let words = match operation {
+            Operation::Waiting => words.text("waiting for your answer"),
+            Operation::Tool { call, more: others } => {
+                if others > 0 {
+                    more = format!(" (+{others} more)");
                 }
-                Operation::Thinking => words.text("thinking"),
-                Operation::Working => words.text("working"),
-            };
-            return HeaderLine {
-                glyph: Some(if waiting { "◆" } else { "●" }),
-                words,
-                more,
-                running: Some((
-                    turn.turn,
-                    if turn.uncertain || self.retired {
-                        None
-                    } else {
-                        elapsed(turn.started_at_ms, self.drawn_at)
-                    },
-                )),
-                tone: if waiting { Tone::Warning } else { Tone::Prompt },
-            };
+                let title = layout_lines(&call.title)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default();
+                let action = tool_word(call.kind);
+                if title.is_empty() {
+                    words.text(action.trim_end())
+                } else {
+                    words.text(action).host(&HostText::from_host(title))
+                }
+            }
+            Operation::Thinking => words.text("thinking"),
+            Operation::Working => words.text("working"),
+        };
+        HeaderLine {
+            glyph: Some(if waiting { "◆" } else { "●" }),
+            words,
+            more,
+            running: turn.map(|turn| {
+                let clock = (!turn.uncertain).then(|| self.running_for(turn.started_at_ms));
+                (turn.turn, clock.flatten())
+            }),
+            tone: if waiting { Tone::Warning } else { Tone::Prompt },
         }
-        HeaderLine::state(HEADER_READY, Tone::Added)
+    }
+
+    /// How long work still open has run at this frame, or `None` while the stream isn't live. The end of the work
+    /// reaches us only through the stream, so without it the count could run on long after the work finished.
+    fn running_for(&self, started_at_ms: u64) -> Option<String> {
+        self.is_live()
+            .then(|| elapsed(started_at_ms, self.drawn_at))
+            .flatten()
+    }
+
+    /// A row's time as this frame shows it, on screen and on the clipboard alike. A tool still open counts as
+    /// [`DirectAgentView::running_for`] says. A reply's age goes on without a stream because the reply is already over.
+    fn time_shown(&self, time: Timing) -> Option<String> {
+        match time {
+            Timing::ToolStarted(ms) => self.running_for(ms),
+            Timing::Reply(_) | Timing::Tool(_) | Timing::Turn(_) | Timing::Waited(_) => {
+                time.shown(self.drawn_at)
+            }
+        }
     }
 
     /// The `›` gutter's tone: dim until the agent is ready, then the prompt's.
@@ -6230,21 +6269,6 @@ impl DirectAgentView {
         } else {
             Tone::Dim
         }
-    }
-
-    /// Whether the `Agent ready` row shows under the transcript: the attachment is live, the agent ready and running,
-    /// and nothing has happened in its current run yet (no turn, no prompt on its way, waiting or relayed without its
-    /// turn yet; a load's replayed prompts are none of these: [`Transcript::fresh_run`]), so the row marks the moment
-    /// the agent can take the first prompt and goes as soon as one exists. Drawn among the local rows,
-    /// never as a transcript row, so it is no output the new-lines count or a copy could see.
-    fn shows_ready_cue(&self) -> bool {
-        self.live
-            && self.ready()
-            && !self.transcript.exited()
-            && self.transcript.fresh_run()
-            && !self.turn_pending
-            && self.in_flight.is_empty()
-            && self.transcript.held().is_empty()
     }
 
     /// The `›` gutter's tone, for tests.
@@ -6944,24 +6968,12 @@ impl DirectAgentView {
             .into_any_element()
     }
 
-    /// The rows after the transcript's own: the ready cue, the prompts the supervisor holds, then those on their way.
+    /// The rows after the transcript's own: the prompts the supervisor holds, then those on their way.
     /// The warnings (an unsent prompt, a refused submission or command, attachment refusals and the clear's notes)
     /// stay by the editor instead, where scrolling the transcript cannot take them away ([`Self::prompt_warnings`]).
     fn local_rows(&self) -> Vec<AnyElement> {
         let dim = tone_color(Tone::Dim);
         let mut rows = Vec::new();
-        if self.shows_ready_cue() {
-            rows.push(
-                self.line(
-                    HEADER_READY_GLYPH,
-                    false,
-                    tone_color(Tone::Added),
-                    HostSentence::new(READY_ID).text(READY_TEXT),
-                    None,
-                )
-                .into_any_element(),
-            );
-        }
         for held in self.transcript.held() {
             rows.push(
                 self.line(
@@ -7254,8 +7266,9 @@ impl Render for DirectAgentView {
                 },
             ));
         }
-        // A retired view can no longer learn when a tool ends. Treat its clock as unavailable
-        // so a live count never looks like a finished duration, on screen or on the clipboard.
+        // A retired view never draws current state again, so give it no clock at all. Even reply ages would go stale
+        // with nothing left to refresh them. A view whose stream merely stopped keeps its clock for those ages and
+        // drops only the running counts ([`Self::running_for`]).
         self.drawn_at = if self.retired {
             UNIX_EPOCH
         } else {
@@ -7305,9 +7318,8 @@ impl Render for DirectAgentView {
         let wait = self
             .transcript
             .ask()
-            .filter(|_| !self.retired)
             .and_then(|ask| ask.requested_at_ms)
-            .and_then(|ms| elapsed(ms, self.drawn_at));
+            .and_then(|ms| self.running_for(ms));
         let mut cadence = (matches!(header.running, Some((_, Some(_)))) || wait.is_some())
             .then_some(Cadence::Seconds);
         let row_count = self.cache.as_ref().map_or(0, |cache| cache.rows.len());
@@ -7331,7 +7343,7 @@ impl Render for DirectAgentView {
                 .enumerate()
                 .map(|(index, (row, sentence))| {
                     let timing = row.timing.and_then(|time| {
-                        let text = time.shown(self.drawn_at)?;
+                        let text = self.time_shown(time)?;
                         match time {
                             Timing::Reply(_) => {
                                 cadence.get_or_insert(Cadence::Ages);

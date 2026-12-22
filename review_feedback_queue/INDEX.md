@@ -1256,15 +1256,6 @@ consequences.
   `TurnEnd::Superseded`, omitting `finished_at_ms` when a live turn started during `session/load` completion or journal
   catch-up is immediately superseded (`R-6A50T`).
 
-- [`trailing-direct-agent-stopped-stream-keeps-ticking.md`](trailing-direct-agent-stopped-stream-keeps-ticking.md) —
-  `DirectAgentView` (`direct_agent/view.rs:5576-5625,6588-6713`) gates live work/approval timers on `!self.retired`
-  instead of `self.is_live()`, ticking turn/tool/approval elapsed counts at 1 Hz forever on detached, refused, faulted,
-  or reconnecting streams.
-
-- [`trailing-direct-agent-tab-hidden-leaks-ticker-clock.md`](trailing-direct-agent-tab-hidden-leaks-ticker-clock.md) —
-  `DirectAgentView::tab_hidden` (`direct_agent/view.rs:1705`) never clears `self.clock`, keeping the 1-second or
-  30-second ticker running indefinitely while hidden on a shell tab or parked (`R-F20D9`, `R-43P5B`).
-
 - [`trailing-acp-bare-mode-reply-omits-warning.md`](trailing-acp-bare-mode-reply-omits-warning.md) — `None if is_mode`
   in `Call::SetConfig` (`direct_agent/acp.rs:3421`) emits no warning when a user mode switch gets a bare `{}` reply
   omitting `configOptions` (`R-A6JEC`, `R-0GZCQ`).
@@ -1316,11 +1307,6 @@ consequences.
   `RecipeBuilds::create_preparer` (`tensorlake/build.rs:1882-1892`) persists per-caller disk-limit refusals
   (`source.disk_gb > ctx.size.disk_gb`) into shared `state.last_prepare_failure` and fails concurrent larger-disk
   launches that joined `registry.preparing`.
-
-- [`trailing-turn-header-ready-with-pending-ask.md`](trailing-turn-header-ready-with-pending-ask.md) —
-  `DirectAgentView::header_state` and `shows_ready_cue` (`direct_agent/view.rs:5811-5873`) check `operation()` only
-  inside `if let Some(turn)`, showing green `● Ready` (and `● Agent ready`) when a permission request is pending with no
-  active turn (`R-0STE1`, `R-7SXR6`).
 
 - [`trailing-recipe-choice-help-flattens-host-sentence.md`](trailing-recipe-choice-help-flattens-host-sentence.md) —
   `tensorlake_add::recipe_choice_help` (`environment_ui.rs:216-222`) flattens `HostSentence` via `.accessible_name()`

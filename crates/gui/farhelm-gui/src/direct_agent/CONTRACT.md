@@ -68,10 +68,10 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   searches within a turn. Manually opened calls break the group (R-W4Y0S). Other calls stay open. Click to expand or
   collapse a 12-line preview. A folded row takes one line, cut with `…`, and shows its whole first title line once open.
   A turn's start draws no row. Answered asks leave one line, queued/`sending…` rows show host-queued and in-flight
-  prompts, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line. A ready
-  agent's header shows a running turn's current operation on one line, else `● Ready`. Shrink permission details before
-  scrolling options to keep the draft visible. For R-3WY57's reply ages and live and frozen turn, tool and approval
-  times, use one shared clock at a time and expose values on demand (detail).
+  prompts, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line. While
+  connected, a ready agent's header shows a waiting request, else a running turn's current operation, on one line, else
+  `● Ready`. Shrink permission details before scrolling options to keep the draft visible. For R-3WY57's reply ages and
+  live and frozen turn, tool and approval times, use one shared clock at a time and expose values on demand (detail).
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9: on macOS, remote loopback links require visible tunnel hover at press (a click
@@ -480,19 +480,15 @@ and one on its way shows `sending…` until its echo, the queue update that list
 
 Startup (R-0STE1): the header reads `connecting…` while an attachment catches up, then `ended` once the agent exits, and
 otherwise follows the phase: `◐ starting…` (even while a launch prompt's turn already runs), `✕ setup failed`, or
-`✕ agent connection lost`, and for a ready agent the turn's own header while a turn runs, else `● Ready`, before and
-after turns alike (a prompt waiting or on its way does not change it); the `›` gutter is dim until the agent is ready;
-the `Agent ready` row shows while the attachment is live, the agent ready and still running, the conversation on screen
-has had no turn, and no prompt is queued, held, on its way, or relayed without its turn's start yet. So when a launch
-prompt's turn starts before the move to ready (R-6A50T), once ready the header shows that turn if still running and the
-row never appears. The current run starts after the last Restart separator; prompts a load replays as it starts are no
-turn of it (R-6A50T), and a finished turn counts though its start was cut away. A turn seen counts for the rest of the
-run while the attachment lasts, whatever the transcript bound drops; a rebuild counts from what its snapshot holds (the
-kept transcript and any running turn), so a reattach whose snapshot holds no turn of the run, and a `/clear`'s new
-conversation, show the row again once the agent is ready, under its conditions: the conversation on screen has had no
-turn. Its checkout-preparation notices (R-20EX4) hide once the agent is ready or lost, and an earlier run's always do.
+`✕ agent connection lost`, and for a ready agent a waiting permission request, else the turn's own header while a turn
+runs, else `● Ready`, before and after turns alike (a prompt waiting or on its way does not change it); the `›` gutter
+is dim until the agent is ready. The current run starts after the last Restart separator. Its checkout-preparation
+notices (R-20EX4) hide once the agent is ready or lost, and an earlier run's always do. While the stream is stopped on
+an error band, the header reads `not connected`, with no operation, plan or count, except that an ended, failed or lost
+agent keeps its own words. Once it is attaching again it reads `connecting…` for any agent.
 
-Only for a ready agent with a running turn, show the operation on one line in this order (R-P2FZ3).
+For a ready agent, show the operation on one line in this order (R-P2FZ3). Everything after the first item needs a
+running turn.
 
 - A pending permission request takes precedence (`waiting for your answer`).
 - Show the most recently reported unfinished tool's action and first title line. Consider the whole current run,
@@ -522,8 +518,10 @@ needed observation. Ticks leave the highlighted answer and the 400 ms guard alon
 
 Hold one `ticker::Clock` for the view (R-6JJR1, R-S3PJN). Use `every_second` while showing any running count (a
 listening dictation's included, R-EF4P7), refreshing reply ages with it. Otherwise use the 30-second `clock` while
-showing ages. Hold neither for frozen durations alone or once retired. Give each time an accessible label with its kind
-and current value, including the exact local time alongside a reply age. Keep ticks out of live announcements (R-R6TZG).
+showing ages. Count running turns, tools and approval waits only while the stream is live, since the view can't learn of
+their end otherwise. Reply ages go on. Hold neither clock for frozen durations alone, once retired, or while the surface
+is hidden or parked. Give each time an accessible label with its kind and current value, including the exact local time
+alongside a reply age. Keep ticks out of live announcements (R-R6TZG).
 
 Closing (R-0HQSX): once the agent has ended, could not be set up to take prompts or lost its connection, a calm line
 replaces the prompt editor and says which of the three happened, without blame and without promising a way back.
@@ -538,6 +536,11 @@ test:transcript.rs::turn_boundaries_only_draw_a_duration_or_an_exceptional_end,
 test:tests.rs::elapsed_work_and_reply_age_are_readable_without_announcing_ticks,
 test:tests.rs::an_inactive_surface_switches_between_one_clock_and_none,
 test:tests.rs::a_recording_beside_reply_ages_shares_the_one_second_clock,
+test:tests.rs::running_counts_stop_with_the_stream_and_reply_ages_go_on,
+test:tests.rs::a_hidden_surface_holds_no_clock_or_spinner,
+test:tests.rs::a_request_waiting_between_turns_shows_in_the_header,
+test:tests.rs::a_stopped_stream_reads_not_connected_until_the_user_reconnects,
+test:tests.rs::a_closed_agent_keeps_its_own_words_after_the_stream_stops,
 test:tests.rs::only_disclosed_reads_show_their_durations,
 test:tests.rs::the_turn_header_names_the_latest_action_across_prompts,
 test:tests.rs::the_turn_header_reserves_room_for_the_count_clock_and_plan,
@@ -566,13 +569,10 @@ test:tests.rs::an_uncertain_send_stays_visible_beside_an_upload_failure,
 test:tests.rs::a_prompt_the_supervisor_holds_shows_as_queued,
 test:tests.rs::a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one,
 test:tests.rs::the_header_and_gutter_show_the_agent_starting_then_ready,
-test:tests.rs::the_ready_cue_shows_before_the_first_turn_and_clears_when_it_begins,
+test:tests.rs::the_header_reads_ready_before_and_after_a_turn,
 test:tests.rs::prompts_typed_while_the_agent_starts_go_to_the_host_at_once,
 test:tests.rs::a_restart_starts_again_without_the_earlier_runs_startup_notices,
-test:tests.rs::the_ready_cue_shows_after_a_loads_replay,
-test:tests.rs::a_finished_turn_whose_start_was_cut_away_ends_the_ready_cue,
-test:tests.rs::a_trim_past_the_runs_turns_does_not_bring_the_ready_cue_back,
-test:tests.rs::a_launch_turn_before_ready_is_a_turn_of_this_run,
+test:tests.rs::a_loads_replay_leaves_the_header_ready, test:tests.rs::a_launch_turn_before_ready_is_a_turn_of_this_run,
 test:tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
 test:tests.rs::an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line,
 test:tests.rs::a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back,
