@@ -689,6 +689,7 @@ test:crates/gui/farhelm-gui/src/drafts.rs::sent_prompt_records_are_bounded_and_t
 test:tests.rs::look_alike_command_names_recall_and_clear_as_themselves,
 test:tests.rs::look_alike_command_names_come_back_after_a_reattach_as_themselves,
 test:tests.rs::put_back_escapes_a_literal_look_alike_name_once,
+test:tests.rs::put_back_escapes_a_look_alike_name_that_starts_with_a_space,
 test:tests.rs::a_choice_completed_by_tab_stays_the_pick_when_the_agent_withdraws_it,
 test:tests.rs::an_agent_command_named_as_a_built_in_is_listed_and_sent_to_the_agent,
 test:tests.rs::tab_then_enter_on_an_agent_command_does_what_a_click_on_it_does,

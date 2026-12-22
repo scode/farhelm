@@ -17892,6 +17892,58 @@ fn put_back_escapes_a_literal_look_alike_name_once() {
     assert_eq!(put_back_draft(shown), (shown.to_owned(), None));
 }
 
+/// Why: an agent may advertise a command name that starts with a space. A trailing review found that an old prompt
+/// with no send record skipped the advertised commands whenever a space followed its slash and nothing in it was
+/// hidden, so a literal ` <U+202E>cmd` came back spelled exactly as the hidden ` ` U+202E `cmd` is shown, and the user
+/// could not tell which command they were about to send again (R-67S0N, R-51AQN).
+///
+/// Spec, for `put_back` with no record:
+/// - With both names advertised, `/ <U+202E>cmd x` shows `/ <U+003C>U+202E>cmd x`, the hidden one shows
+///   `/ <U+202E>cmd x`, and each reads back to its own raw prompt.
+/// - `/ x`, `/ <U+202E>cmd x` and `/` come back byte for byte with no record when no advertised name fits them, even
+///   while the hidden name is advertised: what follows the slash and space is the user's text.
+#[test]
+fn put_back_escapes_a_look_alike_name_that_starts_with_a_space() {
+    use super::slash::{Run, Sent, put_back};
+    let both = SessionMeta {
+        commands: vec![command(" \u{202e}cmd", None), command(" <U+202E>cmd", None)],
+        ..SessionMeta::default()
+    };
+    let hidden_only = SessionMeta {
+        commands: vec![command(" \u{202e}cmd", None)],
+        ..SessionMeta::default()
+    };
+    let none = SessionMeta::default();
+
+    for (raw, shown) in [
+        ("/ <U+202E>cmd x", "/ <U+003C>U+202E>cmd x"),
+        ("/ \u{202e}cmd x", "/ <U+202E>cmd x"),
+    ] {
+        let (read, record) = put_back(raw, Sent::Unknown, &both);
+        assert_eq!(read, shown, "{raw:?} is shown as Tab writes its name");
+        let record = record.expect("a record for an advertised command's prompt");
+        assert_eq!(
+            record.run(&read, &both),
+            Some(Run::Prompt(raw.to_owned())),
+            "{raw:?} reads back to itself"
+        );
+    }
+
+    for (raw, meta) in [
+        ("/ x", &both),
+        ("/", &both),
+        ("/ x", &none),
+        ("/ <U+202E>cmd x", &none),
+        ("/ <U+202E>cmd x", &hidden_only),
+    ] {
+        assert_eq!(
+            put_back(raw, Sent::Unknown, meta),
+            (raw.to_owned(), None),
+            "{raw:?} names no advertised command, so it stays the user's text"
+        );
+    }
+}
+
 /// Why: the agent can change what it advertises while the menu is open. A review found that the highlight was an index,
 /// so withdrawing a row above the one the user picked slid the highlight onto a neighbour, and Enter set a value the
 /// user never chose (R-P2EH0 treats the highlighted row as the user's explicit choice).

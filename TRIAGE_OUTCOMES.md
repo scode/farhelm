@@ -207,31 +207,6 @@
   `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
 - Execution: planned in `plans/queue/config-bundle-unpack-oom-cap.md`
 
-## trailing-put-back-leading-space-lookalike-unescaped.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on `main` (`649b5362`). `slash::put_back`
-  (`crates/gui/farhelm-gui/src/direct_agent/slash.rs:878-880`) returns `(prompt.to_owned(), None)` early whenever
-  `rest.starts_with(char::is_whitespace) && !hidden(possible)` before checking `advertised_name(rest, meta)`. Because
-  `check_id` allows leading spaces in advertised command names, recalling an older prompt (`Sent::Unknown`) for a
-  leading-space literal-escape command (e.g. `"/ <U+202E>cmd x"`) skips escaping `<U+`, displaying it identically to a
-  leading-space hidden-character command. This contradicts `crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`
-  (`R-67S0N`: "a name's literal escape notation escaped as Tab escapes it, so a command name Farhelm places there by its
-  record of the send or by an advertised command never reads as the escaped spelling of another command's name") and
-  `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` (`R-51AQN`).
-- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
-  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-67S0N` and `R-51AQN` state the required
-  behavior directly; removing the premature `rest.starts_with(char::is_whitespace)` early return still falls through to
-  `first_word` returning `(prompt.to_owned(), None)` for ordinary `/ x` prompts when no leading-space command is
-  advertised.
-- Completion criteria: In `slash::put_back` (`crates/gui/farhelm-gui/src/direct_agent/slash.rs:878-880`), check only
-  `rest.is_empty()` for the early return so `advertised_name` runs for leading-space advertised commands even when
-  `!hidden(possible)`. Add unit tests covering leading-space literal-`<U+...>` advertised commands on `Sent::Unknown`
-  recall alongside ordinary `/ x` non-commands. Size gate: block and return to the user if the diff (code, tests, and
-  docs, excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds
-  about 100 lines.
-- Execution: planned in `plans/queue/slash-put-back-leading-space-escape.md`
-
 ## trailing-ask-bar-guard-arms-while-covered.md
 
 - Outcome: `fix spec+code`

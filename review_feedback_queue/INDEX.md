@@ -156,11 +156,6 @@ consequences.
   on a pre-refusal shown frame when the agent restores the seen default before the refusal frame is admitted (borderline
   `highest`/`high`).
 
-- [`trailing-put-back-leading-space-lookalike-unescaped.md`](trailing-put-back-leading-space-lookalike-unescaped.md) —
-  `slash::put_back` returns early on leading whitespace when `!hidden(possible)` before running `advertised_name`,
-  displaying a leading-space literal-escape command identically to a hidden-character look-alike on `Sent::Unknown`
-  recall (borderline `highest`/`high`/`other`).
-
 - [`trailing-slash-click-reconnect-guard-unpresented.md`](trailing-slash-click-reconnect-guard-unpresented.md) —
   `#5618`'s reconnect click guard (`DrawnIn::connection`) checks the drawn frame rather than a presented frame, so a
   key-triggered dirty draw after a reconnect snapshot admits a `/clear` click before the new transcript is presented

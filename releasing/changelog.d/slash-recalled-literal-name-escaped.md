@@ -9,4 +9,5 @@ command whose name holds the hidden character itself, so you could not tell whic
 
 Sending the recalled prompt again still sends the command it ran while the agent still offers that command; once the
 agent withdraws it, the prompt goes out as shown, as before. The trigger needs an agent that advertises two such
-look-alike command names; whether any agent does is not known. The bug shipped in v0.47.0.
+look-alike command names; whether any agent does is not known. The bug shipped in v0.47.0. The fix also covers names
+that start with a space.
