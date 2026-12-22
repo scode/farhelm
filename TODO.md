@@ -66,9 +66,8 @@ constraints and the larger designs that were rejected. Item numbers refer to it.
 - **Show what an environment launch approval covers.** The card must show the sandbox size and any billed snapshot build
   or preparation that Allow authorizes. Item 6.
 
-- **Fix where terminal dictation and held link presses land.** Dictation goes only to the terminal state the user
-  pressed Send in. Switching tabs, pressing elsewhere or using another button cancels a held link press, as it does in a
-  direct agent's transcript. Items 12 and 13.
+- **Fix where held link presses in a terminal land.** Switching tabs, pressing elsewhere or using another button cancels
+  a held link press, as it does in a direct agent's transcript. Item 13.
 
 - **Give each prompt to a direct agent an ID.** Answers and history then name the prompt they mean, so a lost prompt
   can't look delivered and a refused one can't stay on `sending…`. Do this after the two direct agent entries above and

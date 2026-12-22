@@ -17,9 +17,10 @@ on the key.
 
 Automatic submission depends on the terminal agent's reported status when the upload finishes. If its status reads
 **Waiting**, Farhelm shows the uploaded file's path and types nothing. If the status is unknown, Farhelm pastes the
-prompt and leaves Enter to you. Farhelm can miss a permission question, in which case the automatic Enter can still
-approve an action you didn't intend to allow. For a directly integrated agent, a pending permission request leaves
-the prompt in your draft.
+prompt and leaves Enter to you. It also leaves Enter to you if you type in the terminal or open a dialog after sending
+the recording. Farhelm can miss a permission question, in which case the automatic Enter can still approve an action
+you didn't intend to allow. For a directly integrated agent, a pending permission request leaves the prompt in your
+draft.
 
 An open recording keeps the session's Tensorlake sandbox awake, even while the microphone opens or you choose a
 replacement input. If the microphone takes 10 minutes to open or you spend 10 minutes waiting to replace a failed

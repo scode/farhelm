@@ -184,11 +184,6 @@ consequences.
   pause, and jumps focus onto the unconfirmed permanent Delete button with no presentation guard (`trash/dialog.rs:274`;
   borderline `highest`/`high`).
 
-- [`trailing-terminal-voice-guard-after-drain.md`](trailing-terminal-voice-guard-after-drain.md) —
-  `AttachedTerminal::voice_attach` (`terminal/attached.rs:1743-1801`) snapshots `VoiceGuard` only after async CoreAudio
-  `Intent::Send` drains, so terminal typing, pastes, or dialogs during the drain window still receive auto-Enter (`\r`)
-  on upload completion (`R-D30DP`; borderline `highest`/`high`).
-
 - [`trailing-agent-launch-env-card-omits-size-and-prepare.md`](trailing-agent-launch-env-card-omits-size-and-prepare.md)
   — `ApprovalAction::LaunchEnvironment` (`agent_requests.rs:4844-4905`, `approvals/model.rs:502-543`) omits the bound
   sandbox CPU/memory/disk size and conditional billed snapshot preparation that `Allow` authorizes (`R-623VR`,

@@ -1385,7 +1385,7 @@ fn a_tab_switch_disarms_pending_voice_uploads(cx: &mut TestAppContext) {
         let terminal = set.read(cx).shown().unwrap().clone();
         terminal.update(cx, |owner, cx| {
             owner.voice_ready(window, cx).unwrap();
-            owner.voice_attach(vec![1], "Listen.".into(), 6_000, window, cx);
+            owner.voice_attach(vec![1], "Listen.".into(), 6_000, None, window, cx);
         });
     });
     settle(window.cx);

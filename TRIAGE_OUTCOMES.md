@@ -756,25 +756,6 @@
   flows.
 - Execution: planned in `plans/queue/trash-delete-focus-guard.md`
 
-## trailing-terminal-voice-guard-after-drain.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on `main` (`649b5362`) by source inspection and an existing test
-  (`session_pane/tests.rs:2526-2582`). `Capture::stop(Intent::Send, cx)` hides the recording pill immediately while
-  macOS asynchronously drains the audio buffer, and `AttachedTerminal::voice_attach`
-  (`crates/gui/farhelm-gui/src/terminal/attached.rs:1743-1804`) snapshots `VoiceGuard` only when `VoiceEvent::Finished`
-  arrives—so terminal typing, pastes, IME composition, or dialogs during the drain window still receive automatic Enter
-  (`\r`) on upload completion. `R-D30DP` currently says "during upload".
-- Decision: Maintainer chose "Fix spec & code: start the auto-submit guard at Send, before audio drains" on Q13
-  (`fix spec+code`): snapshot `VoiceGuard` when Send stops capture rather than waiting for audio drain, and clarify
-  `R-D30DP`.
-- Completion criteria: Snapshot `VoiceGuard` on `AttachedTerminal` when `Capture::stop(Intent::Send, ...)` runs (falling
-  back to capture at handoff for the 10-minute auto-cap), pass that guard into `voice_attach`, update
-  `CONTRACT/voice-dictation.md` (`R-D30DP`) to state the auto-submit guard begins when Send stops capture (not only
-  after audio drain / upload start), and add a GPUI regression test verifying keystrokes or dialogs during audio drain
-  suppress auto-Enter.
-- Execution: planned in `plans/queue/terminal-voice-drain-guard.md`
-
 ## trailing-r-pqbq7-dropped-launch-card-requirements.md
 
 - Outcome: `fix spec`
