@@ -31,7 +31,7 @@ documents (the edges its callers register are in the contract); and the host rai
 - R-2Q12Z: Top-band controls, footer buttons and question answers try 28 px below before 6 px above.
 - R-3Q60E: An open popover keeps its space; help that would cover it moves above or hides for that frame.
 - R-2VKQY: List help shares the sidebar's notch and ring and uses the right side.
-- R-G7PMY: Divider and scrollbar help side is fixed; a scroll box takes the roomier side, right on ties.
+- R-G7PMY: Divider and terminal scrollbar help side is fixed; a scroll box takes the roomier side, right on ties.
 - R-7X9NK: Tall-control help that cannot fit beside falls back at the same reference height.
 - R-9Q0CN: Beside help draws a notch facing the control.
 - R-T4VDT: Help follows its target while the pointer stays on it.
@@ -162,8 +162,8 @@ test:crates/gui/farhelm-gui/src/components/tests/option_row.rs::selected_option_
 
 ### R-G7PMY: Tall controls' side
 
-The side is fixed for the divider and scrollbar. A scroll box chooses the side with more room, favoring the right when
-equal. These cards keep the notch and omit the tall outline.
+The side is fixed for the divider and the terminal scrollbar. A scroll box chooses the side with more room, favoring the
+right when equal. These cards keep the notch and omit the tall outline.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::tall_help_follows_pointer_height_and_uses_the_roomier_box_side

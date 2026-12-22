@@ -29,7 +29,8 @@
 //! before its first frame. [`scroll_stop`] is the same stop with a handle of its own plus the scroll keys, for a region
 //! that scrolls and holds nothing focusable (`scroll_box.rs` has the full account), and [`scroll_stop_on`] is that stop
 //! on a handle its caller owns, for a region that scrolls and is also where focus rests (the session pane's unavailable
-//! card). [`scroll_stop_on_axis`] also serves single-line values that scroll sideways. None draws hover help.
+//! card). [`scroll_stop_on_axis`] also serves single-line values that scroll sideways, and [`split_scroll_stop_on`] a
+//! table that pans sideways inside a region that scrolls. None draws hover help.
 
 mod banner;
 mod button;
@@ -652,6 +653,26 @@ pub(crate) fn focus_stop(
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
+    let press = focus::OnPress::Focus;
+    stop_pressed(stop, id, focus, role, label, ring, press, window, cx)
+}
+
+/// [`focus_stop`] with the caller's choice of what a press on it does to focus.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "focus_stop's parts plus the press rule"
+)]
+fn stop_pressed(
+    stop: Stateful<Div>,
+    id: &str,
+    focus: &FocusHandle,
+    role: Role,
+    label: SharedString,
+    ring: Ring,
+    press: focus::OnPress,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
     debug_assert!(focus.tab_stop, "a focus stop's handle must be a tab stop");
     let palette = theme::palette(cx);
     let ringed = focus::shows_ring(focus, window, cx);
@@ -674,7 +695,7 @@ pub(crate) fn focus_stop(
                 .rounded(ring.radius),
             )
         });
-    focus::track(stop, focus, focus::OnPress::Focus)
+    focus::track(stop, focus, press)
 }
 
 /// Make `stop`, the box drawn under `id` around the scrolling element whose scroll state is `scroll`, a scroll stop: a
@@ -757,17 +778,70 @@ pub(crate) fn scroll_stop_on_axis(
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
+    let stop = with_scroll_keys(stop, focus, scroll, axis);
+    focus_stop(stop, id, focus, role, label, ring, window, cx)
+}
+
+/// Let the stop that `focus` focuses scroll `scroll` along `axis` with the scroll keys.
+fn with_scroll_keys(
+    stop: Stateful<Div>,
+    focus: &FocusHandle,
+    scroll: &ScrollHandle,
+    axis: Axis,
+) -> Stateful<Div> {
     let keys = scroll.clone();
     let focused = focus.clone();
     // GPUI hands a key to every element on the focused element's path, so a control inside the stop (a link in a box)
     // would scroll it too: the keys are the stop's only while the stop itself holds focus.
-    let stop = stop.on_key_down(move |event, window, cx| {
-        if !focused.is_focused(window) {
-            return;
+    stop.on_key_down(move |event, window, cx| {
+        if focused.is_focused(window) {
+            apply_scroll_key(event, &keys, axis, window, cx);
         }
-        apply_scroll_key(event, &keys, axis, window, cx);
+    })
+}
+
+/// A scroll stop for something that pans sideways inside a region that scrolls: a reply's wide table in the transcript.
+/// Unmodified Left and Right call `pan` with the distance to move the view by, positive to the right. The other scroll
+/// keys scroll `region`, the surrounding region, as if its own stop had focus (R-2ZY9Q).
+///
+/// A user reading down the transcript passes many tables. If a table took Page Down or End for itself, as a line on
+/// [`scroll_stop_on_axis`] does, each one would trap them. The caller stops the pan at the edges. Left and Right are
+/// taken there too, so holding one down never starts to move something else.
+///
+/// Unlike any other stop, it doesn't take focus when it is pressed. It is part of what `region` shows, so a press on it
+/// is one on the region, and in the transcript that keeps the prompt editor ready to type in. Only if Tab had already
+/// focused it does a press leave focus there, as on any focused control.
+#[cfg_attr(not(test), expect(dead_code, reason = "tables aren't drawn yet"))]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the parts of scroll_stop_on plus what pans"
+)]
+pub(crate) fn split_scroll_stop_on(
+    stop: Stateful<Div>,
+    id: &SharedString,
+    focus: &FocusHandle,
+    region: &ScrollHandle,
+    pan: impl Fn(Pixels, &mut Window, &mut App) + 'static,
+    label: SharedString,
+    ring: Ring,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let focused = focus.clone();
+    let stop = stop.on_key_down(move |event, window, cx| {
+        let step = match event.keystroke.key.as_str() {
+            "left" => -LINE_STEP,
+            "right" => LINE_STEP,
+            _ => return,
+        };
+        if focused.is_focused(window) && !event.keystroke.modifiers.modified() {
+            cx.stop_propagation();
+            pan(step, window, cx);
+        }
     });
-    focus_stop(stop, id, focus, role, label, ring, window, cx)
+    let stop = with_scroll_keys(stop, focus, region, Axis::Vertical);
+    let (role, press) = (Role::Region, focus::OnPress::Keep);
+    stop_pressed(stop, id, focus, role, label, ring, press, window, cx)
 }
 
 /// Let Page Up, Page Down, Home and End scroll `region`, the scrolling element whose scroll state is `scroll`, while a
