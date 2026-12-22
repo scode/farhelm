@@ -220,11 +220,6 @@ consequences.
   `.starts_on_cancel()` and `.wait_until_shown()`, letting an unpresented Enter/Space immediately stop agents and close
   terminal tabs (`R-DJG9G`, `R-XRNS6`, `R-MSEN9`).
 
-- [`trailing-async-bulk-env-prompt-unpresented-confirm.md`](trailing-async-bulk-env-prompt-unpresented-confirm.md) —
-  Async-opened bulk Suspend / Stop and suspend prompt (`session_list/bulk_environment.rs:726-739`) omits
-  `.starts_on_cancel()` and `.wait_until_shown()`, letting an unpresented Enter/Space immediately stop agents and close
-  terminal tabs across listed hosts (`R-DJG9G`, `R-XRNS6`, `R-MSEN9`).
-
 - [`trailing-terminal-voice-guard-after-drain.md`](trailing-terminal-voice-guard-after-drain.md) —
   `AttachedTerminal::voice_attach` (`terminal/attached.rs:1743-1801`) snapshots `VoiceGuard` only after async CoreAudio
   `Intent::Send` drains, so terminal typing, pastes, or dialogs during the drain window still receive auto-Enter (`\r`)

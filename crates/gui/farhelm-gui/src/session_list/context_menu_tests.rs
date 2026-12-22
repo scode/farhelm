@@ -362,7 +362,7 @@ fn mixed_suspend_from_the_marked_menu_still_asks(cx: &mut TestAppContext) {
     fake.reply(read, 200, Some(listing(&[idle("a")], false)));
     test_support::settle(cx);
     assert!(drawn(cx, "prompt"));
-    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     keys(cx, "escape");
     assert!(!drawn(cx, "prompt"));
     assert_eq!(count(cx).as_deref(), Some("2 marked"));

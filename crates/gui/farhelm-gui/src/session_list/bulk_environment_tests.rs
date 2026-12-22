@@ -29,7 +29,7 @@ use super::{
 use crate::{
     hosts::tests::{host, hosts},
     operations::{OpKey, Tone, Work},
-    test_support::{self, click, focused_id, keys, settle, show_next_frame},
+    test_support::{self, click, focused_id, keys, press, release, settle, show_next_frame},
 };
 
 /// Give each provider its own host so a request to the wrong host shows up even when both have the same phase.
@@ -534,7 +534,7 @@ fn one_question_includes_quiet_hosts_and_skips(cx: &mut TestAppContext) {
         &[session("b").host(3), idle("y").host(3).title("idle editor")],
         cx,
     );
-    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     for (id, words) in [
         ("bulk-env-other-x", "sleeping shell"),
         (
@@ -723,6 +723,48 @@ fn a_late_question_respects_moved_focus(cx: &mut TestAppContext) {
 
 // Consent across changes to the listing and the marks.
 
+/// The question opens when the last activity read finishes, which can be just as the user presses a key or clicks
+/// for some other reason. Input that beats the first frame showing it must not stop agents and close tabs nobody
+/// was warned about. Specified: focus starts on Cancel, so an early Enter dismisses the question and keeps the
+/// mark. A click on Confirm, or Enter while Confirm has focus, does nothing until that frame is shown. After it, one
+/// click sends one Stop and suspend.
+#[gpui::test]
+fn an_unseen_question_cannot_be_confirmed(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 1)],
+        &fleet()[..2],
+        false,
+        &["session-row-a"],
+    );
+    let ask = |fake: &mut FakeHelm, cx: &mut VisualTestContext| {
+        begin(&list, Verb::StopAndSuspend, cx);
+        let [read] = wave(fake, Method::Get, [READ]);
+        answer(fake, read, &[session("a").tabs(1)], cx);
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    };
+    // `keys` and `click` show a frame first, so the early input goes through the raw helpers.
+    ask(&mut fake, cx);
+    press(cx, "enter", false);
+    release(cx, "enter");
+    assert!(!drawn(cx, "prompt"));
+    assert!(commands(&mut fake).is_empty());
+    assert!(stored(&list, "a", cx));
+
+    ask(&mut fake, cx);
+    let at = test_support::center(cx, "prompt-confirm");
+    cx.update(|window, cx| test_support::click_before_redraw(at, window, cx));
+    settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    press(cx, "enter", false);
+    release(cx, "enter");
+    assert!(drawn(cx, "prompt"));
+    assert!(commands(&mut fake).is_empty());
+
+    click(cx, "prompt-confirm");
+    wave(&mut fake, Method::Post, [STOP]);
+}
+
 /// Two runs can fail with identical visible words. A click before the new frame is shown
 /// must never send the new guard. A fresh answer carries that run and the tab consent together.
 #[gpui::test]
@@ -741,7 +783,7 @@ fn a_reword_replaces_the_failed_run(cx: &mut TestAppContext) {
     let [read] = wave(&mut fake, Method::Get, [READ]);
     answer(&mut fake, read, &[row(&first).tabs(1)], cx);
     show_next_frame(cx);
-    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     let at = test_support::center(cx, "prompt-confirm");
     push(&mut fake, &["a"], &[(row(&second), 1)], cx);
     cx.update(|window, cx| test_support::click_before_redraw(at, window, cx));
@@ -773,7 +815,7 @@ fn a_failed_registry_still_allows_checked_suspend(cx: &mut TestAppContext) {
     begin(&list, Verb::Suspend, cx);
     let [read] = wave(&mut fake, Method::Get, [READ]);
     answer(&mut fake, read, &[idle("a")], cx);
-    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     keys(cx, "escape");
     assert!(!drawn(cx, "prompt-confirm"));
     assert!(stored(&list, "a", cx));
@@ -841,7 +883,7 @@ fn only_unconditionally_stopped_fresh_running_rows_are_exempt(cx: &mut TestAppCo
         begin(&list, Verb::StopAndSuspend, cx);
         let [read] = wave(&mut fake, Method::Get, [READ]);
         answer(&mut fake, read, &rows, cx);
-        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
         assert!(
             label_of(cx, "bulk-env-warning-2")
                 .unwrap()

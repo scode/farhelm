@@ -5,3 +5,8 @@ Mark sessions in the session list to suspend or resume their environments togeth
 marked sessions before suspending each environment, which also freezes any unmarked sessions there.
 
 If a Stop fails or leaves cleanup unfinished, that environment stays up. Other environments can still suspend.
+
+Context for curation: no release note is needed for this part, because the feature has not shipped in a stable release.
+The confirmation opens only after Farhelm has checked what is running, so it starts on **Cancel** and ignores the
+confirming button until the question is on screen. Before, Enter pressed at that moment could stop and suspend
+everything unseen. (Plan `async-bulk-env-presentation-wait`.)
