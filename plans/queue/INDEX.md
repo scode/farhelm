@@ -5,6 +5,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight d5c141] `sandbox-create-flows.md` — Add host and New sandbox. (after `environment-create-consent.md`, `recipe-place-readiness.md`)
 - [pending] `launcher-recipe-build.md` — Build from the launcher. (after `sandbox-create-flows.md`)
 - [pending] `recipe-maintenance.md` — Maintain saved recipes. (after `recipe-place-readiness.md`, `launcher-recipe-build.md`)
-- [in-flight b38cf0] `direct-agent-turn-layout.md` — Make the direct-agent pane match the animated proposal.
+- [complete] `direct-agent-turn-layout.md` — Make the direct-agent pane match the animated proposal.
 - [pending] `direct-agent-voice-prompts.md` — Show a sent recording as one line that opens. (after `direct-agent-turn-layout.md`)
 - [pending] `direct-agent-readable-replies.md` — Draw links and quotes in direct-agent replies and shorten long paths. (after `direct-agent-turn-layout.md`)
