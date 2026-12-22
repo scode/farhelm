@@ -25,7 +25,7 @@ use farhelm_proto::approvals::{
 use farhelm_proto::launcher::{TemplateDestination, TemplateFields, TemplateNameKind};
 use farhelm_proto::{DeleteGuard, LaunchPermission, SessionLaunch};
 
-use crate::environment_ui::{AgentLaunchPlace, ProviderUi};
+use crate::environment_ui::{AgentLaunchPlace, CreationSummary, ProviderUi};
 use crate::host_text::HostText;
 use crate::permission::words;
 use crate::permission::{self, Shield};
@@ -208,7 +208,7 @@ pub fn kind(action: &ApprovalAction) -> &'static str {
         ApprovalAction::LaunchWithPrompt { .. } => "launch_with_prompt",
         ApprovalAction::LaunchWithAgentWrapper { .. } => "launch_with_agent_wrapper",
         ApprovalAction::LaunchWithConversation { .. } => "launch_with_conversation",
-        ApprovalAction::LaunchEnvironment { .. } => "launch_environment",
+        ApprovalAction::LaunchEnvironment { .. } => "launch_environment_v2",
         ApprovalAction::Rename { .. } => "rename",
         ApprovalAction::Stop { .. } => "stop",
         ApprovalAction::Prompt { .. } => "prompt",
@@ -290,6 +290,9 @@ pub enum Fact {
     Box(&'static str, HostText),
     /// The app's own words (yes, none, the agent's default), never host text.
     Words(&'static str, &'static str),
+    /// The app's own words around numbers from the request (a machine size), never host text. Anything an agent can
+    /// write goes in [`Fact::Value`] or [`Fact::Box`] instead, which escape it (R-07RYQ).
+    Composed(&'static str, String),
     /// An identity (a link's site, a template's host install), drawn in the strict identity spelling.
     Identity(&'static str, String),
     /// A full session reference: drawn in the strict identity spelling, in full, with a Copy button that copies the
@@ -322,6 +325,7 @@ impl Fact {
             Fact::Box(key, _)
             | Fact::Value(key, _)
             | Fact::Words(key, _)
+            | Fact::Composed(key, _)
             | Fact::Identity(key, _)
             | Fact::CopyIdentity(key, _) => key,
             Fact::Permission(_) => "permissions",
@@ -347,6 +351,7 @@ impl Fact {
             Fact::Value(..)
             | Fact::Box(..)
             | Fact::Words(..)
+            | Fact::Composed(..)
             | Fact::Identity(..)
             | Fact::Permission(_) => None,
         }
@@ -371,7 +376,7 @@ impl Fact {
             // what a shell reads (a command, a resume command, wrapper words) in the monospace face (the old `pre`).
             Fact::Box("initial prompt" | "prompt", _) => Shape::Wrapped,
             Fact::Box(..) => Shape::WrappedMono,
-            Fact::Words(..) | Fact::Permission(_) => Shape::Wrapped,
+            Fact::Words(..) | Fact::Composed(..) | Fact::Permission(_) => Shape::Wrapped,
         }
     }
 }
@@ -501,8 +506,7 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             }
         }
         ApprovalAction::LaunchEnvironment {
-            recipe,
-            place,
+            scope,
             place_name,
             cwd,
             repo,
@@ -515,8 +519,8 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             if let Some(source) = source {
                 session_facts(Role::Source, source, &mut facts);
             }
-            let provider = ProviderUi(place.provider());
-            facts.push(value("recipe", recipe));
+            let provider = ProviderUi(scope.place.provider());
+            facts.push(value("recipe", &scope.recipe));
             facts.push(match provider.agent_launch_place() {
                 // The host's name is the helm's registry name, shown as data like every other host name on a card.
                 AgentLaunchPlace::NamedHost(key) => {
@@ -528,6 +532,13 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
                 "what this does",
                 provider.agent_launch_consequence(),
             ));
+            // Allow is the only creation confirmation (R-VC2HW), so the card names the size and the billed work it
+            // covers in the launcher question's words. The labels stay provider-neutral (R-48XTJ), and a provider without a
+            // creation question has neither fact (R-GHTWC).
+            if let Some(summary) = CreationSummary::new(scope) {
+                facts.push(Fact::Composed("machine size", summary.size));
+                facts.push(Fact::Composed("preparation", summary.work));
+            }
             facts.push(match repo {
                 // A managed checkout's folder does not exist until the environment does; the repository is the fact.
                 Some(repo) => value("managed checkout of", &format!("GitHub: {repo}")),

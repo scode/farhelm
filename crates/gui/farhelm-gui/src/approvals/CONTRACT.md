@@ -1,7 +1,7 @@
 +++
 summary = "Agent approval cards: the card model and shell, the answers (including own-host grants), the region above dialogs, the tunnel warning, and an agent's host add answered through the Add host dialog."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-input-mapping"]
-wire_depends = ["crates/farhelm-helm/src/ui_channel"]
+wire_depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/ui_channel"]
 implements = ["agent-cli-approvals","agent-cli-environments","destructive-consent","open-url-and-tunnels","keyboard-focus","desktop-chrome-and-ui","agent-cli-launch","security","helm-connection","session-identity","agent-cli-core"]
 
 [[owns]]

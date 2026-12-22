@@ -15,7 +15,9 @@ use std::rc::Rc;
 use farhelm_proto::approvals::{
     ApprovalAction, ApprovalAnswer, ApprovalSession, LaunchVerb, PendingApproval,
 };
+use farhelm_proto::environment::{CreationOwnership, CreationScope};
 use farhelm_proto::launcher::TemplateFields;
+use farhelm_proto::recipes::RecipeSize;
 use farhelm_proto::{
     CommandLaunch, LaunchHarness, LaunchPermission, LaunchSelection, Place, SessionLaunch,
     SessionRef,
@@ -201,6 +203,7 @@ fn own_words(action: &ApprovalAction) -> Vec<String> {
         .iter()
         .filter_map(|fact| match fact {
             Fact::Words(_, words) => Some(format!("{}: {}", fact.label(), sentence_case(words))),
+            Fact::Composed(_, words) => Some(format!("{}: {words}", fact.label())),
             // Host values and identities, and the Permissions row, whose label other tests check.
             Fact::Value(..)
             | Fact::Box(..)
@@ -493,14 +496,22 @@ fn the_from_line_reads_out_the_host_and_the_quoted_title(cx: &mut TestAppContext
 ///
 /// Specified: on the card for a new Tensorlake sandbox and on one that writes a template claiming YOLO, every row the
 /// model gives in Farhelm's own words is a label that reads "<label>: <words>", the words as drawn. The sandbox card's
-/// "What this does" sentence and the template card's "Claimed YOLO: Yes" are also checked as literal text, so the check
-/// does not rest on the model alone.
+/// "What this does" sentence, its machine size and the template card's "Claimed YOLO: Yes" are also checked as literal
+/// text, so the check does not rest on the model alone.
 #[gpui::test]
 fn every_row_in_farhelms_own_words_is_read_with_its_label(cx: &mut TestAppContext) {
     let sandbox = ApprovalAction::LaunchEnvironment {
         verb: LaunchVerb::Create,
-        recipe: "dev".to_owned(),
-        place: Place::TensorlakeAccount,
+        scope: CreationScope::new(
+            "dev",
+            Place::TensorlakeAccount,
+            CreationOwnership::Session,
+            Some(RecipeSize {
+                cpus: 2,
+                memory_gb: 4,
+                disk_gb: 20,
+            }),
+        ),
         place_name: None,
         cwd: "~".to_owned(),
         repo: None,
@@ -525,13 +536,16 @@ fn every_row_in_farhelms_own_words_is_read_with_its_label(cx: &mut TestAppContex
         },
         host_name: None,
     };
-    for (action, literal) in [
+    for (action, literals) in [
         (
             sandbox,
-            "What this does: Allow creates a new Tensorlake sandbox for this session. It bills while running; Suspend \
-             stops CPU and memory billing, and deleting its last session removes the sandbox and its files.",
+            &[
+                "What this does: Allow creates a new Tensorlake sandbox for this session. It bills while running; \
+                 Suspend stops CPU and memory billing, and deleting its last session removes the sandbox and its files.",
+                "Machine size: 2 CPUs · 4 GB memory · 20 GB disk",
+            ][..],
         ),
-        (template, "Claimed YOLO: Yes"),
+        (template, &["Claimed YOLO: Yes"][..]),
     ] {
         let own_words = own_words(&action);
         assert!(
@@ -546,7 +560,9 @@ fn every_row_in_farhelms_own_words_is_read_with_its_label(cx: &mut TestAppContex
         for row in &own_words {
             assert_fact_label(&nodes, row);
         }
-        assert_fact_label(&nodes, literal);
+        for literal in literals {
+            assert_fact_label(&nodes, literal);
+        }
     }
 }
 

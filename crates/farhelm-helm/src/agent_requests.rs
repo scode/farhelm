@@ -4841,7 +4841,8 @@ async fn launch_environment_for_agent(
              environment"
         )));
     }
-    // Keep the pre-card allocation for comparison at admission (R-623VR).
+    // The card shows this scope and admission compares against it, so Allow
+    // covers exactly the size and work the user saw (R-6CE4M, R-623VR).
     let scope = farhelm_proto::environment::CreationScope::new(
         &recipe,
         place,
@@ -4888,8 +4889,7 @@ async fn launch_environment_for_agent(
         false,
         ApprovalAction::LaunchEnvironment {
             verb: plan.verb,
-            recipe: recipe.clone(),
-            place,
+            scope: scope.clone(),
             place_name,
             cwd: if plan.repo.is_some() {
                 String::new()
@@ -6520,6 +6520,7 @@ mod tests {
     // ---------------------------------------------------------------
 
     use crate::rest_harness::{FleetBuilder, Harness, HostScript, local_id, session};
+    use farhelm_proto::environment::{CreationOwnership, CreationScope};
 
     /// The bell and the ntfy alert show an agent's reason as-is, so the helm cleans it at the boundary: an agent can
     /// pass any bytes, including line breaks, and a reordering character could make the alert misread. Specified:
@@ -17030,8 +17031,9 @@ mod tests {
     ///
     /// Spec: `create --recipe` with `--container-host`, a plain create naming
     /// a recipe template, and a clone of a container session each show one
-    /// `LaunchEnvironment` card that requires a direct Allow and names the
-    /// recipe and place; Deny creates nothing (no environment row, no build).
+    /// `LaunchEnvironment` card that requires a direct Allow and carries the
+    /// scope for that recipe and place, without the recipe's sandbox size
+    /// (R-XRQAT); Deny creates nothing (no environment row, no build).
     #[farhelm_testtrace::test]
     async fn environment_launches_always_ask_and_deny_creates_nothing() {
         let (h, local, _, containers) = container_fleet().await;
@@ -17112,8 +17114,7 @@ mod tests {
             let card = await_card_or_outcome(&h, &mut task).await;
             let ApprovalAction::LaunchEnvironment {
                 verb,
-                recipe,
-                place,
+                scope,
                 place_name,
                 source,
                 ..
@@ -17122,8 +17123,19 @@ mod tests {
                 panic!("{shown}: an environment launch card, got {:?}", card.action)
             };
             assert_eq!(*verb, expected_verb, "{shown}");
-            assert_eq!(recipe, "dev", "{shown}");
-            assert_eq!(*place, farhelm_proto::Place::PodmanHost(local), "{shown}");
+            assert_eq!(
+                *scope,
+                CreationScope {
+                    recipe: "dev".into(),
+                    place: farhelm_proto::Place::PodmanHost(local),
+                    ownership: CreationOwnership::Session,
+                    size: None,
+                    billed: false,
+                    allow_build: true,
+                    allow_prepare: true,
+                },
+                "{shown}"
+            );
             assert_eq!(place_name.as_deref(), Some(local_name.as_str()), "{shown}");
             assert_eq!(source.is_some(), copies, "{shown}");
             assert!(card.action.requires_direct_allow(), "{shown}");
@@ -17255,9 +17267,10 @@ mod tests {
                     .await
             });
             let card = await_card(&h, &task).await;
-            assert!(matches!(card.action, ApprovalAction::LaunchEnvironment {
-                place: farhelm_proto::Place::PodmanHost(host), ..
-            } if host == local));
+            assert!(
+                matches!(&card.action, ApprovalAction::LaunchEnvironment { scope, .. }
+                if scope.place == farhelm_proto::Place::PodmanHost(local))
+            );
             let gate = Arc::new(tokio::sync::Barrier::new(2));
             match change {
                 Change::ClaimWhileWaiting => {
@@ -17540,8 +17553,10 @@ mod tests {
     }
 
     /// The user's saved skip cannot waive an agent's card or authorize a
-    /// larger machine after the card opened. Even a direct Allow for the
-    /// earlier allocation must fail before registration.
+    /// larger machine after the card opened. The card carries the size and
+    /// the billed preparation that Allow covers (R-XRQAT), and even a direct
+    /// Allow for that earlier size must fail before registration once the
+    /// recipe has changed.
     #[farhelm_testtrace::test]
     async fn agent_allow_refuses_a_changed_size_even_with_skip_enabled() {
         let (h, local, _, _) = container_fleet().await;
@@ -17565,12 +17580,23 @@ mod tests {
                 .await
         });
         let card = await_card(&h, &task).await;
-        assert!(matches!(
-            card.action,
-            ApprovalAction::LaunchEnvironment { .. }
-        ));
         let mut edit = crate::environment::recipes::tests_support::save();
         let old = edit.size;
+        let ApprovalAction::LaunchEnvironment { scope, .. } = &card.action else {
+            panic!("an environment launch card, got {:?}", card.action)
+        };
+        assert_eq!(
+            *scope,
+            CreationScope {
+                recipe: "dev".into(),
+                place: farhelm_proto::Place::TensorlakeAccount,
+                ownership: CreationOwnership::Session,
+                size: old,
+                billed: true,
+                allow_build: false,
+                allow_prepare: true,
+            }
+        );
         edit.size.as_mut().unwrap().cpus += 1;
         let revised = h
             .store
