@@ -443,6 +443,14 @@ consequences.
   silent/empty on macOS VoiceOver and Linux AT-SPI), and `CONNECTING_ID` (`Role::Status`, `view.rs:7581-7588`) omits
   `Live::Polite` and `aria_value` (`R-R6TZG`; borderline `high`/`other`).
 
+- [`trailing-snapshot-build-buttons-missing-action-frame.md`](trailing-snapshot-build-buttons-missing-action-frame.md) —
+  `SnapshotBuild::button` in Settings → Recipes (`settings/recipes/places.rs:285-292`, `build.rs:253-339`) and Launcher
+  → New sandbox (`launcher/view/recipe_build.rs:124-160,297-305`) omits `prompt::ActionFrame` presentation gating
+  against unpresented dirty redraws, letting Enter/Space turn Build into a billed Rebuild or flip busy Building to
+  Retry, or a click after a key-triggered dirty draw hit a shifted recipe (`R-G9KB0`, `R-YT23K`, `R-B0KFE`;
+  `possible_cover`: `R-5NHH8`, `R-XRNS6`; retained after `DR4` `DISAGREE`; borderline `high`/`other`, elevated from
+  reviewer's `other`).
+
 ## Other: correctness, diagnostics, cleanup, or convenience
 
 - [`trailing-r-pryfd-summary-omits-warning-fields.md`](trailing-r-pryfd-summary-omits-warning-fields.md) — Spec text:
@@ -1346,9 +1354,10 @@ consequences.
   skipping path shortening inside a second adjacent label when the first ends in a delimiter.
 
 - [`trailing-ensure-snapshot-passes-build-intent-always.md`](trailing-ensure-snapshot-passes-build-intent-always.md) —
-  `RecipeBuilds::ensure_snapshot` (`tensorlake/build.rs:559-574`) passes `BuildIntent::Always` after checking
-  `is_building` and `state.snapshot` outside the registry lock, allowing a concurrent finished build or rebuild to
-  trigger an unintended second billed snapshot build (`R-AM4NQ`).
+  `RecipeBuilds::ensure_snapshot` (`tensorlake/build.rs:559-574`) passes `BuildIntent::Always` with `Some(frozen)` after
+  checking `is_building` and `state.snapshot` outside the registry lock, allowing a concurrent finished build or rebuild
+  to trigger a second billed snapshot build and overwrite a freshly rebuilt snapshot with the older frozen Add-host
+  definition (`R-AM4NQ`).
 
 - [`trailing-hidden-launcher-retains-recipe-build-pulse.md`](trailing-hidden-launcher-retains-recipe-build-pulse.md) —
   Hidden launcher retains `self.recipe_builds.pulse` (`launcher/view/recipe_build.rs:162-166`,
@@ -1356,11 +1365,52 @@ consequences.
   behind `Notice::LaunchNotStarted`, keeping the animation timer awake off-screen (`R-YHQG8`).
 
 - [`trailing-folded-zero-output-command-stat-width.md`](trailing-folded-zero-output-command-stat-width.md) —
-  `DirectAgentView::folded_title` (`direct_agent/view.rs:5687-5697`) gates the 60% status-width floor on
-  `rsplit_once(" · ")`, capping zero-output commands' bare `"exit unknown"` at 45% and truncating it earlier than
-  commands with output (`R-F20D9`).
+  `DirectAgentView::folded_title` (`direct_agent/view.rs:5683-5699,7075`) gates the 60% status-width floor on
+  `rsplit_once(" · ")`, capping status-only folded stats (zero-output `"exit unknown"`, output-less `"cancelled"` /
+  `"running"` / `"failed"` tools, and `waiting_prompt` `"sending…"`) at 45%, truncating them early and dropping
+  `TextProbe` title links (`R-F20D9`).
 
 - [`trailing-window-geometry-zoom-regression-downgraded.md`](trailing-window-geometry-zoom-regression-downgraded.md) —
   Maintainer tooling: `require_frame_changes()` (`releasing/mac-vm-test/window_geometry.py:200-207`) breaks as
   `NoGestureEffect` on `same(zoomed, restored, rectangle)` before checking whether `zoomed` enlarged over `before`,
-  downgrading a non-enlarging zoom regression when restore stays put.
+  downgrading a non-enlarging zoom regression when restore stays put, and its `break` leaves `states[4..6]` unchecked
+  for shrinking or bogus resizing.
+
+- [`trailing-brick-transition-progress-undeleted-failed.md`](trailing-brick-transition-progress-undeleted-failed.md) —
+  Maintainer tooling: `brick_transition.progress` (`releasing/mac-vm-test/brick_transition.py:143-155`) short-circuits
+  on `entry['phase'] != 'deleted'`, reporting unreachable checks on failed or stopped undeleted pairs as `Not yet run`
+  instead of `Could not run` with the stopping cause.
+
+- [`trailing-launcher-finished-builds-ignores-account-refusal.md`](trailing-launcher-finished-builds-ignores-account-refusal.md)
+  — `Launcher::finished_builds` (`launcher/view/recipe_build.rs:265-282`) filters with `provider.recipe_pickable`
+  instead of `provider.recipe_refusal(recipe, account)`, displaying `"Snapshot built for <name>. Choose it in Recipe."`
+  even when missing/unreadable account prerequisites disable the recipe (`R-X40DV`).
+
+- [`trailing-snapshot-build-button-disables-in-flight.md`](trailing-snapshot-build-button-disables-in-flight.md) —
+  `SnapshotBuild::button` (`settings/recipes/build.rs:286-287`) sets `.disabled(!self.enabled && !running)` without
+  `&& !in_flight`, disabling the button and dropping keyboard focus / Tab stop if availability drops while a build POST
+  is in flight (`R-7P3DR`).
+
+- [`trailing-gui-hand-writes-build-snapshot-json.md`](trailing-gui-hand-writes-build-snapshot-json.md) — `build_command`
+  (`settings/recipes/build.rs:48`) hand-writes `serde_json::json!({ "only_missing": true })` instead of serializing
+  shared `farhelm_proto::recipes::BuildSnapshot` (`R-5MTN3`, `R-MV2BV`).
+
+- [`trailing-progress-pill-line-clamp-missing-ellipsis.md`](trailing-progress-pill-line-clamp-missing-ellipsis.md) —
+  `ProgressPill` (`launcher/pill.rs:70-71,256`) draws step messages with `host_text::element(now).line_clamp(2)` without
+  `.text_ellipsis()`, hard-clipping messages longer than two lines with no ellipsis.
+
+- [`trailing-launcher-unreadable-places-fabricates-no-snapshot.md`](trailing-launcher-unreadable-places-fabricates-no-snapshot.md)
+  — `Launcher::recipe_builds` (`launcher/view/recipe_build.rs:144-162`) omits Settings' `!stale || account.is_some()`
+  guard on `RecipePlaces::Unreadable`, fabricating `"Tensorlake · No snapshot yet"` and
+  `"The Tensorlake account is unavailable."` when the initial places read fails with no retained rows (`R-KJ5VF`,
+  `R-BVTTT`).
+
+- [`trailing-refused-read-search-folds-and-groups.md`](trailing-refused-read-search-folds-and-groups.md) —
+  `Transcript::member` and non-`Execute` `default_open` (`direct_agent/transcript.rs:1242-1250,1790-1799`) ignore
+  `self.refused`, folding refused `Read`/`Search` calls reported as `Completed` and collapsing them into exploration
+  groups (`R-P2FZ3`).
+
+- [`trailing-output-gap-does-not-end-sending.md`](trailing-output-gap-does-not-end-sending.md) —
+  `DirectAgentView::output` (`direct_agent/view.rs:2398-2410`, `direct_agent/CONTRACT.md:514-515`) omits
+  `DirectAgentOutput::OutputGap` from the `in_flight.warned` arm while `acp.rs` emits `NoticeKind::OutputLost` only when
+  a turn is open, keeping `Sending` spinning across idle output gaps (`R-P2FZ3`, `R-F20D9`).

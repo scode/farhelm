@@ -69,6 +69,32 @@ Fix: Pass whether the stat carries a status (or measure the bare status string w
 a command/call status rather than a pure line/diff count) so bare `"exit unknown"` receives the same `share(0.6)` floor
 as `"… exit unknown"`.
 
+### Additional affected callers and title-link impact from `ee83080a` review (`direct-agent-folding-and-header/l2`)
+
+Auditing every caller of `folded_title`, `tool_stat`, and `Row::stat` at `ee83080ac531a020e31579c8274936a4ec8ba21a`
+(`crates/gui/farhelm-gui/src/direct_agent/view.rs:5683-5699,5820,7075` and `transcript.rs:1818-1855`) shows the same
+`rsplit_once(" · ")` fallback to `share(0.45)` also affects three additional status-only callers, and whenever
+`width < wanted`, `view.rs:5695-5699` drops `TextProbe`, disabling every link in the row's title even when the title
+itself fits:
+
+- **Default-folded output-less cancelled `Read`/`Search`/`Fetch`/`Think` calls (`"cancelled"`, 9 chars)** and manually
+  folded output-less cancelled calls of any `ToolKind`: truncate at 320 px from 19 pt + `1:05:22` (`87 px < 97.2 px`),
+  20 pt + `1:05` (`100 px < 102.6 px`), and 25 pt with no duration (`123 px < 129.6 px`), whereas `"1 line · cancelled"`
+  gets `share(0.6)` and stays whole.
+- **Manually folded output-less `running` (7 chars) or `failed` (6 chars) calls** of any `ToolKind`: truncate at 320 px
+  at high zoom (`running`: 23 pt + `1:05:22` or 25 pt + `1:05`; `failed`: 25 pt + `1:05:22` or 28 pt + `1:05`), while
+  output-bearing equivalents get `share(0.6)`.
+- **`DirectAgentView::waiting_prompt` (`view.rs:7075`) lone-recording in-flight prompts (`"sending…"`, 8 chars)**: at
+  320 px and 27–28 pt (`TextSize::MAX`), `share(0.45) = 121–122 px < wanted = 124.8–129.6 px`, truncating `"sending…"`
+  even though `share(0.6) = 162 px` fits it whole and `waiting_prompt` states
+  `// Reserve the status before cutting the title.` (`view.rs:7064`). (`"queued"` fits in `share(0.45)` through 28 pt;
+  count-only stats on `Item::Thought` and completed non-`Execute` tools are intentionally 45%-capped.)
+
+When fixing `folded_title`, pass an explicit status indicator (for example `FoldedStat { text, status: Option<&str> }`)
+from both `tool_stat`/`Row` and `waiting_prompt`, measuring `wanted` directly for the `share(0.6)` floor on status-only
+stats (without a leading `"… "` prefix), and cover output-less `exit unknown`, output-less `cancelled` read/search, and
+zoomed `waiting_prompt` `"sending…"` in narrow-pane tests.
+
 ### Provenance
 
 Trailing code review of `47a0a6f85288a3a81cad91b8d58f3862e950823b..f7c380967876199507cee652fc7ab56e9749c3ba` (run
@@ -77,3 +103,10 @@ Trailing code review of `47a0a6f85288a3a81cad91b8d58f3862e950823b..f7c3809678761
 
 - `direct-agent-transcript-and-header/l1` (finding, closed from lead), group `direct-agent-transcript-and-header`,
   findings log line 2
+
+Extended by trailing code review of `47a0a6f85288a3a81cad91b8d58f3862e950823b..ee83080ac531a020e31579c8274936a4ec8ba21a`
+(run `029acdd0-64be-4a03-9003-266b486426ca`), Antigravity CLI `agy -p` (`gemini-4-neon` at xhigh effort) under
+`persistent-review`.
+
+- `direct-agent-folding-and-header/l2` (finding, revised in Turn 2 synthesis), group `direct-agent-folding-and-header`,
+  findings log line 13
