@@ -3,7 +3,7 @@
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
 - [in-flight 28df96] `direct-agent-reply-tables.md` — Render Markdown tables in direct agent replies. (after `direct-agent-command-folding.md`, `direct-agent-pinned-spinner.md`)
-- [complete] `plain-replace-yolo-presentation-wait.md` — Require plain Replace's inline YOLO confirmation to wait for a presented frame before accepting non-Cancel answers.
+- [landing f20d66] `plain-replace-yolo-presentation-wait.md` — Require plain Replace's inline YOLO confirmation to wait for a presented frame before accepting non-Cancel answers.
 - [complete] `async-stop-suspend-presentation-wait.md` — Start async single-session Stop/Suspend prompts on Cancel and require presentation before confirming on both session and host Suspend prompts.
 - [complete] `async-bulk-env-presentation-wait.md` — Start async bulk Suspend / Stop and suspend prompts on Cancel and ignore Confirm until presented.
 - [in-flight cf57b1] `refused-fallible-prompt-presentation-wait.md` — Require a presented frame showing a fallible prompt's refusal before re-armed non-Cancel answers act, while keeping Cancel and Escape immediate.
