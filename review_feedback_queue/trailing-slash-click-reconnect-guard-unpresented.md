@@ -18,7 +18,7 @@ From the trailing review of `fd420b4433d26e7b688db05d842c1979532731c4..847c8a9bd
 `e1bf850f-3543-4a79-93dd-fee336dbfec0`, Antigravity CLI `agy -p`, `gemini-4-neon` at high effort under
 `persistent-review`). Source and contract analysis only.
 
-Related item: `review_feedback_queue/trailing-slash-menu-click-on-unshown-frame.md` (`highest`) covers the same
+Related item, since fixed: `trailing-slash-menu-click-on-unshown-frame.md` (`highest`) covered the same
 `press_slash_menu`/`click_slash_entry` handlers and the same GPUI pre-key dirty-draw mechanism (`window.rs:6509-6512`),
 but for a different trigger (`SessionMetaUpdated` shrinking the bottom-anchored menu downward so `/clear` shifts under
 the pointer). This item covers `#5618`'s reconnect-attachment guard specifically and whether `R-5NHH8` should be

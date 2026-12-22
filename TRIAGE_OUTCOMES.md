@@ -139,24 +139,6 @@
   cover and clipped-window uncover transitions.
 - Execution: planned in `plans/queue/tunnel-hint-covered-presentation-wait.md`
 
-## trailing-slash-menu-click-on-unshown-frame.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on `main` (`649b5362`) by source inspection. `Slash::press` and `Slash::release`
-  (`crates/gui/farhelm-gui/src/direct_agent/slash.rs:1630-1662, 2063-2069`) check only `drawn_in`, not `self.presented`.
-  Because GPUI redraws a dirty window in memory during key dispatch before presenting, an agent removing a command
-  shifts bottom-anchored `/clear` down under the pointer and a click on the unshown frame executes `/clear` and discards
-  host-queued prompts.
-- Decision: Maintainer chose "Fix all 5 slash-menu guards" on Q3 (`fix spec+code` for this item): require slash-menu
-  clicks to act only on a presented menu frame (unified with `trailing-slash-click-reconnect-guard-unpresented.md`) and
-  update `R-51AQN`.
-- Completion criteria: Gate slash-menu row presses/clicks in `crates/gui/farhelm-gui/src/direct_agent/slash.rs` and
-  `view.rs` on `Slash::presented` matching the drawn frame's rows, scroll/layout, and connection (`prompt::when_shown`),
-  update `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` (`R-51AQN`) to require a presented frame for clicks
-  (removing the `R-5NHH8` drawn-only caveat at `view.rs:4340-4342`), and add GPUI tests verifying a key-drawn unshown
-  menu shift cannot fire `/clear`.
-- Execution: planned in `plans/queue/slash-menu-click-unshown-frame.md`
-
 ## trailing-moved-default-refusal-retires-on-pre-refusal-frame.md
 
 - Outcome: `fix spec+code`

@@ -29,6 +29,10 @@
 //! out of view too (R-51AQN; for the arrows, R-P2EH0). Tab onto a built-in keeps no pick, so what the menu then
 //! highlights is a default again.
 //!
+//! A click is held to what was shown more strictly, since it goes by place: it runs a row only if the rows have not
+//! moved, nor the menu been hidden, in any frame drawn since the one on screen ([`Slash::press`],
+//! [`Slash::placement`]).
+//!
 //! ## What a command does
 //!
 //! A row the user runs (Enter, a click) becomes a [`Run`]. Farhelm's `/clear` discards waiting prompts and asks
@@ -1249,6 +1253,16 @@ pub(crate) struct Slash {
     /// new cell for every menu opened, starting at zero, since every frame a new menu draws postdates a refusal made
     /// before it opened. Shared with the menu's view, which stamps its frames ([`SlashMenu::recorder`]).
     refusals: Rc<Cell<u64>>,
+    /// The number of the open menu's current placement: where its rows stand in the window, for which draft. It goes up
+    /// whenever a frame draws the rows anywhere else than the frame drawn before it ([`SlashMenu::recorder`]) or leaves
+    /// the menu out ([`Slash::note_undrawn`]), and every menu frame is stamped with it
+    /// ([`Frame::placement`]). Two frames with the same number therefore had the rows in the same places, and so did
+    /// every frame drawn between them, which is what a press needs to know ([`Slash::press`]). A new cell for every menu
+    /// opened, like [`Slash::refusals`], and shared with the menu's view.
+    placement: Rc<Cell<u64>>,
+    /// Whether a frame has drawn the open menu's rows since the view last drew itself: set by the menu's view with every
+    /// frame it records, taken by [`Slash::note_undrawn`]. A new cell for every menu opened.
+    recorded: Rc<Cell<bool>>,
     /// The open menu's latest drawn frame, shown or not: what a key sees, since GPUI draws a dirty frame before it
     /// dispatches one. Written at the list's prepaint, so it knows which rows the layout put in view.
     drawn: Frames,
@@ -1377,11 +1391,15 @@ impl Slash {
         self.moved_default = None;
         self.presented = Frames::default();
         self.refusals = Rc::default();
+        self.placement = Rc::default();
+        self.recorded = Rc::default();
         self.drawn = Frames::default();
         self.scroll = ScrollHandle::new();
         let frames = MenuFrames {
             presented: self.presented.clone(),
             refusals: self.refusals.clone(),
+            placement: self.placement.clone(),
+            recorded: self.recorded.clone(),
             drawn: self.drawn.clone(),
             scroll: self.scroll.clone(),
         };
@@ -1414,6 +1432,20 @@ impl Slash {
         self.anchor
             .as_ref()
             .is_some_and(|anchor| anchor.lacks_room_above(window))
+    }
+
+    /// End the menu's placement ([`Slash::placement`]) when the frame before drew none of the open menu's rows, which is
+    /// what a frame without room for it does. Such a frame records nothing, and the menu can come back exactly as it
+    /// was, so without this a press on it would run before the screen shows the menu again ([`Slash::press`]).
+    ///
+    /// The view calls this once each time it draws, before the menu does, so the first frame to draw the menu again
+    /// already has the new number. It goes by what the menu recorded, not by [`Slash::lacks_room`], which measures the
+    /// last frame's anchor against the window as it is now and so misses a menu hidden by the window's own title bar
+    /// once that is gone again.
+    pub(crate) fn note_undrawn(&mut self) {
+        if self.opened() && !self.recorded.take() {
+            self.placement.set(self.placement.get() + 1);
+        }
     }
 
     /// Close the menu if it is open, and drop the highlight. Not a dismissal: the next edit may open it again.
@@ -1516,9 +1548,9 @@ impl Slash {
     /// Enter in the case where the screen did still show the older frame.
     ///
     /// "Shown" is as exact as the admission is ([`Frames`]): a frame drawn after the refusal that a redraw hiding the
-    /// menu replaced before it went up is still admitted, and the menu coming back unchanged then repeats it, so the
-    /// pick counts as shown though only the hidden menu was on screen. That needs a resize to hide the menu within a
-    /// frame of the refusal's redraw and another to bring it back before the next key.
+    /// menu replaced before it went up is still admitted, so the pick counts as shown though only the hidden menu was
+    /// on screen. That needs a resize to hide the menu within a frame of the refusal's redraw and another to bring it
+    /// back before the next key.
     pub(crate) fn shown_again(&self, draft: &str, row: &SharedString) -> bool {
         self.presented.0.borrow().as_ref().is_some_and(|frame| {
             frame.refusals == self.refusals.get()
@@ -1628,6 +1660,11 @@ impl Slash {
     /// press can reach a frame drawn before an edit, or before a reconnect brought another connection's snapshot in an
     /// update that drew nothing; such a press, or one on a menu since closed, records nothing, and its release runs
     /// nothing.
+    ///
+    /// The frame last drawn may also not be on screen yet, since GPUI draws a dirty frame to dispatch a key (R-TS3VJ).
+    /// The menu grows up from the editor, so a shorter list drawn that way can put Farhelm's `/clear` where the screen
+    /// still shows an agent's command. A press therefore also needs the rows to have stood where they stand now ever
+    /// since the frame on screen ([`Slash::drawn_rows_shown`]); otherwise it too records nothing (R-51AQN).
     pub(crate) fn press(
         &mut self,
         drawn_in: &DrawnIn,
@@ -1636,8 +1673,24 @@ impl Slash {
         window: &Window,
         cx: &App,
     ) {
-        self.pressed = (self.is_open(window, cx) && drawn_in.is_over(draft, connection))
-            .then(|| drawn_in.clone());
+        self.pressed = (self.is_open(window, cx)
+            && drawn_in.is_over(draft, connection)
+            && self.drawn_rows_shown())
+        .then(|| drawn_in.clone());
+    }
+
+    /// Whether the rows of the open menu's latest drawn frame stand where its latest shown one has them, so that a press
+    /// on the drawn frame hits the row the user sees there. `false` until a frame of this menu has been shown.
+    ///
+    /// Comparing the two frames' rows would not be enough. The frame held as shown can be older than the one on screen
+    /// ([`Frames`]), so rows that moved and moved back would match it while the screen shows them moved. The placement
+    /// number ([`Slash::placement`]) counts what was drawn in between too.
+    pub(crate) fn drawn_rows_shown(&self) -> bool {
+        let (drawn, presented) = (self.drawn.0.borrow(), self.presented.0.borrow());
+        drawn
+            .as_ref()
+            .zip(presented.as_ref())
+            .is_some_and(|(drawn, presented)| drawn.placement == presented.placement)
     }
 
     /// Whether the release of a click on a row may run it, with the draft now `draft` and the transcript showing
@@ -1709,7 +1762,8 @@ impl Rows {
 }
 
 /// One menu frame as drawn: its rows ([`Rows`]), the ones its layout put wholly inside the list's scrolled viewport,
-/// the list's scroll offset at that layout, and how many choose-again refusals had been made when it was drawn.
+/// the viewport and scroll offset of that layout, the number of the placement that makes ([`Slash::placement`]), and
+/// how many choose-again refusals had been made when it was drawn.
 /// Recorded at the list's prepaint, the first moment the layout is known, since visibility is a matter of layout and
 /// the wheel's scrolling, never of the rows alone.
 #[derive(Clone, Debug, PartialEq)]
@@ -1721,11 +1775,19 @@ pub(crate) struct Frame {
     /// The list's vertical scroll offset the frame was laid out at, so the shown-frame callback can tell a frame a
     /// wheel scroll has already replaced.
     offset: Pixels,
+    /// The list's bounds in the window. The menu hangs above the prompt area, so the same rows at the same offset still
+    /// move on screen when that area changes height (a request raising the ask bar, say), which makes another placement
+    /// ([`Frame::places_rows_like`]).
+    viewport: Bounds<Pixels>,
     /// [`Slash::refusals`] when the frame was drawn. A frame drawn after a refusal differs from every frame drawn
     /// before it even when it draws the same rows, so the recorder never takes it for a repeat and always learns when
     /// it is shown, and a shown frame tells by this alone whether it can show a refused pick back
     /// ([`Slash::shown_again`]).
     refusals: u64,
+    /// [`Slash::placement`] for this frame. Like the refusal stamp it is part of the comparison with the last frame, so a
+    /// menu whose rows are back where the shown frame has them, after moving or being hidden, still learns when it is
+    /// shown.
+    placement: u64,
 }
 
 /// How far a row may stand past the viewport's edge and still count as wholly in view: layout and scroll offsets are
@@ -1736,8 +1798,9 @@ impl Frame {
     /// The frame `rows` makes at the list's prepaint, read from the list's scroll state there: the viewport's bounds,
     /// each row's laid-out (unscrolled) bounds and the offset the list scrolls them by, all final for this frame by
     /// then (GPUI clamps the offset and applies a pending scroll to a row before it prepaints the rows). `refusals` is
-    /// the count of choose-again refusals at this draw ([`Frame::refusals`]).
-    fn laid_out(rows: Rows, scroll: &ScrollHandle, refusals: u64) -> Self {
+    /// the count of choose-again refusals at this draw ([`Frame::refusals`]), and `placement` the number of the menu's
+    /// placement up to this draw, which the recorder raises if this frame moves the rows ([`Frame::placement`]).
+    fn laid_out(rows: Rows, scroll: &ScrollHandle, refusals: u64, placement: u64) -> Self {
         let viewport = scroll.bounds();
         let offset = scroll.offset().y;
         let slack = px(IN_VIEW_SLACK);
@@ -1757,13 +1820,26 @@ impl Frame {
             rows,
             in_view,
             offset,
+            viewport,
             refusals,
+            placement,
         }
+    }
+
+    /// Whether this frame and `other` draw the same rows for the same draft in the same places in the window, so that a
+    /// point hits the same row in both. The highlight is left out: an arrow moves it without moving a row.
+    fn places_rows_like(&self, other: &Frame) -> bool {
+        self.rows.draft == other.rows.draft
+            && self.rows.ids == other.rows.ids
+            && self.rows.children == other.rows.children
+            && self.offset == other.offset
+            && self.viewport == other.viewport
     }
 }
 
-/// A menu frame shared between [`Slash`] (which reads it through [`Slash::presented_rows`] and [`Slash::in_view`])
-/// and the menu's view (which writes it). [`Slash`] holds two: the latest frame drawn, and the latest shown.
+/// A menu frame shared between [`Slash`] (which reads it through [`Slash::presented_rows`], [`Slash::in_view`] and
+/// [`Slash::press`]) and the menu's view (which writes it). [`Slash`] holds two: the latest frame drawn, and the
+/// latest shown.
 ///
 /// The shown one records a frame only once it is on screen ([`prompt::when_shown`]), never when it is merely drawn:
 /// GPUI draws a dirty frame to dispatch a key (R-TS3VJ), and a frame drawn for an agent's withdrawal just before Down
@@ -1773,7 +1849,8 @@ impl Frame {
 /// only when it draws, and taking effect changes nothing GPUI redraws for: every admission therefore asks the view to
 /// draw again ([`SlashMenu::recorder`]), so a note waiting on the shown frame ends on screen as soon as that frame
 /// does. Each frame carries the count of choose-again refusals at its draw ([`Frame::refusals`]), so a refusal can
-/// tell a shown frame drawn before it from one drawn after it ([`Slash::shown_again`]).
+/// tell a shown frame drawn before it from one drawn after it ([`Slash::shown_again`]), and the number of its placement
+/// ([`Frame::placement`]), so a press can tell whether the rows moved since ([`Slash::press`]).
 ///
 /// [`prompt::when_shown`] alone is not exact enough for this: a frame drawn early for a key runs its callback in the
 /// next frame request, which then redraws a dirty window and shows that instead. So a frame is admitted only when a
@@ -1783,20 +1860,30 @@ impl Frame {
 /// rows in view to those both it and the shown frame had ([`SlashMenu::recorder`]), so a scroll away and back within
 /// one gesture never leaves a frame from before it as the one shown.
 ///
+/// The menu's place in the window is not part of that check, since only a draw can tell it. If the redraw moves the
+/// menu, the frame then drawn has another placement than the one admitted, and a press waits for the redraw's own
+/// callback ([`Slash::press`]).
+///
 /// "Equal rows and offset at the callback" stands in for "this frame, or one drawing the same, went up", and it errs
 /// both ways at the edges. A frame that did go up is not admitted when the agent changed its rows within the frame
 /// before its callback, so the frame held can be older than the last frame shown and an arrow's pick withdrawn in that
 /// window stays unseen (Enter refuses it, the safe side). A frame replaced in the same request by a redraw that hides
 /// the menu for want of room is admitted though nothing went up, since the callback runs before that redraw and cannot
 /// know it will draw no menu. Both need the agent or a resize to land within one frame of a key.
+///
+/// A press is held to more than this record, since an older frame held as shown would not be the safe side for it: see
+/// [`Slash::drawn_rows_shown`].
 #[derive(Clone, Default)]
 struct Frames(Rc<RefCell<Option<Frame>>>);
 
-/// The cells a menu's view shares with [`Slash`]: the frames it records, the count of choose-again refusals it stamps
-/// them with ([`Slash::refusals`]), and the list's scroll.
+/// The cells a menu's view shares with [`Slash`]: the frames it records, the counts it stamps them with
+/// ([`Slash::refusals`], [`Slash::placement`]), the mark that it recorded one ([`Slash::recorded`]), and the list's
+/// scroll.
 struct MenuFrames {
     presented: Frames,
     refusals: Rc<Cell<u64>>,
+    placement: Rc<Cell<u64>>,
+    recorded: Rc<Cell<bool>>,
     drawn: Frames,
     scroll: ScrollHandle,
 }
@@ -1854,8 +1941,9 @@ pub(crate) struct SlashMenu {
     /// frames also keep repeats quiet: a frame equal to both the last drawn and the last shown does not ask to learn
     /// when it is shown, since it changes nothing Enter, the arrows or the view's render read, and a turn redraws the
     /// menu once a second. A frame drawn after a choose-again refusal is never such a repeat, since its stamp
-    /// ([`Frame::refusals`]) differs from every frame drawn before it. The same check ends the redraw an admission
-    /// asks of the view ([`SlashMenu::recorder`]).
+    /// ([`Frame::refusals`]) differs from every frame drawn before it, and neither is the first one drawn after
+    /// the rows moved or the menu was hidden ([`Frame::placement`]). The same check ends the redraw an admission asks of
+    /// the view ([`SlashMenu::recorder`]).
     frames: MenuFrames,
     /// The row last scrolled into view, with the draft it was listed for. The list scrolls only when the highlight moves
     /// or the draft changes, so a wheel scroll is not pulled back on the next redraw (and a turn's once-a-second redraw
@@ -1884,8 +1972,11 @@ impl SlashMenu {
     /// so the latest shown wins. With `ask_again`, the render asked to scroll a list GPUI had not laid out yet, which it
     /// drops ([`SlashMenu::render`]); once this frame is up, the menu is redrawn so that it asks again.
     ///
-    /// Every frame is stamped with the count of choose-again refusals at its draw ([`Slash::refusals`]), and every
-    /// admission redraws the [`DirectAgentView`]. Its render retires a note once the frame on screen agrees with it
+    /// Every frame is stamped with the count of choose-again refusals at its draw ([`Slash::refusals`]) and the number of
+    /// its placement ([`Slash::placement`]), which goes up here when the frame draws the rows elsewhere than the last
+    /// one did.
+    ///
+    /// Every admission redraws the [`DirectAgentView`]. Its render retires a note once the frame on screen agrees with it
     /// again (R-51AQN: a moved default's note ends when a shown frame draws the seen row highlighted again, a relisted
     /// pick's when a frame drawn after the refusal and shown draws it highlighted), and a frame going up is not itself
     /// a change GPUI redraws for, so without this the note stood until unrelated input or output redrew the window. A
@@ -1899,19 +1990,36 @@ impl SlashMenu {
         let MenuFrames {
             presented,
             refusals,
+            placement,
+            recorded,
             drawn,
             scroll,
         } = &self.frames;
-        let (presented, refusals, drawn, scroll) = (
+        let (presented, refusals, placement, recorded, drawn, scroll) = (
             presented.clone(),
             refusals.clone(),
+            placement.clone(),
+            recorded.clone(),
             drawn.clone(),
             scroll.clone(),
         );
         let view = self.view.clone();
         // The bounds GPUI passes are empty for a list that tracks its scroll; the scroll handle has them.
         move |_, window, _| {
-            let frame = Frame::laid_out(rows.clone(), &scroll, refusals.get());
+            // Before the early return below: a repeat of the last frame drew the menu too.
+            recorded.set(true);
+            let mut frame = Frame::laid_out(rows.clone(), &scroll, refusals.get(), placement.get());
+            // Compared with the frame drawn last, not with the one shown, so that rows that move and move back get a new
+            // number each time.
+            if drawn
+                .0
+                .borrow()
+                .as_ref()
+                .is_some_and(|last| !last.places_rows_like(&frame))
+            {
+                placement.set(placement.get() + 1);
+                frame.placement = placement.get();
+            }
             // A frame equal to the last one drawn and to the one shown changes nothing a key reads. One equal to the last
             // drawn but not to the shown one still asks: the callback below can have refused that frame (the wheel
             // moved first, even past an edge the redraw clamps back), and a redraw equal to it is then the only frame
