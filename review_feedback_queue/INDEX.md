@@ -173,12 +173,6 @@ consequences.
   key-triggered dirty draw after a reconnect snapshot admits a `/clear` click before the new transcript is presented
   (retained after `DR1` `DISAGREE`; related to `trailing-slash-menu-click-on-unshown-frame.md`).
 
-- [`trailing-trash-delete-all-cancel-delayed-focus-jump.md`](trailing-trash-delete-all-cancel-delayed-focus-jump.md) —
-  On macOS, cancelling or dismissing Trash Delete all when prior focus was on an entry's Delete/Retry button (or an
-  unavailable non-asking host's Delete all on) hits `InLayer::Wait`, leaves focus elsewhere during the 400 ms settle
-  pause, and jumps focus onto the unconfirmed permanent Delete button with no presentation guard (`trash/dialog.rs:274`;
-  borderline `highest`/`high`).
-
 - [`trailing-agent-launch-env-card-omits-size-and-prepare.md`](trailing-agent-launch-env-card-omits-size-and-prepare.md)
   — `ApprovalAction::LaunchEnvironment` (`agent_requests.rs:4844-4905`, `approvals/model.rs:502-543`) omits the bound
   sandbox CPU/memory/disk size and conditional billed snapshot preparation that `Allow` authorizes (`R-623VR`,

@@ -294,6 +294,8 @@ forward (if focus had moved outside the open confirmation before the press, that
 enforced_by:
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::page_keys_scroll_the_global_questions_region_from_its_focused_answer,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::cancelling_returns_focus_to_delete_all_while_it_is_unavailable,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::closing_a_question_returns_focus_at_once_to_an_entrys_paused_button,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::closing_a_question_returns_focus_to_a_host_button_that_did_not_ask,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_hosts_delete_all_asks_inside_its_card_and_deletes_only_there,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::under_the_macos_click_rule_cancelling_returns_focus_where_it_was_before_the_press,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::under_the_macos_click_rule_dismissing_a_question_returns_focus_where_it_was_before_the_press,
