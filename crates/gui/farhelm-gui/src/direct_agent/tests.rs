@@ -23894,9 +23894,9 @@ fn a_completed_agent_clear_lost_with_the_link_still_goes_to_the_agent(cx: &mut T
     assert!(!h.has_element(CLEAR_REFUSAL_ID));
 }
 
-/// Why: the fix for picks lost with the link tells that close from the user's own by whether the editor is still
-/// drawn. This pins the other side, so a regression that took every close for a lost pick (refusing where the user
-/// dismissed the menu on purpose) fails: Escape stays a dismissal, after which Enter reads the draft (R-51AQN).
+/// Why: a menu closed by anything but Escape leaves its pick as a lost one. This pins the other side, so a regression
+/// that took every close for a lost pick (refusing where the user dismissed the menu on purpose) fails: Escape stays a
+/// dismissal, after which Enter reads the draft (R-51AQN).
 ///
 /// Spec: with a turn running, `keep` sent, a chip attached and the agent's `clear` picked with Down over the draft
 /// `/clear`, Escape closes the menu, and Enter then runs Farhelm's `/clear`: a new conversation, no refusal.
@@ -24070,6 +24070,89 @@ fn escape_then_a_view_made_again_is_still_a_dismissal(cx: &mut TestAppContext) {
     keys(h.cx, "enter");
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
     assert!(!h.has_element(CLEAR_REFUSAL_ID));
+}
+
+/// Why: a trailing review found that clicking another session or a shell tab threw the menu's pick away. The press
+/// closes the menu as a press outside it, the switch waits for the release, and a frame drawn in between (any click
+/// longer than a frame) took the close for a dismissal and kept the draft without the pick. Back in the session, Enter
+/// ran Farhelm's `/clear` although the user had picked the agent's (R-51AQN, R-F8PMQ, R-P8XKC). The tests that remount
+/// the view directly never had that frame.
+///
+/// Spec: with the agent's `clear` picked with Down over `/clear` and a chip attached, a press on a control outside the
+/// surface closes the menu, and the frame drawn before the release, with the editor still drawn, already holds the
+/// agent's row as the lost pick. After the release switches away and the user comes back, two Enters send nothing, keep
+/// the draft and chip and say the command is no longer shown. Both switches are covered: another session, which drops
+/// the view and makes it again from the kept draft, and a shell tab, which hides the same view and shows it again. The
+/// pressed button only stands in for a session row or a shell tab: it switches nothing itself, so the test makes the
+/// switch by hand after the release, which is when the app makes it.
+#[gpui::test]
+fn a_press_that_switches_away_keeps_the_menus_pick(cx: &mut TestAppContext) {
+    for to_session in [true, false] {
+        let mut h = harness(cx);
+        let meta = h.idle_agent_clear_pick("/clear");
+        h.present();
+        assert!(h.menu_open(), "the premise: the menu is open on the pick");
+
+        let away = test_support::center(h.cx, AFTER_ID);
+        h.cx.simulate_mouse_down(away, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        // The boundary under test: a frame while the button is held, before the switch.
+        test_support::redraw(h.cx);
+        assert!(!h.menu_open(), "the press closed the menu");
+        assert!(
+            test_support::drawn(h.cx, super::slash::ANCHOR_ID),
+            "the premise: the editor is still drawn, so the press closed the menu and not its anchor"
+        );
+        assert_eq!(
+            h.read(|view, cx| view.lost_pick(cx)),
+            Some(agent_clear_row()),
+            "to_session={to_session}: the press kept the pick"
+        );
+        h.cx.simulate_mouse_up(away, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+
+        if to_session {
+            let old = h.view.downgrade();
+            h.show_other_session("s2");
+            assert!(
+                h.cx.update(|_, _| old.upgrade().is_none()),
+                "the premise: s1's view is gone"
+            );
+            h.remount_advertising(meta);
+        } else {
+            for shown in [false, true] {
+                let pane = h.pane.clone();
+                h.cx.update(|_, cx| {
+                    pane.update(cx, |pane, cx| {
+                        pane.shown = shown;
+                        cx.notify();
+                    });
+                });
+                test_support::redraw(h.cx);
+                assert_eq!(
+                    test_support::drawn(h.cx, super::slash::ANCHOR_ID),
+                    shown,
+                    "the premise: the tab switch hid and showed the surface"
+                );
+            }
+            h.choose();
+        }
+
+        assert!(!h.menu_open(), "coming back opens no menu");
+        assert_eq!(
+            h.read(|view, cx| view.lost_pick(cx)),
+            Some(agent_clear_row())
+        );
+        assert!(h.editor_focused(), "the premise: Enter reaches the editor");
+        keys(h.cx, "enter enter");
+        assert!(h.sent().is_empty(), "to_session={to_session}: nothing ran");
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/clear"));
+        assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
+        assert_eq!(
+            test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again.")
+        );
+    }
 }
 
 impl Harness<'_> {

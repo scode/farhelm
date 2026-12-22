@@ -3374,8 +3374,8 @@ impl DirectAgentView {
     /// `/clear`, or for any arrow pick the agent withdrew before a shown frame drew it highlighted (R-51AQN), whether
     /// gone when the arrow reached it or just after. A pick in the open menu that Enter refused as gone stays refused,
     /// even once the agent lists it again, until a frame drawn after the refusal and shown draws it highlighted
-    /// (R-TS3VJ). A pick the menu lost on automatic closure ([`slash::Slash::lost`]) counts as a hidden one
-    /// until the user edits the draft. A recalled or put-back prompt goes out as that prompt whatever its own row's
+    /// (R-TS3VJ). A pick the menu lost on automatic closure or a press outside it ([`slash::Slash::lost`])
+    /// counts as a hidden one until the user edits the draft. A recalled or put-back prompt goes out as that prompt whatever its own row's
     /// state. A default highlight runs only once a shown frame drew it highlighted and in view: one that moved since
     /// that frame is refused with the choose-again note, one merely out of view is scrolled back without one. With no
     /// draft ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request with the option Up and Down
@@ -3489,7 +3489,7 @@ impl DirectAgentView {
                         (self.slash.unseen_pick_held(&text) && pick_withdrawn)
                             || draft_stands_in_for(picked, &typed)
                     });
-                // Losing the editor or walking history can close the menu without a dismissal.
+                // Losing the editor, a press outside or walking history can close the menu without a dismissal.
                 // A conflict still calls for a fresh choice (R-51AQN). Keep the draft, chips and queue intact.
                 let lost_pick_gone = self.lost_pick_conflicts(&text);
                 // A completed agent command the agent has since withdrawn is still a pick Farhelm's `/clear` must
@@ -8760,13 +8760,14 @@ impl Render for DirectAgentView {
         // Keep the prompt and attachment warnings and the clear's notes under the menu and out of the transcript (and
         // below the upload strip), so a short window hides the menu before it covers one. The anchor goes away with
         // the editor, but the warnings, notes and the draft's chips stay beside a closed agent's status line.
-        // A menu that closed with the editor (the surface went inert, its pane was not shown) was not dismissed: keep
-        // the row it showed highlighted, the user's arrow pick or the default, as a pick Enter must not read the draft
-        // in place of until the user edits it (R-51AQN).
+        // A menu that closed with the editor (the surface went inert, its pane was not shown) or on a press outside it
+        // was not dismissed: keep the row it showed highlighted, the user's arrow pick or the default, as a pick Enter
+        // must not read the draft in place of until the user edits it (R-51AQN). A click on another session or a shell
+        // tab presses outside first and leaves on the release, so this draw can be the last one before the view goes.
         // Either way the kept draft follows: a dismissal ends the pick it carried, so a view made again does not take
         // it for one closure lost.
         match self.slash.follow(window, cx) {
-            Some(slash::Closed::WithAnchor) => {
+            Some(slash::Closed::WithoutDismissal) => {
                 let pick = self.shown_pick(cx);
                 let draft = self
                     .composer
@@ -8776,7 +8777,7 @@ impl Render for DirectAgentView {
                 self.slash.lose(pick, draft);
                 self.keep_draft(cx);
             }
-            Some(slash::Closed::ByUser) => self.keep_draft(cx),
+            Some(slash::Closed::ByEscape) => self.keep_draft(cx),
             None => {}
         }
         // An arrow pick is refused once withdrawn only while no frame that went up has drawn it highlighted

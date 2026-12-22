@@ -511,5 +511,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-22 (R-K1HWE): the maintainer chose that covering, deactivating or hiding the ask bar starts its guard and each
   option's presentation over (R-N40W8). Checking `is_live` and the inert flag only when the key arrived left the 400 ms
   to run out underneath; source: triage outcome `trailing-ask-bar-guard-arms-while-covered.md`
+- 2026-12-22 (R-51AQN, R-P8XKC, R-F8PMQ): The maintainer chose that a press outside the slash menu keeps its pick, so
+  only Escape or an edit gives the pick up. Such a press used to count as a dismissal. It also starts every click on
+  another session or a shell tab, so a frame drawn before the release dropped the pick, and Enter on return ran
+  Farhelm's `/clear` in place of the agent's.
 
 retired: R-89Q4W

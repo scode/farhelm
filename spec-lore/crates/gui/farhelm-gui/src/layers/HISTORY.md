@@ -77,3 +77,9 @@ retired: R-3EVZS
   through its `dropdown_menu` methods instead, and the clippy file bans more than the old spec listed; source: I0124.1.
 - undated (R-48FS7): the old spec said the notice center was enforced only by the review gate; the clippy file also bans
   GPUI Kit's notification APIs; source: I0181.1.
+
+## Popover dismissal hook
+
+- 2026-12-22 (R-DBKX9, R-KB711, R-X7RG1): popovers take a dismissal hook as dialogs do, so that a direct agent's slash
+  menu can tell Escape from every other close (R-51AQN). A close reason remembered by the layer manager was rejected:
+  the hook already ran for exactly the closes the user aims at a layer.
