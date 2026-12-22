@@ -7,6 +7,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `launcher-recipe-build.md` — Build from the launcher. (after `sandbox-create-flows.md`)
 - [pending] `recipe-maintenance.md` — Maintain saved recipes. (after `recipe-place-readiness.md`, `launcher-recipe-build.md`)
 - [in-flight 2d109d] `claude-5-6-models.md` — Offer Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 in the launcher.
-- [pending] `direct-agent-turn-layout.md` — Make the direct-agent pane match the animated proposal.
+- [in-flight b38cf0] `direct-agent-turn-layout.md` — Make the direct-agent pane match the animated proposal.
 - [pending] `direct-agent-voice-prompts.md` — Show a sent recording as one line that opens. (after `direct-agent-turn-layout.md`)
 - [pending] `direct-agent-readable-replies.md` — Draw links and quotes in direct-agent replies and shorten long paths. (after `direct-agent-turn-layout.md`)
