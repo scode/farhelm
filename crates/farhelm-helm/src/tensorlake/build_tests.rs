@@ -1168,6 +1168,103 @@ async fn a_second_start_joins_the_running_build() {
     assert!(f.state().await.snapshot.is_some());
 }
 
+/// Spec: a request to build only a missing snapshot starts the first build,
+/// joins one that is running, starts over after a failure, and starts nothing
+/// once the recipe has a snapshot. An ordinary request still rebuilds.
+///
+/// Why: the launcher offers Build on a view that can be older than a build
+/// Settings has just finished. That press must not buy a second build and
+/// retire the snapshot the first one produced.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_build_of_only_a_missing_snapshot_never_replaces_one() {
+    let f = fixture().await;
+    let missing = || f.builds.build_missing(RECIPE, Arc::clone(&f.events));
+    let creates = || {
+        f.api
+            .ops()
+            .iter()
+            .filter(|op| op.starts_with("create_sandbox"))
+            .count()
+    };
+    f.shell.answer(
+        "packages",
+        Err(ShellFailure::Unreachable("no route".into())),
+    );
+    assert_eq!(missing().await.unwrap(), BuildStart::Running);
+    f.finish().await;
+    assert!(matches!(f.build_view().await, BuildView::Failed { .. }));
+    assert_eq!(creates(), 1);
+
+    f.shell.hold.send_replace(true);
+    assert_eq!(missing().await.unwrap(), BuildStart::Running);
+    f.shell.started(f.shell.labels().len() + 1).await;
+    assert_eq!(missing().await.unwrap(), BuildStart::Running);
+    f.shell.hold.send_replace(false);
+    f.finish().await;
+    assert_eq!(creates(), 2, "the second request joined the retry");
+    let built = f.state().await.snapshot.expect("the retry built it");
+
+    assert_eq!(missing().await.unwrap(), BuildStart::AlreadyBuilt);
+    assert!(!f.builds.is_building(RECIPE));
+    assert_eq!(creates(), 2);
+    assert_eq!(f.state().await.snapshot, Some(built.clone()));
+
+    f.build().await;
+    assert_eq!(creates(), 3);
+    assert_ne!(f.state().await.snapshot, Some(built));
+}
+
+/// Spec: a build admitted for a missing snapshot stops before any provider
+/// call, and leaves the recipe's state alone, if the recipe has a snapshot by
+/// the time the build owns the recipe.
+///
+/// Why: another build can start and finish between the request's read of the
+/// recipe and its admission. The request's own check cannot see that, and what
+/// follows bills. Running the job directly pins that order without a race.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn an_admitted_build_stops_when_the_missing_snapshot_appeared() {
+    let f = fixture().await;
+    f.build().await;
+    let (before, ops) = (f.state().await, f.api.ops());
+    assert!(
+        before.snapshot.is_some(),
+        "the recipe already has a snapshot"
+    );
+    // Keep the sender for the whole run. A build whose sender is gone reads
+    // that as a delete's cancellation and stops at its first provider wait,
+    // which would hide a missing check.
+    let (_cancel, cancel) = watch::channel(false);
+    let recipe = f
+        .store
+        .tensorlake_recipe_row(RECIPE)
+        .await
+        .unwrap()
+        .unwrap()
+        .0;
+    let started_at = now_secs();
+    let context = BuildContext {
+        recipe: RECIPE.into(),
+        builder: f.builder.clone(),
+        key: f.builds.api_key().await.unwrap().unwrap(),
+        access: f.builds.ssh_access().await.unwrap(),
+        size: recipe.sandbox_size().unwrap(),
+        base: recipe.base,
+        packages: recipe.packages,
+        events: Arc::clone(&f.events),
+        progress: watch::channel(Progress {
+            step: BuildStep::Cleaning,
+            started_at,
+        })
+        .0,
+        cancel,
+        started_at,
+        intent: BuildIntent::OnlyMissing,
+    };
+    f.builds.run(&context).await;
+    assert_eq!(f.api.ops(), ops, "nothing reached Tensorlake");
+    assert_eq!(f.state().await, before);
+}
+
 /// Spec: cleaning up for a delete during a build cancels it at its current
 /// wait, terminates the builder it had recorded, sweeps its snapshots,
 /// deletes the recipe's snapshot, clears every record, and keeps new builds
@@ -1500,6 +1597,29 @@ async fn the_build_route_refuses_what_it_cannot_build_and_joins_a_running_build(
     assert!(
         built.snapshot.is_some() && built.build == BuildView::Idle,
         "{built:?}"
+    );
+
+    // A client still offering Build for a missing snapshot gets the current
+    // state, not a rebuild. A misspelled restriction must not be dropped,
+    // since the request without it would rebuild.
+    let only_missing = serde_json::to_string(&BuildSnapshot { only_missing: true }).unwrap();
+    let (status, body) = call("POST", build(RECIPE), Some(only_missing)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let view: farhelm_proto::tensorlake::recipes::RecipeView = serde_json::from_str(&body).unwrap();
+    assert_eq!(&view, built);
+    let misspelled = r#"{"only_misssing":true}"#.to_string();
+    let (status, body) = call("POST", build(RECIPE), Some(misspelled)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body.contains("unknown field `only_misssing`"),
+        "the decode diagnostic: {body}"
+    );
+    assert_eq!(
+        api.ops()
+            .iter()
+            .filter(|op| op.starts_with("create_sandbox"))
+            .count(),
+        1
     );
 
     // Deleting the built recipe deletes its snapshot first.

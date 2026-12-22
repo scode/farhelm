@@ -217,7 +217,8 @@ bound, counted from the handler's start.
 
 - R-327ED: `POST /api/tensorlake/recipes/{name}/build` starts or joins a build and answers 202 with the view; 400
   without API key or ssh key, 409 while deleting or while a configuration import holds recipe admission closed
-  (R-DRTZS).
+  (R-DRTZS). A build requested only for a missing snapshot may join an active build. If the snapshot is already built at
+  admission, return current state without starting another build. Explicit Rebuild remains separate.
 - R-WNNMX: The recipes GET reports `snapshot`, `build` (idle, building with step, failed with step and message, or
   interrupted) and `cleanup_pending`.
 - R-E7GT6: A build reads as interrupted when `build_started_at` is persisted with no live task; nothing reconciles at
@@ -569,10 +570,17 @@ review
 
 ### R-327ED: The build route
 
-`crates/farhelm-helm/src/tensorlake/build.rs` builds every recipe's snapshot.
+`crates/farhelm-helm/src/tensorlake/build.rs` builds snapshots only for Tensorlake-capable bases (R-M56KF). A
+missing-only request that finds a snapshot answers 200 with the view, since nothing was accepted, and needs neither key.
+
+Known gap: another build can start and finish while a missing-only request is being admitted. The missing-only build
+then stops at its first state write, and a Rebuild that arrives before it ends joins it and gets the snapshot just
+built, not another build.
 
 enforced_by:
-test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_build_route_refuses_what_it_cannot_build_and_joins_a_running_build
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_build_route_refuses_what_it_cannot_build_and_joins_a_running_build,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_build_of_only_a_missing_snapshot_never_replaces_one,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::an_admitted_build_stops_when_the_missing_snapshot_appeared
 
 ### R-WNNMX: What the recipes GET reports
 

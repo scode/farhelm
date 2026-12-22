@@ -331,6 +331,19 @@ pub struct CreateRecipe {
     pub recipe: RecipeSave,
 }
 
+/// The body of `POST /api/tensorlake/recipes/{name}/build`. A request without a
+/// body means the default, which may also replace the current snapshot.
+///
+/// Unknown fields are refused because ignoring a misspelled restriction would
+/// start the billed build it was meant to prevent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BuildSnapshot {
+    /// The user asked to build a missing snapshot, not to replace one. The
+    /// client's view can be out of date, so the helm decides (R-327ED).
+    pub only_missing: bool,
+}
+
 /// One recipe as the helm reports it, without secrets.
 ///
 /// Readers tolerate fields they do not know, so a client loaded before a helm

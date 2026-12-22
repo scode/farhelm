@@ -35,3 +35,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   covered preparation and the source fits the offered disk.
 - 2026-12-21 (R-E9DEE) In `sandbox-create-flows`, the maintainer closed the December 8 disclosure gap. The probe can
   create a missing SSH key before any confirmation, so both Add and setup reruns must say so before the probe.
+- 2026-12-21 (R-327ED) In `launcher-recipe-build`, the maintainer approved offering Build in the launcher as long as a
+  stale press never buys a rebuild. The helm decides that at admission, because the launcher's view can lag a build
+  Settings has just finished.
