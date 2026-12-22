@@ -95,3 +95,106 @@ Each PR had an independent Opus 5.5 review and a specification review with follo
 caught missing provider labels and an incorrect promise of image reuse after switching bases. Independent delta reviews
 checked the fixes and the related spec edits. Gemini 4 Neon reviewed user-facing text at high effort. I applied all five
 wording recommendations, including keeping provider errors readable when displayed together, and verified them locally.
+
+### Landing
+
+#### What else landed
+
+This plan was the only one in its round. Since it branched, main gained the dictation cancel hint (voice-cancel-hint)
+and idle sandboxes suspending with jobs in extra shell tabs (sandbox-idle-shells). The landing monitor and a separate
+reviewer each read those changes against this plan and found no interaction. The idle change edits other rules in the
+same sandbox and Tensorlake spec files, and a different part of the shared helm code. Nothing in it uses the recipe code
+this plan moved. The rebase applied without conflicts and left the plan's changes exactly as delivered. While the PRs
+merged, main also gained a TODO-list entry about the launcher's model catalog (#5882). It touches no code.
+
+Main moved to a new helm–supervisor protocol version, but this plan needs no bump of its own. Its changed recipe status
+types travel only between the helm and the desktop app built with it. This plan and the idle-sandbox change updated
+different screenshots, and a full screenshot comparison on the combined code passed.
+
+#### The landing's spec review
+
+It ran, because main had gained code since the plan branched, and was split across three reviewers. All three found that
+the behavior matches the rules and the plan's approved rule changes. Two findings were about keeping future reviews well
+informed:
+
+- The plan moved two pieces of the helm's shared environment code out of the Tensorlake code. One is its in-memory
+  record of running snapshot builds. The other is the per-recipe lock that stops a snapshot from being retired while a
+  new sandbox is being created from it. The rules for both stayed in Tensorlake's internal notes. A reviewer of a later
+  change to the moved code would therefore not be handed those rules.
+- The environment module's index of decisions made per provider did not list the new one that names the providers a
+  failed recipe deletion is waiting on.
+
+The reviewers also confirmed a caveat. A configuration export from this version can include a recipe that only runs on
+container hosts and has no size. An older Farhelm refuses that bundle on import. Farhelm makes no promise about moving
+configuration back to older versions.
+
+#### Fixes the landing made
+
+Both fixes are code comments only, applied to the first PR. Neither needed another spec review: they add no spec files
+to what a review reads, and the spec check passed.
+
+- The moved code now cites the rules for the build record and the lock by their IDs (R-0KZF5, R-PXP5W, R-2AHN9, R-7VEFW,
+  R-F9S5B). Every review searches the changed files for cited rules, so it will reach them.
+- The environment module's per-provider index now lists the deletion refusal's provider names.
+
+The reviewers proposed moving those rules into the shared environment module's notes instead. The landing monitor did
+not, because every place that takes the lock or records a running build is in Tensorlake's build code. A review of that
+code reads only Tensorlake's notes, so moving the rules would leave the same gap in the other direction.
+
+#### Left for later
+
+- The landing monitor left one code-organization follow-up. Nothing users see depends on it, and the plan can be
+  approved as is. The plan moved the helm's recipe work registry into the shared environment code, where it admits work
+  for both Tensorlake and container hosts and closes admission for a recipe's deletion. The Tensorlake build record and
+  the snapshot lock came along with it, though only Tensorlake's build code uses them. The landing monitor recommends
+  moving those two pieces back into the Tensorlake code and keeping the shared registry where it is. Their rules would
+  then sit beside the only code that uses them. The other option, moving their rules into the shared notes, would leave
+  Tensorlake's build code without them, as explained above. It was left because it is a choice about module boundaries,
+  not a landing fix. The rule citations cover reviews until then.
+- The executor's docs note still stands: the sandbox guide says every recipe has a size. The landing's reviewers add
+  that the Settings guide still says Settings shows build status per host, but the Tensorlake account now has its own
+  row. Code plans may not edit docs pages, so both wait for the next docs refresh. No docs note records them, so this
+  report is the only record; ask for a follow-up entry at review if you want them tracked.
+
+#### Checks
+
+Checks run now, on the plan rebased onto the latest main, at 061f7251. The landed revision adds only the landing's code
+comment fixes, so every run below still covers what landed.
+
+- On an arm64 Linux test machine:
+  - `cargo build --locked -p farhelm --bin farhelm` passed first. The helm's real SSH provisioning test installs that
+    binary, and a library-only run does not rebuild it.
+  - `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+    `cargo clippy --locked -p farhelm --bins -- -D warnings` passed. The first also compiles every end-to-end and
+    integration target against the moved code.
+  - The whole protocol, helm, helm client and desktop app library suites,
+    `cargo nextest run --locked -p farhelm-proto -p farhelm-helm -p farhelm-helm-client -p farhelm-gui --lib`: 7500
+    passed and 7 were skipped (run 2fd725ed-35f5-4cf1-af90-6af560b51ff3). They were run because the executor had run
+    filtered selections. The 7 skipped tests are ignored by design: three run the screenshot comparison, which ran
+    separately below, two write fixtures, and two are macOS-only provisioning cases.
+  - The end-to-end TCP relay tests, `cargo nextest run --locked -p farhelm --test e2e -E 'test(/^tcp_relays::/)'`,
+    passed all 6 (run c6f4421b-77fd-4489-a177-6d70e6652a50). They build recipe tunnels from the protocol's recipe types,
+    which the plan changed.
+  - Neither run printed a runtime skip notice.
+- On the landing machine:
+  - The full screenshot comparison, `python3 scripts/check-gui-goldens.py`, passed. It checks every scene, so it covers
+    the screenshots both changes updated. The first pass, at 061f7251, was by mistake not run through the test recorder.
+    It was repeated through the recorder on the landed code, where it passed again (run
+    9899fcea-22ef-4cc9-8ceb-5b5668716ba2).
+  - `cargo fmt --all --check` and `python -B scripts/check-test-sleeps.py` with the isolated interpreter (319 delays,
+    none without a reason) passed.
+  - `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check` and
+    `python3 -B scripts/spec-for check` (no errors) passed.
+  - `dprint check` passed on the 23 changed Markdown files.
+  - After the landing's comment fixes, `cargo fmt --all --check` passed again. So did
+    `python3 -B scripts/spec-for check --warnings` on the two edited files (no errors, no warnings naming them).
+
+Reused: nothing. The executor's runs are listed in its report above.
+
+Skipped:
+
+- The rest of the workspace and end-to-end battery. The clippy build compiles every target, and the four library suites
+  cover every module the plan changed. The plan does not touch the supervisor.
+- Live Tensorlake and real Podman runs. No provider command changed, and the executor skipped them for the same reason.
+- A macOS run. The change has no macOS-only code.
+- On-demand CI. Landing does not require it.
