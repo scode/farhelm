@@ -26,7 +26,7 @@
   schema-migration settled-Codex path and the Take-over dual-failure path. Size gate: block and return to the user if
   the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and
   changelog fragment) exceeds about 100 lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/recipe-claude-legacy-credential-cleanup.md`
 
 ## trailing-plain-replace-yolo-missing-presentation-wait.md
 
@@ -50,7 +50,7 @@
   inline YOLO confirmation ignores non-Cancel answers until a frame showing it has been presented. Size gate: block and
   return to the user if the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`,
   queue removal, and changelog fragment) exceeds about 100 lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/plain-replace-yolo-presentation-wait.md`
 
 ## trailing-bulk-replace-direct-agent-split-lock.md
 
@@ -74,7 +74,7 @@
   in `check_bulk_replace`. Add a regression test covering an uncommitted conversation read atomically with status. Size
   gate: block and return to the user if the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`,
   `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/bulk-replace-direct-agent-snapshot.md`
 
 ## trailing-readoption-placeholder-drops-adopted-process.md
 
@@ -102,7 +102,7 @@
   process and leaves a replacement process at the socket untouched after a failed re-adoption. Size gate: block and
   return to the user if the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`,
   queue removal, and changelog fragment) exceeds about 100 lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/readoption-placeholder-adopted-process.md`
 
 ## trailing-terminal-tab-switch-preserves-link-press.md
 
@@ -129,7 +129,7 @@
   (`self.chosen != id`). Add GPUI regression tests covering both main-terminal and shell-tab switches during a link
   press. Size gate: block and return to the user if the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`,
   `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/terminal-tab-switch-link-press.md`
 
 ## trailing-acp-adopted-call-id-collision.md
 
@@ -156,7 +156,7 @@
   readable under `R-AE47K`. Add unit tests covering both format 1/2 collision and duplicate-`id` checkpoint restore.
   Size gate: block and return to the user if the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`,
   `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/acp-duplicate-call-id-isolation.md`
 
 ## trailing-layout-lines-strips-trailing-cr.md
 
@@ -184,7 +184,7 @@
   lone EOF `\r` is retained and escaped. Size gate: block and return to the user if the diff (code, tests, and docs,
   excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100
   lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/layout-lines-keep-lone-cr.md`
 
 ## trailing-acp-diff-coerces-malformed-text.md
 
@@ -208,7 +208,7 @@
   unshowable and cancel permission requests. Size gate: block and return to the user if the diff (code, tests, and docs,
   excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100
   lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/acp-diff-non-string-text-reject.md`
 
 ## trailing-refused-direct-agent-closed-flips-ended.md
 
@@ -232,7 +232,7 @@
   `core.exit.is_some()`, and add unit tests covering `Link::Closed` with a witnessed exit after permanent refusal
   (including `close_if`). Size gate: block and return to the user if the diff (code, tests, and docs, excluding
   `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/refused-direct-agent-closed-ended.md`
 
 ## trailing-config-bundle-unpack-oom-bomb.md
 
@@ -256,7 +256,7 @@
   headers, and add a unit test with a crafted compressed PAX/GNU longname bomb confirming fast refusal without unbounded
   allocation. Size gate: block and return to the user if the diff (code, tests, and docs, excluding
   `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/config-bundle-unpack-oom-cap.md`
 
 ## trailing-slash-menu-release-after-tab-inert-park.md
 
@@ -282,7 +282,7 @@
   `click_slash_entry` with `if self.inert { return; }`, and add GPUI regression tests covering release after tab switch,
   park, and going inert. Size gate: block and return to the user if the diff (code, tests, and docs, excluding
   `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/slash-menu-tab-inert-release.md`
 
 ## trailing-put-back-leading-space-lookalike-unescaped.md
 
@@ -307,7 +307,7 @@
   recall alongside ordinary `/ x` non-commands. Size gate: block and return to the user if the diff (code, tests, and
   docs, excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds
   about 100 lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/slash-put-back-leading-space-escape.md`
 
 ## trailing-skip-confirmations-help-drops-single.md
 
@@ -328,7 +328,7 @@
   `crates/gui/farhelm-gui/src/settings/transfer_tests.rs`, and run the user-facing text review per `AGENTS.md`. Size
   gate: block and return to the user if the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`,
   `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/skip-confirmations-help-single.md`
 
 ## trailing-async-stop-suspend-prompt-unpresented-confirm.md
 
@@ -352,7 +352,7 @@
   non-Cancel answers are ignored until a frame showing the prompt has been presented. Size gate: block and return to the
   user if the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal,
   and changelog fragment) exceeds about 100 lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/async-stop-suspend-presentation-wait.md`
 
 ## trailing-async-bulk-env-prompt-unpresented-confirm.md
 
@@ -375,7 +375,7 @@
   Cancel (`prompt-cancel`), and add GPUI regression tests confirming focus starts on Cancel and Confirm is ignored until
   the prompt frame is presented. Size gate: block and return to the user if the diff (code, tests, and docs, excluding
   `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/async-bulk-env-presentation-wait.md`
 
 ## trailing-settings-recipes-summary-unescaped.md
 
@@ -399,7 +399,7 @@
   login user are escaped in Settings → Recipes. Size gate: block and return to the user if the diff (code, tests, and
   docs, excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds
   about 100 lines.
-- Execution: `pending`
+- Execution: planned in `plans/queue/settings-recipes-summary-escape.md`
 
 ## trailing-settings-consent-switches-unpresented.md
 
@@ -415,7 +415,7 @@
   host-remove / auto-update choices, Checkouts spare switch, and Allow tunnels) with `ActionFrame` presentation
   snapshots (ideally via a shared helper matching `Configured::consent_switch`), and add GPUI tests verifying Space
   before presentation does not invert an in-flight or concurrently updated switch state.
-- Execution: `pending`
+- Execution: planned in `plans/queue/settings-consent-switches-presentation.md`
 
 ## trailing-refused-fallible-prompt-rearms-unpresented.md
 
@@ -431,7 +431,7 @@
   for presentation (keeping Cancel/Escape immediately available), update `R-VMEW7` in
   `crates/gui/farhelm-gui/src/prompt/CONTRACT.md` to state that re-armed non-Cancel answers after a refusal wait for
   presentation, and add a GPUI regression test.
-- Execution: `pending`
+- Execution: planned in `plans/queue/refused-fallible-prompt-presentation-wait.md`
 
 ## trailing-restart-with-skips-presentation-guards.md
 
@@ -447,7 +447,7 @@
   `hook_question` withdrawal on template apply) in `crates/gui/farhelm-gui/src/launcher/view.rs` to cover
   `Mode::RestartWith` (not just `source.delete.is_some()`), and add GPUI tests proving an unpresented template
   application or availability transition in `Restart with` cannot stop a working agent before presentation.
-- Execution: `pending`
+- Execution: planned in `plans/queue/restart-with-presentation-guards.md`
 
 ## trailing-ask-bar-guard-arms-while-covered.md
 
@@ -467,7 +467,7 @@
   inactive, or hidden/parked, and reset on returning to an uncovered active view while preserving `pick`. Implement the
   matching checks and resets in `DirectAgentView` (covering `went_live`, `set_inert(false)`, `tab_hidden`, layer cover,
   and window activation) with GPUI tests for each transition.
-- Execution: `pending`
+- Execution: planned in `plans/queue/ask-bar-covered-guard.md`
 
 ## trailing-parked-direct-agent-keeps-armed-state.md
 
@@ -484,7 +484,7 @@
   presentation/guard state per `trailing-ask-bar-guard-arms-while-covered.md` if not already done by that PR), and add
   GPUI tests verifying Escape cannot cancel a running turn or retract a queued prompt before the returned-to frame is
   presented after tab switch or session park.
-- Execution: `pending`
+- Execution: planned in `plans/queue/parked-direct-agent-escape-disarm.md`
 
 ## trailing-terminal-ignores-non-left-release-and-outside-press.md
 
@@ -503,7 +503,7 @@
   disturbing PTY `self.reporting` or `terminal-grid`'s `capture_any_mouse_down`), document the
   single-undisturbed-gesture invariant in `crates/gui/farhelm-gui/src/terminal/INTERNALS.md`, and add GPUI tests
   covering Control-release / non-left release and outside-press cancellation.
-- Execution: `pending`
+- Execution: planned in `plans/queue/terminal-non-left-outside-press-cancel.md`
 
 ## trailing-tunnel-hint-presentation-clears-while-covered.md
 
@@ -521,7 +521,7 @@
   (`!layers::pointer_covers`), and re-arms whenever a frame paints clipped or covered until a subsequent visible frame
   presents. Document the presentation-wait invariant in `R-SZ05K` / `R-E8249` and add GPUI tests covering approval-card
   cover and clipped-window uncover transitions.
-- Execution: `pending`
+- Execution: planned in `plans/queue/tunnel-hint-covered-presentation-wait.md`
 
 ## trailing-osc8-and-file-disclosure-skip-presentation-wait.md
 
@@ -541,7 +541,7 @@
   `crates/gui/farhelm-gui/src/terminal/INTERNALS.md` (`R-PZMVY`, `R-E8249`), and
   `crates/gui/farhelm-gui/src/terminal/CONTRACT.md` (`R-SZ05K`); and update/add GPUI tests confirming unpresented OSC 8
   and file-link disclosures ignore clicks until shown.
-- Execution: `pending`
+- Execution: planned in `plans/queue/osc8-file-disclosure-presentation-wait.md`
 
 ## trailing-slash-menu-click-on-unshown-frame.md
 
@@ -559,7 +559,7 @@
   update `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` (`R-51AQN`) to require a presented frame for clicks
   (removing the `R-5NHH8` drawn-only caveat at `view.rs:4340-4342`), and add GPUI tests verifying a key-drawn unshown
   menu shift cannot fire `/clear`.
-- Execution: `pending`
+- Execution: planned in `plans/queue/slash-menu-click-unshown-frame.md`
 
 ## trailing-slash-pick-wiped-on-mouse-down-switch.md
 
@@ -575,7 +575,7 @@
   press preserves a conflicting pick as a lost-pick warning across session/tab switches, update
   `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` (`R-51AQN`) to state this rule, and add a GPUI regression test
   covering `MouseDown` -> frame -> `MouseUp` switching sessions or shell tabs and returning.
-- Execution: `pending`
+- Execution: planned in `plans/queue/slash-pick-mouse-down-preserve.md`
 
 ## trailing-tab-completes-unseen-moved-slash-default.md
 
@@ -590,7 +590,7 @@
   `submit`, including scrolling a scrolled-out-of-view default back into view without completing and refusing while
   `moved_default` is held), update `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` (`R-51AQN`) to state Tab's
   parity with Enter for automatic highlights, and add GPUI tests.
-- Execution: `pending`
+- Execution: planned in `plans/queue/slash-tab-unseen-moved-default.md`
 
 ## trailing-moved-default-refusal-retires-on-pre-refusal-frame.md
 
@@ -606,7 +606,7 @@
   `moved_default` is active in `in_view` / `submit` / `complete_slash`), update
   `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` (`R-51AQN`) so moved-default recovery requires a frame drawn
   after the refusal and presented on screen, and add a GPUI regression test.
-- Execution: `pending`
+- Execution: planned in `plans/queue/slash-moved-default-pre-refusal-frame.md`
 
 ## trailing-slash-click-reconnect-guard-unpresented.md
 
@@ -622,7 +622,7 @@
   the live view's connection before admitting a slash-menu click, remove the drawn-only `R-5NHH8` comment at
   `view.rs:4340-4342`, update `R-51AQN` in `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`, and add a GPUI test
   proving a key-drawn unshown post-reconnect frame does not admit a `/clear` click.
-- Execution: `pending`
+- Execution: planned in `plans/queue/slash-click-reconnect-presentation.md`
 
 ## trailing-replace-with-silently-rebinds-failed-run.md
 
@@ -641,7 +641,7 @@
   `CONTRACT/sessions-lifecycle.md` (`R-2PHC8`) and `crates/gui/farhelm-gui/src/prompt/CONTRACT.md` (`R-6DWQA`) to state
   both the frozen inline-prompt guarantee and the accepted live-rebind behavior for the open launcher before submit, and
   add GPUI tests.
-- Execution: `pending`
+- Execution: planned in `plans/queue/replace-with-failed-run-pin.md`
 
 ## trailing-bulk-modal-silently-switches-failed-run.md
 
@@ -658,7 +658,7 @@
   `crates/gui/farhelm-gui/src/session_list/CONTRACT.md` (`R-5939G`) to explicitly state as an accepted gap (with
   rationale) that live in-place rewording of an open bulk modal re-arms Confirm after one presented frame even when a
   newer failed run produces identical error text.
-- Execution: `pending`
+- Execution: planned in `plans/queue/bulk-modal-failed-run-spec.md`
 
 ## trailing-acp-gap-keeps-stale-tool-actions.md
 
@@ -678,7 +678,7 @@
   (persisting the guard across restarts via a checkpoint format bump if needed for cleanest durability, per `R-AE47K`),
   update `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-2G0T3`) and
   `crates/farhelm-proto/src/direct_agent/CONTRACT.md` (`R-5B6V2`), and add unit tests.
-- Execution: `pending`
+- Execution: planned in `plans/queue/acp-gap-stale-tool-actions.md`
 
 ## trailing-acp-malformed-tool-call-dropped.md
 
@@ -696,7 +696,7 @@
   `toolCallId`/`kind`/`status` and recording any malformed non-null display field (`title`, `locations`, `content`) so
   `Supplied::of` marks the call `unshowable = true` and subsequent permission requests cancel with a clear cause. Add
   unit tests covering malformed `tool_call`, `tool_call_update`, and `PermissionParams`.
-- Execution: `pending`
+- Execution: planned in `plans/queue/acp-malformed-tool-call-field-parse.md`
 
 ## trailing-acp-overlong-tool-call-dropped.md
 
@@ -715,7 +715,7 @@
   lost-tool-state guard (invalidating kept actions and cancelling follow-up permission requests for calls not freshly
   established after the drop) while keeping `#5616`'s behavior for `session/load` and already-pending prompts. Update
   `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-2G0T3`) to state this rule and add unit tests.
-- Execution: `pending`
+- Execution: planned in `plans/queue/acp-overlong-tool-call-guard.md`
 
 ## trailing-acp-max-open-tools-eviction-forgets-action.md
 
@@ -732,7 +732,7 @@
   format bump if the unified guard is persisted, per `R-AE47K`) so permission requests for calls not freshly established
   after eviction are cancelled rather than approved with empty details. Update
   `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-2G0T3`) and add unit tests.
-- Execution: `pending`
+- Execution: planned in `plans/queue/acp-max-open-tools-eviction-guard.md`
 
 ## trailing-guarded-clear-gap-releases-prompts.md
 
@@ -750,7 +750,7 @@
   `Ready` and releasing held prompts, update `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-BWGME` and
   `R-3CZP5`), and update/add unit tests in `acp/tests.rs` (replacing
   `a_guarded_clear_keeps_an_asking_mode_reported_before_a_gap`).
-- Execution: `pending`
+- Execution: planned in `plans/queue/guarded-clear-gap-fail-closed.md`
 
 ## trailing-acp-permission-ignores-raw-input-meta.md
 
@@ -765,7 +765,7 @@
   `rawInput` (agent-private schema that cannot be rendered faithfully) and `_meta` (vendor metadata routinely sent
   alongside standard display fields) are ignored, explicitly stating as an accepted gap that parameters placed solely in
   `rawInput` or `_meta` are not shown before Allow.
-- Execution: `pending`
+- Execution: planned in `plans/queue/acp-raw-input-meta-spec-rationale.md`
 
 ## trailing-config-export-uncheck-creds-while-save-open.md
 
@@ -782,7 +782,7 @@
   `Transfer::export_card` (`crates/gui/farhelm-gui/src/settings/transfer.rs`), update the `Transfer::export` doc comment
   and `CONTRACT/settings-and-preferences.md` (`R-5YFKT`) so both opt-in choices are locked while picking a destination
   or exporting, and add a GPUI regression test in `transfer_tests.rs`.
-- Execution: `pending`
+- Execution: planned in `plans/queue/config-export-lock-opt-in-checkboxes.md`
 
 ## trailing-import-colliding-ssh-host-keeps-grants-and-creds.md
 
@@ -801,7 +801,7 @@
   what will actually be installed. Update `crates/farhelm-helm/src/store/CONTRACT.md` (`R-YQD2C`),
   `crates/farhelm-proto/src/gui_api/CONTRACT.md` (`R-1Z8ZE`), and `CONTRACT/destructive-consent.md` (`R-D49ES`) to
   match, and add tests covering colliding SSH hosts with grants, credentials, and tunnels.
-- Execution: `pending`
+- Execution: planned in `plans/queue/import-colliding-ssh-host-clear-trust.md`
 
 ## trailing-config-bundle-unbounded-snapshot-brick.md
 
@@ -822,7 +822,7 @@
   size cap well below `UI_CHANNEL_MAX_MESSAGE` (64 MiB) plus reasonable bounds on unbounded host/wrapper strings so no
   imported bundle can exceed the UI snapshot limit, update `crates/farhelm-helm/src/store/CONTRACT.md` (`R-XQSR9`) and
   `CONTRACT/security.md` (`R-GTD84`), and add unit tests.
-- Execution: `pending`
+- Execution: planned in `plans/queue/config-bundle-snapshot-cap-invariants.md`
 
 ## trailing-config-import-recipe-build-toctou.md
 
@@ -841,7 +841,7 @@
   the registry lock before reading recipe/key/SSH access in `start_definition`, `start_preparation`, and
   `Podman::rebuild_recipe`, and refuse admission with `ConfigImport` if `is_importing()` or `import_generation`
   advanced. Add a unit test exercising an interleaved configuration import commit.
-- Execution: `pending`
+- Execution: planned in `plans/queue/config-import-recipe-build-generation.md`
 
 ## trailing-agent-launch-env-card-omits-size-and-prepare.md
 
@@ -859,7 +859,7 @@
   approve without showing it), render both clearly in `crates/gui/farhelm-gui/src/approvals/model.rs`, update
   `CONTRACT/agent-cli-environments.md` (`R-GHTWC`), add protocol/helm/GUI tests, and run the user-facing text review per
   `AGENTS.md`.
-- Execution: `pending`
+- Execution: planned in `plans/queue/agent-launch-env-card-size-prepare.md`
 
 ## trailing-launcher-creation-question-reads-live-state.md
 
@@ -877,7 +877,7 @@
   `crates/gui/farhelm-gui/src/launcher/launch/CONTRACT.md` (`R-EPZTY`) to state explicitly (with rationale) that
   enabling "Create Tensorlake sandboxes without asking" authorizes launching the chosen recipe at its current saved size
   without pinning a pre-press preview snapshot (including across the inline hook-setup question).
-- Execution: `pending`
+- Execution: planned in `plans/queue/launcher-sandbox-skip-live-state-spec.md`
 
 ## trailing-add-host-skip-ignores-displayed-size.md
 
@@ -894,7 +894,7 @@
   `crates/gui/farhelm-gui/src/hosts/INTERNALS.md` (`R-F21VA`) to state explicitly (with rationale) that enabling "Create
   Tensorlake sandboxes without asking" authorizes creating from the chosen recipe at its probed/current saved size
   without pinning the size displayed on the Add host form at Continue.
-- Execution: `pending`
+- Execution: planned in `plans/queue/add-host-sandbox-skip-size-spec.md`
 
 ## trailing-non-strict-loopback-uri-bypasses-mac-refusal.md
 
@@ -917,7 +917,7 @@
   `crates/gui/farhelm-grid-model/CONTRACT.md` (`R-458GX`), `crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`
   (`R-99F5K`), and `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` (`R-NFHM0`), and add
   grid-model/terminal/direct-agent tests.
-- Execution: `pending`
+- Execution: planned in `plans/queue/non-strict-loopback-mac-refusal.md`
 
 ## trailing-trash-delete-all-cancel-delayed-focus-jump.md
 
@@ -937,7 +937,7 @@
   entry Delete (`Handles::delete`) with an `ActionFrame` presentation guard so clearing `.busy` after the 400 ms settle
   pause waits for presentation; and add GPUI tests for both entry Delete/Retry and non-asking host Delete-all-on cancel
   flows.
-- Execution: `pending`
+- Execution: planned in `plans/queue/trash-delete-focus-guard.md`
 
 ## trailing-terminal-voice-guard-after-drain.md
 
@@ -956,7 +956,7 @@
   `CONTRACT/voice-dictation.md` (`R-D30DP`) to state the auto-submit guard begins when Send stops capture (not only
   after audio drain / upload start), and add a GPUI regression test verifying keystrokes or dialogs during audio drain
   suppress auto-Enter.
-- Execution: `pending`
+- Execution: planned in `plans/queue/terminal-voice-drain-guard.md`
 
 ## trailing-r-pqbq7-dropped-launch-card-requirements.md
 
@@ -971,7 +971,7 @@
 - Completion criteria: Restore the dropped obligations (agent choices, full start and resume commands, and showing the
   escaped full conversation ID on prompt and wrapper approvals for a named launch) in `CONTRACT/agent-cli-approvals.md`
   (`### R-PQBQ7: The launch card` and its summary as needed) and run `python3 -B scripts/spec-for check`.
-- Execution: `pending`
+- Execution: planned in `plans/queue/restore-launch-card-spec-requirements.md`
 
 ## trailing-agent-trust-scope-disclosure-inaccurate.md
 
@@ -989,7 +989,7 @@
   sandbox/container, agent launches from Command launches, and warning about auto-approved agent-chosen folders; pin
   those required disclosure points in `CONTRACT/launch-agent-options.md`; add a unit test; and run the user-facing text
   review per `AGENTS.md`.
-- Execution: `pending`
+- Execution: planned in `plans/queue/agent-trust-scope-disclosure.md`
 
 ## trailing-sentinel-error-misclassifies-retained-failure.md
 
@@ -1018,7 +1018,7 @@
   written only by the pre-host failure paths (`retain_create_refusal` and pre-host named Restart), replacing the
   `(AgentHost && terminal_address.is_empty() && Error)` heuristic in `direct_agents::failed_before_host`. Add
   unit/reload tests covering both unresolved sentinel observation and reload with an on-disk `AgentLaunchRecord`.
-- Execution: `pending`
+- Execution: planned in `plans/queue/direct-agent-failed-before-host-column.md`
 
 ## trailing-exited-unusable-direct-agent-delete-deadlock.md
 
@@ -1044,4 +1044,4 @@
   be read right now … try again", update `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-N0Z5E`) and
   `crates/farhelm-supervisor/src/service/status/CONTRACT.md` to remove the spec contradiction, and add tests covering
   status listing, Uninstall refusal, and Delete/Replace on an `Exited` + permanently refused direct-agent session.
-- Execution: `pending`
+- Execution: planned in `plans/queue/exited-unusable-direct-agent-unknown.md`
