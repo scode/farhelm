@@ -241,6 +241,39 @@ Update R-F20D9 with the implementation. Compare the Command stage with compact o
 [animated example](https://snippets.scode.org/s/turn-spinners/). Include several long completed commands without exit
 codes followed by a reported failure in the desktop comparison. Only the failure should start expanded.
 
+### Repeated subagent calls
+
+**2026-12-22.** A parallel review filled the pane with two runs of ten identical `tool Run invoke_subagent` rows, each
+showing `0:00` and no detail. Keep the thinking update between the runs so you can see when the agent decided to do more
+work. Aim for this when both runs finish.
+
+```text
+▸ 10 calls · Run invoke_subagent
+▸ thinking: Scaling verification across the remaining compliance shards…
+▸ 10 calls · Run invoke_subagent
+```
+
+Count calls. One invocation can take several prompts (see [what the hooks add](#what-the-hooks-add)). Finishing the call
+tells us nothing about how many children started or whether they're still working. Keep pinned child status separate.
+Don't sum durations or show a row of zeroes.
+
+**Proposed grouping rules**
+
+- Fold two or more adjacent completed generic calls in one turn when their full titles are identical and nonempty and
+  they have no body or locations. Compare the original titles before shortening and escape them for display. Count
+  retained calls once each, regardless of updates. Never parse a title for a tool name or infer an outcome from it
+  (R-K9N6P). This also handles a renamed tool. If the harness supplies a documented operation identity later, consider a
+  friendlier label such as `10 subagent calls`.
+- Leave singletons alone. Keep running, failed, refused, cancelled and uncertain calls separate. A different title, an
+  approval, a thought, any other intervening row or a history gap breaks the run. Keep actionable details visible.
+- Reuse the read/search group interaction. Opening the count shows each original call with its own duration and drawer.
+  Preserve manual choices and the reader's place as calls finish, history trims or the viewer reattaches. Check the
+  example above live and on replay, then fail a call in the middle and verify it stays visible.
+
+R-P2FZ3 currently limits grouping to reads and searches. Update it and R-F20D9 alongside the behavior, preserving
+R-W4Y0S. Check the reported shape against the retained call fields before settling the empty-detail test. If a row only
+looks empty because the view omits something, account for that explicitly before grouping it.
+
 ### Pinned turn spinner
 
 **2026-12-22.** Use [option A, pinned above the editor](https://snippets.scode.org/s/turn-spinners/). In RC.9, the pane
@@ -301,9 +334,9 @@ the remaining live behavior with opt-in as described below.
 - Keep the flat terminal layout, local editor and streaming replies. Show the current operation on the
   [pinned line](#pinned-turn-spinner). Prefer a concrete action over an older progress report. Only say “Thinking” when
   reported. Fall back to “Working” when that is all we know. Show plan progress when supplied.
-- Group consecutive reads and searches. Show live command output, apply the [command folding defaults](#command-folding)
-  and show small diffs inline. Keep the command, paths and available details accessible. Respect manual folds,
-  selection, copying and scrolling back through output.
+- Group consecutive reads and searches and [repeated empty tool calls](#repeated-subagent-calls). Show live command
+  output, apply the [command folding defaults](#command-folding) and show small diffs inline. Keep the command, paths
+  and available details accessible. Respect manual folds, selection, copying and scrolling back through output.
 - Show reply age by default, with exact local time on hover. Distinguish that from elapsed turn, operation, subagent and
   approval wait times. Freeze durations on completion. Include waits in turn time and count parallel work once. Preserve
   timestamps across reattachment. Omit unavailable times. Never date replayed history by when it was loaded.
