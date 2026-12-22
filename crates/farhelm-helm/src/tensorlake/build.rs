@@ -68,7 +68,9 @@ use std::{
     time::Duration,
 };
 
-use farhelm_proto::tensorlake::recipes::{BuildStep, PrepareStep, RecipeBase, RecipeSize};
+use farhelm_proto::tensorlake::recipes::{
+    BuildSnapshot, BuildStep, PrepareStep, RecipeBase, RecipeSize,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
@@ -91,6 +93,7 @@ use crate::environment::{
 };
 use crate::{feed::FleetEvents, store::HelmStore};
 use axum::{
+    body::Bytes,
     extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -252,6 +255,31 @@ pub(crate) struct ActiveBuild {
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
+/// What a build request may do to a snapshot the recipe already has. Every
+/// request joins a build that is already running, whatever its intent.
+///
+/// That leaves R-327ED's known gap: a rebuild can join a missing-only build
+/// that is about to stop. The window is one store write long and the snapshot
+/// is seconds old, so joining stays simple instead of carrying the stronger
+/// intent over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BuildIntent {
+    /// Build even if that replaces the current snapshot.
+    Always,
+    /// Never replace a snapshot. The user pressed Build on a view that showed
+    /// none, which can be out of date by the time the request arrives.
+    OnlyMissing,
+}
+
+/// How an admitted build request was met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BuildStart {
+    /// A build of the recipe is running, started by this request or joined.
+    Running,
+    /// The recipe already had the snapshot that was asked for. Nothing started.
+    AlreadyBuilt,
+}
+
 /// Why a build did not start.
 #[derive(Debug)]
 pub(crate) enum StartRefusal {
@@ -301,6 +329,8 @@ struct BuildContext {
     progress: watch::Sender<Progress>,
     cancel: watch::Receiver<bool>,
     started_at: i64,
+    /// Rechecked as the build takes ownership of the recipe ([`RecipeBuilds::run`]).
+    intent: BuildIntent,
 }
 
 impl BuildContext {
@@ -378,7 +408,24 @@ impl RecipeBuilds {
         name: &str,
         events: Arc<FleetEvents>,
     ) -> Result<(), StartRefusal> {
-        self.start_definition(name, events, None).await
+        self.start_definition(name, events, None, BuildIntent::Always)
+            .await
+            .map(|_| ())
+    }
+
+    /// Build the recipe `name` only if it has no snapshot, or join the build
+    /// already running. Refuses for the same reasons as [`Self::start_or_join`].
+    ///
+    /// This is for a client offering to build a missing snapshot. Its view can
+    /// be older than a build someone else started and finished, and that press
+    /// must not buy a rebuild (R-327ED).
+    pub(crate) async fn build_missing(
+        self: &Arc<Self>,
+        name: &str,
+        events: Arc<FleetEvents>,
+    ) -> Result<BuildStart, StartRefusal> {
+        self.start_definition(name, events, None, BuildIntent::OnlyMissing)
+            .await
     }
 
     /// Build the definition a host's confirmation froze, while retaining the
@@ -389,7 +436,8 @@ impl RecipeBuilds {
         name: &str,
         events: Arc<FleetEvents>,
         frozen: Option<StoredRecipe>,
-    ) -> Result<(), StartRefusal> {
+        intent: BuildIntent,
+    ) -> Result<BuildStart, StartRefusal> {
         // The job stays registered until its last provider call settles.
         // A Delete can already have cancelled it, so even a join needs
         // admission. Recheck after the asynchronous prerequisite reads.
@@ -403,9 +451,9 @@ impl RecipeBuilds {
             Ok(registry.active.contains_key(name))
         };
         if can_join(&self.registry())? {
-            return Ok(());
+            return Ok(BuildStart::Running);
         }
-        let (stored, _) = self
+        let (stored, state) = self
             .store
             .tensorlake_recipe_row(name)
             .await
@@ -414,6 +462,9 @@ impl RecipeBuilds {
         let spec = frozen.unwrap_or(stored);
         if !spec.base.supports(farhelm_proto::ProviderKind::Tensorlake) {
             return Err(StartRefusal::UnsupportedBase);
+        }
+        if intent == BuildIntent::OnlyMissing && state.snapshot.is_some() {
+            return Ok(BuildStart::AlreadyBuilt);
         }
         let key = self
             .api_key()
@@ -431,7 +482,7 @@ impl RecipeBuilds {
 
         let mut registry = self.registry();
         if can_join(&registry)? {
-            return Ok(());
+            return Ok(BuildStart::Running);
         }
         let started_at = now_secs();
         let (progress, _) = watch::channel(Progress {
@@ -456,6 +507,7 @@ impl RecipeBuilds {
             progress,
             cancel: cancel_rx,
             started_at,
+            intent,
         };
         let engine = Arc::clone(self);
         let mine = Arc::clone(&active);
@@ -477,7 +529,7 @@ impl RecipeBuilds {
         });
         *active.task.lock().expect("build task slot poisoned") = Some(task);
         registry.active.insert(name.to_string(), active);
-        Ok(())
+        Ok(BuildStart::Running)
     }
 
     /// Return a recipe's built snapshot, building it when absent
@@ -519,7 +571,7 @@ impl RecipeBuilds {
             );
             return Ok(snapshot.id);
         }
-        self.start_definition(name, events, Some(frozen.clone()))
+        self.start_definition(name, events, Some(frozen.clone()), BuildIntent::Always)
             .await
             .map_err(|reason| {
                 anyhow::anyhow!(match reason {
@@ -584,19 +636,31 @@ impl RecipeBuilds {
         }
     }
 
-    /// One whole build, ending with the state written either way.
+    /// One whole build, ending with the state written either way. A build
+    /// asked for only a missing snapshot ends here, before any provider call,
+    /// if the recipe has one by now.
     async fn run(&self, ctx: &BuildContext) {
         let at = ctx.started_at;
+        let intent = ctx.intent;
+        // Another build can start and finish while this one is being admitted,
+        // after its request read the recipe. That build recorded its snapshot
+        // before it left the registry, so this first write, made while the
+        // recipe is ours, is where the answer is final. Nothing has been
+        // billed yet.
         let started = self
             .store
             .update_tensorlake_recipe_state(&ctx.recipe, move |_, state| {
+                if intent == BuildIntent::OnlyMissing && state.snapshot.is_some() {
+                    return false;
+                }
                 state.build_started_at = Some(at);
                 state.last_failure = None;
+                true
             })
             .await;
         match started {
-            Ok(Some(())) => {}
-            Ok(None) => return,
+            Ok(Some(true)) => {}
+            Ok(Some(false) | None) => return,
             Err(error) => {
                 tracing::warn!("Tensorlake snapshot build could not start: {error:#}");
                 return;
@@ -2027,19 +2091,43 @@ enum ReconcileFailure {
 /// snapshot, or join the build already running. Build, Rebuild and Retry
 /// all land here. Answers 202 with the recipe's view, which shows the build
 /// running; progress then arrives through the feed and this list's GET.
+///
+/// The optional body is a [`BuildSnapshot`]. A client that only offers to
+/// build a missing snapshot says so there, and gets 200 with the current view
+/// if the recipe turns out to have one (R-327ED).
 pub(crate) async fn build_recipe(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
+    body: Bytes,
 ) -> Response {
+    let request = if body.is_empty() {
+        BuildSnapshot::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(request) => request,
+            Err(error) => {
+                let reason = farhelm_proto::text::escaped(&error.to_string());
+                return (StatusCode::BAD_REQUEST, reason).into_response();
+            }
+        }
+    };
     let builds = Arc::clone(state.tensorlake.builds());
-    match builds
-        .start_or_join(&name, Arc::clone(state.manager.events()))
-        .await
-    {
-        Ok(()) => {
+    let events = Arc::clone(state.manager.events());
+    let started = if request.only_missing {
+        builds.build_missing(&name, events).await
+    } else {
+        builds
+            .start_or_join(&name, events)
+            .await
+            .map(|()| BuildStart::Running)
+    };
+    match started {
+        Ok(BuildStart::Running) => {
             state.manager.events().bump();
             view_response(&state, &name, StatusCode::ACCEPTED).await
         }
+        // Nothing was accepted, so this is a plain read of the current state.
+        Ok(BuildStart::AlreadyBuilt) => view_response(&state, &name, StatusCode::OK).await,
         Err(StartRefusal::Missing) => refusal_response(&name, Refusal::Missing),
         Err(StartRefusal::UnsupportedBase) => (
             StatusCode::BAD_REQUEST,
