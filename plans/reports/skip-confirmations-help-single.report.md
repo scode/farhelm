@@ -82,3 +82,55 @@ confirm." What Farhelm asks about did not change.
   later change to that rule would not have pointed anyone at this help. The declaration was added.
 - User-facing text review (Gemini 4 Neon, high): it kept "a single session" and proposed restyling the rest of the
   paragraph. Nothing was applied; see the follow-ups above.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since it branched, main had gained two related fixes that make the app ignore a
+press until what it would do is on screen: one for a question that comes back after a refusal
+(`refused-fallible-prompt-presentation-wait`, #5941) and one for Restart with (`restart-with-presentation-guards`,
+#5942). Neither touches Settings or what "Skip session confirmations" skips. The rebase had one conflict, in the archive
+of triage decisions, where each plan adds a record at the end. All the records stay.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased change, together with a look at how it fits what landed since it branched, and
+it was clean. The reviewer checked the new help sentence against what the app does.
+
+#### Fixes the landing made
+
+None.
+
+#### Left for later
+
+Nothing new. The three follow-ups in the executor's report still stand, for the reasons given there: Delete from the bar
+for marked sessions when exactly one is marked, retired container sessions, and the restyled paragraph.
+
+The rest of the executor's report still stands too.
+
+#### Checks
+
+Checks run now, on Linux, on the rebased change (commit 68b88639).
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4837 passed and 4 were skipped
+  (run 88832d41-50fa-4661-b120-50853f815e98). The skipped tests are ignored by design.
+- `python3 scripts/check-gui-goldens.py` for every Settings scene: all match their pictures, including the two this
+  change updates (run cd834aeb-a1e1-4aa7-a1b8-4f333f9c1519).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py` and `python3 -B scripts/test-gui-agent.py`
+  passed.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's records are not edited, so they were left alone. This plan's entry is clean.
+
+Skipped:
+
+- The other pictures. The changed help is shown only in Settings, and the executor compared every picture after making
+  the change.
+- The helm, supervisor and end-to-end tests, because only the desktop app changed.
+- A macOS run, because the landing's checks run on Linux only.
+- On-demand CI. Landing does not require it.
