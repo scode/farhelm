@@ -358,6 +358,17 @@ def archive(run, pair):
     return entry['results']
 
 
+def addendum(run):
+    """Catch missing bonus instructions before a new boot and again at dispatch."""
+    try:
+        text = artifact(run.directory, 'addendum.md', limit=32768).decode()
+    except (OSError, UnicodeError, Refused) as error:
+        raise Refused('need a readable addendum.md within 32 KiB') from error
+    if not text.strip():
+        raise Refused('bonus assignments require a filled addendum.md')
+    return text
+
+
 def transition(run, args):
     """Advance one assignment under Run's lock. Only ask returns instructions.
 
@@ -378,9 +389,7 @@ def transition(run, args):
         checks = run.operator_checks(pair)
         task = dict(id=f'{pair}-{uuid.uuid4().hex[:8]}', checks=checks, started=time.time())
         if 'addendum' in checks:
-            task['addendum'] = artifact(run.directory, 'addendum.md', limit=32768).decode()
-            if not task['addendum'].strip():
-                raise Refused('bonus assignments require a filled addendum.md')
+            task['addendum'] = addendum(run)
         entry['pending_task'] = task
         run.save()
         with brick_timing.phase(run, 'stage', pair):

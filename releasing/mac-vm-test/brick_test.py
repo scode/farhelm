@@ -774,18 +774,21 @@ P0 scheduling and scope are checked before budget probes or clone mutations.
             raise Refused('this run does not use Skydive')
         return require_setup(self.profile, feedback=feedback, native=False)
 
-    def operator_checks(self, pass_id):
+    def operator_checks(self, pass_id, *, preview=False):
         """Batch the remaining work up to the first action that needs a host verdict.
 
         P2 cannot share the first assignment. Until the operator replies we
         have no attestation of the installer pair's UI and cannot authorize
         Send. Never recreate an earlier assignment from missing results.
+        A preview after import reads the already settled state without
+        writing skips while someone is inspecting it.
         """
         entry = self.selected(pass_id)
         if not self.skydive or entry['phase'] != 'ready' or entry.get('pending_task'):
             raise Refused('expected a ready Skydive pair without an outstanding assignment')
         self.require_priority(pass_id)
-        self.settle()
+        if not preview:
+            self.settle()
         remaining = [key for key in entry['required']
                      if key not in entry['results'] and self.in_scope(tier(entry, key))]
         if not remaining:
@@ -976,14 +979,30 @@ racing a live coordinator without guessing numeric PID ownership.
             return self.test_owned(pass_id, source, timeout)
 
     @contextlib.contextmanager
-    def tester_owner(self):
-        """Reserve the tester independently from brief, queryable state transitions."""
-        with (self.directory / '.tester-owner.lock').open('a') as stream:
-            try:
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as error:
-                raise Refused('another live coordinator owns this guest tester') from error
-            yield
+    def tester_owner(self, outgoing=None):
+        """Probe immediately except during a handoff after verified guest deletion.
+
+        Losing the lock alone could mean the owner crashed. The old owner
+        signs off on this same file after its children exit successfully.
+        Each pass starts at most once in this run.
+        """
+        with (self.directory / '.tester-owner.lock').open('a+') as stream:
+            deadline = self.clock() + 10 if outgoing else None
+            while True:
+                try:
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError as error:
+                    if not outgoing:
+                        raise Refused('another live coordinator owns this guest tester') from error
+                    if self.clock() >= deadline:
+                        raise Refused('outgoing foreground owner did not exit') from error
+                    self.pause(0.1)
+            if outgoing:
+                stream.seek(0)
+                if stream.read(len(outgoing) + 1) != outgoing:
+                    raise Refused('outgoing foreground owner did not confirm clean exit')
+            yield stream
 
     def test_owned(self, pass_id, source=None, timeout=1200):
         """Run one prepared pass without host GUI input or interactive approval.
@@ -2090,11 +2109,9 @@ projections.
                                             'pending' if None in observations else 'before-public-default')
         return output
 
-    def cleanup(self, pass_id, discard_failed=False):
-        """Clean a validated pair while preserving P1's and P2's nonblocking results.
+    def cleanup_evidence_complete(self, entry):
+        """Check whether ordinary cleanup would preserve all required evidence.
 
-Evidence is rechecked first. Clean guest shutdown remains mandatory, and each
-role's low-level manifest must prove unchanged ownership and observed absence.
 A tiered pair needs any P0 checks passed, no automation failure, and a result
 for every in-scope P1 and P2 checkpoint (a recorded skip counts). A pair that
 fell out of scope before testing can be cleaned up without native preflight.
@@ -2102,16 +2119,8 @@ Any recorded test activity keeps that receipt required. Every P1 and P2
 result keeps its exported evidence, and a failed or unavailable one has some:
 its exported observation is what the maintainer reviews, so it needs no live
 disposable pair, and holding the pair would stall the bonus work the failure
-does not fence. For other incomplete or failed pairs, discard_failed marks
-the end of investigation. It releases the disks without certifying evidence
-or changing the recorded results.
+does not fence. Previewing this decision grants no cleanup authority.
 """
-        entry = self.selected(pass_id)
-        if entry.get('pending_task'):
-            raise Refused('cannot clean up with an outstanding operator assignment')
-        if entry.get('tester', {}).get('phase') in ('running', 'reconciliation-required'):
-            raise Refused('cannot clean up while the independent guest tester is active')
-        self.settle()
         if entry.get('priority') in ('P0', 'P1') and self.data['plan'].get('p0_sequence'):
             empty = hashlib.sha256(b'').hexdigest()
             later = [(key, tier(entry, key)) for key in entry['required'] if tier(entry, key) in ('P1', 'P2')]
@@ -2131,6 +2140,23 @@ or changing the recorded results.
                                 or any(digest != empty for digest in result['sha256'].values()) for result in results))
         else:
             complete = self.verdict(entry) == 'pass'
+        return complete
+
+    def cleanup(self, pass_id, discard_failed=False):
+        """Recheck the evidence immediately before retiring a pair.
+
+        discard_failed marks the end of investigation. It releases the
+        disks without certifying evidence or changing recorded results.
+        Clean shutdown, unchanged ownership and observed absence are
+        mandatory either way.
+        """
+        entry = self.selected(pass_id)
+        if entry.get('pending_task'):
+            raise Refused('cannot clean up with an outstanding operator assignment')
+        if entry.get('tester', {}).get('phase') in ('running', 'reconciliation-required'):
+            raise Refused('cannot clean up while the independent guest tester is active')
+        self.settle()
+        complete = self.cleanup_evidence_complete(entry)
         if not complete and not discard_failed:
             raise Refused('pass is incomplete or failed; finish investigation and export available evidence, '
                           'then run cleanup with --discard-failed')
@@ -2222,13 +2248,17 @@ def main():
         sub.add_parser(name).add_argument('run_dir', type=Path)
     operator_commands = ('ask', 'reply', 'inspect', 'collect')
     scope_commands = ('stop-after-p0', 'stop-after-p1', 'stop-after-p2')
-    for name in ('serve', 'test', 'retry-readiness', 'retry-unavailable', 'reconcile-tester', 'status', 'select-update',
+    for name in ('serve', 'brief', 'advance', 'test', 'retry-readiness', 'retry-unavailable',
+                 'reconcile-tester', 'status', 'select-update',
                  'record', 'add-check', 'cleanup', *scope_commands, 'continue-full', *operator_commands):
         child = sub.add_parser(name)
         child.add_argument('run_dir', type=Path)
         if name not in ('status', *scope_commands, 'continue-full'):
             child.add_argument('pass_id')
-        if name == 'reply':
+        if name == 'advance':
+            child.add_argument('id', help='last inspected stopped assignment ID')
+            child.add_argument('next_pair', help='next pair to own and stage in the foreground')
+        elif name == 'reply':
             child.add_argument('id', help='outstanding assignment ID, with redacted JSON on stdin')
         elif name == 'collect':
             child.add_argument('--failed-export', nargs=2, metavar=('ID', 'REASON'),
@@ -2288,7 +2318,15 @@ def main():
     if args.action == 'pool':
         brick_pool.serve(run)
         return
+    if args.action in ('serve', 'advance'):
+        import brick_transition
+        brick_transition.serve(run, args, started)
+        return
     with run.locked():
+        if args.action == 'brief':
+            import brick_transition
+            print(brick_transition.brief(run, args.pass_id))
+            return
         if args.action == 'attention':
             if not run.skydive:
                 raise Refused('attention is only for supervised Skydive runs')
@@ -2305,7 +2343,8 @@ def main():
             with brick_timing.phase(run, args.command, args.pass_id, started=started):
                 result = skydive.transition(run, args)
             if args.action in ('reply', 'collect'):
-                result = run.status()
+                import brick_transition
+                result = brick_transition.brief(run, args.pass_id)
             print(result if isinstance(result, str) else json.dumps(result, indent=2))
             return
         if run.skydive and args.action in ('test', 'retry-readiness', 'retry-unavailable', 'reconcile-tester',
@@ -2328,23 +2367,6 @@ def main():
         run.reconcile_tester(args.pass_id)
         with run.locked():
             print(json.dumps(run.report(), indent=2))
-        return
-    if args.action == 'serve':
-        processes = []
-        # The native tester owns this lease during test. Skydive needs
-        # proof of the foreground Tart owner across conversation turns.
-        with run.tester_owner() if run.skydive else contextlib.nullcontext():
-            try:
-                with run.locked():
-                    with brick_timing.phase(run, 'prepare', args.pass_id, started=started):
-                        run.prepare(args.pass_id, processes, args.headless)
-                    print(json.dumps(run.report(), indent=2), flush=True)
-            except BaseException as error:
-                print(f'Preparation failed: {error}; inspect {run.directory}. Started guests remain supervised.',
-                      file=sys.stderr, flush=True)
-                raise
-            finally:
-                supervise(processes)
         return
     with run.locked():
         if args.action == 'record':
