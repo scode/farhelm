@@ -60629,3 +60629,36 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `zqyuvrwy`, bookmark
   `plan/refused-direct-agent-closed-ended/01-direct-agent-closed-ended`,
   [#5973](https://github.com/scode/farhelm/pull/5973/changes).
+
+## trailing-sentinel-error-misclassifies-retained-failure.md
+
+- Outcome: `fix code`
+- Assessment: Partly correct on `main` (`649b5362`). Two of the original three sub-parts are already fixed
+  (`SessionEntry::recorded_address()` in `#5553` fixed `entry.direct.is_some()` address loss, and `#5374` fixed
+  `session_hosts` checking `AgentLaunchRecord` files). The remaining bug is confirmed by source inspection: when a
+  direct-agent launch leaves an on-disk `AgentLaunchRecord` with `entry.direct == None` (such as after a database
+  confirmation failure or while `<state>/agents` is refused on reload), `entry_evidence`
+  (`crates/farhelm-supervisor/src/service/status.rs:137-142`) returns `Absent` instead of `Unattributed`, letting
+  `observe_entry` commit `SentinelError { address: None }`. On the next reload, `direct_agents::failed_before_host`
+  (`crates/farhelm-supervisor/src/service/core/direct_agents.rs:602-607`) infers "failed before any host started" from
+  `(AgentHost && terminal_address.is_empty() && Error)`, dropping host adoption, publishing `agent_ended: true`
+  (allowing host Uninstall while `farhelm-agent-host` or wrapper processes may still run), and skipping running-agent
+  warnings on Delete/Replace.
+- Decision: Maintainer chose "Best code & semantics for each: explicit SQLite column for #8 + report `Unknown` for #28"
+  on Q5 (`fix code` for this item), explicitly noting that schema bumps are routine and should not bias away from the
+  cleanest solution: fix `entry_evidence` for unresolved no-runtime direct launches and replace the empty-address
+  heuristic with an explicit durable `failed_before_host` boolean column in SQLite set only when a launch genuinely
+  fails before starting a host.
+- Completion criteria: Update `entry_evidence` in `crates/farhelm-supervisor/src/service/status.rs` so an unresolved
+  direct-agent launch with `entry.direct.is_none()` and `!entry.run.failed_before_host` returns
+  `TerminalEvidence::Unattributed` (preventing `observe_entry` from committing `SentinelError { address: None }` while
+  recovery is unresolved). Add an explicit durable `failed_before_host` boolean column to the supervisor's SQLite
+  sessions table (with schema migration defaulting existing rows to `false` unless explicitly set, failing closed)
+  written only by the pre-host failure paths (`retain_create_refusal` and pre-host named Restart), replacing the
+  `(AgentHost && terminal_address.is_empty() && Error)` heuristic in `direct_agents::failed_before_host`. Add
+  unit/reload tests covering both unresolved sentinel observation and reload with an on-disk `AgentLaunchRecord`.
+- Execution: Fixed as decided, with three additions: the column is also set when a refused create's host had started and
+  was confirmed ended; a recorded host reboot also proves that no host is left; and a reload settles an unproven Error
+  row by its own launch record, so that refusals kept from before schema 44 stay deletable. Change `mrvkktnl`, bookmark
+  `plan/direct-agent-failed-before-host-column/01-failed-before-host-column`,
+  [#5977](https://github.com/scode/farhelm/pull/5977/changes).

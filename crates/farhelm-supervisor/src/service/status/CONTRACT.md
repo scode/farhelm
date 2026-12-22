@@ -186,8 +186,15 @@ consent that never mentioned it, so the flag is set only on authoritative eviden
 
 - the runtime's liveness answer (`DirectStatus::agent_running` in `crates/farhelm-supervisor/src/direct_agent`, R-N0Z5E)
   says the agent ended: its host is gone, or an open runtime witnessed the exit on a host it has not refused for good;
-- or, with no runtime and no terminal, the stored row proves the launch failed before any host started (a retained
-  create refusal, say, or a named Restart that failed before starting anything), so no agent ever ran.
+- or, with no runtime and no terminal, there is proof that the launch has no host left. The stored row's
+  `failed_before_host` (R-N0C8H) is one: a retained create refusal, or one that a definitively aborted relaunch
+  restored. A host reboot recorded since the launch (`launch_boot_ended`) is another. For a direct agent's Error that
+  has neither and no address, such as a refusal kept from before schema 44, a reload that owns the state directory looks
+  up the row's own launch record (R-1PMHJ): no record, or a record whose host is gone, counts as that proof for as long
+  as that supervisor runs. A host that answers, or a lookup that cannot be settled, does not. Accepted gap (R-XJFA6): an
+  earlier release could remove a refused create's record without confirming that its first stage had ended, so after
+  that rare failure a missing record does not rule out a host that started late. Nor does a record deleted by hand
+  (R-75GZX).
 
 Everything else leaves it false: a running agent, a host still unread, a closed runtime (`Link::Closed`) or a host the
 runtime refused for good, even after an exit it witnessed (R-1PMHJ, R-BQ832), and a direct session with no runtime for
@@ -201,7 +208,10 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/status.rs::a_direct_errors_agent_ended_needs_authoritative_exit_evidence,
 test:crates/farhelm-supervisor/src/service/core/direct_agents.rs::a_change_in_whether_the_agent_ended_alone_changes_the_listing,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retained_direct_start_failure_lists_its_agent_ended_and_deletes_as_ended,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reloaded_error_without_proof_of_no_host_is_not_listed_as_ended,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_settles_an_older_failed_launch_by_its_launch_record,
+test:crates/farhelm-supervisor/src/service/status.rs::a_direct_agent_without_a_runtime_is_absent_only_with_proof_of_no_host
 
 ### R-XBHY2: The generic reader counts samples
 

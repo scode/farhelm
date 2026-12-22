@@ -642,6 +642,7 @@ mod tests {
                     launch_hooked: true,
                     handoff_marker_expected,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: id.to_string(),
                     parent: None,
                     title: id.to_string(),

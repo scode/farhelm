@@ -90,3 +90,13 @@ retired: R-BB46B
   reboot. Schema 43 added `sessions.direct_config_overrides` because the agent host and its checkpoint are gone after a
   reboot and copies of the launch must still get the original settings. The upgrade left existing rows at SQL `NULL`.
   Source is the `acp-restart-model-effort` plan, Q1–Q4.
+
+## Launches known to have left no host (schema 44)
+
+- 2026-12-22 (R-N0C8H, R-CF6Z6, R-1PMHJ): supervisor schema 44 added `sessions.failed_before_host`. Until then a direct
+  agent's Error row with no address was read as a launch that failed before any host started. A launch whose host still
+  ran could be recorded in the same shape, so after a restart its agent was listed as ended. The maintainer chose an
+  explicit column over a narrower guess. Existing rows got 0. The app cannot delete a failed session whose run it can
+  neither name nor tell ended, so a reload settles such a row by its launch record instead of leaving every refusal from
+  before the upgrade undeletable. Source: the `direct-agent-failed-before-host-column` plan, from triage item
+  `trailing-sentinel-error-misclassifies-retained-failure.md` (Q5).

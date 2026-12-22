@@ -2184,6 +2184,7 @@ mod tests {
                         launch_hooked: false,
                         handoff_marker_expected: false,
                         launch_boot_ended: false,
+                        failed_before_host: false,
                         conversation_source: None,
                         capture_ownership_version: 0,
                         omp_reporter_asset: None,

@@ -2,6 +2,7 @@
 summary = "supervisor.db: schema ladder and downgrade fence, durability policy, host identity, create/checkout reservations and their frozen fingerprint encodings, over the SQLite plumbing in farhelm-common."
 depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/checkouts/trash"]
 implements = ["durability-and-upgrades","session-creation","sessions-lifecycle","agent-cli-core","environments-sandbox-sessions","sessions-restart","notifications-notices","session-status-row","sessions-delete","agent-cli-launch","checkouts","harness-custom","harness-grok","hosts-connection","agent-integration","direct-agents"]
+implements_rules = ["R-9BG71","R-SJSYW"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/store.rs"
@@ -21,12 +22,12 @@ reason = "frozen schema-23 golden for migration tests (store.rs tests); crate te
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "about 46 consumer rules on durability, the schema ladder and the create reservations' frozen encodings, retention and refusal proof; splitting the store needs a module redesign"
+reason = "about 51 consumer rules on durability, the schema ladder and the create reservations' frozen encodings, retention and refusal proof; splitting the store needs a module redesign"
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "46 rule summaries come to 7.6 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "51 rule summaries come to 8.9 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Supervisor store: contract
@@ -73,6 +74,9 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
 - R-ZRWZT: Schema 43 stores a direct agent's model and effort choice IDs separately from its launch. Writes check the
   generation and reply order. Plain Restart keeps the pair, Restart with clears it, and only a definitive abort restores
   it. Existing rows get SQL `NULL`, distinct from a pair with both choices absent.
+- R-N0C8H: Schema 44 records in `sessions.failed_before_host` that a launch failed and left no host. It is set only when
+  a refused create is retained, cleared when a relaunch opens a generation, and restored only by a definitive abort.
+  Existing rows get 0, which proves nothing.
 
 **Create fingerprints and what a reservation keeps**
 
@@ -284,6 +288,26 @@ position (R-C0AHZ).
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_43_keeps_direct_choices_until_restart_with,
 test:crates/farhelm-supervisor/src/store.rs::direct_choices_follow_reply_order_within_one_host
+
+### R-N0C8H: A launch known to have left no host
+
+Schema 44 adds `sessions.failed_before_host`, an integer that is 0 or 1 and defaults to 0. A 1 says that the row's
+launch failed and that no host of it is left: it never started one, or the supervisor confirmed that the one it started
+has ended. It does not say that every process the agent started is gone; Delete still sweeps for those. A 0 says only
+that this is not known, so a reader needs other proof before it treats the launch's agent as ended. The upgrade leaves
+every existing row at 0, including an Error with no address, because a launch whose host still runs can be recorded in
+that shape too.
+
+Only `settle_create_refusal_retaining_session` writes a 1, in the transaction that records the Error, so its caller must
+know that no host is left. `begin_relaunch_named` saves the value in `PriorRun` and writes 0 in the transaction that
+opens the generation, since the value describes one launch. Only on definitive failure does `abort_relaunch` restore it,
+together with the outcome and the address (R-C0AHZ), so a Restart that fails without leaving a host keeps a retained
+refusal's 1.
+
+Every kind of session records it. Only a directly integrated agent's evidence reads it (R-CF6Z6, R-1PMHJ).
+
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_44_does_not_guess_that_an_older_error_left_no_host,
+test:crates/farhelm-supervisor/src/store.rs::a_retained_refusals_no_host_mark_follows_its_launch
 
 ### R-MD34X: The ordinary create fingerprint
 
