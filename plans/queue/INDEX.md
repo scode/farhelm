@@ -2,7 +2,7 @@
 
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
-- [pending] `tunnel-hint-covered-presentation-wait.md` — Clear awaiting_presentation in disclosure::witnessed only after a presented frame where the panel fit and was uncovered, re-arming whenever clipped or covered. (after `osc8-file-disclosure-presentation-wait.md`)
+- [in-flight 25be4a] `tunnel-hint-covered-presentation-wait.md` — Clear awaiting_presentation in disclosure::witnessed only after a presented frame where the panel fit and was uncovered, re-arming whenever clipped or covered. (after `osc8-file-disclosure-presentation-wait.md`)
 - [pending] `non-strict-loopback-mac-refusal.md` — Key macOS loopback locality gating, remote-host disclosure, and Cmd-click refusal off the parsed host (covering >4096-byte, port-0, and non-strict OSC 8 loopback links), keeping non-strict OSC 8 links clickable with full protection (Option A). (after `tunnel-hint-covered-presentation-wait.md`)
 - [pending] `parked-direct-agent-escape-disarm.md` — Clear DirectAgentView::escape_frame in tab_hidden so Escape cannot act on an unshown frame after switching tabs or parking a session. (after `ask-bar-covered-guard.md`)
 - [complete] `slash-menu-click-unshown-frame.md` — Require Slash::press to match Slash::presented against Slash::drawn (draft, rows, and scroll offset) and update R-51AQN.
