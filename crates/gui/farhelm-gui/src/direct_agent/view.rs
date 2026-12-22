@@ -1086,7 +1086,35 @@ struct RowCache {
     generation: u64,
     rows: Vec<Row>,
     positions: super::transcript::SinceDraw,
-    sentences: Vec<(HostSentence, Vec<LinkTarget>)>,
+    sentences: Vec<RowSentence>,
+}
+
+/// What a row draws and copies, with its links found.
+struct RowSentence {
+    /// Its texts in reading order, each with how many of the links are in it. Only a table row has more than one.
+    texts: Vec<(HostSentence, usize)>,
+    /// What each link does, numbered through all the texts.
+    targets: Vec<LinkTarget>,
+}
+
+impl RowSentence {
+    fn one((sentence, targets): (HostSentence, Vec<LinkTarget>)) -> Self {
+        Self {
+            texts: vec![(sentence, targets.len())],
+            targets,
+        }
+    }
+
+    /// The row as it reads on screen, for a copy. A tab goes between two cells, and nothing stands in for cells the
+    /// agent left out. A tab inside a cell is spelled as an escape, so the ones here always separate cells.
+    fn shown_text(&self) -> String {
+        let texts: Vec<String> = self
+            .texts
+            .iter()
+            .map(|(text, _)| text.shown_text())
+            .collect();
+        texts.join("\t")
+    }
 }
 
 /// The reader's first surviving row in the new layout, and its old distance from the top of the viewport.
@@ -5156,7 +5184,7 @@ impl DirectAgentView {
             .zip(&cache.sentences)
             .enumerate()
             .filter(|(index, _)| selected.contains(index))
-            .map(|(_, (row, (sentence, _)))| {
+            .map(|(_, (row, sentence))| {
                 let mut line = sentence.shown_text();
                 if let Some(stat) = &row.stat {
                     line.push_str("  ");
@@ -5215,7 +5243,7 @@ impl DirectAgentView {
                 let kept = (old_rows.get(index) == Some(row))
                     .then(|| old_sentences.get_mut(index).and_then(Option::take))
                     .flatten();
-                kept.unwrap_or_else(|| sentence(ElementId::Name(row_id(ROW_ID, row)), index, row))
+                kept.unwrap_or_else(|| row_sentence(index, row))
             })
             .collect();
         self.cache = Some(RowCache {
@@ -5443,6 +5471,34 @@ fn shown_name<'a>(name: &'a str, id: &'a str) -> &'a str {
 /// The color a markdown code span is drawn in: the palette's bright yellow, apart from both the prose and the tones.
 const CODE_SPAN: theme::Token = theme::TERMINAL.ansi[11];
 
+/// Everything transcript row `index` says ([`sentence`]), cell by cell for a table row.
+fn row_sentence(index: usize, row: &Row) -> RowSentence {
+    let id = row_id(ROW_ID, row);
+    let RowText::Cells { cells, links } = &row.text else {
+        return RowSentence::one(sentence(ElementId::Name(id), index, row));
+    };
+    let open = row.line.as_ref().is_some_and(|(_, open)| *open);
+    let heading = row.block == Block::Heading;
+    let limit = (row.line.is_some() && !open).then_some(WRAPPING);
+    let mut texts = Vec::with_capacity(cells.len());
+    let mut targets = Vec::new();
+    let mut at = 0;
+    for (column, spans) in cells.iter().enumerate() {
+        let cell = HostSentence::new(ElementId::Name(format!("{id}-{column}").into()));
+        let (cell, parts) = markdown_sentence(cell, spans, heading, open);
+        let place = links::InCell { at, links: *links };
+        let (cell, found) = links::linked(cell, index, Some(place), Some(&parts), limit, false);
+        at += cell.shown_text().len() + 1;
+        texts.push((cell, found.len()));
+        targets.extend(found);
+    }
+    RowSentence { texts, targets }
+}
+
+/// How long a path may be, in characters, before a row that wraps shortens it. Most repository paths stay whole. It
+/// doesn't depend on the pane's width, so resizing leaves copied text alone.
+const WRAPPING: usize = 38;
+
 /// A row's sentence, `id` its element id, with its links as transcript row `index`'s: the app's prefix and suffix
 /// around the row's host text, a markdown row's spans each with its emphasis (a heading's text all strong), and every
 /// host value escaped by the host-text element. What the row draws and what a copy of it holds
@@ -5469,14 +5525,12 @@ fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTa
         }
         RowText::Markdown(spans) => {
             let heading = row.block == Block::Heading;
-            if !open && spans.iter().any(|span| span.target.is_some()) {
-                let (expanded, _) = markdown_line(sentence.clone(), spans, heading, true);
-                sentence = sentence.named_by_expansion(&expanded);
-            }
-            let (drawn, parts) = markdown_line(sentence, spans, heading, open);
+            let (drawn, parts) = markdown_sentence(sentence, spans, heading, open);
             markdown = Some(parts);
             drawn
         }
+        // A table row is several sentences (`row_sentence`).
+        RowText::Cells { .. } => sentence,
     };
     if let Some((words, suffix)) = &row.suffix {
         sentence = sentence.text(*words);
@@ -5484,10 +5538,6 @@ fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTa
             sentence = sentence.host(&HostText::from_host(suffix.as_str()));
         }
     }
-    // Only the folded read title has to fit beside the action, stat and time at
-    // minimum width. Wrapping rows can keep ordinary repository paths intact.
-    // Both budgets stay fixed so resizing leaves copied text alone.
-    const WRAPPING: usize = 38;
     let attachment = matches!(row.text, RowText::Path(_));
     if attachment {
         // The upload supplies a single path, so even spaces and parentheses
@@ -5511,13 +5561,36 @@ fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTa
         if row.drawer.as_ref().is_some_and(|head| {
             !head.open && matches!(head.key, super::transcript::FoldKey::Tool(_))
         }) {
+            // This title has to fit beside the action, stat and time at minimum width.
             Some(17)
         } else if row.line.is_some() && !open && !attachment {
             Some(WRAPPING)
         } else {
             None
         };
-    links::linked(sentence, index, markdown.as_deref(), limit, attachment)
+    links::linked(
+        sentence,
+        index,
+        None,
+        markdown.as_deref(),
+        limit,
+        attachment,
+    )
+}
+
+/// [`markdown_line`], and the name of a closed line that hides a destination. Assistive technology gets the whole
+/// address either way.
+fn markdown_sentence(
+    mut sentence: HostSentence,
+    spans: &[Span],
+    heading: bool,
+    open: bool,
+) -> (HostSentence, Vec<links::MarkdownPart<'_>>) {
+    if !open && super::transcript::hides_target(spans) {
+        let (expanded, _) = markdown_line(sentence.clone(), spans, heading, true);
+        sentence = sentence.named_by_expansion(&expanded);
+    }
+    markdown_line(sentence, spans, heading, open)
 }
 
 /// Only app punctuation separates host values. In an open line each prose part ends with a
@@ -5780,17 +5853,18 @@ impl DirectAgentView {
     /// starts a row selection; a drawer's head folds or opens its drawer on a click, but not at the end of a drag and
     /// not on a link, which the click belongs to. The pointer over a link follows it ([`links`]).
     ///
-    /// `sentence` and `targets` are the row's from the cache ([`DirectAgentView::refresh_rows`]). A drawer's head has
+    /// The row's sentence and link targets are from the cache ([`DirectAgentView::refresh_rows`]). A drawer's head has
     /// hover help saying what a click does (R-4J7VJ).
     fn row(
         &self,
         index: usize,
         row: &Row,
-        (sentence, targets): &(HostSentence, Vec<LinkTarget>),
+        RowSentence { texts, targets }: &RowSentence,
         timing: Option<(Pixels, AnyElement)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, RowLinks) {
+        let (sentence, _) = &texts[0];
         let probe = TextProbe::default();
         let underline = self.links.underlined(index, cx);
         let dim = tone_color(Tone::Dim);
@@ -6121,8 +6195,9 @@ impl DirectAgentView {
         (
             element,
             RowLinks {
-                probe,
+                texts: vec![(probe, targets.len())],
                 targets: targets.clone(),
+                whole: false,
             },
         )
     }
@@ -8264,6 +8339,161 @@ mod path_tests {
         let (shown, hits) = sentence("path".into(), 1, &transcript.rows()[1]);
         assert_eq!(shown.shown_text(), format!("attached {path}"));
         assert!(hits.is_empty());
+    }
+
+    /// A table row of `cells`, each read as a line of reply markup is, in a line that is closed or `open`.
+    fn table_row(cells: &[&str], open: bool) -> Row {
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: cells.join("\n"),
+        });
+        let rows = transcript.rows();
+        let cells = rows.iter().zip(cells).map(|(row, cell)| match &row.text {
+            RowText::Markdown(spans) => spans.clone(),
+            _ if cell.is_empty() => Vec::new(),
+            _ => vec![Span {
+                text: (*cell).to_owned(),
+                ..Span::default()
+            }],
+        });
+        let text = RowText::Cells {
+            cells: cells.collect(),
+            links: true,
+        };
+        let line = Some((super::super::transcript::FoldKey::Line("row".into()), open));
+        Row {
+            text,
+            line,
+            ..rows[0].clone()
+        }
+    }
+
+    /// The files named by a row's links, with the text each link covers in the copied row.
+    fn files(row: &RowSentence) -> Vec<(&str, String)> {
+        let shown = row.shown_text();
+        let files = row.targets.iter().filter_map(|target| match target {
+            LinkTarget::File(crate::terminal::files::LinkRange::Span { path, range, .. }) => {
+                Some((path.as_str(), shown[range.clone()].to_owned()))
+            }
+            _ => None,
+        });
+        files.collect()
+    }
+
+    /// Cells sit side by side on screen, so text from two of them can look like one address and a link has to say
+    /// which cell it is in. Specified: a cell's links are the ones it would have alone, numbered through the row in
+    /// reading order. Each file link covers its own path in the copied row, also when two cells print the same one.
+    /// Cells are copied with tabs between them, empty ones included.
+    #[test]
+    fn a_table_rows_links_belong_to_their_cells() {
+        let row = table_row(
+            &[
+                "src/",
+                "main.rs",
+                "",
+                "/tmp/a.txt and https://example.com/a",
+                "/tmp/a.txt",
+            ],
+            false,
+        );
+        let row = row_sentence(3, &row);
+        assert_eq!(
+            row.shown_text(),
+            "src/\tmain.rs\t\t/tmp/a.txt and https://example.com/a\t/tmp/a.txt"
+        );
+        let counts: Vec<usize> = row.texts.iter().map(|(_, count)| *count).collect();
+        assert_eq!(counts.iter().sum::<usize>(), row.targets.len());
+        assert_eq!(counts[2..], [0, 2, 1]);
+        assert!(
+            row.targets
+                .contains(&LinkTarget::Web("https://example.com/a".into()))
+        );
+        let found = files(&row);
+        let same: Vec<_> = found
+            .iter()
+            .filter(|(path, _)| *path == "/tmp/a.txt")
+            .collect();
+        assert_eq!(same.len(), 2);
+        assert!(found.iter().all(|(path, shown)| path == shown), "{found:?}");
+        let ranges: std::collections::HashSet<_> = row
+            .targets
+            .iter()
+            .map(|target| format!("{target:?}"))
+            .collect();
+        assert_eq!(ranges.len(), row.targets.len(), "no two links are the same");
+    }
+
+    /// A pipe in a cell was written with a backslash, so a printed address or path with one in it isn't what the agent
+    /// wrote. Specified: nothing in a word with a pipe links, whichever side of the pipe it is on, while the words
+    /// beside it still do.
+    #[test]
+    fn a_word_with_a_pipe_never_links() {
+        let row = table_row(
+            &[
+                "https://example.com/a|b",
+                "x|/tmp/a.txt",
+                "/tmp/a.txt|",
+                "a | /tmp/b.txt",
+            ],
+            false,
+        );
+        assert_eq!(
+            files(&row_sentence(0, &row)),
+            [("/tmp/b.txt", "/tmp/b.txt".into())]
+        );
+        assert_eq!(row_sentence(0, &row).targets.len(), 1);
+    }
+
+    /// A pipe next to a label isn't in that label's address. Specified: an open row links the destinations on both
+    /// sides of one, each whole.
+    #[test]
+    fn a_pipe_between_labels_leaves_their_destinations_alone() {
+        let cell = "[#1](https://e.com/1)|[#2](https://e.com/2)";
+        let row = row_sentence(0, &table_row(&[cell], true));
+        assert_eq!(
+            row.shown_text(),
+            "#1 (https://e.com/1)|#2 (https://e.com/2)"
+        );
+        for target in ["https://e.com/1", "https://e.com/2"] {
+            assert!(row.targets.contains(&LinkTarget::Web(target.into())));
+        }
+    }
+
+    /// Hidden destinations open for the whole row at once, and copying a closed one must not add what it hides.
+    /// Specified: a closed row shows labels and shortened paths, each a control for the row, and names every destination
+    /// for assistive technology. An open one shows and links them in their cells. A line that was too long to look for
+    /// printed links in has none, however short its cells are, but its labels still open and close it.
+    #[test]
+    fn a_table_row_discloses_in_its_cells() {
+        let cells = [
+            "[#421](https://example.com/421)",
+            "/workspace/inbox/recordings/voice-1.wav",
+        ];
+        let closed = row_sentence(0, &table_row(&cells, false));
+        assert_eq!(closed.shown_text(), "#421\t/workspace/inbox/…/voice-1.wav");
+        assert_eq!(closed.targets, [LinkTarget::Label, LinkTarget::Label]);
+        let name = closed.texts[0].0.accessible_name();
+        assert!(name.contains("https://example.com/421"), "{name}");
+        assert!(closed.texts[1].0.accessible_name().contains(cells[1]));
+        let mut row = table_row(&cells, true);
+        let open = row_sentence(0, &row);
+        assert_eq!(
+            open.shown_text(),
+            "#421 (https://example.com/421)\t/workspace/inbox/recordings/voice-1.wav"
+        );
+        assert!(
+            open.targets
+                .contains(&LinkTarget::Web("https://example.com/421".into()))
+        );
+        assert_eq!(files(&open), [(cells[1], cells[1].to_owned())]);
+        let RowText::Cells { links, .. } = &mut row.text else {
+            unreachable!()
+        };
+        *links = false;
+        assert_eq!(row_sentence(0, &row).targets, [LinkTarget::Label]);
+        row.line.as_mut().unwrap().1 = false;
+        assert_eq!(row_sentence(0, &row).targets, [LinkTarget::Label]);
     }
 
     /// Opening a recording promises the file's full path (R-MQKCY). Shortening it there would leave

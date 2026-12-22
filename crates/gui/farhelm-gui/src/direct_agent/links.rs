@@ -110,17 +110,38 @@ pub(super) enum MarkdownPart<'a> {
     Destination,
 }
 
+/// The table cell a sentence is.
+#[derive(Clone, Copy)]
+pub(super) struct InCell {
+    /// Where its text starts in the row's, which tells the same path in two cells apart.
+    pub(super) at: usize,
+    /// Whether to look for printed addresses and paths. They are looked for only in lines of a limited length, which a
+    /// long row's cells must not get around one by one. Labels keep their destinations either way.
+    pub(super) links: bool,
+}
+
 /// Match Markdown as one displayed line, including the app's separators in the length limit. A
 /// match must belong to one host value. The other rows retain their independent host values (e.g.
 /// the two sides of an answered request), so app words can't affect their recognition.
+///
+/// A table row calls this for one `cell` at a time, so a link never runs from one cell into the next.
 pub(super) fn linked(
     mut sentence: HostSentence,
     row: usize,
+    cell: Option<InCell>,
     markdown: Option<&[MarkdownPart<'_>]>,
     limit: Option<usize>,
     attachment: bool,
 ) -> (HostSentence, Vec<LinkTarget>) {
-    let mut whole = markdown.map(|_| text_links(&sentence.shown_text()).into_iter().peekable());
+    let base = cell.map_or(0, |cell| cell.at);
+    let mut whole = markdown.map(|_| {
+        let shown = sentence.shown_text();
+        let links = match cell {
+            Some(InCell { links: false, .. }) => Vec::new(),
+            _ => text_links(&shown),
+        };
+        links.into_iter().peekable()
+    });
     let mut hits = Vec::new();
     let mut label_paths = Vec::new();
     let mut literal_links = Vec::new();
@@ -153,6 +174,11 @@ pub(super) fn linked(
                     }
                     let range = range.start - part.offset..range.end - part.offset;
                     if target && !whole_target(text, &kind, &range) {
+                        continue;
+                    }
+                    // Only a pipe in the same value is one the agent wrote into this address. A disclosed destination
+                    // can stand next to one that is outside of it.
+                    if cell.is_some() && beside_pipe(text, &range) {
                         continue;
                     }
                     kinds.push((kind, range));
@@ -194,7 +220,7 @@ pub(super) fn linked(
                 Some(LinkKind::Text) => web_target(&text, true).map(|_| LinkTarget::Web(text)),
                 Some(LinkKind::Path) => Some(LinkTarget::File(LinkRange::Span {
                     row,
-                    range: part.offset + range.start..part.offset + range.end,
+                    range: base + part.offset + range.start..base + part.offset + range.end,
                     path: text,
                 })),
                 Some(LinkKind::Osc { .. }) | None => None,
@@ -257,6 +283,15 @@ pub(super) fn linked(
     (sentence, found)
 }
 
+/// Whether the word a link was found in also holds a pipe. In a table cell the agent wrote every pipe with a backslash,
+/// so such a word isn't spelled as it was printed, and what is left of it on one side of the pipe is only a piece.
+fn beside_pipe(text: &str, link: &std::ops::Range<usize>) -> bool {
+    let word = |c: char| !c.is_whitespace();
+    let before = text[..link.start].chars().rev().take_while(|c| word(*c));
+    let after = text[link.start..].chars().take_while(|c| word(*c));
+    before.chain(after).any(|c| c == '|') || text[link.clone()].contains('|')
+}
+
 /// A disclosed destination can't donate a smaller actionable token. The only exception
 /// is a printed path's decimal line number. Even a second (column) number stays plain.
 fn whole_target(text: &str, kind: &LinkKind, range: &std::ops::Range<usize>) -> bool {
@@ -268,10 +303,29 @@ fn whole_target(text: &str, kind: &LinkKind, range: &std::ops::Range<usize>) -> 
                 })))
 }
 
-/// One transcript row's links as last drawn: where its sentence reports the pointer, and what each link does.
+/// One transcript row's links as last drawn: where its text reports the pointer, and what each link does.
 pub(super) struct RowLinks {
-    pub(super) probe: TextProbe,
+    /// Each of the row's texts and how many of the links are in it. Only a table row has more than one text.
+    pub(super) texts: Vec<(TextProbe, usize)>,
     pub(super) targets: Vec<LinkTarget>,
+    /// A link does nothing while part of it is cut off, not even close the line it is in. Only a label still closes its
+    /// open line, as any plain text there does. That's for a table, which can be panned until a harmless piece of an
+    /// address is all there is to see.
+    pub(super) whole: bool,
+}
+
+impl RowLinks {
+    /// The link under `position` by its number in the row, and whether it can act.
+    fn at(&self, position: Point<Pixels>) -> Option<(usize, bool)> {
+        let mut first = 0;
+        self.texts.iter().find_map(|(probe, count)| {
+            let found = probe
+                .link_at(position)
+                .map(|link| (first + link, !self.whole || probe.shows_whole_link(link)));
+            first += count;
+            found
+        })
+    }
 }
 
 /// The link the pointer rests on.
@@ -827,8 +881,17 @@ impl TranscriptLinks {
     /// The link of row `row` under `position`, with what it does, from the row's last draw.
     fn link_at(&self, row: usize, position: Point<Pixels>) -> Option<(usize, LinkTarget)> {
         let links = self.rows.get(row)?;
-        let link = links.probe.link_at(position)?;
+        let (link, _) = links.at(position).filter(|(_, acts)| *acts)?;
         Some((link, links.targets.get(link)?.clone()))
+    }
+
+    /// Whether `position` is on an address or path of row `row` that can't act because part of it is cut off.
+    fn on_cut_link(&self, row: usize, position: Point<Pixels>) -> bool {
+        self.rows.get(row).is_some_and(|links| {
+            links.at(position).is_some_and(|(link, acts)| {
+                !acts && links.targets.get(link) != Some(&LinkTarget::Label)
+            })
+        })
     }
 
     /// Suppress only the link reached by reflow. A label itself must still close the line,
@@ -852,11 +915,11 @@ impl TranscriptLinks {
     }
 
     /// A closed line opens only on a label or a shortened path. An open one
-    /// closes anywhere except on a live link.
+    /// closes anywhere except on a link, whether or not that can act.
     pub(super) fn toggles_line(&self, row: usize, position: Point<Pixels>, open: bool) -> bool {
         match self.link_at(row, position) {
             Some((_, target)) => target == LinkTarget::Label,
-            None => open,
+            None => open && !self.on_cut_link(row, position),
         }
     }
 
@@ -1282,7 +1345,14 @@ impl TranscriptLinks {
     /// Where to point at link `link` of row `row`, for tests.
     #[cfg(test)]
     pub(super) fn link_point(&self, row: usize, link: usize) -> Option<Point<Pixels>> {
-        self.rows.get(row)?.probe.link_point(link)
+        let mut link = link;
+        for (probe, count) in &self.rows.get(row)?.texts {
+            if link < *count {
+                return probe.link_point(link);
+            }
+            link -= count;
+        }
+        None
     }
 
     /// The visibility check a press on the hovered link would get. An oversized display can take the
