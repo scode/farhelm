@@ -13,3 +13,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`sandbox-create-flows`](reports/sandbox-create-flows.report.md) landed 2026-12-22 in #5899: Add host and New sandbox.
 - [`direct-agent-voice-prompts`](reports/direct-agent-voice-prompts.report.md) landed 2026-12-22 in #5895, #5897: Show a sent recording as one line that opens.
 - [`direct-agent-readable-replies`](reports/direct-agent-readable-replies.report.md) landed 2026-12-22 in #5896, #5898: Draw links and quotes in direct-agent replies and shorten long paths.
+- [`launcher-recipe-build`](reports/launcher-recipe-build.report.md) landed 2026-12-22 in #5901, #5904, #5905: Build from the launcher.

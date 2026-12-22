@@ -132,3 +132,83 @@ Skipped:
   it needed no decision from you.
 - **Wording review.** Gemini 4 Neon at high effort suggested three fixes, all applied: a clearer "no built snapshot"
   refusal, a simpler out-of-date notice, and no doubled periods when a screen reader reads a build's status.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since it branched, main had gained voice prompts and readable replies in direct
+Antigravity sessions (#5897, #5896, #5898) and trailing-review records (#5903). The rebase onto them applied without
+conflicts and left the plan's changes as delivered. While the checks ran, main also gained Mac test tooling for releases
+(#5906 to #5910) and two TODO entries about direct sessions (#5911). None of this interacts with the plan. The new TODO
+entries sat next to the one this plan removes, which made a text conflict in `TODO.md`. The landing kept both new
+entries and removed the finished one.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased stack, in three parts, because main had gained code. All three parts were
+clean. A separate review read the plan's code against what main gained. It found no interaction and nothing that should
+hold the landing. It raised three small points: one is the first fix below, and the other two are under "Left for
+later".
+
+#### Fixes the landing made
+
+Nothing in the app changed. Both fixes are code comments and were closed without another review.
+
+- One comment still said the launcher reads the Tensorlake account once. It now says the launcher reads it again when
+  Settings closes.
+- One comment promised that opening the launcher never clears an earlier error. It now names the exception, which is the
+  second item below.
+
+#### Left for later
+
+- **Keyboard focus can move to another recipe's Build button.** Say two recipes in New sandbox have no snapshot, and you
+  build the first one from the keyboard. When it finishes, its button disappears and focus moves to the closest
+  remaining control. That is probably the other recipe's Build button, though nobody has tried it in the running app. If
+  you then press Enter or Space without looking, you start a second billed build. The landing monitor left this because
+  moving to the closest control is Farhelm's normal rule for dialogs (R-KR9GC). The rule allows named exceptions, and
+  the launcher already has one, but where focus should go here is a design choice. A small follow-up could send focus to
+  **Open Settings → Recipes** instead.
+- **An earlier error can disappear in a rare case.** Say a recipe shows an error from a refused build, a container image
+  of the same recipe is rebuilding, and you open the launcher while the helm cannot read its recipe status. When the
+  status comes back, the error is cleared although no new build started. Only the message is lost. The landing monitor
+  left this because it is rare and harmless, and a fix would change behavior that had already been reviewed and tested.
+
+The executor's follow-ups in the report still stand, for the reasons given there: Add host can pay for a second build,
+the Tensorlake docs page does not mention the launcher's Build button, and the helm could refuse a build when the recipe
+was edited after New sandbox drew it, if you want that.
+
+#### Checks
+
+Checks run now, on Linux, on the plan's rebased code (commit 6d180dc3), which sat on main as it was before #5906 to
+#5911. What landed differs from that commit only in two code comments, a `TODO.md` conflict, and the unrelated changes
+to main described above. After the comment fix, `cargo fmt --all --check` and the spec check ran again. After the
+`TODO.md` conflict, `dprint check TODO.md`, the TODO assignment check and the spec check ran again. All passed.
+
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4783 passed and 4 were skipped
+  (run aa2f4c29-5dd3-476c-911e-9e4a7dba7388).
+- The whole protocol, helm client and helm library suites,
+  `cargo nextest run --locked -p farhelm-proto -p farhelm-helm-client -p farhelm-helm --lib`: 2816 passed and 3 were
+  skipped (run 47db3554-0a97-4a54-8104-eb81368aa71e).
+- The full screenshot comparison, `python3 scripts/check-gui-goldens.py`, passed (run
+  b7ecc59b-726d-4411-adac-e1ad53c638c4). The landing monitor looked at each of the four new or changed scenes in one
+  theme and found nothing wrong.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter (319 delays, none
+  without a reason), `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py` and
+  `dprint check` on the changed Markdown files passed.
+
+The skipped tests are ignored by design: screenshot helpers, fixture and image writers, and tests that need a remote
+Mac.
+
+Reused: nothing. The full suites replace the executor's narrower runs.
+
+Skipped:
+
+- The supervisor's own tests and the end-to-end tests. This plan does not change the supervisor or how it talks to the
+  helm.
+- A real Tensorlake sandbox, because it costs money and the plan excludes it.
+- A macOS run. Nobody has looked at the new rows on a Mac yet.
+- On-demand CI. Landing does not require it.
