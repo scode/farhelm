@@ -1561,7 +1561,8 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
             .notices()
             .iter()
             .any(|(kind, text)| *kind == NoticeKind::Warning
-                && text.contains("queued prompt was not delivered"))
+                && text.contains("queued prompt was not delivered")
+                && text.ends_with("the agent's session failed to start"))
     );
 
     // A Restart of a Guarded session is held to the same.
@@ -5908,9 +5909,10 @@ fn a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run() {
 /// asking mode, latches YOLO, and neither the setting's answer nor lost
 /// output afterwards revives it. An unlisted `AUTO` also fails the run.
 /// A saved `auto` survives restore. Setup then fails on the model's
-/// answer (no asking mode known) or when lost output ends it (asking mode
-/// unconfirmed). Every error names the new conversation and the mode, and
-/// the held prompt never goes out.
+/// answer (no asking mode known), or when lost output ends it, which fails
+/// a Guarded clear whatever mode is recorded and so names none. Every error
+/// names the new conversation, the others name the mode too, and the held
+/// prompt never goes out.
 #[test]
 fn a_guarded_clear_refuses_an_asking_mode_id_named_as_a_bypass() {
     let mut conflicting = mode_option("default");
@@ -5933,7 +5935,7 @@ fn a_guarded_clear_refuses_an_asking_mode_id_named_as_a_bypass() {
         (
             None,
             true,
-            "some of the agent's output was lost and its asking mode is unconfirmed",
+            "output was lost while the new conversation was being set up",
         ),
     ] {
         let what = format!("report {report:?}, gap {gap}");
@@ -6010,7 +6012,11 @@ fn a_guarded_clear_refuses_an_asking_mode_id_named_as_a_bypass() {
             "{what}: {:?}",
             agent.driver.view().phase
         );
-        let mode = format!("mode {}", report.unwrap_or("auto"));
+        // Output lost during setup fails the run before any mode is judged.
+        let mode = match (report, gap) {
+            (None, true) => String::new(),
+            _ => format!("mode {}", report.unwrap_or("auto")),
+        };
         assert!(
             errors(&agent).iter().any(|error| {
                 error.contains("new conversation")
@@ -6029,49 +6035,139 @@ fn a_guarded_clear_refuses_an_asking_mode_id_named_as_a_bypass() {
     }
 }
 
-/// A clear can lose the switch's answer after the new conversation
-/// already reported an asking mode. That report suffices to send the
-/// held prompt to the new conversation once the gap ends setup. The
-/// user still gets the warning about lost output.
+/// Why: the triage of `trailing-guarded-clear-gap-releases-prompts`. The
+/// lost output may have held a refusal of Guarded's switch, or a change to
+/// a mode that does not ask, so a mode reported before the loss says
+/// nothing about the mode a held prompt would run in. The run used to go
+/// on by that report and send the prompt (R-3CZP5, R-BWGME).
+///
+/// Specified: a Guarded run whose `/clear` opened a new conversation fails
+/// when output is lost during its setup, with an asking mode as the last
+/// one reported, both while Guarded's switch is unanswered and while the
+/// carried model is. A journal gap and a reply dropped for its size do the
+/// same. The one error says output was lost and Guarded could not be
+/// confirmed. The held prompt is never sent: it is dropped with a warning
+/// that blames the new conversation, not a session that failed to start. A
+/// later prompt or `/clear` is refused, and the late answer to the lost
+/// request changes nothing. The saved model and effort stay what the user
+/// chose, and YOLO is not latched.
 #[test]
-fn a_guarded_clear_keeps_an_asking_mode_reported_before_a_gap() {
-    let mut agent = idle(LaunchPlan {
-        guarded: true,
-        ..plan()
-    });
-    agent
-        .input(DirectAgentInput::NewConversation)
-        .expect("idle");
-    agent.answer(
-        "session/new",
-        json!({ "sessionId": "s2", "configOptions": [mode_option("yolo")] }),
-    );
-    agent.expect_request("session/set_config_option");
-    agent.input(prompt("held")).expect("queued");
-    agent.line(update_in("s2", mode_update("auto")));
-    assert_eq!(
-        agent.driver.view().meta.current_mode.as_deref(),
-        Some("auto")
-    );
-    assert_eq!(agent.driver.queued_prompts().len(), 1);
-    assert!(prompts_sent(&agent).is_empty());
-    agent.gap();
-    assert_eq!(agent.driver.view().phase, DriverPhase::Ready);
-    assert!(
+fn a_guarded_clear_cut_short_by_lost_output_fails_whatever_mode_was_reported() {
+    for (switching, dropped) in [(true, false), (true, true), (false, false), (false, true)] {
+        let what = format!("switching {switching}, dropped {dropped}");
+        let mut agent = idle(LaunchPlan {
+            guarded: true,
+            ..plan()
+        });
+        // A choice of the user's own, so there is a saved pair the failure
+        // could wrongly replace, and a model for the clear to carry.
+        switch(&mut agent, "model", "pro");
+        agent.answer(
+            "session/set_config_option",
+            json!({ "configOptions": with_mode(config_at("pro", "high"), mode_option("auto")) }),
+        );
+        let saved = pair(Some("pro"), Some("high"));
+        assert_eq!(agent.driver.settled_config_overrides(), saved, "{what}");
         agent
-            .notices()
-            .iter()
-            .any(|(kind, text)| *kind == NoticeKind::Warning && text.contains("output was lost"))
-    );
-    assert_eq!(
-        conversation_prompts(&agent),
-        vec![("s2".to_string(), "held".to_string())]
-    );
+            .input(DirectAgentInput::NewConversation)
+            .expect("an idle session clears");
+        let opened_in = if switching { "yolo" } else { "default" };
+        agent.answer(
+            "session/new",
+            json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option(opened_in)) }),
+        );
+        if switching {
+            // The agent reports the switch but has not answered it yet.
+            agent.line(update_in("s2", mode_update("auto")));
+        } else {
+            confirm_auto(&mut agent);
+        }
+        let waiting = agent.expect_request("session/set_config_option");
+        assert_eq!(
+            agent.sent.last().unwrap()["params"]["configId"],
+            if switching { "mode" } else { "model" },
+            "{what}: premise: the step the clear waits for"
+        );
+        agent.input(prompt("held")).expect("queued");
+        let view = agent.driver.view();
+        assert_eq!(
+            view.meta.current_mode.as_deref(),
+            Some("auto"),
+            "{what}: premise: an asking mode was reported before the loss"
+        );
+        assert_eq!(agent.driver.queued_prompts().len(), 1, "{what}: premise");
+
+        agent.events.clear();
+        if dropped {
+            let mut out = agent.live_step();
+            agent.driver.on_dropped(
+                br#"{"jsonrpc":"2.0","id":7,"result":{"configOptions":["#,
+                &[],
+                &agent.plan,
+                agent.now,
+                &mut out,
+            );
+            agent.take(out);
+        } else {
+            agent.gap();
+        }
+        let DriverPhase::Failed(detail) = agent.driver.view().phase else {
+            panic!("{what}: lost output fails a Guarded clear");
+        };
+        assert!(
+            detail.contains("lost while the new conversation was being set up")
+                && detail.contains("could not confirm that it is in guarded mode"),
+            "{what}: {detail}"
+        );
+        assert_eq!(errors(&agent), [detail.as_str()], "{what}: one error");
+        assert_eq!(
+            warnings(&agent).len(),
+            1,
+            "{what}: only the held prompt's warning: {:?}",
+            warnings(&agent)
+        );
+        assert!(
+            warnings(&agent)[0].ends_with(
+                "queued prompt was not delivered (\"held\"): the new conversation could not be set up"
+            ),
+            "{what}: {:?}",
+            warnings(&agent)
+        );
+        assert!(agent.driver.queued_prompts().is_empty(), "{what}");
+
+        agent
+            .input(prompt("later"))
+            .expect_err("a failed run takes no prompt");
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect_err("a failed run does not clear");
+        agent.line(json!({ "jsonrpc": "2.0", "id": waiting, "result": {
+            "configOptions": with_mode(config_at("pro", "low"), mode_option("auto")) } }));
+        assert_eq!(
+            agent.driver.view().phase,
+            DriverPhase::Failed(detail),
+            "{what}: a late answer does not revive the run"
+        );
+        assert!(prompts_sent(&agent).is_empty(), "{what}: nothing was sent");
+        assert_eq!(
+            agent.driver.settled_config_overrides(),
+            None,
+            "{what}: a failed run settles no new choice"
+        );
+        assert_eq!(
+            agent.driver.prior_choices(),
+            saved,
+            "{what}: the user's choices are kept"
+        );
+        assert!(!agent.driver.view().yolo_latched, "{what}");
+    }
 }
 
 /// A checkpoint can have a model change pending with a mode
 /// outside the saved list. Neither an output gap nor a switch back on
-/// replay may release the prompt waiting for that clear.
+/// replay may release the prompt waiting for that clear. The error names
+/// the mode the agent switched to, except that lost output fails the clear
+/// without judging the mode.
 #[test]
 fn a_restored_clear_cannot_forget_a_saved_loss_of_guarded() {
     for gap in [false, true] {
@@ -6108,7 +6204,8 @@ fn a_restored_clear_cannot_forget_a_saved_loss_of_guarded() {
         let DriverPhase::Failed(detail) = agent.driver.view().phase else {
             panic!("the unguarded conversation failed the run");
         };
-        assert!(detail.contains("bypass"), "{detail}");
+        let reason = if gap { "output was lost" } else { "bypass" };
+        assert!(detail.contains(reason), "gap {gap}: {detail}");
         assert!(prompts_sent(&agent).is_empty());
     }
 }
@@ -6463,46 +6560,51 @@ fn a_clear_to_a_conversation_farhelm_cannot_record_keeps_the_old_one() {
 /// Why: a gap (R-2G0T3) may swallow the answers a clear waits for; a clear
 /// must never be left waiting for good (holding every prompt), nor leave a
 /// Guarded run going on in a conversation whose asking mode was never
-/// confirmed (R-3CZP5).
+/// confirmed (R-3CZP5). Failing a Guarded run is only for a conversation it
+/// opened: the old one was guarded already, so the user keeps it.
 ///
 /// Specified: output lost before the agent answered `session/new` keeps the
-/// old conversation, with a warning that it was not cleared, and sends the
-/// prompt held meanwhile to it; the agent's late answer then changes
-/// nothing. Output lost after the agent named the new conversation, opened
-/// in an unrestricted mode with Guarded's switch unanswered, fails the run
-/// naming the new conversation;
-/// with only a setting unanswered, the new conversation goes on, ready to
-/// clear again, with a warning that its model or effort may differ.
+/// old conversation, Guarded or not, with a warning that it was not
+/// cleared, and sends the prompt held meanwhile to it; the agent's late
+/// answer then changes nothing. Output lost after the agent named the new
+/// conversation, with Guarded's switch unanswered, fails the run naming the
+/// new conversation (`a_guarded_clear_cut_short_by_lost_output_fails_whatever_mode_was_reported`
+/// has the other Guarded cases). Without Guarded, with only a setting
+/// unanswered, the new conversation goes on with a warning that its model
+/// or effort may differ, gets the held prompt, and can be cleared again
+/// once that prompt's turn ends.
 #[test]
 fn output_lost_while_clearing_never_leaves_it_half_done() {
-    let mut waiting = idle(plan());
-    waiting
-        .input(DirectAgentInput::NewConversation)
-        .expect("an idle session clears");
-    let new = waiting.expect_request("session/new");
-    waiting.input(prompt("held")).expect("held");
-    waiting.gap();
-    let view = waiting.driver.view();
-    assert_eq!(view.phase, DriverPhase::Ready);
-    assert_eq!(view.conversation.as_deref(), Some("s1"));
-    assert!(view.turn.is_some(), "the held prompt went out");
-    assert_eq!(
-        conversation_prompts(&waiting),
-        vec![("s1".to_string(), "held".to_string())]
-    );
-    assert!(
+    for guarded in [false, true] {
+        let mut waiting = idle(LaunchPlan { guarded, ..plan() });
         waiting
-            .notices()
-            .iter()
-            .any(|(kind, text)| *kind == NoticeKind::Warning && text.contains("not cleared"))
-    );
-    waiting.line(json!({ "jsonrpc": "2.0", "id": new, "result": { "sessionId": "s2" } }));
-    assert_eq!(waiting.fresh_transcripts, 0);
-    assert_eq!(
-        waiting.driver.view().conversation.as_deref(),
-        Some("s1"),
-        "a late answer to a forgotten clear"
-    );
+            .input(DirectAgentInput::NewConversation)
+            .expect("an idle session clears");
+        let new = waiting.expect_request("session/new");
+        waiting.input(prompt("held")).expect("held");
+        waiting.gap();
+        let view = waiting.driver.view();
+        assert_eq!(view.phase, DriverPhase::Ready, "guarded {guarded}");
+        assert_eq!(view.conversation.as_deref(), Some("s1"));
+        assert!(view.turn.is_some(), "the held prompt went out");
+        assert_eq!(
+            conversation_prompts(&waiting),
+            vec![("s1".to_string(), "held".to_string())]
+        );
+        assert!(
+            waiting
+                .notices()
+                .iter()
+                .any(|(kind, text)| *kind == NoticeKind::Warning && text.contains("not cleared"))
+        );
+        waiting.line(json!({ "jsonrpc": "2.0", "id": new, "result": { "sessionId": "s2" } }));
+        assert_eq!(waiting.fresh_transcripts, 0);
+        assert_eq!(
+            waiting.driver.view().conversation.as_deref(),
+            Some("s1"),
+            "a late answer to a forgotten clear"
+        );
+    }
 
     let mut guarded = idle(LaunchPlan {
         guarded: true,
@@ -6511,9 +6613,6 @@ fn output_lost_while_clearing_never_leaves_it_half_done() {
     guarded
         .input(DirectAgentInput::NewConversation)
         .expect("an idle session clears");
-    // The new conversation opens in an unrestricted mode: one that opened
-    // in an asking mode would already be guarded, and losing the switch to
-    // `auto` would then be no reason to fail (R-3CZP5).
     guarded.answer(
         "session/new",
         json!({ "sessionId": "s2", "configOptions": [mode_option("yolo")] }),
@@ -6540,16 +6639,22 @@ fn output_lost_while_clearing_never_leaves_it_half_done() {
         json!({ "sessionId": "s2", "configOptions": config() }),
     );
     setting.expect_request("session/set_config_option");
+    setting.input(prompt("held")).expect("held");
     setting.gap();
     let view = setting.driver.view();
     assert_eq!(view.phase, DriverPhase::Ready);
     assert_eq!(view.conversation.as_deref(), Some("s2"));
+    assert_eq!(
+        conversation_prompts(&setting),
+        vec![("s2".to_string(), "held".to_string())]
+    );
     assert!(
         setting
             .notices()
             .iter()
             .any(|(kind, text)| *kind == NoticeKind::Warning && text.contains("model or effort"))
     );
+    setting.answer("session/prompt", json!({ "stopReason": "end_turn" }));
     setting
         .input(DirectAgentInput::NewConversation)
         .expect("nothing is left waiting");

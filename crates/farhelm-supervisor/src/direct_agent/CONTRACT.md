@@ -1188,8 +1188,8 @@ leaves the current mode unknown for Guarded, even if the first choice or the req
 At launch and on `/clear`, a successful `session/set_config_option` reply to Guarded's switch must itself report a
 listed asking mode as `currentValue` in its returned `configOptions`. Even if the agent opened in an asking mode, a bare
 `{}`, a missing mode option or an unconfirmed asking mode fails setup. After an RPC error, setup can continue only if
-the agent is already in a listed asking mode. If lost output cuts a clear short before the reply arrives, R-BWGME
-applies. An asking mode reported at opening still counts unless a later report displaced it.
+the agent is already in a listed asking mode. If lost output cuts a Guarded clear short after the new conversation
+opened, the run fails unconditionally (R-BWGME), even if an asking mode was reported before the gap.
 
 If Guarded cannot be established, the run fails before its first turn (R-N0Z5E). The error names the agent's mode when
 known and says that a YOLO launch runs it in that mode. The launch sends neither the initial prompt (R-JE2Q9) nor the
@@ -1206,9 +1206,11 @@ once the run is ready. A failed start keeps no latch.
 A conversation clear (R-BWGME) of a Guarded launch applies the asking mode to the new conversation before anything else
 is sent to it. When that fails the same way, the run fails the same way: nothing more reaches the agent, and the error
 names the mode the new conversation runs in. So does a Guarded clear whose new conversation the agent reports switched
-to a mode that does not ask while its model or effort were being set, whether that setup ends or lost output cuts it
-short: no prompt held for it is sent. The latch is the run's: a clear neither sets nor clears it, and a report that
-repeats the mode already recorded is no switch and latches nothing.
+to a mode that does not ask while its model or effort were being set: no prompt held for it is sent. A Guarded clear
+whose setup after opening is cut short by lost output (whether during Guarded's switch or while carried model or effort
+are being set, even if an asking mode was reported before the gap) also fails the run with no held prompt sent, with an
+error stating that output was lost while Guarded setup was unconfirmed. The latch is the run's: a clear neither sets nor
+clears it, and a report that repeats the mode already recorded is no switch and latches nothing.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_that_cannot_be_guarded_fails_the_run,
@@ -1218,7 +1220,9 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::guarded_reads_the_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_keeps_the_runs_yolo_latch,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_repeated_report_of_the_mode_a_conversation_opened_in_latches_nothing,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_cut_short_by_lost_output_fails_whatever_mode_was_reported,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_refuses_an_asking_mode_id_named_as_a_bypass,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_clear_cannot_forget_a_saved_loss_of_guarded,
 test:crates/farhelm-supervisor/src/direct_agent/antigravity.rs::guarded_is_the_auto_mode_and_bypass_modes_latch_yolo,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::switching_to_an_unrestricted_mode_latches_yolo,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_supervisor_restart_can_only_clear_the_yolo_latch,
@@ -1278,12 +1282,11 @@ viewer replacement for the failed attempt.
 
 Output lost while a clear runs (R-2G0T3) ends it where it stood, unless the request the clear waits for had not yet been
 handed to the agent, whose answer the lost output cannot have held: before the agent named a conversation, the old one
-goes on, with a warning; after, the new one goes on with a warning that its model or effort may not be the old ones,
-unless Guarded was not yet confirmed and the new conversation is not already in an asking mode, or the agent reported it
-switched to a mode that does not ask, either of which fails the run (R-3CZP5). The answer the clear waits for, as the
-first whole line after lost output, is still read (R-2G0T3). A clear request or setup step lost to a broken stdin
-(R-650Q4) ends the clear the same way, without failing the run, since nothing can reach the agent any more, and drops
-the prompts held for it, each with a warning.
+goes on, with a warning; after, a Guarded launch fails the run unconditionally (R-3CZP5) and sends no held prompt, while
+a non-Guarded launch goes on with a warning that its model or effort may not be the old ones. The answer the clear waits
+for, as the first whole line after lost output, is still read (R-2G0T3). A clear request or setup step lost to a broken
+stdin (R-650Q4) ends the clear the same way, without failing the run, since nothing can reach the agent any more, and
+drops the prompts held for it, each with a warning.
 
 The request is written ahead like a prompt (R-650Q4), and a clear in progress is saved in the checkpoint (from format 2
 on, R-AE47K), so a supervisor that adopts the host mid-clear finishes it.
@@ -1314,6 +1317,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restar
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_the_agent_does_not_complete_keeps_the_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::output_lost_while_clearing_never_leaves_it_half_done,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_cut_short_by_lost_output_fails_whatever_mode_was_reported,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_agent_ending_while_clearing_is_an_ordinary_end,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_clear_finishes_where_the_saved_one_stood,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
@@ -1323,6 +1327,7 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_cleared_conv
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_that_does_not_happen_keeps_the_transcript_and_its_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_the_host_discards_ends_in_the_old_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_before_the_clear_reaches_the_agent_keeps_the_clear,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_adopted_clear_setup_unwritten_through_a_gap_keeps_waiting,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_whole_message_right_after_a_gap_is_kept,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clears_setup_is_told_apart_from_other_protocol_messages,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_to_a_conversation_farhelm_cannot_record_keeps_the_old_one,

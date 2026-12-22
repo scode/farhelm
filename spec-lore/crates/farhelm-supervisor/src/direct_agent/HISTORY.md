@@ -348,6 +348,12 @@ cited rule; nothing here is a current rule.
   reports now need deduplication after opening too, and the model and effort rules for inferring and saving a setting
   don't apply to permission modes.
 
+- 2026-12-22 (R-BWGME, R-3CZP5): Lost output that cuts a Guarded clear short after its new conversation opened now
+  always fails the run, whatever mode was reported before. From 2026-12-11 the clear went on, and sent the prompts held
+  for it, if the agent had reported an asking mode before the loss. The lost output could have held a refused switch or
+  a change to a mode that does not ask, so that report proved nothing about the mode the prompts would run in. The
+  maintainer confirmed failing the run during triage of `trailing-guarded-clear-gap-releases-prompts`.
+
 ## Sent recordings
 
 - 2026-12-21 (R-AE47K): Format 6 keeps a waiting prompt's recording list in frozen driver state so taking the prompt

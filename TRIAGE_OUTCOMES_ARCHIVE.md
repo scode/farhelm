@@ -60557,3 +60557,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   `plans/queue/slash-click-reconnect-presentation.md`. Change `tkxxlpuy`, bookmark
   `plan/slash-menu-click-unshown-frame/01-slash-click-presented`,
   [#5971](https://github.com/scode/farhelm/pull/5971/changes).
+
+## trailing-guarded-clear-gap-releases-prompts.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on `main` (`649b5362`) by source inspection (updated for `#5860`'s `session/set_config_option`
+  mode flow and `#5616`'s `on_dropped`). `clear_cut_short`
+  (`crates/farhelm-supervisor/src/direct_agent/acp.rs:2980-3018`) drops unanswered Guarded mode-switch and startup
+  setting calls on an output gap during `/clear` and moves to `Ready` releasing held prompts whenever a pre-gap
+  `current_mode_is_guarded()` report existed, unlike initial startup which fails closed on any output gap.
+- Decision: Maintainer chose "Fail closed on Guarded `/clear` gaps (#16) & record `rawInput`/`_meta` rationale in spec
+  (#24)" on Q7 (`fix spec+code` for this item): fail closed on Guarded `/clear` setup cut short by lost output, matching
+  startup's `on_gap` behavior, and update `R-BWGME` / `R-3CZP5`.
+- Completion criteria: Update `AcpDriver::clear_cut_short` (`crates/farhelm-supervisor/src/direct_agent/acp.rs`) so a
+  Guarded `/clear` cut short by an output gap or dropped non-notification reply fails closed instead of moving to
+  `Ready` and releasing held prompts, update `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-BWGME` and
+  `R-3CZP5`), and update/add unit tests in `acp/tests.rs` (replacing
+  `a_guarded_clear_keeps_an_asking_mode_reported_before_a_gap`).
+- Execution: Fixed as decided. Change `llvwnqmo`, bookmark
+  `plan/guarded-clear-gap-fail-closed/01-guarded-clear-fail-closed`,
+  [#5964](https://github.com/scode/farhelm/pull/5964/changes).

@@ -44,10 +44,6 @@ consequences.
   while OSC 8 disclosure/opening uses lenient `web_target(_, false)` and printed links allow >4096-byte URLs that
   normalize shorter, letting remote loopback links bypass Mac locality refusal and open locally even on Cmd-click.
 
-- [`trailing-guarded-clear-gap-releases-prompts.md`](trailing-guarded-clear-gap-releases-prompts.md) — An output gap
-  during a Guarded Antigravity (ACP) `/clear` can release held prompts without confirming `session/set_mode` or noticing
-  a lost mode switch (borderline `highest`/`high`).
-
 - [`trailing-acp-gap-keeps-stale-tool-actions.md`](trailing-acp-gap-keeps-stale-tool-actions.md) — `AcpDriver::on_gap`
   leaves pre-gap running `CallRef` entries and `CallAction` details intact in `AcpState::calls` and ignores calls
   started inside the gap, letting post-gap permission requests reuse stale actions or empty details before Allow.
