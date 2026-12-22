@@ -272,3 +272,48 @@ checks.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-22 (claim e9e77b).
+
+### What this is about
+
+In a Guarded Antigravity (ACP) session, `/clear` opens a new conversation and puts it into a mode that asks before
+acting. If some of the agent's output is lost after the new conversation opens but before that setup finishes, Farhelm
+trusts the last mode the agent had reported and sends the prompts waiting for the new conversation. The lost output
+could have said that the switch was refused, or that the agent had left that mode, so a prompt could run without
+approvals in a session started as Guarded. This stays so until the fix lands. It is rare, and no real agent is known to
+have hit it. At triage you decided that the session should fail instead, as it already does when output is lost while it
+starts.
+
+### Where it stands
+
+That is built, reviewed and pushed as a draft PR (#5964), and nothing about the behavior is open. With the change, the
+session shows this new error and takes no more prompts, and each waiting prompt is dropped with a warning. The user can
+go on with Replace, or with Restart where the session offers it, which the error does not mention:
+
+> Some of the agent's output was lost while the new conversation was set up, so Farhelm could not confirm that it is
+> Guarded. No prompts will be sent to it.
+
+Because that is new text for users, the plan has to pass the user-facing wording review before delivery. That review may
+only run on Gemini 4 Neon through the Antigravity command-line tool, and the tool is not signed in on the machine this
+executor runs on. Signing it in needs your account, and the review's rules forbid using another model instead. So this
+one check has not run.
+
+### The question
+
+May this plan be delivered without the wording review, with you accepting the error text above as it is or giving
+different words? The first and third options below are exceptions to a required review, so they need your own answer.
+
+- **Accept the text, or reword it here (recommended).** It is two short sentences, quoted in full above, and this lets
+  the fix go ahead without the sign-in. The cost is that nobody checks them against the written wording rules unless you
+  do, and this plan becomes an exception to a required review.
+- **Keep the review, and sign the Antigravity tool in on the executor machines first.** The next executor then runs it
+  and delivers. This also helps later plans: any plan that adds or changes text in the app stops at the same point on a
+  machine without that sign-in. The cost is that this fix, for a rare case, waits for it.
+- **Allow another model for this one review.** The text still gets an independent check against the wording rules, with
+  no sign-in needed. The cost is an exception to the rule that no other model may do this review.
+
+If you accept the text, all that remains is to write the report and deliver the plan. If you give different words, the
+next executor first puts them in the PR and reruns the affected tests.
