@@ -426,6 +426,17 @@ consequences.
   `theme.rs:785`) stays dark (`#1b2130` from `LIGHT.fg_0`) on the dark `#282c34` terminal background in Light appearance
   (~1.15:1 contrast).
 
+- [`trailing-cancelled-sandbox-inline-ghost-tab-stop.md`](trailing-cancelled-sandbox-inline-ghost-tab-stop.md) —
+  `Launcher::sandbox_inline` (`launcher/view/sandbox_question.rs:188-192`) omits `.filter(|inline| inline.is_open(cx))`,
+  so cancelling the launcher's inline sandbox creation prompt leaves a ghost `"Creation confirmation"` tab stop in Tab
+  order and swallows subsequent `apply_batch` refusal alerts (`R-0GZCQ`; borderline `high`/`other`).
+
+- [`trailing-scrollable-question-drawn-bounds-clipping.md`](trailing-scrollable-question-drawn-bounds-clipping.md) —
+  `scrollable_question` / `focus::fully_clipped` (`launcher/view/sandbox_question.rs:198-213`, `focus.rs:1264-1287`)
+  checks drawn bounds rather than shown frames and checks only full clipping, letting a fast double Enter/Space (or
+  End/PageDown + Enter) or a 1 px partially visible button confirm a billed sandbox before it is shown (`R-TS3VJ`,
+  `R-G9KB0`; borderline `high`/`other`, elevated from reviewer's `other`).
+
 ## Other: correctness, diagnostics, cleanup, or convenience
 
 - [`trailing-r-pryfd-summary-omits-warning-fields.md`](trailing-r-pryfd-summary-omits-warning-fields.md) — Spec text:
@@ -1310,3 +1321,44 @@ consequences.
   `DirectAgentView::header_state` and `shows_ready_cue` (`direct_agent/view.rs:5811-5873`) check `operation()` only
   inside `if let Some(turn)`, showing green `● Ready` (and `● Agent ready`) when a permission request is pending with no
   active turn (`R-0STE1`, `R-7SXR6`).
+
+- [`trailing-recipe-choice-help-flattens-host-sentence.md`](trailing-recipe-choice-help-flattens-host-sentence.md) —
+  `tensorlake_add::recipe_choice_help` (`environment_ui.rs:216-222`) flattens `HostSentence` via `.accessible_name()`
+  for `HoverHelp::tooltip` (`hosts/add/tensorlake.rs:598`), dropping LRI/PDI direction isolation (`R-95RYK`, `R-V21EK`,
+  `R-N9C6S`).
+
+- [`trailing-proto-direct-agent-manifest-omits-r-mc1dx.md`](trailing-proto-direct-agent-manifest-omits-r-mc1dx.md) —
+  Spec manifest: `crates/farhelm-proto/src/direct_agent/CONTRACT.md` omits `implements_rules = ["R-MC1DX"]` despite
+  enforcing the 10-minute (`600_000` ms) voice recording cap (`DIRECT_AGENT_MAX_RECORDING_MS`).
+
+- [`trailing-slash-command-folds-prefix-into-recording.md`](trailing-slash-command-folds-prefix-into-recording.md) —
+  Choosing an advertised slash command (`send_prompt`), Tab-completing (`complete_slash`), or running `Run::Fill`
+  (`direct_agent/view.rs:3268-3275,4343-4353,4534-4556`) while a slash-prefixed voice preamble is in the draft keeps its
+  prefix `instruction` range via `follow_instructions`, folding part of the command into the voice recording drawer
+  (`R-MQKCY`, `R-04EA0`).
+
+- [`trailing-folded-title-ignores-named-by-parent.md`](trailing-folded-title-ignores-named-by-parent.md) —
+  `HostSentence::folded_title` (`host_text.rs:777-782`) ignores `self.named_by_parent` on truncation, emitting duplicate
+  nested `Role::Label` nodes on narrow folded or waiting voice recording rows.
+
+- [`trailing-prompt-parts-misses-crlf-after-instruction.md`](trailing-prompt-parts-misses-crlf-after-instruction.md) —
+  `prompt_parts` (`direct_agent/transcript.rs:2051-2055`) strips `'\n'` but not `"\r\n"` after a folded voice
+  instruction, adding a spurious blank leading prompt row on CRLF text.
+
+- [`trailing-waiting-prompt-constant-recording-element-id.md`](trailing-waiting-prompt-constant-recording-element-id.md)
+  — `DirectAgentView::waiting_prompt` (`direct_agent/view.rs:6909`) constructs `HostSentence::new("recording")` with a
+  constant `ElementId`, colliding across simultaneous queued or sending voice-only prompts (`R-SAMRN`).
+
+- [`trailing-transcript-links-folded-at-not-cleared.md`](trailing-transcript-links-folded-at-not-cleared.md) —
+  `TranscriptLinks::folded_at` (`direct_agent/links.rs:835-925`) is not cleared in `moved()`, `left()`, `went_inert()`,
+  or empty `drawn()`, keeping revealed links unclickable and tooltips hidden after leaving a toggled row (`R-Z6HX9`,
+  `R-NFHM0`).
+
+- [`trailing-inline-markdown-unclosed-link-whitespace-break.md`](trailing-inline-markdown-unclosed-link-whitespace-break.md)
+  — `transcript::inline` (`direct_agent/transcript.rs:2292-2304`) executes `break;` after narrowing an unclosed
+  `[label](...` to whitespace, dropping later Markdown/links on the line and stripping `literal_link` protection from
+  later unfinished/unsupported links (`R-Z6HX9`).
+
+- [`trailing-links-linked-adjacent-label-touching-skips-path.md`](trailing-links-linked-adjacent-label-touching-skips-path.md)
+  — `links::linked` (`direct_agent/links.rs:176-192`) checks containment only on the first touching Markdown label,
+  skipping path shortening inside a second adjacent label when the first ends in a delimiter.
