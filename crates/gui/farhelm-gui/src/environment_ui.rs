@@ -24,8 +24,11 @@ use farhelm_proto::tensorlake::{Settings, SshKeyStatus};
 use farhelm_proto::ui_channel::HostView;
 use farhelm_proto::{LaunchTarget, LifecycleDirection, Place, ProviderKind, SuspendCause};
 
+use gpui::{ElementId, SharedString};
+
 use crate::assets::Icon;
-use crate::host_text::{HostSentence, HostText};
+use crate::components::HoverHelp;
+use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::identity::display_name;
 use crate::local_time::{self, Zone};
 
@@ -71,7 +74,7 @@ pub(crate) fn read_launch_availability(
 
 /// What the user must fix before an account can be used: the app's words, then the helm's reason when it gave one. It
 /// is kept in parts because the reason is host text. Where it is drawn it needs its own direction isolate, while an
-/// option label or an accessible name takes the escaped words alone.
+/// accessible name takes the escaped words alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Remedy {
     words: &'static str,
@@ -80,7 +83,7 @@ pub struct Remedy {
 
 impl Remedy {
     /// The app's own words, with nothing from the helm.
-    fn app(words: &'static str) -> Self {
+    pub(crate) const fn app(words: &'static str) -> Self {
         Self {
             words,
             reason: None,
@@ -102,11 +105,6 @@ impl Remedy {
             Some(reason) => sentence.host(reason),
             None => sentence,
         }
-    }
-
-    /// The words escaped, for option labels and accessible names.
-    pub(crate) fn escaped(&self) -> String {
-        self.sentence("remedy").accessible_name().to_string()
     }
 }
 
@@ -901,18 +899,20 @@ impl ProviderUi {
     /// recipe itself lacks. A Tensorlake sandbox needs an API key, Farhelm's local SSH key and a built snapshot ("No
     /// snapshot yet"); a container place builds a missing image on first launch, so Podman needs nothing more.
     ///
-    /// `account` is the Tensorlake account as the launcher read it, or the words for why it has none yet (its read is
-    /// still out, or the read's own failure), which a provider that needs it gives as its reason. Whether the user has
-    /// registered the key with the account cannot be read from here, so it never refuses (R-DHHS2: "Farhelm cannot
-    /// check registration"); the launcher's note says so instead ([`ProviderUi::registration_note`]).
+    /// `account` is the Tensorlake account as the launcher read it, or why it has none yet (its read is still out, or the
+    /// read's own failure), which a provider that needs it gives as its reason. That and the key's unavailable reason can
+    /// hold the helm's words, so the refusal is a [`Line`] that keeps them as host text until it is drawn or announced.
+    /// Whether the user has registered the key with the account cannot be read from here, so it never refuses (R-DHHS2:
+    /// "Farhelm cannot check registration"); the launcher's note says so instead ([`ProviderUi::registration_note`]).
     pub(crate) fn recipe_refusal(
         self,
         recipe: &RecipeView,
-        account: Result<&LaunchAvailability, &str>,
-    ) -> Option<String> {
+        account: Result<&LaunchAvailability, &Remedy>,
+    ) -> Option<Line> {
         self.creation_refusal(recipe)
+            .map(Line::from)
             .or_else(|| self.account_refusal(account))
-            .or_else(|| self.artifact_refusal(recipe))
+            .or_else(|| self.artifact_refusal(recipe).map(Line::from))
     }
 
     /// Whether entering this provider's Runs on segment may choose `recipe`: what [`ProviderUi::recipe_refusal`] says
@@ -936,17 +936,15 @@ impl ProviderUi {
     }
 
     /// What this provider's account must hold before the launcher creates anything there. A sandbox needs the
-    /// account's API key and Farhelm's own SSH key, in that order; the key's unavailable reason is the helm's, so it is
-    /// written escaped, as a host value. A container needs no account, so it never waits for the account's read.
-    fn account_refusal(self, account: Result<&LaunchAvailability, &str>) -> Option<String> {
+    /// account's API key and Farhelm's own SSH key, in that order. A container needs no account, so it never waits for
+    /// the account's read.
+    fn account_refusal(self, account: Result<&LaunchAvailability, &Remedy>) -> Option<Line> {
         match self.0 {
-            ProviderKind::Tensorlake => {
-                let account = match account {
-                    Ok(account) => account,
-                    Err(reason) => return Some(reason.to_owned()),
-                };
-                account.refusal.as_ref().map(Remedy::escaped)
+            ProviderKind::Tensorlake => match account {
+                Ok(account) => account.refusal.as_ref(),
+                Err(reason) => Some(reason),
             }
+            .map(|remedy| remedy.sentence("account-refusal").into()),
             ProviderKind::Podman => None,
         }
     }
@@ -1006,7 +1004,7 @@ impl ProviderUi {
     }
 
     /// New sandbox keeps the cube on disabled rows too, but a dormant size would suggest a
-    /// container image could run there. New container lists only names.
+    /// container image could run there. New container's rows have no mark or size.
     pub(crate) fn recipe_listing(self, recipe: &RecipeView) -> Option<RecipeListing> {
         match self.0 {
             ProviderKind::Tensorlake => Some(RecipeListing {
@@ -1648,6 +1646,48 @@ pub(crate) fn skip_session_confirmations_help() -> &'static str {
              Other prompts (YOLO mode, hosts, trash, and config imports) aren't affected."
         }
     }
+}
+
+/// A recipe as a choice names it: its name, then its display label in parentheses if it has one. The name comes first
+/// because it is what identifies the recipe, and two recipes may share a label. A choice too long for its control is cut
+/// from its end: whatever the caller puts after these words (a size, a reason) goes first, then the label, and the name
+/// last, which is why the choice's help repeats all of it ([`recipe_choice_help`]). The label is free text, so it is a
+/// host part of its own.
+pub(crate) fn recipe_words(id: impl Into<SharedString>, recipe: &RecipeView) -> HostSentence {
+    let words = HostSentence::new(ElementId::Name(id.into()))
+        .host(&HostText::from_host(recipe.name.as_str()));
+    match recipe.label.as_deref() {
+        Some(label) => words.text(" (").host(&HostText::from_host(label)).text(")"),
+        None => words,
+    }
+}
+
+/// Hover help for a recipe choice: `help`, after everything the choice says when the recipe has a label, since a long
+/// label can push the end of the choice out of view. `shown` is the choice's own sentence, its size included, and
+/// `refusal` the reason drawn after it when it cannot be chosen.
+pub(crate) fn recipe_choice_help(
+    id: &str,
+    recipe: &RecipeView,
+    shown: &HostSentence,
+    refusal: Option<&Line>,
+    help: impl Into<SharedString>,
+) -> HoverHelp {
+    if recipe.label.is_none() {
+        return HoverHelp::tooltip(help);
+    }
+    let shown = shown.clone().with_id(ElementId::Name(
+        format!("{id}-help-recipe-{}", recipe.name).into(),
+    ));
+    HoverHelp::paragraphs([
+        match refusal {
+            Some(reason) => shown.text(" · ").line(reason),
+            None => shown,
+        },
+        HostSentence::new(ElementId::Name(
+            format!("{id}-help-words-{}", recipe.name).into(),
+        ))
+        .text(help),
+    ])
 }
 
 /// A recipe can support a provider even when there are no eligible hosts.

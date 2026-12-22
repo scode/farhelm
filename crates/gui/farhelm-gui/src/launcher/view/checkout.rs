@@ -63,7 +63,7 @@ use super::{ADDRESS_HEIGHT, Launcher, SourceConsent, field_label, help_line, hel
 use crate::assets::Icon;
 use crate::components::{HoverHelp, OptionRow, Role, TextInputEvent, TextInputState, Vertical};
 use crate::focus::Mark;
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText, Line};
 use crate::launcher::destination_rows::destination_choice;
 use crate::launcher::draft::{
     AgentChoices, CommandChoices, DestinationKind, Field, Mode, Tab, checkout_label,
@@ -417,7 +417,7 @@ impl Launcher {
         // A quick launch's launcher is never drawn, so its preview is asked for here rather than while drawing.
         self.follow_preview(cx);
         // Compared with the launcher's own constant, never with helm words: a reworded reason must reword the constant.
-        if matches!(self.refusal(cx), Some(super::Refusal(words)) if words == WAIT_FOR_PREVIEW)
+        if matches!(self.refusal(cx), Some(super::Refusal(words)) if words == Line::from(WAIT_FOR_PREVIEW))
             && self.checkout_preview(cx) == Preview::Waiting
             && let Some(key) = self.preview_key(cx)
         {

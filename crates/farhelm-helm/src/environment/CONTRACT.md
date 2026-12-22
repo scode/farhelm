@@ -255,6 +255,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   source.
 - R-1FPMZ: Recipe `POST` creates (409 for an existing name), `PUT /{name}` updates (404 for a missing one), and no route
   renames; there is no create-or-replace.
+- R-MGEX3: A recipe's display label is stored in its row and replaced by every save. A save without one clears it. A
+  label never enters a host row, launch, approval, credential delivery or build, and changing one makes nothing stale.
 - R-5ZPB9: A recipe `DELETE` checks, inside its own transaction, that no host row names the recipe, and refuses if one
   does.
 - R-469ZQ: The recipe Delete route refuses an unknown or used recipe from local state before admission and answers
@@ -1052,6 +1054,14 @@ Why: separate writers protect the records of billed resources (R-ZQ3JT).
 enforced_by:
 test:crates/farhelm-helm/src/environment/recipes_tests.rs::create_refuses_an_existing_name_and_invalid_input,
 test:crates/farhelm-helm/src/environment/recipes_tests.rs::routes_create_update_and_delete_with_distinct_refusals
+
+### R-MGEX3: Labels are display only
+
+Beyond R-3PHWN (only the name identifies a recipe): leaving the label out of a `PUT` is how a client clears it. An
+omitted size is different: a container-only recipe keeps the saved one (R-P15Y8). Rows saved before labels existed have
+none.
+
+enforced_by: test:crates/farhelm-helm/src/environment/recipes_tests.rs::labels_change_nothing_but_themselves, review
 
 ### R-5ZPB9: A used recipe cannot be deleted
 

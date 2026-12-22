@@ -1272,6 +1272,7 @@ fn scrub_secrets(tx: &Transaction<'_>) -> anyhow::Result<()> {
 /// A recipe without its named token references; API endpoint base URLs stay.
 fn recipe_without_token_names(recipe: Recipe) -> Recipe {
     let Recipe {
+        label,
         size,
         base,
         packages,
@@ -1281,6 +1282,7 @@ fn recipe_without_token_names(recipe: Recipe) -> Recipe {
         tunnels,
     } = recipe;
     Recipe {
+        label,
         size,
         base,
         packages,
@@ -2434,6 +2436,7 @@ fn decode_recipes(conn: &Connection) -> Result<Vec<BundleRecipe>, ConfigBundleEr
             "a recipe in the bundle has a name that is not valid",
         )?;
         let Recipe {
+            label,
             size,
             base,
             packages,
@@ -2444,6 +2447,7 @@ fn decode_recipes(conn: &Connection) -> Result<Vec<BundleRecipe>, ConfigBundleEr
         } = refuse(serde_json::from_str(&json), UNREADABLE)?;
         let spec = refuse(
             Recipe::saved(RecipeSave {
+                label,
                 size,
                 base,
                 packages,
@@ -4397,6 +4401,68 @@ mod tests {
         ] {
             let invalid = rewrite(&bundle.bytes, |conn, _| {
                 assert_eq!(conn.execute(edit, []).unwrap(), 1);
+            });
+            let error = refusal(load(&target, &invalid).await);
+            assert!(
+                error
+                    .to_string()
+                    .contains("a recipe in the bundle is not valid"),
+                "{error}"
+            );
+        }
+    }
+
+    /// Specifies: a recipe's label survives an export and import with and
+    /// without credentials, a recipe without one arrives without one, and a
+    /// bundle whose label breaks the live rules is refused whole.
+    /// Why: scrubbing and import each rebuild the recipe field by field, and
+    /// a dropped label would only show as a description the user has to type
+    /// again on the new machine. Bundles written before labels existed carry
+    /// no such field.
+    #[farhelm_testtrace::test]
+    async fn bundles_carry_recipe_labels() {
+        let (_source_dir, source) = store().await;
+        populate_source(&source);
+        exec(
+            &source,
+            "INSERT INTO tensorlake_recipes (name, spec_json, created_at, updated_at)
+                 SELECT 'old', spec_json, created_at, updated_at FROM tensorlake_recipes WHERE name = 'web';
+             UPDATE tensorlake_recipes SET spec_json = json_set(spec_json, '$.label', 'Web tools') WHERE name = 'web';",
+        );
+        for include_credentials in [false, true] {
+            let bundle = source
+                .export_config_bundle(ExportConfigRequest {
+                    include_credentials,
+                    include_ssh_host_tunnels: false,
+                })
+                .await
+                .unwrap();
+            let (_dir, target) = store().await;
+            import(&target, &bundle.bytes).await;
+            let labels: Vec<_> = target
+                .tensorlake_recipes()
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|(name, recipe)| (name, recipe.label))
+                .collect();
+            assert_eq!(
+                labels,
+                [
+                    ("old".to_owned(), None),
+                    ("web".to_owned(), Some("Web tools".to_owned()))
+                ],
+                "with credentials: {include_credentials}"
+            );
+            let invalid = rewrite(&bundle.bytes, |conn, _| {
+                let changed = conn
+                    .execute(
+                        "UPDATE tensorlake_recipes SET spec_json = json_set(spec_json, '$.label', 'two' || char(10) || 'lines') \
+                         WHERE name = 'web'",
+                        [],
+                    )
+                    .unwrap();
+                assert_eq!(changed, 1);
             });
             let error = refusal(load(&target, &invalid).await);
             assert!(

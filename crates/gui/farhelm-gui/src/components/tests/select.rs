@@ -13,6 +13,8 @@ use gpui::{
 
 use crate::components::{Button, HoverHelp, Role, Select, SelectOption};
 use crate::focus::{Mark, TabReach};
+use crate::host_text::tests::{painted_words, paints_isolated};
+use crate::host_text::{HostSentence, HostText};
 use crate::layers::{self, Dialog};
 use crate::test_support::{bounds, check, click, focused_id, frame, keys, open, redraw};
 
@@ -880,4 +882,63 @@ fn a_long_select_list_is_capped_at_the_window_and_keeps_its_focus_in_view(cx: &m
     assert_eq!(focused_id(cx).as_deref(), Some("hours-option-0"));
     let first = bounds(cx, "hours-option-0");
     assert!(inside(first), "00:00 {first:?} shows whole in {list:?}");
+}
+
+/// Why this matters: the launcher's reasons can quote a host (a failed Podman check's output, the account read's
+/// error), and such a reason used to reach the closed control as a string. Escaping it where it was drawn then either
+/// escaped it a second time or left the announced value holding the raw text, so what a screen reader said and what
+/// the screen showed differed, against R-07RYQ and R-3K9DF.
+///
+/// Specified: with the chosen option unavailable for a reason that is host text holding a right-to-left override, the
+/// closed control and the open list's row both paint the reason isolated and escaped exactly once, and the control's
+/// value is those same words, for a label of the app's own words and for one that holds a host's value.
+#[gpui::test]
+fn a_host_written_reason_is_drawn_and_announced_escaped_once(cx: &mut TestAppContext) {
+    const REASON: &str = "disk \u{202E}full";
+    const SHOWN: &str = "disk <U+202E>full";
+    let reason = || HostSentence::new("reason").host(&HostText::from_host(REASON));
+    let help = || HoverHelp::tooltip("A test option");
+    let cx = open(cx, move |_, _| {
+        let select = |id: &'static str, option: SelectOption| {
+            Select::new(id, "Recipe", help(), Role::ComboBox)
+                .options([option.unavailable(reason())])
+                .chosen("web")
+                .on_choose(|_, _, _| {})
+        };
+        let sentence = HostSentence::new("label").host(&HostText::from_host("web"));
+        div()
+            .w(px(480.))
+            .child(select("plain", SelectOption::new("web", "web", help())))
+            .child(select(
+                "spoofed",
+                SelectOption::sentence("web", sentence, help()),
+            ))
+            .into_any_element()
+    });
+    let lines = |cx: &mut VisualTestContext| -> Vec<String> {
+        frame(cx)
+            .iter()
+            .flat_map(|node| node.texts.iter().map(|text| text.text.to_string()))
+            .filter(|line| painted_words(line) == format!("web · {SHOWN}"))
+            .collect()
+    };
+    for id in ["plain", "spoofed"] {
+        let value = frame(cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(id))
+            .and_then(|node| node.value);
+        assert_eq!(
+            value.as_deref(),
+            Some(format!("web · {SHOWN}").as_str()),
+            "{id} is announced as it is drawn"
+        );
+    }
+    let closed = lines(cx);
+    assert_eq!(closed.len(), 2, "both closed controls: {closed:?}");
+    click(cx, "plain");
+    let listed = lines(cx);
+    assert_eq!(listed.len(), 3, "and the open list's row: {listed:?}");
+    for line in &listed {
+        assert!(paints_isolated(line, SHOWN), "isolated: {line:?}");
+    }
 }

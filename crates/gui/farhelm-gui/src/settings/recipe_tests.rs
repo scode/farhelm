@@ -52,6 +52,7 @@ pub(super) fn details(view: &RecipeView) -> farhelm_proto::TensorlakeRecipeDetai
 /// A recipe on `base` with `tunnels` tunnels and nothing built, so the list's wording can be checked without a window.
 pub(super) fn view(base: RecipeBase, tunnels: usize) -> RecipeView {
     RecipeView {
+        label: None,
         name: "rust-dev".into(),
         size: Some(RecipeSize {
             cpus: 4,

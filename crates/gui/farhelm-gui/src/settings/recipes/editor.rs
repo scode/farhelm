@@ -178,6 +178,17 @@ impl Input {
         Input::new(TextInputState::new(window, cx), text, window, cx)
     }
 
+    /// A one-row field that keeps a pasted line break, for text whose check must refuse one (the label, R-CC888).
+    /// [`Input::line`] would drop the break and save words the user never saw joined.
+    fn keeping_line_breaks(text: &str, window: &mut Window, cx: &mut Context<Editor>) -> Input {
+        Input::new(
+            TextInputState::new_keeping_line_breaks(window, cx),
+            text,
+            window,
+            cx,
+        )
+    }
+
     /// An agent endpoint shows its example URL only while the field is empty.
     fn placeholder(
         text: &str,
@@ -233,6 +244,8 @@ pub(crate) struct Editor {
     /// The draft as the editor opened it: what "unsaved changes" is measured against.
     baseline: Draft,
     name: Input,
+    /// The display label: the one part of a saved recipe's naming that stays editable.
+    label: Input,
     cpus: Input,
     memory_gb: Input,
     disk_gb: Input,
@@ -308,6 +321,7 @@ impl Editor {
             host,
             saved: existing.map(|view| view.name.clone()),
             choices: Choices::new(&baseline, window, cx),
+            label: Input::keeping_line_breaks(&baseline.label, window, cx),
             cpus: Input::line(&baseline.cpus, window, cx),
             memory_gb: Input::line(&baseline.memory_gb, window, cx),
             disk_gb: Input::line(&baseline.disk_gb, window, cx),
@@ -383,6 +397,7 @@ impl Editor {
         let codex = self.choices.drafted(Agent::Codex, cx);
         Draft {
             name: self.name.text(cx),
+            label: self.label.text(cx),
             saved_size: self.baseline.saved_size,
             cpus: self.cpus.text(cx),
             memory_gb: self.memory_gb.text(cx),
@@ -408,6 +423,7 @@ impl Editor {
     pub(in crate::settings) fn field(&self, id: &str) -> Option<&TextInputState> {
         let input = match id {
             "recipe-name" => &self.name,
+            "recipe-label" => &self.label,
             "recipe-cpus" => &self.cpus,
             "recipe-memory" => &self.memory_gb,
             "recipe-disk" => &self.disk_gb,
@@ -445,6 +461,7 @@ impl Editor {
     fn inputs(&self) -> impl Iterator<Item = &TextInputState> {
         [
             &self.name,
+            &self.label,
             &self.cpus,
             &self.memory_gb,
             &self.disk_gb,
@@ -1115,6 +1132,19 @@ impl Render for Editor {
             ))
             .child(choices::help(
                 "Can't be changed later. Hosts refer to their recipe by name. Lowercase letters, digits and hyphens.",
+                cx,
+            ))
+            .child(field(
+                "Label",
+                "recipe-label",
+                &self.label,
+                "A description you can change at any time",
+                false,
+                edited(&self.label, &self.baseline.label),
+                cx,
+            ))
+            .child(choices::help(
+                "Optional. Shown beside the name when you choose a recipe.",
                 cx,
             )));
         let base = self.draft(cx).recipe_base();

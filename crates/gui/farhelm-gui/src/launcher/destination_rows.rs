@@ -29,8 +29,10 @@ use crate::assets::Icon;
 use crate::components::{
     HoverHelp, MainAction, RadioGroup, RadioOption, Role, Select, SelectOption,
 };
-use crate::environment_ui::{LaunchAvailability, ProviderUi, RUNS_ON};
-use crate::host_text::{HostSentence, HostText};
+use crate::environment_ui::{
+    LaunchAvailability, ProviderUi, RUNS_ON, Remedy, recipe_choice_help, recipe_words,
+};
+use crate::host_text::{HostSentence, Line};
 use crate::hosts::identity::display_name;
 
 /// Whether the picker names a future template destination or must offer places ready to launch now.
@@ -45,7 +47,7 @@ pub(crate) enum PlacementMode<'a> {
         /// The container host the user last launched a new container on, preferred as New container's default.
         last_container_host: Option<i64>,
         /// Opening availability applies even when the catalog has no recipe to project.
-        account: Result<&'a LaunchAvailability, &'a str>,
+        account: Result<&'a LaunchAvailability, &'a Remedy>,
     },
 }
 
@@ -174,22 +176,24 @@ pub(crate) fn build_placement_controls(
         return controls;
     };
     let words = ProviderUi(target.provider());
-    let help = HoverHelp::tooltip("Software and credentials for the new container or sandbox.");
+    const RECIPE_HELP: &str = "Software and credentials for the new container or sandbox.";
+    let help = HoverHelp::tooltip(RECIPE_HELP);
     let options = recipes.iter().map(|recipe| {
         let (listing, refusal) = match mode {
-            PlacementMode::Authoring => (None, words.base_refusal(recipe)),
+            PlacementMode::Authoring => (None, words.base_refusal(recipe).map(Line::from)),
             PlacementMode::Launch { account, .. } => (
                 words.recipe_listing(recipe),
                 words.recipe_refusal(recipe, account),
             ),
         };
-        let mut label = HostSentence::new(format!("{prefix}-recipe-option"))
-            .host(&HostText::from_host(recipe.name.as_str()));
+        let id = format!("{prefix}-recipe-option");
+        let mut label = recipe_words(id.clone(), recipe);
         if let Some(size) = listing.as_ref().and_then(|listing| listing.size.as_ref()) {
             label = label.text(format!(" · {size}"));
         }
-        let mut option =
-            SelectOption::new(recipe.name.clone(), label.accessible_name(), help.clone());
+        // The value is the name alone, so a label can change under a chosen recipe without touching the choice.
+        let help = recipe_choice_help(&id, recipe, &label, refusal.as_ref(), RECIPE_HELP);
+        let mut option = SelectOption::sentence(recipe.name.clone(), label, help);
         if let Some(listing) = listing {
             option = option.mark(listing.mark);
         }
@@ -225,12 +229,9 @@ pub(crate) fn build_placement_controls(
             let mut label = HostSentence::new(format!("{prefix}-container-host-option"))
                 .host(&display_name(host));
             if let (PlacementMode::Authoring, Some(reason)) = (&mode, &reason) {
-                label = label
-                    .text(" · ")
-                    .host(&HostText::from_host(reason.as_str()));
+                label = label.text(" · ").line(reason);
             }
-            let option =
-                SelectOption::new(host.id.to_string(), label.accessible_name(), help.clone());
+            let option = SelectOption::sentence(host.id.to_string(), label, help.clone());
             match (&mode, reason) {
                 (PlacementMode::Launch { .. }, Some(reason)) => option.unavailable(reason),
                 _ => option,

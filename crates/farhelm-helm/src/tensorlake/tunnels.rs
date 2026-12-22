@@ -473,6 +473,7 @@ mod tests {
             .await
             .unwrap();
         let mut recipe = RecipeSave {
+            label: None,
             size: Some(RecipeSize {
                 cpus: 1,
                 memory_gb: 1,

@@ -9,6 +9,7 @@ use super::*;
 /// A saved recipe as the list hands it to the editor, with a Claude Code endpoint that names a saved credential.
 fn saved_view() -> RecipeView {
     RecipeView {
+        label: None,
         name: "rust-dev".into(),
         size: Some(RecipeSize {
             cpus: 4,
@@ -158,6 +159,38 @@ fn drafts_become_requests_or_local_refusals() {
         bad.to_save().is_err(),
         "custom bases still validate packages"
     );
+}
+
+/// A label is the one part of a saved recipe's naming the user may change, and an empty field is how they remove it.
+/// Specified: a saved label reopens as typed text and saves back; a typed label is sent without surrounding blanks; a
+/// blank field sends none; a label past the shared limit is a local refusal, and so is a line break or control
+/// character anywhere in the typed text, the edges included, which trimming alone would hide (R-CC888).
+#[test]
+fn labels_reopen_change_and_clear() {
+    let view = RecipeView {
+        label: Some("Web tools".into()),
+        ..saved_view()
+    };
+    let mut draft = Draft::from_view(&view);
+    assert_eq!(draft.label, "Web tools");
+    assert_eq!(draft.to_save().unwrap().label.as_deref(), Some("Web tools"));
+    draft.label = "  כלי פיתוח ".into();
+    assert_eq!(draft.to_save().unwrap().label.as_deref(), Some("כלי פיתוח"));
+    draft.label = "  ".into();
+    assert_eq!(draft.to_save().unwrap().label, None);
+    draft.label = "x".repeat(65);
+    assert!(draft.to_save().err().unwrap().contains("label"));
+    for typed in ["Web\ntools", "Web\t", "\u{85}Web", "Web\u{2028}", "\n"] {
+        draft.label = typed.into();
+        assert!(
+            draft
+                .to_save()
+                .err()
+                .unwrap_or_else(|| panic!("{typed:?} is refused"))
+                .contains("single line"),
+            "{typed:?}"
+        );
+    }
 }
 
 /// An unchanged edit of a custom base must not silently remove its next build's packages. Specified: managed Ubuntu,

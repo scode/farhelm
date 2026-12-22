@@ -18,7 +18,7 @@ use axum::{
 };
 use farhelm_proto::recipes::{
     CreateRecipe, EndpointSave, EndpointView, RecipeBase, RecipeSave, RecipeSize, RecipeView,
-    RecipesView, Tunnel, check_recipe, check_recipe_name,
+    RecipesView, Tunnel, check_recipe, check_recipe_name, recipe_label,
 };
 use rusqlite::{Connection, OptionalExtension as _};
 use serde::{Deserialize, Serialize};
@@ -158,6 +158,11 @@ pub(crate) struct ResolvedEndpoint {
 /// schema 107 strips both, and decoding ignores unknown fields regardless.
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Recipe {
+    /// Display text beside the name, normalized by [`recipe_label`]. Rows
+    /// written before labels existed have none. Nothing but the catalog's
+    /// readers may look at it: builds, hosts and credentials go by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) label: Option<String>,
     /// Only a container-only base may omit size. A Podman build ignores
     /// any saved choice, which survives a later switch back to Tensorlake.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -193,6 +198,7 @@ impl Recipe {
             resolve_endpoint(save.claude).map_err(|reason| format!("Claude Code: {reason}"))?;
         let codex = resolve_endpoint(save.codex).map_err(|reason| format!("Codex: {reason}"))?;
         Ok(Self {
+            label: save.label.as_deref().and_then(recipe_label),
             size: save.size,
             base: save.base,
             packages: save.packages,
@@ -219,6 +225,7 @@ impl Recipe {
         };
         RecipeView {
             name: name.to_string(),
+            label: self.label.clone(),
             size: self.size,
             base: self.base.clone(),
             packages: self.packages.clone(),
@@ -1316,6 +1323,7 @@ pub(crate) mod tests_support {
     /// A small valid Ubuntu recipe, with packages to witness layer preservation.
     pub(crate) fn save() -> RecipeSave {
         RecipeSave {
+            label: None,
             size: Some(RecipeSize {
                 cpus: 2,
                 memory_gb: 4,

@@ -17,6 +17,7 @@ use gpui::{
 use serde_json::json;
 
 use super::{SceneState, fleet, session_list_scene_preferring};
+use crate::host_text::tests::painted_words;
 use crate::launcher::draft::{DestinationKind, Tab};
 use crate::launcher::entry;
 use crate::launcher::environment_tests::{account, built_json, ready_key, recipe_json};
@@ -2884,7 +2885,7 @@ fn assert_unselected_sandbox_checkout(window: &Window) {
     let recipe_lines = texts_within(nodes, "launcher-recipe");
     assert!(
         recipe_lines.iter().any(|line| {
-            line.text.starts_with("Development") && !line.visible_bounds.is_empty()
+            painted_words(&line.text).starts_with("Development") && !line.visible_bounds.is_empty()
         }),
         "Managed checkout shows the Development sandbox recipe. Painted lines: {recipe_lines:?}"
     );

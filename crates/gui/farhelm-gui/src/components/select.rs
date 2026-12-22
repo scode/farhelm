@@ -54,8 +54,11 @@
 //! orchestrator chose "exactly" for the launcher's floating lists on 2026-11-14). The arrow keys wrap from the last
 //! option to the first, as in every menu here; the native menu stopped at the ends. The old "Choose a recipe"
 //! placeholder was also a disabled first entry of the list; here a placeholder shows in the closed control only.
-//! Typing a letter to jump to an option is not built. An option's label is the app's own words: a value a host wrote
-//! (a recipe or host name) needs a host-text label, which comes with the first select that shows one.
+//! Typing a letter to jump to an option is not built.
+//!
+//! An option's label is the app's own words ([`SelectOption::new`]) or a sentence that holds a host's value
+//! ([`SelectOption::sentence`]): a recipe's label can be right-to-left text, which drawn as part of a plain string would
+//! reorder the name and size beside it.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -70,6 +73,7 @@ use gpui::{
 use super::{Handler, HoverHelp, MainAction, MenuItem};
 use crate::assets::Icon;
 use crate::focus::{self, Mark};
+use crate::host_text::{HostSentence, Line};
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::theme::{self, metrics};
 
@@ -85,10 +89,11 @@ type OnChoose = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 #[derive(Clone)]
 pub struct SelectOption {
     value: SharedString,
-    label: SharedString,
+    /// The app's own words, or a sentence that holds a host's value ([`SelectOption::sentence`]).
+    label: Line,
     help: HoverHelp,
     /// Why it cannot be chosen, if it cannot.
-    unavailable: Option<SharedString>,
+    unavailable: Option<Line>,
     /// The mark drawn before its label, if any ([`SelectOption::mark`]).
     mark: Option<Icon>,
 }
@@ -103,10 +108,23 @@ impl SelectOption {
     ) -> Self {
         SelectOption {
             value: value.into(),
-            label: label.into(),
+            label: Line::App(label.into()),
             help,
             unavailable: None,
             mark: None,
+        }
+    }
+
+    /// [`SelectOption::new`] for a label that holds a host's value, drawn with each value isolated and escaped, in the
+    /// list and in the closed control. The option is announced by the sentence's accessible name.
+    pub(crate) fn sentence(
+        value: impl Into<SharedString>,
+        label: HostSentence,
+        help: HoverHelp,
+    ) -> Self {
+        SelectOption {
+            label: Line::Sentence(label),
+            ..SelectOption::new(value, "", help)
         }
     }
 
@@ -120,15 +138,23 @@ impl SelectOption {
     /// An option that cannot be chosen now, for `reason` ("Needs setup"): drawn dimmed with the reason after its label,
     /// reported with the reason as its description, and skipped by the arrow keys. It still shows in the closed
     /// control, with its reason, when it is the chosen one.
-    pub fn unavailable(mut self, reason: impl Into<SharedString>) -> Self {
+    ///
+    /// A reason that quotes a host (a container host's own command output) is a sentence with that part as host text,
+    /// so it is drawn isolated and announced in the same escaped spelling. Never pass such a reason as a string.
+    pub fn unavailable(mut self, reason: impl Into<Line>) -> Self {
         self.unavailable = Some(reason.into());
         self
     }
 
-    /// The words the closed control shows for this option: its label, and its reason when it is unavailable.
-    fn shown(&self) -> SharedString {
+    /// What the closed control shows for this option: its label, and its reason when it is unavailable. The control
+    /// draws it and announces its accessible text as the value.
+    fn shown(&self) -> Line {
         match &self.unavailable {
-            Some(reason) => format!("{} · {reason}", self.label).into(),
+            Some(reason) => self
+                .label
+                .clone()
+                .followed_by(&" · ".into())
+                .followed_by(reason),
             None => self.label.clone(),
         }
     }
@@ -417,8 +443,9 @@ impl RenderOnce for Select {
         let shown_mark = chosen_entry.and_then(|entry| entry.mark);
         let shown = chosen_entry
             .map(SelectOption::shown)
-            .or_else(|| self.placeholder.clone())
-            .unwrap_or_default();
+            .unwrap_or_else(|| Line::App(self.placeholder.clone().unwrap_or_default()));
+        let value = shown.accessible_text();
+        let shown_words = shown.label_element(ElementId::Name(format!("{}-shown", self.id).into()));
         let ring = enabled && focus::shows_ring(&focus, window, cx);
         let (height, pad_y, chevron) = match self.look {
             SelectLook::Standard => (MIN_HEIGHT, PAD.0, 14.),
@@ -432,7 +459,7 @@ impl RenderOnce for Select {
             .debug_selector(|| self.id.to_string())
             .role(self.role)
             .aria_label(self.label.clone())
-            .aria_value(shown.clone())
+            .aria_value(value)
             .aria_expanded(open.is_some())
             .w_full()
             .min_w_0()
@@ -462,7 +489,7 @@ impl RenderOnce for Select {
                         .text_color(theme::color(palette.fg_1)),
                 )
             })
-            .child(div().flex_1().min_w_0().truncate().child(shown))
+            .child(div().flex_1().min_w_0().truncate().child(shown_words))
             .child(
                 svg()
                     .path(Icon::ChevronDown.path())
@@ -695,14 +722,19 @@ impl Render for SelectList {
                     .tab_stop(entry.unavailable.is_none());
                 let is_chosen = chosen.as_ref() == Some(&entry.value);
                 let (list, value) = (list.clone(), entry.value.clone());
+                let (words, sentence) = match entry.label {
+                    Line::App(words) => (words, None),
+                    Line::Sentence(sentence) => (sentence.accessible_name(), Some(sentence)),
+                };
                 MenuItem::choice(
                     format!("{id}-option-{}", entry.value),
-                    entry.label,
+                    words,
                     entry.help,
                     Role::MenuListOption,
                     is_chosen,
                 )
                 .disabled(entry.unavailable.is_some())
+                .when_some(sentence, |item, sentence| item.drawn_label(sentence))
                 .when_some(entry.mark, |item, mark| item.mark(mark))
                 .when_some(entry.unavailable, |item, reason| item.suffix(reason))
                 .focus(&handle)

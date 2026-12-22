@@ -1033,6 +1033,82 @@ async fn recipe_delete_waits_for_registration_before_checking_for_users() {
     );
 }
 
+/// Spec: a label can be set, repeated on another recipe, changed and cleared
+/// (blank, or left out of the save) through the ordinary routes, trimmed on
+/// the way in. A save that changes only the label leaves the build state and
+/// the rest of the definition as they were, and a label that is not one short
+/// line is refused with 400.
+///
+/// Why: the name is what hosts, templates and builds refer to, so changing
+/// how a recipe is described must never look like a change to the recipe.
+/// Rows stored before labels existed have no such field and must still load.
+#[farhelm_testtrace::test]
+async fn labels_change_nothing_but_themselves() {
+    let harness = helm().await;
+    for name in ["web", "api"] {
+        tests_support::create(&harness.store, name).await;
+    }
+    let state = r#"{"snapshot":{"id":"snap123"},"builder_sandbox_id":"sbx456"}"#;
+    harness
+        .store
+        .conn()
+        .call("plant state", move |conn| {
+            conn.execute("UPDATE tensorlake_recipes SET state_json = ?1", [state])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let before = raw_row(&harness.store, "web").await;
+    assert!(
+        !before.0.contains("label"),
+        "premise: an unlabeled row has no label field, as rows stored before labels had none"
+    );
+    let put = async |name: &str, label: Option<&str>| {
+        let mut edit = save();
+        edit.label = label.map(str::to_owned);
+        let (status, body) = call(
+            &harness,
+            "PUT",
+            &format!("/api/tensorlake/recipes/{name}"),
+            Some(serde_json::to_string(&edit).unwrap()),
+        )
+        .await;
+        (status, body)
+    };
+    for (name, label, stored) in [
+        ("web", Some("  Shared tools "), Some("Shared tools")),
+        ("api", Some("Shared tools"), Some("Shared tools")),
+        ("web", Some("Web only"), Some("Web only")),
+        ("web", Some("  "), None),
+        ("web", Some("Back"), Some("Back")),
+        ("web", None, None),
+    ] {
+        let (status, body) = put(name, label).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let view: RecipeView = serde_json::from_str(&body).unwrap();
+        assert_eq!((view.name.as_str(), view.label.as_deref()), (name, stored));
+        assert_eq!(raw_row(&harness.store, name).await.1, state);
+    }
+    assert_eq!(
+        raw_row(&harness.store, "web").await,
+        before,
+        "clearing the label restores the row as it was"
+    );
+    let (_, body) = call(&harness, "GET", "/api/tensorlake/recipes", None).await;
+    let listed: RecipesView = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        listed
+            .recipes
+            .iter()
+            .map(|recipe| (recipe.name.as_str(), recipe.label.as_deref()))
+            .collect::<Vec<_>>(),
+        [("api", Some("Shared tools")), ("web", None)]
+    );
+    let (status, body) = put("web", Some("two\nlines")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(raw_row(&harness.store, "web").await, before);
+}
+
 /// Spec: POST creates (200 with the view) and refuses an existing name with
 /// 409; PUT updates (200) and answers 404 for a missing name without creating
 /// it; DELETE answers `{}` and then 404; GET lists by name.

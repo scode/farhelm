@@ -530,6 +530,18 @@ impl HostSentence {
         self
     }
 
+    /// Append another line's words, its host values still isolated and escaped once: a refusal's reason after the name of
+    /// what it refuses. Only the parts carry over, not the other sentence's id or links.
+    pub(crate) fn line(mut self, line: &Line) -> Self {
+        match line {
+            Line::App(words) => self.text(words.clone()),
+            Line::Sentence(sentence) => {
+                self.parts.extend(sentence.parts.iter().cloned());
+                self
+            }
+        }
+    }
+
     /// Append a host's value, drawn in the sentence's own face. For names and host-written prose.
     pub fn host(mut self, text: &HostText) -> Self {
         self.parts.push(Part::Host(text.clone()));
@@ -1235,6 +1247,26 @@ impl Line {
         match self {
             Line::App(words) => words.clone(),
             Line::Sentence(sentence) => sentence.accessible_name(),
+        }
+    }
+
+    /// This line and then `rest`, as one line. It stays the app's own words when both are, and is a sentence once
+    /// either holds a host value, so nothing has to flatten a host value into a string to put words beside it.
+    pub(crate) fn followed_by(self, rest: &Line) -> Line {
+        match (self, rest) {
+            (Line::App(words), Line::App(rest)) => Line::App(format!("{words}{rest}").into()),
+            (Line::App(words), Line::Sentence(rest)) => {
+                Line::Sentence(rest.clone().prepend_text(words))
+            }
+            (Line::Sentence(sentence), rest) => Line::Sentence(sentence.line(rest)),
+        }
+    }
+
+    /// The line to draw inside a control that already announces it, under `id` ([`HostSentence::label_element`]).
+    pub(crate) fn label_element(self, id: impl Into<ElementId>) -> gpui::AnyElement {
+        match self {
+            Line::App(words) => words.into_any_element(),
+            Line::Sentence(sentence) => sentence.with_id(id).label_element().into_any_element(),
         }
     }
 }

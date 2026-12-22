@@ -97,7 +97,7 @@ the environments-sandbox-sessions part.
   and has no Recipes back button.
 - R-QRKZW: Help under Name distinguishes the host name from the generated `farhelm-host-…` sandbox name. Recipe shows
   the base, package and tunnel counts, and size only for Tensorlake-capable bases. A container-only recipe stays
-  unavailable with its reason and no size.
+  unavailable with its reason and no size. Recipe choices show the optional display label alongside the immutable name.
 - R-HW2HV: Continue opens the setup confirmation **Create Tensorlake sandbox · `<Name>`** with size, numbered steps,
   Copy plan and a billing callout (contents in detail). The confirmation and Copy plan name the recipe and disclose
   permitted billed work, including any conditional build or preparation even if the current steps omit it. The summary

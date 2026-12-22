@@ -23,7 +23,8 @@
 //!   nothing the user did not touch, the credential choices included.
 
 use farhelm_proto::recipes::{
-    RecipeBase, RecipeSave, RecipeSize, RecipeView, check_recipe, check_size, parse_packages,
+    RecipeBase, RecipeSave, RecipeSize, RecipeView, check_recipe, check_recipe_label, check_size,
+    parse_packages, recipe_label,
 };
 
 use crate::components::tunnel::TunnelDraft;
@@ -46,6 +47,8 @@ pub(in crate::settings) enum Base {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::settings) struct Draft {
     pub(in crate::settings) name: String,
+    /// The display label as typed; blank means none.
+    pub(in crate::settings) label: String,
     /// The initial size can be absent even though the editor has filled in defaults. An unrelated
     /// edit to a container recipe must preserve that absence as well as any saved dormant size.
     pub(super) saved_size: Option<RecipeSize>,
@@ -79,6 +82,7 @@ impl Draft {
     pub(in crate::settings) fn new_recipe() -> Self {
         Self {
             name: String::new(),
+            label: String::new(),
             saved_size: None,
             cpus: DEFAULT_SIZE.cpus.to_string(),
             memory_gb: DEFAULT_SIZE.memory_gb.to_string(),
@@ -103,6 +107,7 @@ impl Draft {
     pub(in crate::settings) fn from_view(view: &RecipeView) -> Self {
         let mut draft = Self::new_recipe();
         draft.name = view.name.clone();
+        draft.label = view.label.clone().unwrap_or_default();
         draft.saved_size = view.size.filter(|size| check_size(*size).is_ok());
         if let Some(size) = draft.saved_size {
             draft.cpus = size.cpus.to_string();
@@ -192,7 +197,11 @@ impl Draft {
         } else {
             None
         };
+        // Before the trim below, which would take a line break or tab at the edge away from the check in
+        // `check_recipe` and save a label the helm refuses when it is sent as typed.
+        check_recipe_label(&self.label)?;
         let save = RecipeSave {
+            label: recipe_label(&self.label),
             size,
             base,
             packages: parse_packages(&self.packages),

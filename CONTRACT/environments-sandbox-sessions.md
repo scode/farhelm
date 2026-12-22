@@ -31,7 +31,7 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   reason and no size. For a missing snapshot, a separate Build snapshot or Retry action warns about billing, requires
   the saved API key and readable SSH key, and starts or joins the Settings operation only on explicit activation. Show
   the same progress, failure and Retry, with a path to Recipes when blocked. Never build on implicit submission, change
-  the target or launch on completion.
+  the target or launch on completion. Recipe choices show the optional display label alongside the immutable name.
 - R-DHHS2: Once Farhelm's SSH key exists, New sandbox shows the copyable key-registration command and says Farhelm
   cannot check registration.
 - R-8N38Y: A sandbox session launch never starts a missing software snapshot build; Add host keeps its build-if-missing

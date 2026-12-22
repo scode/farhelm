@@ -30,6 +30,8 @@ use super::view_tests::{
     click_in_body, draft, fixture_hosts, name_of, pick_host_menu_row, shown_refusal,
 };
 use crate::focus::Mark;
+use crate::host_text::tests::{painted_words, paints_isolated};
+use crate::session_list::host_rail::tests::hover_help;
 use crate::session_list::tests::painted;
 use crate::test_support::{self, any_open, focused_id, meta, settle};
 
@@ -171,6 +173,79 @@ fn sandbox_recipes_are_listed_with_their_mark_size_and_refusal(cx: &mut TestAppC
         cx.debug_bounds("launcher-recipe-option-plain-mark")
             .is_some()
     );
+}
+
+/// A label only describes a recipe: two may share one, and it can be right-to-left text. Choosing by it must still
+/// launch the recipe whose row was pressed, and it must not reorder the name before it or the size after it. Specified:
+/// with `ready` and `spare`, both built and both labeled in Hebrew, each row shows its name, then the label isolated in
+/// parentheses, then the size, and its help repeats all of that, since a long label can push the size out of view;
+/// choosing `spare` targets `spare`; the closed control then shows the same words; and a push that changes only the
+/// label redraws them with the target unchanged.
+#[gpui::test]
+fn labeled_recipes_are_chosen_by_name(cx: &mut TestAppContext) {
+    const LABEL: &str = "כלי פיתוח";
+    let (mut helm, cx) = opened(cx, &usable());
+    let push = |helm: &mut FakeHelm, label: &str| {
+        let upsert = ["ready", "spare"]
+            .map(|name| {
+                let mut value = built_json(name);
+                value["label"] = json!(label);
+                KeyedEntry {
+                    key: name.into(),
+                    value,
+                }
+            })
+            .into();
+        helm.push(CollectionChanges {
+            collection: Collection::Recipes,
+            meta: meta(&["ready", "spare"]),
+            upsert,
+            remove: vec!["plain".into()],
+        });
+    };
+    push(&mut helm, LABEL);
+    settle(cx);
+    pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+    assert_eq!(draft(cx).target, Some(sandbox("ready")));
+    test_support::click(cx, "launcher-recipe");
+    // The raw lines, not `painted`, which leaves out the isolates this test is about.
+    let lines: Vec<String> = test_support::frame(cx)
+        .iter()
+        .flat_map(|node| node.texts.iter().map(|text| text.text.to_string()))
+        .collect();
+    for (name, option) in [
+        ("ready", "launcher-recipe-option-ready"),
+        ("spare", "launcher-recipe-option-spare"),
+    ] {
+        let row = format!("{name} ({LABEL}) · 2 CPUs · 4 GB memory");
+        assert!(
+            lines
+                .iter()
+                .any(|line| painted_words(line) == row && paints_isolated(line, LABEL)),
+            "{row} in {lines:?}"
+        );
+        let help = hover_help(cx, option).unwrap_or_default();
+        assert!(painted_words(&help).starts_with(&row), "{row} in {help:?}");
+    }
+    test_support::click(cx, "launcher-recipe-option-spare");
+    assert_eq!(draft(cx).target, Some(sandbox("spare")));
+    let value = |cx: &mut VisualTestContext| {
+        test_support::frame(cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some("launcher-recipe"))
+            .and_then(|node| node.value.map(|value| value.to_string()))
+    };
+    assert_eq!(
+        value(cx),
+        Some(format!("spare ({LABEL}) · 2 CPUs · 4 GB memory"))
+    );
+    push(&mut helm, "Renamed");
+    settle(cx);
+    assert_eq!(
+        value(cx).as_deref(),
+        Some("spare (Renamed) · 2 CPUs · 4 GB memory")
+    );
+    assert_eq!(draft(cx).target, Some(sandbox("spare")));
 }
 
 /// R-DHHS2: "Once Farhelm's SSH key exists, New sandbox shows the copyable key-registration command and says Farhelm

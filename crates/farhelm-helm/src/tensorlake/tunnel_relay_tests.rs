@@ -384,6 +384,7 @@ impl RecipeFixture {
             .await
             .unwrap();
         let recipe = RecipeSave {
+            label: None,
             size: Some(RecipeSize {
                 cpus: 2,
                 memory_gb: 4,

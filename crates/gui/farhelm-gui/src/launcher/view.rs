@@ -80,7 +80,7 @@ use crate::components::{
     scroll_from_controls, scroll_handle, warn_badge,
 };
 use crate::focus::{self, Mark, ReturnTo};
-use crate::host_text::{self, HostSentence, HostText};
+use crate::host_text::{self, HostSentence, HostText, Line};
 use crate::hosts::identity::{display_name, phase};
 use crate::layers::{self, Dialog, DialogPlacement, LayerId, MainAction};
 use crate::operations::OpKey;
@@ -1334,26 +1334,26 @@ impl Launcher {
     /// launcher did: restarting then would quietly keep the session's old model while the field shows another.
     fn refusal(&self, cx: &App) -> Option<Refusal> {
         if crate::hosts::host_change_in_flight(cx) {
-            return Some(Refusal(launch::HOST_CHANGE_IN_FLIGHT.to_owned()));
+            return Some(Refusal(launch::HOST_CHANGE_IN_FLIGHT.into()));
         }
         if self.source_busy(cx) {
-            return Some(Refusal(SOURCE_BUSY.to_owned()));
+            return Some(Refusal(SOURCE_BUSY.into()));
         }
         if self.save_panel.is_some() {
-            return Some(Refusal(TEMPLATE_PANEL_OPEN.to_owned()));
+            return Some(Refusal(TEMPLATE_PANEL_OPEN.into()));
         }
         let hosts = self.hosts(cx);
         if let Some(reason) = self.custom_restart_refusal(cx) {
             return self
                 .draft
                 .host_refusal(&hosts)
-                .or_else(|| Some(Refusal(reason.to_owned())));
+                .or_else(|| Some(Refusal(reason.into())));
         }
         if matches!(self.draft.mode, Mode::RestartWith(_)) && self.model_pending(cx) {
             return self
                 .draft
                 .host_refusal(&hosts)
-                .or_else(|| Some(Refusal("Choose a model before restarting".to_owned())));
+                .or_else(|| Some(Refusal("Choose a model before restarting".into())));
         }
         let recipes = Recipes::for_draft(&self.draft, self.store.read(cx).collections());
         let target = Target {
@@ -1368,7 +1368,7 @@ impl Launcher {
             return self
                 .draft
                 .place_refusal(target)
-                .or_else(|| Some(Refusal(SELECT_REPOSITORY.to_owned())));
+                .or_else(|| Some(Refusal(SELECT_REPOSITORY.into())));
         }
         self.draft
             .launch_refusal(target, self.live_launch(cx).as_ref())
@@ -3074,7 +3074,10 @@ impl Render for Launcher {
         let registration_reason =
             unread_registration.and_then(|registration| registration.refusal(""));
         let alert = match (&refusal, &self.refusal_words(cx)) {
-            (Some(reason), _) if self.pressed && Some(reason.0.as_str()) != registration_reason => {
+            (Some(reason), _)
+                if self.pressed
+                    && Some(&reason.0) != registration_reason.map(Line::from).as_ref() =>
+            {
                 Some(reason.append_to(
                     HostSentence::new("launcher-refusal-words").text(format!("{lead} ")),
                 ))
@@ -3225,7 +3228,7 @@ impl Render for Launcher {
             palette.on_accent_dim
         };
         let help = match &refusal {
-            Some(Refusal(words)) => HoverHelp::tooltip(words.clone()),
+            Some(Refusal(words)) => HoverHelp::line(words.clone()),
             None => HoverHelp::tooltip(match self.draft.mode {
                 // The old stop-first wording while the agent works, so the help never contradicts "Stop and restart".
                 Mode::RestartWith(_) if self.source_working(cx) => {
