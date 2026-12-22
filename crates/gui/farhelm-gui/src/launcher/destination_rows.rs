@@ -20,7 +20,6 @@
 
 use farhelm_proto::LaunchTarget;
 use farhelm_proto::recipes::RecipeView;
-use farhelm_proto::tensorlake::Settings;
 use farhelm_proto::ui_channel::HostView;
 use gpui::{App, Window};
 
@@ -30,7 +29,7 @@ use crate::assets::Icon;
 use crate::components::{
     HoverHelp, MainAction, RadioGroup, RadioOption, Role, Select, SelectOption,
 };
-use crate::environment_ui::{ProviderUi, RUNS_ON};
+use crate::environment_ui::{LaunchAvailability, ProviderUi, RUNS_ON};
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity::display_name;
 
@@ -45,9 +44,8 @@ pub(crate) enum PlacementMode<'a> {
     Launch {
         /// The container host the user last launched a new container on, preferred as New container's default.
         last_container_host: Option<i64>,
-        /// The account as the launcher read it, or why it could not. The provider uses it to decide what it offers
-        /// and which recipes it refuses.
-        account: Result<&'a Settings, &'a str>,
+        /// Opening availability applies even when the catalog has no recipe to project.
+        account: Result<&'a LaunchAvailability, &'a str>,
     },
 }
 

@@ -645,7 +645,7 @@ async fn remote_macos_setup_update_crash_recovery_and_uninstall() {
         let response = service.probe(probe()).await.unwrap_or_else(|error| mac_fixture_failure("Mac setup probe failed", error));
         let ProbeResponse::Provisionable { probe_id, plan, .. } = response else { panic!("isolated Mac setup did not offer a plan") };
         fixture.assert_plan(&plan);
-        let accepted = service.start_add(ProvisionRequest { probe_id }).await
+        let accepted = service.start_add(ordinary_add(probe_id)).await
             .unwrap_or_else(|_| panic!("Mac setup confirmation failed"));
         let mut host = accepted.host_id;
         active_host = Some(host);

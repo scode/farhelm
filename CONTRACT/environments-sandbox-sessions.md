@@ -39,12 +39,15 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 - R-G5A4N: In a new sandbox, managed checkout uses the default checkout folder or else the sandbox home; Folder is fixed
   to the home, without Browse or recents.
 - R-1FQYB: Launching asks "Create a sandbox for this session?" with size, pricing, suspension, both idle timeouts and
-  deletion warnings. Cancel creates nothing.
-- R-NHF77: If the size changed since the question, the helm refuses before registering or creating; the launcher keeps
-  the draft and re-asks.
+  deletion warnings. Cancel creates nothing. The question discloses possible billed preparation even when currently
+  unnecessary. Confirmation covers the named recipe, place, session ownership, size and disclosed work, excluding a
+  missing software build.
+- R-NHF77: Missing or mismatched confirmed scope, including size, refuses before registration or billing. The launcher
+  keeps the draft and asks again with current facts on the next press.
 - R-H5QV0: On user launcher paths, only "Create Tensorlake sandboxes without asking" skips the sandbox question
   (templates, quick launches and GUI Clone use the same path); agent new-environment launches use their approval card
-  instead (R-VC2HW).
+  instead (R-VC2HW). A launcher skip sends no confirmed size, applies to one attempt only, survives no reuse through
+  refresh and requires the provider's current authorization at admission.
 - R-708AY: Before any billed launch work (preparing a fresh snapshot or creating the sandbox) the helm records the
   session-owned host and a name starting `farhelm-sess-<helm tag>-`.
 - R-KGN2Y: The helm creates the sandbox from a fresh prepared snapshot with a 30-minute idle timeout and automatic
@@ -293,8 +296,8 @@ test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::new_sandbox_uses_glo
 ### R-1FQYB: The creation question
 
 The question **Create a sandbox for this session?** names the recipe, CPU, memory and disk, links Tensorlake pricing,
-and explains suspension, both idle timeouts (R-NV79D) and irreversible file deletion. **Create and launch** confirms the
-size shown in the question.
+and explains suspension, both idle timeouts (R-NV79D) and irreversible file deletion. **Create and launch** confirms
+that scope as displayed.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_press_asks_before_creating_a_sandbox_with_cancel_focused,
@@ -303,10 +306,12 @@ test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::create_and_launc
 
 ### R-NHF77: A changed size asks again
 
-The next press asks with the updated size.
+A change in whether disclosed preparation is needed does not itself invalidate confirmation.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_consent_refuses_stale_size_before_allocating,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_refuses_unbound_or_forged_consent,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_proposal_ahead_of_the_catalog_needs_a_fresh_press,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::create_and_launch_sends_the_size_shown_before_a_catalog_edit
 
 ### R-H5QV0: Only one setting skips the question
@@ -319,6 +324,9 @@ approval card as the creation confirmation (R-4DZPF, R-VC2HW).
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::only_a_sandbox_asks_before_creating_unless_its_setting_skips_it,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_setting_skips_the_question_with_an_unconfirmed_create,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_press_after_a_create_on_the_skip_setting_asks,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::clone_asks_when_the_proposal_withdraws_the_opening_skip,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_rechecks_skip_before_registration,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sandbox_template_on_a_number_key_comes_back_to_ask_before_creating
 
 ### R-708AY: Ownership is recorded before billed work

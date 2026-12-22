@@ -102,7 +102,7 @@ pub(crate) struct ProvisionRequest {
 /// `farhelm-proto`'s, which the GUI decodes; the plan in it is the helm's own.
 pub(super) type ProbeResponse = farhelm_proto::provisioning::ProbeReply<ProvisioningPlan>;
 
-pub(crate) use farhelm_proto::provisioning::RunAccepted;
+pub(crate) use farhelm_proto::provisioning::{AddRequest, RunAccepted};
 
 /// A frozen UPDATE or UNINSTALL plan with the helm's step descriptions.
 /// Posting its opaque id back to the same host route consumes it exactly once
@@ -225,7 +225,7 @@ pub(crate) async fn probe_host(
 /// its host first, and return before background convergence finishes.
 pub(crate) async fn provision_host(
     State(state): State<Arc<AppState>>,
-    axum::Json(request): axum::Json<ProvisionRequest>,
+    axum::Json(request): axum::Json<AddRequest>,
 ) -> Response {
     match state.provisioning.start_add(request).await {
         Ok(run) => (StatusCode::ACCEPTED, axum::Json(run)).into_response(),

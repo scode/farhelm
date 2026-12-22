@@ -227,6 +227,57 @@ async fn concurrent_consumers_join_and_fresh_reuse_creates_nothing() {
     assert_eq!(f.snapshot_ids().len(), 2, "only built and prepared remain");
 }
 
+/// A rebuild can replace the disk between admission and preparer creation.
+/// Hold publication across admission so both setup and session launch have
+/// seen an affordable source, then publish one outside the offer.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn preparation_checks_the_source_under_exclusion() {
+    for session in [false, true] {
+        let (f, preparer, frozen) = preparation_fixture().await;
+        let limit = frozen.sandbox_size().unwrap().disk_gb;
+        assert!(f.state().await.snapshot.unwrap().disk_gb <= limit);
+        let publication = f.builds.snapshot_mutex(RECIPE).lock_owned().await;
+        let builds = Arc::clone(&f.builds);
+        let events = Arc::clone(&f.events);
+        let (started, mut observed) = watch::channel(false);
+        let waiter = tokio::spawn(async move {
+            let progress = move |_: String| {
+                started.send_replace(true);
+                std::future::ready(())
+            };
+            if session {
+                builds
+                    .ensure_prepared_snapshot_from_built(RECIPE, &frozen, events, progress)
+                    .await
+            } else {
+                builds
+                    .ensure_prepared_snapshot(RECIPE, &frozen, events, progress)
+                    .await
+            }
+        });
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            observed.wait_for(|started| *started),
+        )
+        .await
+        .expect("the waiter joins preparation before source selection")
+        .unwrap();
+        f.set_state(move |state| {
+            let source = state.snapshot.as_mut().unwrap();
+            source.id = "replacement".into();
+            source.disk_gb = limit + 1;
+        })
+        .await;
+        let before = f.api.model().sandboxes.len();
+        drop(publication);
+        let error = waiter.await.unwrap().unwrap_err();
+        assert!(error.to_string().contains("above the"), "{error:#}");
+        assert_eq!(f.api.model().sandboxes.len(), before, "no billed preparer");
+        assert_eq!(preparer.calls.load(Ordering::SeqCst), 0);
+        assert!(f.state().await.prepare_pending_create_at.is_none());
+    }
+}
+
 /// A later host disk increase cannot inflate the shared preparation source.
 /// Publication retains the new snapshot before deleting the old checkpoint.
 #[farhelm_testtrace::test(start_paused = true)]

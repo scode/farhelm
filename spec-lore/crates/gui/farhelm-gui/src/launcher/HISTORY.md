@@ -28,3 +28,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   separate popover layer. The maintainer chose to describe the non-focusing rows as built and record the missing
   relationship as an accepted gap rather than patch vendored GPUI; source: the triage outcome
   `trailing-experimental-model-accessibility.md` (2026-12-12), executed by the `experimental-agent-labels` plan
+- 2026-12-21 (R-G1BPM) In `environment-create-consent`, the maintainer chose the displayed resources as the limit on
+  billed preparation. With a 40 GB offer, a 20 GB source can become 30 GB but cannot become 50 GB and still be used.
+  This puts no limit on elapsed time or the bill.

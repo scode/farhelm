@@ -7,6 +7,7 @@
 //! `create_form/draft.rs` (`select_target`, `choose_target`), `sandbox_reason` in `create_form.rs` and
 //! `recipe_refusal` in `sandbox_sessions.rs` at reference commit `24bc0580`.
 
+use farhelm_proto::environment::{CreationOwnership, CreationProposal, CreationScope};
 use farhelm_proto::launcher::TemplateNameKind;
 use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::tensorlake::{Settings, SshKeyStatus};
@@ -685,6 +686,71 @@ fn built(name: &str) -> RecipeView {
     serde_json::from_value(built_json(name)).unwrap()
 }
 
+/// A container can build on first launch. It never uses the account's size or skip.
+pub(crate) fn container_proposal(name: &str, host: i64, ready: bool) -> CreationProposal {
+    CreationProposal {
+        scope: CreationScope::new(
+            name,
+            Place::PodmanHost(host),
+            CreationOwnership::Session,
+            None,
+        ),
+        skip_authorized: false,
+        needs_build: !ready,
+        needs_prepare: !ready,
+        unavailable_reason: None,
+    }
+}
+
+/// The account projection is pushed separately from the recipe list. Keep the
+/// skip decision independent of the opening account read to exercise stale reads.
+pub(crate) fn sandbox_place(
+    name: &str,
+    cpus: u32,
+    skip_authorized: bool,
+) -> farhelm_proto::ui_channel::CollectionState {
+    use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry};
+    use farhelm_proto::{RecipePlaceDetails, RecipePlaceView, TensorlakeRecipeDetails};
+    let recipe = built(name);
+    let mut size = recipe.size.unwrap();
+    size.cpus = cpus;
+    let place = Place::TensorlakeAccount;
+    let view = RecipePlaceView {
+        recipe: name.into(),
+        place,
+        details: RecipePlaceDetails::Tensorlake(Box::new(TensorlakeRecipeDetails {
+            snapshot: recipe.snapshot,
+            build: recipe.build,
+            prepared: recipe.prepared,
+            preparation: recipe.preparation,
+        })),
+        creation: vec![CreationProposal {
+            scope: CreationScope::new(name, place, CreationOwnership::Session, Some(size)),
+            skip_authorized,
+            needs_build: false,
+            needs_prepare: true,
+            unavailable_reason: None,
+        }],
+        ready: false,
+        building: false,
+        reason: None,
+        unavailable_reason: None,
+        built_at: Some(1),
+        prepared_at: None,
+        step: None,
+        cleanup_pending: false,
+    };
+    let key = RecipePlaceView::key(name, place);
+    CollectionState {
+        collection: Collection::RecipePlaces,
+        meta: crate::test_support::meta(&[key.as_str()]),
+        entries: vec![KeyedEntry {
+            key,
+            value: json!(view),
+        }],
+    }
+}
+
 /// A Tensorlake account as the helm answers it: an API key saved or not, and Farhelm's SSH key as `ssh_key`.
 pub(crate) fn account(api_key_set: bool, ssh_key: SshKeyStatus) -> Settings {
     Settings {
@@ -758,7 +824,7 @@ fn a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order() {
     assert_eq!(
         check(
             &ready,
-            Account::Read(account(false, SshKeyStatus::NotCreated))
+            Account::Read(account(false, SshKeyStatus::NotCreated).into())
         )
         .as_deref(),
         Some("Set a Tensorlake API key in Settings"),
@@ -767,7 +833,7 @@ fn a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order() {
     assert_eq!(
         check(
             &ready,
-            Account::Read(account(true, SshKeyStatus::NotCreated))
+            Account::Read(account(true, SshKeyStatus::NotCreated).into())
         )
         .as_deref(),
         Some("Create Farhelm's SSH key in Settings → Tensorlake")
@@ -782,10 +848,10 @@ fn a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order() {
         "the premise: the reason holds a character shown escaped"
     );
     assert_eq!(
-        check(&ready, Account::Read(account(true, unavailable))),
+        check(&ready, Account::Read(account(true, unavailable).into())),
         Some(format!("Farhelm's local SSH key is unavailable: {escaped}"))
     );
-    let usable = || Account::Read(account(true, ready_key("tl sbx ssh keys add")));
+    let usable = || Account::Read(account(true, ready_key("tl sbx ssh keys add")).into());
     assert_eq!(
         check(&in_sandbox("unbuilt"), usable()).as_deref(),
         Some("No snapshot yet")
@@ -811,11 +877,11 @@ fn the_registration_note_needs_a_readable_key() {
             reason: "unreadable".into(),
         },
     );
-    assert_eq!(tensorlake.registration_note(Some(&unreadable)), None);
+    assert_eq!(tensorlake.registration_note(Some(&unreadable.into())), None);
     assert_eq!(tensorlake.registration_note(None), None);
     let made = account(true, ready_key("tl sbx ssh keys add"));
     assert_eq!(
-        ProviderUi(ProviderKind::Podman).registration_note(Some(&made)),
+        ProviderUi(ProviderKind::Podman).registration_note(Some(&made.into())),
         None
     );
 }
@@ -839,10 +905,7 @@ fn a_container_base_never_lists_sandbox_resources() {
                 .as_deref(),
             Some("This recipe's base cannot run as a sandbox")
         );
-        assert_eq!(
-            sandbox.creation_question(&boxed, Err(LOADING_ACCOUNT)),
-            None
-        );
+        assert!(!sandbox.recipe_pickable(&boxed));
         assert!(ProviderUi(ProviderKind::Podman).recipe_pickable(&boxed));
     }
 }
@@ -861,10 +924,6 @@ fn a_built_sandbox_recipe_needs_a_valid_size_before_consent() {
         assert!(sandbox.base_refusal(&ready).is_none());
         assert!(!sandbox.recipe_pickable(&ready));
         assert!(sandbox.creation_refusal(&ready).unwrap().contains("size"));
-        assert_eq!(
-            sandbox.creation_question(&ready, Err(LOADING_ACCOUNT)),
-            None
-        );
     }
 }
 
@@ -872,37 +931,62 @@ fn a_built_sandbox_recipe_needs_a_valid_size_before_consent() {
 /// question", and a container, which bills nothing per create, is never asked about. Asking for an account the launcher
 /// could not read keeps a billed create from going out on a setting nobody saw. Specified: a Tensorlake recipe of 2
 /// CPUs, 4 GB memory and 20 GB disk is asked about, sized "2 CPU · 4 GB memory · 20 GB disk" and linking the pricing
-/// page, with the account's setting off and with no account read; with the setting on it is not; a container is never
+/// page, unless both the opening read and the current proposal authorize the skip. A container is never
 /// asked about, whatever the account says; and, with the setting off, exactly the providers whose shared
 /// `asks_before_creating` holds (the helm's own check, which refuses their unconfirmed creates) are asked about, so a
 /// provider the helm gates can never launch with no question to answer.
 #[test]
 fn only_a_sandbox_asks_before_creating_unless_its_setting_skips_it() {
     let tensorlake = ProviderUi(ProviderKind::Tensorlake);
-    let ready = built("ready");
+    let mut proposal = CreationProposal {
+        scope: CreationScope::new(
+            "ready",
+            Place::TensorlakeAccount,
+            CreationOwnership::Session,
+            built("ready").size,
+        ),
+        skip_authorized: false,
+        needs_build: false,
+        needs_prepare: false,
+        unavailable_reason: None,
+    };
     let asking = account(true, ready_key("tl sbx ssh keys add"));
     let mut skipping = asking.clone();
     skipping.create_without_asking = true;
+    let asking = asking.into();
+    let skipping = skipping.into();
     let question = tensorlake
-        .creation_question(&ready, Ok(&asking))
+        .creation_question(&proposal, Some(&asking))
         .expect("the setting off asks");
     assert_eq!(question.title, "Create a sandbox for this session?");
     assert_eq!(question.size, "2 CPU · 4 GB memory · 20 GB disk");
     assert_eq!(question.link_url, "https://www.tensorlake.ai/pricing");
     assert_eq!(question.confirm_label, "Create and launch");
     assert_eq!(
-        tensorlake.creation_question(&ready, Err(LOADING_ACCOUNT)),
-        Some(question),
+        tensorlake.creation_question(&proposal, None),
+        Some(question.clone()),
         "an account not read asks"
     );
-    assert_eq!(tensorlake.creation_question(&ready, Ok(&skipping)), None);
+    assert_eq!(
+        tensorlake.creation_question(&proposal, Some(&skipping)),
+        Some(question.clone())
+    );
+    proposal.skip_authorized = true;
+    assert_eq!(
+        tensorlake.creation_question(&proposal, Some(&asking)),
+        Some(question)
+    );
+    assert_eq!(
+        tensorlake.creation_question(&proposal, Some(&skipping)),
+        None
+    );
     let podman = ProviderUi(ProviderKind::Podman);
-    assert_eq!(podman.creation_question(&ready, Ok(&asking)), None);
-    assert_eq!(podman.creation_question(&ready, Ok(&skipping)), None);
+    assert_eq!(podman.creation_question(&proposal, Some(&asking)), None);
+    assert_eq!(podman.creation_question(&proposal, Some(&skipping)), None);
     for provider in crate::environment_ui::RUNS_ON {
         assert_eq!(
             ProviderUi(provider)
-                .creation_question(&ready, Ok(&asking))
+                .creation_question(&proposal, Some(&asking))
                 .is_some(),
             provider.asks_before_creating(),
             "{provider:?} asks exactly when the helm requires consent"

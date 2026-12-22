@@ -20,3 +20,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-19 (R-VJ0D4, R-35CEX, R-9XYC5): the maintainer added Tunnels to ordinary SSH hosts after Credentials. The
   draft joins the same close question and keeps the identity seen at open. Since a changed list can reconnect the host,
   Save refuses during a launch like a destination change. Source: `ssh-host-outbound-tunnels`, decisions 2 and 5.
+- 2026-12-21 (R-F21VA) The maintainer's decision in `environment-create-consent` keeps skip authorization with the
+  provider. Add follows the acknowledged decision and the helm checks it again when consuming a skipped offer.

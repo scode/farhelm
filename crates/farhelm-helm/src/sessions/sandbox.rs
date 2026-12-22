@@ -15,19 +15,19 @@
 
 use super::*;
 use crate::environment::lifecycle::{self, LifecycleOp};
-use farhelm_proto::recipes::RecipeSize;
 use farhelm_proto::{
     HostStopAndSuspendOutcome, HostStopAndSuspendRequest, HostStopSessionResult,
     HostSuspendOutcome, SuspendCause,
 };
+use farhelm_proto::{environment::CreationScope, recipes::RecipeSize};
 
 /// The body of an environment create. Provider I/O and task lifetime remain in
 /// the existing provisioning service.
 ///
 /// `confirmed_size` stays optional: a launch the place does not ask about (a
 /// container, or a Tensorlake account set to create without asking) sends
-/// neither a confirmation nor a size. A launch that does confirm must name the
-/// size the user saw ([`create_environment_session`]).
+/// neither a confirmation nor any answered facts. A confirmation must name
+/// both the displayed size and the scope of the work it covers.
 ///
 /// The GUI builds this body from
 /// `farhelm_proto::session_requests::EnvironmentCreateBody`; the fields are
@@ -42,8 +42,25 @@ pub(crate) struct EnvironmentCreateRequest {
     pub(super) confirmed: bool,
     #[serde(default)]
     pub(super) confirmed_size: Option<RecipeSize>,
+    pub(super) confirmed_scope: Option<CreationScope>,
     pub(super) name_kind: Option<farhelm_proto::launcher::TemplateNameKind>,
     pub(super) request: CreateReq,
+}
+
+/// Only the agent relay can supply a direct Allow. Keep it out of the wire
+/// type even though both callers use the same registration and launch task.
+/// An unanswered user request has no authority of its own. Keep it
+/// distinct for admission (R-623VR).
+pub(crate) enum EnvironmentConsent {
+    Unconfirmed,
+    Confirmed {
+        size: RecipeSize,
+        scope: CreationScope,
+    },
+    AgentAllowed {
+        scope: CreationScope,
+        place_pin: Option<crate::environment::PlacePin>,
+    },
 }
 
 /// `POST /api/environment-sessions`: admit one launch into a new disposable
@@ -72,19 +89,19 @@ pub(crate) async fn create_environment_session(
     axum::Json(request): axum::Json<EnvironmentCreateRequest>,
 ) -> axum::response::Response {
     let result = crate::run_owned(async move {
-        if request.confirmed && request.confirmed_size.is_none() {
-            return Err(invalid_request(
-                "confirm the sandbox size before launching".into(),
-            ));
-        }
-        if request.place.provider().asks_before_creating()
-            && !request.confirmed
-            && !state.tensorlake.settings().await?.create_without_asking
-        {
-            return Err(invalid_request(
-                "confirm creation of a billed sandbox before launching".into(),
-            ));
-        }
+        let consent = match (
+            request.confirmed,
+            request.confirmed_size,
+            request.confirmed_scope,
+        ) {
+            (true, Some(size), Some(scope)) => EnvironmentConsent::Confirmed { size, scope },
+            (false, None, None) => EnvironmentConsent::Unconfirmed,
+            _ => {
+                return Err(invalid_request(
+                    "Review the recipe size and setup details before launching.".into(),
+                ));
+            }
+        };
         Arc::clone(&state.provisioning)
             .start_session_environment(
                 state,
@@ -92,8 +109,7 @@ pub(crate) async fn create_environment_session(
                 request.place,
                 request.request,
                 request.name_kind,
-                request.confirmed_size,
-                None,
+                consent,
             )
             .await
     })

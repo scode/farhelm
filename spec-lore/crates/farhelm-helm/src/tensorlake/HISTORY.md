@@ -30,3 +30,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   key, provided the UI signals that it does, settling the open question between P0560.2 (the key is generated only when
   the user asks for it in Settings) and I0633.2 (an add probe ensures the key exists); the Add dialog does not signal
   it, a gap the maintainer chose not to close proactively; source: maintainer decision 2026-12-08
+- 2026-12-21 (R-E9DEE, R-A55N7) In `environment-create-consent`, the maintainer approved retaining the offered recipe
+  across edits while checking eligibility again. A prepared snapshot can expire without another question when the offer
+  covered preparation and the source fits the offered disk.

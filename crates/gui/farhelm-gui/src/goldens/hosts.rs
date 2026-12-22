@@ -649,6 +649,17 @@ pub(super) fn host_add_tensorlake_creation_setup(
             )
             .map(|line| line + "\n")
             .collect();
+        let resources = farhelm_proto::recipes::RecipeSize {
+            cpus: 2,
+            memory_gb: 4,
+            disk_gb: 20,
+        };
+        let scope = farhelm_proto::environment::CreationScope::new(
+            "rust-dev",
+            farhelm_proto::Place::TensorlakeAccount,
+            farhelm_proto::environment::CreationOwnership::Standalone,
+            Some(resources),
+        );
         let offer = crate::hosts::setup::Offer {
             key: crate::operations::OpKey::new_host_add(),
             probe_id: "golden-sandbox-plan".to_owned(),
@@ -659,10 +670,9 @@ pub(super) fn host_add_tensorlake_creation_setup(
                 name: "gpubox".to_owned(),
                 recipe: "rust-dev".to_owned(),
                 account: saved_key_account(),
-                resources: farhelm_proto::recipes::RecipeSize {
-                    cpus: 2,
-                    memory_gb: 4,
-                    disk_gb: 20,
+                creation: crate::hosts::setup::Creation {
+                    resources,
+                    disclosure: crate::environment_ui::creation_disclosure(&scope),
                 },
             }),
             mark: Mark::take(cx),

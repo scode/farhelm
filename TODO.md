@@ -39,13 +39,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Wave 2: provider-neutral creation consent and proposed-work projection.** Move billed-create consent and
-  proposed-work projection ahead of Wave 2 UX changes. Project proposed work for `(recipe, place, ownership)`
-  (prerequisites, needed build or prepare, billing, applicable resources, confirmation), keep account reads and skip
-  authorization with the provider rather than passing `tensorlake::Settings` through shared signatures, bind consent to
-  the disclosed work at admission, and preserve the launcher's stale-skip guard and separate agent approvals. Effort:
-  `efforts/disposable-environments-and-tensorlake-v1.md`. Plan: `plans/queue/environment-create-consent.md`.
-
 - **Wave 2: unify standalone (`Add host`) and per-session (`New sandbox`) creation flows.** Order after creation consent
   projection and the per-place recipe read model. Reconcile auto-build vs. refuse-if-unbuilt, disconnected timeouts,
   rail presence, and creation-plan vs. inline confirmation while preserving intentional ownership differences (cleanup,

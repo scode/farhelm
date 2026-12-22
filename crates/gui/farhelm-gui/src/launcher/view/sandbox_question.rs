@@ -8,29 +8,29 @@
 //!
 //! - **When.** A press of Launch (or anything that submits the draft) whose request is a new environment the provider
 //!   asks about ([`crate::environment_ui::ProviderUi::creation_question`]) asks first and sends nothing. The provider
-//!   decides: a Tensorlake sandbox asks unless the account as the launcher read it has "Create Tensorlake sandboxes
-//!   without asking" on, and then the create goes unconfirmed and the helm checks the setting again; a container never
-//!   asks.
+//!   decides. Both the opening account read and the session proposal must allow a skip.
+//!   Send a skip unconfirmed (R-H5QV0). A container never asks.
 //! - **Out of sight.** A quick launch prepared out of sight (`prepare_unseen`) reaches the same press without the
 //!   launcher on screen, and its launcher comes back to show the question rather than create anything, as the old app
 //!   revealed its hidden quick launch to ask. The question is asked when the launcher is next shown, under the same
 //!   moved-on rule as a refusal (behind the notice if the user moved on).
 //! - **The answers.** Cancel ("create no sandbox and keep the launcher open") sends nothing and leaves the launcher and
 //!   its draft as they were. "Create and launch" submits the same draft once more, with consent, which sends exactly
-//!   one create with `confirmed` set and the size shown in the question. Focus starts on Cancel, the harmless answer
+//!   one create with `confirmed` set and the scope shown in the question. Focus starts on Cancel, the harmless answer
 //!   required by R-4PAGG. A "Tensorlake pricing" link sits between the words and the answers
 //!   ([`crate::prompt::Question::link`]).
 //! - **Consent is for one create.** Create and launch's consent is an argument of the one submit it makes; any later
 //!   submit asks again, a press after the helm refused that create included, as the old launcher's did.
-//! - **The skip is spent by one create.** The setting is read once, as the launcher opens, so it may be stale: turned
-//!   off since, the helm refuses the unconfirmed create, and a launcher that trusted its copy again would send the same
-//!   create into the same refusal at every press. Once it has sent a create on the setting, this launcher asks instead,
-//!   without reading the account again (decided by the GPUI migration's coordinator on 2026-11-16, after the gate
-//!   review found the loop).
+//! - **Only the first billed create can skip.** Reusing the opening account read after a refused skip can
+//!   repeat the same refusal at every press. Reusing it after a refused answer can silently skip a question
+//!   about a different size if a refreshed proposal allows skipping again (R-NHF77).
 //! - **Retired by an edit.** Any edit of the draft takes the question away (`Launcher::changed`), as it does the YOLO
 //!   question's: it asked about the draft as it was.
 
-use farhelm_proto::{recipes::RecipeSize, session_requests::EnvironmentCreateBody};
+use farhelm_proto::environment::{CreationOwnership, CreationScope};
+use farhelm_proto::recipes::RecipeView;
+use farhelm_proto::ui_channel::{Availability, Collection};
+use farhelm_proto::{RecipePlaceView, session_requests::EnvironmentCreateBody};
 use gpui::{Context, Window};
 
 use super::Launcher;
@@ -38,15 +38,9 @@ use crate::components::{HoverHelp, Tier};
 use crate::environment_ui::{CreationQuestion, ProviderUi};
 use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText};
-use crate::launcher::request::Recipes;
 use crate::prompt::{self, Answer, Inline, Question};
 
-/// What [`crate::environment_ui::ProviderUi::creation_question`] is given in place of the account once this launcher
-/// has spent its skip setting: an account it does not trust, which asks. Never shown.
-const SKIP_SPENT: &str = "the skip setting was used by an earlier create";
-
-/// What the question is about, frozen as it is worded: the recipe's name and the provider's words for it, its size
-/// included, as the catalog held them at the press. Keep the typed size alongside the wording so a catalog update
+/// Freeze the typed scope alongside the provider's wording so a catalog update
 /// cannot change what this answer authorizes. A draft edit retires the question.
 #[derive(Clone, Debug)]
 pub(in crate::launcher) struct SandboxAsk {
@@ -62,50 +56,100 @@ pub(in crate::launcher) struct SandboxState {
 }
 
 impl Launcher {
-    /// At a submit that would send `body`, a new environment's create, decide whether the creation question comes
-    /// first. Returns `true` when it does: the question is set up (and asked now if the launcher is shown, for the
-    /// user's action at `mark`), and the caller sends nothing. The Create and launch answer carries `confirmed_size`
-    /// for this submit, so the outgoing body records exactly the size the user saw. A create sent on the account's skip
-    /// setting spends it for this launcher ([`Launcher::sandbox_skip_spent`]), so a later submit asks.
+    /// Hold a billed create if the provider's proposal is missing, unavailable or needs confirmation.
+    /// A held submit sends nothing. The Create and launch answer carries `confirmed_scope`
+    /// for this submit, so the outgoing body records exactly what the user saw. Either kind of billed
+    /// submission spends the opening skip ([`Launcher::sandbox_skip_spent`]). A held submit leaves it alone.
     ///
-    /// `recipes` is the catalog the submit checked the draft against; the draft's refusal check has already passed, so
-    /// it lists the recipe. Were it not to, the create goes unconfirmed, and the helm refuses one it would bill for.
+    /// The catalog and places arrive separately. Never infer a skip from a missing or stale proposal.
+    /// Keep the answer unchanged for admission (R-G1BPM).
     pub(in crate::launcher) fn hold_for_creation_question(
         &mut self,
         body: &mut EnvironmentCreateBody,
-        recipes: &Recipes,
-        confirmed_size: Option<RecipeSize>,
+        confirmed_scope: Option<CreationScope>,
         mark: &Mark,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if let Some(size) = confirmed_size {
+        if let Some(scope) = confirmed_scope {
+            self.sandbox_skip_spent = true;
             body.confirmed = true;
-            body.confirmed_size = Some(size);
+            body.confirmed_size = scope.size;
+            body.confirmed_scope = Some(scope);
             return false;
         }
-        let Recipes::Listed(listed) = recipes else {
-            return false;
-        };
-        let Some(recipe) = listed.iter().find(|recipe| recipe.name == body.recipe) else {
-            return false;
-        };
         let provider = body.place.provider();
-        let account = if self.sandbox_skip_spent {
-            Err(SKIP_SPENT)
-        } else {
-            self.account.settings()
-        };
-        let Some(words) = ProviderUi(provider).creation_question(recipe, account) else {
-            // A provider that asks, not asking: the account's skip let this create go unconfirmed.
-            if provider.asks_before_creating() {
-                self.sandbox_skip_spent = true;
+        if !provider.asks_before_creating() {
+            return false;
+        }
+        let collections = self.store.read(cx).collections();
+        let key = RecipePlaceView::key(&body.recipe, body.place);
+        let proposal = collections
+            .get::<RecipePlaceView>(&key)
+            .and_then(|row| row.proposal(CreationOwnership::Session));
+        let size = collections
+            .get::<RecipeView>(&body.recipe)
+            .and_then(RecipeView::applicable_size);
+        let expected =
+            CreationScope::new(&body.recipe, body.place, CreationOwnership::Session, size);
+        // A recipe edit can arrive before its proposal. A fresh press can use
+        // the new terms once both arrive, without editing the recipe again.
+        let available = match collections
+            .meta(Collection::RecipePlaces)
+            .map(|meta| &meta.availability)
+        {
+            Some(Availability::Available) => true,
+            None => false,
+            // A failed refresh keeps the old offers in the store. Even a matching
+            // offer with skip enabled cannot stand in for the failed read.
+            Some(Availability::Unavailable { error }) => {
+                self.wake_refused(
+                    HostSentence::new("launcher-proposal-read-failed")
+                        .text("Couldn't load recipe setup details: ")
+                        .host(&HostText::from_host(error.as_str())),
+                    cx,
+                );
+                return true;
             }
+        };
+        if !available || size.is_none() || proposal.is_some_and(|offer| offer.scope != expected) {
+            self.wake_refused(
+                HostSentence::new("launcher-proposal-updating").text(
+                    "Recipe setup details are still updating. Press Launch again in a moment.",
+                ),
+                cx,
+            );
+            return true;
+        }
+        let Some(proposal) = proposal else {
+            self.wake_refused(
+                HostSentence::new("launcher-proposal-missing").text(
+                    "Recipe setup details are unavailable. Check the recipe in Settings and try again.",
+                ),
+                cx,
+            );
+            return true;
+        };
+        if let Some(reason) = &proposal.unavailable_reason {
+            self.wake_refused(
+                HostSentence::new("launcher-proposal-unavailable")
+                    .host(&HostText::from_host(reason.as_str())),
+                cx,
+            );
+            return true;
+        }
+        let account = self
+            .account
+            .settings()
+            .ok()
+            .filter(|_| !self.sandbox_skip_spent);
+        let Some(words) = ProviderUi(provider).creation_question(proposal, account) else {
+            self.sandbox_skip_spent = true;
             return false;
         };
         self.sandbox = Some(SandboxState {
             ask: SandboxAsk {
-                recipe: HostText::from_host(recipe.name.as_str()),
+                recipe: HostText::from_host(body.recipe.as_str()),
                 words,
             },
             inline: None,
@@ -142,7 +186,7 @@ impl Launcher {
                 let _ = launcher.update(cx, |launcher, cx| {
                     launcher.submit(
                         None,
-                        Some(ask.words.resources),
+                        Some(ask.words.scope),
                         Default::default(),
                         mark,
                         window,
@@ -184,6 +228,10 @@ fn question(ask: &SandboxAsk) -> Question<SandboxAsk> {
             .host(&ask.recipe),
     )
     .line(HostSentence::new("sandbox-question-size").text(words.size.clone()))
+    .line(
+        HostSentence::new("sandbox-question-work")
+            .text(crate::environment_ui::creation_work(&words.scope)),
+    )
     .line(HostSentence::new("sandbox-question-consequence").text(words.consequence))
     .link(
         words.link_label,

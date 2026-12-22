@@ -77,7 +77,8 @@ mod sandbox;
 #[cfg(test)]
 pub(crate) use sandbox::ENVIRONMENT_DELETE_REPLY_DEADLINE;
 pub(crate) use sandbox::{
-    EnvironmentUnasked, finish_seal_locked, retry_environment_delete, spawn_seal_finisher,
+    EnvironmentConsent, EnvironmentUnasked, finish_seal_locked, retry_environment_delete,
+    spawn_seal_finisher,
 };
 pub(crate) use sandbox::{create_environment_session, host_stop_and_suspend, stop_and_suspend};
 

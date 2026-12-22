@@ -4779,11 +4779,12 @@ async fn clone_environment_for_agent(
 /// route applies, so the user is never asked to approve something that is
 /// then refused before anything starts.
 ///
-/// The card's Allow is the creation confirmation: the launch task is called
-/// directly, as the confirmation-checking route calls it after its own
-/// check. `own_host_session_action` is false and the kind requires the
-/// user's direct Allow, so no host setting skips it. The task belongs to the
-/// helm: if this request's relay gives up first, the launch carries on.
+/// The card's Allow is the creation confirmation. The shared launch task
+/// checks consent under the registration lock, and this caller passes it the
+/// agent-allowed variant, which only an Allow here produces.
+/// `own_host_session_action` is false and the kind requires the user's
+/// direct Allow, so no host setting skips it. The task belongs to the helm:
+/// if this request's relay gives up first, the launch carries on.
 async fn launch_environment_for_agent(
     state: &Arc<AppState>,
     origin: AgentOrigin,
@@ -4840,9 +4841,16 @@ async fn launch_environment_for_agent(
              environment"
         )));
     }
+    // Keep the pre-card allocation for comparison at admission (R-623VR).
+    let scope = farhelm_proto::environment::CreationScope::new(
+        &recipe,
+        place,
+        farhelm_proto::environment::CreationOwnership::Session,
+        definition.size,
+    );
     saved
-        .require_launch_source(place)
-        .map_err(|error| crate::sessions::invalid_request(format!("{error:#}")))?;
+        .require_launch_source(&scope)
+        .map_err(crate::sessions::invalid_request)?;
     // The card and dispatch share one launch. The destination is already
     // known to be disposable even though the host has not been registered.
     let launch =
@@ -4931,8 +4939,7 @@ async fn launch_environment_for_agent(
             place,
             request,
             plan.title_kind,
-            None,
-            place_pin,
+            crate::sessions::EnvironmentConsent::AgentAllowed { scope, place_pin },
         ))
         .await?;
     // The relay includes time for the approval and this post-approval wait,
@@ -16090,6 +16097,7 @@ mod tests {
                 .map(|host| crate::environment::EnvironmentPlace {
                     place: farhelm_proto::Place::PodmanHost(*host),
                     reason: None,
+                    creation: Default::default(),
                 })
                 .into_iter()
                 .collect())
@@ -17499,15 +17507,14 @@ mod tests {
         );
     }
 
-    /// A valid Tensorlake recipe and account still need a local SSH key.
-    /// Refuse while approval and host registration are both untouched.
-    #[farhelm_testtrace::test]
-    async fn tensorlake_agent_launch_with_no_local_key_refuses_before_the_card() {
-        let (h, local, _, _) = container_fleet().await;
-        put_recipe(&h, "dev").await;
+    /// Supply a built source and account without creating the local key.
+    /// The test helm's provider is offline even with an API key configured.
+    async fn built_agent_recipe(h: &Harness, skip: bool) {
+        put_recipe(h, "dev").await;
         h.store
             .save_tensorlake_config(farhelm_proto::tensorlake::SaveSettings {
                 api_key: Some("fixture-key".into()),
+                create_without_asking: Some(skip),
                 ..Default::default()
             })
             .await
@@ -17528,6 +17535,116 @@ mod tests {
             .unwrap();
         let settings = h.state.tensorlake.settings().await.unwrap();
         assert!(settings.api_key_set);
+        assert_eq!(settings.create_without_asking, skip);
+    }
+
+    /// The user's saved skip cannot waive an agent's card or authorize a
+    /// larger machine after the card opened. Even a direct Allow for the
+    /// earlier allocation must fail before registration.
+    #[farhelm_testtrace::test]
+    async fn agent_allow_refuses_a_changed_size_even_with_skip_enabled() {
+        let (h, local, _, _) = container_fleet().await;
+        built_agent_recipe(&h, true).await;
+        h.state.tensorlake.ensure_host_key().await.unwrap();
+        let _gui = h.manager.ui_seat().hold();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let origin = origin_of(&h, local);
+        let task = tokio::spawn(async move {
+            handler
+                .handle(
+                    origin,
+                    "local-live",
+                    AgentVerb::CreateEnvironment {
+                        recipe: "dev".into(),
+                        container_host: None,
+                        templates: Vec::new(),
+                        edits: environment_edits(),
+                    },
+                )
+                .await
+        });
+        let card = await_card(&h, &task).await;
+        assert!(matches!(
+            card.action,
+            ApprovalAction::LaunchEnvironment { .. }
+        ));
+        let mut edit = crate::environment::recipes::tests_support::save();
+        let old = edit.size;
+        edit.size.as_mut().unwrap().cpus += 1;
+        let revised = h
+            .store
+            .update_tensorlake_recipe("dev".into(), edit)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_ne!(revised.size, old);
+        assert_eq!(
+            answer_card(&h, "allow").await,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        let (kind, reason) = refused(task.await.unwrap());
+        assert_eq!(kind, ErrorKind::Conflict);
+        assert!(
+            reason.contains("changed while waiting for approval"),
+            "{reason}"
+        );
+        assert!(owned_rows(&h).await.is_empty());
+    }
+
+    /// A smaller disk on the recipe leaves the old snapshot in place. An
+    /// agent cannot ask the user to approve a launch the launcher already
+    /// knows will fail, even with both keys available.
+    #[farhelm_testtrace::test]
+    async fn oversized_snapshot_refuses_agent_launch_before_the_card() {
+        let (h, local, _, _) = container_fleet().await;
+        built_agent_recipe(&h, false).await;
+        h.state.tensorlake.ensure_host_key().await.unwrap();
+        let mut edit = crate::environment::recipes::tests_support::save();
+        edit.size.as_mut().unwrap().disk_gb = 10;
+        h.store
+            .update_tensorlake_recipe("dev".into(), edit)
+            .await
+            .unwrap()
+            .unwrap();
+        let (recipe, saved) = h.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
+        assert_eq!(recipe.size.unwrap().disk_gb, 10);
+        assert_eq!(saved.snapshot.unwrap().disk_gb, 20);
+
+        let _gui = h.manager.ui_seat().hold();
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let launch = handler.handle(
+            origin_of(&h, local),
+            "local-live",
+            AgentVerb::CreateEnvironment {
+                recipe: "dev".into(),
+                container_host: None,
+                templates: Vec::new(),
+                edits: environment_edits(),
+            },
+        );
+        let (kind, reason) = refused(
+            tokio::time::timeout(std::time::Duration::from_secs(2), launch)
+                .await
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "local disk check timed out, pending cards: {}",
+                        h.state.approvals.list().len()
+                    )
+                }),
+        );
+        assert_eq!(kind, ErrorKind::InvalidRequest);
+        assert!(reason.contains("at least 20 GB"), "{reason}");
+        assert!(h.state.approvals.list().is_empty());
+        assert!(owned_rows(&h).await.is_empty());
+    }
+
+    /// A valid Tensorlake recipe and account still need a local SSH key.
+    /// Refuse while approval and host registration are both untouched.
+    #[farhelm_testtrace::test]
+    async fn tensorlake_agent_launch_with_no_local_key_refuses_before_the_card() {
+        let (h, local, _, _) = container_fleet().await;
+        built_agent_recipe(&h, false).await;
+        let settings = h.state.tensorlake.settings().await.unwrap();
         assert!(!matches!(
             settings.ssh_key,
             farhelm_proto::tensorlake::SshKeyStatus::Ready { .. }

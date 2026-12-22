@@ -19,13 +19,14 @@
 //! [`LaunchDraft::launch_refusal`]. What the old app's bodies carried for its retry keys is gone: the GUI sends none
 //! (R-2DHS2).
 //!
-//! A launch into a new environment (New container, New sandbox) has no host yet: in place of the host's reasons it is
-//! checked against the pushed recipe catalog, the Tensorlake account the launcher read (a sandbox's API key and SSH
-//! key) and the container host's pushed Podman check, in the old launcher's words and, among themselves, its order
-//! (`sandbox_reason` in `create_form.rs` and `recipe_refusal` in `sandbox_sessions.rs`). Together they take the host's
-//! place, first, where the old launcher checked them after the agent tab's reasons: a deliberate departure, so a draft
-//! that cannot name its environment says so before anything else. A managed checkout there needs only a chosen
-//! repository and no named conversation: the environment has no installation to verify and no folder to preview yet,
+//! A new environment has no host yet. Check its destination first, using the pushed recipe catalog, provider
+//! availability at opening and any container host's pushed Podman check. These checks can explain why a draft
+//! cannot launch, but passing them never authorizes billed work. [`LaunchDraft::environment_body`] always starts
+//! unconfirmed. For billed work the launcher checks the provider's session proposal at submission. An eligible
+//! launch spends a skip or asks the user. Only the answer supplies a confirmed scope and size.
+//!
+//! A managed checkout there needs only a chosen repository and no named conversation.
+//! The environment has no installation to verify and no folder to preview yet,
 //! and the helm takes the repository and naming intent until the new Farhelm connects (R-K1GXQ: "A recipe-target
 //! launch's recipe, place, repository and naming are accepted up front"). It sends its own body to its own route
 //! ([`LaunchDraft::environment_body`]), never the ordinary create, which would run it on an existing machine.
@@ -44,7 +45,6 @@ use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::session_requests::{
     CreateSessionBody, EnvironmentCreateBody, ReplaceSessionBody, RestartSessionBody,
 };
-use farhelm_proto::tensorlake::Settings;
 use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostView};
 use farhelm_proto::{
     AcceptedGithubPreview, CommandLaunch, DeleteGuard, GithubCheckoutRequest, LaunchHarness,
@@ -56,12 +56,12 @@ use super::draft::{
     Catalog, ENVIRONMENT_HOME, FOLDER_INSTALLATION_MOVED, Field, LaunchDraft, Mode, Restart,
     RestartBaseline, Tab, repo_identifier,
 };
-use crate::environment_ui::ProviderUi;
+use crate::environment_ui::{LaunchAvailability, ProviderUi};
 use crate::host_text::HostSentence;
 use crate::hosts::offers::{HostKind, resumable};
 
-/// What a launch is checked against besides the draft: the hosts as the store holds them, the model catalog and the
-/// Tensorlake account as the launcher read them, and a managed checkout's preview.
+/// The facts used to check a draft. A creation proposal belongs to the individual
+/// submission, so a later catalog refresh cannot rewrite an outstanding answer.
 #[derive(Clone, Copy, Debug)]
 pub struct Target<'a> {
     pub hosts: &'a [HostView],
@@ -72,29 +72,26 @@ pub struct Target<'a> {
     /// The recipe catalog as the store holds it, which a new environment's recipe is checked against. Ignored on an
     /// existing host, for which the view copies none ([`Recipes::for_draft`]).
     pub recipes: &'a Recipes,
-    /// The Tensorlake account as the launcher read it, which a new sandbox's prerequisites are checked against. Only a
-    /// provider whose account it is looks at it ([`ProviderUi::recipe_refusal`]).
+    /// Availability at opening. A provider that needs no account can launch while
+    /// this read is still outstanding ([`ProviderUi::recipe_refusal`]).
     pub account: &'a Account,
 }
 
-/// The Tensorlake account as the launcher read it (`GET /api/tensorlake`, once as it opens): whether an API key is
-/// saved, Farhelm's SSH key, and whether creating a sandbox skips its question. Not a pushed collection, so it is read
-/// rather than followed, as Settings → Tensorlake and Add host read it once per opening; the launcher holds the one
-/// copy, and every check and row reads it there.
+/// Provider availability when the launcher opened, independent of the recipe catalog.
+/// This also supplies the registration note when no recipe can be chosen.
 #[derive(Clone, Debug)]
 pub enum Account {
     /// The read is out.
     Reading,
     /// The read failed or could not be sent, in words already escaped for showing (the helm's are host text).
     Unreadable(String),
-    /// The account as the helm answered.
-    Read(Settings),
+    /// The launch facts the provider extracted from the account read.
+    Read(LaunchAvailability),
 }
 
 impl Account {
-    /// The account, or the words for why there is none yet: [`LOADING_ACCOUNT`] while the read is out, else the read's
-    /// own failure. What [`ProviderUi`]'s account answers take.
-    pub fn settings(&self) -> Result<&Settings, &str> {
+    /// Keep a pending read distinct from a failed one so the launcher can explain either to the user.
+    pub fn settings(&self) -> Result<&LaunchAvailability, &str> {
         match self {
             Account::Reading => Err(LOADING_ACCOUNT),
             Account::Unreadable(reason) => Err(reason.as_str()),
@@ -767,6 +764,7 @@ impl LaunchDraft {
             place,
             confirmed: false,
             confirmed_size: None,
+            confirmed_scope: None,
             name_kind,
             request,
         })

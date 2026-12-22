@@ -111,6 +111,10 @@ pub struct EnvironmentCreateBody {
     /// creating anything. Unconfirmed launches omit it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confirmed_size: Option<RecipeSize>,
+    /// The answer covers the displayed placement and permitted work as well
+    /// as size. A skipped question sends neither field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirmed_scope: Option<crate::environment::CreationScope>,
     /// Whether a template's name is a base the managed checkout numbers or an
     /// exact name; absent for a launch that no template named.
     pub name_kind: Option<TemplateNameKind>,

@@ -37,7 +37,7 @@
 //!   through the Continue's mark, as an SSH plan's setup confirmation does; its answers, Back and what a refusal does
 //!   are `setup`'s (`crate::hosts::setup`'s module docs). Once the user moved on since Continue, the plan
 //!   is dropped and the error line says to press Continue again. With "Create Tensorlake sandboxes without asking" on
-//!   in Settings → Tensorlake (the account's `create_without_asking`, never the SSH setup preference), the plan is
+//!   in Settings → Tensorlake both when the form opened and when the helm issued the offer, the plan is
 //!   submitted as it arrives instead, with Add host closed first, as an SSH plan is under "Set up new hosts without
 //!   asking"; a session launch started while the probe was out refuses it as it refuses Create sandbox. A reopened
 //!   Add host (Back, or a refused creation) starts on this form with the name and recipe as they were, the account as
@@ -45,12 +45,13 @@
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::ProviderKind;
-use farhelm_proto::provisioning::{PlanSteps, ProbeReply};
-use farhelm_proto::recipes::{RecipeSize, RecipeView};
+use farhelm_proto::provisioning::{PlanSteps, ProbeReply, SetupConsent};
+use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::tensorlake::Settings;
 use serde::Deserialize as _;
 use serde::de::IgnoredAny;
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
@@ -73,7 +74,34 @@ use crate::theme;
 
 /// The route the account is read from, as a failed read names it: here, and by a sandbox's rerun, which reads whether
 /// to ask (`crate::hosts::setup`).
-pub(in crate::hosts) const ACCOUNT_ROUTE: &str = "GET /api/tensorlake";
+const ACCOUNT_ROUTE: &str = "GET /api/tensorlake";
+
+/// Read the acknowledged Tensorlake choice at either decision point. Only an affirmative account reply allows a
+/// skip, so an unavailable or failed read requires the question.
+pub(in crate::hosts) fn read_sandbox_skip(
+    cx: &mut App,
+    settle: impl FnOnce(bool, &mut App) + 'static,
+) {
+    let path = match ApiPath::api(&["tensorlake"]) {
+        Ok(path) => path,
+        // A constant path always builds; were it not to, asking is the safe way on.
+        Err(error) => {
+            tracing::debug!(?error, "Tensorlake account read not built");
+            settle(false, cx);
+            return;
+        }
+    };
+    let pending = Rc::new(Cell::new(Some(settle)));
+    let answered = Rc::clone(&pending);
+    let sent = crate::operations::read::<Settings>(path, ACCOUNT_ROUTE, cx, move |read, cx| {
+        if let Some(settle) = answered.take() {
+            settle(read.is_ok_and(|account| account.create_without_asking), cx);
+        }
+    });
+    if !sent && let Some(settle) = pending.take() {
+        settle(false, cx);
+    }
+}
 
 /// What the body says when the account read could not be sent at all.
 const NOT_SENT: &str = "Not connected to the helm — couldn't load Tensorlake settings.";
@@ -402,7 +430,9 @@ impl TensorlakeForm {
         let (Some(account), Some(recipe)) = (self.settings(), self.recipe.clone()) else {
             return;
         };
-        let skips = account.create_without_asking;
+        // A skip enabled while the form was open can't turn Continue into Create.
+        // Keep Skipped distinct from Answered for admission (R-2BNDN).
+        let skips = account.create_without_asking && plan.skip_authorized;
         let mark = self.probe_mark;
         let offer = setup::Offer {
             key: self.key.clone(),
@@ -414,7 +444,7 @@ impl TensorlakeForm {
                 name: self.name(),
                 recipe: recipe.to_string(),
                 account: account.clone(),
-                resources: plan.resources,
+                creation: plan.creation,
             }),
             // As an SSH plan's: the answer's own mark replaces it, and without asking the plan goes out on the strength
             // of the Continue.
@@ -424,7 +454,7 @@ impl TensorlakeForm {
             // The close is queued first, as Add's is on its own path without asking: a submission refused at once (a
             // launch started while the probe was out) reopens Add host on a later turn.
             self.close_dialog(None, window, cx);
-            setup::submit(offer, window, cx);
+            setup::submit_plan(offer, Some(SetupConsent::Skipped), window, cx);
         } else if focus::has_moved_on(&mark, cx) {
             self.problem = Some(error_line().text(MOVED_ON));
         } else {
@@ -661,8 +691,10 @@ fn probe_command(name: &str, recipe: &str) -> Result<Command, PathError> {
 pub(in crate::hosts) struct Plan {
     /// The helm's one-use id for the plan it kept.
     pub(in crate::hosts) probe_id: String,
-    /// The size the plan creates the sandbox with.
-    pub(in crate::hosts) resources: RecipeSize,
+    /// What the user can approve, including possible work absent from today's step list.
+    pub(in crate::hosts) creation: setup::Creation,
+    /// The provider's acknowledged choice when it issued this offer.
+    pub(in crate::hosts) skip_authorized: bool,
     /// The helm's plan as text, which Copy plan copies.
     pub(in crate::hosts) confirmation: String,
     pub(in crate::hosts) steps: PlanSteps,
@@ -679,12 +711,18 @@ pub(in crate::hosts) fn read_plan(outcome: &Outcome) -> Result<Plan, Problem> {
         Ok(ProbeReply::TensorlakeProvisionable {
             probe_id,
             resources,
+            scope,
+            skip_authorized,
             confirmation,
             steps,
             ..
         }) => Ok(Plan {
             probe_id,
-            resources,
+            creation: setup::Creation {
+                resources,
+                disclosure: crate::environment_ui::creation_disclosure(&scope),
+            },
+            skip_authorized,
             confirmation,
             steps: *steps,
         }),

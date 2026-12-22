@@ -111,6 +111,15 @@ mod tests {
     use tokio::io::AsyncWriteExt;
     use tower::ServiceExt;
 
+    /// Ordinary setup consumes only its one-use id. A billed setup answer
+    /// on that path would mean the client confirmed a different offer.
+    fn ordinary_add(probe_id: String) -> AddRequest {
+        AddRequest {
+            probe_id,
+            consent: None,
+        }
+    }
+
     /// A confirmation may only describe the run if progress preserves every
     /// frozen action's identity, wording and paths in the same order.
     fn assert_plan_progress_matches(plan: &ProvisioningPlan, steps: &PlanSteps) {
@@ -2813,10 +2822,7 @@ mod tests {
             true
         );
         assert!(harness.store.set_ssh_tailscale(&row, false).await.unwrap());
-        let error = service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap_err();
+        let error = service.start_add(ordinary_add(probe_id)).await.unwrap_err();
         assert!(
             matches!(
                 error.downcast_ref::<crate::store::HostStoreError>(),
@@ -2951,10 +2957,7 @@ mod tests {
         else {
             panic!("an absent supervisor must yield a confirmable plan")
         };
-        let accepted = provisioner
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
+        let accepted = provisioner.start_add(ordinary_add(probe_id)).await.unwrap();
         let row = stored_row(&harness.store, accepted.host_id).await;
         assert_eq!(row.destination.as_deref(), Some("confirm.example"));
         assert_eq!(row.alias.as_deref(), Some("Build box"));
@@ -2988,7 +2991,7 @@ mod tests {
             .await
             .unwrap();
         let err = provisioner
-            .start_add(ProvisionRequest { probe_id })
+            .start_add(ordinary_add(probe_id))
             .await
             .expect_err("the confirmation must refuse the duplicate");
         assert!(
@@ -3130,7 +3133,7 @@ mod tests {
         .expect("Remove must answer before the outstanding probe")
         .unwrap();
         let error = service
-            .start_add(ProvisionRequest { probe_id })
+            .start_add(ordinary_add(probe_id))
             .await
             .expect_err("Remove discards the earlier retained plan");
         assert!(
@@ -3159,7 +3162,7 @@ mod tests {
             panic!("premise: the second probe offers setup after Remove's purge");
         };
         let error = service
-            .start_add(ProvisionRequest { probe_id })
+            .start_add(ordinary_add(probe_id))
             .await
             .expect_err("the late confirmation cannot register the removed row");
         assert!(
@@ -3259,7 +3262,7 @@ mod tests {
         let locked = harness.manager.try_host_provision_lock(host).unwrap();
         let error = tokio::time::timeout(
             Duration::from_secs(5),
-            service.start_add(ProvisionRequest { probe_id }),
+            service.start_add(ordinary_add(probe_id)),
         )
         .await
         .expect("confirmation refuses promptly when a retarget owns the lock")
@@ -3291,7 +3294,7 @@ mod tests {
         let before = stored_row(&harness.store, host).await;
         assert_eq!(before.destination.as_deref(), Some("after.example"));
         let error = service
-            .start_add(ProvisionRequest { probe_id })
+            .start_add(ordinary_add(probe_id))
             .await
             .expect_err("an old confirmation cannot install at the former destination");
         assert!(
@@ -3722,7 +3725,7 @@ mod tests {
                 panic!("attempt {attempt} must retain a plan")
             };
             let accepted = service
-                .start_add(ProvisionRequest { probe_id })
+                .start_add(ordinary_add(probe_id))
                 .await
                 .expect("the released host must admit the retry");
             let failed = wait_finished(&service, accepted.host_id).await;
@@ -3766,7 +3769,7 @@ mod tests {
             .fail_registry_sync
             .store(true, std::sync::atomic::Ordering::SeqCst);
         let error = service
-            .start_add(ProvisionRequest { probe_id })
+            .start_add(ordinary_add(probe_id))
             .await
             .expect_err("the planted reconciliation failure must surface");
         assert!(
@@ -3833,10 +3836,7 @@ mod tests {
         let ProbeResponse::Provisionable { probe_id, .. } = response else {
             panic!("the stopped registered host must offer recovery")
         };
-        let accepted = service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
+        let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
         assert_eq!(accepted.host_id, host);
         assert_eq!(
             wait_finished(&service, host).await.status,
@@ -4999,10 +4999,7 @@ mod tests {
             dial_farhelm: root.path().join("farhelm"),
             dial_state_dir: Some(root.path().join("state")),
         }));
-        let accepted = service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
+        let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
         let finished = wait_finished(&service, accepted.host_id).await;
         assert_eq!(finished.status, RunStatus::Completed);
         assert!(
@@ -5422,7 +5419,10 @@ mod tests {
             "premise: initial discovery read saw no sandbox row"
         );
         let accepted = sandbox_service
-            .start_add(ProvisionRequest { probe_id })
+            .start_add(AddRequest {
+                probe_id,
+                consent: Some(farhelm_proto::provisioning::SetupConsent::Answered),
+            })
             .await
             .unwrap();
         let failed = wait_finished(&sandbox_service, accepted.host_id).await;
@@ -5635,10 +5635,7 @@ mod tests {
             assert!(harness.manager.hold_connection(host, state.clone()).await);
             assert_eq!(harness.manager.state(host), Some(state.clone()));
             drop(harness.manager.try_host_provision_lock(host).unwrap());
-            let confirmation = service
-                .start_add(ProvisionRequest { probe_id })
-                .await
-                .unwrap_err();
+            let confirmation = service.start_add(ordinary_add(probe_id)).await.unwrap_err();
             assert!(
                 format!("{confirmation:#}").contains(remedy),
                 "{state:?}: {confirmation:#}"
@@ -5784,7 +5781,7 @@ mod tests {
             .await_state(host, |state| matches!(state, HostState::Suspended { .. }))
             .await;
         let refusal = service
-            .start_add(ProvisionRequest { probe_id })
+            .start_add(ordinary_add(probe_id))
             .await
             .expect_err("confirmation must refuse before changing the connection");
         assert!(
@@ -6159,10 +6156,7 @@ mod tests {
             dial_farhelm: root.path().join("late/farhelm"),
             dial_state_dir: Some(root.path().join("late/state")),
         }));
-        let accepted = service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
+        let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
         let view = wait_finished(&service, accepted.host_id).await;
         assert_eq!(view.status, RunStatus::Completed);
         assert!(
@@ -6228,10 +6222,7 @@ mod tests {
                 (ReachOutcome::Supported(reach), "target changed")
             };
             *backend.reach.lock().unwrap() = current;
-            let setup = service
-                .start_add(ProvisionRequest { probe_id })
-                .await
-                .unwrap();
+            let setup = service.start_add(ordinary_add(probe_id)).await.unwrap();
             let request = ProvisionRequest {
                 probe_id: update.probe_id,
             };
@@ -6302,10 +6293,7 @@ mod tests {
         else {
             panic!("expected plan")
         };
-        let accepted = service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
+        let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
         let failed = wait_finished(&service, accepted.host_id).await;
         assert_eq!(
             failed.status,
@@ -6350,7 +6338,7 @@ mod tests {
             "another operation's busy claim must survive the resolution"
         );
         let error = service
-            .start_add(ProvisionRequest { probe_id: second })
+            .start_add(ordinary_add(second))
             .await
             .expect_err("a second install must be refused while the host is busy");
         assert!(error.to_string().contains("in flight"), "{error:#}");
@@ -6385,10 +6373,7 @@ mod tests {
         let ProbeResponse::Provisionable { probe_id, .. } = first else {
             panic!("expected plan")
         };
-        let accepted = service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
+        let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
         backend.entered.notified().await;
         let second = service
             .probe(ProbeRequest {
@@ -6406,7 +6391,7 @@ mod tests {
             panic!("expected second plan")
         };
         let error = service
-            .start_add(ProvisionRequest { probe_id })
+            .start_add(ordinary_add(probe_id))
             .await
             .expect_err("the in-flight host must refuse another run");
         assert!(error.to_string().contains("in flight"));
@@ -6454,10 +6439,7 @@ mod tests {
         else {
             panic!("expected plan")
         };
-        let accepted = service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
+        let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
         backend.entered.notified().await;
         let ProbeResponse::Provisionable { probe_id, plan, .. } = service
             .probe(probe(Some("/elsewhere/state".to_string())))
@@ -6486,7 +6468,8 @@ mod tests {
         );
         let rows_before = harness.store.list_hosts().await.unwrap();
         let error = service
-            .start_add(ProvisionRequest {
+            .start_add(AddRequest {
+                consent: None,
                 probe_id: probe_id.clone(),
             })
             .await
@@ -6500,7 +6483,7 @@ mod tests {
         backend.release.notify_one();
         let _ = wait_finished(&service, accepted.host_id).await;
         let retried = service
-            .start_add(ProvisionRequest { probe_id })
+            .start_add(ordinary_add(probe_id))
             .await
             .expect("the refused plan is still confirmable");
         let _ = wait_finished(&service, retried.host_id).await;
@@ -6533,10 +6516,7 @@ mod tests {
         let ProbeResponse::Provisionable { probe_id, .. } = response else {
             panic!("expected plan")
         };
-        let accepted = service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
+        let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
         let view = wait_finished(&service, accepted.host_id).await;
         assert_eq!(view.status, RunStatus::Failed);
         let message = view.message.unwrap();
@@ -6585,10 +6565,7 @@ mod tests {
         let ProbeResponse::Provisionable { probe_id, .. } = retry else {
             panic!("the failed run must release the host for recovery")
         };
-        let accepted = service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
+        let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
         assert_eq!(
             wait_finished(&service, accepted.host_id).await.status,
             RunStatus::Completed
@@ -6705,10 +6682,7 @@ mod tests {
             let ProbeResponse::Provisionable { probe_id, .. } = response else {
                 panic!("expected plan")
             };
-            let accepted = service
-                .start_add(ProvisionRequest { probe_id })
-                .await
-                .unwrap();
+            let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
             let view = wait_finished(&service, accepted.host_id).await;
             assert_eq!(view.status, RunStatus::Completed);
             assert_eq!(
@@ -6864,10 +6838,7 @@ mod tests {
             else {
                 panic!("{destination}: the scripted backend offers a setup plan")
             };
-            let accepted = service
-                .start_add(ProvisionRequest { probe_id })
-                .await
-                .unwrap();
+            let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
             let host = accepted.host_id;
             tokio::time::timeout(Duration::from_secs(10), gate.reached.notified())
                 .await
@@ -14238,10 +14209,7 @@ if gate.exists():
         let ProbeResponse::Provisionable { probe_id, .. } = response else {
             panic!("expected plan")
         };
-        let accepted = provisioner
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
+        let accepted = provisioner.start_add(ordinary_add(probe_id)).await.unwrap();
         backend.entered.notified().await;
         let running = provisioner.view(accepted.host_id).await.unwrap();
         assert_eq!(running.steps[0].status, StepStatus::Running);
@@ -14292,7 +14260,7 @@ if gate.exists():
             panic!("expected plan")
         };
         let accepted = failing_service
-            .start_add(ProvisionRequest { probe_id })
+            .start_add(ordinary_add(probe_id))
             .await
             .unwrap();
         let failed = wait_finished(&failing_service, accepted.host_id).await;
@@ -15406,10 +15374,7 @@ if gate.exists():
             let ProbeResponse::Provisionable { probe_id, plan, .. } = response else {
                 panic!("an absent isolated supervisor must produce a plan")
             };
-            let accepted = service
-                .start_add(ProvisionRequest { probe_id })
-                .await
-                .unwrap();
+            let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
             (accepted, plan)
         } else {
             let local = store
@@ -16979,10 +16944,7 @@ if gate.exists():
         let ProbeResponse::Provisionable { probe_id, .. } = response else {
             panic!("expected a plan")
         };
-        let accepted = service
-            .start_add(ProvisionRequest { probe_id })
-            .await
-            .unwrap();
+        let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
         let view = wait_finished(&service, accepted.host_id).await;
         assert_eq!(view.status, RunStatus::Completed, "{:?}", view.message);
 

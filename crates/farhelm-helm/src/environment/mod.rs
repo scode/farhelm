@@ -20,6 +20,9 @@
 //!   Shared state methods and the build registry's place projection decide
 //!   resource presence and freshness exhaustively over [`Place`]. These are
 //!   local facts; a projection never probes every place or exposes install paths.
+//!   [`CreationPolicy`] supplies local prerequisites once per place.
+//!   [`farhelm_proto::environment::CreationScope`] applies provider policy
+//!   both to the projection and to the definition used at admission.
 //! - [`EnvironmentProvider`] owns I/O and the interpretation of provider
 //!   observations. Tensorlake's adapter lives in [`crate::tensorlake::hosts`]
 //!   and its bounded lifecycle polling in [`crate::tensorlake::lifecycle`].
@@ -65,7 +68,8 @@
 //! helm writes itself is decided here instead, per provider: refusals over the
 //! handle, [`plain_stop_refusal`], [`suspended_refusal`], the provider names a
 //! recipe cleanup refusal gives ([`cleanup_provider_name`]), and the launch's
-//! progress step names over the place ([`LaunchStepNames`]).
+//! progress step names over the place ([`LaunchStepNames`]). Tensorlake's
+//! account remedies and Copy plan disclosures live in [`tensorlake_creation`].
 
 pub(crate) mod auto_suspend;
 pub(crate) mod build;
@@ -533,6 +537,53 @@ pub(crate) struct StatusUnanswered(
 pub(crate) struct EnvironmentPlace {
     pub(crate) place: Place,
     pub(crate) reason: Option<String>,
+    pub(crate) creation: CreationPolicy,
+}
+
+/// Provider facts shared by every recipe at a place. A missing key may
+/// block a session while an explicit Add probe can still generate one.
+/// No credential or installation path belongs in a recipe projection.
+#[derive(Default)]
+pub(crate) struct CreationPolicy {
+    pub(crate) skip_authorized: bool,
+    pub(crate) session_reason: Option<&'static str>,
+    pub(crate) standalone_reason: Option<&'static str>,
+}
+
+/// Tensorlake's creation disclosures and remedies. A missing or unreadable
+/// key can be reported without copying key paths into the catalog.
+pub(crate) mod tensorlake_creation {
+    use farhelm_proto::environment::{CreationOwnership, CreationScope};
+    use farhelm_proto::recipes::RecipeSize;
+
+    pub(crate) const ACCOUNT_UNREADABLE: &str = "Farhelm could not read its Tensorlake settings";
+    pub(crate) const API_KEY_MISSING: &str =
+        "No Tensorlake API key is saved in Settings → Tensorlake";
+    pub(crate) const SSH_KEY_MISSING: &str = "Create Farhelm's SSH key in Settings → Tensorlake";
+    pub(crate) const SSH_KEY_UNAVAILABLE: &str = "Check Farhelm's SSH key in Settings → Tensorlake";
+
+    /// Copy plan needs the owner and possible charges even when the steps
+    /// omit work that looks unnecessary at probe time (R-HW2HV). A setup
+    /// retry can name a session sandbox as well as a standalone host.
+    pub(crate) fn setup_disclosure(
+        scope: &CreationScope,
+        resources: RecipeSize,
+    ) -> (&'static str, String) {
+        let owner = match scope.ownership {
+            CreationOwnership::Standalone => "Tensorlake host",
+            CreationOwnership::Session => "Sandbox session",
+        };
+        let work = if scope.allow_build {
+            let unit = if resources.cpus == 1 { "CPU" } else { "CPUs" };
+            format!(
+                "Farhelm may use billed temporary sandboxes to build a missing snapshot and to prepare a snapshot if needed. Each temporary sandbox can use {} {unit}, {} GB memory and up to {} GB disk.",
+                resources.cpus, resources.memory_gb, resources.disk_gb
+            )
+        } else {
+            "Setup will not build or prepare a snapshot.".to_owned()
+        };
+        (owner, work)
+    }
 }
 
 /// Provider-owned selection retains source exclusion until create first
@@ -602,6 +653,12 @@ pub(crate) trait EnvironmentProvider: Send + Sync {
     /// contacting a host. A launch refusal can reach an agent, so this
     /// projection must omit private command evidence.
     async fn places(&self) -> anyhow::Result<Vec<EnvironmentPlace>>;
+
+    /// Recheck the saved opt-out for this attempt. A provider without an
+    /// opt-out cannot authorize a skip. Unbilled work needs no skip.
+    async fn skip_authorized(&self) -> anyhow::Result<bool> {
+        Ok(false)
+    }
 
     /// Recipe cards may include a local diagnosis for the same refusal.
     /// The UI channel re-reads these after each fleet bump, so this must
@@ -879,6 +936,10 @@ impl TestProvider {
 #[cfg(test)]
 #[async_trait::async_trait]
 impl EnvironmentProvider for TestProvider {
+    async fn skip_authorized(&self) -> anyhow::Result<bool> {
+        self.actual().skip_authorized().await
+    }
+
     async fn places(&self) -> anyhow::Result<Vec<EnvironmentPlace>> {
         self.actual().places().await
     }

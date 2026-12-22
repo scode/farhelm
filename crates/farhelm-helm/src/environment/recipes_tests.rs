@@ -972,6 +972,67 @@ fn create_body(name: &str, recipe: RecipeSave) -> String {
     .unwrap()
 }
 
+/// Delete must check for users after the registration already in progress
+/// commits. The final DELETE transaction also checks for users, but by then
+/// cleanup could have removed the new host's snapshots.
+#[farhelm_testtrace::test]
+async fn recipe_delete_waits_for_registration_before_checking_for_users() {
+    let harness = helm().await;
+    let name = "race";
+    tests_support::create(&harness.store, name).await;
+    let registration = harness.state.provisioning.exclude_registration().await;
+    assert_eq!(
+        harness
+            .store
+            .recipe_delete_refusal(name.into())
+            .await
+            .unwrap(),
+        None
+    );
+    let mut delete = std::pin::pin!(delete_recipe_owned(
+        Arc::clone(&harness.state),
+        name.into(),
+        RecipeDeleteQuery {
+            forget_missing_captures: false
+        },
+    ));
+    assert!(futures_util::poll!(delete.as_mut()).is_pending());
+    crate::environment::ProviderHandle::register_session(
+        &harness.store,
+        "farhelm-sess-test-race".into(),
+        name.into(),
+        farhelm_proto::Place::TensorlakeAccount,
+        save().size,
+        None,
+    )
+    .await
+    .unwrap();
+    drop(registration);
+
+    // Tokio mutexes are FIFO. Before polling Delete again, prove its
+    // first wait was on registration. A pending database read alone
+    // would have left this next caller free to take the lock.
+    let mut next = std::pin::pin!(harness.state.provisioning.exclude_registration());
+    assert!(futures_util::poll!(next.as_mut()).is_pending());
+    let response = delete.await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    assert_eq!(
+        body.as_ref(),
+        b"a host uses recipe race; delete that host first"
+    );
+    assert!(
+        harness
+            .store
+            .tensorlake_recipe_row(name)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
 /// Spec: POST creates (200 with the view) and refuses an existing name with
 /// 409; PUT updates (200) and answers 404 for a missing name without creating
 /// it; DELETE answers `{}` and then 404; GET lists by name.

@@ -12,13 +12,17 @@
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::ProviderKind;
 use farhelm_proto::tensorlake::{Settings, SshKeyStatus};
-use farhelm_proto::ui_channel::{Collection, CollectionChanges, CollectionState, KeyedEntry};
+use farhelm_proto::ui_channel::{
+    Availability, Collection, CollectionChanges, CollectionState, KeyedEntry,
+};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::draft::{LaunchDraft, RunsOn};
 use super::environment_launch_tests::{answer_with, plain_preferences, window_with_more};
-use super::environment_tests::{account, built_json, ready_key, recipe_json, sandbox};
+use super::environment_tests::{
+    account, built_json, ready_key, recipe_json, sandbox, sandbox_place,
+};
 use super::launch_tests::command_draft;
 use super::view_tests::{
     click_in_body, draft, fixture_hosts, name_of, pick_host_menu_row, shown_refusal,
@@ -61,7 +65,10 @@ fn opened<'a>(
         command_draft(),
         hosts,
         plain_preferences(),
-        vec![catalog()],
+        vec![
+            catalog(),
+            sandbox_place("ready", 2, account.create_without_asking),
+        ],
     );
     answer_with(&mut helm, cx, Some(account), |_| false);
     (helm, cx)
@@ -329,6 +336,13 @@ fn a_press_asks_before_creating_a_sandbox_with_cancel_focused(cx: &mut TestAppCo
         Some("2 CPU · 4 GB memory · 20 GB disk")
     );
     assert_eq!(
+        name_of(cx, "sandbox-question-work").as_deref(),
+        Some(
+            "If Farhelm needs to prepare a snapshot, Tensorlake bills for a temporary sandbox using \
+             2 CPUs, 4 GB memory and up to 20 GB disk. Farhelm won't build a missing snapshot."
+        )
+    );
+    assert_eq!(
         name_of(cx, "sandbox-question-consequence").as_deref(),
         Some(
             "The sandbox bills while running. Suspend preserves its processes and files, and only snapshot storage \
@@ -374,7 +388,7 @@ fn a_new_sandbox_launch_waits_for_the_saved_yolo_setting(cx: &mut TestAppContext
         super::yolo_tests::yolo_command_draft(),
         fixture_hosts(&[0, 1, 2]),
         plain_preferences(),
-        vec![catalog()],
+        vec![catalog(), sandbox_place("ready", 2, false)],
     );
     answer_with(&mut helm, cx, Some(&account), |_| false);
     let keep_create = |command: &FakeCommand| {
@@ -462,17 +476,8 @@ fn create_and_launch_sends_the_size_shown_before_a_catalog_edit(cx: &mut TestApp
         Some(original_size)
     );
     let title = draft(cx).name.value().clone();
-    let mut edited = built_json("ready");
-    edited["size"]["cpus"] = json!(4);
-    helm.push(CollectionChanges {
-        collection: Collection::Recipes,
-        meta: meta(&["plain", "ready"]),
-        upsert: vec![KeyedEntry {
-            key: "ready".into(),
-            value: edited,
-        }],
-        remove: Vec::new(),
-    });
+    refresh_proposal(&mut helm, 4, false);
+    push_catalog_edit(&mut helm);
     settle(cx);
     let live_size = cx.update(|_, cx| {
         crate::session::current_store(cx)
@@ -502,8 +507,16 @@ fn create_and_launch_sends_the_size_shown_before_a_catalog_edit(cx: &mut TestApp
         body["confirmed_size"],
         json!({"cpus": 2, "memory_gb": 4, "disk_gb": 20})
     );
+    assert_eq!(
+        body["confirmed_scope"],
+        json!({
+            "recipe": "ready", "place": {"kind": "tensorlake_account"}, "ownership": "session",
+            "size": {"cpus": 2, "memory_gb": 4, "disk_gb": 20},
+            "billed": true, "allow_build": false, "allow_prepare": true,
+        })
+    );
     assert!(!any_open(cx), "the launcher hid while its create is out");
-    let refusal = "The sandbox size changed. Review the updated size before launching.";
+    let refusal = "The recipe's size or setup details changed. Review them before launching.";
     helm.reply(create.id, 409, Some(json!(refusal)));
     settle(cx);
     assert!(any_open(cx), "the refusal brought the launcher back");
@@ -546,19 +559,274 @@ fn the_setting_skips_the_question_with_an_unconfirmed_create(cx: &mut TestAppCon
     assert_eq!(body["recipe"], json!("ready"));
     assert_eq!(body["confirmed"], json!(false));
     assert!(body.get("confirmed_size").is_none());
+    assert!(body.get("confirmed_scope").is_none());
     assert!(!any_open(cx), "the launcher hid, asking nothing");
     helm.reply(
         create.id,
         400,
-        Some(json!(
-            "confirm creation of a billed sandbox before launching"
-        )),
+        Some(json!("Confirm the charges before launching.")),
     );
     settle(cx);
     assert!(any_open(cx), "the launcher came back");
     assert_eq!(
         shown_refusal(cx).as_deref(),
-        Some("Not launched. confirm creation of a billed sandbox before launching")
+        Some("Not launched. Confirm the charges before launching.")
+    );
+    assert_eq!(draft(cx).target, Some(sandbox("ready")));
+}
+
+/// Change the recipe from two CPUs to four independently of the proposal
+/// so tests can put a launch press between the two pushes.
+fn push_catalog_edit(helm: &mut FakeHelm) {
+    let mut edited = built_json("ready");
+    edited["size"]["cpus"] = json!(4);
+    helm.push(CollectionChanges {
+        collection: Collection::Recipes,
+        meta: meta(&["plain", "ready"]),
+        upsert: vec![KeyedEntry {
+            key: "ready".into(),
+            value: edited,
+        }],
+        remove: Vec::new(),
+    });
+}
+
+/// Refresh the provider's estimate separately from the account read and recipe catalog.
+/// Changing the estimate must never renew a skip or update an outstanding answer.
+fn refresh_proposal(helm: &mut FakeHelm, cpus: u32, skip: bool) {
+    let mut places = sandbox_place("ready", cpus, skip);
+    places.entries[0].value["creation"][0]["needs_prepare"] = json!(false);
+    helm.push(CollectionChanges {
+        collection: places.collection,
+        meta: places.meta,
+        upsert: places.entries,
+        remove: Vec::new(),
+    });
+}
+
+/// Clone carries the original recipe and place but needs its own approval.
+/// A fresher proposal can withdraw an opening skip. Even with a fresh snapshot,
+/// the question must disclose the cost of renewing it before the launch starts.
+/// After a refusal the next press must ask about the new size, even if
+/// a refresh restored the skip while the answer was in flight (R-NHF77).
+#[gpui::test]
+fn clone_asks_when_the_proposal_withdraws_the_opening_skip(cx: &mut TestAppContext) {
+    let mut skipping = usable();
+    skipping.create_without_asking = true;
+    let mut cloned = command_draft();
+    cloned.mode = super::draft::Mode::Clone;
+    cloned.choose_runs_on(
+        RunsOn::New(ProviderKind::Tensorlake),
+        Some(sandbox("ready")),
+    );
+    let (mut helm, cx) = window_with_more(
+        cx,
+        cloned,
+        fixture_hosts(&[0, 1, 2]),
+        plain_preferences(),
+        vec![catalog(), sandbox_place("ready", 2, true)],
+    );
+    answer_with(&mut helm, cx, Some(&skipping), |_| false);
+    refresh_proposal(&mut helm, 2, false);
+    settle(cx);
+    assert_eq!(draft(cx).mode, super::draft::Mode::Clone);
+    assert_eq!(draft(cx).target, Some(sandbox("ready")));
+    cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        assert!(!session_offer(store.read(cx).collections()).skip_authorized);
+    });
+    test_support::click(cx, "launcher-launch");
+    assert!(environment_creates(&mut helm, cx, &skipping).is_empty());
+    assert!(
+        name_of(cx, "sandbox-question-work")
+            .is_some_and(|words| words.contains("up to 20 GB disk"))
+    );
+    test_support::click(cx, "prompt-confirm");
+    let sent = environment_creates(&mut helm, cx, &skipping);
+    let (create, body) = the_create(&sent);
+    assert_eq!(body["confirmed"], true);
+    assert_eq!(body["confirmed_scope"]["recipe"], "ready");
+    assert_eq!(body["confirmed_scope"]["size"]["cpus"], 2);
+    assert_eq!(body["confirmed_scope"]["allow_prepare"], true);
+    assert_eq!(body["confirmed_scope"]["allow_build"], false);
+
+    refresh_proposal(&mut helm, 4, true);
+    push_catalog_edit(&mut helm);
+    let refusal = "The recipe's size or setup details changed. Review them before launching.";
+    helm.reply(create.id, 409, Some(json!(refusal)));
+    settle(cx);
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some(format!("Not launched. {refusal}").as_str())
+    );
+    assert_eq!(draft(cx).mode, super::draft::Mode::Clone);
+    assert_eq!(draft(cx).target, Some(sandbox("ready")));
+    cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        let offer = session_offer(store.read(cx).collections());
+        assert!(offer.skip_authorized);
+        assert_eq!(offer.scope.size.unwrap().cpus, 4);
+    });
+    test_support::click(cx, "launcher-launch");
+    assert!(environment_creates(&mut helm, cx, &skipping).is_empty());
+    assert_eq!(
+        name_of(cx, "sandbox-question-size").as_deref(),
+        Some("4 CPU · 4 GB memory · 20 GB disk")
+    );
+}
+
+/// A proposal can arrive before the catalog edit it describes. Refuse that
+/// press without suggesting a recipe repair. Only a fresh press after the
+/// catalog catches up may ask for the new allocation.
+#[gpui::test]
+fn a_proposal_ahead_of_the_catalog_needs_a_fresh_press(cx: &mut TestAppContext) {
+    let (mut helm, cx) = opened(cx, &usable());
+    refresh_proposal(&mut helm, 4, false);
+    settle(cx);
+    cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        let collections = store.read(cx).collections();
+        let recipe = collections
+            .get::<farhelm_proto::recipes::RecipeView>("ready")
+            .unwrap();
+        assert_eq!(recipe.applicable_size().unwrap().cpus, 2);
+        assert_eq!(session_offer(collections).scope.size.unwrap().cpus, 4);
+    });
+    assert!(press_in_new_sandbox(&mut helm, cx, &usable()).is_empty());
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some(
+            "Not launched. Recipe setup details are still updating. Press Launch again in a moment."
+        )
+    );
+    push_catalog_edit(&mut helm);
+    settle(cx);
+    assert_eq!(draft(cx).target, Some(sandbox("ready")));
+    assert_eq!(name_of(cx, "prompt"), None, "a refresh cannot submit");
+    test_support::click(cx, "launcher-launch");
+    assert!(environment_creates(&mut helm, cx, &usable()).is_empty());
+    assert_eq!(
+        name_of(cx, "sandbox-question-size").as_deref(),
+        Some("4 CPU · 4 GB memory · 20 GB disk")
+    );
+}
+
+/// Check the offer the launcher will actually read, including an entry
+/// retained despite a failed refresh of the collection.
+fn session_offer(
+    collections: &farhelm_helm_client::Collections,
+) -> &farhelm_proto::environment::CreationProposal {
+    use farhelm_proto::{Place, RecipePlaceView};
+    let key = RecipePlaceView::key("ready", Place::TensorlakeAccount);
+    collections
+        .get::<RecipePlaceView>(&key)
+        .unwrap()
+        .proposal(farhelm_proto::environment::CreationOwnership::Session)
+        .unwrap()
+}
+
+/// The account read can finish before the launcher has any place metadata.
+/// Until it arrives, a saved skip must leave the draft open with retry advice.
+#[gpui::test]
+fn loading_creation_details_cannot_spend_a_skip(cx: &mut TestAppContext) {
+    let mut skipping = usable();
+    skipping.create_without_asking = true;
+    let (mut helm, cx) = window_with_more(
+        cx,
+        command_draft(),
+        fixture_hosts(&[0, 1, 2]),
+        plain_preferences(),
+        vec![catalog()],
+    );
+    answer_with(&mut helm, cx, Some(&skipping), |_| false);
+    cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        assert!(
+            store
+                .read(cx)
+                .collections()
+                .meta(Collection::RecipePlaces)
+                .is_none()
+        );
+    });
+    assert!(press_in_new_sandbox(&mut helm, cx, &skipping).is_empty());
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some(
+            "Not launched. Recipe setup details are still updating. Press Launch again in a moment."
+        )
+    );
+    assert_eq!(draft(cx).target, Some(sandbox("ready")));
+}
+
+/// A failed read leaves a usable-looking offer behind. Launch must show the
+/// escaped error and keep the draft instead of trusting the stale skip.
+#[gpui::test]
+fn failed_creation_refresh_refuses_a_retained_skip(cx: &mut TestAppContext) {
+    let mut skipping = usable();
+    skipping.create_without_asking = true;
+    let (mut helm, cx) = opened(cx, &skipping);
+    let error = "Read failed on host \u{202e}test";
+    let mut metadata = sandbox_place("ready", 2, true).meta;
+    metadata.availability = Availability::Unavailable {
+        error: error.into(),
+    };
+    helm.push(CollectionChanges {
+        collection: Collection::RecipePlaces,
+        meta: metadata.clone(),
+        upsert: vec![],
+        remove: vec![],
+    });
+    settle(cx);
+    cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        let collections = store.read(cx).collections();
+        assert_eq!(
+            collections
+                .meta(Collection::RecipePlaces)
+                .unwrap()
+                .availability,
+            metadata.availability
+        );
+        assert!(session_offer(collections).skip_authorized);
+    });
+    assert!(press_in_new_sandbox(&mut helm, cx, &skipping).is_empty());
+    let escaped = farhelm_proto::text::escaped(error);
+    assert_ne!(escaped, error);
+    assert_eq!(
+        shown_refusal(cx),
+        Some(format!(
+            "Not launched. Couldn't load recipe setup details: {escaped}"
+        ))
+    );
+    assert_eq!(draft(cx).target, Some(sandbox("ready")));
+}
+
+/// A complete recipe and a saved skip still need a matching session proposal.
+/// An available but empty collection has no offer even after loading finishes.
+#[gpui::test]
+fn missing_creation_proposal_never_skips(cx: &mut TestAppContext) {
+    let mut skipping = usable();
+    skipping.create_without_asking = true;
+    let (mut helm, cx) = window_with_more(
+        cx,
+        command_draft(),
+        fixture_hosts(&[0, 1, 2]),
+        plain_preferences(),
+        vec![
+            catalog(),
+            CollectionState {
+                collection: Collection::RecipePlaces,
+                meta: meta(&[]),
+                entries: vec![],
+            },
+        ],
+    );
+    answer_with(&mut helm, cx, Some(&skipping), |_| false);
+    assert!(press_in_new_sandbox(&mut helm, cx, &skipping).is_empty());
+    assert!(
+        shown_refusal(cx)
+            .is_some_and(|reason| reason.contains("Recipe setup details are unavailable"))
     );
     assert_eq!(draft(cx).target, Some(sandbox("ready")));
 }
@@ -583,15 +851,15 @@ fn a_press_after_a_create_on_the_skip_setting_asks(cx: &mut TestAppContext) {
     helm.reply(
         create.id,
         400,
-        Some(json!(
-            "confirm creation of a billed sandbox before launching"
-        )),
+        Some(json!("Confirm the charges before launching.")),
     );
     settle(cx);
     assert!(
         any_open(cx),
         "the premise: the refusal brought the launcher back"
     );
+    refresh_proposal(&mut helm, 2, true);
+    settle(cx);
     test_support::click(cx, "launcher-launch");
     let sent = answer_with(&mut helm, cx, Some(&skipping), |command| {
         command.path == "/api/environment-sessions" || command.path == "/api/tensorlake"
@@ -600,6 +868,10 @@ fn a_press_after_a_create_on_the_skip_setting_asks(cx: &mut TestAppContext) {
         sent,
         [],
         "nothing is sent, and the account is not read again"
+    );
+    assert!(
+        name_of(cx, "sandbox-question-work")
+            .is_some_and(|words| words.contains("up to 20 GB disk"))
     );
     assert_eq!(
         name_of(cx, "prompt").as_deref(),

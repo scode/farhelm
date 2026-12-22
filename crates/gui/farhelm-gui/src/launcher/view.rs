@@ -50,8 +50,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use farhelm_proto::custom_agents::CustomAgent;
+use farhelm_proto::environment::CreationScope;
 use farhelm_proto::launcher::LaunchCatalogModel;
-use farhelm_proto::recipes::RecipeSize;
 use farhelm_proto::ui_channel::{
     HostStateView, HostView, PREFERENCES_KEY, Preferences, SessionRow,
 };
@@ -297,7 +297,7 @@ pub enum Note {
     /// box as one plain line in the warning ink, as the box's own refusal is, where the old launcher said why a
     /// template did not apply (`view::search`), and cleared by the next press of Launch as by an edit.
     Refusal(HostSentence),
-    /// Why the host could not be prepared for this launch, why a managed checkout's preview failed once the host
+    /// Why the environment proposal was unavailable, the host could not be prepared, a checkout preview failed once the host
     /// woke, or why a YOLO answer could no longer start the launch it was given for (a changed draft or host
     /// installation). Holds the reason only: the launcher draws it beside Launch after the mode's own lead ("Not
     /// launched." or "Restart error.").
@@ -702,8 +702,8 @@ pub(crate) struct Launcher {
     /// "Create a sandbox for this session?", from the press that needs it until it is answered or the draft changes
     /// (`sandbox_question`).
     sandbox: Option<sandbox_question::SandboxState>,
-    /// Whether this launcher has sent a create on the account's "Create Tensorlake sandboxes without asking", after
-    /// which it asks instead (`sandbox_question`).
+    /// The first billed submission spends the opening skip even if the user answered a question.
+    /// A proposal refresh cannot re-enable skipping on retry (`sandbox_question`).
     sandbox_skip_spent: bool,
     /// Set while this launcher is a quick launch's that has never been drawn ([`prepare_unseen`]), and cleared for good
     /// the first time it is ([`show`]). The success path reads it to hand the new session to naming (R-PRE6K: only
@@ -1607,13 +1607,13 @@ impl Launcher {
                 .is_some_and(|host| target.applies_to(host))
     }
 
-    /// [`Launcher::press`], with the installation approved by the YOLO question or the size approved by the
+    /// [`Launcher::press`], with the installation approved by the YOLO question or the scope approved by the
     /// sandbox question. A plain press carries neither. `source` carries the warning's permission across a wait
     /// and `mark` is the answer the reply's moved-on check counts from ([`launch::start`]).
     fn submit(
         &mut self,
         yolo_consent: Option<YoloConsent>,
-        confirmed_size: Option<RecipeSize>,
+        confirmed_scope: Option<CreationScope>,
         source: SourceConsent,
         mark: Mark,
         window: &mut Window,
@@ -1659,9 +1659,8 @@ impl Launcher {
         let hosts = self.hosts(cx);
         let mut request = self.request(yolo_consent.is_some(), source, cx);
         // A billed environment asks first ("Create a sandbox for this session?"), and its answer submits again.
-        let recipes = Recipes::for_draft(&self.draft, self.store.read(cx).collections());
         if let Some(Request::Environment(body)) = request.as_mut()
-            && self.hold_for_creation_question(body, &recipes, confirmed_size, &mark, window, cx)
+            && self.hold_for_creation_question(body, confirmed_scope, &mark, window, cx)
         {
             return;
         }

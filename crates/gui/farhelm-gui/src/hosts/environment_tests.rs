@@ -176,6 +176,12 @@ fn plan(probe_id: &str) -> Value {
         "sandbox": "farhelm-host-k7q2",
         "destination": "farhelm-host-k7q2",
         "recipe": "rust-dev",
+        "skip_authorized": true,
+        "scope": {
+            "recipe": "rust-dev", "place": { "kind": "tensorlake_account" }, "ownership": "standalone",
+            "size": {"cpus": 2, "memory_gb": 4, "disk_gb": 20},
+            "billed": true, "allow_build": false, "allow_prepare": false
+        },
         "resources": { "cpus": 2, "memory_gb": 4, "disk_gb": 20 },
         "confirmation": "Create a Tensorlake sandbox\n1. Create the sandbox\n",
         "steps": {
@@ -525,23 +531,34 @@ fn a_sandboxs_rerun_asks_its_creation_question_without_back(cx: &mut TestAppCont
     );
     let text = painted(cx);
     for shown in [
+        "Recipe rust-dev",
         "2 CPUs · 4 GB memory · 20 GB disk",
         "This sandbox bills while running.",
     ] {
         assert!(text.contains(shown), "{shown:?} is drawn: {text}");
     }
+    // This offer names an existing machine. The missing-snapshot permissions of a new Add don't apply.
+    assert!(
+        text.contains(
+            "Farhelm will use the existing sandbox and won't build or prepare a snapshot."
+        )
+    );
+    assert!(!text.contains("temporary sandbox"));
     assert_eq!(answers(cx), ["Cancel", "Create sandbox"]);
     assert!(helm.commands().is_empty(), "nothing before an answer");
     click(cx, "prompt-confirm");
     let (_, body) = one_command(&mut helm, Method::Post, "/api/hosts/provision");
-    assert_eq!(body, json!({ "probe_id": "probe-1" }));
+    assert_eq!(
+        body,
+        json!({ "probe_id": "probe-1", "consent": "answered" })
+    );
     assert_eq!(work(cx, "4"), Some(Work::Setup));
 }
 
 /// Why this matters: the Tensorlake skip is the user's own choice to create sandboxes without a question, and a read
 /// of it that fails must not be taken for that choice.
 ///
-/// The plan goes out without a question only when both account reads grant the skip. Restoring confirmation or
+/// The offer and both account reads must grant the skip. Restoring confirmation or
 /// losing the account read while the probe is out makes the billing question necessary again.
 #[gpui::test]
 fn the_tensorlake_skip_creates_without_asking_and_a_failed_read_asks(cx: &mut TestAppContext) {
@@ -553,17 +570,25 @@ fn the_tensorlake_skip_creates_without_asking_and_a_failed_read_asks(cx: &mut Te
     helm.reply(read, 200, Some(account(true)));
     settle(cx);
     let (create, body) = one_command(&mut helm, Method::Post, "/api/hosts/provision");
-    assert_eq!(body, json!({ "probe_id": "probe-1" }));
+    assert_eq!(body, json!({ "probe_id": "probe-1", "consent": "skipped" }));
     assert!(!any_open(cx), "no question");
     // A refused submission leaves the failed setup available for another Re-run.
     helm.reply(create, 409, Some(json!("the plan is unknown")));
     settle(cx);
-    for (id, status, body) in [
-        ("probe-2", 200, account(false)),
-        ("probe-3", 500, json!("the settings could not be read")),
+    for (id, authorized, status, body) in [
+        ("probe-2", true, 200, account(false)),
+        (
+            "probe-3",
+            true,
+            500,
+            json!("the settings could not be read"),
+        ),
+        ("probe-4", false, 200, account(true)),
     ] {
         let probe = rerun_probe(cx, &mut helm, true);
-        helm.reply(probe, 200, Some(plan(id)));
+        let mut offer = plan(id);
+        offer["skip_authorized"] = json!(authorized);
+        helm.reply(probe, 200, Some(offer));
         settle(cx);
         let (read, _) = one_command(&mut helm, Method::Get, "/api/tensorlake");
         helm.reply(read, status, Some(body));
@@ -571,7 +596,7 @@ fn the_tensorlake_skip_creates_without_asking_and_a_failed_read_asks(cx: &mut Te
         assert_eq!(
             label(cx, "prompt").as_deref(),
             Some("Create Tensorlake sandbox · gpubox"),
-            "the account reply for {id} requires confirmation"
+            "the provider requires confirmation for {id}"
         );
         assert!(helm.commands().is_empty(), "nothing was submitted for {id}");
         keys(cx, "escape");

@@ -338,6 +338,9 @@ fn folder_field(cx: &mut gpui::VisualTestContext) -> String {
 /// `web` on host1's recipe place as the helm pushes it, `ready` there or not, building nothing, with no reason.
 fn push_web_place(helm: &mut FakeHelm, cx: &mut gpui::VisualTestContext, ready: bool) {
     let view = RecipePlaceView {
+        creation: vec![super::environment_tests::container_proposal(
+            "web", 1, ready,
+        )],
         details: farhelm_proto::RecipePlaceDetails::Podman,
         recipe: "web".into(),
         place: Place::PodmanHost(1),

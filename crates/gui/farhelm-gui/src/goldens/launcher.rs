@@ -982,6 +982,11 @@ fn setup(state: &SceneState, scene: LauncherScene, window: &mut Window, cx: &mut
         // A sandbox needs a built snapshot for its recipe to be available. The host-menu fixtures also
         // use the catalog when picking New container.
         let recipe = if scene == LauncherScene::SandboxCheckout {
+            extra.push(crate::launcher::environment_tests::sandbox_place(
+                "Development",
+                2,
+                false,
+            ));
             built_json("Development")
         } else {
             recipe_json("Development", json!({ "kind": "tensorlake_ubuntu" }))
@@ -1019,6 +1024,11 @@ fn ready_container_place() -> [CollectionState; 2] {
         reason: None,
     });
     let build = RecipePlaceView {
+        creation: vec![crate::launcher::environment_tests::container_proposal(
+            "Development",
+            HOST,
+            true,
+        )],
         details: farhelm_proto::RecipePlaceDetails::Podman,
         recipe: "Development".into(),
         place: Place::PodmanHost(HOST),

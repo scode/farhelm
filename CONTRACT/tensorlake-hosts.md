@@ -97,11 +97,13 @@ the environments-sandbox-sessions part.
 - R-QRKZW: Help under Name distinguishes the host name from the generated `farhelm-host-…` sandbox name. Recipe shows
   the base, package and tunnel counts, and size only for Tensorlake-capable bases. A container-only recipe stays
   unavailable with its reason and no size.
-- R-HW2HV: Continue opens the setup confirmation **Create Tensorlake sandbox · <Name>** with size, numbered steps, Copy
-  plan and a billing callout (contents in detail).
+- R-HW2HV: Continue opens the setup confirmation **Create Tensorlake sandbox · `<Name>`** with size, numbered steps,
+  Copy plan and a billing callout (contents in detail). The confirmation and Copy plan name the recipe and disclose
+  permitted billed work, including any conditional build or preparation even if the current steps omit it.
 - R-AFB81: **Back** returns to Name and Recipe without creating anything; the next Continue obtains a fresh plan.
 - R-2BNDN: Only **Create Tensorlake sandboxes without asking** skips the sandbox confirmation (setup reruns too); the
-  ordinary host-setup preference neither skips it nor is changed by it.
+  ordinary host-setup preference neither skips it nor is changed by it. The helm distinguishes an answer from a skip
+  when consuming the offer and rechecks the provider's current skip authorization on Add and rerun.
 - R-7QNC4: Cancelling the sandbox confirmation retires the displayed creation offer immediately.
 - R-198J4: A new Tensorlake host appears as soon as its setup run is accepted, before any snapshot or sandbox exists,
   and shows progress in the usual setup view.
@@ -441,6 +443,10 @@ body. One callout says the sandbox bills while running, links to Tensorlake pric
 Farhelm's timeout while connected can be changed or turned off in Settings → Hosts. After disconnect, Tensorlake's limit
 is 24 hours on Usage Credits for a standalone host and 30 minutes for a session sandbox (R-NV79D).
 
+The offer binds the recipe, place, ownership, generated or recorded target, resource limits and permitted work. A build
+requires disclosed permission even if the snapshot disappears. Preparation may become necessary after the offer. Its
+source disk must fit the offered disk. Execution keeps the frozen definition and rechecks eligibility.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::continue_asks_for_the_plan_and_the_question_shows_its_size_steps_and_billing,
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::the_usage_credits_sentence_wraps_inside_the_billing_callout,
@@ -455,6 +461,8 @@ test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::back_reopens_add_
 ### R-2BNDN: Only the sandbox switch skips the confirmation
 
 enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::setup_rechecks_skips_before_registration_or_rerun,
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::a_revoked_skip_on_the_offer_requires_an_answer,
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::only_the_tensorlake_setting_sends_the_plan_without_asking,
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::the_ssh_setup_preference_never_sends_a_sandbox_plan
 

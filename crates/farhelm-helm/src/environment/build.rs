@@ -413,6 +413,59 @@ impl RecipeBuilds {
         places
     }
 
+    /// Estimate from the same observation as the recipe card. In particular
+    /// a fresh installation can expire before the user answers. Its current
+    /// freshness has no say in the permission to renew it.
+    pub(crate) fn creation_view(
+        &self,
+        name: &str,
+        recipe: &super::recipes::Recipe,
+        state: &RecipeState,
+        place: farhelm_proto::Place,
+        listed: Option<&super::EnvironmentPlace>,
+    ) -> farhelm_proto::RecipePlaceView {
+        use farhelm_proto::environment::{CreationOwnership, CreationProposal, CreationScope};
+        let reason = match listed {
+            Some(current) => current.reason.clone(),
+            None => Some("This place is no longer available.".into()),
+        };
+        let mut view = self.place_view(name, &recipe.base, state, place, reason);
+        // Old artifacts remain visible for cleanup even after the base or
+        // the place stops supporting new machines.
+        let Some(current) = listed.filter(|_| recipe.base.supports(place.provider())) else {
+            return view;
+        };
+        let policy = &current.creation;
+        let needs_build = view.built_at.is_none();
+        let modes: &[CreationOwnership] = match &view.details {
+            farhelm_proto::RecipePlaceDetails::Tensorlake(_) => {
+                &[CreationOwnership::Session, CreationOwnership::Standalone]
+            }
+            farhelm_proto::RecipePlaceDetails::Podman => &[CreationOwnership::Session],
+        };
+        for &ownership in modes {
+            let scope = CreationScope::new(name, place, ownership, recipe.size);
+            let prerequisite = match ownership {
+                CreationOwnership::Session => policy.session_reason,
+                CreationOwnership::Standalone => policy.standalone_reason,
+            };
+            let unavailable_reason = current
+                .reason
+                .as_deref()
+                .or(prerequisite)
+                .map(str::to_owned)
+                .or_else(|| state.source_refusal(&scope, "No snapshot yet"));
+            view.creation.push(CreationProposal {
+                scope,
+                skip_authorized: policy.skip_authorized,
+                needs_build,
+                needs_prepare: !view.ready,
+                unavailable_reason,
+            });
+        }
+        view
+    }
+
     /// Settings reads shared durable state and this registry synchronously.
     /// The Place match and recipe-state layout are exhaustive provider homes;
     /// image existence belongs to actual reuse, never a list's probe fan-out.
@@ -547,6 +600,7 @@ impl RecipeBuilds {
         farhelm_proto::recipes::RecipePlaceView {
             recipe: name.to_owned(),
             place,
+            creation: Vec::new(),
             details,
             ready: built_at.is_some() && prepared_at.is_some() && freshness.is_none(),
             building,
@@ -812,5 +866,126 @@ impl ConfigImportAdmission {
 impl Drop for ConfigImportAdmission {
     fn drop(&mut self) {
         self.builds.registry().importing = false;
+    }
+}
+
+/// A cache miss must never authorize a billed build for a session. A cache
+/// hit must still disclose conditional preparation. Both observations use
+/// the same allocation, even when the source is smaller. At a container
+/// host the same recipe instead permits an unbilled build with no size.
+/// A replacement source can grow up to the offered disk for either owner.
+#[cfg(test)]
+#[farhelm_testtrace::test]
+async fn creation_proposals_separate_permission_from_freshness() {
+    use super::recipes::{PreparedInstallFacts, Recipe};
+    use super::{CreationPolicy, EnvironmentPlace};
+    use crate::tensorlake::{Tensorlake, build::BuiltSnapshot};
+    use farhelm_proto::Place;
+    use farhelm_proto::environment::CreationOwnership::{Session, Standalone};
+    use farhelm_proto::recipes::RecipeSize;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+    let provider = Tensorlake::detached(store);
+    let builds = provider.builds();
+    let recipe = Recipe {
+        size: Some(RecipeSize {
+            cpus: 2,
+            memory_gb: 4,
+            disk_gb: 40,
+        }),
+        base: Default::default(),
+        packages: vec![],
+        claude: None,
+        codex: None,
+        github_token_credential: None,
+        tunnels: vec![],
+    };
+    let mut account = EnvironmentPlace {
+        place: Place::TensorlakeAccount,
+        reason: None,
+        creation: CreationPolicy {
+            skip_authorized: true,
+            ..Default::default()
+        },
+    };
+    let project = |state: &RecipeState, current: &EnvironmentPlace| {
+        builds.creation_view("dev", &recipe, state, current.place, Some(current))
+    };
+    let mut state = RecipeState::default();
+    let cold = project(&state, &account);
+    let session = cold.proposal(Session).unwrap();
+    let add = cold.proposal(Standalone).unwrap();
+    assert!(session.needs_build && session.needs_prepare && session.scope.billed);
+    assert!(!session.scope.allow_build && session.unavailable_reason.is_some());
+    assert!(add.scope.allow_build && add.needs_build && add.unavailable_reason.is_none());
+    assert!(add.skip_authorized && session.skip_authorized);
+
+    let container = project(
+        &state,
+        &EnvironmentPlace {
+            place: Place::PodmanHost(5),
+            reason: None,
+            creation: Default::default(),
+        },
+    );
+    assert!(container.proposal(Standalone).is_none());
+    let unbilled = container.proposal(Session).unwrap();
+    assert!(unbilled.needs_build && unbilled.scope.allow_build);
+    assert!(!unbilled.scope.billed && unbilled.scope.size.is_none());
+
+    state.snapshot = Some(BuiltSnapshot {
+        id: "source".into(),
+        built_at: now_secs(),
+        disk_gb: 20,
+        ..Default::default()
+    });
+    state.prepared = Some(PreparedSnapshot {
+        id: "prepared".into(),
+        source_snapshot: "source".into(),
+        prepared_at: now_secs(),
+        farhelm_version: builds.helm_version.clone(),
+        disk_gb: 20,
+        facts: PreparedInstallFacts {
+            home: "/home".into(),
+            farhelm_path: "/bin/farhelm".into(),
+            state_dir: "/state".into(),
+            farhelm_version: builds.helm_version.clone(),
+        },
+    });
+    account.creation.skip_authorized = false;
+    let fresh = project(&state, &account);
+    let launch = fresh.proposal(Session).unwrap();
+    assert!(launch.unavailable_reason.is_none());
+    assert!(!launch.skip_authorized && !launch.needs_build && !launch.needs_prepare);
+    assert!(launch.scope.allow_prepare);
+    assert_eq!(launch.scope.size, recipe.size);
+    assert_eq!(launch.scope, session.scope);
+    assert_eq!(fresh.proposal(Standalone).unwrap().scope, add.scope);
+
+    state.prepared.as_mut().unwrap().prepared_at -= 86_401;
+    let stale = project(&state, &account);
+    let renewal = stale.proposal(Session).unwrap();
+    assert!(renewal.needs_prepare && !renewal.needs_build);
+    assert_eq!(renewal.scope, launch.scope);
+
+    // A replacement can grow within the offered disk. Both kinds of
+    // creation need the same remedy once it exceeds that limit.
+    state.snapshot.as_mut().unwrap().disk_gb = 40;
+    let exact = project(&state, &account);
+    state.snapshot.as_mut().unwrap().disk_gb = 41;
+    let oversized = project(&state, &account);
+    for owner in [Session, Standalone] {
+        assert!(exact.proposal(owner).unwrap().unavailable_reason.is_none());
+        assert_eq!(
+            oversized
+                .proposal(owner)
+                .unwrap()
+                .unavailable_reason
+                .as_deref(),
+            Some(
+                "This recipe's snapshot needs at least 41 GB of disk. Increase the recipe's disk size or rebuild the snapshot."
+            )
+        );
     }
 }

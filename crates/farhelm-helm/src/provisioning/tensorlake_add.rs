@@ -11,6 +11,7 @@ use super::super::{
     plan::{PlanStep, PlanSteps},
 };
 use super::*;
+use crate::environment::EnvironmentProvider as _;
 use crate::environment::recipes::Recipe as StoredRecipe;
 use crate::store::{NewHostEntry, NewTensorlakeHost};
 #[cfg(test)]
@@ -21,6 +22,8 @@ use crate::tensorlake::{
     config::helm_tag,
     prepared::PreparedInstallFacts,
 };
+use farhelm_proto::environment::{CreationOwnership, CreationScope};
+use farhelm_proto::provisioning::SetupConsent;
 
 /// A confirmed recipe and the name chosen before any request can create a
 /// sandbox. `host` distinguishes a rerun from a new registry entry.
@@ -29,6 +32,11 @@ pub(super) struct TensorlakeAddPlan {
     sandbox: String,
     destination: String,
     entry: NewHostEntry,
+    scope: CreationScope,
+    skip_authorized: bool,
+    /// Another setup may have settled an outstanding create while this
+    /// offer was open. It must not redirect the offer to a new target.
+    recovery: Option<crate::store::TensorlakeBinding>,
     recipe_name: String,
     recipe: StoredRecipe,
     steps: PlanSteps,
@@ -343,14 +351,11 @@ impl ProvisioningService {
     /// session. The row and reserved name precede provider I/O; client loss
     /// does not cancel setup or confirmed cleanup of this new resource. The
     /// task ends its run even if it panics ([`Self::end_panicked_launch`]).
-    /// When the caller supplied a confirmed size, check it against the same
-    /// definition this launch uses for registration and provider work.
+    /// Check the answer against the definition this launch uses for both
+    /// registration and provider work. A session never gets Add's permission
+    /// to build a missing software snapshot, even on a skip.
     /// An agent's placement approval also fences registration against the
     /// container host's durable identity.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "size and place confirmation come from different callers but must reach the admission boundary"
-    )]
     pub(crate) async fn start_session_environment(
         self: Arc<Self>,
         state: Arc<crate::AppState>,
@@ -358,37 +363,78 @@ impl ProvisioningService {
         place: farhelm_proto::Place,
         mut request: crate::sessions::CreateReq,
         name_kind: Option<farhelm_proto::launcher::TemplateNameKind>,
-        confirmed_size: Option<farhelm_proto::recipes::RecipeSize>,
-        place_pin: Option<crate::environment::PlacePin>,
+        consent: crate::sessions::EnvironmentConsent,
     ) -> anyhow::Result<(
         RunAccepted,
         tokio::sync::oneshot::Receiver<anyhow::Result<farhelm_proto::SessionInfo>>,
     )> {
+        use crate::sessions::EnvironmentConsent;
+        use farhelm_proto::environment::{CreationOwnership, CreationScope};
+
         request.prepare_sandbox_launch(&state.store).await?;
         let request = request.with_environment_target(farhelm_proto::LaunchTarget::Environment {
             recipe: recipe.clone(),
             place,
         });
+        // A launch can queue behind another registration. Read the recipe
+        // and the skip setting on this side of the wait so an edit or
+        // revocation in the meantime takes effect.
+        let _confirming = Arc::clone(&self.add_confirmations).lock_owned().await;
+        // Delete takes the same lock through its use check and admission.
+        // Once this row is registered the recipe is in use, so neither
+        // operation has to hold the lock while the provider runs.
+        if state.recipe_builds().is_deleting(&recipe) {
+            return Err(refused(
+                "This recipe is being deleted. Choose another recipe.",
+            ));
+        }
         let (definition, saved) = self
             .store
             .tensorlake_recipe_row(&recipe)
             .await?
             .ok_or_else(|| refused("the recipe no longer exists"))?;
-        if confirmed_size.is_some() && confirmed_size != definition.size {
-            return Err(refused(
-                "The sandbox size changed. Review the updated size before launching.",
-            ));
-        }
-        anyhow::ensure!(
-            definition.base.supports(place.provider()),
-            "this recipe's base cannot run at the selected place"
-        );
-        saved.require_launch_source(place)?;
+        let expected =
+            CreationScope::new(&recipe, place, CreationOwnership::Session, definition.size);
         let provider = self
             .manager
             .providers()
             .get(place.provider())
             .map_err(|error| refused(error.0))?;
+        let place_pin = match consent {
+            EnvironmentConsent::Confirmed { size, scope } => {
+                if Some(size) != expected.size || scope != expected {
+                    return Err(refused(
+                        "The recipe's size or setup details changed. Review them before launching.",
+                    ));
+                }
+                None
+            }
+            EnvironmentConsent::Unconfirmed => {
+                if place.provider().asks_before_creating() && !provider.skip_authorized().await? {
+                    return Err(crate::sessions::invalid_request(
+                        "Confirm the charges before launching.".into(),
+                    ));
+                }
+                None
+            }
+            EnvironmentConsent::AgentAllowed { scope, place_pin } => {
+                if scope != expected {
+                    return Err(anyhow::Error::new(crate::SupervisorError::helm(
+                        farhelm_proto::ErrorKind::Conflict,
+                        "The recipe changed while waiting for approval. Request approval again."
+                            .into(),
+                    )));
+                }
+                place_pin
+            }
+        };
+        anyhow::ensure!(
+            definition.base.supports(place.provider()),
+            "this recipe's base cannot run at the selected place"
+        );
+        saved
+            .require_launch_source(&expected)
+            .map_err(crate::sessions::invalid_request)?;
         // Cached place metadata is free. The provider's fresh launch check
         // remains in ensure_prepared, after this task owns its progress row.
         let available = provider
@@ -409,7 +455,6 @@ impl ProvisioningService {
             }
             None => None,
         };
-        let _confirming = Arc::clone(&self.add_confirmations).lock_owned().await;
         let tag = helm_tag(&self.store.registry_namespace().await?);
         let name = sandbox_name("farhelm-sess-", &tag, &recipe);
         let host = crate::environment::ProviderHandle::register_session(
@@ -749,7 +794,7 @@ impl ProvisioningService {
             .api_key()
             .await
             .map_err(|_| refused("Save a Tensorlake API key in Settings → Tensorlake first"))?;
-        let (host, name, recipe_name, sandbox, size, recorded_sandbox, new_install, saved_prepared) =
+        let (host, name, recipe_name, sandbox, new_install, saved_prepared, ownership, recovery) =
             match request.target {
                 ProbeDestination::Tensorlake { name, recipe } => {
                     let tag = helm_tag(&self.store.registry_namespace().await?);
@@ -758,10 +803,10 @@ impl ProvisioningService {
                         name.clone(),
                         recipe,
                         sandbox_name(crate::tensorlake::orphans::HOST_PREFIX, &tag, &name),
-                        None,
-                        false,
                         true,
                         false,
+                        CreationOwnership::Standalone,
+                        None,
                     )
                 }
                 ProbeDestination::TensorlakeHost { host } => {
@@ -784,8 +829,8 @@ impl ProvisioningService {
                         .await?
                         .is_some();
                     // Existing ordinary installations retain their install plan.
-                    // A saved prepared create already chose its source and must
-                    // not promise another billed preparation on recovery.
+                    // A saved prepared create already chose its source. Only
+                    // settled absence can require new billed preparation.
                     let new_install = saved_prepared
                         || (row.remote_farhelm.is_none()
                             && row.remote_state_dir.is_none()
@@ -794,12 +839,16 @@ impl ProvisioningService {
                     (
                         Some(host),
                         row.alias.unwrap_or_else(|| binding.sandbox.clone()),
-                        binding.recipe,
-                        binding.sandbox,
-                        binding.resources,
-                        binding.sandbox_id.is_some(),
+                        binding.recipe.clone(),
+                        binding.sandbox.clone(),
                         new_install,
                         saved_prepared,
+                        if row.session_owned {
+                            CreationOwnership::Session
+                        } else {
+                            CreationOwnership::Standalone
+                        },
+                        Some(binding),
                     )
                 }
                 _ => return Err(refused("this is not a Tensorlake probe")),
@@ -832,11 +881,39 @@ impl ProvisioningService {
         }
         // An existing host keeps the size it was allocated, even if the
         // recipe now has a different (possibly dormant) size.
-        recipe.size = size.or(recipe.size);
+        let recorded_sandbox = recovery
+            .as_ref()
+            .is_some_and(|binding| binding.sandbox_id.is_some());
+        recipe.size = recovery
+            .as_ref()
+            .and_then(|binding| binding.resources)
+            .or(recipe.size);
         let resources = recipe
             .sandbox_size()
             .map_err(|error| refused(error.to_string()))?;
-        tensorlake.ensure_host_key().await.map_err(refused)?;
+        // Only a missing key can become ready through this probe. Reusing
+        // an existing pair should leave the pushed catalog alone.
+        if tensorlake.require_session_ssh_key().await.is_err() {
+            tensorlake.ensure_host_key().await.map_err(refused)?;
+            self.manager.events().bump();
+        }
+        let skip_authorized = tensorlake.skip_authorized().await?;
+        let mut scope = CreationScope::new(
+            &recipe_name,
+            farhelm_proto::Place::TensorlakeAccount,
+            ownership,
+            Some(resources),
+        );
+        // Setup can recover an unfinished session-owned row. Even there
+        // setup may build on settled absence, unlike launching a session.
+        // A recorded id, on the other hand, can never be replaced.
+        scope.allow_build = !recorded_sandbox
+            && recipe
+                .base
+                .supports(farhelm_proto::ProviderKind::Tensorlake);
+        // Setup offers both steps together because only a replacement
+        // source could need either. Recorded sandboxes keep their source.
+        scope.allow_prepare = scope.allow_build;
         let steps = if new_install {
             prepared_host_steps(
                 &sandbox,
@@ -861,10 +938,10 @@ impl ProvisioningService {
                 recorded_sandbox,
             )
         }?;
-        // Keep the billing disclosures in the plain-text plan (R-HW2HV) so it makes sense without the dialog.
-        // A setup retry can be for a session sandbox, even though Add host creates a standalone host.
+        let (owner, work) =
+            crate::environment::tensorlake_creation::setup_disclosure(&scope, resources);
         let confirmation = format!(
-            "{}\n{}\nThis sandbox bills while running. See https://www.tensorlake.ai/pricing. \
+            "{}\n{owner} · Recipe: {recipe_name}\n{}\n{work}\nThis sandbox bills while running. See https://www.tensorlake.ai/pricing. \
              While Farhelm is connected, it suspends idle sandboxes after {} minutes by default. \
              You can change the delay or turn auto-suspend off in Settings → Hosts. After Farhelm disconnects, \
              Tensorlake suspends idle sandbox sessions after 30 minutes and idle Tensorlake hosts on Usage Credits \
@@ -889,6 +966,8 @@ impl ProvisioningService {
             destination: destination.clone(),
             recipe: recipe_name.clone(),
             resources,
+            scope: scope.clone(),
+            skip_authorized,
             confirmation,
             steps: Box::new(steps.clone()),
         };
@@ -897,6 +976,9 @@ impl ProvisioningService {
             sandbox,
             destination,
             entry,
+            scope,
+            skip_authorized,
+            recovery,
             recipe_name,
             recipe,
             steps,
@@ -946,14 +1028,47 @@ impl ProvisioningService {
     pub(super) async fn start_tensorlake_add(
         self: Arc<Self>,
         plan: TensorlakeAddPlan,
+        consent: Option<SetupConsent>,
     ) -> anyhow::Result<RunAccepted> {
         let _confirming = Arc::clone(&self.add_confirmations).lock_owned().await;
+        // The one-use id binds the displayed work. Only a skipped question
+        // depends on the switch still being on when we consume that id.
+        match consent {
+            Some(SetupConsent::Answered) => {}
+            Some(SetupConsent::Skipped)
+                if plan.skip_authorized && plan.tensorlake.skip_authorized().await? => {}
+            Some(SetupConsent::Skipped) | None => {
+                return Err(refused("Setup needs confirmation. Run setup again."));
+            }
+        }
+        plan.tensorlake.api_key().await.map_err(refused)?;
+        plan.tensorlake
+            .require_session_ssh_key()
+            .await
+            .map_err(|error| refused(error.to_string()))?;
         let host = match plan.host {
             Some(host) => {
                 self.host_row(host).await?;
                 host
             }
             None => {
+                // Catalog edits do not rewrite this offer. Deletion does
+                // revoke it, including while cleanup still holds the row.
+                if plan.tensorlake.builds().is_deleting(&plan.recipe_name) {
+                    return Err(refused(
+                        "This recipe is being deleted. Choose another recipe.",
+                    ));
+                }
+                if self
+                    .store
+                    .tensorlake_recipe_row(&plan.recipe_name)
+                    .await?
+                    .is_none()
+                {
+                    return Err(refused(
+                        "This recipe was deleted while confirmation was open. Choose another recipe.",
+                    ));
+                }
                 let new_host = NewTensorlakeHost {
                     destination: plan.destination.clone(),
                     entry: plan.entry.clone(),
@@ -967,7 +1082,7 @@ impl ProvisioningService {
                     // Check after insertion: from this point the recipe's
                     // transactional host-use check prevents its deletion.
                     if self.store.tensorlake_recipe_row(&plan.recipe_name).await?.is_none() {
-                        return Err(refused("the recipe was deleted while confirmation was open; choose a recipe again"));
+                        return Err(refused("This recipe was deleted while confirmation was open. Choose another recipe."));
                     }
                     self.sync_registry().await
                 }.await;
@@ -1006,9 +1121,14 @@ impl ProvisioningService {
             .await
             .ok()
             .filter(|row| {
-                row.tensorlake
-                    .as_ref()
-                    .is_some_and(|binding| binding.sandbox == plan.sandbox)
+                row.tensorlake.as_ref().is_some_and(|binding| {
+                    binding.sandbox == plan.sandbox
+                        && plan
+                            .recovery
+                            .as_ref()
+                            .is_none_or(|expected| expected == binding)
+                        && row.session_owned == (plan.scope.ownership == CreationOwnership::Session)
+                })
             })
             .ok_or_else(|| refused("this Tensorlake host was removed or changed; probe again"))?;
         if let Some(reason) = self.tensorlake_setup_refusal(&row, plan.host.is_some()) {
@@ -1258,6 +1378,11 @@ impl ProvisioningService {
                 < sent + crate::environment::build::CREATE_SETTLE_SECS
         });
         let needs_snapshot = !sandbox_exists && binding.sandbox_id.is_none() && !pending_create;
+        if needs_snapshot && !plan.scope.allow_build {
+            return Err(refused(
+                "Setup now needs a snapshot that the setup plan didn't cover. Check the recipe and run setup again.",
+            ));
+        }
         let saved_facts = self.store.tensorlake_prepared_install(host).await?;
         if (needs_snapshot && row.remote_farhelm.is_none() && row.remote_state_dir.is_none())
             || (!needs_snapshot && saved_facts.is_some())
@@ -1465,6 +1590,14 @@ impl ProvisioningService {
                     .await?
                     .is_none()
                 {
+                    // Today's setup offers pair both permissions. Keep this
+                    // check at the cache miss so a build-only offer could
+                    // never silently authorize billed preparation.
+                    if !plan.scope.allow_prepare {
+                        return Err(refused(
+                            "Snapshot preparation needs confirmation. Run setup again.",
+                        ));
+                    }
                     if !prepare_visible {
                         prepare_visible = true;
                         self.replace_tensorlake_steps(
