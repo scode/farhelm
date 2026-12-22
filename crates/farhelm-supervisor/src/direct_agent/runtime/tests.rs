@@ -5998,11 +5998,11 @@ fn publish(handle: &DirectAgentHandle) {
 const OPENED: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{}}}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"sessionId\":\"s1\"}}\n";
 
 /// Why: a viewer must be able to tell an agent that cannot take a prompt
-/// yet from one that can (the desktop app's ready cue), whenever it
-/// attaches. The phase is the session's state, not its conversation, so it
-/// must reach a viewer only through the snapshot and live changes: one in
-/// the transcript would be checkpointed, carried into a Restart and
-/// replayed in a later snapshot as a stale phase over the current one
+/// yet from one that can (R-0STE1), whenever it attaches. The phase is the
+/// session's state, not its conversation, so it must reach a viewer only
+/// through the snapshot and live changes: one in the transcript would be
+/// checkpointed, carried into a Restart and replayed in a later snapshot as
+/// a stale phase over the current one
 /// (R-6A50T, which has a viewer refuse such a snapshot outright).
 ///
 /// Specified: a run's snapshot reads `Starting` before it begins and while

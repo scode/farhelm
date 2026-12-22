@@ -1,6 +1,6 @@
 +++
 kind = "area"
-scope = "Experimental directly integrated agents (Antigravity (ACP) first): experimental marking (prominent in the launcher, quiet in open sessions), the terminal-styled direct-agent surface and its ask bar, startup and ready cue, prompt queue and copy, escaping, host-side durability, the bounded journal and its gap notice, the transcript after exit, shell tabs beside it"
+scope = "Experimental directly integrated agents (Antigravity (ACP) first): experimental marking (prominent in the launcher, quiet in open sessions), the terminal-styled direct-agent surface and its ask bar, startup and readiness, prompt queue and copy, escaping, host-side durability, the bounded journal and its gap notice, the transcript after exit, shell tabs beside it"
 +++
 
 # Directly integrated agents
@@ -45,9 +45,8 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   values and exact reply times on demand to assistive technology without announcing each tick. Omit spans with lost
   continuity, unavailable starts, inverted completion times or tools first seen complete. Trimming a row alone never
   invalidates a retained start. Clock skew and unusable clocks are covered in detail.
-- R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition and
-  an `Agent ready` row that clears as soon as the first prompt is submitted or a turn begins (`/clear`, lost connection,
-  and reconnect gaps in detail).
+- R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition
+  (`/clear` and lost connection in detail).
 - R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options; keys and
   clicks act only on the shown request and option on the current connection after a 400 ms guard, requiring fresh
   keypresses (`Alt+1/2/3` with a draft; guard reset and empty-editor rules in detail). An answer key consumed by
@@ -145,9 +144,10 @@ its edge and wraps in full once the row is open. No row marks where a turn start
 quiet row with its duration, or no row when the duration is unknown (R-3WY57). A cancelled, refused, limited or failed
 turn and a lost connection each say so in their own words.
 
-For a ready agent with an open turn the header shows what the harness reports. A pending permission request comes first,
-then the latest known unfinished tool action, then thinking if that is the current activity. Otherwise it says
-`working`. Farhelm generates no summaries and carries no claim of current activity across missing output (R-F20D9).
+For a ready agent the header shows a pending permission request first, whether or not a turn is open. With an open turn
+it then shows what the harness reports: the latest known unfinished tool action, then thinking if that is the current
+activity, and otherwise `working`. Farhelm generates no summaries and carries no claim of current activity across
+missing output (R-F20D9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
@@ -161,6 +161,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::turn_boundaries_only
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::exploration_stops_at_every_non_member,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::appended_members_remember_their_group_across_a_snapshot_cut,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_turn_header_names_the_latest_action_across_prompts,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_waiting_between_turns_shows_in_the_header,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_latest_unfinished_call_needs_evidence_after_a_gap,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_prompt_caret_and_text_start_two_cells_after_the_mark, review
 
@@ -225,20 +226,16 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_withdrawn_approval
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::elapsed_work_and_reply_age_are_readable_without_announcing_ticks,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::only_disclosed_reads_show_their_durations, review
 
-### R-0STE1: Startup and the ready cue
+### R-0STE1: Startup and readiness
 
 An agent takes a while to start: a managed checkout may be cloned or updated first, and the agent itself has to set up
 its protocol session. The turn header says where that stands. It reads `connecting…` until the desktop app has the
-session's transcript, `◐ starting…` in amber while the agent sets up, `● Ready` in green whenever it takes prompts and
-no turn is running, before and after turns alike, and a red line when its setup failed. The prompt editor's `›` stays
-dim until the agent is ready. The move from starting to ready is the visible transition: the header turns green, the `›`
-lights up, and an `Agent ready` row appears below the transcript, which goes once the first prompt or turn begins. When
-a launch prompt's turn already runs at that move, the header shows that turn instead and no row appears. An earlier
-conversation the agent replays into the transcript as it starts is no turn of this run, so the row still appears after
-it. After a Restart the new run starts again from `◐ starting…` and gets its own `Agent ready` row. When `/clear` opens
-a fresh conversation, the row shows again until that conversation's first prompt or turn. Accepted gap: reconnecting to
-a run whose turns have all aged out of the transcript the session keeps shows the row again too, since what the desktop
-app then holds shows no turn.
+session's transcript, `not connected` once the connection has stopped and only the user can restart it, if anyone can
+(an ended, failed or lost agent keeps its own words), `◐ starting…` in amber while the agent sets up, `● Ready` in green
+whenever it takes prompts, no turn is running and no permission request waits, before and after turns alike, and a red
+line when its setup failed. The prompt editor's `›` stays dim until the agent is ready. The move from starting to ready
+is the visible transition: the header turns green and the `›` lights up. When a launch prompt's turn already runs at
+that move, the header shows that turn instead. After a Restart the new run starts again from `◐ starting…`.
 
 A `/clear` that opens a fresh conversation (R-BWGME) but fails the run during setup (R-3CZP5) reads as failed in the
 same words, which say that the setup failed rather than naming startup. A failed agent keeps its transcript and takes no
@@ -247,14 +244,15 @@ in red, and is not a failed start. Once the agent exits, the header reads `ended
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_header_and_gutter_show_the_agent_starting_then_ready,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ready_cue_shows_before_the_first_turn_and_clears_when_it_begins,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_header_reads_ready_before_and_after_a_turn,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_waiting_between_turns_shows_in_the_header,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_stopped_stream_reads_not_connected_until_the_user_reconnects,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_closed_agent_keeps_its_own_words_after_the_stream_stops,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_restart_starts_again_without_the_earlier_runs_startup_notices,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ready_cue_shows_after_a_loads_replay,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_finished_turn_whose_start_was_cut_away_ends_the_ready_cue,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_trim_past_the_runs_turns_does_not_bring_the_ready_cue_back,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_loads_replay_leaves_the_header_ready,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_ready_is_a_turn_of_this_run,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
-test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_phase_follows_the_stream_and_a_restart_starts_a_fresh_run,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_phase_follows_the_stream_and_a_restart_starts_over,
 review
 
 ### R-N40W8: The ask bar
