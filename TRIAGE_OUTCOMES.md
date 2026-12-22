@@ -285,30 +285,6 @@
   about 100 lines.
 - Execution: planned in `plans/queue/slash-put-back-leading-space-escape.md`
 
-## trailing-settings-recipes-summary-unescaped.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on `main` (`649b5362`). Settings → Recipes
-  (`crates/gui/farhelm-gui/src/settings/recipes.rs:686-691`) renders `summary(view)` raw via `.child(summary(view))`
-  without escaping, whereas `ContainerImage` recipe `reference` and `user` accept arbitrary non-NUL UTF-8 (including
-  Unicode BiDi overrides and control characters) and can arrive via configuration bundle import or API. Sibling Add host
-  (`hosts/add/tensorlake.rs:571, 637-643`) already wraps the exact same `recipe_summary` in `HostText::from_host` and
-  `host_text::element`. Rendering raw host-supplied text contradicts `CONTRACT/security.md` (`R-07RYQ`: "Host-supplied
-  text the GUI shows outside a terminal is escaped so invisible and direction-changing characters are visible,
-  accessible names included... This holds wherever the text appears and however it reached the helm") and
-  `crates/gui/farhelm-gui/src/components/CONTRACT.md` (`R-7KPFS`, `R-BHA03`).
-- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
-  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-07RYQ`, `R-7KPFS`, and `R-BHA03` state the
-  required behavior directly and escaping `summary(view)` via `HostText` / `host_text::element` (or `HostSentence`)
-  follows directly with no design or spec choice.
-- Completion criteria: Render the recipe summary in `crates/gui/farhelm-gui/src/settings/recipes.rs` through `HostText`
-  escaping (`host_text::element` or `HostSentence`), matching Add host's escaping of `recipe_summary`, and add a
-  regression test in `recipe_tests.rs` verifying BiDi/control characters in a `ContainerImage` recipe's reference and
-  login user are escaped in Settings → Recipes. Size gate: block and return to the user if the diff (code, tests, and
-  docs, excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds
-  about 100 lines.
-- Execution: planned in `plans/queue/settings-recipes-summary-escape.md`
-
 ## trailing-ask-bar-guard-arms-while-covered.md
 
 - Outcome: `fix spec+code`
