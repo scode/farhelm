@@ -54,3 +54,6 @@ retired: R-0P8MA
   tunnel hint did before. R-SZ05K's summary also named too little to be followed alone and now carries what a remote
   session's display must show; source: the maintainer's triage decision on outcome
   `trailing-osc8-and-file-disclosure-skip-presentation-wait.md`.
+- 2026-12-22 (R-E8249, R-PZMVY, R-SZ05K): only a presentation that shows the display whole ends its wait, and a frame
+  that clips or covers it starts the wait again, where any first presentation used to end it for good; source: the
+  maintainer's triage decision on outcome `trailing-tunnel-hint-presentation-clears-while-covered.md`.

@@ -1894,6 +1894,10 @@ pub fn is_open(id: LayerId, window: &Window, cx: &App) -> bool {
 /// second set of layer bounds. The display-only surfaces ask for no pointer input (R-FQ0R9), so GPUI's hit test cannot
 /// see them, and their bounds come from the frame's own record instead ([`PaintedCovers`]), which a press that hides
 /// the sequence pill before this is asked leaves as the user saw it.
+///
+/// NOTE: Ask between frames to get one frame's answer. While a frame paints, GPUI's hit test still reads the finished
+/// frame before it, but the display-only record already holds the frame being painted. A link display's witness asks
+/// then on purpose (`terminal::disclosure::witnessed`).
 pub(crate) fn pointer_covers(
     panel: HitboxId,
     bounds: Bounds<Pixels>,

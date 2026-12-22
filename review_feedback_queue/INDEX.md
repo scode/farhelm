@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-tunnel-hint-presentation-clears-while-covered.md`](trailing-tunnel-hint-presentation-clears-while-covered.md)
-  — `disclosure::witnessed` schedules `prompt::when_shown` once on the first paint and clears `awaiting_presentation`
-  even when that frame was clipped or covered, allowing a later uncovered dirty draw to accept a click before
-  presentation.
-
 - [`trailing-non-strict-loopback-uri-bypasses-mac-refusal.md`](trailing-non-strict-loopback-uri-bypasses-mac-refusal.md)
   — `Tunnels::destination` classifies loopback links only via strict `tunnel_port` (<=4096 bytes, `plain == true`),
   while OSC 8 disclosure/opening uses lenient `web_target(_, false)` and printed links allow >4096-byte URLs that

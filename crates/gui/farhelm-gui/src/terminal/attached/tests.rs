@@ -5078,6 +5078,48 @@ fn a_real_approval_card_covering_the_link_panel_refuses_the_click(cx: &mut TestA
     );
 }
 
+/// Why: an approval card can be up when the pointer comes to rest on a link, so the first frame to show the link's panel
+/// shows it covered. That used to count as having seen it. When the approval was answered or withdrawn, a key that made
+/// GPUI draw early (the modifier of a Cmd-click) was enough for the next click to open an address that had never been in
+/// full view (R-7RPY1, R-E8249).
+///
+/// Spec: with a real approval card covering part of a hyperlink's panel in every frame shown so far, the card goes and
+/// the panel is drawn whole. A press before that frame is shown opens nothing and says why, even though the frame shows
+/// before the release. Hovering another cell of the link and seeing its panel lets a click open the address.
+#[gpui::test]
+fn a_panel_shown_only_under_an_approval_card_admits_no_click_until_it_is_shown_clear(
+    cx: &mut TestAppContext,
+) {
+    use crate::approvals::region_tests::{push, stop, waiting};
+    let mut h = harness_connected(cx, false, vec![waiting(&[])]);
+    let uri = format!("https://example.com/{}", "a-long-path-".repeat(12));
+    h.attach_hyperlink("click here", &uri);
+    h.choose(&h.owner.clone());
+    h.cx.update(crate::approvals::region::install);
+    push(&mut h.helm, &[stop("cover-fixture", "build-box")], &[]);
+    settle(h.cx);
+    let (on, again) = (h.at_cell(2, 0), h.at_cell(4, 0));
+    h.rest_on(on);
+    assert_eq!(
+        h.link_visibility(on),
+        Err(Hidden::Covered),
+        "the premise: the card covers part of the panel in the frame shown"
+    );
+
+    push(&mut h.helm, &[], &["cover-fixture"]);
+    settle(h.cx);
+    redraw(h.cx);
+    assert!(
+        !test_support::drawn(h.cx, "approval-region"),
+        "the premise: the card is gone"
+    );
+    h.assert_early_press_refused(on, Modifiers::none());
+
+    h.rest_on(again);
+    h.click_at(again);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(uri.as_str()));
+}
+
 /// An adjacent card and a pass-through popover must leave the link usable even though both draw later than its
 /// panel. The overlap fixture distinguishes a pass-through surface from one that simply missed the panel.
 #[gpui::test]

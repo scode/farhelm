@@ -320,7 +320,8 @@ earlier answer cannot authorize it (R-45WFZ), and `prompt::ActionFrame` asks for
 schedules nothing over time, which stays the ticker's (the component layer and lint rules' owner decided this on
 2026-11-16). Since submenus-open-on-hover, the focus coordinator's `focus::highlight` also asks for one frame after each
 pointer-driven menu focus move, so Enter or Space on a menu command acts only once that highlight is on screen; it too
-schedules nothing over time.
+schedules nothing over time. A link's destination display asks for one frame each time it is drawn while it waits to be
+shown whole (`terminal::disclosure::witnessed`), so a click on the link counts only after that.
 
 ### Actions and keymap
 

@@ -38,7 +38,7 @@ reason = "34 rule summaries come to 6.8 KB, over the 3.0 KB summary cap for a mo
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "the over-limit file disclosure (R-HS80C, R-E8249) and the tunnel state across a session switch (R-G4KWT) took the file past 20.0 KB, to about 27.6 KB; splitting the link and tunnel rules out needs a submodule, left for spec maintenance"
+reason = "the over-limit file disclosure (R-HS80C, R-E8249) and the tunnel state across a session switch (R-G4KWT) took the file past 20.0 KB, to about 28.6 KB; splitting the link and tunnel rules out needs a submodule, left for spec maintenance"
 +++
 
 # Session terminal: contract
@@ -92,8 +92,9 @@ hovers and clicks) is in `INTERNALS.md`.
 - R-8CCXS: A panel clamped over its pointer hides until the pointer changes cells; a click there gets "not visible",
   except on a file over the download limit, which stays silent.
 - R-SZ05K: On macOS, tunnelable loopback links Farhelm handles (R-VSRPH) require known session locality unchanged from
-  mouse down through release and, in remote sessions, a presented, fully visible, uncovered remote-host display; a click
-  without that is refused with an explanation (scope in detail).
+  mouse down through release and, in remote sessions, a remote-host display that is fully visible and uncovered after
+  having been presented on screen that way (re-arming if clipped or covered, R-E8249); a click without that is refused
+  with an explanation (scope in detail).
 
 ## Rules
 
@@ -274,14 +275,13 @@ test:files/tests.rs::a_held_back_over_limit_panel_refuses_nothing
 
 ### R-SZ05K: A loopback click needs a known destination at mouse down
 
-This covers clicks Farhelm handles on R-RN9SB addresses that pass the tunnel URL length limit and other URL checks. The
-session's tunnel list tells the Mac app whether it is local or remote. Until the first successful read, a terminal or a
-direct agent's transcript refuses plain clicks and Cmd-clicks with an explanation. An answer after mouse down cannot
-authorize that press.
+This covers clicks Farhelm handles on R-RN9SB addresses that pass the tunnel URL checks. The session's tunnel list says
+whether it is local or remote. Until the first successful read, a terminal or a direct agent's transcript refuses plain
+and Cmd-clicks with an explanation. An answer after mouse down is too late.
 
-For a remote session the display must already have been presented, fully visible and uncovered, with the host and port
-(R-EAST9, R-E8249). If the destination at release differs from the one at mouse down, a changed host in the hint
-included, the click is refused with an explanation.
+For a remote session the display must name the host and port (R-EAST9) and have been presented whole, again after a
+frame clips or covers it (R-E8249). A different destination at release, a changed hint host included, is refused with an
+explanation.
 
 enforced_by: test:attached/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,

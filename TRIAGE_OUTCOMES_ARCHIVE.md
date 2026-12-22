@@ -60858,3 +60858,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `zvrkttlo`, bookmark
   `plan/recipe-claude-legacy-credential-cleanup/01-recipe-claude-legacy-creds`,
   [#5986](https://github.com/scode/farhelm/pull/5986/changes).
+
+## trailing-tunnel-hint-presentation-clears-while-covered.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on `main` (`649b5362`) by source inspection. `disclosure::witnessed`
+  (`crates/gui/farhelm-gui/src/terminal/disclosure.rs:195-219`) schedules `prompt::when_shown` once on the first paint
+  and clears `awaiting_presentation` unconditionally even when the disclosure panel was clipped or covered (e.g., by an
+  approval card), allowing a later uncovered dirty draw to accept a click before the uncovered preview is presented.
+- Decision: Maintainer chose "Fix all 3 uniformly" on Q2 (`fix spec+code` for this item): require an actually presented,
+  fully visible, uncovered frame before clearing `awaiting_presentation` (re-arming if temporarily covered or clipped),
+  and state the presentation-wait rule clearly in `crates/gui/farhelm-gui/src/terminal/CONTRACT.md` (`R-SZ05K`) and
+  `crates/gui/farhelm-gui/src/terminal/INTERNALS.md` (`R-E8249`).
+- Completion criteria: Update `disclosure::witnessed` (and its post-paint/presentation check) so `awaiting_presentation`
+  clears only after a presented frame where the panel both fit the content area and was uncovered
+  (`!layers::pointer_covers`), and re-arms whenever a frame paints clipped or covered until a subsequent visible frame
+  presents. Document the presentation-wait invariant in `R-SZ05K` / `R-E8249` and add GPUI tests covering approval-card
+  cover and clipped-window uncover transitions.
+- Execution: Fixed as decided. Change `ltqwlpwu`, bookmark
+  `plan/tunnel-hint-covered-presentation-wait/01-disclosure-covered-wait`,
+  [#5996](https://github.com/scode/farhelm/pull/5996/changes).

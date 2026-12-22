@@ -71,8 +71,8 @@ open-url-and-tunnels part.
   hovered stretch underlines, with the full destination and the incomplete warning from every row.
 - R-EFMN6: Hovering an OSC 8 hyperlink first shows its exact target in full, wrapped not shortened, with its host
   emphasized.
-- R-7RPY1: The hover discloses the target only once presented on screen, while fully visible and uncovered; a click (or
-  a Cmd-click tunnel open) without that is refused with an explanation.
+- R-7RPY1: The hover discloses the target only once presented on screen, fully visible and uncovered (re-arming if
+  clipped or covered); a click (or a Cmd-click tunnel open) without that is refused with an explanation.
 - R-5V0FF: A hover too large to show beside the pointer is held back until the pointer moves to another cell, so a click
   on the link is refused.
 - R-2VP7A: Plain printed URLs need no hover disclosure, because what is shown is what opens (apart from the
@@ -299,13 +299,18 @@ test:crates/gui/farhelm-grid-model/tests/links.rs::the_hover_discloses_a_long_de
 Presented means that the window has had a chance to show the hover: a press made while it has only been drawn early, so
 that a key (the modifier of a Cmd-click, say) could be handled, does not count, even if the hover reaches the screen
 before the button comes up. Fully visible means inside the window and not covered by another Farhelm surface such as an
-approval card or a tunnel-error notice. All of it is judged at the press.
+approval card or a tunnel-error notice. The hover must have been presented like that: a hover drawn clipped or covered
+starts the wait again, so once it is back in full view a click counts only after a frame showing it whole has been
+presented. All of it is judged at the press.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_program_hyperlink_needs_its_panel_shown_before_the_press,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_click_whose_destination_is_not_fully_visible_is_refused,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_real_approval_card_covering_the_link_panel_refuses_the_click,
 test:crates/gui/farhelm-gui/src/terminal/disclosure/tests.rs::a_display_reaching_past_the_content_area_is_not_fully_visible,
+test:crates/gui/farhelm-gui/src/terminal/disclosure/tests.rs::a_panel_first_shown_hidden_waits_for_a_clear_frame,
+test:crates/gui/farhelm-gui/src/terminal/disclosure/tests.rs::a_panel_hidden_for_one_frame_waits_again,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_panel_shown_only_under_an_approval_card_admits_no_click_until_it_is_shown_clear,
 review
 
 ### R-5V0FF: An oversized hover is held back
