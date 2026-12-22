@@ -18,7 +18,8 @@
 //!
 //! A click opens the hyperlink only while the panel is fully visible. It records its hitbox and the window's
 //! content area every frame ([`Drawn`]). In both the terminal and a directly integrated agent's transcript,
-//! the user must also have had a chance to see the tunnel hint before pressing either way (R-SZ05K, R-99F5K).
+//! the user must also have had a chance to see the panel before pressing (R-E8249, R-99F5K). A file link's panel
+//! ([`super::files`]) goes through the same check.
 //! The layer manager draws the panel on top as a non-focusing popover, anchored to a zero-width element
 //! by the pointer.
 
@@ -80,25 +81,29 @@ pub(crate) struct DrawnPanel {
     pub(crate) bounds: Bounds<Pixels>,
     pub(super) area: Bounds<Pixels>,
     hitbox: HitboxId,
-    /// GPUI can paint the tunnel hint to dispatch a modifier change before the user sees it.
-    /// Set on each new hint's first paint and kept across repaints until [`crate::prompt::when_shown`]
+    /// GPUI can paint the panel to dispatch a key, such as the modifier of a Cmd-click, before the user sees it.
+    /// Set on each new panel's first paint and kept across repaints until [`crate::prompt::when_shown`]
     /// acknowledges that disclosure. A replacement gets its own [`Drawn`] and starts over.
     awaiting_presentation: bool,
 }
 
 /// What blocked the click. An absent or clipped panel has the old "not visible" explanation, even when a cover
-/// also overlaps it.
+/// also overlaps it or it has yet to reach the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hidden {
     NotVisible,
     Covered,
+    /// The panel fits and nothing covers it, but it was painted only in a frame the user hasn't seen. Kept
+    /// apart from `NotVisible` for file links: such a click on one does nothing at all (R-M5XPE), since telling the
+    /// user to enlarge the window would be wrong. A web link still explains its refusal (R-7RPY1).
+    Unpresented,
 }
 
 impl Hidden {
     /// The old app's `admitDisclosure` wording for a web or tunnel open.
     pub(crate) const fn link_words(self) -> &'static str {
         match self {
-            Self::NotVisible => {
+            Self::NotVisible | Self::Unpresented => {
                 "Can't open link: the full link preview isn't visible. Enlarge the window and hover again."
             }
             Self::Covered => {
@@ -108,9 +113,11 @@ impl Hidden {
     }
 
     /// The same refusal for a file link, naming what the click asked for: the old app's download wording for a save
-    /// (an opening click saves first), and the same sentence saying "copy" for a copy of the contents.
-    pub(crate) const fn file_words(self, action: ClickAction) -> &'static str {
-        match (self, action) {
+    /// (an opening click saves first), and the same sentence saying "copy" for a copy of the contents. A click on an
+    /// unpresented file panel has no words, because it explains nothing.
+    pub(crate) const fn file_words(self, action: ClickAction) -> Option<&'static str> {
+        Some(match (self, action) {
+            (Self::Unpresented, _) => return None,
             (Self::NotVisible, ClickAction::Download | ClickAction::Open) => {
                 "Can't download file: the full file preview isn't visible. Enlarge the window and hover again."
             }
@@ -123,13 +130,16 @@ impl Hidden {
             (Self::Covered, ClickAction::Copy) => {
                 "Can't copy file: the file preview is covered by another panel. Move the pointer and hover again."
             }
-        }
+        })
     }
 }
 
 /// The disclosure must fit inside the window's content area and remain uncovered in the last rendered frame, by a
 /// surface that blocks the pointer or a display-only one painted over it (R-PKRA3). Checking the hitbox itself keeps
-/// a retained record from an earlier frame from admitting a click. A tunnel hint needs its first presentation too.
+/// a retained record from an earlier frame from admitting a click. The panel must have reached the screen too
+/// (R-TS3VJ). A clipped or covered panel is reported as that first, presented or not, because a click on a file link
+/// explains those and stays silent only about a panel the user was about to see, or one that left the window before
+/// they could.
 /// The owner saves this result at mouse down, before the press can close the panel or end an armed sequence, so a
 /// presentation before mouse up cannot admit an early click.
 pub(crate) fn visibility(drawn: &Drawn, window: &Window, cx: &App) -> Result<(), Hidden> {
@@ -138,10 +148,22 @@ pub(crate) fn visibility(drawn: &Drawn, window: &Window, cx: &App) -> Result<(),
         return Err(Hidden::NotVisible);
     }
     match crate::layers::pointer_covers(panel.hitbox, panel.bounds, window, cx) {
-        Some(false) if !panel.awaiting_presentation => Ok(()),
         Some(true) => Err(Hidden::Covered),
-        Some(false) | None => Err(Hidden::NotVisible),
+        _ if panel.awaiting_presentation => Err(Hidden::Unpresented),
+        None => Err(Hidden::NotVisible),
+        Some(false) => Ok(()),
     }
+}
+
+/// Whether a press on a file link is about the panel `drawn` records: either the panel admits it, or it was clipped or
+/// covered and the click explains why (R-FAJVX). Before the panel has painted, or while it waits to reach the screen,
+/// the press is only a press on text, and its release does nothing (R-M5XPE).
+///
+/// This asks about the panel itself rather than taking the press's saved visibility, which says `NotVisible` once an
+/// earlier press has closed the panel's layer. A mouse press draws no frame, so a quick second click can find such a
+/// panel still waiting for the screen, and must stay as silent as the first.
+pub(crate) fn file_press_counts(drawn: &Drawn, window: &Window, cx: &App) -> bool {
+    drawn.get().is_some() && visibility(drawn, window, cx) != Err(Hidden::Unpresented)
 }
 
 /// The content area omits Linux's client-side frame and title bar. Touching its edges is fine.
@@ -183,20 +205,15 @@ pub(super) fn surface(id: &'static str, window: &Window, cx: &App) -> Stateful<D
 
 /// Witness the whole card, borders included. An absolute child of the card itself would start inside the border.
 /// The parent layer prepaints its blocker first, so the transparent probe only sees later blockers.
-/// Only a card with a tunnel hint needs the presentation callback. File panels and ordinary program
-/// hyperlinks still use the painted frame alone.
-pub(super) fn witnessed(
-    panel: impl IntoElement,
-    drawn: Drawn,
-    tunnel_hint: bool,
-) -> impl IntoElement {
+/// The card admits no click until the window has had a chance to present it ([`DrawnPanel::awaiting_presentation`]).
+pub(super) fn witnessed(panel: impl IntoElement, drawn: Drawn) -> impl IntoElement {
     let recorder = canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal).id,
         move |bounds, hitbox, window, _| {
-            // Ask once on the hint's first paint. Further paints can update the hitbox before the callback
-            // runs, so acknowledge the hint without restoring the geometry from that first frame.
+            // Ask once on the panel's first paint. Further paints can update the hitbox before the callback
+            // runs, so acknowledge the panel without restoring the geometry from that first frame.
             let previous = drawn.get();
-            if tunnel_hint && previous.is_none() {
+            if previous.is_none() {
                 let drawn = drawn.clone();
                 crate::prompt::when_shown(window, move |_| {
                     if let Some(mut panel) = drawn.get() {
@@ -209,8 +226,7 @@ pub(super) fn witnessed(
                 bounds,
                 area: crate::desktop::linux_title_bar::content_area(window),
                 hitbox,
-                awaiting_presentation: previous
-                    .map_or(tunnel_hint, |panel| panel.awaiting_presentation),
+                awaiting_presentation: previous.is_none_or(|panel| panel.awaiting_presentation),
             }))
         },
     )
@@ -620,7 +636,7 @@ impl DisclosureView {
                     .mt(px(4.))
                     .child(hint)
             }));
-        witnessed(panel, self.drawn.clone(), self.hint.is_some()).into_any_element()
+        witnessed(panel, self.drawn.clone()).into_any_element()
     }
 }
 

@@ -8935,6 +8935,16 @@ impl Harness<'_> {
             .unwrap_or_else(|| panic!("row {row} has no link {link}"))
     }
 
+    /// Answer the hovered path's file check with a downloadable file at `path` and show its display, so that a click on
+    /// the path counts (R-M5XPE).
+    fn disclose_file(&mut self, path: &str) {
+        let (_, answer) = self.file_check();
+        answer.answer(Ok(ready_file(path)));
+        settle(self.cx);
+        test_support::redraw(self.cx);
+        test_support::show_next_frame(self.cx);
+    }
+
     /// Rest the pointer at `at` and draw what that changed, the file check's request included.
     fn rest_on(&mut self, at: gpui::Point<gpui::Pixels>) {
         self.cx.simulate_mouse_move(at, None, Modifiers::none());
@@ -8950,6 +8960,24 @@ impl Harness<'_> {
             .simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
         settle(self.cx);
         test_support::redraw(self.cx);
+    }
+
+    /// The saves asked for since the last call, each as its session, the file's path and whether to open it. Every other
+    /// transfer waiting is dropped.
+    fn saves(&mut self) -> Vec<(String, String, bool)> {
+        self.transfers
+            .take()
+            .into_iter()
+            .filter_map(|transfer| match transfer {
+                FakeTransfer::Download {
+                    session,
+                    path,
+                    open,
+                    ..
+                } => Some((session, path, open)),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Whether the pointer is drawn as a pointing hand over row `row`'s link (the test platform does not report the
@@ -9426,33 +9454,96 @@ fn a_click_on_a_checked_path_saves_the_disclosed_file(cx: &mut TestAppContext) {
     h.attach(snapshot(vec![reply_with_links()], None, Vec::new()));
     let on = h.link_point(0, 1);
     h.rest_on(on);
-    let (_, answer) = h.file_check();
-    answer.answer(Ok(ready_file("/work/notes/plan.md")));
-    settle(h.cx);
-    test_support::redraw(h.cx);
+    h.disclose_file("/work/notes/plan.md");
     assert!(
         test_support::drawn(h.cx, FILE_DISCLOSURE),
         "the premise: the display is drawn"
     );
     h.click_at(on);
-    let saves: Vec<_> = h
-        .transfers
-        .take()
-        .into_iter()
-        .filter_map(|transfer| match transfer {
-            FakeTransfer::Download {
-                session,
-                path,
-                open,
-                ..
-            } => Some((session, path, open)),
-            _ => None,
-        })
-        .collect();
     assert_eq!(
-        saves,
+        h.saves(),
         [("s1".to_owned(), "/work/notes/plan.md".to_owned(), false)]
     );
+}
+
+/// Why: GPUI can draw a file's display just to dispatch a key, before it reaches the screen. A click that counted
+/// then could download and open a file the user was never shown, and a refusal would tell them to enlarge a window the
+/// display already fits (R-M5XPE, R-FAJVX, which the transcript shares with terminals by R-KJ5VF). The transcript has
+/// its own press gate in front of the shared judgement, so a terminal's test does not cover it.
+///
+/// Spec: with the reply's `notes/plan.md` checked as a downloadable file and its display drawn but not yet shown, a
+/// plain click, the opening click and the copy click on a Mac ask the host for nothing and draw no refusal, even though
+/// the frame shows before the release. Once the display has been shown, a plain click saves the file.
+#[gpui::test]
+fn a_click_before_the_file_display_is_shown_stays_silent(cx: &mut TestAppContext) {
+    let shift_cmd = Modifiers {
+        shift: true,
+        ..cmd()
+    };
+    for modifiers in [Modifiers::none(), cmd(), shift_cmd] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.on(farhelm_input_mapping::Platform::Mac);
+        h.attach(snapshot(vec![reply_with_links()], None, Vec::new()));
+        let on = h.link_point(0, 1);
+        h.rest_on(on);
+        let (_, answer) = h.file_check();
+        answer.answer(Ok(ready_file("/work/notes/plan.md")));
+        settle(h.cx);
+        test_support::redraw(h.cx);
+        assert_eq!(
+            h.hover_visibility(),
+            Err(crate::terminal::disclosure::Hidden::Unpresented),
+            "the premise: only the wait for the screen stands in the way"
+        );
+
+        h.cx.simulate_mouse_down(on, MouseButton::Left, modifiers);
+        test_support::show_next_frame(h.cx);
+        h.cx.simulate_mouse_up(on, MouseButton::Left, modifiers);
+        settle(h.cx);
+        let asked = h.transfers.take();
+        assert!(asked.is_empty(), "{modifiers:?}: {asked:?}");
+        assert_eq!(h.refusal(), None, "{modifiers:?}");
+
+        test_support::show_next_frame(h.cx);
+        h.click_at(on);
+        assert_eq!(
+            h.saves(),
+            [("s1".to_owned(), "/work/notes/plan.md".to_owned(), false)],
+            "{modifiers:?}"
+        );
+        app.quit();
+    }
+}
+
+/// Why: the first press closes the display's layer, and a mouse press draws no frame, so the second press of a
+/// double-click can be judged with the layer closed and the display still waiting for the screen. Taking that for a
+/// display outside the window told the user to enlarge a window it fits (R-M5XPE, R-FAJVX).
+///
+/// Spec: with a ready file's display drawn but not yet shown, two clicks handled before any other frame ask the host
+/// for nothing and draw no refusal.
+#[gpui::test]
+fn a_second_click_before_the_file_display_is_shown_stays_silent(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![reply_with_links()], None, Vec::new()));
+    let on = h.link_point(0, 1);
+    h.rest_on(on);
+    let (_, answer) = h.file_check();
+    answer.answer(Ok(ready_file("/work/notes/plan.md")));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert_eq!(
+        h.hover_visibility(),
+        Err(crate::terminal::disclosure::Hidden::Unpresented),
+        "the premise: only the wait for the screen stands in the way"
+    );
+    h.cx.update(|window, cx| {
+        test_support::click_before_redraw(on, window, cx);
+        test_support::click_before_redraw(on, window, cx);
+    });
+    settle(h.cx);
+    assert_eq!(h.refusal(), None);
+    assert_eq!(h.saves(), []);
 }
 
 /// Why: an agent's reply is where the reported over-limit path was printed, and the transcript must treat it as a
@@ -9526,6 +9617,14 @@ fn a_path_over_the_download_limit_is_disclosed_and_its_clicks_do_nothing(cx: &mu
         },
     ];
     for modifiers in chords {
+        // A press closes the display, and one the user has not seen would keep the click silent on its own, so each
+        // click gets a display that is shown.
+        test_support::show_next_frame(h.cx);
+        assert_eq!(
+            h.hover_visibility(),
+            Ok(()),
+            "the premise: the display is on screen, {modifiers:?}"
+        );
         h.click_with(on, modifiers);
         assert_nothing_acted(&mut h, &format!("in view, {modifiers:?}"));
     }
@@ -11506,7 +11605,7 @@ impl Harness<'_> {
         let on = self.draw_tunnel_offer();
         assert_eq!(
             self.hover_visibility(),
-            Err(crate::terminal::disclosure::Hidden::NotVisible)
+            Err(crate::terminal::disclosure::Hidden::Unpresented)
         );
         test_support::show_next_frame(self.cx);
         assert_eq!(self.hover_visibility(), Ok(()));
@@ -11519,7 +11618,7 @@ impl Harness<'_> {
         assert!(self.points_at(0));
         assert_eq!(
             self.hover_visibility(),
-            Err(crate::terminal::disclosure::Hidden::NotVisible)
+            Err(crate::terminal::disclosure::Hidden::Unpresented)
         );
         self.cx
             .simulate_mouse_down(on, MouseButton::Left, modifiers);
@@ -12696,10 +12795,7 @@ fn a_newer_file_status_replaces_a_link_refusal(cx: &mut TestAppContext) {
     ));
     let (web, file) = (h.link_point(0, 0), h.link_point(0, 1));
     h.rest_on(file);
-    let (_, answer) = h.file_check();
-    answer.answer(Ok(ready_file("/work/notes/plan.md")));
-    settle(h.cx);
-    test_support::redraw(h.cx);
+    h.disclose_file("/work/notes/plan.md");
     h.click_at(file);
     let mut saves: Vec<_> = h
         .transfers
@@ -12798,6 +12894,7 @@ fn a_file_display_drawn_over_its_pointer_is_held_back_and_a_click_explains_why()
                 Some(
                     crate::terminal::disclosure::Hidden::NotVisible
                         .file_words(crate::terminal::files::ClickAction::Download)
+                        .expect("a clipped file display explains itself")
                 ),
                 "the click says why"
             );

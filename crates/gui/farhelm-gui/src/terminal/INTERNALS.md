@@ -58,15 +58,16 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
   a new hover and checks again, and leaving abandons the check.
 - R-HS80C: Only a `Ready` host check enables a file link's underline, pointing hand and click; it and a `TooLarge` one
   open its display; pending checks, other refusals and errors stay silent.
-- R-PZMVY: A file click needs a painted display at press and the same display and ready check at release, with the link
-  found again from the live text; a new check never inherits an earlier press.
+- R-PZMVY: A file click needs a presented, fully visible display at press and the same display and ready check at
+  release, with the link found again from the live text; a new check never inherits an earlier press.
 - R-KA8SW: Web links show their underline and pointing hand immediately, without a host check.
 - R-HVC9C: `TerminalView::underlined_rows` gives every nonempty visible range of the hovered web link on each shown
   non-notice row, excluding wide-wrap padding. The view refreshes on changes to any row of the link, including history.
 - R-H88KA: A file click reopens the disclosed canonical path independently.
-- R-E8249: When a clickable link has a display, a click is refused before any open or transfer if the display lies
-  outside the content area or another Farhelm surface (a surface that blocks the pointer, or the sequence pill, the
-  launch pill or a tooltip, R-PKRA3) covers any part of it.
+- R-E8249: When a clickable link has a display (OSC 8 hyperlink, remote loopback disclosure, or file disclosure), a
+  click is blocked before any open or transfer unless the display has been presented on screen (R-TS3VJ), lies inside
+  the content area, and no other Farhelm surface (a surface that blocks the pointer, or the sequence pill, the launch
+  pill or a tooltip, R-PKRA3) covers any part of it.
 - R-5MHWF: Cover checks use the display panel's hitbox in the rendered frame, captured at mouse down before popovers
   close; a cover found at press still refuses the release, and a press that ends an armed quick-launch sequence still
   finds the sequence pill it hides (details in detail).
@@ -276,14 +277,15 @@ test:files/tests.rs::the_pointing_hand_waits_for_a_ready_check_on_a_printed_path
 test:files/tests.rs::a_file_over_the_download_limit_is_disclosed_without_inviting_a_click,
 test:files/tests.rs::every_click_on_a_file_over_the_download_limit_does_nothing
 
-### R-PZMVY: A file click needs a painted display at press and release
+### R-PZMVY: A file click needs a presented display at press
 
-Beyond R-M5XPE: The terminal finds the link again from the live text at release. A click requires a painted disclosure
-at press and the same disclosure and ready check at release. Restoring the old printed path with a new check does not
-restore the earlier press's authorization.
+Beyond R-M5XPE: The terminal finds the link again from the live text at release. A click requires a disclosure that
+`prompt::when_shown` reported presented and that is fully visible at press (R-E8249), and the same disclosure and ready
+check at release. Restoring the old printed path with a new check does not restore the earlier press's authorization.
 
 enforced_by: test:files/tests.rs::a_replacement_file_check_cannot_inherit_a_press,
 test:files/tests.rs::a_click_before_the_answer_has_painted_stays_silent,
+test:files/tests.rs::a_click_before_the_panel_is_shown_stays_silent,
 test:files/tests.rs::a_click_right_after_output_changed_the_path_is_judged_on_the_new_text
 
 ### R-KA8SW: Web links need no host check
@@ -305,15 +307,22 @@ enforced_by: review
 
 ### R-E8249: A link click needs its whole display visible and uncovered
 
-Beyond R-M5XPE (file links) and R-7RPY1 (web links): The hover's display is the click's safeguard. A click is refused
-before an open or transfer if the display lies outside the content area or another Farhelm surface (a surface that
-blocks the pointer, or the sequence pill, the launch pill or a tooltip, R-PKRA3) covers any part of it. A printed web
-link can open without a display (R-2VP7A). A file over the download limit has no click to refuse (R-HS80C).
+Beyond R-M5XPE (file links) and R-7RPY1 (web links): The hover's display is the click's safeguard. A click is blocked
+before an open or transfer until `prompt::when_shown` reports the display presented (R-TS3VJ), and whenever it lies
+outside the content area or another Farhelm surface (a surface that blocks the pointer, or the sequence pill, the launch
+pill or a tooltip, R-PKRA3) covers any part of it. Each new display waits for its own presentation. A blocked web link
+click is refused with an explanation whichever of these it was (R-7RPY1). A file click is refused with one when the
+display was clipped or covered, presented or not (R-FAJVX), and stays silent when it only had yet to be presented
+(R-M5XPE). A printed web link can open without a display (R-2VP7A). A file over the download limit has no click to
+refuse (R-HS80C).
 
 enforced_by: test:attached/tests.rs::a_click_whose_destination_is_not_fully_visible_is_refused,
 test:attached/tests.rs::a_real_approval_card_covering_the_link_panel_refuses_the_click,
 test:files/tests.rs::a_click_whose_file_details_are_not_fully_visible_is_refused,
 test:files/tests.rs::a_clipped_or_covered_over_limit_disclosure_refuses_nothing,
+test:attached/tests.rs::a_program_hyperlink_needs_its_panel_shown_before_the_press,
+test:files/tests.rs::a_click_before_the_panel_is_shown_stays_silent,
+test:files/tests.rs::a_clipped_or_covered_panel_refuses_even_before_it_is_shown,
 test:attached/tests.rs::a_sequence_pill_over_a_link_display_refuses_the_click
 
 ### R-5MHWF: How a cover is found

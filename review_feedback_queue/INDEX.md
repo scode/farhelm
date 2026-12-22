@@ -39,11 +39,6 @@ consequences.
   even when that frame was clipped or covered, allowing a later uncovered dirty draw to accept a click before
   presentation.
 
-- [`trailing-osc8-and-file-disclosure-skip-presentation-wait.md`](trailing-osc8-and-file-disclosure-skip-presentation-wait.md)
-  — `disclosure::witnessed` gates `awaiting_presentation` behind `tunnel_hint` (`self.hint.is_some()` in
-  `disclosure.rs:419` and `false` in `files.rs:517`), letting unpresented dirty draws admit clicks on spoofed OSC 8
-  hyperlinks and file-link disclosures.
-
 - [`trailing-non-strict-loopback-uri-bypasses-mac-refusal.md`](trailing-non-strict-loopback-uri-bypasses-mac-refusal.md)
   — `Tunnels::destination` classifies loopback links only via strict `tunnel_port` (<=4096 bytes, `plain == true`),
   while OSC 8 disclosure/opening uses lenient `web_target(_, false)` and printed links allow >4096-byte URLs that
@@ -389,9 +384,8 @@ consequences.
   violating `R-EDBS2`).
 
 - [`trailing-mac-loopback-spec-summary-and-r-99f5k-drift.md`](trailing-mac-loopback-spec-summary-and-r-99f5k-drift.md) —
-  Spec text: `R-47Y29` and `R-SZ05K` summaries omit detail obligations (unchanged-at-release refusal and required remote
-  host-and-port display), and `direct_agent/CONTRACT.md` `R-99F5K` still contradicts `R-47Y29`, `R-SZ05K`, and
-  `R-NFHM0`.
+  Spec text: the `R-47Y29` summary omits a detail obligation (the unchanged-at-release refusal), and
+  `direct_agent/CONTRACT.md` `R-99F5K` still contradicts `R-47Y29`, `R-SZ05K`, and `R-NFHM0`.
 
 - [`trailing-grok-drift-wrapper-bypasses-version-gate.md`](trailing-grok-drift-wrapper-bypasses-version-gate.md) — Test
   gap: `drift/mod.rs:1634` wraps every Grok Build 2.x drift case in `selection.wrapper_prefix = [env, GROK_HOME=...]`,

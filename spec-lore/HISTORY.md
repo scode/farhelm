@@ -1475,6 +1475,10 @@ retired: R-M5WZD
   layer manager now counts their painted bounds as covering the display (R-PKRA3), and the module rule that recorded the
   gap was retired; source: the maintainer's triage decision of 2026-12-12 (outcome `trailing-tunnel-overlay.md`), with
   the rule wording approved in the `tunnels-and-transcript-links` plan's planning answers of 2026-12-13.
+- 2026-12-22 (R-7RPY1, R-M5XPE): the maintainer decided that every link and file disclosure must have been presented on
+  screen before a click counts. Until then only the tunnel hint waited, so after a frame drawn early to handle a key a
+  click could open a relabelled hyperlink, or download and open a file, before its destination or warning was on screen;
+  source: the triage decision on outcome `trailing-osc8-and-file-disclosure-skip-presentation-wait.md`.
 
 ## Notifications and alerts
 

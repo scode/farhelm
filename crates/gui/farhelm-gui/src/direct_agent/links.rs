@@ -21,13 +21,15 @@
 //!   with the terminal's tunnel hint ([`Tunnels::destination`]). It names the host and port, offers ⌘-click to open
 //!   through a tunnel and says a plain click opens the address on this Mac. The terminal's tunnel gesture
 //!   ([`tunnels::is_open_gesture`], Cmd alone) goes through [`Tunnels::open`] with its first-tunnel warning.
-//!   Both clicks require a successful tunnel read and, for a remote session, a fully visible hint at the press.
+//!   Both clicks require a successful tunnel read and, for a remote session, a hint that has reached the screen and is
+//!   fully visible at the press.
 //!   A failed tunnel action shows in the terminal's notice ([`tunnels::notice_line`]), which the view stacks under
 //!   this module's message line.
 //! - **A file path is a terminal's file link.** Hovering one checks it on the session's host; only a downloadable
 //!   file gets the underline and the pointing hand, and it or a file over the download limit gets the disclosure,
-//!   drawn by the pointer through the same popover as a terminal's. A click is judged on that painted disclosure, and
-//!   only a downloadable file's can vouch for one, so a click on a file over the limit does nothing. The status line
+//!   drawn by the pointer through the same popover as a terminal's. A click is judged on that disclosure, which must
+//!   have reached the screen before the press (R-M5XPE), and only a downloadable file's can vouch for one, so a click
+//!   on a file over the limit does nothing. The status line
 //!   and a refused click's explanation share one place over the top of the transcript, the newer of the two showing.
 //! - **A refusal holds the link back, as a terminal's does** (R-8CCXS, R-KJ5VF). After a refused click no display
 //!   opens for that link, web or file, until the pointer reaches another link or leaves, so a stationary second click
@@ -356,7 +358,8 @@ struct Press {
     destination: tunnels::Destination,
     /// The disposition of the disclosure at mouse down, before the layer manager closes it.
     visibility: Result<(), Hidden>,
-    /// The painted file disclosure that vouched for the press, by generation; a later disclosure cannot borrow it.
+    /// The file disclosure the press was about ([`disclosure::file_press_counts`]), by generation; a later disclosure
+    /// cannot borrow it.
     disclosure: Option<u64>,
     /// A downloadable file's display was held back over this link at the press ([`TranscriptLinks::held_back_file`]):
     /// it can explain a refusal but cannot transfer.
@@ -1179,7 +1182,13 @@ impl TranscriptLinks {
     }
 
     /// A primary press on row `row`: remember the link under it, if any, for its release.
-    pub(super) fn pressed(&mut self, row: usize, position: Point<Pixels>, cx: &App) {
+    pub(super) fn pressed(
+        &mut self,
+        row: usize,
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &App,
+    ) {
         let visibility = self.press_visibility.take();
         let Some((link, target)) = self.link_at(row, position) else {
             self.press = None;
@@ -1215,7 +1224,7 @@ impl TranscriptLinks {
                     .as_ref()
                     .filter(|shown| {
                         shown.shows(row, link, &target)
-                            && shown.drawn.get().is_some()
+                            && disclosure::file_press_counts(&shown.drawn, window, cx)
                             && self.file_ready(file, cx)
                     })
                     .map(|shown| shown.generation),
@@ -1344,7 +1353,7 @@ impl TranscriptLinks {
                     // file links' own judgement needs one, so the refusal is given here, in the file links' words.
                     self.files.update(cx, |files, cx| files.clear_status(cx));
                     let action = ClickAction::of(modifiers, self.platform);
-                    Some(Hidden::NotVisible.file_words(action))
+                    Hidden::NotVisible.file_words(action)
                 } else {
                     let Some(shown) = self
                         .disclosure

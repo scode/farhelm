@@ -498,10 +498,11 @@ impl Files<'_> {
         self.click_with(at, Modifiers::none());
     }
 
-    /// [`Files::click`] with `modifiers` held: the terminal harness's press and release, and the frame after them.
+    /// [`Files::click`] with `modifiers` held: the terminal harness's press and release, and the frame after them,
+    /// shown so that a second click counts.
     fn click_with(&mut self, at: Point<Pixels>, modifiers: Modifiers) {
         self.h.click_with(at, modifiers);
-        redraw(self.cx);
+        test_support::show_next_frame(self.cx);
     }
 
     /// The checks the terminal started since the last call, by the path each asked about, all for session `s1`. Saves
@@ -576,11 +577,34 @@ impl Files<'_> {
         answer
     }
 
-    /// Give a check its answer and draw the result.
+    /// Give a check its answer and show the result, so that a click on the path counts (R-M5XPE).
+    /// [`Files::draw_answer`] stops before it is shown.
     fn answer(&mut self, answer: FakeAnswer<FileStat>, stat: FileStat) {
         answer.answer(Ok(stat));
         settle(self.cx);
         redraw(self.cx);
+        test_support::show_next_frame(self.cx);
+    }
+
+    /// Give a check its answer and draw the result without showing the frame: what GPUI does when a key arrives while
+    /// the window is dirty. Only the wait for the screen keeps a click from counting then.
+    fn draw_answer(&mut self, answer: FakeAnswer<FileStat>, stat: FileStat) {
+        answer.answer(Ok(stat));
+        settle(self.cx);
+        redraw(self.cx);
+        let owner = self.owner.clone();
+        let visibility = self.cx.update(|window, cx| {
+            let drawn = owner
+                .read(cx)
+                .disclosure_drawn()
+                .expect("the premise: a panel was asked for");
+            disclosure::visibility(&drawn, window, cx)
+        });
+        assert_eq!(
+            visibility,
+            Err(Hidden::Unpresented),
+            "the premise: the panel is drawn whole and only waits for the screen"
+        );
     }
 
     /// Whether the file display is drawn.
@@ -1410,6 +1434,112 @@ fn a_click_before_the_answer_has_painted_stays_silent(cx: &mut TestAppContext) {
     assert!(h.shown(), "the premise: the ready answer painted");
     h.click(on);
     assert_eq!(h.admitted(), ["/work/report.pdf"]);
+}
+
+/// Why: a file's panel is where the user learns which file on the host the printed path really names, and GPUI can draw
+/// it just to dispatch a key, before it reaches the screen. A click that counted then could download and open a file
+/// the user was never shown (R-M5XPE). It must also stay silent, because the refusal's advice, to enlarge the window,
+/// would be wrong about a panel that fits (R-FAJVX, R-E8249).
+///
+/// Spec: with a ready file's panel drawn in full but not yet shown, a plain click, the opening click and the copy click,
+/// on either platform, save, open and copy nothing and explain nothing, even though the frame shows before the
+/// release. Once it has been shown, a plain click saves the file.
+#[gpui::test]
+fn a_click_before_the_panel_is_shown_stays_silent(cx: &mut TestAppContext) {
+    for platform in [Platform::Linux, Platform::Mac] {
+        let open = match platform {
+            Platform::Linux => Modifiers::control(),
+            Platform::Mac => Modifiers::command(),
+        };
+        for modifiers in [Modifiers::none(), open, copy_chord(platform)] {
+            let mut app = cx.new_app();
+            let mut h = harness(&mut app);
+            h.on(platform);
+            h.show(vec![row(0, "/work/report.pdf", false)], None);
+            let on = h.at_cell(3, 0);
+            h.rest_on(on);
+            let answer = h.check("/work/report.pdf");
+            h.draw_answer(answer, ready("/work/report.pdf", 2000));
+
+            h.cx.simulate_mouse_down(on, MouseButton::Left, modifiers);
+            test_support::show_next_frame(h.cx);
+            h.cx.simulate_mouse_up(on, MouseButton::Left, modifiers);
+            settle(h.cx);
+            let case = format!("{platform:?}, {modifiers:?}");
+            assert_eq!(h.admitted(), Vec::<String>::new(), "{case}");
+            assert_eq!(h.copied(), Vec::<(String, usize)>::new(), "{case}");
+            assert_eq!(h.refusal(), None, "{case}");
+            assert_eq!(h.status(), None, "{case}");
+
+            test_support::show_next_frame(h.cx);
+            h.click(on);
+            assert_eq!(h.admitted(), ["/work/report.pdf"], "{case}");
+            app.quit();
+        }
+    }
+}
+
+/// Why: the first press closes the panel's layer, and a mouse press draws no frame, so a second one can be judged with
+/// the layer closed and the panel still waiting for the screen. Taking that for a panel outside the window told the
+/// user to enlarge a window it fits (R-M5XPE, R-FAJVX).
+///
+/// Spec: with a ready file's panel drawn but not yet shown, two clicks handled before any other frame save nothing and
+/// explain nothing.
+#[gpui::test]
+fn a_second_click_before_the_panel_is_shown_stays_silent(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.show(vec![row(0, "/work/report.pdf", false)], None);
+    let on = h.at_cell(3, 0);
+    h.rest_on(on);
+    let answer = h.check("/work/report.pdf");
+    h.draw_answer(answer, ready("/work/report.pdf", 2000));
+    h.cx.update(|window, cx| {
+        test_support::click_before_redraw(on, window, cx);
+        test_support::click_before_redraw(on, window, cx);
+    });
+    settle(h.cx);
+    assert_eq!(h.refusal(), None);
+    assert_eq!(h.admitted(), Vec::<String>::new());
+}
+
+/// Why: staying silent about a panel the user was about to see must not swallow the explanations of R-FAJVX. A panel
+/// that runs off the window, or lies under another surface, does not become readable by waiting for the next frame, so
+/// the user needs the advice whether or not the frame had been shown.
+///
+/// Spec: with a ready file's panel drawn but not yet shown, a click while it runs past the window's edge is refused as
+/// not visible, and one while another surface covers it is refused as covered. Neither saves anything.
+#[gpui::test]
+fn a_clipped_or_covered_panel_refuses_even_before_it_is_shown(cx: &mut TestAppContext) {
+    for covered in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.show(vec![row(0, "/work/report.pdf", false)], None);
+        let on = h.at_cell(3, 0);
+        h.rest_on(on);
+        let answer = h.check("/work/report.pdf");
+        h.draw_answer(answer, ready("/work/report.pdf", 2000));
+        if covered {
+            let panel = test_support::bounds(h.cx, PANEL_ID);
+            h.cover_at(
+                point(panel.left().ceil() - px(15.), panel.top().ceil()),
+                false,
+            );
+        } else {
+            h.stage_off_window();
+        }
+        let hidden = if covered {
+            Hidden::Covered
+        } else {
+            Hidden::NotVisible
+        };
+        h.click(on);
+        assert_eq!(
+            h.refusal().as_deref(),
+            hidden.file_words(ClickAction::Download)
+        );
+        assert_eq!(h.admitted(), Vec::<String>::new());
+        app.quit();
+    }
 }
 
 /// A press while the stat is pending cannot gain permission from an answer that lands before release.
@@ -2324,6 +2454,38 @@ fn an_earlier_selection_never_swallows_a_copy_click(cx: &mut TestAppContext) {
     h.click_with(on, copy_chord(Platform::Mac));
     assert_eq!(h.selection(), None, "the copy cleared the selection");
     assert_eq!(h.copied(), [("/work/notes.txt".to_owned(), 10_000_000)]);
+}
+
+/// Why: a copy click clears the selection because it is about the file. Before the file's panel has reached the screen
+/// the click is not about the file (R-M5XPE), so it must be the Shift-press on text that it is over any other text,
+/// as it already is before the panel has painted.
+///
+/// Spec: with text selected and a ready file's panel drawn but not yet shown, the copy chord on the path reads no file
+/// and moves the selection's far end to the press.
+#[gpui::test]
+fn a_copy_click_before_the_panel_is_shown_is_a_shift_press_on_text(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on(Platform::Mac);
+    h.show(
+        vec![row(0, "notes.txt", false), row(1, "some other text", false)],
+        None,
+    );
+    let (from, to) = (h.at_cell(0, 1), h.at_cell(8, 1));
+    h.drag(from, to, Modifiers::none());
+    let on = h.at_cell(2, 0);
+    h.rest_on(on);
+    let answer = h.check("notes.txt");
+    h.draw_answer(answer, ready("/work/notes.txt", 10));
+    let before = h.selection().expect("the premise: text is selected");
+    assert!(!before.is_empty(), "the premise: text is selected");
+    h.click_with(on, copy_chord(Platform::Mac));
+    let after = h.selection().expect("the selection was extended");
+    assert_eq!(
+        after.end, before.start,
+        "the press is above the selection, so where the drag began is now its end"
+    );
+    assert_eq!(after.start.col, 2, "it reaches the press");
+    assert_eq!(h.copied(), Vec::<(String, usize)>::new());
 }
 
 /// The wording a copy refused for file details not fully visible gets.

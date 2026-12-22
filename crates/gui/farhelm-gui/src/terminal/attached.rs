@@ -2708,8 +2708,8 @@ struct LinkPress {
     visibility: Result<(), Hidden>,
     /// What the helm had established at mouse down. A reply at release cannot authorize an earlier press.
     destination: tunnels::Destination,
-    /// The painted file disclosure that vouched for the press. A new stat cannot borrow that panel's authorization
-    /// even if the terminal restores the original path text before release.
+    /// The file disclosure the press was about ([`disclosure::file_press_counts`]). A new stat cannot borrow that
+    /// panel's authorization even if the terminal restores the original path text before release.
     file_disclosure: Option<u64>,
     /// A downloadable file's painted panel was held back over this link at press time ([`HeldBackFile::refusable`]).
     /// It can explain a refusal but cannot transfer.
@@ -2853,13 +2853,13 @@ impl AttachedTerminal {
     /// The primary button came up: a press on a link that is released on the same link, still in the text, within
     /// the jitter, with nothing selected, is a click, and opens the link's web address in the browser with no prompt
     /// (R-MMYJW) unless the link choice leaves clicks to the program. A link that has a destination display (a
-    /// program's hyperlink, or a printed address with a tunnel hint) opens only while that display is fully visible;
-    /// otherwise the click is refused, and says why at the top of the terminal. On a Mac, both loopback clicks need
-    /// the helm's answer before mouse down. Cmd alone on a link offered a tunnel at the press opens it through one
-    /// ([`super::tunnels`]) instead of as printed. A click on a file
-    /// link (a printed path) goes to its host check instead ([`super::files`]), whatever the link choice, and never
-    /// reaches the browser. A program's hyperlink that is not a web address is never pressed here: the view finds no
-    /// link over it ([`TerminalView::link_at`]).
+    /// program's hyperlink, or a printed address with a tunnel hint) opens only while that display is fully visible
+    /// and has been on screen; otherwise the click is refused, and says why at the top of the terminal. On a Mac, both
+    /// loopback clicks need the helm's answer before mouse down. Cmd alone on a link offered a tunnel at the press
+    /// opens it through one ([`super::tunnels`]) instead of as printed. A click on a file link (a printed path) goes to
+    /// its host check instead ([`super::files`]), whatever the link choice, and never reaches the browser. A program's
+    /// hyperlink that is not a web address is never pressed here: the view finds no link over it
+    /// ([`TerminalView::link_at`]).
     fn link_released(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(press) = self.link_press.take() else {
             return;
@@ -2889,7 +2889,7 @@ impl AttachedTerminal {
             let refusal = if press.file_held_back {
                 self.files.update(cx, |files, cx| files.clear_status(cx));
                 let action = ClickAction::of(event.modifiers, self.platform);
-                Some(Hidden::NotVisible.file_words(action))
+                Hidden::NotVisible.file_words(action)
             } else {
                 // A normal press closes the layer but keeps its disclosure record until release. Replacing the hover
                 // replaces that record, even if the same printed path comes back before mouse-up.
@@ -2975,7 +2975,7 @@ struct Disclosure {
     generation: u64,
     /// Its layer once opened. A display whose layer has closed (a press elsewhere, Escape, a reset) shows nothing.
     layer: Option<LayerId>,
-    /// Where the display was last drawn; a click checks it was fully visible.
+    /// Where the display was last drawn; a click checks it was fully visible and had been on screen.
     drawn: super::disclosure::Drawn,
     /// Whether a press in the terminal came since it opened. A press closes it (the layer manager closes a popover on
     /// any press outside it) and it comes back once the press ends, so a second click works; closed with no press (by
@@ -4167,7 +4167,7 @@ impl AttachedTerminal {
                 .as_ref()
                 .filter(|shown| {
                     shown.link == link
-                        && shown.drawn.get().is_some()
+                        && disclosure::file_press_counts(&shown.drawn, window, cx)
                         && self.file_hover_ready(&link, cx)
                 })
                 .map(|shown| shown.generation),
@@ -4175,8 +4175,8 @@ impl AttachedTerminal {
             at: event.position,
             visibility,
         });
-        // A copy click on a file link whose check found a downloadable file (its painted disclosure vouched for the
-        // press, or a panel held back over it can explain a refusal) is about the file, not the text. A click only
+        // A copy click on a file link whose check found a downloadable file (the press was about its disclosure, or a
+        // panel held back over it can explain a refusal) is about the file, not the text. A click only
         // counts with nothing selected ([`AttachedTerminal::link_released`]), and Shift is the selection's extending
         // modifier (and Linux's forcing one), so without this an earlier selection would grow to the link and swallow
         // the copy. So the selection goes, and the press starts none. The copy gesture is read with the terminal's own

@@ -21,8 +21,9 @@
 //!   drops the check, and dropping its future abandons the request on the helm.
 //! - Only a check that found a downloadable file admits a click, and only for the link it checked: the owner finds the
 //!   link again from the live text at the release, and a click counts only when that link's cells and file are still
-//!   the checked one's ([`FileLinks::ready_for`]). The press must have a painted answer already. A click that starts
-//!   before paint or while a check is pending or unsuccessful stays silent.
+//!   the checked one's ([`FileLinks::ready_for`]). The press must come after the answer's display reached the screen
+//!   (R-M5XPE). A click that starts before that stays silent unless the display was clipped or covered (R-FAJVX), and
+//!   one while a check is pending or unsuccessful always does.
 //! - The display is the safeguard. A click on a downloadable file whose display was outside the window or covered by a
 //!   pointer-blocking surface is refused with the old app's explanation.
 //! - A printed path gets an underline and a pointing hand only once its check found a downloadable file. A file over
@@ -76,7 +77,9 @@ use crate::host_text::{HostSentence, HostText};
 use crate::theme::{self, Palette, Token};
 
 #[cfg(test)]
-const FILE_REFUSAL: &str = Hidden::NotVisible.file_words(ClickAction::Download);
+const FILE_REFUSAL: &str = Hidden::NotVisible
+    .file_words(ClickAction::Download)
+    .expect("a clipped file display explains itself");
 
 /// The display's element id, which tests and the bridge find it by.
 const PANEL_ID: &str = "terminal-file-disclosure";
@@ -313,7 +316,8 @@ impl FileLinks {
 
     /// A click on the same checked link saves the disclosed file, with its opening modifier also opens the save
     /// ([`download`]), and with Shift added copies its contents into the clipboard instead ([`copy`]); see
-    /// [`ClickAction`]. The owner calls this only when the press and release refer to the same painted disclosure.
+    /// [`ClickAction`]. The owner calls this only when the press and release refer to the same painted disclosure and
+    /// the press was about it ([`disclosure::file_press_counts`]).
     /// At release an observed cover still refuses the click, though a hidden panel is normal after a press closes it,
     /// and the refusal names what the click asked for. If the host check no longer applies to these cells and path, or
     /// found no downloadable file (a file over the limit included), the click stays silent: no transfer and no refusal,
@@ -344,7 +348,10 @@ impl FileLinks {
         let refusal = match (pressed, released) {
             // The mouse-down frame remains authoritative even if pressing dismissed the cover.
             (Err(Hidden::Covered), _) | (Ok(()), Err(Hidden::Covered)) => Hidden::Covered,
-            (Err(Hidden::NotVisible), Ok(())) => return None,
+            // A second click can find the panel's layer already closed while the panel is still whole in the last
+            // frame, shown or not. Nothing about the panel needs explaining then.
+            (Err(Hidden::Unpresented), _)
+            | (Err(Hidden::NotVisible), Ok(()) | Err(Hidden::Unpresented)) => return None,
             (Err(hidden), Err(_)) => hidden,
             (Ok(()), _) => {
                 if let Some((path, size, can_open)) = file {
@@ -359,7 +366,7 @@ impl FileLinks {
             }
         };
         self.clear_status(cx);
-        Some(refusal.file_words(action))
+        refusal.file_words(action)
     }
 }
 
@@ -550,8 +557,8 @@ fn words(id: &'static str, text: impl Into<SharedString>) -> gpui::Stateful<gpui
 }
 
 /// The disclosed stat for one popover: a downloadable file, or one over the download limit, whose panel shows the limit
-/// instead of action hints. The owner supplies a fresh witness so only this panel's paint can admit a click, and only
-/// for a ready file ([`FileLinks::ready_for`]).
+/// instead of action hints. The owner supplies a fresh witness so only this panel reaching the screen can admit a
+/// click, and only for a ready file ([`FileLinks::ready_for`]).
 pub(crate) struct FileDisclosureView {
     pub(crate) stat: FileStat,
     pub(crate) platform: Platform,
@@ -568,7 +575,7 @@ impl Render for FileDisclosureView {
 /// Its three lines show the file's icon and name, `host:directory`, and the size with the action hints (or, for a file
 /// over the download limit, the limit in their place). Every host value goes through the host-text element, so hidden
 /// characters show and repeated spaces stay. Long paths wrap to show the full path. The click needs the whole panel to
-/// fit, and uses the painted frame alone since the file actions never offer a tunnel.
+/// fit and to have reached the screen, as a web link's does.
 fn panel(
     stat: &FileStat,
     platform: Platform,
@@ -582,7 +589,7 @@ fn panel(
         .border_l(px(3.))
         .border_color(theme::color(tier.stripe(palette)))
         .children(answer_lines(stat, platform, tier, palette));
-    disclosure::witnessed(panel, drawn, false).into_any_element()
+    disclosure::witnessed(panel, drawn).into_any_element()
 }
 
 /// The three size tiers for ready file disclosures, with the opening hint on the small file. The medium file is under
