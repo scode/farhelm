@@ -876,8 +876,10 @@ pub(crate) fn put_back(
         Sent::Typed => first_word(prompt, rest, false),
         Sent::Command(_) | Sent::Unknown => {
             let possible = possible_name(rest);
-            // `/` alone or `/ x` names no command, unless a name itself starts with a space and hides something.
-            if (rest.is_empty() || rest.starts_with(char::is_whitespace)) && !hidden(possible) {
+            // `/` alone names no command. `/ x` might, since a name may itself start with a space, so the advertised
+            // commands are asked first. Where none fits and nothing is hidden, `first_word` finds no word and leaves the
+            // prompt as it is, with no record.
+            if rest.is_empty() {
                 return (prompt.to_owned(), None);
             }
             let advertised = advertised_name(rest, meta).filter(|name| {
