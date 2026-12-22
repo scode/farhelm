@@ -160,6 +160,8 @@ class OperatorImport(unittest.TestCase):
                             state = json.loads((self.root / 'sequence.json').read_text())
                             trial_commands.advance(self.root, state, alias)
                             self.assertTrue(state['steps'][-1]['ok'], state['steps'][-1])
+                    if pair == 'fresh':
+                        self.check_window_import(run, state['steps'])
                     rows = {}
                     for key in task['checks']:
                         visual = {field: f'{key} showed {field}' for field in states(pair, key)}
@@ -181,6 +183,72 @@ class OperatorImport(unittest.TestCase):
             self.assertEqual(report['requested_verdict'], 'pass' if run.data['plan']['candidate'] == 'v0.25.0'
                              else 'could not run')
             self.assertTrue(run.p0_executable_complete())
+
+    def check_window_import(self, run, steps):
+        """F9 still matters if F10 and F19 both show exactly the expected restored window."""
+        i = next(i for i, step in enumerate(steps) if step['action'] == 'frame9')
+        self.assertEqual(steps[i]['facts']['frame'], steps[-1]['facts']['frame'])
+        for replacement in ([], [steps[i + 1]], [steps[i - 1]]):
+            prefix, failures, problem = skydive.reconcile(run, 'fresh', steps[:i] + replacement + steps[i + 1:])
+            self.assertNotIn('frame9', prefix)
+            self.assertIn('frame8', prefix)
+            self.assertFalse(failures)
+            self.assertIn('order', problem)
+
+        # An out-of-place window is a product failure only if the
+        # corresponding marker really did settle there.
+        moved = json.loads(json.dumps(steps))
+        facts = moved[i]['facts']
+        facts['frame']['x'] += 5
+        moved[-1]['facts']['frames'][8] = facts['frame']
+        moved[-1]['ok'] = False
+        _, failures, problem = skydive.reconcile(run, 'fresh', moved)
+        self.assertFalse(failures)
+        self.assertIn('unsettled', problem)
+        for sample in facts['samples']:
+            sample['frame'] = facts['frame']
+        _, failures, problem = skydive.reconcile(run, 'fresh', moved)
+        self.assertIn('control interaction', failures['frame19'])
+
+        # A failed delivery diagnostic can explain F2 staying put. It
+        # cannot erase other movement, or turn missing input into a pass.
+        lost = json.loads(json.dumps(steps))
+        frame = lost[i-8]['facts']['frame']
+        facts = lost[i-7]['facts']
+        facts['frame'] = lost[-1]['facts']['frames'][1] = frame
+        for sample in facts['samples']:
+            sample['frame'] = frame
+        lost[-1]['ok'] = False
+        entry = run.selected('fresh')
+        row = dict(status='blocked', detail='Finder drag also had no effect')
+        with patch.dict(entry['pending_task'], reply=dict(checks={'window-drag': row})):
+            prefix, failures, problem = skydive.reconcile(run, 'fresh', lost)
+            self.assertIn('no effect', problem)
+            result = skydive.assess(entry, 'window-drag', row, skydive_commands.FRAMES,
+                                    prefix, failures, problem, None)
+            self.assertEqual(result, ('could-not-run', row['detail']))
+            self.assertIn('frame19', skydive.reconcile(run, 'fresh', moved)[1])
+        self.assertIn('frame19', skydive.reconcile(run, 'fresh', lost)[1])
+
+        # A missed zoom or restore inverts the remaining toggles. The
+        # window then stays zoomed across the stationary controls.
+        for missed in (4, 5):
+            toggles = json.loads(json.dumps(steps))
+            frames = toggles[-1]['facts']['frames']
+            ordinary, zoomed = frames[2:4]
+            current = ordinary
+            for number, step in enumerate(toggles[-16:], 4):
+                if number <= 7 and number != missed:
+                    current = zoomed if current == ordinary else ordinary
+                step['facts']['frame'] = frames[number-1] = current
+                for sample in step['facts']['samples']:
+                    sample['frame'] = current
+            toggles[-1]['ok'] = False
+            with patch.dict(entry['pending_task'], reply=dict(checks={'window-drag': row})):
+                _, failures, problem = skydive.reconcile(run, 'fresh', toggles)
+                self.assertFalse(failures)
+                self.assertIn('no effect', problem)
+            self.assertIn('frame19', skydive.reconcile(run, 'fresh', toggles)[1])
 
     def guest(self, run, pair, action):
         """Stand in for Tart transport. Each assignment gets its own on-disk guest sequence."""
@@ -273,9 +341,10 @@ class OperatorImport(unittest.TestCase):
         if action == 'extra':
             proof.update(addendum=hashlib.sha256(ctx['addendum'].encode()).hexdigest())
         if action.startswith('frame'):
-            frames = [row['observation']['frame'] for row in trace()]
+            frames = [dict(row['observation']['frame'], pid=pid) for row in trace()]
             frames.extend([frames[-1]] * 9)
-            proof.update(frame=frames[int(action[5:]) - 1])
+            frame = frames[int(action[5:]) - 1]
+            proof.update(frame=frame, samples=[dict(request=f'{action}-{i}', frame=frame) for i in range(3)])
             if action == 'frame19':
                 proof.update(frames=frames)
         if action in ('seed-state', 'preserved', 'resumed', 'reopen'):

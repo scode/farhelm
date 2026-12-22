@@ -6,21 +6,92 @@ in order. In particular a failed remote observation cannot erase a successful
 local one, and the P2 task can never run the installer again.
 """
 
+from contextlib import contextmanager, ExitStack
+from contextvars import ContextVar
+from functools import cache
 import hashlib
 import json
+from pathlib import Path
+import select
 import sqlite3
 import subprocess
 import sys
+import time
 
 from checkpoint_contract import (ANNOUNCEMENTS_TEST_PATH, EffectFailure, REMOTE_MAC_PASS,
                                  SIDES, host_identity, require_old_session, require_remote_host_effect,
                                  require_remote_host_start)
 from trial_guest import FRESH, FRESH_PAIRS, INSTALLER, UPDATER, require_versions, track_desktop
 import trial_commands
-from window_geometry import require_frame_changes
+from window_geometry import require_frame_changes, require_samples, settle
 
 
 FRAMES = [f'frame{i}' for i in range(1, 20)]
+_sampler = ContextVar('frame_sampler', default=None)
+
+
+def _read_line(pipe, deadline):
+    """A partial line from a stuck Swift process must also respect the deadline."""
+    line = bytearray()
+    while len(line) < 65536:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([pipe], [], [], remaining)[0]:
+            raise TimeoutError('window measurement timed out')
+        chunk = pipe.read(65536 - len(line))
+        if not chunk:
+            raise RuntimeError('window measurement helper exited')
+        line.extend(chunk)
+        if line.endswith(b'\n'):
+            return line
+    raise RuntimeError('oversized window measurement')
+
+
+@contextmanager
+def _swift(pid):
+    """Only this driver writes requests. Closing stdin tells the owned child to exit."""
+    argv = ['/usr/bin/swift', str(Path(__file__).with_name('window_geometry.swift')), '--serve', str(pid)]
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, bufsize=0) as child:
+        try:
+            # Give the cold compiler the same budget as a native one-shot
+            # query. Once ready, every read shares the gesture's short bound.
+            if _read_line(child.stdout, time.monotonic() + 60) != b'ready\n':
+                raise RuntimeError('unexpected window measurement greeting')
+
+            def query(request, deadline):
+                """Each response must refer to the outstanding marker and sample number."""
+                child.stdin.write((request + '\n').encode())
+                return json.loads(_read_line(child.stdout, deadline))
+
+            yield query
+        finally:
+            child.stdin.close()
+            try:
+                child.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                raise
+
+
+@contextmanager
+def frame_sampler():
+    """Scope one lazy Swift child to the sequence driver, including a stop between gestures.
+
+    advance() rebuilds the guest operation object for every action. Keep
+    only the transport here. The lock and on-disk sequence still own the
+    desktop identity, marker order and every accepted measurement.
+    """
+    with ExitStack() as resources:
+        @cache
+        def sampler(pid):
+            """Most assignments never take a window measurement."""
+            return resources.enter_context(_swift(pid))
+
+        token = _sampler.set(sampler)
+        try:
+            yield
+        finally:
+            _sampler.reset(token)
 
 
 def groups(pair, path, checks):
@@ -360,9 +431,15 @@ def probe(ops, state, action, facts):
     elif action == 'extra':
         proof['addendum'] = hashlib.sha256(ctx['addendum'].encode()).hexdigest()
     elif action in FRAMES:
-        measurement = ops.window_frame('farhelm')
-        frame = proof['frame'] = measurement['frame']
         frames = state.setdefault('frames', [])
+        pid = identity['pid']
+        sampler = _sampler.get()
+        # An explicit Terminal fallback lives for just one marker. The
+        # previous receipt pins the window across that boundary as well.
+        with ExitStack() as stack:
+            query = sampler(pid) if sampler else stack.enter_context(_swift(pid))
+            frame = settle(query, action, pid, frames[0] if frames else None, proof)
+        proof['frame'] = frame
         frames.append(frame)
         if action == FRAMES[-1]:
             proof['frames'] = frames
@@ -453,10 +530,8 @@ def validate(run, pair, action, facts):
     elif action == 'extra':
         if facts['addendum'] != hashlib.sha256((run.directory / 'addendum.md').read_text().encode()).hexdigest():
             raise ValueError('addendum changed')
-    elif action == FRAMES[-1]:
-        if len(facts['frames']) != len(FRAMES):
-            raise ValueError('incomplete window history')
-        require_frame_changes(facts['frames'])
+    elif action in FRAMES:
+        require_samples(action, facts, facts['desktop']['pid'])
     if action in ('peer', 'readded', 'remote-update', 'reopen'):
         if pair == REMOTE_MAC_PASS:
             service = facts['mac']['service']

@@ -220,6 +220,10 @@ def failure(action, error):
         'expected one new session on the selected host', 'unexpected session before the first agent launch',
         'remote agent launched before local check', 'app did not return a running expected version before native binding',
         'installed marker, bundle and CLI must agree with the requested release',
+        'missing or stale window measurement', 'window did not settle', 'window measurement timed out',
+        'window measurement helper exited', 'oversized window measurement', 'unexpected window measurement greeting',
+        'the original owned native window is absent or ambiguous', 'native window identity is invalid',
+        'native window bounds are not finite positive geometry', 'window measurements require the single-display guest fixture',
     }
     reason = str(error) if str(error) in safe else type(error).__name__
     return f'{action} failed ({reason})'
