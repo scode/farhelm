@@ -1132,6 +1132,7 @@ mod tests {
         let prompt = |text: &str| DirectAgentInput::SendPrompt {
             text: text.into(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         };
         let agent_state = |event: Option<DirectAgentEvent>| match event {
             Some(DirectAgentEvent::State(state)) => state,
@@ -1174,6 +1175,7 @@ mod tests {
         let unencodable = DirectAgentInput::SendPrompt {
             text: "see the file".into(),
             attachments: vec!["relative/notes.md".into()],
+            recordings: Vec::new(),
         };
         assert!(
             unencodable.encode().is_err(),

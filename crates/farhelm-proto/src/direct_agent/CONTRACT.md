@@ -12,6 +12,11 @@ reason = "module file beside its directory"
 file = "CONTRACT.md"
 kind = "size"
 reason = "R-5B6V2's detail states each accepted case in which lost output can give a call a new id or a shared one; R-6A50T's the run a snapshot names, what a viewer may rely on across a reattachment, and the action each pending request carries; and R-BGGMT (how a viewer draws a diff, which the supervisor's reduction of a permission request's diff relies on) the version-skew and byte-exactness terms it needs. Its home is here because both the supervisor and the desktop depend on this module, and splitting the stream's rules would need a new submodule; together they take the file past 15 KB after meaning-keeping trims were spent."
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "summary"
+reason = "R-Q6JN1's summary names who may write a prompt's recording list, that the agent never gets it and what its absence means, beside the snapshot and prompt-bound terms of R-6A50T and R-7KWMV. With the other 9 rule summaries it comes to about 2.8 KB, over the 2.5 KB cap"
 +++
 
 # Direct-agent streams
@@ -42,6 +47,9 @@ than a grid is R-HJEGZ.
   uncertainty change. Replay and adoption never date history (prompt and turn ordering in detail).
 - R-BGGMT: A viewer draws a diff as changed lines only; permission request diffs drop only byte-identical surrounding
   lines so both draw identically (R-2G0T3); changing either side bumps the protocol (detail).
+- R-Q6JN1: A prompt can list the recordings Farhelm's dictation attached to it (which attachment, audio length, byte
+  range of the inserted instruction). Only the app that captured the audio creates this list. The agent never gets it.
+  No list means the origin is unknown. Every field is bounded (detail).
 
 **Decoding and bounds**
 
@@ -191,9 +199,9 @@ viewer uses it to distinguish a Restart's turn from an earlier run's turn of the
 `ActiveTurn.uncertain` records lost continuity even when no gap remains in the transcript. Attached viewers learn of the
 loss live via `TurnUncertain`. Trimming alone leaves continuity intact.
 
-Keep known times from format 5 checkpoints. Clear older turn finishes because earlier supervisors could date them at
-reconnect. Neither `session/load` history nor the uncheckpointed journal tail gets new timestamps, even on a deferred
-read. A prompt actually sent during catch-up still starts a live turn. A request's time accompanies it in
+Keep known times from checkpoints of format 5 or later. Clear older turn finishes because earlier supervisors could date
+them at reconnect. Neither `session/load` history nor the uncheckpointed journal tail gets new timestamps, even on a
+deferred read. A prompt actually sent during catch-up still starts a live turn. A request's time accompanies it in
 `PermissionRequested` and survives in `pending_permissions` across checkpoints and reattachments when space permits. It
 is absent for requests recovered from the tail or older formats. Omit times across the list before displacing an exact
 request at the pending list's byte limit (sum of individual object sizes, R-2G0T3).
@@ -225,6 +233,7 @@ therefore reads a `UserPrompt` that comes while the agent starts as history unle
 and knows of the turn that runs by the time it reads ready.
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_is_flat_and_bounded,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_six_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_a_missing_send_out_of_an_empty_editor,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_phase_change,
@@ -244,6 +253,26 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_user_message_chu
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_snapshot_run_is_pinned_and_required,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_snapshot_names_its_run_through_reattaches_and_a_new_one_after_restart,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_permission_requests_action_is_pinned_and_bounded
+
+### R-Q6JN1: A prompt's recordings
+
+The list travels on the send input, the held prompt and the `UserPrompt`. The supervisor stores and returns it unchanged
+and acts on nothing in it. A prompt from another agent, a launch's initial prompt and a `session/load` replay have none.
+A viewer draws from the list alone and never infers a recording from a file name or matching text.
+
+Each entry names one of the prompt's attachments, each at most once. The length is in milliseconds, at most 600,000. The
+range is absent when no intact instruction is in the text. Otherwise it is nonempty, falls on character boundaries
+inside the text and overlaps no other entry's. A message that breaks this is refused (R-77XBE). Cutting a prompt's text
+to fit drops its list. Omit an empty list, so a prompt without recordings encodes as it did before. The list counts
+toward the prompt bound and the queue's measure (R-7KWMV).
+
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_recordings_round_trip,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::malformed_recordings_are_refused,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::recordings_count_toward_the_prompt_bound,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::recordings_reach_the_queue_and_echo_but_never_the_agent,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_queue_entry_measures_as_the_protocol_measures_it,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::cutting_a_prompt_drops_even_recordings_in_the_kept_prefix,
+test:crates/farhelm/tests/e2e/direct_agents.rs::queued_prompts_outlive_their_viewer_and_a_supervisor_restart, review
 
 ### R-BGGMT: How a diff is drawn
 

@@ -341,3 +341,9 @@ cited rule; nothing here is a current rule.
   unnecessarily. Count a user's switch to an unrestricted mode even on an empty success or a missing current value. Mode
   reports now need deduplication after opening too, and the model and effort rules for inferring and saving a setting
   don't apply to permission modes.
+
+## Sent recordings
+
+- 2026-12-21 (R-AE47K): Format 6 keeps a waiting prompt's recording list in frozen driver state so taking the prompt
+  back after adoption preserves the recording. Formats 1–5 never wrote that field. A saved transcript can lose a bad
+  list without losing the prompt, including in the copy set aside during a load.

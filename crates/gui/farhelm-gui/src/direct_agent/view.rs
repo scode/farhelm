@@ -46,6 +46,7 @@
 //! What the view does keep is each prompt it sent and has not yet seen settled ([`InFlight`]), drawn as `sending…`. It
 //! never holds a later prompt back. The supervisor's answer settles it: a `UserPrompt` with its text and attachments
 //! while the agent is ready (it went to the agent), or a queue update listing a new prompt with them (it is held now).
+//! Recording metadata counts toward the queue size but plays no part in matching either answer.
 //! The wire does not tie a prompt to the id it is given, so both match by content. A held prompt the supervisor sends
 //! on is announced by a queue update that drops it just before its `UserPrompt` (R-6A50T), and that echo is taken for
 //! the held prompt, not for a newer prompt of ours with the same text ([`DirectAgentView::expected_dispatch`]).
@@ -2224,7 +2225,9 @@ impl DirectAgentView {
         // A dispatched held prompt's echo comes right after the queue update that took it off the list, at most with
         // the superseded turn's end between them (R-6A50T); anything else means the removal was no dispatch.
         let dispatched = match &output {
-            DirectAgentOutput::UserPrompt { text, attachments } => self
+            DirectAgentOutput::UserPrompt {
+                text, attachments, ..
+            } => self
                 .expected_dispatch
                 .take()
                 .is_some_and(|(held, held_attachments)| {
@@ -2239,7 +2242,9 @@ impl DirectAgentView {
         match &output {
             // A ready agent's turn is about to start even when this view didn't send the prompt. That matters for
             // an interrupt even when the agent takes prompts mid-turn.
-            DirectAgentOutput::UserPrompt { text, attachments } => {
+            DirectAgentOutput::UserPrompt {
+                text, attachments, ..
+            } => {
                 // Only while ready: one that comes while the agent starts is a load's replay or a prompt the
                 // supervisor held and released as the agent became ready, and a prompt this view sent while it started
                 // was queued, which its queue update settles.
@@ -2931,17 +2936,18 @@ impl DirectAgentView {
         if held.len() + waiting().count() >= DIRECT_AGENT_MAX_QUEUED_PROMPTS {
             return Some(QUEUE_FULL_TEXT);
         }
-        let bytes = held
-            .iter()
-            .map(|prompt| queued_prompt_bytes(&prompt.text, &prompt.attachments))
-            .chain(
-                waiting()
-                    .map(|in_flight| queued_prompt_bytes(&in_flight.text, &in_flight.attachments)),
-            )
-            .fold(
-                queued_prompt_bytes(text, attachments),
-                usize::saturating_add,
-            );
+        let bytes =
+            held.iter()
+                .map(|prompt| {
+                    queued_prompt_bytes(&prompt.text, &prompt.attachments, &prompt.recordings)
+                })
+                .chain(waiting().map(|in_flight| {
+                    queued_prompt_bytes(&in_flight.text, &in_flight.attachments, &[])
+                }))
+                .fold(
+                    queued_prompt_bytes(text, attachments, &[]),
+                    usize::saturating_add,
+                );
         (bytes > DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES).then_some(QUEUE_TOO_LARGE_TEXT)
     }
 
@@ -3171,6 +3177,7 @@ impl DirectAgentView {
         let refused = DirectAgentInput::SendPrompt {
             text: text.clone(),
             attachments: attachments.clone(),
+            recordings: Vec::new(),
         }
         .encode()
         .is_err();
@@ -3196,6 +3203,7 @@ impl DirectAgentView {
                 vec![DirectAgentInput::SendPrompt {
                     text: text.clone(),
                     attachments: attachments.clone(),
+                    recordings: Vec::new(),
                 }],
             );
         }

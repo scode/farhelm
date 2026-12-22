@@ -60,6 +60,9 @@ pub const DIRECT_AGENT_MAX_PROMPT_MESSAGE: usize = DIRECT_AGENT_MAX_INPUT_MESSAG
 /// The most attachments one prompt carries.
 pub const DIRECT_AGENT_MAX_ATTACHMENTS: usize = 32;
 
+/// Maximum duration a prompt recording can report, in milliseconds (R-Q6JN1).
+pub const DIRECT_AGENT_MAX_RECORDING_MS: u64 = 600_000;
+
 /// The longest attachment path: the common `PATH_MAX`.
 pub const DIRECT_AGENT_MAX_PATH_BYTES: usize = 4096;
 
@@ -92,20 +95,30 @@ pub const DIRECT_AGENT_MAX_QUEUED_PROMPTS: usize = 16;
 /// sixteen of them are well inside that room. Shared for the same reason as [`DIRECT_AGENT_MAX_QUEUED_PROMPTS`].
 pub const DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES: usize = 128 * 1024;
 
-/// What one held prompt counts against [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`]: the length of
-/// `{"text":…,"attachments":[…]}` as JSON, attachments written even when empty.
+/// Count the checkpoint entry's JSON bytes against [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`].
+/// An empty attachment list is written. An empty recording list is omitted.
 ///
-/// That is exactly how the supervisor's checkpoint encodes a queue entry, which it measures with this function, so a
-/// viewer's estimate and the supervisor's refusal agree to the byte. The encoded length, not the text's, because
-/// escaping can multiply a prompt's length (a control character becomes six bytes).
-pub fn queued_prompt_bytes(text: &str, attachments: &[String]) -> usize {
+/// The viewer checks this before clearing the draft. It must agree with the supervisor to the byte,
+/// including JSON escapes (a control character can take six bytes).
+pub fn queued_prompt_bytes(
+    text: &str,
+    attachments: &[String],
+    recordings: &[PromptRecording],
+) -> usize {
     /// The measured shape. Field order matters for nothing but readability; JSON length does not depend on it.
     #[derive(Serialize)]
     struct Measured<'a> {
         text: &'a str,
         attachments: &'a [String],
+        #[serde(skip_serializing_if = "<[PromptRecording]>::is_empty")]
+        recordings: &'a [PromptRecording],
     }
-    serde_json::to_vec(&Measured { text, attachments }).map_or(usize::MAX, |bytes| bytes.len())
+    serde_json::to_vec(&Measured {
+        text,
+        attachments,
+        recordings,
+    })
+    .map_or(usize::MAX, |bytes| bytes.len())
 }
 
 /// The text of the [`NoticeKind::Info`] notice a Restart puts below the transcript it carries into the new run: the
@@ -161,6 +174,9 @@ pub enum DirectAgentOutput {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
+        /// Only an echo of a viewer's prompt can have recordings. Replay can't establish their origin.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        recordings: Vec<PromptRecording>,
     },
     /// More of the agent's visible reply.
     AssistantTextDelta {
@@ -336,8 +352,37 @@ pub struct DirectAgentSnapshot {
     pub earlier_omitted: bool,
 }
 
-/// A prompt the supervisor holds for the agent, as a snapshot or a queue update lists it: the text and attachments it
-/// was sent with, and the id that names it while it waits.
+/// Only the app that recorded the audio can identify it and the instruction it inserted.
+/// The supervisor keeps this for viewers. The agent gets only the prompt text and attachment paths.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptRecording {
+    /// Zero-based index in this prompt's attachments. Each attachment can appear at most once.
+    pub attachment: usize,
+    /// Length of the captured audio, up to ten minutes.
+    pub duration_ms: u64,
+    /// Half-open byte range in the sent text. Absent if dictation inserted nothing or the user edited it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "instruction_range"
+    )]
+    pub instruction: Option<std::ops::Range<usize>>,
+}
+
+/// The stream tolerates extra fields even inside an instruction (R-W3HK1).
+/// Serde's decoder for Range rejects them, so use the same shape with a derived decoder here.
+fn instruction_range<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<std::ops::Range<usize>>, D::Error> {
+    #[derive(Deserialize)]
+    struct Bounds {
+        start: usize,
+        end: usize,
+    }
+    Ok(Option::<Bounds>::deserialize(decoder)?.map(|bounds| bounds.start..bounds.end))
+}
+
+/// A held prompt keeps its recordings so a viewer can take it back even after reconnecting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedPrompt {
     /// The supervisor's name for this prompt while it waits, which [`DirectAgentInput::RetractQueued`] quotes back.
@@ -349,6 +394,8 @@ pub struct QueuedPrompt {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recordings: Vec<PromptRecording>,
 }
 
 /// A turn in progress, as a snapshot reports it.
@@ -630,7 +677,7 @@ impl DirectAgentOutput {
                 }
                 check_list("queued prompts", snapshot.queued_prompts.len())?;
                 for prompt in &snapshot.queued_prompts {
-                    validate_attachments(&prompt.attachments)?;
+                    validate_prompt(&prompt.text, &prompt.attachments, &prompt.recordings)?;
                 }
                 if snapshot.transcript.len() > DIRECT_AGENT_MAX_SNAPSHOT_EVENTS {
                     return Err(bound!(
@@ -664,7 +711,11 @@ impl DirectAgentOutput {
                     }
                 }
             }
-            DirectAgentOutput::UserPrompt { attachments, .. } => validate_attachments(attachments)?,
+            DirectAgentOutput::UserPrompt {
+                text,
+                attachments,
+                recordings,
+            } => validate_prompt(text, attachments, recordings)?,
             DirectAgentOutput::AssistantTextDelta { .. }
             | DirectAgentOutput::ThoughtDelta { .. }
             | DirectAgentOutput::Notice { .. }
@@ -728,7 +779,7 @@ impl DirectAgentOutput {
             DirectAgentOutput::QueueUpdated { prompts, .. } => {
                 check_list("queued prompts", prompts.len())?;
                 for prompt in prompts {
-                    validate_attachments(&prompt.attachments)?;
+                    validate_prompt(&prompt.text, &prompt.attachments, &prompt.recordings)?;
                 }
             }
         }
@@ -860,6 +911,8 @@ pub enum DirectAgentInput {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        recordings: Vec<PromptRecording>,
     },
     /// Cancel the turn in progress. Nothing happens when none is.
     CancelTurn,
@@ -916,7 +969,11 @@ impl DirectAgentInput {
     /// Check every bound of this message other than its encoded size.
     pub fn validate(&self) -> Result<(), DirectAgentError> {
         match self {
-            DirectAgentInput::SendPrompt { attachments, .. } => validate_attachments(attachments),
+            DirectAgentInput::SendPrompt {
+                text,
+                attachments,
+                recordings,
+            } => validate_prompt(text, attachments, recordings),
             DirectAgentInput::CancelTurn
             | DirectAgentInput::NewConversation
             | DirectAgentInput::RetractQueued { .. } => Ok(()),
@@ -936,10 +993,14 @@ impl DirectAgentInput {
     }
 }
 
-/// Check a prompt's attachments: a bounded number of absolute host paths, each bounded and free of NUL and control
-/// characters. A relative path or file contents in their place is refused, so a prompt carries only a path, never
-/// contents; which file it names is the trusted helm's choice (R-MQ6EB).
-fn validate_attachments(attachments: &[String]) -> Result<(), DirectAgentError> {
+/// Every copy of a prompt has the same path and recording constraints (R-MQ6EB, R-Q6JN1).
+/// The helm chooses the files. We check the path shape and how the recordings refer to the prompt,
+/// without looking up any file on the host.
+fn validate_prompt(
+    text: &str,
+    attachments: &[String],
+    recordings: &[PromptRecording],
+) -> Result<(), DirectAgentError> {
     if attachments.len() > DIRECT_AGENT_MAX_ATTACHMENTS {
         return Err(bound!(
             "{} attachments, over {DIRECT_AGENT_MAX_ATTACHMENTS}",
@@ -953,6 +1014,44 @@ fn validate_attachments(attachments: &[String]) -> Result<(), DirectAgentError> 
         }
         if path.chars().any(char::is_control) {
             return Err(bound!("an attachment path holds a control character"));
+        }
+    }
+    validate_recordings(text, attachments, recordings)
+}
+
+/// Check the recording list independently so a checkpoint reader can discard a bad list and keep the
+/// transcript prompt. The caller still has to validate the paths and the rest of the message.
+pub fn validate_recordings(
+    text: &str,
+    attachments: &[String],
+    recordings: &[PromptRecording],
+) -> Result<(), DirectAgentError> {
+    // At most 32 entries. Comparing each pair lets the sender list recordings in any order.
+    if recordings.len() > DIRECT_AGENT_MAX_ATTACHMENTS || recordings.len() > attachments.len() {
+        return Err(bound!("too many prompt recordings"));
+    }
+    for (i, recording) in recordings.iter().enumerate() {
+        if recording.attachment >= attachments.len() {
+            return Err(bound!("recording names a missing attachment"));
+        }
+        if recording.duration_ms > DIRECT_AGENT_MAX_RECORDING_MS {
+            return Err(bound!("recording exceeds ten minutes"));
+        }
+        if let Some(range) = &recording.instruction
+            && (range.is_empty() || text.get(range.clone()).is_none())
+        {
+            return Err(bound!("invalid recording instruction range"));
+        }
+        for earlier in &recordings[..i] {
+            if earlier.attachment == recording.attachment {
+                return Err(bound!("duplicate recording attachment"));
+            }
+            if let (Some(a), Some(b)) = (&earlier.instruction, &recording.instruction)
+                && a.start < b.end
+                && b.start < a.end
+            {
+                return Err(bound!("overlapping recording instructions"));
+            }
         }
     }
     Ok(())

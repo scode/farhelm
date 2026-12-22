@@ -215,6 +215,7 @@ fn prompt(text: &str) -> Event {
     Event::UserPrompt {
         text: text.into(),
         attachments: vec![],
+        recordings: Vec::new(),
     }
 }
 
@@ -275,7 +276,7 @@ fn testing(frame: Frame, now: u64) -> Event {
     ];
     if frame != Frame::Typed {
         events.extend([
-            Event::UserPrompt { text: DEFAULT_VOICE_PREAMBLE.into(), attachments: vec![WAV.into()] },
+            Event::UserPrompt { text: DEFAULT_VOICE_PREAMBLE.into(), attachments: vec![WAV.into()], recordings: vec![] },
             Event::TurnStarted {turn: 2, started_at_ms: now - 8_000},
             start("wav", ToolKind::Read, WAV, now - 6_000, vec![ToolBody::Text { text: "WAV · mono · 16 kHz · 6 seconds".into() }]),
             finish("wav", now - 2_000, ToolOutcome::Completed, None),

@@ -5626,6 +5626,7 @@ fn queue(texts: &[&str], first: u64) -> Vec<farhelm_proto::direct_agent::QueuedP
             id,
             text: (*text).into(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .collect()
 }
@@ -5722,6 +5723,7 @@ fn echo(text: &str) -> Vec<farhelm_proto::direct_agent::DirectAgentOutput> {
         DirectAgentOutput::UserPrompt {
             text: text.to_owned(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         DirectAgentOutput::TurnStarted {
             turn: 1,

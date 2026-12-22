@@ -363,6 +363,96 @@ path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v5/fall
 tag = "permanent"
 reason = "checkpoint format 5 golden's expected view (never regenerated)"
 
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/clear-configuring.blob"
+tag = "permanent"
+reason = "checkpoint format 6 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/clear-configuring.view.json"
+tag = "permanent"
+reason = "checkpoint format 6 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/clear-opening.blob"
+tag = "permanent"
+reason = "checkpoint format 6 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/clear-opening.view.json"
+tag = "permanent"
+reason = "checkpoint format 6 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/initial.blob"
+tag = "permanent"
+reason = "checkpoint format 6 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/initial.view.json"
+tag = "permanent"
+reason = "checkpoint format 6 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/mid-turn.blob"
+tag = "permanent"
+reason = "checkpoint format 6 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/mid-turn.view.json"
+tag = "permanent"
+reason = "checkpoint format 6 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/restart-carried.blob"
+tag = "permanent"
+reason = "checkpoint format 6 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/restart-carried.view.json"
+tag = "permanent"
+reason = "checkpoint format 6 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/restart-plan.blob"
+tag = "permanent"
+reason = "checkpoint format 6 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/restart-plan.view.json"
+tag = "permanent"
+reason = "checkpoint format 6 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/switched.blob"
+tag = "permanent"
+reason = "checkpoint format 6 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/switched.view.json"
+tag = "permanent"
+reason = "checkpoint format 6 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/pending.blob"
+tag = "permanent"
+reason = "checkpoint format 6 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/pending.view.json"
+tag = "permanent"
+reason = "checkpoint format 6 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/fallback.blob"
+tag = "permanent"
+reason = "checkpoint format 6 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/fallback.view.json"
+tag = "permanent"
+reason = "checkpoint format 6 golden's expected view (never regenerated)"
+
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
@@ -566,11 +656,18 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-Format 5 is what this build writes. Its only addition to format 4's frozen state is optional `requested_at_ms` on each
+Format 6 is what this build writes. Its only addition to format 5's frozen state is the optional recording list
+(R-Q6JN1) on each waiting prompt in `AcpState.queued`, in a frozen type of the driver's own (R-FTVTY). Under formats 1–5
+refuse even an empty or null list on a waiting prompt (R-HADPJ), and restore waiting prompts without recordings. The
+transcript's `UserPrompt` events and those in `set_aside` carry the list as a tolerant part. Drop it there when reading
+formats 1–5, and in any format when it can't be read or doesn't fit its prompt, and keep the prompt. On a waiting prompt
+under format 6, such a list makes the checkpoint unreadable (R-HADPJ).
+
+Format 5 is still read and adopted. Its only addition to format 4's frozen state is optional `requested_at_ms` on each
 `PermissionWait` in `AcpState.permissions`. Under formats 1–4 refuse even a null field of that name in a wait (R-HADPJ)
 and restore waits with unknown start times. In both the transcript and the copy set aside during a load (`set_aside`),
 clear `TurnFinished.finished_at_ms` to `None` when reading formats 1–4. Earlier writers could date old output at
-reconnect. Format 5 keeps the observations in the embedded events (R-FTVTY). Tool starts live only there. Even an
+reconnect. Formats 5 and 6 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. Even an
 orderly stop takes no final checkpoint (R-4TAK1), so observations since the last checkpoint can disappear on adoption.
 Never date them again from the replay.
 
@@ -580,7 +677,7 @@ IDs from launch selectors, `AcpState`'s saved pair and pending fallback, and the
 in such a run is indistinguishable from the opening defaults, so only a new switch can save a pair for Restart.
 
 Check field presence in the raw JSON. Refuse format 4's fields in either `plan` or `driver` under a format 1–3 header,
-even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–5. Override IDs in either object must
+even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–6. Override IDs in either object must
 fit the stream's ID bound. Format 4's optional `accepted_at` on the driver requires a saved pair and cannot exceed the
 checkpoint's output offset. Its absence means zero. Violations make the checkpoint unreadable (R-HADPJ).
 
@@ -624,6 +721,10 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_four
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_four_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_five_blobs_match_the_golden_fixtures,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_five_golden_checkpoints_are_adopted,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_six_golden_checkpoints_are_adopted,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_six_blobs_match_the_golden_fixtures,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::waiting_recordings_require_format_six_and_valid_metadata,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::transcript_recordings_require_format_six_and_valid_metadata,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::permission_times_require_format_five,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_failed_load_restores_only_known_finish_times,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::override_fields_require_format_four,

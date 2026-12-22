@@ -54,6 +54,10 @@
 //! even if its transcript row has scrolled out. It also distinguishes
 //! observed turn finishes from older writers' possibly synthetic times.
 //!
+//! Format 6 keeps a prompt's recordings. In the queue they're frozen
+//! driver state. In either transcript they're optional display data.
+//! Losing them means showing the prompt in full.
+//!
 //! All formats decode through the same reader. The
 //! parts that hold the stream's own types (transcript events, the driver's
 //! session meta and plan) are kept as JSON values and decoded tolerantly:
@@ -75,7 +79,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use farhelm_proto::direct_agent::{DirectAgentOutput, NoticeKind};
+use farhelm_proto::direct_agent::{DirectAgentOutput, NoticeKind, validate_recordings};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -104,9 +108,11 @@ pub(crate) const FORMAT_V3: u16 = 3;
 /// Format 4 introduced saved model and effort choices.
 pub(crate) const FORMAT_V4: u16 = 4;
 
-/// This build writes format 5 even without pending permissions. Readers
-/// need the header to interpret finish times in either transcript.
+/// From format 5 on, finish times in either transcript are observations.
 pub(crate) const FORMAT_V5: u16 = 5;
+
+/// This build writes format 6 even when no prompt carries recordings.
+pub(crate) const FORMAT_V6: u16 = 6;
 
 /// The most a checkpoint this build writes may hold. Well under the agent
 /// host's `MAX_CHECKPOINT` (16 MiB): the budgets below keep a checkpoint
@@ -140,12 +146,12 @@ pub(crate) const MAX_INTENT_BYTES: usize = 2 * 1024 * 1024;
 /// The most stderr lines kept for an error excerpt.
 pub(crate) const MAX_STDERR_TAIL: usize = 5;
 
-// ---- Formats 1 to 5 ---------------------------------------------------------------
+// ---- Formats 1 to 6 ---------------------------------------------------------------
 //
 // Frozen: R-AE47K. Fields are never renamed, retyped or removed, and none
 // is added without a new format. The outer body keeps format 1's shape.
 
-/// The common body, as this build writes it (in format 5).
+/// The common body, as this build writes it (in format 6).
 #[derive(Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckpointV1Out {
@@ -299,12 +305,12 @@ impl Unreadable {
     /// newer build that writes a format this one knows keeps its frozen
     /// fields as they were (R-AE47K), so this build still reads it.
     pub(crate) fn is_newer_format(&self) -> bool {
-        matches!(self, Self::Format(format) if *format > FORMAT_V5)
+        matches!(self, Self::Format(format) if *format > FORMAT_V6)
     }
 }
 
 /// Encode a body as a checkpoint of the format this build writes,
-/// [`FORMAT_V5`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
+/// [`FORMAT_V6`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
 /// transcript until it fits, with the drop marked; the set-aside transcript
 /// of an interrupted history load goes first.
 ///
@@ -313,7 +319,7 @@ pub(crate) fn encode(mut body: CheckpointV1Out) -> Vec<u8> {
     loop {
         let mut blob = Vec::with_capacity(64 * 1024);
         blob.extend_from_slice(&MAGIC);
-        blob.extend_from_slice(&FORMAT_V5.to_be_bytes());
+        blob.extend_from_slice(&FORMAT_V6.to_be_bytes());
         serde_json::to_writer(&mut blob, &body).expect("a checkpoint body always encodes");
         if blob.len() <= CHECKPOINT_BUDGET {
             return blob;
@@ -360,7 +366,7 @@ pub(crate) fn decode(blob: &[u8]) -> Result<Restored, Unreadable> {
         FORMAT_V1 => decode_body(version, &blob[6..])
             .and_then(only_format_one)
             .and_then(|restored| driver_fits(FORMAT_V1, restored)),
-        FORMAT_V2..=FORMAT_V5 => {
+        FORMAT_V2..=FORMAT_V6 => {
             decode_body(version, &blob[6..]).and_then(|restored| driver_fits(version, restored))
         }
         other => Err(Unreadable::Format(other)),
@@ -552,6 +558,27 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
     BASE64.encode(bytes)
 }
 
+/// Decode the prompt even if its recording list is unreadable. Only
+/// format 6 and later identify generated instructions, and only a list
+/// that fits the whole prompt can justify folding any part of it.
+fn decode_event(format: u16, mut value: Value) -> Option<DirectAgentOutput> {
+    let saved = value.as_object_mut()?.remove("recordings");
+    let mut event = serde_json::from_value(value).ok()?;
+    if format >= FORMAT_V6
+        && let DirectAgentOutput::UserPrompt {
+            text,
+            attachments,
+            recordings,
+        } = &mut event
+        && let Some(saved) = saved
+        && let Ok(list) = serde_json::from_value::<Vec<_>>(saved)
+        && validate_recordings(text, attachments, &list).is_ok()
+    {
+        *recordings = list;
+    }
+    Some(event)
+}
+
 /// Restored events, each decoded, validated and fitted on its own: a run of
 /// events that cannot be read becomes one notice saying so, and the rest
 /// are kept.
@@ -574,8 +601,7 @@ fn restore_events(format: u16, values: Vec<Value>) -> Vec<DirectAgentOutput> {
     let mut events = Vec::with_capacity(values.len());
     let mut unreadable = false;
     for value in values {
-        let parts = serde_json::from_value::<DirectAgentOutput>(value)
-            .ok()
+        let parts = decode_event(format, value)
             .filter(|event| {
                 !matches!(
                     event,

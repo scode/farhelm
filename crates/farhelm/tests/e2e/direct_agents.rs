@@ -38,8 +38,8 @@ use crate::direct_viewer::{DirectViewer, flatten};
 use crate::harness::*;
 use farhelm_helm::CreateExtras;
 use farhelm_proto::direct_agent::{
-    DirectAgentInput, DirectAgentOutput, NoticeKind, PermissionOutcome, QueuedPrompt, StopReason,
-    ToolKind, ToolOutcome,
+    DirectAgentInput, DirectAgentOutput, NoticeKind, PermissionOutcome, PromptRecording,
+    QueuedPrompt, StopReason, ToolKind, ToolOutcome,
 };
 use farhelm_proto::{
     AgentKind, FailedRun, LaunchHarness, LaunchPermission, LaunchSelection, RestartOffer,
@@ -418,6 +418,7 @@ async fn a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents
                 text: "think pondering\nedit src/lib.rs\nplan read;write\ntext second-answer"
                     .to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
         )
         .await;
@@ -602,6 +603,7 @@ async fn a_clear_opens_a_fresh_conversation_on_the_running_agent() {
             &DirectAgentInput::SendPrompt {
                 text: "text after-clear".to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
         )
         .await;
@@ -686,6 +688,7 @@ async fn a_clear_after_a_restart_opens_a_fresh_conversation() {
             &DirectAgentInput::SendPrompt {
                 text: "text after-clear".to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
         )
         .await;
@@ -1127,6 +1130,7 @@ async fn a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over()
             &DirectAgentInput::SendPrompt {
                 text: "text after-the-switch".to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
         )
         .await;
@@ -1193,6 +1197,7 @@ async fn a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over()
             &DirectAgentInput::SendPrompt {
                 text: format!("text third-held\nawait {}", gate.display()),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
         )
         .await;
@@ -1278,6 +1283,7 @@ async fn cancelling_a_turn_ends_the_commands_a_mid_turn_prompt_carried() {
             &DirectAgentInput::SendPrompt {
                 text: format!("run build-step\ntext second-held\nawait {}", gate.display()),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
         )
         .await;
@@ -1446,6 +1452,7 @@ fn prompt_input(text: &str, attachments: &[&Path]) -> DirectAgentInput {
             .iter()
             .map(|path| path.to_string_lossy().into_owned())
             .collect(),
+        recordings: Vec::new(),
     }
 }
 
@@ -1587,7 +1594,8 @@ async fn answer(
 /// or update named. Once the question holding the queue is answered, the
 /// agent receives the prompts in the order they were sent, the attached
 /// file with its prompt, and never the prompt taken back before the
-/// restart.
+/// restart. The recording description follows the attachment from the
+/// queue to the transcript, even though the agent never returns it.
 ///
 /// Why: the queue lives in the supervisor so that switching sessions,
 /// closing or updating the desktop app, and losing the connection cannot
@@ -1622,11 +1630,34 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
     let notes = fake.work.path().join("notes.txt");
     std::fs::write(&notes, b"attached notes").expect("write the attached file");
     let (session, mut viewer) = session_held_by_a_question(&h, &fake, "hold-the-queue", 2).await;
+    // Only the viewer can say which bytes came from dictation. The fake agent
+    // sees an ordinary file reference and never needs to decode audio.
+    let audio = fake.work.path().join("clip.wav");
+    std::fs::write(&audio, b"fixture").expect("write the attached recording");
+    let recordings = vec![PromptRecording {
+        attachment: 0,
+        duration_ms: 6_000,
+        instruction: Some(0..4),
+    }];
+    viewer
+        .input(
+            2,
+            &DirectAgentInput::SendPrompt {
+                text: "text queued-one".into(),
+                attachments: vec![audio.to_string_lossy().into_owned()],
+                recordings: recordings.clone(),
+            },
+        )
+        .await;
+    viewer
+        .until("the recording to join the queue", |viewer| {
+            queued_texts(queue_shown(viewer.on(2))) == ["text queued-one"]
+        })
+        .await;
     let held = queue(
         &mut viewer,
         2,
         &[
-            ("text queued-one", &[]),
             ("text queued-two", &[notes.as_path()]),
             ("text queued-three", &[]),
             ("text taken-back", &[]),
@@ -1639,6 +1670,7 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
         "premise: only the first turn's prompt reached the agent: {}",
         fake.received()
     );
+    assert_eq!(held[0].recordings, recordings);
     let newest = held[3].id;
     viewer
         .input(2, &DirectAgentInput::RetractQueued { id: newest })
@@ -1668,6 +1700,7 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
     let mut restored = DirectViewer::connect(&h.sup).await;
     restored.attach(&session.id, 4).await;
     let after_restart = restored.queue_at_attach(4);
+    assert_eq!(after_restart[0].recordings, recordings);
     assert_eq!(
         contents(&after_restart),
         contents(&saved),
@@ -1699,11 +1732,18 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
         "every queued prompt left the queue"
     );
     let notes_name = "notes.txt".to_string();
+    assert!(
+        restored.on(4).iter().any(|event| matches!(event,
+            DirectAgentOutput::UserPrompt { text, recordings: echoed, .. }
+            if text == "text queued-one" && *echoed == recordings
+        )),
+        "the transcript keeps the recording after it leaves the queue"
+    );
     assert_eq!(
         fake.prompts(),
         [
             ("ask hold-the-queue".to_string(), vec![]),
-            ("text queued-one".to_string(), vec![]),
+            ("text queued-one".to_string(), vec!["clip.wav".to_string()]),
             ("text queued-two".to_string(), vec![notes_name]),
             ("text queued-three".to_string(), vec![]),
         ],
@@ -2203,6 +2243,7 @@ async fn the_protocol_survives_the_launch_scope_wrapper() {
             &DirectAgentInput::SendPrompt {
                 text: "text through-the-wrapper".to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
         )
         .await;
@@ -2436,6 +2477,7 @@ async fn restart_resumes_with_session_resume_keeping_the_carried_transcript() {
             &DirectAgentInput::SendPrompt {
                 text: "text after-restart".to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
         )
         .await;

@@ -284,10 +284,15 @@ pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
         DirectAgentOutput::ThoughtDelta { text } => split(&text, chunk)
             .map(|text| DirectAgentOutput::ThoughtDelta { text })
             .collect(),
-        DirectAgentOutput::UserPrompt { text, attachments } => {
+        DirectAgentOutput::UserPrompt {
+            text, attachments, ..
+        } => {
+            // Instruction offsets describe the original text. Don't let
+            // a viewer fold any part of a truncated prompt.
             vec![DirectAgentOutput::UserPrompt {
                 text: clamp_text(&text, chunk),
                 attachments,
+                recordings: Vec::new(),
             }]
         }
         DirectAgentOutput::Notice { kind, text } => vec![DirectAgentOutput::Notice {
@@ -1280,6 +1285,7 @@ mod tests {
                 id: 1,
                 text: "next".to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             }],
             retracted: None,
         });
@@ -1344,6 +1350,7 @@ mod tests {
         let prompt = DirectAgentOutput::UserPrompt {
             text: "go on".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         };
         let mut events = vec![
             notice("earlier run"),
@@ -1424,6 +1431,7 @@ mod tests {
         let prompt = |n: usize| DirectAgentOutput::UserPrompt {
             text: format!("prompt {n}"),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         };
         let mut events = vec![notice("first"), notice("second")];
         events.extend((0..5000).map(prompt));
@@ -1480,6 +1488,7 @@ mod tests {
         let prompt = DirectAgentOutput::UserPrompt {
             text: "go on".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         };
         let mut transcript = Transcript::default();
         transcript.push(notice("first"));
@@ -1657,6 +1666,31 @@ mod tests {
         });
         assert_eq!(tool.len(), 1);
         assert!(encoded_len(&tool[0]) <= MAX_EVENT_BYTES);
+    }
+
+    /// Cutting even the tail drops the entire list. A range can still
+    /// fit the shortened text without proving the prompt survived intact.
+    #[test]
+    fn cutting_a_prompt_drops_even_recordings_in_the_kept_prefix() {
+        let event = DirectAgentOutput::UserPrompt {
+            text: "x".repeat(MAX_EVENT_BYTES),
+            attachments: vec!["/a.wav".into()],
+            recordings: vec![farhelm_proto::direct_agent::PromptRecording {
+                attachment: 0,
+                duration_ms: 20,
+                instruction: Some(0..1),
+            }],
+        };
+        event.validate().expect("valid before fitting");
+        assert!(encoded_len(&event) > MAX_EVENT_BYTES);
+        let fitted = fit_event(event);
+        assert!(matches!(
+            fitted.as_slice(),
+            [DirectAgentOutput::UserPrompt { text, attachments, recordings }]
+                if text.starts_with('x') && text.len() < MAX_EVENT_BYTES
+                    && attachments.as_slice() == ["/a.wav"] && recordings.is_empty()
+        ));
+        fitted[0].validate().expect("valid after fitting");
     }
 
     /// Why: a tool event's paths are never cut by the body's usual cut, and
@@ -1950,6 +1984,7 @@ mod tests {
                 id: index as u64 + 1,
                 text: prompt_text.clone(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             })
             .collect();
         let queued_bytes: usize = queued_prompts

@@ -481,6 +481,7 @@ mod tests {
         DirectAgentOutput::UserPrompt {
             text: "hello".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         }
     }
 

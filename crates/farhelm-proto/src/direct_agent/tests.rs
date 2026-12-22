@@ -92,6 +92,7 @@ fn every_event() -> Vec<DirectAgentOutput> {
         DirectAgentOutput::UserPrompt {
             text: "fix the build".into(),
             attachments: vec!["/tmp/upload/screen.png".into()],
+            recordings: vec![],
         },
         DirectAgentOutput::AssistantTextDelta {
             text: "Looking.".into(),
@@ -180,6 +181,7 @@ fn live_only_events() -> Vec<DirectAgentOutput> {
                 id: 7,
                 text: "and then the tests".into(),
                 attachments: vec!["/home/u/.farhelm/uploads/log.txt".into()],
+                recordings: vec![],
             }],
             retracted: Some(6),
         },
@@ -206,6 +208,7 @@ fn snapshot() -> DirectAgentOutput {
             id: 7,
             text: "and then the tests".into(),
             attachments: vec!["/home/u/.farhelm/uploads/log.txt".into()],
+            recordings: vec![],
         }],
         transcript: every_event(),
         earlier_omitted: true,
@@ -248,6 +251,7 @@ fn every_input() -> Vec<DirectAgentInput> {
         DirectAgentInput::SendPrompt {
             text: "hello".into(),
             attachments: vec!["/tmp/upload/a.txt".into()],
+            recordings: vec![],
         },
         DirectAgentInput::CancelTurn,
         DirectAgentInput::RespondPermission {
@@ -360,6 +364,7 @@ fn json_shape_is_pinned() {
     let prompt = DirectAgentInput::SendPrompt {
         text: "hi".into(),
         attachments: vec![],
+        recordings: vec![],
     };
     assert_eq!(
         String::from_utf8(prompt.encode().unwrap()).unwrap(),
@@ -389,6 +394,7 @@ fn json_shape_is_pinned() {
         id: 4,
         text: "next".into(),
         attachments: vec![],
+        recordings: vec![],
     };
     let update = DirectAgentOutput::QueueUpdated {
         prompts: vec![queued.clone()],
@@ -623,12 +629,24 @@ fn the_snapshot_run_is_pinned_and_required() {
 
 /// An unknown field is tolerated, as the grid stream tolerates one.
 ///
-/// Why: within one protocol version both sides are the same build, but a tolerated field keeps an additive change
-/// from needing a lockstep edit of every fixture; an unknown `t` stays an error (next test).
+/// A compatible peer may extend even a nested object. Keep the known fields intact (R-W3HK1).
 #[test]
 fn unknown_fields_are_tolerated() {
     let input = DirectAgentInput::decode(br#"{"t":"cancel_turn","extra":1}"#).unwrap();
     assert_eq!(input, DirectAgentInput::CancelTurn);
+
+    // A nested extension must leave the known bounds intact (R-W3HK1).
+    let (prompt, _) = recorded_prompts(vec![PromptRecording {
+        attachment: 0,
+        duration_ms: 1000,
+        instruction: Some(0..2),
+    }]);
+    let mut extended = serde_json::to_value(&prompt).unwrap();
+    extended["recordings"][0]["instruction"]["extra"] = serde_json::json!(1);
+    assert_eq!(
+        DirectAgentInput::decode(&serde_json::to_vec(&extended).unwrap()).unwrap(),
+        prompt
+    );
 }
 
 // ---- Decode hardening (R-29ZYE) ----------------------------------------------------------------------------------------
@@ -785,6 +803,7 @@ fn a_queued_prompts_id_is_required_and_a_queue_update_is_bounded() {
         id,
         text: "p".into(),
         attachments: vec![],
+        recordings: vec![],
     };
     let too_many = DirectAgentOutput::QueueUpdated {
         prompts: (1..=DIRECT_AGENT_MAX_LIST as u64 + 1).map(prompt).collect(),
@@ -796,6 +815,7 @@ fn a_queued_prompts_id_is_required_and_a_queue_update_is_bounded() {
             id: 1,
             text: "p".into(),
             attachments: vec!["relative.txt".into()],
+            recordings: vec![],
         }],
         retracted: None,
     };
@@ -939,6 +959,7 @@ fn prompt_bound_is_below_the_frame_ceiling() {
     let overhead = DirectAgentInput::SendPrompt {
         text: String::new(),
         attachments: vec![],
+        recordings: vec![],
     }
     .encode()
     .unwrap()
@@ -946,6 +967,7 @@ fn prompt_bound_is_below_the_frame_ceiling() {
     let fits = DirectAgentInput::SendPrompt {
         text: "x".repeat(DIRECT_AGENT_MAX_PROMPT_MESSAGE - overhead),
         attachments: vec![],
+        recordings: vec![],
     };
     let bytes = fits.encode().unwrap();
     assert_eq!(bytes.len(), DIRECT_AGENT_MAX_PROMPT_MESSAGE);
@@ -954,6 +976,7 @@ fn prompt_bound_is_below_the_frame_ceiling() {
     let over = DirectAgentInput::SendPrompt {
         text: "x".repeat(DIRECT_AGENT_MAX_PROMPT_MESSAGE - overhead + 1),
         attachments: vec![],
+        recordings: vec![],
     };
     assert!(matches!(
         over.encode(),
@@ -964,6 +987,7 @@ fn prompt_bound_is_below_the_frame_ceiling() {
     let escaped = DirectAgentInput::SendPrompt {
         text: "\u{1}".repeat(DIRECT_AGENT_MAX_PROMPT_MESSAGE / 6 + 1),
         attachments: vec![],
+        recordings: vec![],
     };
     assert!(matches!(
         escaped.encode(),
@@ -1003,6 +1027,7 @@ fn attachments_are_host_paths() {
         DirectAgentInput::SendPrompt {
             text: "see attached".into(),
             attachments,
+            recordings: vec![],
         }
         .validate()
     };
@@ -1191,21 +1216,189 @@ fn a_small_edit_to_a_large_file_reduces_to_the_changed_lines() {
     );
 }
 
+/// Exercise the same recording list everywhere a viewer might encounter it, including both parts of
+/// a reconnect snapshot. The two-byte character makes byte offsets distinguishable from character counts.
+fn recorded_prompts(
+    recordings: Vec<PromptRecording>,
+) -> (DirectAgentInput, Vec<DirectAgentOutput>) {
+    let prompt = QueuedPrompt {
+        id: 1,
+        text: "éab".into(),
+        attachments: vec!["/a".into(), "/b".into(), "/c".into()],
+        recordings,
+    };
+    let input = DirectAgentInput::SendPrompt {
+        text: prompt.text.clone(),
+        attachments: prompt.attachments.clone(),
+        recordings: prompt.recordings.clone(),
+    };
+    let echo = DirectAgentOutput::UserPrompt {
+        text: prompt.text.clone(),
+        attachments: prompt.attachments.clone(),
+        recordings: prompt.recordings.clone(),
+    };
+    let update = DirectAgentOutput::QueueUpdated {
+        prompts: vec![prompt.clone()],
+        retracted: None,
+    };
+    let DirectAgentOutput::Snapshot(mut held) = snapshot() else {
+        unreachable!()
+    };
+    let mut sent = held.clone();
+    held.queued_prompts = vec![prompt];
+    sent.transcript = vec![echo.clone()];
+    (
+        input,
+        vec![
+            echo,
+            update,
+            DirectAgentOutput::Snapshot(held),
+            DirectAgentOutput::Snapshot(sent),
+        ],
+    )
+}
+
+/// A viewer can recover each recording and its own intact instruction even when attachment order differs
+/// from text order. Adjacent ranges share no text, and an edited instruction has no range (R-Q6JN1).
+#[test]
+fn prompt_recordings_round_trip() {
+    let (input, outputs) = recorded_prompts(vec![
+        PromptRecording {
+            attachment: 0,
+            duration_ms: 600_000,
+            instruction: Some(2..4),
+        },
+        PromptRecording {
+            attachment: 1,
+            duration_ms: 0,
+            instruction: None,
+        },
+        PromptRecording {
+            attachment: 2,
+            duration_ms: 1234,
+            instruction: Some(0..2),
+        },
+    ]);
+    let bytes = input.encode().unwrap();
+    assert_eq!(DirectAgentInput::decode(&bytes).unwrap(), input);
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        json["recordings"],
+        serde_json::json!([
+            {"attachment":0,"duration_ms":600000,"instruction":{"start":2,"end":4}},
+            {"attachment":1,"duration_ms":0},
+            {"attachment":2,"duration_ms":1234,"instruction":{"start":0,"end":2}}
+        ])
+    );
+    for output in outputs {
+        assert_eq!(
+            DirectAgentOutput::decode(&output.encode().unwrap()).unwrap(),
+            output
+        );
+    }
+}
+
+/// No decoder may hand a viewer an invalid slice or let two recordings claim the same attachment or text.
+/// Bypass the encoder's validation to exercise each receiving end independently.
+#[test]
+fn malformed_recordings_are_refused() {
+    let recording = |attachment, duration_ms, instruction| PromptRecording {
+        attachment,
+        duration_ms,
+        instruction,
+    };
+    for invalid in [
+        recording(usize::MAX, 1, None),
+        recording(0, 1, None),
+        recording(2, 600_001, None),
+        recording(2, 1, Some(2..2)),
+        recording(2, 1, Some(std::ops::Range { start: 4, end: 3 })),
+        recording(2, 1, Some(3..usize::MAX)),
+        recording(2, 1, Some(1..2)),
+        recording(2, 1, Some(0..1)),
+        recording(2, 1, Some(0..4)),
+    ] {
+        let (input, outputs) = recorded_prompts(vec![
+            recording(0, 1, Some(2..3)),
+            recording(1, 1, None),
+            invalid,
+        ]);
+        assert!(
+            matches!(
+                DirectAgentInput::decode(&serde_json::to_vec(&input).unwrap()),
+                Err(DirectAgentError::Bound(_))
+            ),
+            "{input:?}"
+        );
+        for output in outputs {
+            assert!(
+                matches!(
+                    DirectAgentOutput::decode(&serde_json::to_vec(&output).unwrap()),
+                    Err(DirectAgentError::Bound(_))
+                ),
+                "{output:?}"
+            );
+        }
+    }
+}
+
+/// Recording metadata alone can push a valid draft past the 60 KiB limit. The composer and supervisor
+/// must agree on that refusal before the composer clears the draft.
+#[test]
+fn recordings_count_toward_the_prompt_bound() {
+    let (mut input, _) = recorded_prompts(vec![]);
+    let remaining = DIRECT_AGENT_MAX_PROMPT_MESSAGE - input.encode().unwrap().len();
+    let DirectAgentInput::SendPrompt { text, .. } = &mut input else {
+        unreachable!()
+    };
+    text.push_str(&"x".repeat(remaining));
+    assert_eq!(
+        input.encode().unwrap().len(),
+        DIRECT_AGENT_MAX_PROMPT_MESSAGE
+    );
+    let DirectAgentInput::SendPrompt { recordings, .. } = &mut input else {
+        unreachable!()
+    };
+    recordings.push(PromptRecording {
+        attachment: 0,
+        duration_ms: 1,
+        instruction: None,
+    });
+    let bytes = serde_json::to_vec(&input).unwrap();
+    assert!(bytes.len() < DIRECT_AGENT_MAX_INPUT_MESSAGE);
+    assert!(matches!(
+        input.encode(),
+        Err(DirectAgentError::TooLarge { .. })
+    ));
+    assert!(matches!(
+        DirectAgentInput::decode(&bytes),
+        Err(DirectAgentError::TooLarge { .. })
+    ));
+}
+
 /// Why: the desktop app refuses a prompt the supervisor's queue would refuse before it clears the editor, so the two
 /// must measure a held prompt the same way; the supervisor measures its checkpoint's queue entry, which always writes
 /// its attachments. A measure that skipped an empty list, or counted text bytes rather than escaped ones, would let the
 /// app clear a draft the supervisor then refuses.
 ///
-/// Spec: a prompt's measure is the length of `{"text":…,"attachments":[…]}` as JSON, with an empty attachment list
-/// written and the text's escapes counted.
+/// Count text escapes and the attachment list even when empty. Count recordings only when present.
 #[test]
 fn a_held_prompt_is_measured_as_the_checkpoint_encodes_it() {
     assert_eq!(
-        queued_prompt_bytes("a", &[]),
+        queued_prompt_bytes("a", &[], &[]),
         r#"{"text":"a","attachments":[]}"#.len()
     );
     assert_eq!(
-        queued_prompt_bytes("\u{1}", &["/p".to_owned()]),
+        queued_prompt_bytes("\u{1}", &["/p".to_owned()], &[]),
         r#"{"text":"\u0001","attachments":["/p"]}"#.len()
+    );
+    let recording = PromptRecording {
+        attachment: 0,
+        duration_ms: 2,
+        instruction: Some(0..1),
+    };
+    assert_eq!(
+        queued_prompt_bytes("a", &["/p".into()], &[recording]),
+        r#"{"text":"a","attachments":["/p"],"recordings":[{"attachment":0,"duration_ms":2,"instruction":{"start":0,"end":1}}]}"#.len()
     );
 }
