@@ -60739,3 +60739,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `oxnxnlqo`, bookmark
   `plan/launcher-sandbox-skip-live-state-spec/01-launcher-skip-size-spec`,
   [#5975](https://github.com/scode/farhelm/pull/5975/changes).
+
+## trailing-add-host-skip-ignores-displayed-size.md
+
+- Outcome: `fix spec`
+- Assessment: Confirmed on `main` (`649b5362`) by source inspection. When "Create Tensorlake sandboxes without asking"
+  is enabled, `TensorlakeForm::planned` (`crates/gui/farhelm-gui/src/hosts/add/tensorlake.rs:445-486`) auto-submits
+  `SetupConsent::Skipped` after probing without comparing `plan.creation.resources` against the recipe summary displayed
+  when Continue was pressed.
+- Decision: Maintainer chose "Show size & preparation on agent approval cards (#49); document current-recipe size for
+  skip switches (#50, #51)" on Q10 (`fix spec` for this item): clarify explicitly in spec that turning on "Create
+  Tensorlake sandboxes without asking" authorizes creating from the chosen recipe at its current saved size without
+  pinning the form's pre-probe preview size.
+- Completion criteria: Update `CONTRACT/tensorlake-hosts.md` (`R-2BNDN`) and
+  `crates/gui/farhelm-gui/src/hosts/INTERNALS.md` (`R-F21VA`) to state explicitly (with rationale) that enabling "Create
+  Tensorlake sandboxes without asking" authorizes creating from the chosen recipe at its probed/current saved size
+  without pinning the size displayed on the Add host form at Continue.
+- Execution: Fixed as decided. Change `kqqquuwl`, bookmark
+  `plan/add-host-sandbox-skip-size-spec/01-add-host-skip-size-spec`,
+  [#5979](https://github.com/scode/farhelm/pull/5979/changes).

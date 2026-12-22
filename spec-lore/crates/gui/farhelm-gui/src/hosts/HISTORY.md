@@ -25,3 +25,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-21 (R-J6JKN, R-A4B89) In `sandbox-create-flows`, the maintainer chose a centered setup confirmation in place
   of Add host with initial focus on Create. The launcher shares the summary and keeps its inline question with Cancel
   focused.
+- 2026-12-22 (R-F21VA): the maintainer chose to state that a skipped Add uses the size the probe found, rather than have
+  the form compare the plan with the size it showed at Continue; source: triage outcome
+  `trailing-add-host-skip-ignores-displayed-size.md` (Q10)
