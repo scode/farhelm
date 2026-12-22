@@ -35,6 +35,24 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
+- **Revisit landing the approval-details fix at about 250 changed lines.** On 2026-12-22 the landing monitor answered a
+  block on your behalf. The fix keeps an Antigravity (ACP) approval request from showing the details of a different
+  command, and triage set a limit of about 100 lines. It came to 153 lines added and 96 removed, mostly the two tests
+  triage asked for and the old lookups it deletes, so the monitor let it land whole. The alternative was to shrink it,
+  which would still be over the limit, or to split off the tests. From plan `acp-duplicate-call-id-isolation`.
+
+- **Revisit landing the bulk Replace fix at about 195 changed lines.** On 2026-12-22 the landing monitor answered a
+  block on your behalf. The fix makes bulk Replace check a directly integrated agent once instead of several times, so
+  it can't delete a session that still has a conversation to resume. Triage set a limit of about 100 lines, and it came
+  to 149 added and 46 removed. The alternative was a smaller version that looks at the agent twice, which triage had
+  asked to stop doing. From plan `bulk-replace-direct-agent-snapshot`.
+
+- **Revisit bulk Replace refusing an ended agent whose conversation was never saved.** On 2026-12-22 the landing monitor
+  accepted this on your behalf while answering a block. When a directly integrated agent has ended and the last
+  conversation it named was never saved, bulk Replace now refuses that session. You can still replace it on its own,
+  which gives up that conversation. The alternative was to let bulk Replace delete it without a word, as before. From
+  plan `bulk-replace-direct-agent-snapshot`.
+
 ## Immediate
 
 The nine entries below come from the
