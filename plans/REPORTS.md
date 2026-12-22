@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`voice-recording-suspend-cap`](reports/voice-recording-suspend-cap.report.md) landed 2026-12-21 in #5870: add a 10-minute wall-clock timeout on non-listening voice recording waits so stalled waits cannot keep billed sandboxes awake indefinitely
 - [`voice-cancel-hint`](reports/voice-cancel-hint.report.md) landed 2026-12-21 in #5877: Show how to cancel held dictation and keep the cancelling key from triggering other actions.
 - [`sandbox-idle-shells`](reports/sandbox-idle-shells.report.md) landed 2026-12-21 in #5879: Idle suspension and shell tabs.
 - [`recipe-place-readiness`](reports/recipe-place-readiness.report.md) landed 2026-12-22 in #5878, #5880, #5881: Recipe readiness by destination.
