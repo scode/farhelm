@@ -2027,6 +2027,9 @@ retired: R-0TFT7
 - 2026-12-21 (R-P2FZ3): the `antigravity-acp-turn-transcript` plan calls for a single line showing the current operation
   from harness events. The order of precedence is the plan's design.
 
+- 2026-12-21 (R-01MKA): in the `claude-5-6-models` plan the maintainer chose to offer Fable 5.2 alongside Opus 5.6 and
+  Sonnet 5.6, keep Fable 5 under Older models and leave Haiku out.
+
 ## Agent CLI
 
 - 2026-09-28 (R-DQY5W): the maintainer confirmed that command lines are not secret from agents under the read-side

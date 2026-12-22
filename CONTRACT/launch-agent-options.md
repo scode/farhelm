@@ -387,10 +387,10 @@ test:crates/farhelm-helm/src/launches.rs::catalog_families_match_the_launchers_r
 
 ### R-0WA5C: Model offered only by other agents
 
-For a family word or current model ID offered only by other agents, the launcher says “Claude has no sol model; choose
-an agent that offers it.” If only one agent offers it, the message names that agent, as in “Codex has no fable model;
-choose Claude to use it.” A variant borrowing a catalog does not count as another agent offering it, so the message for
-a Gemini model still names Antigravity alone.
+For a family word or current model ID offered only by other agents, the launcher says “Claude doesn't offer sol. Switch
+to an agent that offers it.” If only one agent offers it, the message names that agent, as in “Codex doesn't offer
+fable. Switch to Claude to use it.” A variant borrowing a catalog does not count as another agent offering it, so the
+message for a Gemini model still names Antigravity alone.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::wrong_agent_refusal_names_a_sole_owner_without_listing_multiple_owners,

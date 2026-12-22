@@ -240,6 +240,59 @@ fn bare_grok_can_choose_its_agent_before_the_catalog_arrives() {
     assert_eq!(model.message.unwrap().text, "Loading models…");
 }
 
+/// With no agent chosen, a bare family word preselects the matching registration even while
+/// models load. Once Claude is chosen the same word must wait for its model, or Enter would
+/// switch agents. Explicit labels disambiguate in either direction.
+#[test]
+fn a_registered_agent_id_and_a_family_word_share_the_bare_shortcut() {
+    let mut draft = Draft {
+        custom_agents: vec![farhelm_proto::custom_agents::CustomAgent {
+            id: "opus".into(),
+            display_name: "Acme Code".into(),
+            command: "acme-code".into(),
+            supports_resumption: true,
+            supports_reporting: true,
+        }],
+        catalog: None,
+        catalog_pending: true,
+        ..Draft::agent(None)
+    };
+    let agent = Row::CustomAgent {
+        id: "opus".into(),
+        label: HostText::from_host("Acme Code"),
+    };
+    let bare = draft.search("OpUs");
+    assert_eq!(bare.rows[bare.default], agent);
+    let explicit = draft.search("model:opus");
+    draft.harness = Some(LaunchHarness::Claude);
+    for result in [explicit, draft.search("OpUs")] {
+        assert!(result.rows.is_empty());
+        assert_eq!(result.message.unwrap().text, "Loading models…");
+    }
+
+    draft.catalog_pending = false;
+    draft.catalog = Some(vec![LaunchCatalogModel {
+        id: "claude-opus-5-6".into(),
+        family: "opus".into(),
+        latest: true,
+        harness: LaunchHarness::Claude,
+        efforts: Vec::new(),
+    }]);
+    assert_eq!(draft.rows("harness:opus"), vec![agent.clone()]);
+    let current = model("claude-opus-5-6", LaunchHarness::Claude);
+    let chosen = draft.search("OpUs");
+    assert_eq!(chosen.rows[chosen.default], current);
+    draft.harness = None;
+    let bare = draft.search("OpUs");
+    assert!(bare.rows.contains(&current));
+    assert_eq!(bare.rows[bare.default], agent);
+    let explicit = draft.search("model:opus");
+    assert_eq!(explicit.rows[explicit.default], current);
+
+    draft.harness = Some(LaunchHarness::Codex);
+    assert!(draft.rows("opus").is_empty(), "Codex has no Opus model");
+}
+
 /// An exact family query still means that family before the catalog arrives. It must not preselect an older
 /// launch or set the session name. Other typed names still have their usual fallback.
 #[test]

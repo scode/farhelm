@@ -611,7 +611,8 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
     // A word such as `grok` has two meanings. Match the first word so a versioned label like "Grok Build 2.x"
     // still gets priority before an agent is set. With an agent set, use model scope so a missing model cannot
     // switch agents or become a session name.
-    let colliding_harness = (scope == Scope::All && family_word)
+    let bare_family = scope == Scope::All && family_word;
+    let colliding_harness = bare_family
         .then(|| {
             HARNESS_SEARCH_ORDER.into_iter().find(|kind| {
                 harness_label(*kind)
@@ -621,9 +622,18 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
             })
         })
         .flatten();
-    let (scope, preferred_harness) = match (colliding_harness, harness) {
-        (Some(_), Some(_)) => (Scope::Model, None),
-        (preferred, _) => (scope, preferred),
+    // A registration's exact word is its stable ID. The ordinary group order already prefers that
+    // row over models, but we need to know about it even before the catalog arrives (R-5N5HH).
+    let names_agent = colliding_harness.is_some()
+        || (bare_family
+            && inputs
+                .custom_agents
+                .iter()
+                .any(|agent| agent.id.eq_ignore_ascii_case(value)));
+    let (scope, preferred_harness) = if names_agent && harness.is_some() {
+        (Scope::Model, None)
+    } else {
+        (scope, colliding_harness)
     };
     // Template names compare by Unicode lowercase, as they are matched; every other row by ASCII lowercase.
     let lower = match scope {
@@ -634,7 +644,8 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
     let any = |wanted: Scope| scope == wanted || scope == Scope::All;
     let matches = |word: &str| lower.is_empty() || word.contains(&lower);
     let blank_all = scope == Scope::All && value.is_empty();
-    if any(Scope::Model) && inputs.catalog.is_none() && preferred_harness.is_none() && family_word {
+    let choosing_agent = names_agent && harness.is_none();
+    if any(Scope::Model) && inputs.catalog.is_none() && !choosing_agent && family_word {
         // An exact family word waits for the release catalog. A history or name row could consume it first.
         let pending = inputs.catalog_pending;
         return Results {
