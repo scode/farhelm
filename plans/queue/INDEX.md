@@ -4,5 +4,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight bb7ae0] `launcher-recipe-build.md` — Build from the launcher. (after `sandbox-create-flows.md`)
 - [pending] `recipe-maintenance.md` — Maintain saved recipes. (after `recipe-place-readiness.md`, `launcher-recipe-build.md`)
-- [landing d992ba] `direct-agent-voice-prompts.md` — Show a sent recording as one line that opens. (after `direct-agent-turn-layout.md`)
 - [complete] `direct-agent-readable-replies.md` — Draw links and quotes in direct-agent replies and shorten long paths. (after `direct-agent-turn-layout.md`)
