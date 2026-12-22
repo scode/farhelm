@@ -60,6 +60,9 @@ class OperatorImport(unittest.TestCase):
     def transfer(self, run, pair, action):
         """A short machine trace lets the test vary the command evidence independently of the reply."""
         self.actions.append(action)
+        # The coordinator reloads the workflow between preparation and
+        # dispatch to pick up a queued change of scope.
+        self.entry = run.selected(pair)
         task = self.entry['pending_task']
         identity = dict(pass_id=pair, task_id=task['id'], run_id=run.data['run_id'])
         body = dict(identity, action=action, ok=True)
