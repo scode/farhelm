@@ -16,6 +16,75 @@ import uuid
 from control import atomic_json
 
 
+BOUNDARIES = ('ready', 'start', 'release', 'finish')
+
+
+def mark(run, boundary, at):
+    """The coordinator can observe supervision but can't observe chat delivery.
+
+    A point costs zero host seconds. Keep it in the same diagnostic store
+    so losing the write can never change what the operator may do.
+    """
+    with phase(run, 'attention-' + boundary, started=at, clock=lambda: at):
+        pass
+
+
+def attention(rows):
+    """Count whole supervised stretches, including all pair transitions.
+
+    A release followed by fresh readiness starts another stretch. Don't
+    infer attendance from a VM boot, a reply or the end of cleanup.
+    """
+    marks = [row for row in rows if row['phase'].startswith('attention-')]
+    result = dict(preparation_seconds=None, readiness_wait_seconds=None, supervised_seconds=None,
+                  teardown_seconds=None, intervals=[])
+    starts = [row['started'] for row in rows if row['phase'] == 'init']
+    ready = active = released = None
+    for row in marks:
+        when = row['started']
+        kind = row['phase'].removeprefix('attention-')
+        if kind == 'ready' and ready is None and active is None:
+            ready = when
+            if starts and released is None and ready >= starts[0]:
+                result['preparation_seconds'] = ready - starts[0]
+        elif kind == 'start' and active is None:
+            if ready is not None:
+                result['readiness_wait_seconds'] = (result['readiness_wait_seconds'] or 0) + (when - ready)
+            active, ready = when, None
+        elif kind == 'release' and active is not None:
+            result['intervals'].append(dict(started=active, ended=when, seconds=when - active))
+            released, active = when, None
+        elif kind == 'finish' and row is marks[-1] and active is None:
+            if released is not None and ready is None:
+                result['teardown_seconds'] = when - released
+        else:
+            result['issue'] = 'unpaired supervision markers'
+            return result
+    if active is not None:
+        result['issue'] = 'open supervision interval'
+    elif released is not None:
+        result['supervised_seconds'] = sum(span['seconds'] for span in result['intervals'])
+    return result
+
+
+def guest_actions(steps, in_flight=None):
+    """Keep the guest clock local to one assignment. Stage runs before dispatch.
+
+    Count observed triggers, including failed attempts. The command receipts
+    can't tell us how often the operator switched applications or tried a
+    gesture. Older exports don't identify the trigger at all.
+    """
+    actions = [step for step in steps if step.get('action') != 'stage']
+    sources = [step.get('source') for step in actions]
+    known = not in_flight and all(source in ('terminal', 'control', 'automatic') for source in sources)
+    return dict(first_guest_start=actions[0]['started'] if actions else None,
+                last_guest_end=actions[-1]['at'] if actions else None,
+                observed_terminal_commands=sources.count('terminal') if known else None,
+                observed_control_clicks=sources.count('control') if known else None,
+                observed_automatic_steps=sources.count('automatic') if known else None,
+                frame_markers=sum(str(step.get('action')).startswith('frame') for step in actions))
+
+
 def initialized(run, started):
     """Include planning in runs that reached durable workflow creation."""
     with phase(run, 'init', started=started):
@@ -128,6 +197,11 @@ def report(run):
     handoff, _ = coverage(row for row in complete if row['phase'] == 'handoff')
     observed, gaps = coverage(complete)
     unknown = sum(gap['seconds'] for gap in gaps)
-    return dict(elapsed_seconds=observed + unknown, host_seconds=host,
+    exchanges = [row for row in complete if row['phase'] == 'handoff']
+    transitions = [dict(previous=a['task'], following=b['task'], seconds=b['started'] - a['ended'])
+                   for a, b in zip(exchanges, exchanges[1:]) if b['started'] >= a['ended']
+                   and 'task' in a and 'task' in b]
+    return dict(attention=attention(complete), between_assignments=transitions,
+                elapsed_seconds=observed + unknown, host_seconds=host,
                 handoff_seconds=handoff, overlap_seconds=max(0, host + handoff - observed),
                 unobserved_seconds=unknown, gaps=gaps, spans=complete, issues=issues)

@@ -298,6 +298,7 @@ def collect(run, pair):
             run_id=run.data['run_id'], pass_id=pair, task_id=task['id'], assignment=task.get('assignment'),
             checks=task['checks'], reply=task['reply']))
         task['timing'] = trial.timeline(run, pair, task, steps, monitor)
+        task['timing'].update(brick_timing.guest_actions(steps, body.get('in_flight')))
         run.save()
     if any(event.get('task_id') != task['id'] for event in monitor['events']):
         prefix, interruption = [], 'wrong assignment in monitor history'
