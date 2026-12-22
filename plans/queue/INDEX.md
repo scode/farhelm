@@ -8,7 +8,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `async-bulk-env-presentation-wait.md` — Start async bulk Suspend / Stop and suspend prompts on Cancel and ignore Confirm until presented.
 - [in-flight cf57b1] `refused-fallible-prompt-presentation-wait.md` — Require a presented frame showing a fallible prompt's refusal before re-armed non-Cancel answers act, while keeping Cancel and Escape immediate.
 - [in-flight 230eab] `restart-with-presentation-guards.md` — Gate Restart With availability, template-application revisions, and hook-question withdrawal on presentation alongside Replace With.
-- [pending] `replace-with-failed-run-pin.md` — Pin any captured non-ended direct-agent failed_run across live source refreshes once Replace With enters an inline YOLO or hook-setup confirmation.
+- [in-flight c6a423] `replace-with-failed-run-pin.md` — Pin any captured non-ended direct-agent failed_run across live source refreshes once Replace With enters an inline YOLO or hook-setup confirmation.
 - [pending] `bulk-modal-failed-run-spec.md` — Record the accepted 1-frame same-text failed-run re-arming behavior and rationale for open bulk Stop, Delete, and Stop and suspend modals in R-G7ACS, R-5939G, and R-MSEN9. (after `replace-with-failed-run-pin.md`)
 - [pending] `settings-consent-switches-presentation.md` — Add ActionFrame presentation guards across Tensorlake, Choices, Checkouts, and Terminal Settings switches via Configured::consent_switch and a settings-local helper.
 - [pending] `skip-confirmations-help-single.md` — Restore the word 'single' in skip_session_confirmations_help so Settings accurately states that deleting a single session with open terminal tabs still asks.
