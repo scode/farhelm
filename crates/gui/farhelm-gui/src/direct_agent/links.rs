@@ -414,6 +414,9 @@ pub(super) struct TranscriptLinks {
     /// there later by scrolling or following new output gets its usual hover.
     folded_at: Option<(Point<Pixels>, Option<Hover>)>,
     press: Option<Press>,
+    /// Whether a table moved its text under the pointer since the primary button was last pressed. The release then isn't
+    /// a click on what the user pressed, whatever it lands on ([`TranscriptLinks::disturbed`]).
+    moved_since_press: bool,
     /// The press's disclosure disposition, taken in the capture phase, before the layer manager can close the display.
     press_visibility: Option<Result<(), Hidden>>,
     disclosure: Option<Disclosure>,
@@ -479,6 +482,7 @@ impl TranscriptLinks {
             hover: None,
             folded_at: None,
             press: None,
+            moved_since_press: false,
             press_visibility: None,
             disclosure: None,
             disclosure_anchor: None,
@@ -894,6 +898,32 @@ impl TranscriptLinks {
         })
     }
 
+    /// A table's text moved, because it was panned or its columns changed. A link this brings under the pointer does
+    /// nothing until the pointer moves.
+    ///
+    /// `over` says that the pointer is on that table, where a press or hover is on text that may be elsewhere now, so
+    /// both are off. A link anywhere else keeps them if it is still under the pointer in the next frame
+    /// ([`Self::repainted`]). A table further down must not take away a link the user is about to click.
+    pub(super) fn table_moved(
+        &mut self,
+        pointer: Point<Pixels>,
+        over: bool,
+        cx: &mut Context<DirectAgentView>,
+    ) {
+        if over {
+            self.dropped();
+            self.moved_since_press = true;
+            self.hover_to(None, cx);
+        }
+        self.folded_at = Some((pointer, None));
+    }
+
+    /// Whether a table moved its text while the button was down. A link's press is dropped then. A line opens or closes on
+    /// GPUI's click instead, which knows nothing of that, so it has to ask.
+    pub(super) fn disturbed(&self) -> bool {
+        self.moved_since_press
+    }
+
     /// Suppress only the link reached by reflow. A label itself must still close the line,
     /// and clicking a suppressed link must do nothing (including no fold or refusal).
     pub(super) fn line_toggled(
@@ -1028,6 +1058,8 @@ impl TranscriptLinks {
                 .is_some_and(|(link, target)| link == hover.link && target == hover.target)
         });
         if still {
+            // A fold drops the hover first, so this is a link that a table elsewhere left where it was.
+            self.folded_at = None;
             return;
         }
         let found = (0..self.rows.len()).find_map(|row| {
@@ -1098,6 +1130,11 @@ impl TranscriptLinks {
         window: &mut Window,
         cx: &mut Context<DirectAgentView>,
     ) {
+        // GPUI keeps the primary button's press while another button is pressed, and can end it in a click on that one's
+        // release.
+        if button == MouseButton::Left {
+            self.moved_since_press = false;
+        }
         self.press_visibility = (button == MouseButton::Left)
             .then_some(self.hover.as_ref())
             .flatten()

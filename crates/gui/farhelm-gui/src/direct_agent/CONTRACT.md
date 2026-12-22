@@ -52,7 +52,7 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 - R-48NJ4: An undecodable binary frame or a catch-up shape breach (each attachment starts with its one snapshot) is a
   protocol fault the surface restarts on the terminal's fault ladder, ending on a red "Agent stream error" band.
 - R-67S0N: Beyond R-TVR0D, all agent/host text renders via the host-text element; completions and restored command names
-  enter the editor escaped.
+  enter the editor escaped. Table content escapes tabs too.
 - R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
   from a harness's name.
 - R-P8XKC: Enter sends the prompt (completed attachments alone count), runs a closed-menu built-in (Tab-completed agent
@@ -294,8 +294,8 @@ not the agent still advertises the command (R-3K9DF's editor exception), while o
 holds no name Farhelm wrote and comes back exactly as it went; where Farhelm has no record of where an older prompt's
 name ends, it shows in that spelling every such character the name could hold, the user's own included (R-51AQN); an
 older prompt whose name nothing proves and in which nothing is hidden is read by its first word and shown as it went,
-literal notation included. Agent text is split at its line breaks, and its tabs expanded, before it becomes a row, so a
-reply's paragraphs stay paragraphs and only characters that are not layout show as escapes.
+literal notation included. Split agent text at layout line breaks. Expand layout tabs outside tables. In table content,
+including literal surplus lines, show tabs as visible escapes.
 
 Use a `HostSentence` for the activity line's operation too. Take only the tool title's first layout line. Use the
 sentence's `accessible_name()` for the operation and leave the ticking seconds and the state glyph out of the line's
@@ -314,7 +314,8 @@ test:tests.rs::a_recalled_prompt_with_an_unproven_name_shows_every_hidden_charac
 test:tests.rs::old_history_without_a_record_shows_a_joined_emoji_escaped,
 test:tests.rs::a_cleared_draft_holding_a_completed_command_is_recalled_as_it_was,
 test:tests.rs::look_alike_command_names_recall_and_clear_as_themselves,
-test:tests.rs::look_alike_command_names_come_back_after_a_reattach_as_themselves
+test:tests.rs::look_alike_command_names_come_back_after_a_reattach_as_themselves,
+test:tests/tables.rs::copy_table_copies_what_every_cell_shows
 
 ### R-MVNCQ: Experimental marks come from the launch harness
 

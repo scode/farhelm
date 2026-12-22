@@ -95,6 +95,7 @@ through the same throttle when dictation handles them, including Escape to cance
 pane's key context at the press. Cancelling a recording from the sidebar says nothing about attention inside the pane.
 
 enforced_by: test:interaction_tests.rs::acting_inside_a_waiting_open_session_tells_the_helm,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::panning_a_reply_table_counts_as_attending_to_the_session,
 test:tests.rs::voice_keys_report_attention_only_inside_the_waiting_pane,
 test:interaction_tests.rs::no_interaction_signal_outside_a_waiting_session_or_an_active_window, review
 

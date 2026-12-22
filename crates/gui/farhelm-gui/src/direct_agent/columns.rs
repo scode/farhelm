@@ -78,6 +78,10 @@ impl Measured {
         self.widest
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
     fn width(&self, part: Range<usize>) -> f32 {
         // A part ends after its last character, whose advance is booked under the byte it starts at.
         self.before[part.end] - self.before[part.start]

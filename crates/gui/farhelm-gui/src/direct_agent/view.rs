@@ -237,6 +237,24 @@
 //! file copy still pending (R-1JGRX). Switching to a shell tab cancels an unfinished drag without copying. A completed
 //! selection survives the switch as long as its rows stay the same.
 //!
+//! A table's rows are selected like any others, and a copy of one has every cell, with tabs between them, however far
+//! the table is panned. Copy table over a finished table takes all of its rows and leaves out times. Both use the same
+//! spelling ([`RowSentence::shown_text`]), and an open row copies what it shows.
+//!
+//! ## Tables
+//!
+//! A pipe table in a reply is drawn as a grid ([`super::grid`] has its layout and why it is no scrolling region of its
+//! own). The view adds what a grid needs from the pane: the row of tools over it, wheel events, links, Tab stops and
+//! focus.
+//!
+//! Everything about a table's width is computed as the rows are made, before the pane itself is laid out, so it goes by
+//! the width the transcript had in the last frame. When that turns out to be wrong, as after a resize, the frame asks
+//! for another one.
+//!
+//! The scroller takes a wheel event while it bubbles up. The view gets it just before that, and keeps it from the
+//! scroller only if it pans a table ([`super::pan`]). All others reach the scroller untouched. That is what makes going
+//! down past a table the same as going down past prose.
+//!
 //! ## Keyboard scrolling
 //!
 //! Shift+PageUp and Shift+PageDown page the transcript from the editor, as they page a terminal's scrollback
@@ -250,6 +268,11 @@
 //! drawer heads, body previews, link labels and shortened paths toggle by click only.
 //! None adds a tab stop between the editor and transcript.
 //!
+//! Tables do have tab stops: a wide one itself, where Left and Right pan it and the other scroll keys scroll the
+//! transcript (R-2ZY9Q), and every finished one's Copy table. In the Tab order they come before the transcript's stop,
+//! so Shift+Tab from the editor goes to the transcript first however many tables there are. When the focused one goes
+//! away, because the table fits now or its reply was trimmed, focus goes to the transcript.
+//!
 //! ## Links
 //!
 //! Printed web addresses and file paths in the agent's text are clickable (R-Z6HX9), found by the terminal's own rules
@@ -257,6 +280,10 @@
 //! probe of its drawn text, the row's pointer handlers ask the probe which link is under the pointer, and the
 //! transcript draws the file display's anchor and the refusal or status line over its top. A press on a link still
 //! starts a row selection; a click on a link in a drawer's head is the link's, not a fold.
+//!
+//! In a table each cell is matched and probed by itself. Panning can cut an address off so that the rest looks like a
+//! different one, so a link there acts only while all of it is in view. Panning also moves links under a pointer that
+//! never moved, so it drops any hover and press, and what is there now waits for the pointer to move.
 //!
 //! ## Layout
 //!
@@ -303,11 +330,13 @@
 //! one), as a phase change does the startup notices it hides or shows again; the count adds back the rows trims dropped
 //! and takes out the rows fold changes added. To keep a scrolled-up reader's place across folds and trims, the model
 //! matches each item's old row range with its current one. The first surviving visible row anchors the scroll offset
-//! using both frames' actual layouts, so a newly expanded body can wrap to any height. A snapshot's rebuild replaces
-//! every row, and a reattach's snapshot can bring back rows a trim had dropped, so the count is rebased as the snapshot
-//! is applied: the rows counted as new just before it are still counted after it, whether or not a frame was drawn in
-//! between (the view goes on receiving output while a shell tab or another session is in front). Rows that arrived
-//! while detached and come back in the snapshot cannot be told from the rest of it, so they go uncounted.
+//! using both frames' actual layouts, so a newly expanded body can wrap to any height, and so can a table whose columns
+//! changed. A table's delimiter stops being a row once it is complete, so it doesn't count before that either. A
+//! snapshot's rebuild replaces every row, and a reattach's snapshot can bring back rows a trim had dropped, so the
+//! count is rebased as the snapshot is applied: the rows counted as new just before it are still counted after it,
+//! whether or not a frame was drawn in between (the view goes on receiving output while a shell tab or another session
+//! is in front). Rows that arrived while detached and come back in the snapshot cannot be told from the rest of it, so
+//! they go uncounted.
 //!
 //! ## The row cache
 //!
@@ -319,6 +348,9 @@
 //! sentences built and their links found again. The elements themselves are still made every frame, one per row; the
 //! model's own bound keeps their number in check. The cache holds timestamps and finished spans. Formatting them
 //! at draw time lets the clock advance without changing which rows the reader selected.
+//!
+//! A table's columns are not in it. They depend on the pane and the text size too, and [`super::grid`] keeps what it
+//! has measured by table instead, so neither a resize nor a pan rebuilds a row.
 //!
 //! Every string a host or agent wrote is drawn through the host-text module, escaped (R-07RYQ, R-TVR0D): rows,
 //! answers, the ask's title and options, the mode name.
@@ -364,18 +396,23 @@ use gpui::{
     canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 
+use super::columns::PADDING;
+use super::grid::{Face, Grid, RAIL, TableBlock, Tables};
 use super::links::{self, LinkTarget, RowLinks, TranscriptLinks};
+use super::pan::{TableId, Wheel};
 use super::slash::{self, Entry, Run, Shown, Slash};
+use super::table::Align;
 use super::transcript::{
-    Block, Mark, Operation, Row, RowText, Span, Timing, Tone, Transcript, detail_rows,
-    layout_lines, tool_word,
+    Block, Layout, Mark, Operation, Row, RowText, Span, TableRows, Timing, Tone, Transcript,
+    detail_rows, layout_lines, tool_word,
 };
 use crate::actions::{self, THIS_PLATFORM};
 use crate::assets::TERMINAL_FONT;
 use crate::components::{
-    Button, HoverHelp, PasteTarget, Ring, Role, Spinner, TextInput, TextInputEvent, TextInputState,
-    Tier, Vertical, activate_on_click, scroll_from_controls, scroll_handle, scroll_stop,
-    scroll_stop_on, with_hover_help, write_clipboard,
+    Button, HoverHelp, PasteTarget, Ring, Role, SCROLLBAR_WIDTH, Scrollbar, ScrollbarEvent,
+    ScrollbarLines, Spinner, TextInput, TextInputEvent, TextInputState, Tier, Vertical,
+    activate_on_click, scroll_from_controls, scroll_handle, scroll_stop, scroll_stop_on,
+    split_scroll_stop_on, with_hover_help, write_clipboard,
 };
 use crate::drafts::{self, PromptDraft};
 use crate::focus::{self, OnPress};
@@ -1084,6 +1121,10 @@ impl Closed {
 /// The transcript's rows as last laid out, with each row's sentence and link targets, valid while the model's
 /// generation is `generation` (see "The row cache" in the module docs).
 struct RowCache {
+    /// The tables among `rows`.
+    tables: Vec<TableRows>,
+    /// The last row is a delimiter that may still go away ([`super::transcript::Layout::pending`]).
+    pending: bool,
     generation: u64,
     rows: Vec<Row>,
     positions: super::transcript::SinceDraw,
@@ -1091,9 +1132,9 @@ struct RowCache {
 }
 
 /// What a row draws and copies, with its links found.
-struct RowSentence {
+pub(super) struct RowSentence {
     /// Its texts in reading order, each with how many of the links are in it. Only a table row has more than one.
-    texts: Vec<(HostSentence, usize)>,
+    pub(super) texts: Vec<(HostSentence, usize)>,
     /// What each link does, numbered through all the texts.
     targets: Vec<LinkTarget>,
 }
@@ -1674,6 +1715,12 @@ pub struct DirectAgentView {
     /// Where the rows were in the last frame that placed them. [`Self::follow_tail`] looks up rows here by the indexes
     /// of the positions [`Transcript::mark_drawn`] kept, so both have to be of the same frame.
     places: RowPlaces,
+    /// How the transcript's tables are laid out and panned.
+    tables: Tables,
+    /// The transcript's width that the tables on screen were laid out for.
+    table_room: Pixels,
+    /// Where the pointer last was over the transcript, to tell a move from the events GPUI repeats in place.
+    pointer: Option<Point<Pixels>>,
     /// The editor's refusal of the last submission or command, drawn in its own row beside the editor as a host
     /// sentence, since a command's refusal can quote what the user typed (R-67S0N). Independent of
     /// [`Self::unsent`]: a refusal never takes the place of the note about a prompt that may not have gone, and both
@@ -1832,6 +1879,9 @@ impl DirectAgentView {
             uncertain_before_clear: None,
             cache: None,
             places: RowPlaces::default(),
+            tables: Tables::default(),
+            table_room: px(0.),
+            pointer: None,
             refusal: None,
             attachment_refusal: None,
             slash: Slash::default(),
@@ -1918,6 +1968,7 @@ impl DirectAgentView {
     pub(crate) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
         self.cancel_voice(cx);
         self.cancel_gesture(cx);
+        self.tables.dragged = None;
         self.links.drawn(Vec::new(), cx);
         self.clock = None;
         self.spinner = None;
@@ -1931,7 +1982,8 @@ impl DirectAgentView {
     ///
     /// Like an inert terminal, it draws no control under the veil (no `↓ N new lines` pill, so no Tab stop), sets no
     /// key context and hears no keys or actions, and going inert ends whatever the pointer had under way: a row
-    /// selection, a link press, and the link hover with its destination display and file check (R-CZFGC, R-99F5K).
+    /// selection, a link press, a drag of a table's scrollbar, and the link hover with its destination display and file
+    /// check (R-CZFGC, R-99F5K).
     pub fn set_inert(&mut self, inert: bool, cx: &mut Context<Self>) {
         if self.inert == inert {
             return;
@@ -1950,6 +2002,8 @@ impl DirectAgentView {
             // a tunnel. The hover goes so that the next draw closes its display, which would otherwise float above the
             // veil and the card, and withdraws its file check, as when the pointer leaves the link.
             self.links.went_inert();
+            // The scrollbar goes with its drag, so it never reports the release.
+            self.tables.dragged = None;
         } else if self.is_live() {
             self.attachments
                 .update(cx, |attachments, cx| attachments.live(cx));
@@ -2507,7 +2561,7 @@ impl DirectAgentView {
             DirectAgentOutput::Snapshot(snapshot) => Some(snapshot.run),
             _ => None,
         };
-        let pending = snapshot.then(|| self.unread(self.transcript.rows().len()));
+        let pending = snapshot.then(|| self.unread(self.transcript.counted_rows()));
         // An answer this view gave is no longer on its way once the supervisor resolves its request, even when a new
         // request under the same ID arrives in the same delivery: the batch-end check in `settle_sending` compares IDs
         // alone and would leave that new request busy, unanswerable.
@@ -2548,7 +2602,7 @@ impl DirectAgentView {
         // Settings arrive by a snapshot or a live update, both of which come through here.
         self.retire_settled_refusal();
         if let Some(pending) = pending {
-            self.seen_end = self.appended(self.transcript.rows().len()) - pending.cast_signed();
+            self.seen_end = self.appended(self.transcript.counted_rows()) - pending.cast_signed();
         }
         if snapshot {
             self.awaiting_snapshot = false;
@@ -3914,9 +3968,9 @@ impl DirectAgentView {
     }
 
     /// Page the transcript up or down by its visible height, as Shift+PageUp and Shift+PageDown page a terminal's
-    /// scrollback.
+    /// scrollback. A wide table's scrollbar at the bottom of the view is in place of a row, which must not be skipped.
     fn page(&mut self, up: bool, cx: &mut Context<Self>) {
-        let page = self.scroll.bounds().size.height;
+        let page = self.scroll.bounds().size.height - self.tables.shown.covered();
         let max = self.scroll.max_offset().y;
         let offset = self.scroll.offset();
         let y = if up {
@@ -5214,7 +5268,7 @@ impl DirectAgentView {
     }
 
     /// The rows a finished drag selected, if any.
-    fn selected_rows(&self) -> Option<std::ops::RangeInclusive<usize>> {
+    pub(super) fn selected_rows(&self) -> Option<std::ops::RangeInclusive<usize>> {
         self.selection
             .filter(|selection| selection.moved)
             .map(|selection| selection.rows())
@@ -5271,7 +5325,12 @@ impl DirectAgentView {
         {
             return;
         }
-        let (rows, positions) = self.transcript.layout();
+        let Layout {
+            rows,
+            positions,
+            tables,
+            pending,
+        } = self.transcript.layout();
         // A reply gains an age when the next item arrives. Timing has no bearing on row identity or
         // sentence layout, so normalize it on the outgoing cache before both comparisons below.
         if let Some(old) = &mut self.cache {
@@ -5304,6 +5363,8 @@ impl DirectAgentView {
             generation,
             rows,
             positions,
+            tables,
+            pending,
             sentences,
         });
     }
@@ -5481,6 +5542,18 @@ impl Timing {
     }
 }
 
+/// The space above a row. The largest starts an exchange. Continuation lines stay on the terminal grid.
+fn row_gap(row: &Row) -> Pixels {
+    px(match row.mark {
+        Mark::Prompt => 14.,
+        _ if row.block == Block::Prompt => 0.,
+        Mark::Reply => 9.,
+        Mark::None if row.source.is_some_and(|(_, n)| n > 0) => 0.,
+        Mark::None if row.indented => 0.,
+        _ => 5.,
+    })
+}
+
 /// A row's stat under its own label, as the time beside it has. A folded row paints the stat in a canvas and may cut it,
 /// and an open row draws it outside the title's sentence, so without a name of its own `failed` or `exit unknown`
 /// would never reach assistive technology (R-R6TZG). The name is always the whole stat.
@@ -5526,13 +5599,13 @@ fn shown_name<'a>(name: &'a str, id: &'a str) -> &'a str {
 const CODE_SPAN: theme::Token = theme::TERMINAL.ansi[11];
 
 /// Everything transcript row `index` says ([`sentence`]), cell by cell for a table row.
-fn row_sentence(index: usize, row: &Row) -> RowSentence {
+pub(super) fn row_sentence(index: usize, row: &Row) -> RowSentence {
     let id = row_id(ROW_ID, row);
     let RowText::Cells { cells, links } = &row.text else {
         return RowSentence::one(sentence(ElementId::Name(id), index, row));
     };
     let open = row.line.as_ref().is_some_and(|(_, open)| *open);
-    let heading = row.block == Block::Heading;
+    let heading = row.block == Block::TableHead;
     let limit = (row.line.is_some() && !open).then_some(WRAPPING);
     let mut texts = Vec::with_capacity(cells.len());
     let mut targets = Vec::new();
@@ -6074,106 +6147,10 @@ impl DirectAgentView {
                         .child(time),
                 )
             });
-        let selected = self
-            .selected_rows()
-            .is_some_and(|selected| selected.contains(&index));
-        let line = div()
-            .id(row_id(SELECTION_ID, row))
-            .debug_selector(move || format!("{SELECTION_ID}-{index}"))
-            // The largest gap starts an exchange. Keep continuation lines on the terminal grid.
-            .pt(px(match row.mark {
-                Mark::Prompt => 14.,
-                _ if row.block == Block::Prompt => 0.,
-                Mark::Reply => 9.,
-                Mark::None if row.source.is_some_and(|(_, n)| n > 0) => 0.,
-                Mark::None if row.indented => 0.,
-                _ => 5.,
-            }))
-            .when(selected, |line| {
-                line.bg(theme::color(theme::TERMINAL.ansi[4]).opacity(0.35))
-            })
-            .when(self.links.points_at(index, cx), |line| {
-                line.cursor_pointer()
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
-                    // The last frame drawn before the scrim can still take a press. An inert surface starts no
-                    // selection and no link press from it, so neither comes back after `set_inert` ended them.
-                    if view.inert || !view.links.row_drawn(index) {
-                        return;
-                    }
-                    view.select_start(index, event, cx);
-                    view.links.pressed(index, event.position, cx);
-                }),
-            )
-            .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
-                // Likewise a move dispatched to that frame gives an inert surface no hover and no drag back.
-                if view.inert {
-                    return;
-                }
-                view.select_over(index, event, cx);
-                view.links.moved_over_row(index, event.position, cx);
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(move |view, event: &MouseUpEvent, window, cx| {
-                    view.links
-                        .released(index, event.position, event.modifiers, window, cx)
-                }),
-            )
-            .child(line);
-        let element = if let Some((key, open)) = disclosure.cloned() {
-            let id = row_id("direct-agent-line", row);
-            let help = if open {
-                "Show the short version again"
-            } else {
-                "Show the full path or link destination"
-            };
-            let control = activate_on_click(
-                div()
-                    .id(id.clone())
-                    .role(Role::Button)
-                    .aria_label(sentence.accessible_name())
-                    .when(open && self.links.line_help(index, open), |line| {
-                        line.cursor_pointer()
-                    }),
-                Some(Rc::new(cx.listener(
-                    move |view, event: &gpui::ClickEvent, _, cx| {
-                        if view.inert
-                            || !view.links.row_drawn(index)
-                            || view.selected_rows().is_some()
-                        {
-                            return;
-                        }
-                        if let gpui::ClickEvent::Mouse(click) = event
-                            && !view.links.toggles_line(index, click.down.position, open)
-                        {
-                            return;
-                        }
-                        if view.links.toggles_line(index, event.position(), open) {
-                            view.toggle_line(&key, open, event.position(), cx);
-                        }
-                    },
-                ))),
-            )
-            .child(line);
-            // Don't offer the line's tooltip over a file or loopback disclosure. The
-            // painted probe tells us which part of a wrapped line the pointer is over.
-            if self.links.line_help(index, open) {
-                with_hover_help(
-                    control,
-                    &id,
-                    &HoverHelp::tooltip(help),
-                    true,
-                    None,
-                    window,
-                    cx,
-                )
-            } else {
-                control
-            }
-            .into_any_element()
+        let name = disclosure.map(|_| sentence.accessible_name());
+        let line = self.pressable(index, row, row_gap(row), line, cx);
+        let element = if let Some((control, name)) = disclosure.cloned().zip(name) {
+            self.line_control(index, row, control, name, line, window, cx)
         } else {
             match row.drawer.clone() {
                 Some(drawer) => {
@@ -6254,6 +6231,702 @@ impl DirectAgentView {
                 whole: false,
             },
         )
+    }
+
+    /// Row `index`'s place for the pointer around what it draws: the selection and its tint, and the presses on its
+    /// links. `gap` is the space above it.
+    fn pressable(
+        &self,
+        index: usize,
+        row: &Row,
+        gap: Pixels,
+        line: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let selected = self
+            .selected_rows()
+            .is_some_and(|selected| selected.contains(&index));
+        div()
+            .id(row_id(SELECTION_ID, row))
+            .debug_selector(move || format!("{SELECTION_ID}-{index}"))
+            .pt(gap)
+            .when(selected, |line| {
+                line.bg(theme::color(theme::TERMINAL.ansi[4]).opacity(0.35))
+            })
+            .when(self.links.points_at(index, cx), |line| {
+                line.cursor_pointer()
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                    // The last frame drawn before the scrim can still take a press. An inert surface starts no
+                    // selection and no link press from it, so neither comes back after `set_inert` ended them.
+                    if view.inert || !view.links.row_drawn(index) {
+                        return;
+                    }
+                    view.select_start(index, event, cx);
+                    view.links.pressed(index, event.position, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
+                // Likewise a move dispatched to that frame gives an inert surface no hover and no drag back.
+                if view.inert {
+                    return;
+                }
+                view.select_over(index, event, cx);
+                view.links.moved_over_row(index, event.position, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |view, event: &MouseUpEvent, window, cx| {
+                    view.links
+                        .released(index, event.position, event.modifiers, window, cx)
+                }),
+            )
+            .child(line)
+    }
+
+    /// The control that opens and closes a line's long paths and link destinations, around the line itself. `key` and
+    /// `open` are the line's fold as this frame draws it, and `name` is everything the line says.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one control's parts, each given once"
+    )]
+    fn line_control(
+        &self,
+        index: usize,
+        row: &Row,
+        (key, open): (super::transcript::FoldKey, bool),
+        name: SharedString,
+        line: gpui::Stateful<gpui::Div>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = row_id("direct-agent-line", row);
+        let help = if open {
+            "Show the short version again"
+        } else {
+            "Show the full path or link destination"
+        };
+        let control = activate_on_click(
+            div()
+                .id(id.clone())
+                .role(Role::Button)
+                .aria_label(name)
+                .when(open && self.links.line_help(index, open), |line| {
+                    line.cursor_pointer()
+                }),
+            Some(Rc::new(cx.listener(
+                move |view, event: &gpui::ClickEvent, _, cx| {
+                    if view.inert || !view.links.row_drawn(index) || view.selected_rows().is_some()
+                    {
+                        return;
+                    }
+                    if let gpui::ClickEvent::Mouse(click) = event
+                        && (view.links.disturbed()
+                            || !view.links.toggles_line(index, click.down.position, open))
+                    {
+                        return;
+                    }
+                    if view.links.toggles_line(index, event.position(), open) {
+                        view.toggle_line(&key, open, event.position(), cx);
+                    }
+                },
+            ))),
+        )
+        .child(line);
+        // Don't offer the line's tooltip over a file or loopback disclosure. The
+        // painted probe tells us which part of a wrapped line the pointer is over.
+        if self.links.line_help(index, open) {
+            with_hover_help(
+                control,
+                &id,
+                &HoverHelp::tooltip(help),
+                true,
+                None,
+                window,
+                cx,
+            )
+        } else {
+            control
+        }
+        .into_any_element()
+    }
+
+    // ---- Tables ----------------------------------------------------------------------------------------------------
+
+    /// This frame's tables ([`Tables::lay_out`]). Keyboard focus on a table's control that isn't drawn any more moves
+    /// to the transcript's stop, since the reader is still in the transcript.
+    fn table_grids(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Grid> {
+        let Some(cache) = &self.cache else {
+            return Vec::new();
+        };
+        let focused = self.tables.focused(window);
+        self.table_room = self.scroll.bounds().size.width;
+        let style = gpui::TextStyle {
+            font_family: TERMINAL_FONT.into(),
+            ..Default::default()
+        };
+        let grids = self.tables.lay_out(
+            &cache.tables,
+            &cache.rows,
+            self.table_room - px(2. * PANE_PADDING) - self.metrics.char_width() * 2.,
+            &Face {
+                style: &style,
+                metrics: self.metrics,
+            },
+            window,
+            cx,
+        );
+        if let Some(focused) = focused
+            && !self.inert
+            && !grids.iter().any(|grid| grid.draws(&focused))
+        {
+            // At once, so that this frame already draws the transcript focused. Left alone, the control's absence from
+            // it would send focus home, to the editor.
+            let mark = focus::Mark::take(cx);
+            focus::focus_control(&self.transcript_stop, &mark, window, cx);
+        }
+        let moved = self.tables.columns_moved(&grids);
+        if !moved.is_empty() {
+            let pointer = window.mouse_position();
+            let over = moved.iter().any(|rows| self.on_rows(rows, pointer));
+            self.links.table_moved(pointer, over, cx);
+        }
+        grids
+    }
+
+    /// Whether `position` is at the height of one of the transcript's `rows`, by the last frame's places. The rows of a
+    /// table that has only just formed were ordinary lines there.
+    fn on_rows(&self, rows: &Range<usize>, position: Point<Pixels>) -> bool {
+        let top = self.scroll.bounds().top() + self.scroll.offset().y;
+        rows.contains(&self.places.first_below(position.y - top))
+    }
+
+    /// The transcript rows of table `grid` as one block: a line with its size and Copy table, the rows, and a scrollbar
+    /// if the table is wider than the pane. Such a table is a Tab stop too. Left and Right pan it there and every other
+    /// scroll key scrolls the transcript (R-2ZY9Q).
+    ///
+    /// The heading's `timing`, the reply's when the table leads it, goes on that line with the reply's mark. In the
+    /// grid it would take room from every row. The rows' links are added to `links`.
+    fn table(
+        &self,
+        grid: &Grid,
+        cache: &RowCache,
+        timing: Option<(Pixels, AnyElement)>,
+        links: &mut Vec<RowLinks>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = SharedString::from(format!(
+            "direct-agent-table-{}-{}",
+            grid.id.occurrence, grid.id.at
+        ));
+        let first = grid.rows.start;
+        let titles: Vec<SharedString> = cache.sentences[first]
+            .texts
+            .iter()
+            .map(|(title, _)| title.accessible_name())
+            .collect();
+        let mut row = |index, window: &mut Window, cx: &mut Context<Self>| {
+            let (row, found) = self.table_row(grid, &titles, index, cache, window, cx);
+            links.push(found);
+            row
+        };
+        let head = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(self.table_tools(grid, &id, &cache.rows[first], timing, cx))
+            .child(row(first, window, cx));
+        let head = self.places.row(head.into_any_element()).into_any_element();
+        let body = (first + 1..grid.rows.end)
+            .map(|index| {
+                let child = row(index, window, cx);
+                self.places.row(child).into_any_element()
+            })
+            .collect();
+        let rail = grid
+            .overflows()
+            .then(|| self.table_rail(grid, &id, &cache.rows[first], window, cx));
+        let block = div()
+            .id(ElementId::Name(format!("{id}-grid").into()))
+            .w_full()
+            .role(Role::Table)
+            .aria_label(HostSentence::name_for_all("", &titles))
+            .aria_row_count(grid.rows.len())
+            .aria_column_count(grid.widths.len())
+            .child(TableBlock {
+                id: grid.id,
+                head,
+                body,
+                rail,
+                shown: self.tables.shown.clone(),
+            });
+        let stop = div()
+            .id(ElementId::Name(id.clone()))
+            .debug_selector({
+                let id = id.clone();
+                move || id.to_string()
+            })
+            .w_full()
+            .child(block);
+        if self.inert || !grid.overflows() {
+            return stop.into_any_element();
+        }
+        let (view, table) = (cx.weak_entity(), grid.id);
+        let stop = split_scroll_stop_on(
+            stop,
+            &id,
+            &grid.stop,
+            &self.scroll,
+            move |step, window, cx| {
+                let _ = view.update(cx, |view, cx| {
+                    view.pan_table(table, |at| at + step, window, cx)
+                });
+            },
+            HostSentence::name_for_all("Table", &titles),
+            Ring {
+                ink: Some(theme::DARK.accent),
+                ..Ring::default()
+            },
+            window,
+            cx,
+        );
+        // Copy table is drawn above the rows. Going back from the transcript, the table has to come first: revealing the
+        // button scrolls to the table's top, and a reader halfway down would lose their place on the way to the table.
+        focus::stop_after_contents(stop, &grid.stop).into_any_element()
+    }
+
+    /// What is left of a table's rows: the gutter, with the reply's mark where that is the caller's to draw, and the
+    /// bar of the quote the table is in.
+    fn table_lead(&self, row: &Row, mark: bool) -> gpui::Div {
+        let dim = tone_color(Tone::Dim);
+        let gutter = self.gutter();
+        div()
+            .flex()
+            .flex_none()
+            .child(
+                div()
+                    .flex_none()
+                    .w(gutter)
+                    .whitespace_nowrap()
+                    .text_color(dim)
+                    .when(mark, |lead| lead.child(row.mark.glyph())),
+            )
+            .when(row.indented, |lead| {
+                lead.child(
+                    div()
+                        .flex_none()
+                        .w(gutter)
+                        .border_l_1()
+                        .border_color(dim.opacity(0.55)),
+                )
+            })
+    }
+
+    /// The line above a table: its size, and Copy table once all of it is there to copy. The button is at the table's
+    /// own right edge, which can be far from the pane's.
+    fn table_tools(
+        &self,
+        grid: &Grid,
+        id: &SharedString,
+        heading: &Row,
+        timing: Option<(Pixels, AnyElement)>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        /// Room for both, in characters, over a table that is narrower than that.
+        const LEAST: f32 = 24.;
+        let dim = tone_color(Tone::Dim);
+        let cell = self.metrics.char_width();
+        let table = grid.id;
+        let rows = match grid.rows.len() - 1 {
+            1 => "1 row".to_owned(),
+            count => format!("{count} rows"),
+        };
+        div()
+            .flex()
+            .items_stretch()
+            .w_full()
+            .px(px(PANE_PADDING))
+            .pt(row_gap(heading).max(px(5.)))
+            .child(self.table_lead(heading, true))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .justify_between()
+                    .pb(px(2.))
+                    .gap(cell)
+                    .text_size(self.secondary_size())
+                    .text_color(dim)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            // From the cells' text on the left to the table's edge on the right.
+                            .w(grid.view.max(cell * LEAST) - cell * PADDING)
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .id(ElementId::Name(format!("{id}-size").into()))
+                                    .role(Role::Label)
+                                    .aria_label(rows.clone())
+                                    .child(rows),
+                            )
+                            .when(grid.complete && !self.inert, |tools| {
+                                tools.child(
+                                    Button::new(
+                                        format!("{id}-copy"),
+                                        "Copy table",
+                                        HoverHelp::tooltip(
+                                            "Copy every row, with tabs between the columns",
+                                        ),
+                                        Role::Button,
+                                    )
+                                    .tier(Tier::Ghost)
+                                    .on_dark(true)
+                                    .compact()
+                                    .focus(&grid.copy)
+                                    .on_click(cx.listener(
+                                        move |view, _: &gpui::ClickEvent, _, cx| {
+                                            view.copy_table(table, cx)
+                                        },
+                                    )),
+                                )
+                            }),
+                    )
+                    .when_some(timing, |tools, (width, time)| {
+                        tools.child(div().flex_none().w(width).text_right().child(time))
+                    }),
+            )
+    }
+
+    /// One row of a table, drawn as wide as the pane has room for and shifted by the table's pan. Only the cells the
+    /// agent wrote are drawn. A surplus line ([`RowText::Host`]) isn't in the grid at all: it wraps over the whole pane
+    /// and stays put, so all of it can be read without panning.
+    ///
+    /// Assistive technology hears each cell with its column's title. When a click opens the row, one button says it
+    /// all.
+    fn table_row(
+        &self,
+        grid: &Grid,
+        titles: &[SharedString],
+        index: usize,
+        cache: &RowCache,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, RowLinks) {
+        /// Every cell's text gets this much of a character more than its column has, so that rounding can't wrap a
+        /// value that fits exactly.
+        const SLACK: f32 = 0.1;
+        let row = &cache.rows[index];
+        let RowSentence { texts, targets } = &cache.sentences[index];
+        let id = row_id("direct-agent-table-row", row);
+        let nth = index - grid.rows.start;
+        let heading = nth == 0;
+        let in_grid = matches!(row.text, RowText::Cells { .. });
+        let cell = self.metrics.char_width();
+        let dim = tone_color(Tone::Dim);
+        let control = row
+            .line
+            .as_ref()
+            .filter(|(_, open)| *open || targets.contains(&LinkTarget::Label));
+        let mut underline = self.links.underlined(index, cx);
+        let mut probed = Vec::with_capacity(texts.len());
+        let mut names = Vec::with_capacity(texts.len());
+        let mut cells = Vec::with_capacity(texts.len());
+        for (column, (text, count)) in texts.iter().enumerate() {
+            let probe = TextProbe::default();
+            probed.push((probe.clone(), *count));
+            let own = underline.filter(|link| link < count);
+            underline = underline.and_then(|link| link.checked_sub(*count));
+            let value = text.accessible_name();
+            let name = match titles.get(column) {
+                Some(title) if in_grid && !heading => HostSentence::name_in_column(title, &value),
+                _ => value,
+            };
+            let text = text
+                .clone()
+                .named_by_parent()
+                .probe(probe)
+                .underline_link(own);
+            let drawn = div()
+                .id(ElementId::Name(format!("{id}-{column}").into()))
+                .py(px(3.))
+                .when(control.is_none(), |cell| {
+                    cell.role(if heading {
+                        Role::ColumnHeader
+                    } else {
+                        Role::Cell
+                    })
+                    .aria_label(name.clone())
+                    .aria_column_index(column)
+                });
+            names.push(name);
+            cells.push(if in_grid {
+                let width = grid.widths[column];
+                // Whole characters, as `Column` counts them. The added bit is lost again in the cast.
+                let fits = (width / cell - 2. * PADDING + SLACK) as u16;
+                let drawn = drawn
+                    .flex_none()
+                    .w(width)
+                    .pl(cell * PADDING)
+                    .pr(cell * (PADDING - SLACK));
+                match grid.aligns[column] {
+                    Align::Left => drawn,
+                    Align::Center => drawn.text_center(),
+                    Align::Right => drawn.text_right(),
+                }
+                .child(text.in_column(fits))
+            } else {
+                drawn.w_full().child(text)
+            });
+        }
+        let content = if in_grid {
+            div()
+                .flex_none()
+                .ml(-cell * PADDING)
+                .w(grid.view)
+                .overflow_hidden()
+                .when(heading, |strip| {
+                    strip
+                        .bg(dim.opacity(0.14))
+                        .border_b_1()
+                        .border_color(dim.opacity(0.5))
+                })
+                .when(!heading && nth.is_multiple_of(2), |strip| {
+                    strip.bg(dim.opacity(0.06))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .w(grid.total)
+                        .ml(-grid.pan)
+                        .children(cells),
+                )
+        } else {
+            div().flex_1().min_w_0().children(cells)
+        };
+        let line = div()
+            .flex()
+            .w_full()
+            .px(px(PANE_PADDING))
+            .child(self.table_lead(row, false))
+            .child(content);
+        let line = self.pressable(index, row, px(0.), line, cx);
+        let line = match control {
+            Some(control) => {
+                let name = HostSentence::name_for_all("", &names);
+                self.line_control(index, row, control.clone(), name, line, window, cx)
+            }
+            None => line.into_any_element(),
+        };
+        let element = div()
+            .id(ElementId::Name(id))
+            .w_full()
+            .role(Role::Row)
+            .aria_row_index(nth)
+            .child(line)
+            .into_any_element();
+        (
+            element,
+            RowLinks {
+                texts: probed,
+                targets: targets.clone(),
+                whole: true,
+            },
+        )
+    }
+
+    /// The scrollbar under a wide table, between two arrows that show on which side there is more. An inert surface
+    /// keeps its place and draws nothing there.
+    fn table_rail(
+        &self,
+        grid: &Grid,
+        id: &SharedString,
+        heading: &Row,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let cell = self.metrics.char_width();
+        let rail = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(RAIL))
+            .px(px(PANE_PADDING))
+            .child(self.table_lead(heading, false).h_full());
+        if self.inert {
+            return rail.into_any_element();
+        }
+        let mut arrow = |side: &str, glyph: &'static str, more: bool, help: &'static str| {
+            let arrow = div()
+                .id(ElementId::Name(format!("{id}-{side}").into()))
+                .flex_none()
+                .w(cell * 2.)
+                .text_center()
+                .text_color(tone_color(Tone::Dim));
+            if !more {
+                return arrow;
+            }
+            with_hover_help(
+                arrow.role(Role::Label).aria_label(help).child(glyph),
+                &format!("{id}-{side}").into(),
+                &HoverHelp::tooltip(help),
+                false,
+                None,
+                window,
+                cx,
+            )
+        };
+        let left = arrow("left", "←", grid.pan >= px(1.), "More columns to the left");
+        let right = arrow(
+            "right",
+            "→",
+            grid.most() - grid.pan >= px(1.),
+            "More columns to the right",
+        );
+        let (view, table) = (cx.weak_entity(), grid.id);
+        let bar = Scrollbar::new(
+            format!("{id}-bar"),
+            "Table columns",
+            HoverHelp::tooltip("Drag to see the other columns"),
+            Role::ScrollBar,
+            // Rounded so that the bar's own end is never short of the table's.
+            ScrollbarLines {
+                visible: f32::from(grid.view).floor() as usize,
+                total: f32::from(grid.total).ceil() as usize,
+                top: f32::from(grid.pan).round() as usize,
+            },
+            tone_color(Tone::Plain),
+        )
+        .horizontal()
+        .shown(true)
+        .on_scroll(move |event, window, cx| {
+            let _ = view.update(cx, |view, cx| match event {
+                ScrollbarEvent::Scroll(to) => {
+                    view.tables.dragged = Some(table);
+                    view.pan_table(table, |_| px(to), window, cx);
+                }
+                ScrollbarEvent::Released => {
+                    view.tables.dragged = None;
+                    cx.notify();
+                }
+            });
+        });
+        rail.child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .ml(-cell * PADDING)
+                .w(grid.view)
+                .h_full()
+                .child(left)
+                .child(div().flex_1().h(px(SCROLLBAR_WIDTH)).child(bar))
+                .child(right),
+        )
+        .into_any_element()
+    }
+
+    /// Move the view of table `id` to where `to` says, given where it is, as far as it goes.
+    fn pan_table(
+        &mut self,
+        id: TableId,
+        to: impl FnOnce(Pixels) -> Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(most) = self.tables.most(id) else {
+            return;
+        };
+        let at = self.tables.pans.offset(id, most);
+        if self.tables.pans.set(id, to(at), most) {
+            // Nothing else moves, so a pointer that isn't on this table has nothing new under it.
+            let pointer = window.mouse_position();
+            let rows = self.cache.as_ref().and_then(|cache| {
+                let table = cache.tables.iter().find(|table| table.id == id)?;
+                Some(table.rows.clone())
+            });
+            if rows.is_some_and(|rows| self.on_rows(&rows, pointer)) {
+                self.links.table_moved(pointer, true, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Where the transcript's wheel events are looked at before its scroller gets them.
+    ///
+    /// It has to be drawn after the scroller: what is drawn later gets a bubbling event first. Taking the event as early
+    /// as the capture phase would hide it from the session pane, which counts a scroll as the user attending to the
+    /// session (R-8XZ82).
+    fn table_events(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.weak_entity();
+        canvas(
+            |_, _, _| {},
+            move |_, (), window, _| {
+                window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Bubble
+                        && view
+                            .update(cx, |view, cx| view.table_wheel(event, window, cx))
+                            .unwrap_or(false)
+                    {
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// Take a wheel event over the transcript if it is a table's ([`super::pan`]). Returns whether it was.
+    fn table_wheel(
+        &mut self,
+        event: &gpui::ScrollEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // What is left of a pan is dropped wherever in the transcript the pointer is, but not outside it.
+        if self.inert || !self.scroll.bounds().contains(&event.position) {
+            return false;
+        }
+        let over = self.tables.under_pointer(window);
+        let wheel = self.tables.pans.wheel(
+            over,
+            event.delta.pixel_delta(self.metrics.line_height()),
+            event.modifiers.shift,
+            event.touch_phase == gpui::TouchPhase::Started,
+            cx.background_executor().now(),
+        );
+        match (wheel, over) {
+            (Wheel::Scroll, _) => return false,
+            (Wheel::Pan(by), Some(table)) => self.pan_table(table, |at| at + by, window, cx),
+            (Wheel::Pan(_), None) | (Wheel::Drop, _) => {}
+        }
+        true
+    }
+
+    /// Copy all of table `id` as it reads on screen, with the rows' tabs and line breaks and nothing else around it
+    /// (R-Z6HX9). An open row copies what it shows, as it does in a selection.
+    fn copy_table(&mut self, id: TableId, cx: &mut Context<Self>) {
+        self.refresh_rows();
+        let Some(cache) = &self.cache else {
+            return;
+        };
+        let Some(table) = cache.tables.iter().find(|table| table.id == id) else {
+            return;
+        };
+        let rows: Vec<String> = cache.sentences[table.rows.clone()]
+            .iter()
+            .map(RowSentence::shown_text)
+            .collect();
+        write_clipboard(ClipboardItem::new_string(rows.join("\n")), cx);
     }
 
     /// The gutter is shared with approval details, which must always get the full sentence.
@@ -7394,7 +8067,12 @@ impl DirectAgentView {
                 return None;
             }
             let top = self.places.first_below(-self.scroll.offset().y);
-            let (old, row) = previous.survivor(&cache.positions, top)?;
+            let (old, row) = if !cache.tables.is_empty() && previous.same(&cache.positions) {
+                // The rows are the same ones, but a table's can still change height, as its columns do with the pane.
+                (top, top)
+            } else {
+                previous.survivor(&cache.positions, top)?
+            };
             Some(ReaderAnchor {
                 row,
                 top: self.places.top(old)?,
@@ -7566,7 +8244,11 @@ impl Render for DirectAgentView {
             .and_then(|ms| self.running_for(ms));
         let mut cadence = (matches!(activity.running, Some((_, Some(_)))) || wait.is_some())
             .then_some(Cadence::Seconds);
-        let row_count = self.cache.as_ref().map_or(0, |cache| cache.rows.len());
+        // As `Transcript::counted_rows` counts them.
+        let row_count = self
+            .cache
+            .as_ref()
+            .map_or(0, |cache| cache.rows.len() - usize::from(cache.pending));
         let (new_lines, anchor) = self.follow_tail(row_count);
         let experimental = self.experimental.then(|| {
             self.line(
@@ -7582,41 +8264,45 @@ impl Render for DirectAgentView {
             .text_size(self.secondary_size())
         });
         self.places.begin();
-        let (rows, row_links): (Vec<AnyElement>, Vec<RowLinks>) = match &self.cache {
-            Some(cache) => cache
-                .rows
-                .iter()
-                .zip(&cache.sentences)
-                .enumerate()
-                .map(|(index, (row, sentence))| {
-                    let timing = row.timing.and_then(|time| {
-                        let text = self.time_shown(time)?;
-                        match time {
-                            Timing::Reply(_) => {
-                                cadence.get_or_insert(Cadence::Ages);
-                            }
-                            Timing::ToolStarted(_) => cadence = Some(Cadence::Seconds),
-                            Timing::Tool(_) | Timing::Turn(_) | Timing::Waited(_) => {}
+        let grids = self.table_grids(window, cx);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut row_links: Vec<RowLinks> = Vec::with_capacity(row_count);
+        if let Some(cache) = &self.cache {
+            let mut grids = grids.iter().peekable();
+            while let Some(row) = cache.rows.get(row_links.len()) {
+                let index = row_links.len();
+                let timing = row.timing.and_then(|time| {
+                    let text = self.time_shown(time)?;
+                    match time {
+                        Timing::Reply(_) => {
+                            cadence.get_or_insert(Cadence::Ages);
                         }
-                        let width = terminal_width(
-                            window,
-                            text.clone().into(),
-                            self.secondary_size(),
-                            gpui::FontWeight::NORMAL,
-                        );
-                        let width = if matches!(time, Timing::Waited(_)) {
-                            width.min(px(150.))
-                        } else {
-                            width
-                        };
-                        Some((width, time.label(row, text, zone, window, cx)))
-                    });
+                        Timing::ToolStarted(_) => cadence = Some(Cadence::Seconds),
+                        Timing::Tool(_) | Timing::Turn(_) | Timing::Waited(_) => {}
+                    }
+                    let width = terminal_width(
+                        window,
+                        text.clone().into(),
+                        self.secondary_size(),
+                        gpui::FontWeight::NORMAL,
+                    );
+                    let width = if matches!(time, Timing::Waited(_)) {
+                        width.min(px(150.))
+                    } else {
+                        width
+                    };
+                    Some((width, time.label(row, text, zone, window, cx)))
+                });
+                if let Some(grid) = grids.next_if(|grid| grid.rows.start == index) {
+                    rows.push(self.table(grid, cache, timing, &mut row_links, window, cx));
+                } else {
+                    let sentence = &cache.sentences[index];
                     let (child, links) = self.row(index, row, sentence, timing, window, cx);
-                    (self.places.row(child).into_any_element(), links)
-                })
-                .unzip(),
-            None => (Vec::new(), Vec::new()),
-        };
+                    rows.push(self.places.row(child).into_any_element());
+                    row_links.push(links);
+                }
+            }
+        }
         // A listening recording above the composer is a running count too (R-EF4P7). Take the
         // one-second clock for it here, so the view keeps a single handle (R-S3PJN) and lends it
         // to the recording instead of the recording starting a second one beside the age clock.
@@ -7712,6 +8398,9 @@ impl Render for DirectAgentView {
                     .capture_press(event.button, event.position, window, cx)
             }))
             .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, cx| {
+                if view.pointer.replace(event.position) != Some(event.position) {
+                    view.tables.pans.pointer_moved();
+                }
                 view.links.moved(event.position, cx)
             }))
             .on_hover(cx.listener(|view, hovered: &bool, window, cx| {
@@ -7749,17 +8438,21 @@ impl Render for DirectAgentView {
         // An inert surface tracks no focus handle, so it holds none (see `set_inert`), and has no scroll stop either.
         // Otherwise the transcript is the component layer's scroll stop (see "Keyboard scrolling" in the module docs):
         // the stop wraps the scrolling element, and a press inside still focuses the view's handle, the innermost.
+        let has_tables = !grids.is_empty();
         let transcript = div()
             .id(TRANSCRIPT_STOP_ID)
             .debug_selector(|| TRANSCRIPT_STOP_ID.into())
             .size_full()
             // This canvas must prepaint before the scroller. GPUI then clamps the corrected offset to this frame's
-            // bounds and the offset recorder sees that final value, just as for a scroll to the bottom.
+            // bounds and the offset recorder sees that final value, just as for a scroll to the bottom. The tables in
+            // the scroller report themselves for this frame while they prepaint, so the last frame's go first.
             .child({
                 let scroll = self.scroll.clone();
                 let places = self.places.clone();
+                let shown = self.tables.shown.clone();
                 canvas(
                     move |bounds, window, _| {
+                        shown.clear();
                         places.read(bounds.top(), window);
                         if let Some(anchor) = anchor
                             && let Some(top) = places.top(anchor.row)
@@ -7778,9 +8471,14 @@ impl Render for DirectAgentView {
         let transcript = if self.inert {
             transcript.child(scroller)
         } else {
+            let events = self.table_events(cx);
             let scroller = focus::track(scroller, &self.focus, OnPress::Focus);
-            scroll_stop_on(
-                transcript.child(scroller),
+            // The tables' controls are inside it: Page Up and the like go on scrolling from them, and Tab brings the
+            // one it reaches into view.
+            let scroller = scroll_from_controls(scroller, &self.scroll);
+            let scroller = focus::scroll_region(scroller, &self.scroll);
+            let transcript = scroll_stop_on(
+                transcript.child(scroller).child(events),
                 &SharedString::from(TRANSCRIPT_STOP_ID),
                 &self.transcript_stop,
                 &self.scroll,
@@ -7792,7 +8490,8 @@ impl Render for DirectAgentView {
                 },
                 window,
                 cx,
-            )
+            );
+            focus::stop_after_contents(transcript, &self.transcript_stop)
         };
         // The pill is a button, so drawn under the veil it would be a Tab stop behind the unavailable card (R-40VYY).
         // The count goes on, and the pill comes back with it when the veil goes.
@@ -7847,8 +8546,18 @@ impl Render for DirectAgentView {
         let offset_recorder = {
             let scroll = self.scroll.clone();
             let drawn_offset = self.drawn_offset.clone();
+            let room = self.table_room;
+            let view = cx.weak_entity();
             canvas(
-                move |_, _, _| drawn_offset.set(scroll.offset().y),
+                move |_, window, cx| {
+                    drawn_offset.set(scroll.offset().y);
+                    // The rows are made before the pane is laid out, so the tables were given the last frame's width.
+                    if has_tables && scroll.bounds().size.width != room {
+                        window.defer(cx, move |_, cx| {
+                            let _ = view.update(cx, |_, cx| cx.notify());
+                        });
+                    }
+                },
                 |_, (), _, _| {},
             )
             .absolute()

@@ -1,7 +1,8 @@
 //! Two conversations rendered by the real direct-agent view. The short one stresses long folded titles and the
 //! repetition of an audio path. The other follows the quota example in docs/design/direct-agent-turn, using only
 //! events the surface supports. In particular a completed command still has an unknown exit status. A third turn runs
-//! several long commands that don't say how they exited and one that failed (R-F20D9).
+//! several long commands that don't say how they exited and one that failed (R-F20D9). A fourth is answered with a
+//! table, which fits the wide pane by wrapping and needs its scrollbar in the narrow one (R-PW8TS, R-ZXHK1).
 
 use super::{SceneState, once_ui_session};
 use crate::direct_agent::{DirectAgentTarget, DirectAgentView, tests::*};
@@ -56,6 +57,7 @@ pub(super) enum Frame {
     Reconnected,
     Aged,
     Commands,
+    Plans,
 }
 
 /// Keep the stream and the view alive together. Only the view slot has to be shared with the connection observer.
@@ -246,6 +248,7 @@ fn conversation(frame: Frame, cx: &App) -> Event {
         | Frame::VoiceEdited
         | Frame::VoiceReconnected => testing(frame, now),
         Frame::Commands => commands(now),
+        Frame::Plans => plans(now),
         _ => quota(frame, now),
     }
 }
@@ -401,6 +404,85 @@ fn previous_exchange() -> Vec<Event> {
             observed_at_ms: None,
         },
     ]
+}
+
+/// A question whose answer is a table, with what makes tables hard to lay out: dates and counts that mustn't wrap, a
+/// long list of links beside single ones, code, emphasis, an empty cell and a summary that has to give way.
+fn plans(now: u64) -> Event {
+    let at = |s: u64| now - (90 - s) * 1000;
+    let rows = [
+        (
+            "12-21 23:46",
+            "readable-replies",
+            &[421, 422][..],
+            "Draw links and quotes in replies and shorten long paths.",
+        ),
+        (
+            "12-21 23:45",
+            "voice-prompts",
+            &[419, 420],
+            "Show each recording on one expandable line.",
+        ),
+        (
+            "12-21 23:43",
+            "sandbox-create-flows",
+            &[418],
+            "Choose a host while creating a sandbox.",
+        ),
+        (
+            "12-21 19:52",
+            "agent-turn-layout",
+            &[410, 412, 414, 416],
+            "Keep the current action visible above the editor, *also while it waits*.",
+        ),
+        (
+            "12-21 19:09",
+            "environment-consent",
+            &[409],
+            "Confirm billable work before starting a machine.",
+        ),
+        (
+            "12-21 17:48",
+            "model-picker",
+            &[407],
+            "Group model choices by family in the launcher.",
+        ),
+        (
+            "12-21 16:00",
+            "recipe-readiness",
+            &[],
+            "Show which recipes are ready at each destination.",
+        ),
+    ];
+    let mut text = String::from(
+        "**7 plans** landed on main. Here is the list, newest first.\n\n\
+         | Landed | Plan | PRs | Files | Summary |\n|---|---|---|--:|---|\n",
+    );
+    for (row, (landed, plan, prs, summary)) in rows.into_iter().enumerate() {
+        let links: Vec<String> = prs
+            .iter()
+            .map(|pr| format!("[#{pr}](https://github.com/example/app/pull/{pr})"))
+            .collect();
+        text += &format!(
+            "| {landed} | `{plan}` | {} | {} | {summary} |\n",
+            links.join(", "),
+            row * 7 + 4
+        );
+    }
+    text += "\n`agent-turn-layout` was the largest of them.";
+    snapshot(
+        vec![
+            prompt("Which plans landed in the last 24 hours?"),
+            Event::TurnStarted {
+                turn: 1,
+                started_at_ms: at(0),
+            },
+            reply(&text, at(30)),
+            done(1, at(31)),
+        ],
+        None,
+        vec![],
+    )
 }
 
 /// A short question answered after several long commands. The harness reports that each one completed

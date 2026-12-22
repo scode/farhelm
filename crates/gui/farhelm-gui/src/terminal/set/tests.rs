@@ -5435,6 +5435,129 @@ fn session_shortcuts_ignore_a_composing_direct_agent_editor(cx: &mut TestAppCont
     }
 }
 
+/// Why this matters: a table's Copy table button is drawn inside the transcript but comes before it in the Tab order, so
+/// that the transcript stays one Shift+Tab from the prompt editor (R-7Q1B1). GPUI orders stops across the whole window.
+/// A way of doing that which works for the surface alone can still send Tab from the editor to the other end of the
+/// window here.
+///
+/// Specified: in a session's window, going back from the editor reaches the transcript, then a table's Copy table, then
+/// whatever comes before the transcript when there is no table. Tab goes the same way back to the editor.
+#[gpui::test]
+fn a_reply_tables_controls_sit_before_the_transcript_in_the_windows_tab_order(
+    cx: &mut TestAppContext,
+) {
+    use farhelm_proto::direct_agent::{DirectAgentOutput, NoticeKind};
+    let (mut window, agents) = open_direct(cx, &["t1"]);
+    attach_direct(&mut window, &agents, 0);
+    let set = window.set();
+    let view = window.cx.update(|_, cx| {
+        set.read(cx)
+            .main()
+            .direct_agent()
+            .cloned()
+            .expect("the premise: the main surface is the direct-agent view")
+    });
+    let path = |window: &mut Window<'_>, chord: &str, steps: usize| -> Vec<String> {
+        (0..steps)
+            .map(|_| {
+                keys(window.cx, chord);
+                test_support::focused_id(window.cx).expect("a focused control")
+            })
+            .collect()
+    };
+    choose_direct(&mut window, &view);
+    let editor = test_support::focused_id(window.cx).expect("the editor");
+    let stop = crate::direct_agent::view::TRANSCRIPT_STOP_ID;
+    let without = path(&mut window, "shift-tab", 2);
+    assert_eq!(without[0], stop, "the premise");
+    assert_ne!(without[1], editor, "the premise: something comes before it");
+
+    choose_direct(&mut window, &view);
+    agent_says(
+        &mut window,
+        &agents,
+        0,
+        vec![
+            DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
+                text: "| A | B |\n|---|---|\n| 1 | 2 |\n".into(),
+            },
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Info,
+                text: "after".into(),
+            },
+        ],
+    );
+    let back = path(&mut window, "shift-tab", 3);
+    assert_eq!(back[0], stop);
+    assert!(back[1].ends_with("-copy"), "{back:?}");
+    assert_eq!(back[2], without[1]);
+    assert_eq!(
+        path(&mut window, "tab", 3),
+        [back[1].clone(), stop.to_owned(), editor]
+    );
+}
+
+/// Why this matters: a scroll in a waiting session tells the helm that the user is there, which holds back the alert to
+/// their phone (R-8XZ82). A wide table takes sideways scrolls for itself, and must not keep them from being counted.
+///
+/// Specified: with a direct agent's session waiting, a sideways swipe over a table too wide for the pane pans the table
+/// and sends one interaction signal.
+#[gpui::test]
+fn panning_a_reply_table_counts_as_attending_to_the_session(cx: &mut TestAppContext) {
+    use crate::session_pane::interaction_tests::interactions;
+    use farhelm_proto::direct_agent::{DirectAgentOutput, NoticeKind};
+    let mut state = direct_snapshot(&[]);
+    state[0].entries[0].value["blocked"] = json!(true);
+    let (mut window, agents) = open_direct_with(cx, state, None);
+    attach_direct(&mut window, &agents, 0);
+    let line = |cell: &str| format!("|{}\n", format!(" {cell} |").repeat(40));
+    let table = format!("{}{}{}", line("title"), line("---"), line("value"));
+    agent_says(
+        &mut window,
+        &agents,
+        0,
+        vec![
+            DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
+                text: table,
+            },
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Info,
+                text: "after".into(),
+            },
+        ],
+    );
+    window
+        .cx
+        .update(|_, cx| crate::ticker::set_active_override(Some(true), cx));
+    settle(window.cx);
+    crate::session_list::tests::acknowledge_commands(&mut window.helm);
+    let cell = |window: &mut Window<'_>| {
+        test_support::frame(window.cx)
+            .into_iter()
+            .find(|node| node.label.as_deref() == Some("title: value"))
+            .expect("the table's first cell")
+            .bounds
+    };
+    let before = cell(&mut window);
+    window.cx.simulate_event(gpui::ScrollEvent {
+        position: before.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(-50.), gpui::px(0.))),
+        ..Default::default()
+    });
+    settle(window.cx);
+    assert_eq!(
+        cell(&mut window).left(),
+        before.left() - gpui::px(50.),
+        "the premise: it panned"
+    );
+    assert_eq!(
+        interactions(&mut window.helm),
+        ["/api/sessions/a/attention"]
+    );
+}
+
 /// R-VDCN9, R-DKAHM (with R-SSWX3): the session shortcuts and the tab chords wait out a composition only while it can
 /// still be one. Neither Kit's blur nor an editor that stops being drawn unmarks an input method's text, so marked text
 /// left in a direct agent's prompt editor the user tabbed away from, or one an ended run took off the screen, stays in

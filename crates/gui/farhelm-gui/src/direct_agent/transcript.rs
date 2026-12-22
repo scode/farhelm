@@ -33,6 +33,14 @@
 //! The same line fold reveals shortened paths in replies and attachment rows. A tool title follows its drawer.
 //! Keep the model's paths exact so a disclosure always goes back to the original text.
 //!
+//! ## Tables
+//!
+//! A pipe table in a reply ([`super::table`]) is a run of [`Row`]s like any other lines, one per line of the table
+//! without its delimiter, so scrolling, selecting and the new-lines count need to know nothing about it. What the rows
+//! share (which columns there are, whether more can come) is beside them in [`TableRows`], for the view to draw
+//! them as a grid. A delimiter that is still arriving is a row of its own until it is complete. [`Layout::pending`]
+//! points that row out, because it going away is not output going away.
+//!
 //! ## Folding
 //!
 //! Successful reads and searches fold together until a non-member interrupts them. Grouping only affects layout.
@@ -103,12 +111,16 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
+use farhelm_grid_model::within_link_limit;
 use farhelm_proto::direct_agent::{
     ActiveTurn, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, NoticeKind,
     PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus,
     PromptRecording, QueuedPrompt, RESTART_SEPARATOR, SessionMeta, StopReason, ToolBody, ToolKind,
     ToolLocation, ToolOutcome, diff_common_lines,
 };
+
+use super::pan::TableId;
+use super::table::{self, Align};
 
 /// How many body lines an open drawer shows before it says how many more there are: the design's "edits capped at ~12
 /// lines".
@@ -383,11 +395,39 @@ fn remove_slots<T>(slots: &mut Vec<T>, doomed: &[usize]) {
     });
 }
 
+/// The transcript as rows, with what the rows alone don't say.
+#[derive(Debug, Default)]
+pub(super) struct Layout {
+    pub(super) rows: Vec<Row>,
+    pub(super) positions: SinceDraw,
+    pub(super) tables: Vec<TableRows>,
+    /// The last row may turn out to be a table's delimiter, which isn't drawn once it is complete.
+    pub(super) pending: bool,
+}
+
+/// One table of a reply, as rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TableRows {
+    pub(super) id: TableId,
+    /// Its rows in [`Layout::rows`]: the heading, then the body.
+    pub(super) rows: Range<usize>,
+    pub(super) columns: Vec<Align>,
+    /// Nothing can be added to it any more.
+    pub(super) complete: bool,
+    /// Its last row can still change.
+    pub(super) arriving: bool,
+}
+
 impl SinceDraw {
+    /// Whether this is the very layout `other` is, not one that came out alike.
+    pub(super) fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
     /// The first surviving row at or below `top`, by its old and new indices. A group heading survives a cut as
     /// long as any member still contributes to a group. A drawer's own rows can move independently of that heading.
     pub(super) fn survivor(&self, next: &Self, top: usize) -> Option<(usize, usize)> {
-        if Rc::ptr_eq(&self.0, &next.0) {
+        if self.same(next) {
             return None;
         }
         for (old, new) in self.0.iter().zip(next.0.iter()) {
@@ -1436,13 +1476,22 @@ impl Transcript {
     // ---- Rows -------------------------------------------------------------------------------------------------------
 
     /// The transcript laid out as rows (see "Rows" in the module docs), oldest first.
+    #[cfg(test)]
     pub(crate) fn rows(&self) -> Vec<Row> {
-        self.layout().0
+        self.layout().rows
+    }
+
+    /// How many of the rows count as output (R-Q76YA). That is all but a delimiter that is still arriving, whose row goes
+    /// away once it completes a table.
+    pub(super) fn counted_rows(&self) -> usize {
+        let layout = self.layout();
+        layout.rows.len() - usize::from(layout.pending)
     }
 
     /// Build the rows and their positions together. Hidden notices remain boundaries even when they draw nothing.
-    pub(super) fn layout(&self) -> (Vec<Row>, SinceDraw) {
+    pub(super) fn layout(&self) -> Layout {
         let mut rows = Vec::new();
+        let mut tables = Tables::default();
         if self.earlier_omitted {
             rows.push(Row::app(
                 Mark::None,
@@ -1484,7 +1533,8 @@ impl Transcript {
                 let item = &self.items[index];
                 let mut attachments: Vec<Range<usize>> = Vec::new();
                 if (heading.is_none() || open) && self.shown(index, item) {
-                    self.laid_out(index, self.open(item).unwrap_or(false), &mut rows);
+                    let open = self.open(item).unwrap_or(false);
+                    self.laid_out(index, open, &mut rows, &mut tables);
                     // Keep a line attached to its item when earlier groups open or leave the transcript.
                     // In a prompt with recordings each attachment contributes a contiguous run in chip
                     // order, at least its header or path. The first line always has offset zero in that run.
@@ -1518,7 +1568,12 @@ impl Transcript {
                 });
             }
         }
-        (rows, SinceDraw(Rc::new(positions)))
+        Layout {
+            rows,
+            positions: SinceDraw(Rc::new(positions)),
+            tables: tables.found,
+            pending: tables.pending,
+        }
     }
 
     /// Count the same stretches as layout without rebuilding folded tools' stats for every finish. Members
@@ -1540,15 +1595,40 @@ impl Transcript {
         count
     }
 
+    /// Whether the reply at `index` is known to be all there, so that a last line without a line break is a whole line.
+    /// Any later item says so, an interrupted turn's end included. Lost output doesn't, whether it left a gap or only
+    /// the notice about it, since the rest of the reply may have been in it. Nor does a snapshot's end, which is just
+    /// where the stream was when it was taken.
+    fn reply_ended(&self, index: usize) -> bool {
+        match self.items.get(index + 1) {
+            Some(
+                Item::Gap { .. }
+                | Item::Notice {
+                    kind: NoticeKind::OutputLost,
+                    ..
+                },
+            ) => false,
+            Some(_) => true,
+            None => {
+                self.exited
+                    || matches!(
+                        self.phase,
+                        Some(DirectAgentPhase::Failed | DirectAgentPhase::SessionLost)
+                    )
+            }
+        }
+    }
+
     /// Count the rows at one slot on either side of a fold change.
     fn row_count(&self, index: usize, open: bool) -> usize {
         let mut rows = Vec::new();
-        self.laid_out(index, open, &mut rows);
+        self.laid_out(index, open, &mut rows, &mut Tables::default());
         rows.len()
     }
 
-    /// The rows one item makes, appended to `rows`, with a drawer open or folded as `open` says.
-    fn laid_out(&self, index: usize, open: bool, rows: &mut Vec<Row>) {
+    /// The rows one item makes, appended to `rows`, with a drawer open or folded as `open` says. The tables among them
+    /// are added to `tables`.
+    fn laid_out(&self, index: usize, open: bool, rows: &mut Vec<Row>, tables: &mut Tables) {
         let occurrence = self.occurrences[index];
         match &self.items[index] {
             Item::Prompt {
@@ -1617,7 +1697,9 @@ impl Transcript {
                 observed_at_ms,
             } => {
                 let first = rows.len();
-                reply_into(rows, text, &self.folds);
+                let ended = self.reply_ended(index);
+                let pending = reply_into(rows, text, &self.folds, ended, occurrence, tables);
+                tables.pending = pending && index + 1 == self.items.len();
                 // The trailing reply can still grow while the turn is open. A subsequent item seals
                 // that block even if a background command keeps the turn alive. A fence alone draws
                 // no row, so there's nowhere to put an age in that case.
@@ -2178,15 +2260,41 @@ impl ReplyBlocks {
     }
 }
 
+/// The tables found while the rows are laid out, for [`Layout`].
+#[derive(Default)]
+struct Tables {
+    found: Vec<TableRows>,
+    pending: bool,
+}
+
 /// A reply's rows, the first with the reply's mark: its markdown read as the module docs' "Markdown" says. A fence line
 /// (three backticks, after any indent) opens or closes a code block and is not drawn. An unclosed block
 /// runs to the end of its enclosing quote or, outside a quote, the end of the reply.
-fn reply_into(rows: &mut Vec<Row>, text: &str, folds: &HashMap<FoldKey, bool>) {
+///
+/// Its tables go into `tables`. `ended` is [`Transcript::reply_ended`]'s answer. Returns whether the last row may still
+/// become a table's delimiter.
+fn reply_into(
+    rows: &mut Vec<Row>,
+    text: &str,
+    folds: &HashMap<FoldKey, bool>,
+    ended: bool,
+    occurrence: u64,
+    tables: &mut Tables,
+) -> bool {
+    let found = table::find(text, ended);
+    let mut coming = found.tables.iter().peekable();
     let mut blocks = ReplyBlocks::default();
     let mut first = true;
-    for (source, line) in text.split('\n').zip(layout_lines(text)) {
+    for (number, (source, line)) in text.split('\n').zip(layout_lines(text)).enumerate() {
         let (depth, body, place) = blocks.read(&line);
         if place == Place::Fence {
+            continue;
+        }
+        while coming.next_if(|table| table.lines.end <= number).is_some() {}
+        let table = coming.peek().filter(|table| table.lines.contains(&number));
+        let within = table.map(|table| number - table.lines.start);
+        if within == Some(1) {
+            // The delimiter. All it says is in the table's columns.
             continue;
         }
         let mark = if std::mem::take(&mut first) {
@@ -2194,7 +2302,27 @@ fn reply_into(rows: &mut Vec<Row>, text: &str, folds: &HashMap<FoldKey, bool>) {
         } else {
             Mark::None
         };
-        let mut row = if place == Place::Code {
+        let mut row = if let Some(table) = table {
+            if within == Some(0) {
+                tables.found.push(TableRows {
+                    id: TableId {
+                        occurrence,
+                        at: table.at,
+                    },
+                    // Every line but the delimiter is a row, since none of them can be a fence.
+                    rows: rows.len()..rows.len() + table.lines.len() - 1,
+                    columns: table.columns.clone(),
+                    complete: table.complete,
+                    arriving: !table.complete && table.lines.end == text.split('\n').count(),
+                });
+            }
+            let mut row = table_row(mark, source, table.columns.len(), within == Some(0));
+            // A literal line has nothing to open.
+            if matches!(row.text, RowText::Cells { .. }) {
+                row.disclosable(source, folds);
+            }
+            row
+        } else if place == Place::Code {
             Row {
                 block: Block::Code,
                 ..Row::host(mark, Tone::Plain, body)
@@ -2220,6 +2348,53 @@ fn reply_into(rows: &mut Vec<Row>, text: &str, folds: &HashMap<FoldKey, bool>) {
         row.indented = depth != 0;
         rows.push(row);
     }
+    found.pending
+}
+
+/// The row of one line of a table with `columns` columns, read from the reply as it was written: unlike in prose a tab
+/// isn't layout here, and shows as the escape it would be anywhere else in host text (R-67S0N).
+///
+/// A line with more cells than there are columns has nowhere to put the rest. It stays as the agent typed it, because
+/// dropping cells would hide output and moving them would misplace it.
+fn table_row(mark: Mark, source: &str, columns: usize, heading: bool) -> Row {
+    let line = source.strip_suffix('\r').unwrap_or(source);
+    // A table never holds a code block, so its lines' quote marks don't depend on the lines above.
+    let (_, body, _) = ReplyBlocks::default().read(line);
+    let cells = table::cells(body);
+    let text = if cells.len() > columns {
+        RowText::Host(body.to_owned())
+    } else {
+        RowText::Cells {
+            cells: cells
+                .into_iter()
+                .map(|cell| cell_spans(&body[cell]))
+                .collect(),
+            links: within_link_limit(source),
+        }
+    };
+    Row {
+        block: if heading {
+            Block::TableHead
+        } else {
+            Block::Table
+        },
+        ..Row::with(mark, Tone::Plain, text)
+    }
+}
+
+/// A cell's text as [`spans`]. The backslash that kept a pipe in the cell is no part of it, inside code too, which is
+/// how a cell can show a shell pipeline.
+fn cell_spans(cell: &str) -> Vec<Span> {
+    let mut runs = Vec::new();
+    inline(
+        &cell.replace("\\|", "|"),
+        Inline {
+            cell: true,
+            ..Inline::default()
+        },
+        &mut runs,
+    );
+    runs
 }
 
 /// A markdown heading's text without its markers: one to six `#`, a space, then the text. `None` for any other line,
@@ -2237,8 +2412,17 @@ pub(super) fn heading(line: &str) -> Option<&str> {
 /// streaming reply mustn't be eaten by an emphasis marker or offered under its label.
 fn spans(line: &str) -> Vec<Span> {
     let mut runs = Vec::new();
-    inline(line, false, false, &mut runs);
+    inline(line, Inline::default(), &mut runs);
     runs
+}
+
+/// What surrounds a piece of text that [`inline`] reads.
+#[derive(Clone, Copy, Default)]
+struct Inline {
+    strong: bool,
+    italic: bool,
+    /// It is in a table's cell.
+    cell: bool,
 }
 
 /// Parentheses inside URLs belong to the destination, even if the closing one
@@ -2340,7 +2524,12 @@ fn emphasis_end(
 
 /// At most one level of each weight and slant. This bounds recursion independently of agent text.
 /// Backticks and link syntax consume their contents as a unit, punctuation and all.
-fn inline(line: &str, strong: bool, italic: bool, runs: &mut Vec<Span>) {
+fn inline(line: &str, within: Inline, runs: &mut Vec<Span>) {
+    let Inline {
+        strong,
+        italic,
+        cell,
+    } = within;
     let mut rest = line;
     let plain = |s: &str| Span {
         text: s.into(),
@@ -2405,6 +2594,8 @@ fn inline(line: &str, strong: bool, italic: bool, runs: &mut Vec<Span>) {
                 || target.is_empty()
                 || target.contains(char::is_whitespace)
                 || target.contains(['<', '>'])
+                // The agent wrote a backslash there, so this isn't the address it wrote.
+                || (cell && target.contains('|'))
             {
                 emit(Span {
                     literal_link: true,
@@ -2462,7 +2653,12 @@ fn inline(line: &str, strong: bool, italic: bool, runs: &mut Vec<Span>) {
             if start < at {
                 runs.push(plain(&line[start..at]));
             }
-            inline(&inner[..end], strong || bold, italic || !bold, runs);
+            let within = Inline {
+                strong: strong || bold,
+                italic: italic || !bold,
+                cell,
+            };
+            inline(&inner[..end], within, runs);
             rest = &inner[end + marker.len()..];
         } else {
             rest = after;
@@ -2564,13 +2760,16 @@ pub(crate) enum Tone {
     Heading,
 }
 
-/// A sent prompt's lines and attachments share a band. Replies can have headings and code blocks.
+/// A sent prompt's lines and attachments share a band. Replies can have headings, code blocks and tables.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Block {
     Text,
     Prompt,
     Heading,
     Code,
+    TableHead,
+    /// A row of a table's body.
+    Table,
 }
 
 /// A run of a Markdown line with its markers removed. Only app punctuation
@@ -2665,7 +2864,6 @@ pub(crate) enum RowText {
     Markdown(Vec<Span>),
     /// A table row, each cell its own line of spans. Nothing in one cell can affect how another is read. Cells the
     /// agent left out at the end aren't here, so a row costs what it holds however many columns the table has.
-    #[cfg_attr(not(test), expect(dead_code, reason = "tables aren't drawn yet"))]
     Cells {
         cells: Vec<Vec<Span>>,
         /// The whole line was short enough to look for printed links in. Its cells may be, one by one, when it wasn't.
@@ -3841,11 +4039,19 @@ mod tests {
         };
         let mut transcript = Transcript::default();
         transcript.apply(snapshot(vec![event.clone()]));
-        let (closed, before) = transcript.layout();
+        let Layout {
+            rows: closed,
+            positions: before,
+            ..
+        } = transcript.layout();
         assert_eq!(texts(&closed), ["é", first, second, "attached /notes.txt"]);
         assert!(closed.iter().all(|row| row.block == Block::Prompt));
         transcript.toggle(&FoldKey::Recording(first.into()), false);
-        let (opened, after) = transcript.layout();
+        let Layout {
+            rows: opened,
+            positions: after,
+            ..
+        } = transcript.layout();
         assert_eq!(
             texts(&opened),
             ["é", first, "First", first, second, "attached /notes.txt"]
@@ -5184,6 +5390,9 @@ mod tests {
             &mut rows,
             "> > *one* and _two_ **[link](notes/a.md)**\nsnake_case and 2 * 3 * 4\n[title](a \"b\") ![image](a) [a [b](c)](d)\n[open](https://one.example/*x*\n```\n> *quoted* [label](dest)\n```",
             &HashMap::new(),
+            true,
+            0,
+            &mut Tables::default(),
         );
         assert_eq!(
             texts(&rows),
@@ -5319,6 +5528,9 @@ mod tests {
             &mut rows,
             "> ```\n> **code**\nThe range [0, 10) is **half-open**, see `len`",
             &HashMap::new(),
+            true,
+            0,
+            &mut Tables::default(),
         );
         assert_eq!(
             texts(&rows),
@@ -5799,6 +6011,132 @@ mod tests {
                     "the earlier run's drawer still shows {earlier_row:?}: {rows:?}"
                 );
             }
+        }
+    }
+
+    fn said(text: &str) -> DirectAgentOutput {
+        DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: text.into(),
+        }
+    }
+
+    /// Everything the view draws as a grid comes from here, while scrolling, selecting and counting go by rows. The two
+    /// have to agree about which rows a table is.
+    ///
+    /// Specified: a table is one row per line without its delimiter, and `rows` covers just those. A short row keeps
+    /// only the cells it has, a line with too many cells stays one literal text, a tab in a table isn't expanded as in
+    /// prose, and equal tables in one reply have different IDs.
+    #[test]
+    fn a_table_is_a_run_of_rows() {
+        let table = "| A | B |\n|---|:-:|\n| 1\t| 2 |\n| 3 |\n| 4 | 5 | 6\t|";
+        let mut transcript = Transcript::default();
+        transcript.apply(snapshot(vec![
+            said(&format!("a\tb\n{table}\n\n{table}\n\nend")),
+            said("."),
+        ]));
+        let layout = transcript.layout();
+        let cells = |row: &Row| match &row.text {
+            RowText::Cells { cells, .. } => cells
+                .iter()
+                .map(|cell| {
+                    cell.iter()
+                        .map(|span| span.text.as_str())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>(),
+            RowText::Host(text) => vec![format!("literal {text}")],
+            _ => panic!("{row:?}"),
+        };
+        let [first, second] = layout.tables.as_slice() else {
+            panic!("{:?}", layout.tables);
+        };
+        assert_eq!((first.rows.clone(), second.rows.clone()), (1..5, 6..10));
+        assert_ne!(first.id, second.id);
+        for table in [first, second] {
+            assert_eq!(table.columns, [Align::Left, Align::Center]);
+            assert!(table.complete && !table.arriving);
+            let rows = &layout.rows[table.rows.clone()];
+            assert_eq!(
+                rows.iter().map(cells).collect::<Vec<_>>(),
+                [
+                    vec!["A", "B"],
+                    vec!["1\t", "2"],
+                    vec!["3"],
+                    vec!["literal | 4 | 5 | 6\t|"],
+                ]
+            );
+            let blocks: Vec<Block> = rows.iter().map(|row| row.block).collect();
+            assert_eq!(
+                blocks,
+                [Block::TableHead, Block::Table, Block::Table, Block::Table]
+            );
+        }
+        assert!(!texts(&layout.rows)[0].contains('\t'));
+    }
+
+    /// The columns' widths are settled by the first rows that are all there, and Copy table waits for the last one, so
+    /// both depend on knowing what can still change.
+    ///
+    /// Specified: a table at the end of a reply is open, and its last line arriving, until a later item or the agent's
+    /// end shows that the reply is over. A gap in the output doesn't, nor a notice that output was lost, because the rest
+    /// of the line can have been in it. An unfinished delimiter is pending only as the transcript's last row.
+    #[test]
+    fn a_table_is_open_until_its_reply_is_over() {
+        let state = |transcript: &Transcript| {
+            let layout = transcript.layout();
+            let table = layout.tables.first();
+            (
+                table.map(|table| (table.complete, table.arriving)),
+                layout.pending,
+            )
+        };
+        let later = DirectAgentOutput::Notice {
+            kind: NoticeKind::Info,
+            text: "later".into(),
+        };
+        let gap = DirectAgentOutput::OutputGap { omitted: None };
+        let lost = DirectAgentOutput::Notice {
+            kind: NoticeKind::OutputLost,
+            text: "lost".into(),
+        };
+        let open = (false, true);
+        for (next, after) in [(later, (true, false)), (gap, open), (lost, open)] {
+            let mut transcript = Transcript::default();
+            transcript.apply(snapshot(vec![said("| A |\n|--")]));
+            assert_eq!(state(&transcript), (None, true));
+            for more in ["-|\n| 1", " |"] {
+                transcript.apply(said(more));
+                assert_eq!(state(&transcript), (Some((false, true)), false));
+            }
+            transcript.apply(next);
+            assert_eq!(state(&transcript), (Some(after), false));
+        }
+    }
+
+    /// The same reply must look the same however it got here: in one piece from a snapshot or a few characters at a
+    /// time.
+    ///
+    /// Specified: whatever two pieces a reply with quotes, code, links and tables is cut into, its rows and tables come
+    /// out as from the whole.
+    #[test]
+    fn a_reply_lays_out_the_same_however_it_was_cut() {
+        let text = "é\n> | *A* | B |\n> |--|:-:|\n> | [x](/y \\| z) | `p \\| q` |\n> |\n\n```\n| a |\n|--|\n```\n\
+                    | 1 |\n|--|\n| 2\n| 3 | 4 |\nend";
+        let laid_out = |pieces: &[&str]| {
+            let mut transcript = Transcript::default();
+            transcript.apply(snapshot(Vec::new()));
+            for piece in pieces {
+                transcript.apply(said(piece));
+            }
+            let layout = transcript.layout();
+            (layout.rows, layout.tables, layout.pending)
+        };
+        let whole = laid_out(&[text]);
+        assert_eq!(whole.1.len(), 2, "the premise");
+        for (cut, _) in text.char_indices().skip(1) {
+            let (before, after) = text.split_at(cut);
+            assert_eq!(laid_out(&[before, after]), whole, "cut at {cut}");
         }
     }
 }

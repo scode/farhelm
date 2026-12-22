@@ -2120,6 +2120,10 @@ retired: R-0TFT7
 
 - 2026-12-21 (R-01MKA): in the `claude-5-6-models` plan the maintainer chose to offer Fable 5.2 alongside Opus 5.6 and
   Sonnet 5.6, keep Fable 5 under Older models and leave Haiku out.
+- 2026-12-22 (R-PW8TS): the maintainer asked for tables in direct agent replies to stay in columns at every width, never
+  as stacked records, to "let all columns move together for now", and for scrolling past one to "still feel like you're
+  scrolling the main view"; copying a table's Markdown was left for later; source: planning conversation for the
+  `direct-agent-reply-tables` plan
 
 ## Agent CLI
 

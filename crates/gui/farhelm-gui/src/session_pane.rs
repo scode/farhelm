@@ -160,7 +160,7 @@ mod environment_tests;
 #[cfg(test)]
 mod header_tests;
 #[cfg(test)]
-mod interaction_tests;
+pub(crate) mod interaction_tests;
 #[cfg(test)]
 mod retired_tests;
 #[cfg(test)]

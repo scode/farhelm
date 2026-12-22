@@ -571,7 +571,6 @@ impl HostSentence {
     /// few are prose. A word that doesn't fit also breaks after the separators inside it, and an item of a
     /// comma-separated list that does fit stays whole. See [`column_breaks`]. None of this changes how wide the text
     /// is on one line, so a column can be sized before its width is known.
-    #[cfg_attr(not(test), expect(dead_code, reason = "tables aren't drawn yet"))]
     pub(crate) fn in_column(mut self, cells: u16) -> Self {
         self.column = Some(cells);
         self
@@ -860,6 +859,33 @@ impl HostSentence {
         name.into()
     }
 
+    /// What a table cell is called: its column's title before its value, given both sentences'
+    /// [`accessible_name`](Self::accessible_name). A reader who hears one cell at a time still knows what the value is,
+    /// and that a cell has none. A column without a title leaves the value by itself.
+    pub(crate) fn name_in_column(title: &str, value: &str) -> SharedString {
+        match (title, value) {
+            ("", value) => value.to_owned().into(),
+            (title, "") => format!("{title}: empty").into(),
+            (title, value) => format!("{title}: {value}").into(),
+        }
+    }
+
+    /// One name for a control that stands for several sentences, such as a table by its columns: what the app calls it,
+    /// if anything, then each sentence's [`accessible_name`](Self::accessible_name). Empty ones are left out, since many
+    /// tables have no title over their first column.
+    pub(crate) fn name_for_all(kind: &'static str, names: &[SharedString]) -> SharedString {
+        let names: Vec<&str> = names
+            .iter()
+            .map(|name| name.as_ref())
+            .filter(|name| !name.is_empty())
+            .collect();
+        match (kind, names.join(", ")) {
+            (kind, names) if names.is_empty() => kind.into(),
+            ("", names) => names.into(),
+            (kind, names) => format!("{kind}: {names}").into(),
+        }
+    }
+
     /// The string the sentence draws, isolates included, for tests outside this module that check which values a
     /// sentence isolates (with [`tests::paints_isolated`]) without drawing it in a window.
     #[cfg(test)]
@@ -1001,7 +1027,6 @@ impl HostSentence {
     /// bytes of the text are shaped, cut between two characters, so one huge value costs no more than a long one.
     ///
     /// A part added with [`HostSentence::mono`] is shaped in `face` too. A table is monospace throughout.
-    #[cfg_attr(not(test), expect(dead_code, reason = "tables aren't drawn yet"))]
     pub(crate) fn shaped(
         &self,
         face: &gpui::TextStyle,
@@ -2989,5 +3014,26 @@ pub(crate) mod tests {
             HostText::from_host("pay\u{200B}pal")
         );
         assert_eq!(HostText::from_host("paypal"), HostText::from_host("paypal"));
+    }
+
+    /// Why this matters: tables often have no title over their first column, and a name read as ", Before, After" or
+    /// "Table: " sounds like something is missing.
+    ///
+    /// Specified: a name for several sentences lists the ones that say something, after what the control is called. It
+    /// has no stray comma or colon when some or all of them are empty.
+    #[test]
+    fn a_name_for_all_leaves_empty_ones_out() {
+        let name = |kind, names: &[&'static str]| {
+            let names: Vec<SharedString> = names.iter().map(|name| (*name).into()).collect();
+            HostSentence::name_for_all(kind, &names)
+        };
+        assert_eq!(name("Table", &["Date", "Plan"]), "Table: Date, Plan");
+        assert_eq!(
+            name("Table", &["", "Before", "After"]),
+            "Table: Before, After"
+        );
+        assert_eq!(name("", &["", "Before", "", "After"]), "Before, After");
+        assert_eq!(name("Table", &["", ""]), "Table");
+        assert_eq!(name("", &[""]), "");
     }
 }

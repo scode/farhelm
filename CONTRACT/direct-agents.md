@@ -67,7 +67,21 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   the full path or target to assistive technology even when closed. A link moved under the pointer by either toggle
   waits for pointer movement (whole-target and fold rules in detail). Keep an unfinished or unsupported inline
   `[label](target)` literal, including the path. Copying gives what the surface shows, except that a folded row cut at
-  the pane's edge copies its whole line with long paths still shortened. Its links do nothing while it is cut.
+  the pane's edge copies its whole line with long paths still shortened. Its links do nothing while it is cut. In a
+  table (R-PW8TS), copy the displayed spelling across all columns, including those outside the viewport. Separate
+  explicit cells with tabs and rows with newlines. Keep explicit empties, omit implicit trailing cells, syntax, padding
+  and wraps, and copy a surplus line as one escaped literal line. Selection keeps stats and visible times. Copy table
+  takes the completed table including headings without reply metadata. Neither includes a destination hidden behind a
+  closed label. Only fully visible table targets act. A link moved under the pointer by table layout or panning waits
+  for pointer movement too.
+- R-PW8TS: Only assistant replies render pipe tables. Require a complete matching header and delimiter in one quote
+  context outside code, never joining across blocks or gaps. Keep streaming tails visible, absent trailing values empty
+  and surplus rows literal. A completed pipe-free line ends the table. Keep aligned columns at every width, wrapping
+  within cells first. Pan all columns together per table by deliberate horizontal gesture, Shift+wheel, draggable
+  scrollbar or keyboard. Show where more remains. Vertical input always scrolls the transcript as over prose, even over
+  the rail. What is left of a table's pan never moves another table or the transcript (when a pan ends is in detail).
+  Keep one accessible and selectable header, with values in reading order and column context. If pinned, it yields to
+  the table end without taking space, hiding actions or changing motion.
 - R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ).
 - R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it.
   Transcript times, stats, quiet notices and the status line are one point smaller, down to the smallest terminal size.
@@ -399,9 +413,12 @@ and unfinished links show as written.
 When the label differs from the target, clicking it with or without modifiers reveals the line's full text. Each such
 target appears after its label. Clicking the line again anywhere but on a live link closes it. The line stays open
 through updates and reattachment. A growing line takes the fold of its new text, closed by default. A link that opening
-or closing a line or a tool call's drawer brings under the pointer can't be clicked until the pointer moves. Assistive
-technology gets the target with the label even while the line is closed. A web address or path shown in full follows the
-rules below. A `file://` address never opens, and Farhelm never treats it as the same file as a path.
+or closing a line or a tool call's drawer brings under the pointer can't be clicked until the pointer moves. The same
+goes for a link that a table's layout or panning moved there. In a table, only links, labels and shortened paths that
+are fully visible act. Clicking a link that is cut off there does nothing, not even close its line. A cut-off label or
+shortened path doesn't open its line, but a click on a cut-off label still closes an open one. Assistive technology gets
+the target with the label even while the line is closed. A web address or path shown in full follows the rules below. A
+`file://` address never opens, and Farhelm never treats it as the same file as a path.
 
 A long path in a reply, attachment row or folded tool title keeps its start and its whole file name, with `…` in the
 middle. Resizing the pane leaves that spelling alone. Clicking it with or without modifiers reveals the full line just
@@ -422,6 +439,12 @@ text drawn as the agent wrote it links: an address or path that contains or touc
 plain text.
 
 A copy always holds escaped text (R-07RYQ), including the part of a folded row beyond the pane's edge.
+
+In a table (R-PW8TS), copy the displayed spelling across all columns, including those outside the viewport. Separate
+explicit cells with tabs and rows with newlines. Keep explicit empties, omit implicit trailing cells, syntax, padding
+and wraps, and copy a surplus line as one escaped literal line. Selection keeps stats and visible times. Copy table
+takes the completed table including headings without reply metadata. Neither includes a destination hidden behind a
+closed label.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::markdown_spans_are_drawn_without_markers_and_still_escaped,
@@ -450,7 +473,48 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::approvals_and_literal_row
 test:crates/gui/farhelm-gui/src/direct_agent/view.rs::shortening_respects_the_recognizers_limit_and_keeps_the_filename,
 test:crates/gui/farhelm-gui/src/direct_agent/view.rs::literal_links_keep_long_destinations_as_typed,
 test:crates/gui/farhelm-gui/src/direct_agent/view.rs::an_opened_recording_keeps_its_whole_path,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::only_whole_disclosed_targets_link, review
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::only_whole_disclosed_targets_link,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::copy_table_copies_what_every_cell_shows,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_panned_link_waits_for_the_pointer, review
+
+### R-PW8TS: Tables in replies
+
+Only assistant replies render pipe tables. A table starts with a header line that has a pipe outside its cells and a
+delimiter line that has one too and as many cells, each of one or more hyphens with an optional colon at either end for
+the column's alignment. Both need to be complete, in the same quote context and outside code. Never join a table across
+reply blocks, a tool call or an output gap. While a reply is still arriving, keep its last lines visible as they come,
+and turn them into a table once the delimiter is complete. A blank line, the start of another block or a completed line
+without a pipe ends the table. A row's missing trailing values are empty. A row with more cells than the header stays as
+the agent wrote it, over the whole width of the pane, and the table goes on after it.
+
+Keep the columns aligned at every pane width. Values wrap within their cells first. Once the columns can't get any
+narrower, pan all of them together, each table on its own. A deliberate horizontal gesture, Shift+wheel, a draggable
+scrollbar and the keyboard (R-W4PPP) all pan it, and marks show on which side more remains. Vertical input always
+scrolls the transcript as it does over prose, even over the scrollbar. What is left of a table's pan never pans another
+table and never scrolls the transcript. A pause, a moved pointer or a turn up or down ends the pan, and what comes after
+counts as a new gesture. A sideways gesture that began outside a wide table isn't told apart from a new one either.
+
+A table has one header, which assistive technology and the selection both see once. Each value is read in reading order
+with its column's title, also while it is outside the view. If the header is pinned, it yields to the end of the table
+and takes no space, hides no action and doesn't change how the transcript moves. Copying is in R-Z6HX9.
+
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_reply_table_reads_as_columns,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::vertical_turns_over_a_table_scroll_as_over_prose,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_sideways_swipe_pans_one_table,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::the_keyboard_reaches_and_pans_a_wide_table,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_table_forms_when_its_delimiter_completes,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_tall_tables_scrollbar_stays_in_view,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::the_first_rows_settle_the_columns,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_table_is_open_until_its_reply_is_over,
+test:crates/gui/farhelm-gui/src/direct_agent/table.rs::a_header_and_its_delimiter_start_a_table,
+test:crates/gui/farhelm-gui/src/direct_agent/table.rs::a_near_miss_stays_prose,
+test:crates/gui/farhelm-gui/src/direct_agent/table.rs::a_table_ends_where_another_block_begins,
+test:crates/gui/farhelm-gui/src/direct_agent/table.rs::a_row_reports_the_cells_it_has,
+test:crates/gui/farhelm-gui/src/direct_agent/table.rs::every_prefix_of_a_reply_reads_like_its_start,
+test:crates/gui/farhelm-gui/src/direct_agent/table.rs::the_last_line_counts_once_the_reply_has_ended,
+test:crates/gui/farhelm-gui/src/direct_agent/columns.rs::the_columns_share_a_pane_as_in_the_approved_study,
+test:crates/gui/farhelm-gui/src/direct_agent/pan.rs::scrolling_past_a_table_never_pans_it,
+test:crates/gui/farhelm-gui/src/direct_agent/pan.rs::momentum_stays_with_its_table, review
 
 ### R-TVR0D: Escaping
 
