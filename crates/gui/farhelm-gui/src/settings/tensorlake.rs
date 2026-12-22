@@ -19,7 +19,10 @@
 //!   stored choice, a done save's answer becomes the account's, and a refusal leaves the stored choice with the helm's
 //!   words under the switch. It is unavailable until the account read answers, and stays so after a failed read until
 //!   Retry loading answers, since an off switch drawn then would be a guess. Its save names only its own field, under
-//!   the preference row's key like every other Settings save ([`super::agent_trust`] has the reasoning).
+//!   the preference row's key like every other Settings save ([`super::agent_trust`] has the reasoning). Because the
+//!   switch keeps the old choice until the answer, a second Space right as a turn-off is acknowledged would otherwise
+//!   turn billed creation back on, so a press acts only on a choice that has been on screen
+//!   ([`configured::presented_switch`]).
 //!
 //! - **The SSH key group and Sandboxes not on this helm are views of their own** ([`super::tensorlake_ssh_key`],
 //!   [`super::tensorlake_sandboxes`]), in the old order between the key form and "Creating sandboxes", over the same
@@ -36,8 +39,7 @@ use super::choices::{self, GROUP_GAP};
 use super::tensorlake_key::{self, TensorlakeAccount, TensorlakeKey};
 use super::tensorlake_sandboxes::Sandboxes;
 use super::tensorlake_ssh_key::SshKey;
-use super::{Refused, card};
-use crate::components::{Checkbox, HoverHelp};
+use super::{Refused, card, configured};
 use crate::drafts::{self, Draft};
 use crate::host_text::HostSentence;
 use crate::operations::{OpKey, Outcome};
@@ -229,23 +231,23 @@ impl Tensorlake {
     }
 
     /// Let the creation switch own its help and outcomes, with the Usage Credits paragraph below the card.
-    fn creating(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
+    fn creating(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let stored = self.stored(cx);
         let weak = cx.weak_entity();
-        let switch = Checkbox::new(
+        let switch = configured::presented_switch(
             ASK_ID,
             ASK_LABEL,
-            HoverHelp::tooltip(ASK_TOOLTIP),
-            Role::Switch,
+            ASK_TOOLTIP,
+            stored,
+            move |on, _, cx| {
+                let _ = weak.update(cx, |section, cx| section.toggle(on, cx));
+            },
+            window,
+            cx,
         )
-        .switch()
         .content(card::switch_copy(ASK_LABEL, ASK_HELP, cx))
         .focus(&self.ask_focus)
-        .checked(stored == Some(true))
-        .disabled(stored.is_none())
-        .on_toggle(move |on, _, cx| {
-            let _ = weak.update(cx, |section, cx| section.toggle(on, cx));
-        });
+        .disabled(stored.is_none());
         // The old line was the helm's words alone, with none of the app's before them.
         let failure = self.ask.refusal().map(|reason| {
             choices::host_failure_line(
@@ -287,7 +289,7 @@ impl Tensorlake {
 }
 
 impl Render for Tensorlake {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("tensorlake")
             .role(Role::Region)
@@ -309,6 +311,6 @@ impl Render for Tensorlake {
             )
             .child(self.ssh_key.clone())
             .child(self.sandboxes.clone())
-            .child(self.creating(cx))
+            .child(self.creating(window, cx))
     }
 }

@@ -1,6 +1,11 @@
 //! A switch over helm configuration: a choice of the helm's behind a route of its own that answers and takes
 //! `{enabled}`, read once per opening and saved at once. Agent trust, hook setup and Checkouts' spare switch share this
-//! state. The two agent opt-ins also share [`Configured::consent_switch`].
+//! state and [`Configured::consent_switch`].
+//!
+//! [`presented_switch`] is the guard under that switch, and under every other Settings switch that saves the moment it
+//! is pressed over a value someone else can change: the choices on the preference row, tunnel consent and Tensorlake's
+//! create-without-asking. A press on one of them acts on the value the user was shown or on nothing (R-G9KB0, R-DT3YT,
+//! R-TS3VJ). Checkboxes that only edit a form are not drawn with it, since nothing is sent until Save.
 //!
 //! The section reads the switch's route when it is first shown in an opening, and the switch is unavailable rather
 //! than shown off until that read answers (R-FPC4P: a failed settings read never counts as an off switch). A flip saves
@@ -117,9 +122,8 @@ impl Configured {
         matches!(self.known, Known::Read(_))
     }
 
-    /// A press can change trust or hook setup only once the user has seen this agent's switch with its current
-    /// value and availability. GPUI can redraw a refused opt-in as off to dispatch Space while the user still sees
-    /// on. Inverting that newly drawn value would turn an attempt to opt out into another opt-in.
+    /// The [`presented_switch`] over this choice. Until the choice is known the switch has no value to announce, so
+    /// it is drawn as unavailable rather than as an off switch that happens to be disabled (R-FPC4P).
     pub(super) fn consent_switch(
         &self,
         id: &'static str,
@@ -129,22 +133,47 @@ impl Configured {
         window: &mut Window,
         cx: &mut App,
     ) -> Checkbox {
-        let checked = self.shown();
-        let available = self.available();
-        let frame = window.use_keyed_state((ElementId::from(id), "consent"), cx, |_, _| {
-            ActionFrame::default()
-        });
-        let toggle = frame.update(cx, |frame, _| frame.capture(!checked, available, window));
-        Checkbox::new(id, label, HoverHelp::tooltip(tooltip), Role::Switch)
-            .switch()
-            .checked(checked)
-            .value_unknown(!available)
-            .on_toggle(move |_, window, cx| {
-                if let Some(&enabled) = toggle.shown() {
-                    on_toggle(enabled, window, cx);
-                }
-            })
+        let value = self.available().then(|| self.shown());
+        presented_switch(id, label, tooltip, value, on_toggle, window, cx)
+            .value_unknown(value.is_none())
     }
+}
+
+/// A Settings switch showing `value` (`None` while it is unavailable, drawn off) whose press asks for the opposite of
+/// what the user was shown, or does nothing if this value has not been on screen yet.
+///
+/// The plain [`Checkbox`] is not enough for a switch that saves at once. GPUI redraws a changed window before it
+/// dispatches a key, so when a save is refused, a save is acknowledged or another client changes the value, Space can
+/// reach a switch that already holds the new value while the user still looks at the old one. Inverting the new value
+/// would then send the opposite of what they asked for, such as turning a billing or confirmation opt-out back on. A
+/// press refused this way is not replayed; the user presses again once the new value shows.
+///
+/// How an unavailable switch looks and announces itself is left to the caller ([`Checkbox::value_unknown`] or
+/// [`Checkbox::disabled`]). Call it once per `id` in a frame, since the snapshot is kept under `id`.
+pub(super) fn presented_switch(
+    id: &'static str,
+    label: &'static str,
+    tooltip: &'static str,
+    value: Option<bool>,
+    on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Checkbox {
+    let frame = window.use_keyed_state((ElementId::from(id), "presented"), cx, |_, _| {
+        ActionFrame::default()
+    });
+    // An unavailable switch captures no action, so a press does nothing even if a caller forgets to disable it.
+    let toggle = frame.update(cx, |frame, _| {
+        frame.capture(value.map(|on| !on), (), window)
+    });
+    Checkbox::new(id, label, HoverHelp::tooltip(tooltip), Role::Switch)
+        .switch()
+        .checked(value == Some(true))
+        .on_toggle(move |_, window, cx| {
+            if let Some(&Some(on)) = toggle.shown() {
+                on_toggle(on, window, cx);
+            }
+        })
 }
 
 /// The failure line under a [`Configured`] switch, drawn as an alert under `id`: `prefix` and the helm's words, after a

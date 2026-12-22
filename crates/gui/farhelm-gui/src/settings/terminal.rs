@@ -33,6 +33,9 @@
 //! arrives after Settings has closed is shown nowhere, as for every Settings save; the old app put it in its tunnel
 //! notice.
 //!
+//! Either way a press acts only on a value the user was shown ([`configured::presented_switch`]): a refused off save
+//! puts the switch back on, and a Space pressed while it still looked off must not close the open tunnels.
+//!
 //! The switch is drawn only where tunnels open, the Mac ([`shown_on`]), as the old one was drawn only in the Mac app
 //! (`native_desktop`, which the browser interface lacked). On Linux the terminal offers no tunnel, and the switch's
 //! words and its warning's speak of this Mac.
@@ -48,8 +51,8 @@ use farhelm_input_mapping::Platform;
 use farhelm_proto::ui_channel::Preferences;
 use gpui::{App, Div, FocusHandle, ParentElement as _, Role, Styled as _, Window, div, px};
 
-use super::{Refused, card, choices};
-use crate::components::{Checkbox, HoverHelp, RadioGroup, RadioOption};
+use super::{Refused, card, choices, configured};
+use crate::components::{HoverHelp, RadioGroup, RadioOption};
 use crate::drafts::Draft;
 use crate::host_text::{HostSentence, HostText};
 use crate::operations::Command;
@@ -250,19 +253,20 @@ pub(super) fn tunnel_switch(
     preferences: Option<&Preferences>,
     refused: &Refused,
     on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Div {
-    let switch = Checkbox::new(
+    let switch = configured::presented_switch(
         TUNNEL_ID,
         TUNNEL_LABEL,
-        HoverHelp::tooltip(TUNNEL_TOOLTIP),
-        Role::Switch,
+        TUNNEL_TOOLTIP,
+        Some(state.shown(preferences)),
+        on_toggle,
+        window,
+        cx,
     )
-    .switch()
     .content(card::switch_copy(TUNNEL_LABEL, TUNNEL_HELP, cx))
-    .checked(state.shown(preferences))
-    .focus(&state.focus)
-    .on_toggle(on_toggle);
+    .focus(&state.focus);
     // The old line was the helm's words alone (`display_peer(error)`), with no words of the app's before them.
     let failure = state.failure.as_ref().map(|reason| {
         choices::host_failure_line(

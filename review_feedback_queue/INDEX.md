@@ -18,11 +18,6 @@ consequences.
   107/109 (when Codex matches) or after Take over (when both cleanups fail), leaving retired or previous-helm launch
   credentials active (borderline `highest`/`high`).
 
-- [`trailing-settings-consent-switches-unpresented.md`](trailing-settings-consent-switches-unpresented.md) — Four
-  Settings switch paths (Tensorlake auto-create, Skip confirmations / host-setup / host-remove / auto-update choices,
-  Checkouts spare switch, and Allow tunnels) wire `Checkbox::on_toggle` without an `ActionFrame` guard, so Space before
-  presentation can invert the visible switch state.
-
 - [`trailing-bulk-replace-direct-agent-split-lock.md`](trailing-bulk-replace-direct-agent-split-lock.md) —
   `check_bulk_replace` reads `direct.carried_run()`, `direct.status()`, and `entry_info(entry)` across separate locks,
   so host adoption or a live conversation update arriving between reads can let bulk Replace delete a resumable
@@ -612,8 +607,8 @@ consequences.
   unrouted when editing the parent and sibling files that implement them.
 
 - [`trailing-settings-split-drops-security-and-tensorlake-routing.md`](trailing-settings-split-drops-security-and-tensorlake-routing.md)
-  — Spec manifests: splitting `settings/` (`#5461`) dropped `security`, `feedback-announcements-help`, and `tensorlake`
-  routing from `settings`, `settings/ntfy`, `settings/credentials`, and `settings/recipes`.
+  — Spec manifests: splitting `settings/` (`#5461`) dropped `security` and `tensorlake` routing from `settings`,
+  `settings/ntfy`, `settings/credentials`, and `settings/recipes`.
 
 - [`trailing-r-p529b-and-r-kfy26-dropped-obligations.md`](trailing-r-p529b-and-r-kfy26-dropped-obligations.md) — Spec
   text: tightening `R-P529B` (`session_list/CONTRACT.md:149`) and `R-KFY26` (`CONTRACT/sessions-restart.md`) in `#5463`

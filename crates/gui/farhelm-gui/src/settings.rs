@@ -1611,7 +1611,12 @@ impl SettingsDialog {
 
     /// The tunnel switch, wired to this dialog: on asks the terminal's warning with a mark taken at the press, off
     /// saves at once (see [`terminal`]'s module docs).
-    fn tunnel_switch(&self, preferences: Option<&Preferences>, cx: &Context<Self>) -> AnyElement {
+    fn tunnel_switch(
+        &self,
+        preferences: Option<&Preferences>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let weak = cx.weak_entity();
         terminal::tunnel_switch(
             &self.tunnels,
@@ -1639,6 +1644,7 @@ impl SettingsDialog {
                 // operation store's notification resumes it (R-5QYXT).
                 crate::terminal::tunnels::ask_consent(&mark, window, cx);
             },
+            window,
             cx,
         )
         .into_any_element()
@@ -1649,7 +1655,8 @@ impl SettingsDialog {
         &self,
         choice: Choice,
         preferences: Option<&Preferences>,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let weak = cx.weak_entity();
         choices::group(
@@ -1659,13 +1666,19 @@ impl SettingsDialog {
             move |on, _, cx| {
                 let _ = weak.update(cx, |dialog, cx| dialog.toggle(choice, on, cx));
             },
+            window,
             cx,
         )
         .into_any_element()
     }
 
     /// The four status sound preferences share one card. Each row carries its own description and preview.
-    fn sounds(&self, preferences: Option<&Preferences>, cx: &Context<Self>) -> AnyElement {
+    fn sounds(
+        &self,
+        preferences: Option<&Preferences>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         div()
             .id(SOUNDS_ID)
             .role(Role::Region)
@@ -1683,10 +1696,10 @@ impl SettingsDialog {
             )
             .child(card::rows(
                 [
-                    self.switch(Choice::SoundWaiting, preferences, cx),
-                    self.switch(Choice::SoundApproval, preferences, cx),
-                    self.switch(Choice::SoundTurnFinished, preferences, cx),
-                    self.switch(Choice::SoundSshSignIn, preferences, cx),
+                    self.switch(Choice::SoundWaiting, preferences, window, cx),
+                    self.switch(Choice::SoundApproval, preferences, window, cx),
+                    self.switch(Choice::SoundTurnFinished, preferences, window, cx),
+                    self.switch(Choice::SoundSshSignIn, preferences, window, cx),
                 ],
                 cx,
             ))
@@ -1705,9 +1718,9 @@ impl SettingsDialog {
             Section::Sessions => vec![
                 card::rows(
                     [
-                        self.switch(Choice::SkipSessionConfirmations, preferences, cx),
-                        self.switch(Choice::NameSessionsOnQuickLaunch, preferences, cx),
-                        self.switch(Choice::ColorTerminalFrames, preferences, cx),
+                        self.switch(Choice::SkipSessionConfirmations, preferences, window, cx),
+                        self.switch(Choice::NameSessionsOnQuickLaunch, preferences, window, cx),
+                        self.switch(Choice::ColorTerminalFrames, preferences, window, cx),
                     ],
                     cx,
                 )
@@ -1733,9 +1746,9 @@ impl SettingsDialog {
             Section::Hosts => vec![
                 card::rows(
                     [
-                        self.switch(Choice::AutoUpdateRemoteHosts, preferences, cx),
-                        self.switch(Choice::SkipHostSetupConfirmation, preferences, cx),
-                        self.switch(Choice::SkipHostRemoveConfirmation, preferences, cx),
+                        self.switch(Choice::AutoUpdateRemoteHosts, preferences, window, cx),
+                        self.switch(Choice::SkipHostSetupConfirmation, preferences, window, cx),
+                        self.switch(Choice::SkipHostRemoveConfirmation, preferences, window, cx),
                         self.idle_picker(preferences, cx).into_any_element(),
                     ],
                     cx,
@@ -1766,7 +1779,7 @@ impl SettingsDialog {
                 ];
                 // Below the link choices, as in the old desktop app, and only where tunnels open.
                 if terminal::shown_on(self.platform) {
-                    body.push(self.tunnel_switch(preferences, cx));
+                    body.push(self.tunnel_switch(preferences, window, cx));
                 }
                 // Last, as in the old desktop app, and in every desktop app.
                 body.extend(self.file_types.iter().map(|form| {
@@ -1799,6 +1812,7 @@ impl SettingsDialog {
                             )
                         });
                     },
+                    window,
                     cx,
                 );
                 self.checkout_fields
@@ -1843,7 +1857,7 @@ impl SettingsDialog {
                             },
                             agent
                                 .hint()
-                                .map(|choice| self.switch(choice, preferences, cx)),
+                                .map(|choice| self.switch(choice, preferences, window, cx)),
                             window,
                             cx,
                         )
@@ -1877,7 +1891,12 @@ impl SettingsDialog {
                         card::rows(
                             [
                                 opt_in.into_any_element(),
-                                self.switch(Choice::ShowHookSetupHint(agent), preferences, cx),
+                                self.switch(
+                                    Choice::ShowHookSetupHint(agent),
+                                    preferences,
+                                    window,
+                                    cx,
+                                ),
                             ],
                             cx,
                         )
@@ -1911,9 +1930,9 @@ impl SettingsDialog {
                 )
                 .collect(),
             Section::Notifications => [
-                self.sounds(preferences, cx),
+                self.sounds(preferences, window, cx),
                 card::rows(
-                    [self.switch(Choice::CheckAnnouncements, preferences, cx)],
+                    [self.switch(Choice::CheckAnnouncements, preferences, window, cx)],
                     cx,
                 )
                 .into_any_element(),
@@ -1938,7 +1957,8 @@ impl SettingsDialog {
                 .map(IntoElement::into_any_element)
                 .chain(
                     crate::desktop::updates::upgrade_notes(cx)
-                        .map(|_| self.switch(Choice::ShowWhatsNew, preferences, cx)),
+                        .is_some()
+                        .then(|| self.switch(Choice::ShowWhatsNew, preferences, window, cx)),
                 );
                 vec![card::rows(rows, cx).into_any_element()]
             }
