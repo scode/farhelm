@@ -472,5 +472,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-21 (R-Q76YA): keeping the last layout's row positions per item lets the view track the reader's row through a
   live tool update or fold in the frame that hides startup notices. This closes the live ready-frame gaps recorded on
   December 11, 13 and 14. A snapshot rebuild still discards those positions.
+- 2026-12-21 (R-F20D9, R-NZ6AQ, R-NFHM0, R-XJGTX): `direct-agent-turn-layout` keeps a folded row to one line. The
+  maintainer chose to copy the entire escaped line and disable all its links while cut. Opening it shows the whole first
+  title line above the existing preview. Turn starts still separate groups but cost no row. A normal completion without
+  a duration costs none either. Secondary text follows R-Q52B9.
 
 retired: R-89Q4W

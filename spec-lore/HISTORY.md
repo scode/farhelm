@@ -1341,6 +1341,9 @@ retired: R-M5WZD
   terminals and the desktop app's module rule read "terminal text" to include the transcript; source: answered on the
   maintainer's behalf 2026-12-10 by the plans landing monitor, on a block of the `directly-integrated-harnesses-acp`
   plan
+- 2026-12-21 (R-Q52B9): `direct-agent-turn-layout` sets times, stats, quiet notices and the status line one point below
+  terminal text, down to the same minimum. Pinned warnings, approval wait and key lines and voice controls keep their
+  size so a large text setting still leaves room for the draft.
 - 2026-12-19 (R-BTRYC, R-7ED6A, R-WESKB): the maintainer confirmed that the underline, warning and click follow the
   whole wrapped link. A change on another row can invalidate a press and change a warning under a resting pointer.
   Beyond the label budget only the hovered stretch underlines, keeping the incomplete warning and full destination.
@@ -1584,6 +1587,9 @@ retired: R-EPPK8
   queued prompt's display, which review had added to those rules beyond the approved part, moved into the desktop app's
   direct-agent module rule R-F20D9, leaving the three as approved; source: PR 4 of the
   `directly-integrated-harnesses-acp` plan, settled in its review
+- 2026-12-21 (R-Z6HX9): in `direct-agent-turn-layout` the maintainer chose one exception to copying only what the
+  surface shows. A folded row cut at the edge copies its whole escaped line. None of its links work until the row opens
+  or the line fits.
 - 2026-12-10 (R-QXX9C, R-T95MM, R-42X20): the new R-QXX9C states as a product rule that taking over this machine's local
   host removes the credential files another Farhelm delivered there (best effort), which until then only the credentials
   module's R-VFXDK said; R-T95MM's Take over text points to it. Rejected: dropping the removal, which would let another
@@ -2030,6 +2036,8 @@ retired: R-0TFT7
   cuts off the first ones.
 - 2026-12-21 (R-P2FZ3): the `antigravity-acp-turn-transcript` plan calls for a single line showing the current operation
   from harness events. The order of precedence is the plan's design.
+- 2026-12-21 (R-P2FZ3): `direct-agent-turn-layout` separates exchanges with a tint across each sent prompt. Folded rows
+  take one line. Turn dividers are gone and a normal completion leaves only its known duration.
 
 - 2026-12-21 (R-01MKA): in the `claude-5-6-models` plan the maintainer chose to offer Fable 5.2 alongside Opus 5.6 and
   Sonnet 5.6, keep Fable 5 under Older models and leave Haiku out.

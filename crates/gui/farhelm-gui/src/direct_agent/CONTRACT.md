@@ -64,11 +64,12 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   it is drawn.
 - R-F20D9: By default fold thoughts, completed or cancelled read/search/fetch/think calls and completed commands with
   documented exit zero. Group only adjacent successful reads and searches within a turn. Manually opened calls break the
-  group (R-W4Y0S). Other calls stay open. Click to expand or collapse a 12-line preview. Answered asks leave one line,
-  queued/`sending…` rows show host-queued and in-flight prompts, startup notices hide on ready/lost, and closed surfaces
-  replace the editor with a calm status line. A ready agent's running turn shows the current operation on one line.
-  Shrink permission details before scrolling options to keep the draft visible. For R-3WY57's reply ages and live and
-  frozen turn, tool and approval times, use one shared clock at a time and expose values on demand (detail).
+  group (R-W4Y0S). Other calls stay open. Click to expand or collapse a 12-line preview. A folded row takes one line,
+  cut with `…`, and shows its whole first title line once open. A turn's start draws no row. Answered asks leave one
+  line, queued/`sending…` rows show host-queued and in-flight prompts, startup notices hide on ready/lost, and closed
+  surfaces replace the editor with a calm status line. A ready agent's running turn shows the current operation on one
+  line. Shrink permission details before scrolling options to keep the draft visible. For R-3WY57's reply ages and live
+  and frozen turn, tool and approval times, use one shared clock at a time and expose values on demand (detail).
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9: on macOS, remote loopback links require visible tunnel hover at press (a click
@@ -396,8 +397,8 @@ test:tests.rs::the_status_line_names_the_menus_keys_while_the_menu_is_open
 ### R-XJGTX: The surface follows the terminal text size
 
 This is the desktop app's side of R-Q52B9: the transcript and the prompt editor draw at the shared terminal text size
-(R-0VDWM) and step with it (R-1G35Z), and in a direct agent's session with no shell tab the text size shortcut still
-steps the size, the chord never reaching the prompt editor.
+(R-0VDWM), with secondary text one point smaller (R-Q52B9), and step with it (R-1G35Z), and in a direct agent's session
+with no shell tab the text size shortcut still steps the size, the chord never reaching the prompt editor.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_text_size_shortcut_steps_a_direct_agent_session_with_no_shell_tab
@@ -443,11 +444,11 @@ without quoting targets. Any intervening item, turn boundary, Restart, gap or ma
 lone call, a fetch and a think call each keep their own row. Opening a group reveals the individual drawers with their
 usual links and fold choices (R-W4Y0S).
 
-A thought starts folded from its first chunk to a dim first-line preview with its line count. Every open drawer
-initially shows up to 12 body lines. The header takes the title's first line and any remaining title lines lead the body
-and count toward the 12. Clicking `… N more lines` shows the whole retained body, including paths, output and the
-changed lines of inline edits (R-BGGMT). The same control returns to the preview. Both toggles count as folds for
-selection and copying (R-NZ6AQ).
+A thought starts folded from its first chunk to a dim first-line preview with its line count. A folded thought, call or
+group takes one line at every pane width, cut with `…` if needed. Every open drawer initially shows up to 12 body lines.
+Its header wraps to show the title's whole first line. Any remaining title lines lead the body and count toward the 12.
+Clicking `… N more lines` shows the whole retained body, including paths, output and the changed lines of inline edits
+(R-BGGMT). The same control returns to the preview. Both toggles count as folds for selection and copying (R-NZ6AQ).
 
 At every supported text size down to a 720×560 window, keep the exact permission request above the draft (R-N40W8).
 Allow for chips, warnings, uploads, the voice dictation status and the slash menu. Shrink the scrollable details first
@@ -493,11 +494,13 @@ Show each completed reply block's age (R-3WY57) with the session list's buckets 
 help via `components::with_hover_help`. Use `local_time::stamp` with whole Unix seconds and the viewer's zone read once
 per draw (R-SAQ39, R-Y3VKS).
 
-Show elapsed turn time in the running header and freeze it on the completion row. Show each tool's time on its drawer,
-including inside an expanded group, with no group timer. The ask bar shows `waiting` with the time since the request and
-the one-line answer or withdrawal shows `waited` with the frozen duration. Use `m:ss` or `h:mm:ss` throughout. Apply
-R-3WY57's omissions for unavailable times, backwards endpoints, lost continuity and calls first seen complete. A trim
-matters only if it costs a needed observation. Ticks leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
+Show elapsed turn time in the running header and freeze it on the completion row. A normal end without a known duration
+leaves no row. A cancelled, refused, limited or failed turn always leaves one, in its own words and color. A turn's
+start draws no row, so it never counts as a new line (R-Q76YA). Show each tool's time on its drawer, including inside an
+expanded group, with no group timer. The ask bar shows `waiting` with the time since the request and the one-line answer
+or withdrawal shows `waited` with the frozen duration. Use `m:ss` or `h:mm:ss` throughout. Apply R-3WY57's omissions for
+unavailable times, backwards endpoints, lost continuity and calls first seen complete. A trim matters only if it costs a
+needed observation. Ticks leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
 
 Hold one `ticker::Clock` for the view (R-6JJR1, R-S3PJN). Use `every_second` while showing any running count (a
 listening dictation's included, R-EF4P7), refreshing reply ages with it. Otherwise use the 30-second `clock` while
@@ -508,6 +511,10 @@ Closing (R-0HQSX): once the agent has ended, could not be set up to take prompts
 replaces the prompt editor and says which of the three happened, without blame and without promising a way back.
 
 enforced_by: test:transcript.rs::an_answered_ask_leaves_one_record_line,
+test:tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
+test:tests.rs::a_cut_stat_disables_a_fully_visible_link, test:tests.rs::a_resolved_hour_long_wait_fits_at_maximum_zoom,
+test:tests.rs::folded_running_call_leaves_the_clock_visible_at_maximum_zoom,
+test:transcript.rs::turn_boundaries_only_draw_a_duration_or_an_exceptional_end,
 test:tests.rs::elapsed_work_and_reply_age_are_readable_without_announcing_ticks,
 test:tests.rs::an_inactive_surface_switches_between_one_clock_and_none,
 test:tests.rs::a_recording_beside_reply_ages_shares_the_one_second_clock,

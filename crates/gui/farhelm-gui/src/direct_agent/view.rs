@@ -207,8 +207,9 @@
 //! reaches the surface as Kit's Copy from the editor and the transcript's stop alike. Either copies the editor's own
 //! selection instead while the editor is drawn, holds focus and has text selected. A selection Kit keeps
 //! in an editor that lost focus, or that a closed or inert surface no longer draws, never takes precedence. A copy is
-//! what the rows show: a folded drawer's summary, an open drawer's lines, markdown without its markers, every host
-//! value in its escaped presentation, and stats and times as of the last draw. The gutter and the exact reply
+//! what the rows show: a folded drawer's entire summary even when cut to one line, an open drawer's lines,
+//! markdown without its markers, every host value in its escaped presentation, and stats and times as of
+//! the last draw. A cut summary offers no links. The gutter and the exact reply
 //! time shown only on hover stay out. A copy goes through the tracked clipboard write, so it supersedes a
 //! file copy still pending (R-1JGRX). Switching to a shell tab cancels an unfinished drag without copying. A completed
 //! selection survives the switch as long as its rows stay the same.
@@ -5084,7 +5085,13 @@ impl Timing {
         cx: &mut App,
     ) -> AnyElement {
         let id = row_id("direct-agent-time", row);
-        let label = div().id(id.clone()).role(Role::Label).whitespace_nowrap();
+        // A long approval wait can break between the word and the duration at maximum zoom.
+        let label = div()
+            .id(id.clone())
+            .role(Role::Label)
+            .when(!matches!(self, Self::Waited(_)), |label| {
+                label.whitespace_nowrap()
+            });
         let name = match self {
             Self::Reply(ms) => {
                 let stamp = local_time::stamp((ms / 1000) as i64, zone);
@@ -5115,7 +5122,8 @@ fn tone_color(tone: Tone) -> Hsla {
     let palette = &theme::TERMINAL;
     theme::color(match tone {
         Tone::Plain => palette.foreground,
-        Tone::Dim => palette.ansi[8],
+        // Bright black disappears against the terminal background at small sizes.
+        Tone::Dim => return theme::color(palette.ansi[7]).opacity(0.8),
         Tone::Prompt => palette.ansi[14],
         Tone::Tool => palette.ansi[12],
         Tone::Added => palette.ansi[2],
@@ -5203,15 +5211,30 @@ fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTa
 /// Measure escaped text once at the compact button's size. Repeated sizing probes on an entire list of
 /// buttons otherwise shape the same text over and over (R-44AXK).
 fn compact_width(window: &Window, text: SharedString) -> Pixels {
+    terminal_width(
+        window,
+        text,
+        theme::metrics::TEXT_SM,
+        gpui::FontWeight::MEDIUM,
+    )
+}
+
+/// Controls and transcript annotations share a face but use different weights and sizes.
+fn terminal_width(
+    window: &Window,
+    text: SharedString,
+    size: Pixels,
+    weight: gpui::FontWeight,
+) -> Pixels {
     let run = gpui::TextStyle {
         font_family: TERMINAL_FONT.into(),
-        font_weight: gpui::FontWeight::MEDIUM,
+        font_weight: weight,
         ..Default::default()
     }
     .to_run(text.len());
     window
         .text_system()
-        .shape_line(text, theme::metrics::TEXT_SM, &[run], None)
+        .shape_line(text, size, &[run], None)
         .width
         .ceil()
 }
@@ -5270,6 +5293,95 @@ impl DirectAgentView {
         self.metrics.char_width() * 2.
     }
 
+    /// Secondary text follows zoom in whole points, on the same baselines as the transcript.
+    fn secondary_size(&self) -> Pixels {
+        (self.metrics.font_size() - px(1.)).max(px(f32::from(TextSize::MIN)))
+    }
+
+    /// Fit both fields in the space between the gutter and clock. Cutting either field
+    /// disables every link on the row, even if the link itself fits.
+    fn folded_title(
+        &self,
+        sentence: HostSentence,
+        color: Hsla,
+        stat: Option<String>,
+        probe: TextProbe,
+        underline: Option<usize>,
+    ) -> AnyElement {
+        let metrics = self.metrics;
+        let secondary = self.secondary_size();
+        canvas(
+            move |bounds, window, cx| {
+                let wanted = stat.as_ref().map_or(px(0.), |text| {
+                    terminal_width(
+                        window,
+                        text.clone().into(),
+                        secondary,
+                        gpui::FontWeight::NORMAL,
+                    )
+                });
+                let gap = if stat.is_some() {
+                    metrics.char_width()
+                } else {
+                    px(0.)
+                };
+                let width = wanted.min((bounds.size.width * 0.45).floor());
+                let title = (bounds.size.width - gap - width).max(px(0.));
+                let sentence = if width < wanted {
+                    sentence
+                } else {
+                    sentence.probe(probe).underline_link(underline)
+                };
+                let mut line = div()
+                    .flex()
+                    .size_full()
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .font_family(TERMINAL_FONT)
+                    .text_color(color)
+                    .text_size(metrics.font_size())
+                    .line_height(metrics.line_height())
+                    .child(div().flex_none().w(title).child(sentence.folded_title(
+                        title,
+                        metrics.font_size(),
+                        window,
+                    )))
+                    .when_some(stat, |line, stat| {
+                        line.child(
+                            div()
+                                .flex_none()
+                                .ml(gap)
+                                .w(width)
+                                .text_size(secondary)
+                                .text_color(if color == tone_color(Tone::Error) {
+                                    color
+                                } else {
+                                    tone_color(Tone::Dim)
+                                })
+                                .overflow_hidden()
+                                .text_ellipsis_start()
+                                .child(stat),
+                        )
+                    })
+                    .into_any_element();
+                line.layout_as_root(
+                    size(
+                        AvailableSpace::Definite(bounds.size.width),
+                        AvailableSpace::Definite(bounds.size.height),
+                    ),
+                    window,
+                    cx,
+                );
+                line.prepaint_at(bounds.origin, window, cx);
+                line
+            },
+            |_, mut line, window, cx| line.paint(window, cx),
+        )
+        .w_full()
+        .h(metrics.line_height())
+        .into_any_element()
+    }
+
     /// A click carries the state the reader saw. Output can arrive before the next frame and move that row.
     pub(super) fn toggle_drawer(
         &mut self,
@@ -5280,7 +5392,7 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// One transcript row: the gutter mark, the row's sentence ([`sentence`]), and its stat right-aligned and dim, on
+    /// One transcript row: the gutter mark, the row's sentence ([`sentence`]), and its stat and time right-aligned, on
     /// the selection's tint when selected and a faint well inside a code block, with the row's links as drawn. A press
     /// starts a row selection; a drawer's head folds or opens its drawer on a click, but not at the end of a drag and
     /// not on a link, which the click belongs to. The pointer over a link follows it ([`links`]).
@@ -5292,49 +5404,155 @@ impl DirectAgentView {
         index: usize,
         row: &Row,
         (sentence, targets): &(HostSentence, Vec<LinkTarget>),
-        timing: Option<AnyElement>,
+        timing: Option<(Pixels, AnyElement)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, RowLinks) {
         let probe = TextProbe::default();
-        let sentence = sentence
-            .clone()
-            .probe(probe.clone())
-            .underline_link(self.links.underlined(index, cx));
-        // Let the stat and clock stack in a narrow pane. A long line count alongside a time
-        // must leave room for the action, even at the largest terminal text size.
-        let stat = (row.stat.is_some() || timing.is_some()).then(|| {
-            div()
-                .flex_none()
-                .pl(self.gutter())
-                .text_color(tone_color(Tone::Dim))
-                .when(timing.is_some(), |slot| {
-                    slot.flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap_x(self.gutter())
-                        .max_w(gpui::relative(0.6))
-                })
-                .children(row.stat.clone())
-                .children(timing)
+        let underline = self.links.underlined(index, cx);
+        let dim = tone_color(Tone::Dim);
+        let color = match row.tone {
+            Tone::Prompt | Tone::Tool => theme::color(theme::TERMINAL.ansi[15]),
+            tone => tone_color(tone),
+        };
+        let gutter = self.gutter();
+        let folded = !row.indented && row.drawer.as_ref().is_some_and(|head| !head.open);
+        let title = if folded {
+            self.folded_title(
+                sentence.clone(),
+                color,
+                row.stat.clone(),
+                probe.clone(),
+                underline,
+            )
+        } else {
+            sentence
+                .clone()
+                .probe(probe.clone())
+                .underline_link(underline)
                 .into_any_element()
-        });
-        let line = self.line(
-            row.mark.glyph(),
-            row.indented,
-            tone_color(row.tone),
-            sentence,
-            stat,
-        );
+        };
+        let indent = if row.indented { gutter * 2. } else { gutter };
+        let clock = timing
+            .as_ref()
+            .map_or(px(0.), |(width, _)| *width + self.metrics.char_width());
+        let open_stat = row.stat.as_ref().filter(|_| !folded);
+        let mark = match row.mark {
+            Mark::Prompt => tone_color(Tone::Prompt),
+            Mark::Reply | Mark::Fold { .. } => dim,
+            Mark::Answered => tone_color(Tone::Added),
+            Mark::Running { .. } => tone_color(Tone::Tool),
+            _ => color,
+        };
+        let quiet = row.tone == Tone::Dim
+            && row.drawer.is_none()
+            && !row.indented
+            && row.block != Block::Prompt;
+        // Only sent prompts get a band, including continuation lines and attachment paths.
+        // Keep all spacing inside the measured row so it counts for anchoring but not copying.
+        let prompt_end = row.block == Block::Prompt
+            && !self
+                .cache
+                .as_ref()
+                .and_then(|cache| cache.rows.get(index + 1))
+                .is_some_and(|next| next.block == Block::Prompt && next.mark != Mark::Prompt);
+        let line = div()
+            .flex()
+            .w_full()
+            .px(px(PANE_PADDING))
+            .text_color(color)
+            .when(quiet, |line| line.text_size(self.secondary_size()))
+            .when(row.block == Block::Prompt, |line| {
+                line.bg(tone_color(Tone::Prompt).opacity(0.12))
+                    .when(row.mark == Mark::Prompt, |line| line.pt(px(6.)))
+                    .when(prompt_end, |line| line.pb(px(6.)))
+            })
+            .when(row.block == Block::Code, |line| line.bg(dim.opacity(0.15)))
+            .child(
+                div()
+                    .flex_none()
+                    .w(gutter)
+                    .whitespace_nowrap()
+                    .text_color(mark)
+                    // Leave space before the title even when both gutter cells carry a mark.
+                    .when(
+                        matches!(row.mark, Mark::Running { .. } | Mark::Failed { .. }),
+                        |mark| mark.text_size(self.secondary_size()),
+                    )
+                    .when(row.mark == Mark::Prompt, |mark| {
+                        mark.font_weight(gpui::FontWeight::BOLD)
+                    })
+                    .child(row.mark.glyph()),
+            )
+            .when(row.indented, |line| {
+                line.child(
+                    div()
+                        .flex_none()
+                        .w(gutter)
+                        .border_l_1()
+                        .border_color(dim.opacity(0.55)),
+                )
+            })
+            // Reserve the two edges in padding and give that space back to the siblings
+            // with margins. All three stay in flow, so a wrapped stat or wait contributes
+            // to row height without sizing probes on every sentence (R-44AXK).
+            .child(
+                div()
+                    .flex()
+                    .w_full()
+                    .flex_none()
+                    .ml(-indent)
+                    .pl(indent)
+                    .pr(clock)
+                    .mr(-clock)
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(gpui::relative(if open_stat.is_some() { 0.6 } else { 1. }))
+                            .when(matches!(row.tone, Tone::Added | Tone::Removed), |cell| {
+                                cell.bg(color.opacity(0.11))
+                            })
+                            .child(title),
+                    )
+                    .when_some(open_stat, |line, stat| {
+                        line.child(
+                            div()
+                                .flex_none()
+                                .w(gpui::relative(0.4))
+                                .pl(self.metrics.char_width())
+                                .text_right()
+                                .text_size(self.secondary_size())
+                                .text_color(if row.tone == Tone::Error { color } else { dim })
+                                .child(stat.clone()),
+                        )
+                    }),
+            )
+            .when_some(timing, |line, (width, time)| {
+                line.child(
+                    div()
+                        .flex_none()
+                        .w(width)
+                        .text_right()
+                        .ml(self.metrics.char_width())
+                        .text_color(dim)
+                        .text_size(self.secondary_size())
+                        .child(time),
+                )
+            });
         let selected = self
             .selected_rows()
             .is_some_and(|selected| selected.contains(&index));
         let line = div()
             .id(row_id(SELECTION_ID, row))
             .debug_selector(move || format!("{SELECTION_ID}-{index}"))
-            .when(row.block == Block::Code, |line| {
-                line.bg(tone_color(Tone::Dim).opacity(0.15))
-            })
+            // The largest gap starts an exchange. Keep continuation lines on the terminal grid.
+            .pt(px(match row.mark {
+                Mark::Prompt => 14.,
+                Mark::Reply => 9.,
+                Mark::None if row.source.is_some_and(|(_, n)| n > 0) => 0.,
+                Mark::None if row.indented => 0.,
+                _ => 5.,
+            }))
             .when(selected, |line| {
                 line.bg(theme::color(theme::TERMINAL.ansi[4]).opacity(0.35))
             })
@@ -5423,8 +5641,8 @@ impl DirectAgentView {
         )
     }
 
-    /// The flat row every line of the surface is: the gutter's glyph, an indent for a drawer's body, the sentence, and
-    /// the stat.
+    /// Notices, local rows and approvals always show the whole sentence. Only transcript rows need
+    /// the measured cut for a folded title, which must never apply to a request for permission.
     fn line(
         &self,
         glyph: &'static str,
@@ -6212,6 +6430,7 @@ impl DirectAgentView {
             .flex()
             .flex_row()
             .px(px(PANE_PADDING))
+            .text_size(self.secondary_size())
             .text_color(tone_color(Tone::Dim))
             .child(div().flex_1().min_w_0().truncate().child(sentence))
             .when(self.experimental, |line| {
@@ -6649,6 +6868,8 @@ impl Render for DirectAgentView {
                 HostSentence::new("direct-agent-experimental").text(EXPERIMENTAL_NOTICE),
                 None,
             )
+            .px(px(PANE_PADDING))
+            .text_size(self.secondary_size())
         });
         let (rows, row_links): (Vec<AnyElement>, Vec<RowLinks>) = match &self.cache {
             Some(cache) => cache
@@ -6666,7 +6887,18 @@ impl Render for DirectAgentView {
                             Timing::ToolStarted(_) => cadence = Some(Cadence::Seconds),
                             Timing::Tool(_) | Timing::Turn(_) | Timing::Waited(_) => {}
                         }
-                        Some(time.label(row, text, zone, window, cx))
+                        let width = terminal_width(
+                            window,
+                            text.clone().into(),
+                            self.secondary_size(),
+                            gpui::FontWeight::NORMAL,
+                        );
+                        let width = if matches!(time, Timing::Waited(_)) {
+                            width.min(px(150.))
+                        } else {
+                            width
+                        };
+                        Some((width, time.label(row, text, zone, window, cx)))
                     });
                     let (child, links) = self.row(index, row, sentence, timing, window, cx);
                     if let Some(anchor) = &anchor
@@ -6790,10 +7022,13 @@ impl Render for DirectAgentView {
                     view.links.dropped();
                 }),
             )
-            .px(px(PANE_PADDING))
             .children(experimental)
             .children(rows)
-            .children(local);
+            .children(
+                local
+                    .into_iter()
+                    .map(|line| div().px(px(PANE_PADDING)).child(line)),
+            );
         // An inert surface tracks no focus handle, so it holds none (see `set_inert`), and has no scroll stop either.
         // Otherwise the transcript is the component layer's scroll stop (see "Keyboard scrolling" in the module docs):
         // the stop wraps the scrolling element, and a press inside still focuses the view's handle, the innermost.

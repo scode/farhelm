@@ -61,17 +61,17 @@ links are found and followed.
   into the draft and the slash-command menu's pick over it, and a view made again opens on them; a history walk keeps
   the draft it set aside, never the entry it shows, and leaving a walk without restoring it saves a non-empty set-aside
   draft to the view's prompt history (detail).
-- R-NZ6AQ: Select whole rows and copy displayed sentences, stats and visible times via tracked clipboard write (on a Mac
-  from anywhere in the surface, unless a drawn, focused editor has its own selection). Drop selection on rebuild, fold,
-  going inert, or edits up to the last selected row (detail).
+- R-NZ6AQ: Select whole rows and copy displayed sentences (including the whole line of a cut folded row), stats and
+  visible times via tracked clipboard write (on a Mac from anywhere in the surface, unless a drawn, focused editor has
+  its own selection). Drop selection on rebuild, fold, going inert, or edits up to the last selected row (detail).
 
 **Links**
 
-- R-NFHM0: Beyond R-Z6HX9/R-99F5K, match links across styled host text (excluding escapes and ambiguous fragments) via
-  painted `TextProbe` layout; clicks require one undisturbed primary press/release on the same link, with its disclosure
-  visible when it has one; a clamped self-covering display is held back like a terminal's (R-8CCXS), and a refused
-  click's explanation is raised above approval cards while its link is held back (cancellation, hold and tunnel rules in
-  detail).
+- R-NFHM0: Beyond R-Z6HX9/R-99F5K, match links across styled host text (excluding escapes, ambiguous fragments and every
+  link in a cut folded row) via painted `TextProbe` layout; clicks require one undisturbed primary press/release on the
+  same link, with its disclosure visible when it has one; a clamped self-covering display is held back like a terminal's
+  (R-8CCXS), and a refused click's explanation is raised above approval cards while its link is held back (cancellation,
+  hold and tunnel rules in detail).
 
 ## Rules
 
@@ -845,15 +845,17 @@ test:tests.rs::ctrl_c_over_an_empty_recalled_entry_keeps_the_walk
 Beyond R-Z6HX9: selection is by whole rows, by index into the view's cached rows, and is dropped when a snapshot
 rebuilds the rows, a fold opens or closes, the surface goes inert (R-NFHM0), or the rows it covers change (R-9AFFA). The
 copy joins each selected row's sentence as `HostSentence::shown_text` gives it (the same builder the row draws with, so
-markdown markers are gone and host values are escaped), plus its stat and visible timing. Use the row's timing metadata
-and the clock reading from the draw so a copy between ticks matches the display. Omit the gutter and hover-only text.
-Write with `components::write_clipboard`, which counts the write (R-1JGRX).
+markdown markers are gone and host values are escaped), plus its stat and visible timing. A folded row cut at the pane's
+edge copies its whole sentence, without the `…`. Use the row's timing metadata and the clock reading from the draw so a
+copy between ticks matches the display. Omit the gutter, disclosure marks, body rule and hover-only text. Write with
+`components::write_clipboard`, which counts the write (R-1JGRX).
 
 On a Mac, the Edit menu's Copy and Cmd+C copy them from anywhere in the surface (R-C65ZF, R-KJ5VF). Either copies the
 editor's own text selection instead while the editor is drawn, holds focus and has text selected. A selection Kit kept
 in an editor that lost focus or is not drawn never takes precedence.
 
 enforced_by: test:tests.rs::a_drag_across_rows_copies_what_they_show,
+test:tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
 test:tests.rs::a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times,
 test:tests.rs::a_selection_goes_when_the_rows_above_it_change,
 test:tests.rs::the_edit_menus_copy_copies_selected_rows_from_the_transcripts_stop,
@@ -866,7 +868,8 @@ Beyond R-Z6HX9, recognize complete addresses and paths in the row's displayed ho
 (`farhelm_grid_model::text_links`). A fragment recognized only when a styled span is read in isolation is ambiguous and
 gets no separate link. For example, `**https://one.example**:bad/docs` offers no link to `https://one.example`. Keep
 only matches that neither contain nor touch an escape in the whole row (`HostText::plain_stretches`). A printed address
-that `web_target`'s strict rule refuses is no link. The ask bar's copy of a request's own details offers none.
+that `web_target`'s strict rule refuses is no link. While a folded row is cut at the pane's edge, none of its links gets
+a hover, check or click. Judge that from the painted layout. The ask bar's copy of a request's own details offers none.
 
 The pointer is mapped to a link by the row's drawn text itself (`TextProbe`: the GPUI text layout of the last painted
 frame), never by measuring the monospace face, so wrapping and emphasis cannot shift a link from where it is drawn. A
@@ -916,6 +919,7 @@ opener. Other web addresses have no display. The tunnel notice sits under the li
 top overlay, hidden while the surface is inert.
 
 enforced_by: test:tests.rs::a_printed_web_address_opens_on_click,
+test:tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
 test:tests.rs::markdown_styles_do_not_cut_web_addresses_or_paths_short,
 test:tests.rs::a_cmd_click_needs_the_whole_unescaped_markdown_address,
 test:tests.rs::a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here,

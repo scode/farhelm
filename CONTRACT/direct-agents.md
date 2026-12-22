@@ -27,9 +27,11 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 **The surface**
 
 - R-P2FZ3: The surface is local and terminal-styled: flat monospace rows in the terminal palette, a 2-cell status
-  gutter, collapsible tool and thought rows, and a sticky turn header with the current operation on one line and plan
-  progress (`plan n/m`). Consecutive successful reads and searches in a turn fold together. Manual folds stay put for
-  retained thoughts, calls and groups, even after a group loses its first members.
+  gutter, each sent prompt on a full-width tinted band, collapsible tool and thought rows that take one line while
+  folded, and a sticky turn header with the current operation on one line and plan progress (`plan n/m`). Consecutive
+  successful reads and searches in a turn fold together. Manual folds stay put for retained thoughts, calls and groups,
+  even after a group loses its first members. A turn starts without a divider. A normal end shows its duration when
+  known. Other endings and a lost connection say what happened.
 - R-3WY57: Show the age of each completed visible reply block from its last observed text, with that instant in the
   viewer's local time on hover. Later work never makes an earlier reply younger. Show elapsed turn, tool and pending
   approval time separately, freezing each known span when it ends. Turn time includes waits and counts overlapping work
@@ -55,10 +57,12 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   that dictation has not consumed under R-6VHWT.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
-  web link choice; copying copies what the surface shows.
+  web link choice; copying copies what the surface shows, except that a folded row cut at the pane's edge copies its
+  whole line. Its links do nothing while it is cut.
 - R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ).
-- R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it,
-  and its surface counts as an open terminal for the text size shortcut.
+- R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it.
+  Transcript times, stats, quiet notices and the status line are one point smaller, down to the smallest terminal size.
+  The surface counts as an open terminal for the text size shortcut.
 - R-QHC43: Typing `/` at the start of a single-line prompt opens a non-focusing menu above the editor and ask bar with
   built-ins (`/clear`, `/model`, `/effort`) and agent commands (navigation, `/model`/`/effort` in detail), visibly and
   accessibly distinguished by origin (Farhelm's mark vs. the session's harness mark, quiet section headers,
@@ -128,12 +132,22 @@ the host. Only consecutive successful reads and searches within one turn group t
 call with its own drawer. A fold the user changes stays as they left it. That includes the group fold for surviving
 members even if the start of the group drops out of the transcript, locally or on reattach (R-W4Y0S).
 
+A folded thought, tool or group takes one line at every pane width. A line too long for the pane is cut at its edge and
+wraps in full once the row is open. No row marks where a turn starts. A turn that ends normally leaves one quiet row
+with its duration, or no row when the duration is unknown (R-3WY57). A cancelled, refused, limited or failed turn and a
+lost connection each say so in their own words.
+
 For a ready agent with an open turn the header shows what the harness reports. A pending permission request comes first,
 then the latest known unfinished tool action, then thinking if that is the current activity. Otherwise it says
 `working`. Farhelm generates no summaries and carries no claim of current activity across missing output (R-F20D9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_stat_disables_a_fully_visible_link,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_resolved_hour_long_wait_fits_at_maximum_zoom,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::folded_running_call_leaves_the_clock_visible_at_maximum_zoom,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::turn_boundaries_only_draw_a_duration_or_an_exceptional_end,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::exploration_stops_at_every_non_member,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::appended_members_remember_their_group_across_a_snapshot_cut,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_turn_header_names_the_latest_action_across_prompts,
@@ -328,7 +342,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::held_keys_still_copy_a_se
 ### R-Z6HX9: Markdown and copy
 
 Headings, emphasis and code blocks are styled within the monospace grid, and web links and file paths are clickable. A
-folded row copies its visible summary, an open one its content; the gutter is never copied.
+folded row copies its summary line whole, even where the pane's edge cuts it. An open row copies its content. The gutter
+is never copied. While a folded row is cut, its links do nothing. They work once the row is open.
 
 Links are found by the terminal's own rules for printed web addresses and paths (`CONTRACT/terminal-links.md`,
 `CONTRACT/file-links.md`). A web address opens on this machine on a plain click with no confirmation, subject to hover
@@ -339,11 +354,12 @@ session's host and disclosed, clicked, refused, saved and copied exactly as a pr
 drawn as the agent wrote it links: an address or path that contains or touches a visible escape (R-TVR0D) stays plain
 text.
 
-A copy of what the surface shows holds the escaped text it drew (R-07RYQ).
+A copy always holds escaped text (R-07RYQ), including the part of a folded row beyond the pane's edge.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::markdown_spans_are_drawn_without_markers_and_still_escaped,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drag_across_rows_copies_what_they_show,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_printed_web_address_opens_on_click,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_hovered_path_shows_the_file_display_once_the_host_vouches_for_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_on_a_checked_path_saves_the_disclosed_file,
@@ -369,6 +385,10 @@ review
 The transcript and the prompt editor are terminal-styled, so they follow the shared terminal text size (R-0VDWM) and
 change with every terminal (R-1G35Z). A directly integrated agent's session counts as having a terminal open for the
 text size shortcut (R-WQ1JJ) even with no shell tab.
+
+Secondary text stays on whole points (R-WNZFC). Warnings pinned above the editor, an approval's waiting time and key
+line, and the voice controls keep the size of the app's controls, so large terminal text doesn't crowd out the draft
+(R-F20D9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_text_size_shortcut_steps_a_direct_agent_session_with_no_shell_tab,

@@ -9,8 +9,8 @@
 //!
 //! ## Rows
 //!
-//! [`Transcript::rows`] lays the model out as the flat, zero-padding rows the Hybrid design draws: each row is one line
-//! of monospace text with a 2-cell gutter mark, an optional right-aligned dim stat, and a [`Tone`] the view colors
+//! [`Transcript::rows`] leaves spacing and wrapping to the view. Each row is one logical line
+//! of monospace text with a 2-cell gutter mark, an optional right-aligned stat, and a [`Tone`] the view colors
 //! from the terminal's ANSI slots. Prose is split at its line breaks and its tabs are expanded to spaces before a row
 //! holds it, because the host-text escaping (R-07RYQ) shows every control character, the line feed and the tab among
 //! them, as a visible `<U+…>` escape: a reply's paragraphs must stay paragraphs, and only the characters that are not
@@ -231,8 +231,8 @@ pub(crate) enum Item {
     Notice { kind: NoticeKind, text: String },
     /// Events lost to the supervisor's bound.
     Gap { omitted: Option<u64> },
-    /// The start of a turn, drawn as a dim divider.
-    TurnStarted { turn: u64 },
+    /// Breaks up adjacent reads and thoughts across turns without adding a row to scrollback.
+    TurnStarted,
     /// The end of a turn, with why it ended.
     TurnFinished {
         turn: u64,
@@ -802,7 +802,7 @@ impl Transcript {
                     uncertain: false,
                 });
                 self.last_started = self.turn;
-                self.push(Item::TurnStarted { turn });
+                self.push(Item::TurnStarted);
             }
             DirectAgentOutput::TurnUncertain { turn } => {
                 // Continuity can be lost without a visible gap. Keep the original start for fold identity.
@@ -845,7 +845,7 @@ impl Transcript {
                 }
                 self.push(Item::Notice { kind, text });
                 // A Restart's separator: what follows is the new run's, and so is the lifecycle. The earlier run's
-                // exit, turn and turn count stay in its rows but say nothing of the process that runs now; a
+                // exit and turn records stay in the model but say nothing of the process that runs now. A
                 // snapshot's own turn, applied after its replay, still wins (see `rebuild`). Nor can the earlier
                 // run's waiting requests be answered now, and the new run can reuse their IDs, so their records go
                 // too: kept, they would name the earlier request in the line a new run's answer leaves (R-F20D9).
@@ -1444,9 +1444,13 @@ impl Transcript {
         let occurrence = self.occurrences[index];
         match &self.items[index] {
             Item::Prompt { text, attachments } => {
+                let first = rows.len();
                 lines_into(rows, text, Mark::Prompt, Tone::Prompt);
                 for path in attachments {
                     rows.push(Row::host(Mark::None, Tone::Dim, path).prefixed("attached "));
+                }
+                for row in &mut rows[first..] {
+                    row.block = Block::Prompt;
                 }
             }
             Item::Reply {
@@ -1491,7 +1495,8 @@ impl Transcript {
                     Some(ToolOutcome::Completed) | None => Tone::Tool,
                 };
                 let mark = match call.outcome {
-                    None => Mark::Running,
+                    None => Mark::Running { open },
+                    Some(ToolOutcome::Failed) => Mark::Failed { open },
                     Some(_) => Mark::Fold { open },
                 };
                 // A title can run over lines (an execute call's command, say). The header is one row, so it shows the
@@ -1562,7 +1567,7 @@ impl Transcript {
             }
             Item::Gap { omitted } => rows.push(Row::app(
                 Mark::None,
-                Tone::Dim,
+                Tone::Warning,
                 match omitted {
                     Some(n) => {
                         format!("{n} updates missed here — earlier transcript is incomplete")
@@ -1572,11 +1577,7 @@ impl Transcript {
                     }
                 },
             )),
-            Item::TurnStarted { turn } => rows.push(Row::app(
-                Mark::None,
-                Tone::Dim,
-                format!("── turn {turn} ──"),
-            )),
+            Item::TurnStarted => {}
             Item::TurnFinished {
                 stop_reason,
                 elapsed,
@@ -1592,7 +1593,7 @@ impl Transcript {
             },
             Item::Exited { code, signal } => rows.push(Row::app(
                 Mark::None,
-                Tone::Dim,
+                Tone::Warning,
                 match (code, signal) {
                     (Some(code), _) => format!("The agent ended (exit code {code})"),
                     (None, Some(signal)) => format!("The agent ended (signal {signal})"),
@@ -1895,10 +1896,7 @@ fn item_bytes(item: &Item) -> usize {
                     Answer::Withdrawn => 0,
                 }
         }
-        Item::Gap { .. }
-        | Item::TurnStarted { .. }
-        | Item::TurnFinished { .. }
-        | Item::Exited { .. } => 0,
+        Item::Gap { .. } | Item::TurnStarted | Item::TurnFinished { .. } | Item::Exited { .. } => 0,
     }
 }
 
@@ -2021,8 +2019,10 @@ fn stop_words(reason: StopReason) -> &'static str {
 /// How a turn's end line is colored.
 fn stop_tone(reason: StopReason) -> Tone {
     match reason {
-        StopReason::EndTurn | StopReason::Cancelled => Tone::Dim,
-        StopReason::MaxTokens | StopReason::MaxTurnRequests => Tone::Warning,
+        StopReason::EndTurn => Tone::Dim,
+        StopReason::MaxTokens | StopReason::MaxTurnRequests | StopReason::Cancelled => {
+            Tone::Warning
+        }
         StopReason::Refusal | StopReason::Error => Tone::Error,
     }
 }
@@ -2037,8 +2037,13 @@ pub(crate) enum Mark {
     Prompt,
     /// The agent's reply (`●`).
     Reply,
-    /// A running tool call (`◐`).
-    Running,
+    /// Running and failed calls use both gutter cells so the disclosure remains visible.
+    Running {
+        open: bool,
+    },
+    Failed {
+        open: bool,
+    },
     /// A drawer, open (`▾`) or folded (`▸`).
     Fold {
         open: bool,
@@ -2050,13 +2055,16 @@ pub(crate) enum Mark {
 }
 
 impl Mark {
-    /// The gutter's glyph for this mark, one cell wide.
+    /// The mark fits the two-cell gutter independently of the length of the title.
     pub(crate) fn glyph(self) -> &'static str {
         match self {
             Mark::None => " ",
             Mark::Prompt => "›",
             Mark::Reply => "●",
-            Mark::Running => "◐",
+            Mark::Running { open: true } => "▾◔",
+            Mark::Running { open: false } => "▸◔",
+            Mark::Failed { open: true } => "▾×",
+            Mark::Failed { open: false } => "▸×",
             Mark::Fold { open: true } => "▾",
             Mark::Fold { open: false } => "▸",
             Mark::Answered => "✓",
@@ -2080,11 +2088,11 @@ pub(crate) enum Tone {
     Heading,
 }
 
-/// What kind of markdown block a row belongs to, for how the view sets it off: a heading is bold, a fenced code
-/// block's lines sit in a faint well. Every row outside a reply is [`Block::Text`].
+/// A sent prompt's lines and attachments share a band. Replies can have headings and code blocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Block {
     Text,
+    Prompt,
     Heading,
     Code,
 }
@@ -2125,7 +2133,7 @@ pub(crate) struct Row {
     pub(crate) prefix: &'static str,
     pub(crate) text: RowText,
     pub(crate) suffix: Option<(&'static str, Option<String>)>,
-    /// A dim stat drawn right-aligned.
+    /// A right-aligned stat, dim unless it reports a failure.
     pub(crate) stat: Option<String>,
     /// A separate label, omitted when the measurement is unavailable. It never moves a selection.
     pub(super) timing: Option<Timing>,
@@ -2133,7 +2141,7 @@ pub(crate) struct Row {
     pub(crate) drawer: Option<DrawerHead>,
     /// Drawn one gutter further in, as a drawer's body.
     pub(crate) indented: bool,
-    /// The markdown block the row is part of.
+    /// The block the row is part of.
     pub(crate) block: Block,
 }
 
@@ -2144,7 +2152,7 @@ pub(crate) struct DrawerHead {
     /// Stable across live layout changes, even when multiple items share this fold key.
     pub(crate) occurrence: u64,
     pub(crate) key: FoldKey,
-    /// Drawn open, its body showing; a running call's head draws no fold mark, so the mark alone does not say.
+    /// The choice the reader saw, even if a finish arrives before the click.
     pub(crate) open: bool,
 }
 
@@ -2301,6 +2309,42 @@ mod tests {
             turn: 1,
             stop_reason: StopReason::Cancelled,
             finished_at_ms,
+        }
+    }
+
+    /// Only rows the reader can see count as new output. A missing duration leaves no trace of
+    /// a normal end, but must never hide a cancellation, refusal, limit or error.
+    #[test]
+    fn turn_boundaries_only_draw_a_duration_or_an_exceptional_end() {
+        use StopReason::*;
+        for (reason, end, tone) in [
+            (EndTurn, None, None),
+            (EndTurn, Some(1010), Some(Tone::Dim)),
+            (MaxTokens, None, Some(Tone::Warning)),
+            (MaxTurnRequests, None, Some(Tone::Warning)),
+            (Cancelled, None, Some(Tone::Warning)),
+            (Refusal, None, Some(Tone::Error)),
+            (Error, None, Some(Tone::Error)),
+        ] {
+            let mut t = Transcript::default();
+            t.apply(DirectAgentOutput::TurnStarted {
+                turn: 1,
+                started_at_ms: 10,
+            });
+            assert!(t.rows().is_empty());
+            t.apply(DirectAgentOutput::TurnFinished {
+                turn: 1,
+                stop_reason: reason,
+                finished_at_ms: end,
+            });
+            let rows = t.rows();
+            assert_eq!(rows.len(), usize::from(tone.is_some()));
+            assert_eq!(rows.first().map(|row| row.tone), tone);
+            assert_eq!(
+                rows.first().and_then(|row| row.timing),
+                end.map(|_| Timing::Turn(Duration::from_secs(1)))
+            );
+            assert_eq!(t.fold_rows(), 0);
         }
     }
 
