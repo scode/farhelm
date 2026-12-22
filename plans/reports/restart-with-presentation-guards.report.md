@@ -68,3 +68,64 @@ None.
   the change. The rule was updated, and a test for an idle agent was added. A full second review was clean. It suggested
   naming two more of the new tests beside the rule, which was done and checked locally.
 - User-facing text review: skipped, because no text in the app changed.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since it branched, main had gained four related fixes that make questions wait
+until they are on screen: Replace's YOLO question (`plain-replace-yolo-presentation-wait`, #5939), suspending several
+marked sessions (`async-bulk-env-presentation-wait`, #5937), suspending a single session or a host
+(`async-stop-suspend-presentation-wait`, #5938), and any question that comes back after a refusal
+(`refused-fallible-prompt-presentation-wait`, #5941). Restart with can also ask the YOLO question, and the landing's
+review found that its wait and this plan's work together. The rebase had conflicts only in the triage records and the
+review queue's index, where each of these plans removes or adds its own entry. Nothing of main's was lost.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased change and was clean. It looked closely at the one rule this change edits
+(R-XRNS6), because the plan listed no rule change. Your decision of 2026-12-22 asks for that edit, and the new wording
+says what you decided and what the app does. A separate review read the code for presses that could now be ignored for
+good, or early ones that still get through. It found no press that stays ignored, and the one early press described
+under "Left for later".
+
+#### Fixes the landing made
+
+None.
+
+#### Left for later
+
+- **After a refused restart or replace, a very early press can send the same request again.** When the helm refuses a
+  Restart with or a Replace with, the launcher comes back with the reason. In Replace with, an Enter that arrives before
+  the launcher is on screen sends the replacement again. In Restart with, only a click that lands on the button in that
+  moment does. It repeats what you had already agreed to, with the same settings, so nothing unseen is sent, but you may
+  not have read the reason yet. This happened before this plan too. The landing monitor left it because it also changes
+  Replace with, which this plan did not cover, and no TODO entry or queued review item mentions it. The fix looks small:
+  forget what was shown when the launcher comes back. The reviewer found this by reading the code and did not try it.
+
+The executor's report otherwise still stands.
+
+#### Checks
+
+Checks run now, on Linux, on the rebased change (commit f3bcefcd).
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4837 passed and 4 were skipped
+  (run 3e992be5-5302-4531-acca-59a521585a9a). The skipped tests are ignored by design.
+- `python3 scripts/check-gui-goldens.py` for the scenes named after a restart, a replacement, a template or YOLO: all
+  still match their pictures (run b9812558-580c-49a4-9682-945557a2e94b).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py` and `python3 -B scripts/test-gui-agent.py`
+  passed.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's records are not edited, so they were left alone. This plan's entry is clean.
+
+Skipped:
+
+- The other pictures, because this plan changes nothing that is drawn.
+- The helm, supervisor and end-to-end tests, because only the desktop app changed.
+- A macOS run, because the landing's checks run on Linux only.
+- On-demand CI. Landing does not require it.
