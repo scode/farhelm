@@ -74,3 +74,59 @@ still pasted, as before; only the Enter is held back.
   when the upload finishes, as described above. I reworded the comment without another review, since no code or rule
   changed.
 - User-facing text review: skipped, because no text in the app changed.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since it branched, main had gained three plans' fixes: which failed agent a
+**Replace with** question covers (`replace-with-failed-run-pin`, #5945), the folder-trust help in Settings
+(`agent-trust-scope-disclosure`, #5946), and hidden characters in the recipe list (`settings-recipes-summary-escape`,
+#5947). It had also gained a longer time limit for fetching the agents' own records (#5949). None of them touches voice
+dictation or the terminal's handling of Enter.
+
+The rebase had conflicts in three places, and none was in code: the triage records, the review queue's index and the
+list of past specification decisions. Every plan's entry was kept.
+
+#### The landing's reviews
+
+A separate code review found no bugs. It checked every way a recording is sent, and what happens after Cancel, a tab or
+session switch, and a microphone failure.
+
+The spec review ran again on the rebased change and found one gap, which the landing fixed. If the microphone fails
+right after you send and you then resume the saved recording, the check starts over at your next Send, or when Farhelm
+sends the recording itself at the ten-minute limit. The executor's report describes this and a test covers it, but the
+voice dictation rule (R-D30DP) didn't mention it, and its literal wording ruled it out. The landing added one sentence
+to the rule's detail. The app's behavior did not change. A second, smaller spec review of that sentence was clean.
+
+So one line in the executor's report is no longer exact: the rule's summary is still the plan's text word for word, but
+its detail now has that extra sentence.
+
+The rest of the executor's report still stands.
+
+#### Checks
+
+Checks run now, on Linux, on the rebased change (commit 4758fbf3). The landing's own fix came after them and changed
+only the rule's text. `dprint check` on that file and `python3 -B scripts/spec-for check` ran again and passed.
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`, in two halves at the same time
+  on two boat sandboxes: 4861 passed in all (runs 626b164e-21b9-4179-9309-e861547e5176 and
+  cb3b713b-5c40-46d8-9c57-2d950059bb0b). The 4 other tests in the suite are ignored by design. The executor had run only
+  the voice tests.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed, on a third boat sandbox.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py` and `python3 -B scripts/test-gui-agent.py`
+  passed.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's records are not edited, so they were left alone. This plan's entry is clean.
+
+Skipped:
+
+- The reference pictures, because nothing the app draws changed.
+- The helm, supervisor and end-to-end tests, because only the desktop app changed.
+- A macOS run and a real recording, because the landing's checks run on Linux only. The executor didn't try one either,
+  so the fix has only been tested with a stand-in microphone.
+- On-demand CI. Landing does not require it.
