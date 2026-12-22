@@ -261,6 +261,15 @@ Reconcile the sticky header in `CONTRACT/direct-agents.md` and R-F20D9 with this
 motion in the running desktop pane. Hold back the first update, pause again after a thought and scroll a long command
 offscreen. A still image can't establish that the indicator keeps moving.
 
+### Redraw CPU on long conversations
+
+**2026-12-22 (added during `direct-agent-pinned-spinner` review).** Every 4 Hz redraw currently rebuilds the entire
+direct-agent conversation. Measurements during `direct-agent-pinned-spinner` (in an optimized build with debug checks
+on) put the main thread at 72% of a core at 400 entries and 98% at about 8,000 entries even without moving dots — which
+also forced the spinner down from 10 Hz to 4 Hz. Rendering a single conversation should not consume that much CPU. Keep
+this inside the effort so we design a real architectural fix for direct-agent conversation redraws later (preserving
+screen-reader accessibility rather than dropping it behind a naive cache wrapper).
+
 ### How to judge the result
 
 At planning, save fixed reference frames from Prompt, Thinking, Approval, Voice + approval, Failure, Edit and Reply. Use
@@ -1421,3 +1430,63 @@ to the maintainer before planning it.
 - **Decision (2026-12-21):** **Pause** (`Status: paused`) with no new TODOs. Every planned Antigravity piece of this
   effort is now on `main`; pause here so the maintainer can try the finished Antigravity (ACP) experience in real use
   and see what issues come up before moving on to direct Codex support.
+
+## Review of direct-agent-turn-layout
+
+- **Landed PRs:** [#5887](https://github.com/scode/farhelm/pull/5887/changes),
+  [#5888](https://github.com/scode/farhelm/pull/5888/changes),
+  [#5890](https://github.com/scode/farhelm/pull/5890/changes),
+  [#5893](https://github.com/scode/farhelm/pull/5893/changes).
+- **What was learned:** The redesigned direct-agent conversation pane establishes tinted prompt bands, distinct replies,
+  nested tool details, quiet handling of routine `session_info_update` notices, and compact approval/recording layouts
+  down to 720×560. Open tool rows still wrap titles at 60% width when paired with a short status (narrowed later by
+  `direct-agent-command-folding`), and the header spacing nit was superseded when `direct-agent-pinned-spinner` moved
+  the header above the editor.
+- **Decision (2026-12-22):** **Continue** (`Status: open`) with no new TODOs now. Let `direct-agent-reply-tables` finish
+  and land, then do the combined Mac walkthrough before planning direct Codex support.
+
+## Review of direct-agent-voice-prompts
+
+- **Landed PRs:** [#5895](https://github.com/scode/farhelm/pull/5895/changes),
+  [#5897](https://github.com/scode/farhelm/pull/5897/changes).
+- **What was learned:** Sent voice recordings now collapse into a single expandable row (revealing Farhelm's generated
+  instruction and the unshortened clickable audio path on open) while keeping user-typed text visible and preserving
+  recording metadata across queueing, retraction, recall, reconnect, and supervisor restart (protocol 112, checkpoint
+  format 6). Physical Mac microphone dictation remains for the combined walkthrough.
+- **Decision (2026-12-22):** **Continue** (`Status: open`) with no new TODOs now. Let `direct-agent-reply-tables` finish
+  and land, then include live Mac microphone dictation in the combined walkthrough.
+
+## Review of direct-agent-readable-replies
+
+- **Landed PRs:** [#5896](https://github.com/scode/farhelm/pull/5896/changes),
+  [#5898](https://github.com/scode/farhelm/pull/5898/changes).
+- **What was learned:** Replies now render Markdown quotes, italics, and labelled links with click-to-reveal disclosure
+  for shortened paths and mismatched destinations, while keeping opened voice-prompt paths unshortened. Folded tool
+  titles currently use a fixed 17-character path budget regardless of pane width, to be judged during the combined
+  walkthrough.
+- **Decision (2026-12-22):** **Continue** (`Status: open`) with no new TODOs now. Let `direct-agent-reply-tables` finish
+  and land, then evaluate the 17-character path shortening in the combined walkthrough.
+
+## Review of direct-agent-command-folding
+
+- **Landed PRs:** [#5915](https://github.com/scode/farhelm/pull/5915/changes).
+- **What was learned:** Completed Antigravity commands now fold automatically to one line with line count,
+  `exit unknown`, and duration (no success mark), leaving running, failed, cancelled, incomplete, and user-rejected
+  commands open and exposing tool status to screen readers.
+- **Decision (2026-12-22):** **Continue** (`Status: open`) with no new TODOs now. Let `direct-agent-reply-tables` finish
+  and land, then check completed, failed, and rejected commands in the combined walkthrough.
+
+## Review of direct-agent-pinned-spinner
+
+- **Landed PRs:** [#5916](https://github.com/scode/farhelm/pull/5916/changes),
+  [#5918](https://github.com/scode/farhelm/pull/5918/changes),
+  [#5919](https://github.com/scode/farhelm/pull/5919/changes).
+- **What was learned:** One compact line pinned above the editor replaces the top turn header and `Agent ready` row with
+  a 4 Hz moving dot spinner from Enter (`Sending`) through quiet stretches, steady amber waiting on approvals, and fixes
+  for waiting-between-turns, permanent disconnect clocks, and hidden-tab redraws. Measurements showed that every 4 Hz
+  redraw rebuilds the entire direct-agent conversation (72% of a core at 400 entries and 98% at about 8,000 entries even
+  without dots in an optimized build with debug checks on), forcing the spinner down from 10 Hz to 4 Hz and exposing a
+  real architectural redraw problem that needs a dedicated fix.
+- **Decision (2026-12-22):** **Continue** (`Status: open`) with no new TODOs now. Incorporate the direct-agent
+  conversation redraw CPU problem into this effort to design an architectural fix later, let `direct-agent-reply-tables`
+  finish and land, and then do the combined Mac walkthrough before planning direct Codex support.

@@ -251,6 +251,10 @@ cleanly on their own.
   Credentials (updating links that point there), surfacing the provider-neutral environment preferences from Step 1c,
   and updating the welcome card. Keep Settings account/key plumbing and config-bundle secret handling
   provider-extensible.
+- **Avoid noisy SSH key creation warnings in Add host (added during `sandbox-create-flows` review, 2026-12-22).** Add
+  host currently warns on Continue and Re-run that Farhelm may create its SSH key and require registering a new one even
+  when Farhelm already knows the key exists. Stop showing that warning as if a new key might be created when the key is
+  already present.
 
 ### Wave 5 — Credentials (completes v1)
 
@@ -394,3 +398,46 @@ if the recipe editor layout is already clear).
   under `## Review of sidebar-delete-error-reason`:
   - **Wave 2: base idle auto-suspend on the agent, not extra shell-tab child processes.** (`## Plan follow-ups`,
     independent of the other Wave 2 plans.)
+
+## Review of sandbox-idle-shells
+
+- **Landed PRs:** [#5879](https://github.com/scode/farhelm/pull/5879/changes).
+- **What was learned:** Connected idle auto-suspend on standalone and session-owned Tensorlake sandboxes now ignores
+  commands running in extra shell tabs and drops supervisor shell-tab child-process sampling (protocol 111), while
+  keeping typing in those tabs as activity and warning in Settings → Hosts that commands in extra shell tabs can pause
+  until Resume. The change stayed cleanly isolated from the Wave 2 recipe and consent work.
+- **Decision (2026-12-22):** **Approval alone** (`Status: open`, no new TODOs added yet while `recipe-place-readiness`
+  remains open for review and `recipe-maintenance` lands).
+
+## Review of environment-create-consent
+
+- **Landed PRs:** [#5892](https://github.com/scode/farhelm/pull/5892/changes).
+- **What was learned:** Provider-neutral proposed-work projection and creation-time resource binding now disclose
+  potential billed temporary sandboxes (including expired snapshot preparation, plus builds in Add host and Copy plan)
+  and enforce approved resource limits across launcher drafts, retries, and agent approvals.
+- **Decision (2026-12-22):** **Approval alone** (`Status: open`, no new TODOs added yet while `recipe-place-readiness`
+  remains open for review and `recipe-maintenance` lands).
+
+## Review of sandbox-create-flows
+
+- **Landed PRs:** [#5899](https://github.com/scode/farhelm/pull/5899/changes).
+- **What was learned:** Add host and New sandbox now share consistent disclosures for recipe, resources, billed work,
+  pricing, connected and disconnected idle limits, and deletion responsibility, warn before SSH key creation on Continue
+  and Re-run, and reveal scrolled-away confirmation buttons before accepting Enter or Space. Review noted that Add host
+  still shows the SSH key creation warning even when Farhelm already knows the key exists; that cleanup was folded into
+  Wave 4 of this brief.
+- **Decision (2026-12-22):** **Approval alone** (`Status: open`, no new TODOs added yet while `recipe-place-readiness`
+  remains open for review and `recipe-maintenance` lands). Incorporate the Add host SSH key warning cleanup into this
+  effort brief.
+
+## Review of launcher-recipe-build
+
+- **Landed PRs:** [#5901](https://github.com/scode/farhelm/pull/5901/changes),
+  [#5904](https://github.com/scode/farhelm/pull/5904/changes),
+  [#5905](https://github.com/scode/farhelm/pull/5905/changes).
+- **What was learned:** New sandbox now exposes explicit billed Build snapshot and Retry buttons on unbuilt recipes
+  using the per-place readiness model (reusing a just-finished build instead of paying twice, keeping the draft intact,
+  and linking to Settings when Farhelm's SSH key is missing), Settings → Recipes disables build buttons without a
+  readable SSH key, and snapshot preparation is surfaced before and during launch with elapsed time and reason.
+- **Decision (2026-12-22):** **Approval alone** (`Status: open`, no new TODOs added yet while `recipe-place-readiness`
+  remains open for review and `recipe-maintenance` lands).
