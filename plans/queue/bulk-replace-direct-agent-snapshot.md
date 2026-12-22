@@ -251,3 +251,48 @@ checks.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-22 (claim a95385).
+
+### What this was about
+
+Replacing several sessions at once ("bulk Replace") starts a new session for each selected one and deletes the old one.
+It must refuse a session whose agent still has a conversation to resume, because deleting the session loses the way back
+to that conversation.
+
+For an agent Farhelm runs directly, without a terminal (today only Antigravity (ACP)), that check looked at the agent's
+state several times in a row. If the agent named its conversation and then exited around those looks, Farhelm could see
+an ended session with nothing to resume, and delete it. The window is a fraction of a second. A code review found it; no
+report of it happening is known.
+
+Triage decided to fix this by looking once, and set a limit: stop and ask if the code, tests and docs come to more than
+about 100 changed lines.
+
+### What is built
+
+The fix is complete in one draft PR (#5967) and has passed its code review and its check against the product rules. Bulk
+Replace now takes a single look at the agent and decides from that. A new test covers an ended agent whose conversation
+was never saved: it fails on the old check and passes on the new one. No test reproduces the exact timing. The 459
+related tests that were run all pass.
+
+One behavior is stricter than before. If an agent has ended and the last thing Farhelm heard from it names a
+conversation that was never saved, bulk Replace now refuses that session. The user can still replace it on its own,
+which gives up that conversation. Restart works only if Farhelm manages to save the conversation when it tries again;
+otherwise it is refused too, as it was before this change.
+
+### The question
+
+Counting code, tests, comments and spec metadata, the change adds 149 lines and removes 46, over the limit of about 100.
+That leaves out the changelog note and the triage and review-queue records, which the limit excludes, so GitHub shows
+more. Is that acceptable?
+
+- **Land it as it is (recommended).** The extra lines add no new feature. They come from letting the session list and
+  bulk Replace build a session's row with the same code, and from tests and comments. The cost is a larger change to the
+  code that builds every session's row in the list, which the existing tests cover.
+- **Ask for a smaller version.** Bulk Replace would decide from one look, but build the row it compares from a second
+  one. That departs from the single look triage asked for, since the two can again describe different moments. The code
+  reviewer found no version well under the limit that still does what triage asked. The size of this version has not
+  been worked out.
+- **Drop it.** The rare loss described above stays possible.
