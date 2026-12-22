@@ -83,12 +83,6 @@ consequences.
   sandbox CPU/memory/disk size and conditional billed snapshot preparation that `Allow` authorizes (`R-623VR`,
   `R-VC2HW`; `possible_cover`: `R-GHTWC`; borderline `highest`/`high`).
 
-- [`trailing-launcher-creation-question-reads-live-state.md`](trailing-launcher-creation-question-reads-live-state.md) —
-  `Launcher::hold_for_creation_question` (`launcher/view/sandbox_question.rs:84-150`, and
-  `hook_question::continue_launch`) reads live `Collection::Recipes` and `Collection::RecipePlaces` at press time
-  instead of a shown-frame snapshot (`R-DT3YT`, `R-TS3VJ`), letting a skipped Launch silently create a larger billed
-  sandbox than the pressed frame displayed (borderline `highest`/`high`).
-
 - [`trailing-add-host-skip-ignores-displayed-size.md`](trailing-add-host-skip-ignores-displayed-size.md) —
   `TensorlakeForm::planned` (`hosts/add/tensorlake.rs:430-460`) auto-submits `SetupConsent::Skipped` without checking
   that `plan.creation.resources` matches the recipe summary size displayed when Continue was pressed (`R-DT3YT`,

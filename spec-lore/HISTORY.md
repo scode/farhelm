@@ -19,6 +19,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   identity, so they would have gone to whichever machine answered at that destination first. The import question counts
   only the tunnels that get installed; source: triage outcome
   `trailing-import-colliding-ssh-host-keeps-grants-and-creds.md`
+- 2026-12-22 (R-H5QV0): the maintainer chose that "Create Tensorlake sandboxes without asking" authorizes launching the
+  chosen recipe at its current saved size, even when that size changed after the launcher last showed it. The trailing
+  review had proposed refusing or asking again in that case. In the same answer the maintainer chose to show the size on
+  agents' approval cards, where the Allow is the only confirmation; source: triage outcome
+  `trailing-launcher-creation-question-reads-live-state.md` (Q10)
 - 2026-12-22 (R-ZASES): the maintainer chose to correct the folder-trust help in Settings and to pin what it must
   disclose. A plain-language rewrite had shortened it to say that restarting a session keeps its trust choice and that
   sandbox sessions trust their folder. Restart with and sandboxes created with Add host follow the switch, so both were

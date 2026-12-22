@@ -114,7 +114,9 @@ launch: YOLO answer binding and what every create carries.
   displayed sandbox CPU, memory and disk. The helm refuses missing or mismatched scope before registration or provider
   work. A session answer permits conditional preparation within the disclosed resources and never a missing software
   build.
-- R-EPZTY: Unconfirmed container launches and launches under the Tensorlake skip setting send no size.
+- R-EPZTY: Unconfirmed container launches and launches that skip the sandbox question under the Tensorlake skip setting
+  send no confirmed size; enabling that setting authorizes a skipped launch to create from the chosen recipe at its
+  current saved size at admission without pinning a pre-press preview (detail).
 - R-VKBN0: The full raw initial prompt is sent by one body builder for every kind of create.
 - R-EY9J7: The initial prompt never enters `LaunchSelection`, `SessionLaunch` or recent history, and Restart controls
   have no prompt.
@@ -186,7 +188,13 @@ review
 
 ### R-EPZTY: When no size is sent
 
-The skip setting is **Create Tensorlake sandboxes without asking**.
+The skip setting is **Create Tensorlake sandboxes without asking**. For a launch that skips the question under it, the
+launcher reads the live recipe state at submission rather than pinning a preview from before the press, and the helm
+creates at the size saved when it admits the launch (R-H5QV0). Turning the switch on authorizes that with no per-launch
+size confirmation, so acting on what was shown (R-DT3YT) does not tie the launch to the size last shown. That includes a
+launch that continues after an inline hook-setup question, whose destination check (R-5BEXS, R-ZZS4P) pins the recipe
+and the place, not the size. A launch that still asks while the switch is on sends the size its question showed
+(R-G1BPM).
 
 enforced_by: review
 
