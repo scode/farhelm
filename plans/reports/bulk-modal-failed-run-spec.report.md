@@ -57,3 +57,59 @@ Farhelm behaves exactly as before.
 - Spec-compliance review: reviewed clean at the final wording. Only the archived triage record changed afterwards, to
   add the PR link.
 - User-facing text review: skipped, because no text in the app changed.
+
+### Landing
+
+#### What else landed
+
+This plan landed in the same round as the Trash focus fix (`trash-delete-focus-guard`, #5950), directly below it. Since
+it branched, main had gained one other fix, for typing right after a voice prompt is sent (`terminal-voice-drain-guard`,
+#5948). Neither touches the bulk questions or their rules.
+
+The rebase had one conflict, in the archive of triage decisions. Every plan's entry was kept.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased change and was clean. It confirmed that all three questions behave as the rules
+now say, that your triage answer and the plan cover the change, and that nothing else landing in this round affects it.
+The landing made no fixes to this plan.
+
+The executor's report still stands.
+
+#### Checks
+
+Checks run now, on Linux, on the round's two plans together (commit abf6cd12). The landing's fix to the Trash dialog
+came after them, and what was run again for it (commit 253f08ee) is listed below.
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`, in two halves at the same time
+  on two boat sandboxes: 4866 passed in all (runs a0bd9de5-5db4-4c7d-a18d-d0f7eab682fa and
+  8548458b-eb64-459c-a4a4-5305cdaf336c). The 4 other tests in the suite are ignored by design.
+- `python3 scripts/check-gui-goldens.py` for every Trash scene: all still match their pictures (run
+  ba82f79b-cac2-4ac1-85ca-63a028156ce1).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed, on a third boat sandbox.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py` and `python3 -B scripts/test-gui-agent.py`
+  passed.
+
+Run again after the landing's fix:
+
+- The Trash tests, the new one included, with the same `cargo nextest` command and the filter `test(trash)`, on a boat
+  sandbox: 68 passed (run d7e3e56c-3501-4c13-8539-183971db9193). With the fix taken out, the new test fails, as it
+  should (run 1e911b1f-b21d-4734-842e-5e8ab39fa463).
+- The workspace clippy command, formatting, the check for fixed sleeps in tests and `scripts/spec-for check`: passed.
+- The Trash pictures, one of which shows the dialog after a host with an open question is removed: all still match (run
+  161669d4-991a-4089-b5a0-3dbf7c33b2c1).
+- Not run again: the rest of the suite, because the fix is one line that only matters when a Trash question disappears
+  by itself.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's records are not edited, so they were left alone. This round's entries are clean.
+
+Skipped:
+
+- The helm, supervisor and end-to-end tests, because the round's only code change is in the desktop app's Trash dialog.
+- A macOS run, because the landing's checks run on Linux only. The Trash tests switch on the macOS click behavior
+  directly.
+- On-demand CI. Landing does not require it.
