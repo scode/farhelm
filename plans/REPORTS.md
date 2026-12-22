@@ -4,3 +4,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`skip-confirmations-help-single`](reports/skip-confirmations-help-single.report.md) landed 2026-12-22 in #5943: Restore the word 'single' in skip_session_confirmations_help so Settings accurately states that deleting a single session with open terminal tabs still asks.
 - [`terminal-non-left-outside-press-cancel`](reports/terminal-non-left-outside-press-cancel.report.md) landed 2026-12-22 in #5966: Add window-level non-left MouseUp and capture outside MouseDown cancellation inside AttachedTerminal's canvas listener and document the single-undisturbed-gesture rule.
+- [`osc8-file-disclosure-presentation-wait`](reports/osc8-file-disclosure-presentation-wait.report.md) landed 2026-12-22 in #5965: Remove the tunnel_hint-only opt-out from disclosure::witnessed so OSC 8 hyperlink and file disclosures also wait for a presented frame, and update R-7RPY1, R-M5XPE, R-PZMVY, and R-E8249.
