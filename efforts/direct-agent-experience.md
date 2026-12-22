@@ -7,6 +7,9 @@ with Antigravity (ACP). Once the basic experience works there, add direct Codex 
 existing terminal modes available. Claude Code informs design decisions only. A direct Claude Code integration and child
 conversation history are out of scope.
 
+See the [direct Codex design](#direct-codex-design-ahead-of-the-ui-refresh) for the proposed integration and the checks
+to repeat after the visual redesign.
+
 Use [the animated turn](https://snippets.scode.org/s/agent-turn/) as the visual target for the direct-agent pane. The
 decisions here take precedence over the demo. Keep pinned children deferred on Antigravity and omit child history. The
 recording, example agents and timings are illustrative.
@@ -177,6 +180,531 @@ reconnect. Check that a reader can tell what is current and what needs attention
 Resolve material gaps with the maintainer before calling the experience ready. Then plan direct Codex launch,
 interaction and recovery against the documented app-server interface, followed by the richer activity it can supply.
 Revisit the split once the shared surface exists. Do not require Antigravity to match Codex.
+
+## Direct Codex design ahead of the UI refresh
+
+**2026-12-21.** The maintainer wants this design work in parallel with the visual redesign. Keep the implementation out
+of the queue until we've seen that work together. This section is a proposal for later planning. It neither changes the
+product contract nor assigns work to an existing plan.
+
+Decisions from the maintainer:
+
+- Use the host's normal Codex setup. Defer sign-in and OAuth work in Farhelm.
+- Enter steers an active turn immediately. The same turn and elapsed clock continue.
+- Guarded keeps terminal Codex's automatic reviewer. Offer human review separately.
+- Support a new conversation, explicit resume by thread ID (including ordinary Codex conversations), and Restart. No
+  thread browser. The earlier limits on child history, generated summaries and undocumented interfaces stand.
+- Verify and use the documented experimental opt-in for manual review. Decline unclear grants.
+- Warn and ask before resuming a thread with an active goal.
+- While showing Waiting, protect confirmed background work from idle suspension and unconfirmed Restart.
+
+The parts most likely to change the scope are [startup and project trust](#launch-and-authority),
+[resume and goal consent](#opening-the-connection), [approval details](#requests-that-need-a-person) and
+[which children we can see](#pinned-subagents-without-child-history). Settle those before promising parity with terminal
+Codex. The [turn walkthrough](#one-turn-from-the-editor-to-completion) and
+[recovery cases](#reconnection-cancellation-and-replacement) describe what the shared surface needs.
+
+### Evidence and what still needs proving
+
+Use the [app-server guide](https://learn.chatgpt.com/docs/app-server) for behavior and the CLI's published schema for
+message shapes. At capture, `codex --version` was 0.179.0. Its default `codex app-server generate-json-schema` bundle
+matched the
+[release schema](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json)
+byte for byte. The
+[release notes for the protocol](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/app-server/README.md) cover
+live resume, managed approvals, trust and provider admission. Also check the
+[configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference) and
+[CLI releases](https://github.com/openai/codex/releases).
+
+I compared the default schemas at 0.174.0, 0.177.4 and 0.179.0. They agree on the presence of `expectedTurnId`,
+`clientUserMessageId`, `excludeTurns`, child parent IDs, both collaboration item types and `localAudio`. That's a sample
+across the support window (R-J5SR4), not proof of runtime delivery. Refresh it when planning. Generate again with
+`--experimental` to identify gated fields. The CLI calls app-server experimental even though the interface is
+documented. Default to `experimentalApi: false` except on verified manual-review connections. A generated type can still
+carry an explicit experimental warning. Don't depend on it to make an ordinary session safe.
+
+In particular, on 0.179.0 the default command approval schema omits `availableDecisions` and `additionalPermissions`,
+even though the rolling guide discusses them. Child filters on `thread/list`, named permission profiles on start,
+forcing history mode, collaboration-mode selection and managed human checkpoints also need special treatment. A field in
+a newer build doesn't establish that an older build sends it. If a documented action can't be represented faithfully,
+refuse that action and explain why. Don't parse an error sentence, output, display name, process listing or vendor
+database to fill in the missing fact.
+
+### What owns what
+
+Keep terminal Codex intact. Add a distinct experimental structured launch, proposed as **Codex (direct)** with
+`codex-direct` as its machine name. The existing `codex` selector still means the terminal. The user can have both open.
+They share model families and the Codex mark. They don't share a running agent, a transcript or a way of finding a
+conversation.
+
+| Owner                                                           | Work to plan                                                                                                                                                                                                                                                               |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `farhelm-proto` launch, launcher, session launch and agent kind | Add distinct durable launch and runtime identities. Update every exhaustive decision, built-in list, labels, capability, permission and model mapping. Old serialized Codex still means terminal. Validate new requests at both ends.                                      |
+| Helm launch composition and agent requests                      | Resolve host, directory, checkout, wrapper, environment, permission and model choices once. Show the resolved values on the agent approval card. Keep host policy and authorization on the helm.                                                                           |
+| Supervisor `agent_kind`, launch shim and service core           | Select a direct driver, construct the child and adopt it on supervisor restart. Keep the host process, launch generation, cleanup and session store authoritative. No screen reader, terminal injection, report pin, vendor-file locator or Farhelm-installed Codex hooks. |
+| Supervisor `direct_agent`                                       | Add a sibling of the ACP driver behind `DirectAgentDriver`. Wire both `new_driver` and `restore_driver`. The driver consumes lines, viewer actions and supplied time and produces effects. No network or filesystem work in the reducer.                                   |
+| Existing agent host and direct runtime                          | One private stdio child per session. Keep pipes, process ownership, journal, input positions, checkpoint writes, bounded transcript, status and viewer fan-out. No new agent-host wire or shared daemon assumed.                                                           |
+| Direct stream and desktop                                       | Project typed items, controls, pending decisions and children into the existing pane. Preserve the terminal tab beside it, selection, copying, accessibility and key handling. Keep vendor JSON out of the GUI.                                                            |
+
+Inventory all decisions reachable from `LaunchHarness::AntigravityAcp` **and** terminal Codex. The former finds
+direct-only assumptions, the latter finds Codex-specific features a new variant could silently lose. Check
+`crates/farhelm-supervisor/src/agent_kind/mod.rs` for the ownership map (R-48XTJ). Include launch search, keyboard
+shortcuts, held selections, recents, templates, quick launches, settings, defaults, model refresh, marks, tooltips,
+experimental notices and help. Exercise CLI list, create, initial prompt, `--conversation`, info, clone, inherited
+spawn, Restart with, Replace, stop, delete and notifications. Remove hardcoded Antigravity wording from shared direct
+surfaces. A command template can't declare a direct harness (R-YHNGN). Keep `farhelm agent prompt` disabled.
+
+Check provisioning for local, SSH, sandbox and container destinations. Reuse the Codex installation, version and
+endpoint policy. Don't require ACP, a second binary or a desktop-local Codex on behalf of a remote host. Shell tabs
+remain ordinary PTYs. Preserve managed checkout setup, branch choice, launch approval, environment billing consent,
+inheritance and idle suspension. A running turn, unanswered request or known active child must participate in the same
+host lifecycle decisions as other work. Check those decisions separately from UI status.
+
+### Launch and authority
+
+1. Resolve the same session cwd, login environment, session variables, executable and wrapper prefix as a structured
+   Codex launch. Preserve the destination's trust decision on every path (R-3WWNF, R-ZTZX0). A user asking to resume an
+   ID grants no additional trust.
+2. Target `codex --no-daemon app-server --listen stdio://` under that wrapper (R-RA9ED). No PTY, shared socket, remote
+   app-server, arbitrary Custom flags or terminal resume arguments. Keep setup output off protocol stdout. Verify flag
+   placement, paths with spaces, wrapper failures, cleanup on stop and no orphaned commands.
+3. Prefer explicit documented start/resume fields for policy, cwd and model. Don't copy terminal hook/trust-bypass
+   flags. Resolve trust and endpoint configuration **before** opening the thread. Check whether startup needs the
+   existing per-launch profile (R-T7RS3) for provider definitions or project trust. A thread override applied after
+   project configuration loads is too late to protect startup. If needed, reuse the shim's probed home, private
+   generation-specific file, atomic write and cleanup. The wrapper may run twice. Don't edit user config or depend on a
+   guessed home. Confirm app-server actually honors the profile across the supported versions before relying on it.
+4. Test in fresh isolated homes with an untrusted project, a trusted project overriding settings, symlinked cwd,
+   worktree, project hooks and managed requirements. The release guide's no-marker trust exception doesn't promise that
+   starting inside a repository leaves trust unchanged. Verify both loaded settings **and** lasting side effects. Do not
+   silently trust a checkout, suppress vendor checks or run a project hook before permission. If there is no supported
+   way to honor the destination policy, block that launch path and bring the choice back.
+5. For a configured Farhelm endpoint, preserve provider ID `farhelm`, tokenless behavior and the existing
+   environment-only bearer reference. Never put a token into argv, a protocol trace, profile, error or snapshot. The
+   rolling guide describes a mismatch error when the configured provider differs. The release README says the saved
+   provider wins over the default. Before resuming, compare the provider from `thread/read` with the one the launch
+   intends. Refuse a difference and name both. Check the result too. A provider mismatch, missing definition or policy
+   conflict is a visible refusal. Never send the user's prompt through another provider to make resume work. Matching
+   provider IDs alone don't prove matching endpoint URLs. Check project overrides and provider precedence without
+   sending data to a fallback. Distinguish `modelProviderMismatch`, `modelProviderNotConfigured` and
+   `modelProviderPolicyConflict` by structured error data. A bare `-32600` doesn't identify any of them.
+6. Respect the existing instruction pointer switch, blocked-agent instruction, user-provided extras and their order
+   (R-ANJE2, R-035YF). Investigate `developerInstructions` at start and resume. Preserve existing developer and project
+   instructions. Never replace `baseInstructions`, impersonate a user or synthesize an extra first prompt. Establish
+   documented composition and persistence across Restart and clear. A field accepting a string doesn't prove append
+   semantics. If we cannot add the pointer without replacing instructions, raise that before planning.
+7. Codex owns sign-in and credentials on the destination. Use the normal authenticated installation or configured API
+   provider. If needed, `account/read` with `refreshToken: false` distinguishes missing required OpenAI authentication
+   from a provider requiring none. Don't require a ChatGPT account for a custom endpoint. Keep identity and token
+   details out of the transcript. On expiry, stop sending, preserve the draft and explain where to authenticate and how
+   to retry. No Farhelm login, token import, refresh service, OAuth callback, credential forwarding or home sync. A new
+   sandbox doesn't inherit a desktop subscription. Recheck the guide's **Auth endpoints** restrictions for the intended
+   distribution and deployment before shipping. An existing login doesn't settle permission for a new client, commercial
+   product or hosted service.
+
+### Opening the connection
+
+Speak newline-delimited UTF-8 JSON over the child pipes, using the app-server envelope without ACP's `jsonrpc` member.
+Send one `initialize` with honest client name, title and Farhelm version. Select `capabilities.experimentalApi` once by
+reviewer mode. Keep attestation off. Wait for the matching result, send `initialized`, then issue requests. A connection
+is a new process stream, not every viewer attach. Never initialize a still-running process again on supervisor adoption.
+
+Keep client request IDs distinct from the server's request namespace, even when both sides choose 1. Preserve string
+versus numeric IDs. Keep a bounded table of outstanding methods, targets and generations. A reply consumes exactly one
+entry. Notifications have no id. Process server requests while awaiting replies. Unknown notifications don't change
+authority. Unknown requests get an appropriate error. Reject ambiguous envelopes and invalid IDs. Avoid unbounded
+logging of stdout, stderr, tool payloads and configuration. Bound each wait for a protocol answer, with separate
+treatment for a human decision and a long-running turn. The driver has no clock of its own. Check runtime wakeups for
+deadlines even when stdout is silent. A timeout on a mutation is an unknown outcome, never a retry cue.
+
+| Operation        | Request and result                                                                                                                                                                                                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| New              | `thread/start` with `ephemeral: false`, cwd and launch settings. Validate the returned thread, policy and provider before accepting input. Capture the root from the correlated response. A `thread/started` notification alone can name a child.                                                       |
+| Named start      | Validate bounded opaque thread ID. Read the requested thread's metadata, then `thread/resume` with that ID and `excludeTurns: true`. Reject a different identity, wrong host context, incompatible cwd, child or ephemeral thread. No browsing, latest-thread guessing, fork, path or supplied history. |
+| Restart          | Use the captured root in a fresh process, same cwd and kind. Follow the existing confirmation and failed-start rules. Restart with may change launch choices. Plain Restart preserves settled choices. No replay of an initial prompt.                                                                  |
+| Reattach         | Serve Farhelm's bounded snapshot, `ReplayComplete`, then live updates. No Codex resume, new prompt, command rerun or fresh timestamp.                                                                                                                                                                   |
+| Replace or clone | Follow the existing fresh-launch and confirmation rules. Don't reuse a conversation just because model, host or directory matches. Deleting a Farhelm session never issues `thread/delete` or archives Codex history.                                                                                   |
+
+Use `thread.id`, never `sessionId` (shared across a tree), `forkedFromId`, a rollout path, title or `turn.id`. Keep
+Farhelm's own session and launch generation separate. Honor the 128-byte opening ID limit. A new thread can exist before
+there's a persisted conversation to resume. The release README explicitly says an unused thread may not survive restart.
+Neither a live `thread/read` nor `ephemeral: false` establishes persistence. Distinguish an active binding from Restart
+eligibility. Refuse missing or ambiguous identities. No silent fresh start. Check for a known live owner before allowing
+a second writer, including terminal Codex. The protocol gives no general cross-process lock. Explain the limitation for
+an external client editing the same conversation.
+
+Before named resume or Restart, use `thread/goal/get` on the requested ID. The release documents automatic goal turns.
+It doesn't guarantee what cold resume does with one. On an active goal warn that work and spending may resume before the
+first prompt. Ask on the owning helm, including on an agent-initiated launch. Bind consent to the host, thread, goal and
+current launch. Recheck after the user answers. A changed goal requires a fresh decision. Declining leaves the current
+session intact. Don't mutate the goal. Verify that a metadata-only check works before resume, including before stopping
+an existing run. If it doesn't, propose a warning and confirmation for unknown goal state before enabling that path. A
+read followed by resume can't exclude an outside writer.
+
+### Permission choices before the first prompt
+
+Keep the helm's existing policy for who may launch with fewer protections, confirmation banners, remembered choices,
+template overrides, clone and Restart with. Propose a separate **reviewer choice within Guarded** rather than treating
+manual review as Custom or YOLO. Carry it through persisted launch, preview, approval and settings. Use the same RPC
+controls on new, resume and clear.
+
+| Choice                     | `approvalPolicy` | `approvalsReviewer`          | `sandbox`            |
+| -------------------------- | ---------------- | ---------------------------- | -------------------- |
+| Guarded (default)          | `on-request`     | `auto_review`                | `workspace-write`    |
+| Guarded with human review  | `on-request`     | `user`                       | `workspace-write`    |
+| Explicitly authorized YOLO | `never`          | No automatic reviewer needed | `danger-full-access` |
+
+Manual review means a human answers the requests Codex raises. It doesn't imply asking for every read or write. Farhelm
+must never implement auto-review by approving requests itself. Project trust, sandbox access and reviewer selection are
+separate. Check effective `approvalPolicy`, `approvalsReviewer` and the full returned `sandbox` (including writable
+roots and network) against allowed settings. Validate `thread/settings/updated` as well. A named profile, external
+sandbox or legacy projection which can't establish the intended protection needs a specific decision. No falling back
+from automatic review to manual or vice versa without telling the user. On unexpected widening, withhold prompts and
+grants, latch the unrestricted warning where applicable and contain active work. An interruption request alone doesn't
+establish containment. Reconcile with R-3CZP5 and host approval rules before enabling the path. A managed denial must
+never be bypassed.
+
+While automatic review runs keep the item pending. It doesn't need the user's attention. The release schema marks both
+`item/autoApprovalReview/started` and `item/autoApprovalReview/completed` unstable. Don't require them or infer a
+reviewer from silence. Show an explicit decline separately from command failure and keep it open. Use a supplied,
+displayable reason when available. Keep warnings and strict review requirements visible. Offer to steer or Restart with
+manual review. Don't replay the command or call `thread/approveGuardianDeniedAction`. An interrupted turn can be the
+result of repeated denials even without a separate error event. Name the cause only on explicit evidence such as
+`tooManyDenials`. Don't label every interruption a user cancellation.
+
+### Models, effort and other controls
+
+Use the helm's Codex catalog for launcher names, family resolution, stale templates, agent CLI and validation. Don't
+silently replace it with whatever a remote host reports (R-N4N6K). After initialize, page `model/list` for the selected
+provider. Check advertised visibility, model wire name, supported reasoning efforts, defaults and input modalities.
+Distinguish catalog aliases, model IDs and the value accepted by `turn/start`. Keep the provider default when the launch
+selection is blank. A missing list mustn't make a valid default-only provider unusable. Surface a named choice that the
+provider rejects or replaces. Never guess capabilities from a model name.
+
+Use `thread/start` or `thread/resume` for the model. There is no top-level effort field there. Test the documented
+configuration key `model_reasoning_effort` and check returned `reasoningEffort`. The supported turn overrides are
+`model` and `effort`. They set future defaults. Don't send them on a steer. Treat `/model` and `/effort` changes without
+a documented immediate settings RPC as explicit **next turn** choices. Show pending separately from active, retain
+through queueing, settle from confirmed thread settings, handle `model/rerouted` separately and don't persist an
+optimistic choice as accepted. If a change cannot be confirmed, show that and preserve the last settled state. Check
+what happens to a pending selection on rejection, restart, retraction and clear. Reconcile the timing of acceptance with
+R-A6JEC. Don't start a dummy turn just to change a setting.
+
+Keep Farhelm's slash menu and its origin labels. Don't advertise terminal slash commands as app-server commands.
+`thread/compact/start` is a candidate for an explicit compact action later. Compaction preserves the thread. Skills may
+eventually use `skills/list` and typed skill input. Defer skill browsing, shell escape, review mode launch, fork,
+rollback, thread management, goals, plugins, MCP setup, account screens and service-tier controls. Surface meaningful
+events from configured tools even without controls for managing them. Don't expose arbitrary `command/exec`, `fs/*` or
+configuration writes through a remote agent message.
+
+### One turn from the editor to completion
+
+Keep the existing queue at the host. Extend the boolean `SessionMeta.mid_turn_prompts` into a behavior the client can
+display and the driver enforces. There are three distinct cases: wait for the turn, split at a prompt (Antigravity
+today), or steer in place. R-ATSYP and R-S4ME6 need a Codex exception. Don't change the other two.
+
+1. Accept a launch prompt once after configuration. On ordinary Enter while idle, send `turn/start` with the root ID and
+   ordered `input`. Correlate the returned turn and `turn/started` regardless of order. Start one display turn, never
+   two. A pending start serializes later submissions until the actual ID is known.
+2. While running, Enter immediately sends `turn/steer` with `expectedTurnId` equal to the active turn. The returned
+   `turnId` must match. Echo one user message inside the same turn. Keep tools, plan, cancellation target and clock.
+   Serialize rapid steers in submission order. No new `turn/started` is expected.
+3. Offer an explicit **Queue** action. Keep one host queue with two delivery intents. Keep order within each. Explicitly
+   queued work stays queued across steers. A steer is intentionally earlier than that queued work. A submission intended
+   for a particular turn must never silently land in its successor. Show whether input is sending, held for the next
+   turn, accepted or rejected.
+4. Use `clientUserMessageId` to correlate `userMessage.clientId` where supplied. Check its echo on start, steer, history
+   and reconnect. It isn't an idempotency guarantee. A stale steer may race completion. On definite rejection keep the
+   text and attachments recoverable with an explicit send-as-new-turn choice. On unknown delivery warn and reconcile.
+   Don't resend or match on text. Two identical prompts are legitimate.
+5. Escape on an empty editor retracts the newest still-queued prompt first. Respect draft, menu, IME, dictation,
+   keyboard repeat and Ctrl+C rules. With no queued prompt send one `turn/interrupt` for the exact active pair. If the
+   ID is pending, bind cancellation to that start. Cancel outstanding decisions for the target. The interrupt reply
+   acknowledges the request. Finish on `turn/completed`, handling completion racing cancellation.
+6. Terminate with the actual `completed`, `failed` or `interrupted` status. A final answer, usage update, tool exit or
+   `error` with `willRetry` doesn't end the turn. Keep a terminal error visible even when there was partial output. Only
+   drain eligible queued input after settling the prior turn and any unresolved blocking state.
+
+Propose a Queue action beside Send with Ctrl+Enter while busy. Keep Shift+Enter for a newline. Hide Queue when idle.
+While starting, bind Enter to that pending start. During a blocking decision hold the steer for that turn, following
+today's approval rule. During cancellation or a known non-steerable turn keep the draft and offer Queue. If a held steer
+expires or Codex reports `activeTurnNotSteerable`, offer recovery beside the prompt without overwriting a newer draft.
+Escape retracts the newest held entry of either kind. A stale retraction never becomes cancellation.
+
+Bind the submission intent at the viewer. Carry the expected run and observed turn through the helm to the supervisor
+for cancel as well as send. Give each submission its own Farhelm ID before sending. Separate host receipt from Codex
+delivery. Carry bounded dispositions by ID through checkpoints, queue events and snapshots. A retraction key can change
+on adoption. It isn't the submission ID. For this adapter replace text matching, inference from a later receipt and
+targetless cancellation (R-A70GF, R-HCKBW). Otherwise even a correct `expectedTurnId` can steer the wrong turn if the
+supervisor picks the ID when input arrives. Use a local pending-start key before Codex has assigned an ID. Recheck queue
+eligibility at dispatch. The schema contemplates `turn/start` adding input to active work. It isn't a documented
+compare-and-start operation. Keep explicit queues on the host until confirmed idle. Never send a second copy if an
+unexpected turn receives the first. Surface the discrepancy and pause automatic delivery. Show where the prompt landed
+and verify settings independently. Label Queue as waiting for the current work to finish. It can't guarantee an
+exclusive next turn.
+
+A root turn can start without a submission. Give it its own clock, transcript and controls. Hold launch and queued input
+until idle. While active without a reliable turn key, offer neither steering nor a guessed interrupt. Never assign an
+unsolicited turn to a pending start by arrival order alone.
+
+For example, a root starts T1, command C starts, the user steers twice, then explicitly queues Q. The first steer is
+accepted. T1 completes before the second. Q can start T2 once T1 settles. A late T1 rejection belongs beside the second
+steer, never in T2's draft. C can still report its result by its original key. A retry of the same command may ask
+twice. Each approval has its own lifetime.
+
+### Files, images and dictation
+
+Keep uploads on the session host with today's chips, paste/drop handling, 32-attachment cap, cancellation, failure,
+cleanup and queued byte limits. Build one `input` array from the original text and references. Use text with
+`text_elements` as the schema requires. Preserve ordering and boundaries. Ordinary documents have no generic local-file
+input variant. Pass their host paths as unambiguous text references, never as shell syntax or a claim that Codex read
+them. Name the fallback to the user when the sandbox may not allow reads.
+
+Check `model/list` for the effective model's `inputModalities` (`text`, `image`, `audio`). For supported models use
+`localImage` and investigate `localAudio` for the existing WAV. Both take host paths. Confirm actual format, duration,
+request size and sandbox behavior before enabling each. A path accepted by an SDK doesn't establish that the selected
+model consumes the bytes. Check that an attachment belongs to this session and is the intended completed upload before
+asking Codex to read it. Never dereference a path supplied by a reply, child or history as new input. Avoid sending the
+same media twice. No new cloud file upload, external transcription or inferred voice text. If native audio is
+unavailable, offer the existing explicit path-based workflow with its limitations or keep the recording in the draft.
+Never silently discard it or submit the instruction alone.
+
+Reuse the eventual voice origin and duration records. A `localAudio` item isn't proof Farhelm generated a preamble. Fold
+only intact generated text, preserve mixed drafts and make recall text-only as the voice plan specifies. Never auto-send
+into an approval or question. Check the upload race against draft edits, queued work, focus loss, clear, a different
+turn and reconnect. A recording started for one conversation mustn't steer another.
+
+### Rendering the stream
+
+Use a run generation and `(threadId, turnId, itemId)` for live identity. Map to compact stable local keys. Keep an
+item's original position and update it in place, including interleaved text. `item/started` establishes the initial
+snapshot. Deltas extend that item. `item/completed` is authoritative, not another copy to append. Replace a differing
+preview without appending duplicates or moving the reader. A late delta can't reopen a completed item. Completion
+without a start can supply a result but no invented start time. Preserve the difference between absent, truncated and
+empty content. The current append-only text stream needs an explicit plan for keyed correction and snapshot equivalence
+before claiming this works.
+
+| Evidence                                                                                     | Result in Farhelm                                                                                                                                                                                                                                                                                            |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `userMessage`, `agentMessage`, `item/agentMessage/delta`                                     | Reconcile the user's echo, stream commentary and answer blocks, style Markdown. Phase may be absent. An answer can precede turn completion. Don't turn a hook prompt or tool result into user speech.                                                                                                        |
+| `reasoning.summary`, `item/reasoning/summaryPartAdded`, `summaryTextDelta`                   | Group by item and summary index. Show only provider-supplied summaries. Ignore raw reasoning content and text deltas. Show thinking on actual current evidence, working otherwise.                                                                                                                           |
+| `turn/plan/updated`, plan items and deltas                                                   | Replace the checklist from structured steps. A plan's streamed prose is separate. Don't count lines in it as steps.                                                                                                                                                                                          |
+| `commandExecution`, output deltas and terminal interactions                                  | Show command, cwd, latest output and accessible retained details. Use structured `commandActions` for reads/searches only where unambiguous. Don't reclassify a compound shell command from its spelling. Fold a completed success only with exit code zero. Keep failure, refusal and unknown exit visible. |
+| `fileChange`, `item/fileChange/patchUpdated`, output and `turn/diff/updated`                 | Render typed add/delete/update/move and the actual patch. Keep apply output separate. Don't fabricate old/new file bodies from a unified diff or display the cumulative turn diff again as an edit. Proposed, applied and failed changes must look different.                                                |
+| `mcpToolCall`, `item/mcpToolCall/progress`, dynamic tools, web search, image view/generation | Show bounded supplied names, progress, paths, outcomes and safe details. No automatic link opening, executable UI from tools, fetching remote resources or dumping binary/base64 data.                                                                                                                       |
+| Hook, automatic review, sleep, review mode, compaction and limits                            | Report concrete activity and consequential warnings. Don't create a human approval from automatic review. Avoid raw hook payloads, duplicated lifecycle noise and fake progress. Usage, cost and quota displays can wait.                                                                                    |
+| Unknown item or method                                                                       | Preserve a bounded notice where relevant, keep the transcript usable, and disable any dependent inference. An unrecognized request never implies consent.                                                                                                                                                    |
+
+Check display restrictions before projecting a message. Honor `agentMessage.moderation.display` on recovered answers,
+including hide and block. Don't leak withheld content through copy, search, accessibility or a stale preview. Verify
+which streaming events are safe to render before completion. Never substitute raw response events for a missing message.
+Test an asynchronous reply outside the normal foreground sequence.
+
+Keep R-3WY57's supervisor observation clock for comparable live durations. Distinguish Codex seconds on turns from
+milliseconds on item timestamps and durations. Don't assign observation time to replay. Preserve known ages through
+reattach. Only adopt historical provider timestamps for a matching meaning. A thread's update time isn't a reply's last
+text. Don't add parallel durations. Loss of timing evidence hides that duration. Keep the visual phase's contrast,
+header priority, path disclosure, copy, selection, scroll anchor, accessibility and non-ticking announcements.
+
+### Requests that need a person
+
+Keep a bounded registry, separate from retained transcript rows. Key by process generation and the server's typed
+JSON-RPC request ID. Preserve thread, turn, item, optional callback `approvalId`, exact action, options, arrival time
+and displayed revision. The same item can request approval several times, including sandbox retries or subcommands.
+Respond to the RPC ID. Never use the item ID as the callback. Check the active request again on the supervisor before
+writing. The command's requested action can differ from a parent tool's summary.
+
+Keep the exact request above the draft. Show the origin including a confirmed child, the remaining count and waiting
+time. Present each distinct decision without moving the user's selected answer onto a replacement. Retain R-N40W8's 400
+ms protection from actual presentation on the current connection, fresh press, full option visibility and draft-safe
+keys. Recheck hidden tabs, reconnect overlays, modals, dictation and inactive windows against the open approval feedback
+before depending on it. Timers and streaming output never arm an unseen action.
+
+| Server request                                                                 | First supported behavior                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `item/commandExecution/requestApproval`                                        | Show the exact command, cwd, environment and reason. Distinguish `writeStdin` from running a command. Offer valid one-time accept, decline and cancel where defined. Never substitute the old command for missing stdin or subcommand details. No persistent rules, session-wide allows or automatic amendments by default. |
+| Same request with `networkApprovalContext`                                     | Network access only. Codex groups by host, protocol and port. The default schema gives us host and protocol only. Explain grouping and decline when the port or effective scope can't be established. Don't guess a default port.                                                                                           |
+| `item/fileChange/requestApproval`                                              | Use the matching pending `fileChange` item for the full diff. Invalidate on patch change. Decline missing or incomplete changes and non-null `grantRoot`. The latter may grant session-long writes.                                                                                                                         |
+| `item/permissions/requestApproval`                                             | Render the actual filesystem and network scope, including restrictions. Return only an explicitly granted subset with turn scope. Empty grant on denial. If exact scope can't be represented, grant nothing and say why.                                                                                                    |
+| `item/tool/requestUserInput`                                                   | Experimental. Map local choices (wire options have labels and descriptions, no IDs) to answer strings under each question ID. Respect `isBlocking` and `isOther`. Refuse secret input for now. Never auto-answer, rely on deprecated `autoResolutionMs`, or answer via chat. A connector can ask for consent this way.      |
+| `mcpServer/elicitation/request`                                                | Can arrive without a turn ID. For unsupported forms or URLs respond with `action: "decline"` and `content: null`. Don't improvise a browser, secret form or delegated login.                                                                                                                                                |
+| Dynamic tool callback, attestation, external token refresh and legacy requests | Don't opt into these facilities. Return the documented negative result or unsupported-method error. Never run a local command or produce credentials for the server.                                                                                                                                                        |
+
+Check each response against the version's allowed decision set. Don't infer additional privileges from a generic accept
+label. Managed `humanCommand` requires an experimental capability. Without a capable client the release documentation
+says the command is rejected. Show that limitation, never substitute auto-review. The default command request gives no
+indication that extra access was omitted. We can't detect the affected subset. For manual review verify the documented
+`experimentalApi` opt-in across supported releases, including `additionalPermissions` and `availableDecisions`. This is
+a connection-wide change. Check other newly possible requests and notifications, and don't advertise
+`requiredHumanApproval` implicitly. Verify a known expanded grant reaches the UI intact. If completeness or the allowed
+decisions can't be established, disable command allows and explain the limitation before launch. Never approve an
+incomplete fallback request in automatic mode either.
+
+For unsupported questions, including secret fields, return a protocol error and show the consequence. The question
+response has no decline variant. Verify how a failed callback affects the turn. Support ordinary questions once the
+documented flow checks out, with `answers` keyed by question ID, each containing an array of answer strings under
+`answers`. An asynchronous `agentMessage.questions` without a callback is readable content only. It can't create an
+approval, an answer RPC or a blocking wait.
+
+Once an answer is submitted disable duplicate input. Distinguish sent, confirmed and withdrawn. `serverRequest/resolved`
+may mean somebody else answered or the server cleared it. It doesn't prove the user's choice ran. Reconcile races with
+item completion, turn interruption, replacement and transport loss. Reject stale answers. Keep several prompts in a
+stable order and advance only after retiring the displayed one. Time and notify each actionable wait once. A status flag
+without a request can indicate waiting but can never manufacture a button. Propose Waiting for an actionable approval or
+a blocking question. Keep nonblocking requests available without stopping input. Use existing sound preferences and
+transitions (R-E7RV8). Keep automatic review out of Waiting.
+
+### Pinned subagents without child history
+
+A delegation call, the child thread and one run of that child have different lifetimes. Record a small current roster
+with a stable thread key and a separate run or observed interval. Take the parent link from `Thread.parentThreadId`, not
+the tree's shared session ID. Match only explicit edges from a known parent. A fork isn't a child. A send, wait or list
+call isn't a new child. Keep unrelated threads off the surface.
+
+The guide lists `collabToolCall` with a single receiver. The release schema uses `collabAgentToolCall` with several and
+also defines `subAgentActivity`. Use the published schema for the fields it specifies. Don't infer delivery, order or
+completeness from a type. Compare both native runtimes where `multiAgentVersion` is supplied. Pin only confirmed
+delegations. For thread metadata require `source.subagent.thread_spawn` with matching parent IDs. Review, compaction and
+memory workers don't belong in the roster. Keep a bare activity event as parent activity until attributable. It supplies
+a path usable as a label, no assignment or success verdict. Omit the action if no linked, user-facing progress is
+supplied.
+
+| Evidence                                                               | Safe use                                                                                                                                                                                                                                                |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `collabAgentToolCall`                                                  | Use sender, receiver IDs, specific tool, prompt where appropriate and per-receiver `agentsStates`. Preserve a delegation record. A multi-target operation does not supply separate assignments. Completion of the call isn't completion of its targets. |
+| `subAgentActivity`                                                     | Correlate the explicit agent thread ID and activity kind. A start, interaction, interruption or completion is evidence of that event. Don't count a second report of the same start twice or equate completion with success.                            |
+| `thread/started`, `thread/status/changed`, `thread/read` without turns | Confirm a known thread, role, nickname and current state where delivered. Active flags distinguish waiting for approval or user input. Idle is not proof of a successful assignment. `notLoaded` is not proof of death.                                 |
+| Root-visible request, state or progress with a reliable child link     | Attribute the action or decision and prioritize it. Never fetch child messages to fill a blank. Treat a status message as displayable only if documented as user-facing progress.                                                                       |
+
+Pin live rows above the composer in stable order. Show role or neutral label, known assignment, latest supplied action,
+elapsed interval and status where known. Prioritize waiting and failed work, use the mock's three-row target and an
+accessible overflow count. Keep targets stable under the pointer. A confirmed child can remain active after a parent
+reply. Retire completed intervals to their known delegation or to a compact event at the observation point. A later
+follow-up can reactivate the same row. Keep interrupted, failed, unobserved and completed distinct. No child input,
+cancellation controls, transcript requests, persisted child conversation history or local summarization. Don't collect
+child messages just because a notification includes them.
+
+The schema doesn't promise subscription to every child when starting or resuming the root. Demonstrate actual delivery
+for parallel children, nested children, follow-up, a child approval and a parent that replies first. After a gap, mark
+affected rows unknown. For previously known IDs try bounded metadata-only reads once per recovery, with explicit
+authorization by ancestry. Discard unrelated metadata and previews. No blanket `thread/list`, child resume, repeated
+transcript polling or experimental descendant filters. If reliable live state or recovery is missing, show only
+substantiated activity and mark coverage incomplete. Don't leave a spinner running forever from an old spawn. Bring the
+exact gap back before promising an exhaustive roster.
+
+### Waiting and working at the same time
+
+Carry attention and ongoing work separately through the direct stream, session listings, fresh suspension check and
+supervisor consent check. The parent may have replied, one child may need an answer and another may be writing. Display
+Waiting and the actionable request. Keep the sandbox awake and apply working-agent Restart confirmation (including
+existing explicit confirmation preferences). A waiting-only session retains today's rules. Reconcile R-AM9XZ and R-ZHVGQ
+for mixed activity. After a gap use the existing unknown-state safeguards until evidence returns. Don't treat missing
+evidence as confirmed activity or a waiting-only state.
+
+A command can also outlive its turn. Keep tracking it by ID after interruption and include confirmed running commands in
+those checks. Distinguish a background command from an item whose completion may have been lost. Don't promise Escape
+stops it. Individual background terminal management is experimental and outside this proposal. Explain the difference
+between interrupting a turn and stopping the session.
+
+### Reconnection, cancellation and replacement
+
+The hardest case is a surviving agent process with a new supervisor. A viewer connection, the supervisor's connection to
+its agent host and the child's stdio conversation can fail independently.
+
+| Event                                         | Required outcome                                                                                                                                                                                                                                                            |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Viewer leaves, reconnects or helm restarts    | Work continues. Rebuild from one bounded snapshot with current items, roster, settings, queue, pending requests and clocks. Re-arm visible decisions. Don't repeat alerts or send input.                                                                                    |
+| Supervisor dies between recording and writing | Restore protocol identity, pending operations and the write-ahead bytes. Reconcile host input positions. Replay only bytes the host didn't accept. Verify queued retraction and accepted clear before publishing them.                                                      |
+| Supervisor dies after write but before reply  | Continue the same initialized stream. Replay the journal from the checkpoint and match the existing ID. Transport acceptance doesn't prove semantic acceptance. Don't retry a turn, steer, grant or clear on ambiguity.                                                     |
+| Missing stdout, malformed or oversized lines  | Invalidate affected actions and times. Withdraw unsafe grants. Reconcile a known root through documented read methods. Reads cannot reconstruct an absent approval callback. If control state stays uncertain, stop sending and surface recovery rather than claiming idle. |
+| Agent exits or stdout closes                  | Respect setup failure versus normal exit and the existing five-second broken-stream rule. Surface bounded, redacted diagnostics. Keep the transcript. Never switch automatically to terminal Codex or a fresh thread.                                                       |
+| Restart or reopening by ID                    | New app-server, new request namespace. Reapply policy, validate provider, identity and settings. Leave shell tabs alone. An already running thread can resume with unfinished items. Ignore stale completions from the old generation.                                      |
+
+For plain Restart with retained Farhelm history, carry it over the separator and mark unfinished old calls cancelled per
+R-TK73X. Don't append the same history from Codex. For a named start without carried history, load a bounded recent
+window of **root** turns via `thread/turns/list` with `itemsView: "summary"`. Fetch missing detail from
+`thread/items/list` with the turn ID where needed. Use `turnsBackwardsCursor` and `itemsBackwardsCursor` only with their
+respective lists and matching scope, `sortDirection: "desc"`. The anchor can appear again. Follow `nextCursor` within
+budget. Render oldest first. Treat cursors as opaque, bound pages and bytes, mark omitted history. Never request the
+entire log in one response as a fallback. Merge by IDs, not timestamps. Buffer or reconcile live notifications while
+history loads, with live decision handling always enabled. A missing history page shouldn't block a usable, verified
+conversation indefinitely. A resumed unfinished item may be sent as a fresh start with accumulated text. A running
+command can complete without its start. Test both. Don't replay old waits, alerts or automatic actions.
+
+For `/clear`, keep the atomic discard and counts for queued prompts, even when the conversation switch is refused
+(R-QHC43, R-BWGME). A ready idle root starts a **new persistent thread** with the same validated options and
+`sessionStartSource: "clear"` where supported. Never resend an initial prompt. Hold new submissions during the switch.
+Keep old and candidate IDs separate. Publish the new snapshot, replacement binding and fresh queue only after a
+recoverable commit. Before commit a definite failure keeps the old identity and reports held input. On ambiguity don't
+create another thread or deliver to either until reconciled. After commit ignore late old events and unsubscribe from
+the retired thread. Unsubscribe is not cancellation. Never delete or archive the old conversation. Refuse the switch
+while known work or unresolved decisions could be stranded. Keep Restart's refusal before viewer detach while clear
+holds input (R-BWGME). Don't assume closing a root or interrupting the parent cancels its children.
+
+The capture writer currently keeps the last ID when given no new value (R-K32D7). Give a successful switch a durable
+state meaning **current thread, resume unconfirmed**. Withdraw the old offer everywhere, including the store, before
+exposing the switch. A reboot mustn't resurrect it. Require documented evidence of persistence before promotion or raise
+that missing guarantee when planning. Test immediate Restart, supervisor adoption and reboot between clear and first
+input. Keep one-shot named selections separate from the previous capture.
+
+### Storage and migration checklist
+
+- Keep the agent-host contract intact. Check the direct stream, stored launches, checkpoint discriminator, protocol
+  hello, viewer snapshots and versioned fixtures together. Use a distinct Codex driver tag. Old ACP checkpoints keep
+  their own decoder. Refuse unsupported state without killing the surviving host. Bump the helm protocol for
+  incompatible changes (R-Y8JWQ). Choose format numbers from main at execution, after the voice changes.
+- Persist only bounded state needed to resume the same conversation. Include outstanding request types and IDs, prompt
+  correlation, steers, selected and pending settings, clear state, item keys, request actions and options, child
+  relationships and time evidence. Never rely on transcript retention for a permission decision.
+- Verify the runtime's per-step outbound bound for pagination, concurrent cancellations and errors. Budget the current 4
+  MiB stdout line limit, 16 MiB checkpoint slot, 2 MiB / 8192-event transcript, 4096-event snapshot and 16-prompt / 128
+  KiB queue against actual encoded sizes. Exercise escape expansion, big patches, long output and page overflow. Shed
+  history before control state. Refuse unsendable input explicitly. Don't lose approval details through a preview cap or
+  a dropped update.
+- On reconnect bind answer and retract keys to fresh viewer state. Test two simultaneous viewers or replacement
+  attachments for duplicate decisions. Treat all remote strings, paths, role labels and Markdown as untrusted. Keep the
+  helm's host isolation, link disclosure and redaction rules. No provider payload may initiate local file reads, browser
+  sign-in, shell commands, network connections or credential transfer by itself.
+
+### What to settle before scheduling
+
+Refresh the design once the combined Antigravity pane is visible. Run the same example through both adapters on paper
+and with fixtures. Include a voice prompt, steering while a command runs, a child waiting on a decision, a lost viewer,
+a failed command and a late final answer. Check the actual keyboard bindings, transcript grouping, truncation and
+timestamp placement against the landed UI. A capability absent on Antigravity should leave no empty row. Check the same
+design against Claude Code's parent tool links and permission callbacks without adding a Claude adapter.
+
+I'd plan the following together as separate pieces once the contracts below are settled. The separation matters because
+we can prove that a conversation survives a supervisor upgrade without waiting for a particular model to spawn a
+subagent.
+
+1. **Establish the supported configuration.** Refresh the release comparison. Pin representative request, response and
+   notification fixtures and identify which assumptions have behavioral documentation. Prove startup, project trust,
+   instruction composition, provider selection, automatic review and manual review on the supported versions. Take any
+   gap that changes authority, billing or where a prompt goes back to the maintainer. A successful probe alone can't
+   settle those questions.
+2. **Make one complete conversation work.** Land the host boundary and persistence first, then exercise new, named
+   resume and Restart through the actual session controls. Include input, safe request handling, interruption, steering,
+   queueing, basic transcript, status, reconnect and errors before advertising the mode. Land related spec changes with
+   the behavior. Avoid exposing a half-working launch choice between changes.
+3. **Fill in the richer activity.** Work from the same normalized fixtures for tools, plans, usage, per-item timing,
+   children and voice. Keep the child and media work separable. Settle live attribution and recovery independently. A
+   model accepting images tells us nothing about audio. Leave unsupported paths off and report the specific gap.
+
+For deterministic coverage use a scripted stdio peer behind the real agent host. Split a frame across a supervisor
+upgrade, interleave callbacks and deltas, duplicate a completion, inject a newer item type, force replay loss and kill
+the peer after it accepts a steer. Delay a viewer cancellation across turn completion, race a queued start with an
+automatic goal turn, and test a child approval while a sibling is busy. Assert both what the viewer sees and exactly
+what the peer received. Include old checkpoints, large history, two identical prompts, different request ID types, stale
+buttons, and a replacement thread whose first event beats its response. Run the same UI scenarios with Antigravity
+fixtures and keep terminal Codex launch, status, resume and permissions covered.
+
+Separately, with the usual opt-in, check real local and remote hosts, including Linux and macOS, against the supported
+CLI range. Use isolated projects and harmless actions. Verify a round trip with a normal Codex thread by ID, a Guarded
+decision, a human decision, a steer racing completion, an interrupted turn, a delegation and a cold resume. Record
+version, settings, observed omissions and sanitized event order. Compare rendered panes at wide and narrow widths,
+including a pending child request while scrolled back. A passing protocol test won't catch another screen full of
+boilerplate.
 
 ## Interface audit findings
 
