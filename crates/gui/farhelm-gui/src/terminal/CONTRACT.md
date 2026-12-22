@@ -33,12 +33,12 @@ reason = "the file status line precedence (R-GJ3JZ) needs a summary that names i
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "32 rule summaries come to 5.9 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "34 rule summaries come to 6.8 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "the over-limit file disclosure (R-HS80C, R-E8249) and the tunnel state across a session switch (R-G4KWT) took the file past 20.0 KB, to about 23.9 KB; splitting the link and tunnel rules out needs a submodule, left for spec maintenance"
+reason = "the over-limit file disclosure (R-HS80C, R-E8249) and the tunnel state across a session switch (R-G4KWT) took the file past 20.0 KB, to about 27.6 KB; splitting the link and tunnel rules out needs a submodule, left for spec maintenance"
 +++
 
 # Session terminal: contract
@@ -91,7 +91,9 @@ hovers and clicks) is in `INTERNALS.md`.
 
 - R-8CCXS: A panel clamped over its pointer hides until the pointer changes cells; a click there gets "not visible",
   except on a file over the download limit, which stays silent.
-- R-SZ05K: Refuse and explain Mac loopback clicks on unknown or changed destinations (detail).
+- R-SZ05K: On macOS, tunnelable loopback links Farhelm handles (R-VSRPH) require known session locality unchanged from
+  mouse down through release and, in remote sessions, a presented, fully visible, uncovered remote-host display; a click
+  without that is refused with an explanation (scope in detail).
 
 ## Rules
 
@@ -272,18 +274,20 @@ test:files/tests.rs::a_held_back_over_limit_panel_refuses_nothing
 
 ### R-SZ05K: A loopback click needs a known destination at mouse down
 
-This applies to clicks Farhelm handles on links in R-RN9SB's address set that meet the tunnel URL length limit and other
-URL checks. The Mac app uses the session's tunnel list to tell whether the session runs locally or remotely. Until the
-first successful read, a terminal or a directly integrated agent's transcript refuses both plain clicks and Cmd-clicks
-with an explanation. An answer that arrives after mouse down cannot authorize that press.
+This covers clicks Farhelm handles on R-RN9SB addresses that pass the tunnel URL length limit and other URL checks. The
+session's tunnel list tells the Mac app whether it is local or remote. Until the first successful read, a terminal or a
+direct agent's transcript refuses plain clicks and Cmd-clicks with an explanation. An answer after mouse down cannot
+authorize that press.
 
-For a remote session the display must already show the host and port (R-EAST9). If the destination at release differs
-from the one at mouse down, including a change to the host named in the hint, Farhelm refuses the click and explains
-why.
+For a remote session the display must already have been presented, fully visible and uncovered, with the host and port
+(R-EAST9, R-E8249). If the destination at release differs from the one at mouse down, a changed host in the hint
+included, the click is refused with an explanation.
 
 enforced_by: test:attached/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
 test:attached/tests.rs::a_tunnel_offer_arriving_mid_click_does_not_turn_it_into_a_tunnel,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_tunnel_reply_after_a_transcript_press_cannot_authorize_the_click,
 test:attached/tests.rs::a_tunnel_offer_needs_its_hint_in_the_painted_osc_panel,
+test:attached/tests.rs::both_clicks_need_the_first_tunnel_hint_to_have_been_shown,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::both_clicks_need_the_first_tunnel_hint_to_have_been_shown,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_changed_tunnel_hint_invalidates_a_transcript_press

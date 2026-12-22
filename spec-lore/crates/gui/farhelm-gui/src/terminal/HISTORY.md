@@ -50,3 +50,7 @@ retired: R-0P8MA
   on and copy, and approved still copying text already selected by a double-click, triple-click or Shift-click; source:
   the triage decision on `trailing-terminal-ignores-non-left-release-and-outside-press.md`, carried by the
   `terminal-non-left-outside-press-cancel` plan.
+- 2026-12-22 (R-E8249, R-PZMVY, R-SZ05K): every link display waits for its first presentation, where only one with a
+  tunnel hint did before. R-SZ05K's summary also named too little to be followed alone and now carries what a remote
+  session's display must show; source: the maintainer's triage decision on outcome
+  `trailing-osc8-and-file-disclosure-skip-presentation-wait.md`.

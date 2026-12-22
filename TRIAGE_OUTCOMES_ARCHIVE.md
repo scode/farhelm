@@ -60328,3 +60328,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   plan's corrections of 2026-12-22). Change `wolvvxus`, bookmark
   `plan/terminal-non-left-outside-press-cancel/01-terminal-gesture-cancel`,
   [#5966](https://github.com/scode/farhelm/pull/5966/changes).
+
+## trailing-osc8-and-file-disclosure-skip-presentation-wait.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on `main` (`649b5362`) by source inspection. `disclosure::witnessed`
+  (`crates/gui/farhelm-gui/src/terminal/disclosure.rs:184-219, 419`) and `files::panel`
+  (`crates/gui/farhelm-gui/src/terminal/files.rs:585`) gate `awaiting_presentation` behind `tunnel_hint == true`,
+  letting unpresented dirty draws admit clicks on spoofed OSC 8 hyperlinks (including all Linux links) and file-link
+  disclosures (including Cmd/Ctrl-click download-and-open). File-link specs (`CONTRACT/file-links.md` `R-M5XPE`,
+  `terminal/INTERNALS.md` `R-PZMVY`) currently say "painted".
+- Decision: Maintainer chose "Fix all 3 uniformly" on Q2 (`fix spec+code` for this item): remove the tunnel-hint-only
+  opt-out so every link and file disclosure waits for a presented, visible, uncovered frame, and update `R-M5XPE`,
+  `R-PZMVY`, `R-7RPY1`, `R-E8249`, and `R-SZ05K` to state presented/shown consistently.
+- Completion criteria: Remove the `tunnel_hint: bool` opt-out from `disclosure::witnessed` so OSC 8 hyperlink
+  disclosures, tunnel hints, and file disclosures all wait for a presented, visible, uncovered frame before admitting
+  clicks; update `CONTRACT/file-links.md` (`R-M5XPE`), `CONTRACT/terminal-links.md` (`R-7RPY1`),
+  `crates/gui/farhelm-gui/src/terminal/INTERNALS.md` (`R-PZMVY`, `R-E8249`), and
+  `crates/gui/farhelm-gui/src/terminal/CONTRACT.md` (`R-SZ05K`); and update/add GPUI tests confirming unpresented OSC 8
+  and file-link disclosures ignore clicks until shown.
+- Execution: Fixed as decided. Change `twtupvor`, bookmark
+  `plan/osc8-file-disclosure-presentation-wait/01-osc8-file-presentation-wait`,
+  [#5965](https://github.com/scode/farhelm/pull/5965/changes).

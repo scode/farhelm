@@ -4368,10 +4368,11 @@ impl Harness<'_> {
         })
     }
 
-    /// A click at `at`, the pointer having come to rest there first, as a real pointer does.
+    /// A click at `at`, the pointer having come to rest there first, as a real pointer does, long enough for what the
+    /// hover drew to reach the screen.
     fn click_at(&mut self, at: Point<Pixels>) {
         self.cx.simulate_mouse_move(at, None, Modifiers::none());
-        settle(self.cx);
+        test_support::show_next_frame(self.cx);
         self.cx
             .simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
         self.cx
@@ -4847,8 +4848,16 @@ impl Harness<'_> {
         );
     }
 
-    /// Rest the pointer on `at` and let the destination display open (it opens after the frame that saw the hover).
+    /// Rest the pointer on `at`, let the destination display open (it opens after the frame that saw the hover) and
+    /// show it, so that a click counts (R-E8249). [`Harness::draw_hover`] stops before it is shown.
     pub(in crate::terminal) fn rest_on(&mut self, at: Point<Pixels>) {
+        self.draw_hover(at);
+        test_support::show_next_frame(self.cx);
+    }
+
+    /// Rest the pointer on `at` and draw the destination display without showing the frame: what GPUI does when a key
+    /// arrives while the window is dirty.
+    pub(in crate::terminal) fn draw_hover(&mut self, at: Point<Pixels>) {
         self.cx.simulate_mouse_move(at, None, Modifiers::none());
         settle(self.cx);
         redraw(self.cx);
@@ -4923,6 +4932,43 @@ fn a_program_hyperlink_shows_its_destination_and_opens_on_a_click(cx: &mut TestA
     );
     h.rest_on(off);
     assert_eq!(h.disclosure_shown(), (false, false), "moving off closes it");
+}
+
+/// Why: the panel is the only place a program's hyperlink says where it really goes, and GPUI can draw it just to
+/// dispatch a key, before the user has seen it. A click that counted then would open an address whose warning never
+/// reached the screen (R-7RPY1, R-E8249), on Linux and a Mac alike, with no tunnel involved.
+///
+/// Spec: a press on a hyperlink whose text names another site, made while its warning is drawn but not yet shown, opens
+/// nothing and is explained, even though the frame shows before the release. Hovering again at another cell and seeing
+/// the warning lets a click open the address.
+#[gpui::test]
+fn a_program_hyperlink_needs_its_panel_shown_before_the_press(cx: &mut TestAppContext) {
+    for platform in [Platform::Linux, Platform::Mac] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.owner
+            .clone()
+            .update(h.cx, |owner, _| owner.set_platform(platform));
+        h.attach_hyperlink("https://bank.example/", "https://evil.example/");
+        h.choose(&h.owner.clone());
+        let (on, again) = (h.at_cell(2, 0), h.at_cell(4, 0));
+        h.draw_hover(on);
+        assert_eq!(
+            h.disclosure_shown(),
+            (true, true),
+            "the premise: the warning is drawn"
+        );
+        h.assert_early_press_refused(on, Modifiers::none());
+
+        h.rest_on(again);
+        h.click_at(again);
+        assert_eq!(
+            h.cx.opened_url().as_deref(),
+            Some("https://evil.example/"),
+            "{platform:?}: once shown, a click opens it"
+        );
+        app.quit();
+    }
 }
 
 /// The disclosed target authorizes an open only while all of it is visible. An approval card can cover some of
@@ -6699,14 +6745,13 @@ impl Harness<'_> {
     }
 
     /// Check the actual link at the press point without closing the panel or advancing the frame.
-    fn loopback_visibility(&mut self, on: Point<Pixels>) -> Result<(), Hidden> {
+    fn link_visibility(&mut self, on: Point<Pixels>) -> Result<(), Hidden> {
         let owner = self.owner.clone();
         self.cx.update(|window, cx| {
             let owner = owner.read(cx);
             let link = owner
                 .pressed_link(on, cx)
                 .expect("the press lands on the link");
-            assert_eq!(link.uri, LOOPBACK_URL);
             owner.click_visibility(&link, window, cx)
         })
     }
@@ -6715,17 +6760,20 @@ impl Harness<'_> {
     /// same early refusal but would still fail the second check.
     fn tunnel_offered(&mut self) -> Point<Pixels> {
         let on = self.draw_tunnel_offer();
-        assert_eq!(self.loopback_visibility(on), Err(Hidden::NotVisible));
+        assert_eq!(self.link_visibility(on), Err(Hidden::Unpresented));
         test_support::show_next_frame(self.cx);
-        assert_eq!(self.loopback_visibility(on), Ok(()));
+        assert_eq!(self.link_visibility(on), Ok(()));
         on
     }
 
     /// A press can close the panel before it reaches the screen. Running the presentation callback
     /// before release must leave the refusal in force for both printed addresses and program links.
     fn assert_early_press_refused(&mut self, on: Point<Pixels>, modifiers: Modifiers) {
-        assert!(self.cx.debug_bounds(tunnels::HINT_ID).is_some());
-        assert_eq!(self.loopback_visibility(on), Err(Hidden::NotVisible));
+        assert!(
+            self.cx.debug_bounds("terminal-link-disclosure").is_some(),
+            "the premise: the panel is drawn"
+        );
+        assert_eq!(self.link_visibility(on), Err(Hidden::Unpresented));
         self.cx
             .simulate_mouse_down(on, MouseButton::Left, modifiers);
         assert!(self.read(|owner, _| owner.link_press.is_some()));
@@ -7128,7 +7176,7 @@ fn a_tunnel_offer_needs_its_hint_in_the_painted_osc_panel(cx: &mut TestAppContex
     assert_eq!(h.disclosure_shown(), (true, false));
     assert_eq!(h.hint(), None);
     h.answer_tunnel_read(true);
-    assert_eq!(h.loopback_visibility(on), Err(Hidden::NotVisible));
+    assert_eq!(h.link_visibility(on), Err(Hidden::Unpresented));
     test_support::show_next_frame(h.cx);
     assert_eq!(h.hint().as_deref(), Some(LOOPBACK_HINT));
     h.cx.update(|window, cx| {
@@ -7672,7 +7720,7 @@ impl Harness<'_> {
         );
         test_support::show_next_frame(self.cx);
         assert_eq!(
-            self.loopback_visibility(on),
+            self.link_visibility(on),
             Ok(()),
             "the premise: the link's display is on screen, so the Cmd-click is eligible"
         );

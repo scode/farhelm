@@ -6332,14 +6332,14 @@ impl DirectAgentView {
             })
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
                     // The last frame drawn before the scrim can still take a press. An inert surface starts no
                     // selection and no link press from it, so neither comes back after `set_inert` ended them.
                     if view.inert || !view.links.row_drawn(index) {
                         return;
                     }
                     view.select_start(index, event, cx);
-                    view.links.pressed(index, event.position, cx);
+                    view.links.pressed(index, event.position, window, cx);
                 }),
             )
             .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
