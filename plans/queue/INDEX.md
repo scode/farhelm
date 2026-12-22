@@ -4,4 +4,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight 8bbace] `recipe-maintenance.md` — Maintain saved recipes. (after `recipe-place-readiness.md`, `launcher-recipe-build.md`)
 - [in-flight 1b7c68] `direct-agent-command-folding.md` — Fold completed commands in direct agent sessions.
-- [pending] `direct-agent-pinned-spinner.md` — Pin the activity line and its spinner above the direct agent prompt editor.
+- [in-flight 92ac86] `direct-agent-pinned-spinner.md` — Pin the activity line and its spinner above the direct agent prompt editor.
