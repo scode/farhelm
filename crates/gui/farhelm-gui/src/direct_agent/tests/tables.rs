@@ -5,10 +5,16 @@
 
 use super::*;
 
-/// The lines of a table too wide for [`PANE`], with `rows` rows below its heading. Cell `c` of row `r` holds `r-c end`.
+/// The lines of a table too wide for [`PANE`], with `rows` rows below its heading.
 fn wide(rows: usize) -> String {
+    sized(rows, 14)
+}
+
+/// The lines of a table with `rows` rows below its heading. Each column takes about nine characters and can't get
+/// narrower. Cell `c` of row `r` holds `cell<r>x<c>`.
+fn sized(rows: usize, columns: usize) -> String {
     let line = |cell: &dyn Fn(usize) -> String| {
-        let cells: Vec<String> = (0..14).map(cell).collect();
+        let cells: Vec<String> = (0..columns).map(cell).collect();
         format!("| {} |", cells.join(" | "))
     };
     let mut lines = vec![
@@ -55,6 +61,18 @@ impl Harness<'_> {
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(x), px(y))),
             modifiers: Modifiers::none(),
             ..Default::default()
+        });
+        settle(self.cx);
+    }
+
+    /// Draw the pane `width` wide.
+    fn pane_width(&mut self, width: f32) {
+        let pane = self.pane.clone();
+        self.cx.update(|_, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.width = px(width);
+                cx.notify();
+            });
         });
         settle(self.cx);
     }
@@ -200,7 +218,9 @@ fn panning_does_not_follow_new_output(cx: &mut TestAppContext) {
     h.choose();
     keys(h.cx, "shift-tab home tab");
     let at = h.place("Title 1: cell1x1").center();
+    let left = h.place("Title 0").left();
     h.swipe(at, -40., 0.);
+    assert!(h.place("Title 0").left() < left, "the premise: it panned");
     h.send(notice("one\ntwo"));
     assert_eq!(h.scroll().0, px(0.));
     assert_eq!(h.pill().as_deref(), Some("↓ 2 new lines"));
@@ -442,7 +462,8 @@ fn a_table_forms_when_its_delimiter_completes(cx: &mut TestAppContext) {
 /// are more columns.
 ///
 /// Specified: with the end of a wide table below the view, its scrollbar is at the bottom of the view, dragging it pans
-/// the table, and a row it hides can't be pressed through it.
+/// the table, and a row it hides can't be pressed through it. Assistive technology still meets it after all of the
+/// rows, so it doesn't come between the titles and what they are for.
 #[gpui::test]
 fn a_tall_tables_scrollbar_stays_in_view(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -459,6 +480,16 @@ fn a_tall_tables_scrollbar_stays_in_view(cx: &mut TestAppContext) {
     assert!(
         view.bottom() - bar.bottom() < px(10.),
         "{bar:?} in {view:?}"
+    );
+    let nodes = test_support::frame(h.cx);
+    let at = |name: &str| {
+        nodes
+            .iter()
+            .position(|node| node.label.as_deref() == Some(name))
+    };
+    assert!(at("Title 13") < at("Title 0: cell0x0"));
+    assert!(
+        at("Title 13: cell59x13").expect("the last cell") < at("Table columns").expect("a bar")
     );
     let left = h.place("Title 0").left();
     let from = gpui::point(bar.left() + px(20.), bar.center().y);
@@ -488,17 +519,19 @@ fn a_tall_tables_scrollbar_stays_in_view(cx: &mut TestAppContext) {
     }
 }
 
-/// Why this matters: the scrollbar at the bottom of the view takes the place of the row there. Paging on by the whole
-/// view would then go past a row that was never seen.
+/// Why this matters: the heading at the top of the view and the scrollbar at its bottom take the place of rows there.
+/// Paging on by the whole view would then go past rows that were never seen.
 ///
-/// Specified: Shift+PageDown from the editor, in the middle of a tall wide table, goes on by the view's height less the
-/// scrollbar's. Above a table that isn't in view yet, it goes on by all of the view's height.
+/// Specified: Shift+PageDown and Shift+PageUp from the editor, in the middle of a tall wide table, go on by the view's
+/// height less both of theirs. So does Shift+PageDown while the heading is still in its place, since it will be at the
+/// top after that. Above a table that isn't in view yet, it goes on by all of the view's height. The transcript's own
+/// Page Up, Page Down and Space, and those of the table's Tab stop, go on by no more than that either.
 #[gpui::test]
-fn paging_skips_no_row_behind_a_scrollbar(cx: &mut TestAppContext) {
+fn paging_skips_no_row_behind_a_heading_or_scrollbar(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![
-            reply(&format!("{}\n\n{}", "line\n".repeat(120), wide(60))),
+            reply(&format!("{}\n\n{}", "line\n".repeat(120), wide(120))),
             notice("after"),
         ],
         None,
@@ -507,25 +540,51 @@ fn paging_skips_no_row_behind_a_scrollbar(cx: &mut TestAppContext) {
     h.choose();
     keys(h.cx, "shift-tab home tab");
     let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
-    let page = |h: &mut Harness<'_>| {
+    let page = |h: &mut Harness<'_>, key: &str| {
         let (before, _) = h.scroll();
-        keys(h.cx, "shift-pagedown");
-        before - h.scroll().0
+        keys(h.cx, key);
+        (before - h.scroll().0).abs()
     };
     assert!(
         h.place("Title 0").top() > view.bottom() + view.size.height,
         "the premise: the table is further down"
     );
-    assert_eq!(page(&mut h), view.size.height);
+    assert_eq!(page(&mut h, "shift-pagedown"), view.size.height);
     let to_table = h.place("Title 0").top() - view.top();
-    h.wheel(-f32::from(to_table));
+    h.wheel(-f32::from(to_table) + 50.);
     settle(h.cx);
     let bar = h.place("Table columns");
     assert!(bar.bottom() <= view.bottom(), "the premise: it is in view");
-    assert_eq!(
-        page(&mut h),
-        view.size.height - px(super::super::grid::RAIL)
+    let heading = h.place("Title 0");
+    assert!(heading.top() > view.top(), "the premise: in its place");
+    // Its line is a pixel of its own under the titles.
+    let rows = view.size.height - px(super::super::grid::RAIL) - heading.size.height - px(1.);
+    for key in ["shift-pagedown", "shift-pagedown", "shift-pageup"] {
+        let moved = page(&mut h, key);
+        assert!((moved - rows).abs() < px(0.1), "{key}: {moved:?} {rows:?}");
+        assert_eq!(h.place("Title 0").top(), view.top(), "pinned");
+    }
+    h.resize(420.);
+    let height = h
+        .place(super::super::view::TRANSCRIPT_STOP_LABEL)
+        .size
+        .height;
+    let rows = rows - (view.size.height - height);
+    assert!(
+        rows < height * 0.875 - px(1.),
+        "the premise: an ordinary page would skip some"
     );
+    for stop in ["shift-tab", "shift-tab"] {
+        keys(h.cx, stop);
+        let on = test_support::focused_id(h.cx).expect("a focused stop");
+        for key in ["pagedown", "space", "pageup"] {
+            let moved = page(&mut h, key);
+            assert!(
+                (moved - rows).abs() < px(0.1),
+                "{key} on {on}: {moved:?} {rows:?}"
+            );
+        }
+    }
 }
 
 /// Why this matters: an unavailable session's transcript stays readable behind its card, but nothing in it may take a
@@ -636,7 +695,7 @@ fn the_first_rows_settle_the_columns() {
 /// were only meant for its first row.
 ///
 /// Specified: while the scrollbar is dragged, a new row doesn't move the columns. Once the drag ended with the surface
-/// going inert and coming back, the row counts.
+/// going inert and coming back, the row counts, also if the pointer moved once more over the frame drawn before that.
 #[gpui::test]
 fn a_drag_holds_the_columns_until_it_ends(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -657,10 +716,20 @@ fn a_drag_holds_the_columns_until_it_ends(cx: &mut TestAppContext) {
     h.send(reply(&format!("| {cells} |\n")));
     assert_eq!(step(&mut h), before);
     let view = h.view.clone();
-    for inert in [true, false] {
-        h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(inert, cx)));
-        settle(h.cx);
-    }
+    h.cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.set_inert(true, cx));
+        window.dispatch_event(
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: to + gpui::point(px(5.), px(0.)),
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::none(),
+            }),
+            cx,
+        );
+    });
+    settle(h.cx);
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+    settle(h.cx);
     assert!(step(&mut h) > before);
 }
 
@@ -710,48 +779,516 @@ fn reaching_a_table_from_the_editor_keeps_the_readers_place(cx: &mut TestAppCont
 /// taken from the scroller's own children would go wrong.
 ///
 /// Specified: when a table's rows get taller, the first row in view stays at its place, both when that is a line below
-/// the table and when it is a row in the middle of it.
+/// the table and when it is a row in the middle of it, where the first one in view is below the pinned heading. If that
+/// heading gets taller too, the row stays at its place under the heading instead of sliding behind it.
 #[test]
 fn a_table_that_rewraps_keeps_the_readers_place() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         let prose = "several words of ordinary prose that wrap in a narrow column";
+        let title = "a title that wraps in a narrow column";
         let rows: String = (0..8)
             .map(|row| format!("| row{row} {prose} | {prose} | {prose} |\n"))
             .collect();
         let lines: String = (0..80).map(|line| format!("line {line}\n")).collect();
         h.attach(snapshot(
             vec![
-                reply(&format!("| A | B | C |\n|---|---|---|\n{rows}\n{lines}")),
+                reply(&format!(
+                    "| A | B | {title} |\n|---|---|---|\n{rows}\n{lines}"
+                )),
                 notice("after"),
             ],
             None,
             Vec::new(),
         ));
-        let resize = |h: &mut Harness<'_>, width| {
-            let pane = h.pane.clone();
-            h.cx.update(|_, cx| {
-                pane.update(cx, |pane, cx| {
-                    pane.width = px(width);
-                    cx.notify();
-                });
-            });
-            settle(h.cx);
-        };
-        resize(&mut h, 1200.);
+        h.pane_width(1200.);
         for reading in [format!("A: row4 {prose}"), "line 30".into()] {
             let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
-            let away = view.top() - px(5.) - h.place(&reading).top();
+            let in_table = !reading.starts_with("line");
+            let heading = h.place(title).size.height;
+            let top = view.top() + if in_table { heading } else { px(0.) };
+            let away = top - px(5.) - h.place(&reading).top();
             h.wheel(f32::from(away));
             settle(h.cx);
             let before = h.place(&reading).top();
-            assert_eq!(before, view.top() - px(5.), "the premise: it is at the top");
+            assert_eq!(before, top - px(5.), "the premise: it is the first in view");
             let (_, max) = h.scroll();
-            resize(&mut h, 520.);
+            h.pane_width(520.);
             assert!(h.scroll().1 > max, "the premise: the table grew");
-            assert_eq!(h.place(&reading).top(), before, "{reading}");
-            resize(&mut h, 1200.);
+            let taller = h.place(title).size.height - heading;
+            assert!(taller > px(0.), "the premise: the heading grew too");
+            let expected = before + if in_table { taller } else { px(0.) };
+            assert_eq!(h.place(&reading).top(), expected, "{reading}");
+            h.pane_width(1200.);
             assert_eq!(h.place(&reading).top(), before, "{reading}, and back");
         }
+    });
+}
+
+/// Why this matters: a heading that starts to be pinned appears over whatever is at the top of the view, which is the
+/// row the user is reading.
+///
+/// Specified: when a heading that was too tall to be pinned gets short enough, because the pane got wider or taller,
+/// the row at the top of the view moves down to right below it. When the heading gets too tall again, the row goes
+/// back. That also holds near the table's end, where less of the table is left than the tall heading's height.
+#[test]
+fn a_heading_that_comes_into_view_covers_no_row() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let title = ["a title that goes on and on"; 12].join(" ");
+        let rows: String = (0..40)
+            .map(|row| format!("| row{row} | some words | more |\n"))
+            .collect();
+        let lines = "line\n".repeat(80);
+        let table = format!("| A | B | {title} |\n|---|---|---|\n{rows}\n{lines}");
+        h.attach(snapshot(
+            vec![reply(&table), notice("after")],
+            None,
+            Vec::new(),
+        ));
+        type Set = fn(&mut Harness<'_>, f32);
+        let changes: [(Set, f32, f32); 2] = [
+            (|h, width| h.pane_width(width), 420., 1200.),
+            (|h, height| h.resize(height), 300., PANE.1),
+        ];
+        h.pane_width(1200.);
+        let cases = changes
+            .into_iter()
+            .flat_map(|change| [("A: row12", false), ("A: row38", true)].map(|row| (change, row)));
+        for ((set, tall, short), (reading, near_end)) in cases {
+            set(&mut h, tall);
+            let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+            let away = view.top() - h.place(reading).top();
+            h.wheel(f32::from(away));
+            settle(h.cx);
+            assert_eq!(h.place(reading).top(), view.top(), "the premise");
+            let heading = h.place(&title);
+            assert!(
+                heading.top() < view.top(),
+                "the premise: unpinned {heading:?} {view:?}"
+            );
+            let left = h.place("A: row39").bottom() - view.top();
+            assert_eq!(
+                left < heading.size.height,
+                near_end,
+                "the premise: {left:?} left"
+            );
+            set(&mut h, short);
+            let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+            let heading = h.place(&title);
+            assert_eq!(heading.top(), view.top(), "the premise: pinned");
+            let below = h.place(reading).top() - heading.bottom();
+            // The line under the titles, a pixel high.
+            assert!((below - px(1.)).abs() < px(0.1), "{reading}: {below:?}");
+            set(&mut h, tall);
+            let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+            assert_eq!(h.place(reading).top(), view.top(), "{reading}, and back");
+            set(&mut h, short);
+        }
+    });
+}
+
+/// Why this matters: the clock and the activity line redraw the transcript while the user is reading, and the text
+/// must stay put. At the end of a table that is easy to get wrong, since rows are drawn on whole pixels and the
+/// scroll position can be between two.
+///
+/// Specified: scrolling past a table's end in steps with a fraction, a redraw after each step moves nothing.
+#[gpui::test]
+fn redraws_move_nothing_while_a_heading_is_pushed_out(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let text = format!("{}\n\n{}", sized(12, 3), "line\n".repeat(80));
+    h.attach(snapshot(
+        vec![reply(&text), notice("after")],
+        None,
+        Vec::new(),
+    ));
+    let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+    let away = view.top() + px(60.) - h.place("Title 0: cell11x0").bottom();
+    h.wheel(f32::from(away));
+    settle(h.cx);
+    let (mut at, _) = h.scroll();
+    let (mut pushed, mut past) = (false, false);
+    for _ in 0..50 {
+        h.wheel(-1.3);
+        at -= px(1.3);
+        for redraw in 0..3 {
+            let off = h.scroll().0 - at;
+            assert!(
+                off.abs() < px(0.01),
+                "{off:?} off at {at:?}, redraw {redraw}"
+            );
+        }
+        let heading = h.place("Title 0");
+        pushed |= heading.top() < view.top() && heading.bottom() > view.top();
+        past |= heading.bottom() <= view.top();
+    }
+    assert!(pushed && past, "the premise: it was pushed out and is gone");
+}
+
+/// Why this matters: a request for permission takes height from the transcript. If that makes a heading too tall to
+/// stay pinned, the rows move up under a pointer that never moved, and a click meant for one link would open another.
+///
+/// Specified: after such a move, a click does nothing until the pointer has moved. After that it opens the link that is
+/// there now.
+#[gpui::test]
+fn a_link_moved_by_a_heading_waits_for_the_pointer(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let title = ["a title that goes on and on"; 12].join(" ");
+    let rows: String = (0..60)
+        .map(|row| format!("| https://example.com/{row} | more |\n"))
+        .collect();
+    let table = format!(
+        "| Link | {title} |\n|---|---|\n{rows}\n{}",
+        "line\n".repeat(80)
+    );
+    h.attach(snapshot(
+        vec![reply(&table), notice("after")],
+        None,
+        Vec::new(),
+    ));
+    let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+    let away = view.top() - h.place("Link: https://example.com/20").top();
+    h.wheel(f32::from(away));
+    settle(h.cx);
+    let heading = h.place(&title);
+    assert_eq!(heading.top(), view.top(), "the premise: pinned");
+    h.resize(300.);
+    assert!(h.place(&title).top() < view.top(), "the premise: unpinned");
+    let on = h.link_point(25, 0);
+    h.resize(PANE.1);
+    assert_eq!(h.place(&title), heading, "the premise: pinned again");
+    h.rest_on(on);
+    h.resize(300.);
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url(), None, "held back");
+    h.rest_on(on + gpui::point(px(2.), px(0.)));
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url().as_deref(), Some("https://example.com/24"));
+}
+
+/// Why this matters: at a fractional display scale a pinned heading's height, measured in two ways, differs in its last
+/// bits. That once passed for a heading that had changed on every redraw, and each change holds links back, so no link
+/// in the transcript could be clicked while a heading was pinned. Resting the pointer on one also redrew the window
+/// without end, so if that comes back, this test runs into the runner's time limit instead of failing an assertion.
+///
+/// Specified, at a scale of 1.5 and with a heading pinned: a click on a link the pointer has moved to opens it. Whether
+/// the two heights differ depends on how far down the transcript the table is, so this tries several tables.
+#[gpui::test]
+fn links_open_below_a_pinned_heading_at_a_fractional_scale(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.cx.simulate_scale_factor_change(1.5);
+    let tables: String = (0..8)
+        .map(|table| {
+            let above = "line\n".repeat(table + 1);
+            let rows: String = (0..30)
+                .map(|row| format!("| https://example.com/{table}/{row} | more |\n"))
+                .collect();
+            format!("{above}\n| Table {table} | Note |\n|---|---|\n{rows}\n")
+        })
+        .collect();
+    let text = format!("{tables}{}", "line\n".repeat(80));
+    h.attach(snapshot(
+        vec![reply(&text), notice("after")],
+        None,
+        Vec::new(),
+    ));
+    let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+    for table in 0..8 {
+        let cell = |row| format!("Table {table}: https://example.com/{table}/{row}");
+        let away = view.top() - h.place(&cell(10)).top();
+        h.wheel(f32::from(away));
+        settle(h.cx);
+        let heading = h.place(&format!("Table {table}"));
+        assert!(
+            (heading.top() - view.top()).abs() < px(1.),
+            "the premise: pinned"
+        );
+        let link = h.place(&cell(14));
+        let on = gpui::point(link.left() + px(24.), link.center().y);
+        h.rest_on(on);
+        h.click_at(on);
+        assert_eq!(
+            h.cx.opened_url(),
+            Some(format!("https://example.com/{table}/14"))
+        );
+    }
+}
+
+/// Why this matters: ten rows down, a column of numbers says nothing without its title. But a pinned heading mustn't
+/// change how the transcript moves, take a click for a row it hides, or outstay its table.
+///
+/// Specified, scrolling down past a table and back in small steps, with and without a pan: every row moves by exactly
+/// each step, as prose does. The heading is at the view's top from when it reaches it until the last row pushes it out,
+/// is there once, and stays over its columns.
+#[gpui::test]
+fn the_heading_stays_until_its_table_ends(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let text = format!(
+        "before\n\n{}\n\nprose here\n{}",
+        sized(16, 6),
+        "line\n".repeat(60)
+    );
+    h.attach(snapshot(
+        vec![reply(&text), notice("after")],
+        None,
+        Vec::new(),
+    ));
+    h.pane_width(400.);
+    h.choose();
+    for pan in [0., -40.] {
+        keys(h.cx, "shift-tab home tab");
+        let at = h.place("Title 1: cell3x1").center();
+        h.swipe(at, pan, 0.);
+        let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+        let heading = h.place("Title 2");
+        // The line under the titles is not part of the cell.
+        let height = heading.size.height + px(1.);
+        let start = h.place("prose here").top();
+        let end = h.place("Title 2: cell15x2").bottom();
+        let steps = (f32::from(end - view.top()) / 17.) as usize + 2;
+        let mut pinned = 0;
+        for step in 1..=steps {
+            h.swipe(at, 0., -17.);
+            let moved = px(-17. * step as f32);
+            let nodes = test_support::frame(h.cx);
+            let named = |name: &str| -> Vec<gpui::Bounds<gpui::Pixels>> {
+                nodes
+                    .iter()
+                    .filter(|node| node.label.as_deref() == Some(name))
+                    .map(|node| node.bounds)
+                    .collect()
+            };
+            assert_eq!(named("prose here")[0].top(), start + moved);
+            let expected = view
+                .top()
+                .min(end + moved - height)
+                .max(heading.top() + moved);
+            if expected + height > view.top() {
+                let titles = named("Title 2");
+                assert_eq!(titles.len(), 1);
+                assert!(
+                    (titles[0].top() - expected).abs() < px(0.01),
+                    "{titles:?} {expected:?}"
+                );
+                assert_eq!(titles[0].left(), heading.left());
+                pinned += usize::from(expected == view.top());
+            }
+        }
+        assert!(pinned > 8, "the premise: it was pinned for a while");
+        h.swipe(at, 0., 17. * steps as f32);
+        assert_eq!(h.scroll().0, px(0.));
+        assert_eq!(h.place("Title 2"), heading);
+    }
+}
+
+/// Why this matters: a pinned heading is drawn where a row of links may be. A click on the heading must not open what
+/// is out of sight behind it.
+///
+/// Specified: a link opens on a click at its place, and once the heading is there instead, a click there opens nothing.
+#[gpui::test]
+fn a_link_behind_the_heading_cannot_be_clicked(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let row = "| https://example.com/a | b |\n".repeat(30);
+    let text = format!("| A | B |\n|---|---|\n{row}\n{}", "line\n".repeat(80));
+    h.attach(snapshot(
+        vec![reply(&text), notice("after")],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    keys(h.cx, "shift-tab home tab");
+    let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+    let heading = h.place("A");
+    let step = h.link_point(2, 0).y - h.link_point(1, 0).y;
+    let on = gpui::point(h.link_point(1, 0).x, view.top() + heading.size.height / 2.);
+    // Bring some row's link exactly there.
+    let by = (h.link_point(1, 0).y - on.y) + step * 3.;
+    h.swipe(on, 0., -f32::from(by));
+    assert_eq!(h.place("A").top(), view.top(), "the premise: pinned");
+    h.rest_on(on);
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url(), None);
+    let below = on + gpui::point(px(0.), step * 2.);
+    h.rest_on(below);
+    h.click_at(below);
+    assert_eq!(h.cx.opened_url().as_deref(), Some("https://example.com/a"));
+}
+
+/// Why this matters: the row to copy from is often the first in view, and a drag up to it easily goes a few pixels too
+/// far. The heading there belongs to the top of the table, so taking it at its word would copy rows by the dozen that
+/// the user never saw selected.
+///
+/// Specified: a drag that ends on a pinned heading selects up to the first row below it. One that stays on the heading
+/// copies the titles, and one from the heading down copies the table from its top.
+#[gpui::test]
+fn a_drag_onto_a_pinned_heading_ends_below_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let text = format!("{}\n{}", sized(60, 2), "line\n".repeat(80));
+    h.attach(snapshot(
+        vec![reply(&text), notice("after")],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    keys(h.cx, "shift-tab home");
+    let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+    h.swipe(view.center(), 0., -500.);
+    let heading = h.place("Title 0");
+    assert_eq!(heading.top(), view.top(), "the premise: pinned");
+    let nodes = test_support::frame(h.cx);
+    let row_at = |y: gpui::Pixels| -> usize {
+        let inside = |node: &&gpui::DriverNode| {
+            let Some(label) = node.label.as_deref() else {
+                return false;
+            };
+            label.starts_with("Title 0: ") && node.bounds.top() <= y && y < node.bounds.bottom()
+        };
+        let node = nodes.iter().find(inside).expect("a row");
+        let label = node.label.as_deref().unwrap_or_default();
+        let row = label.trim_start_matches("Title 0: cell");
+        row.trim_end_matches("x0").parse().expect("a row's number")
+    };
+    let on_heading = heading.center();
+    let first = row_at(heading.bottom() + px(4.));
+    assert!(first > 8, "the premise: rows are above the view");
+    let low = gpui::point(on_heading.x, heading.bottom() + px(100.));
+    let last = row_at(low.y);
+    let line = |row: usize| format!("cell{row}x0\tcell{row}x1");
+    let titles = "Title 0\tTitle 1".to_owned();
+    let up: Vec<String> = (first..=last).map(line).collect();
+    let down: Vec<String> = std::iter::once(titles.clone())
+        .chain((0..=last).map(line))
+        .collect();
+    let along = on_heading + gpui::point(px(30.), px(0.));
+    for (from, to, copied) in [
+        (low, on_heading, up),
+        (on_heading, along, vec![titles]),
+        (on_heading, low, down),
+    ] {
+        h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert_eq!(h.clipboard(), Some(copied.join("\n")));
+    }
+}
+
+/// Why this matters: this is what "scrolling past a table feels like scrolling the transcript" means when measured. A
+/// heading that stays, a scrollbar that stays and a pan could each swallow or add a few pixels somewhere on the way.
+///
+/// Specified: one long gesture down across two tall wide tables and back, slanted, with decaying deltas and a reversal,
+/// leaves the transcript at the same offset after every event as the same gesture over plain lines does. A sideways
+/// turn on the way pans and changes nothing else. That holds for tables that are not panned, partly panned or panned to
+/// their end, with the pointer where the cells pass, where the heading stays or where the scrollbar does.
+#[gpui::test]
+fn a_long_scroll_across_tables_matches_plain_lines(cx: &mut TestAppContext) {
+    let turn = (0..8)
+        .map(|n| -190. * 0.65_f32.powi(n))
+        .map(|y| (y * 0.2, y));
+    let mut gesture: Vec<(f32, f32)> = turn.clone().collect();
+    // While the first table fills the view, its heading pinned, so that the pointer is on it in every run.
+    gesture.splice(1..1, [(-9., 0.), (9., 0.)]);
+    gesture.extend(turn.clone());
+    gesture.extend([(0., 14.), (0., -14.), (0., -3.)]);
+    gesture.extend(turn);
+    let back: Vec<_> = gesture.iter().rev().map(|(x, y)| (-x, -y)).collect();
+    gesture.extend(back);
+
+    let mut h = harness(cx);
+    h.pane_width(400.);
+    let plain = "line\n".repeat(120);
+    let tables = format!("{}\n\nbetween\n\n{}\n\n{plain}", sized(34, 6), sized(20, 6));
+    let mut offsets: Vec<Vec<gpui::Pixels>> = Vec::new();
+    for (text, pan, down) in [
+        (&plain, 0., 0.5),
+        (&tables, 0., 0.5),
+        (&tables, -20., 0.02),
+        (&tables, -20., 0.98),
+        (&tables, -100_000., 0.5),
+    ] {
+        if !offsets.is_empty() {
+            h.fake().drop_proven_link();
+            settle(h.cx);
+        }
+        h.attach(snapshot(
+            vec![reply(text), notice("after")],
+            None,
+            Vec::new(),
+        ));
+        h.choose();
+        keys(h.cx, "shift-tab home tab");
+        let lefts = |h: &mut Harness<'_>| -> Vec<gpui::Pixels> {
+            test_support::frame(h.cx)
+                .iter()
+                .filter(|node| node.label.as_deref() == Some("Title 1"))
+                .map(|node| node.bounds.left())
+                .collect()
+        };
+        let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+        if pan != 0. {
+            h.swipe(view.center(), pan, 0.);
+        }
+        let at = gpui::point(view.center().x, view.top() + view.size.height * down);
+        let before = lefts(&mut h);
+        let mut seen = Vec::new();
+        for (x, y) in &gesture {
+            // Over prose, a sideways event scrolls down or up instead, as in any other list.
+            if *y != 0. || text != &plain {
+                h.swipe(at, *x, *y);
+            }
+            seen.push(h.read(|view, _| view.scroll_offset()));
+        }
+        let end = *seen.last().expect("a gesture");
+        assert!(end.abs() < px(0.01), "the premise: back at the top");
+        assert!(
+            seen.iter().min() < Some(&px(-1400.)),
+            "the premise: past both"
+        );
+        // Only the two sideways turns pan. They cancel out, except at an end, which stops the one going past it.
+        let after = lefts(&mut h);
+        assert_eq!(after.len(), before.len());
+        for (now, then) in after.iter().zip(&before) {
+            assert!((*now - *then).abs() <= px(9.), "{before:?} {after:?}");
+        }
+        offsets.push(seen);
+    }
+    let (plain, tables) = offsets.split_first().expect("the runs");
+    for run in tables {
+        for (n, (at, expected)) in run.iter().zip(plain).enumerate() {
+            assert!(
+                (*at - *expected).abs() < px(0.01),
+                "event {n}: {at:?} {expected:?}"
+            );
+        }
+    }
+}
+
+/// Why this matters: titles can be long, and in a short pane a heading that takes most of it would leave no room for
+/// the rows it is there to explain.
+///
+/// Specified: a heading taller than a quarter of the view scrolls away with its table.
+#[test]
+fn a_tall_heading_scrolls_away() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let title = "a rather long title ".repeat(30);
+        let rows = "| 1 | 2 |\n".repeat(40);
+        let text = format!(
+            "| {title} | B |\n|---|---|\n{rows}\n{}",
+            "line\n".repeat(80)
+        );
+        h.attach(snapshot(
+            vec![reply(&text), notice("after")],
+            None,
+            Vec::new(),
+        ));
+        h.choose();
+        keys(h.cx, "shift-tab home");
+        let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+        let heading = h.place("B");
+        let title = h.place(title.trim());
+        assert!(title.size.height > view.size.height / 4., "the premise");
+        h.swipe(view.center(), 0., -300.);
+        assert_eq!(h.place("B").top(), heading.top() - px(300.));
     });
 }

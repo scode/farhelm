@@ -1,8 +1,8 @@
 //! Two conversations rendered by the real direct-agent view. The short one stresses long folded titles and the
-//! repetition of an audio path. The other follows the quota example in docs/design/direct-agent-turn, using only
-//! events the surface supports. In particular a completed command still has an unknown exit status. A third turn runs
-//! several long commands that don't say how they exited and one that failed (R-F20D9). A fourth is answered with a
-//! table, which fits the wide pane by wrapping and needs its scrollbar in the narrow one (R-PW8TS, R-ZXHK1).
+//! repetition of an audio path. The other follows the quota example in docs/design/direct-agent-turn, using only events
+//! the surface supports. In particular a completed command still has an unknown exit status. A third turn runs several
+//! long commands that don't say how they exited and one that failed (R-F20D9). A fourth is answered with a table, which
+//! fits the wide pane by wrapping and needs its scrollbar and its pinned heading in the narrow one (R-PW8TS, R-ZXHK1).
 
 use super::{SceneState, once_ui_session};
 use crate::direct_agent::{DirectAgentTarget, DirectAgentView, tests::*};

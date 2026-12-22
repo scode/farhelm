@@ -11,8 +11,9 @@
 //! down past a table must feel like going down past prose. So the rows sit in the transcript's one scroller at their
 //! full height, and only their cells move sideways, by one offset for the whole table ([`super::pan`]).
 //!
-//! That leaves the scrollbar of a tall table below the bottom of the view, where nobody would find it.
-//! [`TableBlock`] draws it at the bottom of the part of the table that is in view instead.
+//! That leaves the scrollbar of a tall table below the bottom of the view, where nobody would find it, and its heading
+//! above the top. [`TableBlock`] draws both at the edges of the part of the table that is in view instead. This is
+//! drawing only: every row keeps its place, so the transcript scrolls exactly as far as it would without them.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -37,6 +38,13 @@ const SAMPLED: usize = 3;
 
 /// At most this many bytes of a cell are shaped to size its column. A column is never made as wide as that.
 const MEASURED: usize = 4096;
+
+/// The largest share of the view a pinned heading may take. A taller one scrolls away with its table, since what is
+/// left for the rows matters more than their titles.
+///
+/// A heading can cross this while it is pinned, when its titles wrap or a link's destination is opened in it. It then
+/// goes back to its place above the view, which the reader has to scroll to, and the rows move up into its room.
+pub(super) const PINNED: f32 = 0.25;
 
 /// The height of the scrollbar's row under a wide table.
 pub(super) const RAIL: f32 = 20.;
@@ -92,7 +100,7 @@ pub(super) struct Tables {
     /// The table whose thumb is being dragged. Its columns must not move under the hand.
     pub(super) dragged: Option<TableId>,
     /// What the last frame drew, to tell when a table's text has moved sideways.
-    drawn: Vec<(TableId, Rc<[Pixels]>)>,
+    drawn: HashMap<TableId, Rc<[Pixels]>>,
 }
 
 /// What the frame on screen says about its wide tables. Each frame starts it afresh.
@@ -100,20 +108,56 @@ pub(super) struct Tables {
 pub(super) struct Shown {
     /// Their visible parts as the last frame's hit test has them, which knows about anything drawn over them.
     tables: RefCell<Vec<(TableId, Hitbox)>>,
-    /// How much of the view's bottom a table's scrollbar took from the rows it is drawn in place of.
-    covered: Cell<Pixels>,
+    /// How far down from the view's top a pinned heading reaches.
+    pinned: Cell<Pixels>,
+    /// What [`Self::heading_room`] says.
+    room: Cell<Option<Pixels>>,
+    /// How much of the view a heading and a scrollbar take in place of rows, for the table that goes on above the
+    /// view's top and for the one that goes on below its bottom.
+    across: Cell<(Pixels, Pixels)>,
+    /// Whether a frame has moved the rows because a pinned heading came, went or changed its height. The other fields
+    /// describe one frame. This one stays until [`Self::take_shifted`] asks.
+    shifted: Cell<bool>,
 }
 
 impl Shown {
+    /// Note that the rows moved to make room for a pinned heading, or to take its room back.
+    pub(super) fn shift(&self) {
+        self.shifted.set(true);
+    }
+
+    /// Whether the rows have moved for a pinned heading since this was last asked. The pointer may be on another row
+    /// now although neither it nor the scroll position the user chose has changed.
+    pub(super) fn take_shifted(&self) -> bool {
+        self.shifted.take()
+    }
+
     /// Forget the last frame, before this one's tables are placed.
     pub(super) fn clear(&self) {
         self.tables.borrow_mut().clear();
-        self.covered.set(px(0.));
+        self.pinned.set(px(0.));
+        self.room.set(None);
+        self.across.set((px(0.), px(0.)));
     }
 
-    /// How much less than the view's height a page has to be, so that no row goes by behind a scrollbar.
-    pub(super) fn covered(&self) -> Pixels {
-        self.covered.get()
+    /// How much less than the view's height a page has to be, so that no row goes by behind a heading or a scrollbar.
+    ///
+    /// That is about the table the page goes into, whether or not either is at the edge now: going down, a heading that
+    /// is still in its place will be over the first rows of the next page.
+    pub(super) fn off_page(&self, up: bool) -> Pixels {
+        let (above, below) = self.across.get();
+        if up { above } else { below }
+    }
+
+    /// How far below the view's top the first row can be read, which a pinned heading decides.
+    pub(super) fn readable_from(&self) -> Pixels {
+        self.pinned.get()
+    }
+
+    /// How much of the view the heading of the table at its top takes: its height, or nothing if it is too tall to be
+    /// pinned. `None` without such a table, and also once the table's end is so near that it pushes a pinned heading out.
+    pub(super) fn heading_room(&self) -> Option<Pixels> {
+        self.room.get()
     }
 }
 
@@ -309,6 +353,11 @@ impl Tables {
             .cloned()
     }
 
+    /// Whether a table itself has keyboard focus, rather than its Copy table button.
+    pub(super) fn stop_focused(&self, window: &Window) -> bool {
+        self.held.values().any(|held| held.stop.is_focused(window))
+    }
+
     /// How far right the view of table `id` can go, by the last layout.
     pub(super) fn most(&self, id: TableId) -> Option<Pixels> {
         Some(self.held.get(&id)?.most)
@@ -317,16 +366,15 @@ impl Tables {
     /// The rows of every table whose columns are other than in the last frame, a new table's included. Their text has
     /// then moved, maybe under a pointer that is resting there.
     pub(super) fn columns_moved(&mut self, grids: &[Grid]) -> Vec<Range<usize>> {
-        let last = std::mem::take(&mut self.drawn);
-        self.drawn = grids
+        let now = grids
             .iter()
             .map(|grid| (grid.id, grid.widths.clone()))
             .collect();
+        let last = std::mem::replace(&mut self.drawn, now);
         grids
             .iter()
-            .zip(&self.drawn)
-            .filter(|(_, now)| !last.contains(now))
-            .map(|(grid, _)| grid.rows.clone())
+            .filter(|grid| last.get(&grid.id) != Some(&grid.widths))
+            .map(|grid| grid.rows.clone())
             .collect()
     }
 
@@ -341,15 +389,17 @@ impl Tables {
     }
 }
 
-/// A table's rows with its scrollbar.
+/// A table's rows with its heading and scrollbar.
+///
+/// Once the heading reaches the top of the view it stays there until the table's last row pushes it out.
 ///
 /// The scrollbar has its own place under the last row. While that place is below the view, the bar is drawn at the
 /// bottom of the view instead, or right under the heading if there is no more room than that, and the rows it would
-/// cover are cut off above it. Cutting them off rather than drawing over them means that what can't be seen can't be
-/// clicked either, and no text shows through.
+/// cover are cut off above it, as they are below a pinned heading. Cutting them off rather than drawing over them means
+/// that what can't be seen can't be clicked either, and no text shows through.
 pub(super) struct TableBlock {
     pub(super) id: TableId,
-    /// The tools line and the heading.
+    pub(super) tools: AnyElement,
     pub(super) head: AnyElement,
     pub(super) body: Vec<AnyElement>,
     /// Only a table that doesn't fit has one.
@@ -392,7 +442,7 @@ impl Element for TableBlock {
         cx: &mut App,
     ) -> (LayoutId, BlockLayout) {
         let head = self.head.request_layout(window, cx);
-        let mut parts = vec![head];
+        let mut parts = vec![self.tools.request_layout(window, cx), head];
         for row in &mut self.body {
             parts.push(row.request_layout(window, cx));
         }
@@ -426,33 +476,66 @@ impl Element for TableBlock {
             let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
             self.shown.tables.borrow_mut().push((self.id, hitbox));
         }
-        let head = window.layout_bounds(layout.head);
+        self.tools.prepaint(window, cx);
+        let mut head = window.layout_bounds(layout.head);
+        let rail = layout.rail.map(|rail| window.layout_bounds(rail));
+        let end = rail.map_or(bounds.bottom(), |rail| rail.top());
+        let pins = head.size.height <= view.size.height * PINNED;
+        let taken = rail.map_or(px(0.), |rail| rail.size.height)
+            + if pins { head.size.height } else { px(0.) };
+        let (mut up, mut down) = self.shown.across.get();
+        if head.top() < view.top() && bounds.bottom() > view.top() {
+            up = taken;
+        }
+        if head.top() < view.bottom() && bounds.bottom() > view.bottom() {
+            down = taken;
+        }
+        self.shown.across.set((up, down));
+        let above = view.top() - head.top();
+        let most = end - head.bottom();
+        // Less of the table than the heading's height pushes a pinned heading out. One that is too tall takes no room,
+        // however little is left.
+        let room = if pins {
+            (above <= most).then_some(head.size.height)
+        } else {
+            (view.top() < end).then_some(px(0.))
+        };
+        if above > px(0.) && room.is_some() {
+            self.shown.room.set(room);
+        }
+        let pinned = if pins {
+            above.min(most).max(px(0.))
+        } else {
+            px(0.)
+        };
+        head.origin.y += pinned;
+        if pinned > px(0.) && head.bottom() > view.top() {
+            self.shown.pinned.set(head.bottom() - view.top());
+        }
         let mut body = Bounds::from_corners(
             point(view.left(), head.bottom()),
             point(view.right(), bounds.bottom()),
         );
-        self.head.prepaint(window, cx);
-        if let (Some(rail), Some(id)) = (&mut self.rail, layout.rail) {
-            let place = window.layout_bounds(id);
+        window.with_element_offset(Point::new(px(0.), pinned), |window| {
+            self.head.prepaint(window, cx)
+        });
+        let shift = rail.map_or(px(0.), |place| {
             let shift = (view.bottom() - place.bottom())
                 .max(head.bottom() - place.top())
                 .min(px(0.));
             body.size.height = place.top() + shift - body.top();
-            if shift < px(0.) && place.top() + shift < view.bottom() {
-                self.shown.covered.set(place.size.height);
-            }
-            for row in &mut self.body {
-                window.with_content_mask(Some(ContentMask { bounds: body }), |window| {
-                    row.prepaint(window, cx)
-                });
-            }
-            window.with_element_offset(Point::new(px(0.), shift), |window| {
-                rail.prepaint(window, cx)
-            });
-        } else {
+            shift
+        });
+        // The order here is the reading order for assistive technology, so the scrollbar comes after the rows.
+        window.with_content_mask(Some(ContentMask { bounds: body }), |window| {
             for row in &mut self.body {
                 row.prepaint(window, cx);
             }
+        });
+        if let Some(rail) = &mut self.rail {
+            window.with_element_offset(Point::new(px(0.), shift), |window| {
+                rail.prepaint(window, cx)
+            });
         }
         body
     }
@@ -467,6 +550,7 @@ impl Element for TableBlock {
         window: &mut Window,
         cx: &mut App,
     ) {
+        self.tools.paint(window, cx);
         self.head.paint(window, cx);
         window.with_content_mask(Some(ContentMask { bounds: *body }), |window| {
             for row in &mut self.body {

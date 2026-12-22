@@ -1173,6 +1173,10 @@ impl TextProbe {
     pub(crate) fn link_at(&self, position: Point<Pixels>) -> Option<usize> {
         let probed = self.0.borrow();
         let probed = probed.as_ref()?;
+        // Most cells have none, and finding a centered line below isn't cheap enough to do for each of them.
+        if probed.links.is_empty() {
+            return None;
+        }
         // The layout answers as if every line began at the left edge, also when it was painted centered or at the
         // right.
         let shift = if probed.painted.get()?.align == TextAlign::Left {

@@ -247,6 +247,10 @@
 //! own). The view adds what a grid needs from the pane: the row of tools over it, wheel events, links, Tab stops and
 //! focus.
 //!
+//! A heading that stays at the top of the view covers what would be there, and so does a scrollbar at the bottom. So
+//! those rows don't count as read: a page is shorter where it has to be, and the reader's place is the first row below
+//! the heading.
+//!
 //! Everything about a table's width is computed as the rows are made, before the pane itself is laid out, so it goes by
 //! the width the transcript had in the last frame. When that turns out to be wrong, as after a resize, the frame asks
 //! for another one.
@@ -272,6 +276,9 @@
 //! transcript (R-2ZY9Q), and every finished one's Copy table. In the Tab order they come before the transcript's stop,
 //! so Shift+Tab from the editor goes to the transcript first however many tables there are. When the focused one goes
 //! away, because the table fits now or its reply was trimmed, focus goes to the transcript.
+//!
+//! A pinned heading and scrollbar stand in place of rows, so no page key may go on by so much that a row passes behind
+//! them unseen, whichever of these has focus (R-PW8TS).
 //!
 //! ## Links
 //!
@@ -397,7 +404,7 @@ use gpui::{
 };
 
 use super::columns::PADDING;
-use super::grid::{Face, Grid, RAIL, TableBlock, Tables};
+use super::grid::{Face, Grid, PINNED, RAIL, TableBlock, Tables};
 use super::links::{self, LinkTarget, RowLinks, TranscriptLinks};
 use super::pan::{TableId, Wheel};
 use super::slash::{self, Entry, Run, Shown, Slash};
@@ -411,8 +418,8 @@ use crate::assets::TERMINAL_FONT;
 use crate::components::{
     Button, HoverHelp, PasteTarget, Ring, Role, SCROLLBAR_WIDTH, Scrollbar, ScrollbarEvent,
     ScrollbarLines, Spinner, TextInput, TextInputEvent, TextInputState, Tier, Vertical,
-    activate_on_click, scroll_from_controls, scroll_handle, scroll_stop, scroll_stop_on,
-    split_scroll_stop_on, with_hover_help, write_clipboard,
+    activate_on_click, scroll_from_controls, scroll_handle, scroll_page_beside, scroll_stop,
+    scroll_stop_on, split_scroll_stop_on, with_hover_help, write_clipboard,
 };
 use crate::drafts::{self, PromptDraft};
 use crate::focus::{self, OnPress};
@@ -1163,6 +1170,11 @@ impl RowSentence {
 struct ReaderAnchor {
     row: usize,
     top: Pixels,
+    /// For a table's row, the heading's row in the new layout and how much of the view the pinned heading took in the
+    /// last one. The row keeps its place under the heading, so one that gets taller moves it down, and so does one that
+    /// was too tall to be pinned and now isn't. The other way round it moves up. Without that, a pane that is resized
+    /// back and forth would drift by a heading each time.
+    heading: Option<(usize, Pixels)>,
 }
 
 /// Where the transcript's rows are, by index, measured from the top of the scrolled content.
@@ -1208,6 +1220,12 @@ impl RowPlaces {
 
     fn top(&self, row: usize) -> Option<Pixels> {
         Some(self.places.borrow().get(row)?.start)
+    }
+
+    fn height(&self, row: usize) -> Option<Pixels> {
+        let places = self.places.borrow();
+        let row = places.get(row)?;
+        Some(row.end - row.start)
     }
 
     /// The first row that ends below `y`, or one past the last.
@@ -3968,9 +3986,10 @@ impl DirectAgentView {
     }
 
     /// Page the transcript up or down by its visible height, as Shift+PageUp and Shift+PageDown page a terminal's
-    /// scrollback. A wide table's scrollbar at the bottom of the view is in place of a row, which must not be skipped.
+    /// scrollback. A table's pinned heading and scrollbar are in place of rows, which must not be skipped.
     fn page(&mut self, up: bool, cx: &mut Context<Self>) {
-        let page = self.scroll.bounds().size.height - self.tables.shown.covered();
+        let page = (self.scroll.bounds().size.height - self.tables.shown.off_page(up))
+            .max(self.metrics.line_height());
         let max = self.scroll.max_offset().y;
         let offset = self.scroll.offset();
         let y = if up {
@@ -3980,6 +3999,28 @@ impl DirectAgentView {
         };
         self.scroll.set_offset(point(offset.x, y));
         cx.notify();
+    }
+
+    /// A key pressed with focus inside the transcript, before the control with focus gets it. The page keys of the
+    /// transcript's stop and a table's have to leave out what is in place of rows too, as [`Self::page`] does. The
+    /// component layer, which handles them, doesn't know about headings, so this takes them while there is one or a
+    /// scrollbar, and leaves them to it otherwise.
+    fn page_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let up = match event.keystroke.key.as_str() {
+            "pageup" => true,
+            "pagedown" => false,
+            // On any other control in the transcript, Space presses it.
+            "space"
+                if self.transcript_stop.is_focused(window) || self.tables.stop_focused(window) =>
+            {
+                false
+            }
+            _ => return,
+        };
+        let covered = self.tables.shown.off_page(up);
+        if covered > px(0.) {
+            scroll_page_beside(event, &self.scroll, covered, window, cx);
+        }
     }
 
     /// The editor offered Up or Down: move the open slash-command menu's highlight, pick among a waiting request's
@@ -5179,13 +5220,21 @@ impl DirectAgentView {
 
     /// A frame was painted with the pointer at `pointer`: let the links follow what now lies under it
     /// ([`TranscriptLinks::repainted`]), unless a selection drag owns the pointer.
+    ///
+    /// Rows that moved to make room for a pinned heading count as a table that moved: a link that arrives this way does
+    /// nothing until the pointer moves. A change of the pane's height is enough for that, with every column where it
+    /// was, so [`Self::table_grids`] can't tell.
     pub(super) fn transcript_painted(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+        let shifted = self.tables.shown.take_shifted();
         // Under the veil the scrim covers the transcript, so a repaint under a still pointer must not find a link again
         // (`set_inert` dropped the hover). GPUI's own idea of whether the transcript is hovered is left alone: it
         // reports a change only when its hit test changes, so clearing it here could leave it stuck off if the veil
         // comes and goes with no frame in between.
         if self.inert {
             return;
+        }
+        if shifted {
+            self.links.table_moved(pointer, true, cx);
         }
         let dragging = self.selection.is_some_and(|selection| selection.dragging);
         self.links.repainted(pointer, dragging, cx);
@@ -5216,16 +5265,29 @@ impl DirectAgentView {
     }
 
     /// The pointer moved over row `index` with the button down: extend the drag to it.
+    ///
+    /// A pinned heading is drawn next to rows it is far above in the transcript. A drag up to the first row in view
+    /// that goes a little too far ends on it, and would take in, and copy, every row in between that is out of view. So
+    /// a drag from elsewhere ends at the first readable row there. One that starts on the heading starts at the
+    /// heading's own place, rows out of view included, since it could not be selected at all otherwise.
     fn select_over(&mut self, index: usize, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) {
             return;
         }
+        let readable = self.tables.shown.readable_from();
+        let on_heading = event.position.y < self.scroll.bounds().top() + readable;
+        let first = self.places.first_below(readable - self.scroll.offset().y);
         let Some(selection) = &mut self.selection else {
             return;
         };
         if !selection.dragging {
             return;
         }
+        let index = if on_heading && index != selection.anchor && self.places.top(first).is_some() {
+            first
+        } else {
+            index
+        };
         let travel = event.position - selection.origin;
         let moved = selection.moved
             || f32::from(travel.x).abs() > DRAG_SLOP
@@ -6433,13 +6495,10 @@ impl DirectAgentView {
             links.push(found);
             row
         };
-        let head = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(self.table_tools(grid, &id, &cache.rows[first], timing, cx))
-            .child(row(first, window, cx));
-        let head = self.places.row(head.into_any_element()).into_any_element();
+        let tools = self
+            .table_tools(grid, &id, &cache.rows[first], timing, cx)
+            .into_any_element();
+        let head = self.places.row(row(first, window, cx)).into_any_element();
         let body = (first + 1..grid.rows.end)
             .map(|index| {
                 let child = row(index, window, cx);
@@ -6458,6 +6517,7 @@ impl DirectAgentView {
             .aria_column_count(grid.widths.len())
             .child(TableBlock {
                 id: grid.id,
+                tools,
                 head,
                 body,
                 rail,
@@ -6810,6 +6870,11 @@ impl DirectAgentView {
         .on_scroll(move |event, window, cx| {
             let _ = view.update(cx, |view, cx| match event {
                 ScrollbarEvent::Scroll(to) => {
+                    // The last frame's bar still hears the pointer after the surface went inert or out of view. That
+                    // ended the drag, and the bar won't be there to report another end.
+                    if view.inert || !view.links.row_drawn(0) {
+                        return;
+                    }
                     view.tables.dragged = Some(table);
                     view.pan_table(table, |_| px(to), window, cx);
                 }
@@ -6915,6 +6980,10 @@ impl DirectAgentView {
     /// Copy all of table `id` as it reads on screen, with the rows' tabs and line breaks and nothing else around it
     /// (R-Z6HX9). An open row copies what it shows, as it does in a selection.
     fn copy_table(&mut self, id: TableId, cx: &mut Context<Self>) {
+        // As a row's press does, a click on the last frame's button does nothing once the surface is inert or hidden.
+        if self.inert || !self.links.row_drawn(0) {
+            return;
+        }
         self.refresh_rows();
         let Some(cache) = &self.cache else {
             return;
@@ -8066,16 +8135,28 @@ impl DirectAgentView {
             if self.following {
                 return None;
             }
-            let top = self.places.first_below(-self.scroll.offset().y);
+            // A row behind a pinned heading isn't the one being read.
+            let covered = self.tables.shown.readable_from();
+            let top = self.places.first_below(covered - self.scroll.offset().y);
             let (old, row) = if !cache.tables.is_empty() && previous.same(&cache.positions) {
                 // The rows are the same ones, but a table's can still change height, as its columns do with the pane.
                 (top, top)
             } else {
                 previous.survivor(&cache.positions, top)?
             };
+            let table = cache.tables.iter().find(|table| table.rows.contains(&row));
             Some(ReaderAnchor {
                 row,
                 top: self.places.top(old)?,
+                // What the last frame says about headings holds only for where it was scrolled to. If the user has
+                // scrolled since, a heading may have been reached that way, and that must not move anything.
+                //
+                // The end of a table pushing its heading out is left alone too. The row found there can be the table's
+                // last one although it is out of sight, because the offset can have a fraction of a pixel and what is
+                // drawn is on whole ones.
+                heading: table
+                    .filter(|table| offset == last && row > table.rows.start)
+                    .and_then(|table| Some((table.rows.start, self.tables.shown.heading_room()?))),
             })
         });
         if self.following {
@@ -8459,14 +8540,31 @@ impl Render for DirectAgentView {
                         {
                             // Move by the difference alone, so a row that stayed put can't creep by rounding.
                             let offset = scroll.offset();
-                            scroll.set_offset(point(offset.x, offset.y - (top - anchor.top)));
+                            // The scroll handle still has the last frame's bounds here.
+                            let view = bounds.size.height;
+                            let grown = anchor.heading.map_or(px(0.), |(row, was)| {
+                                places
+                                    .height(row)
+                                    .filter(|height| *height <= view * PINNED)
+                                    .unwrap_or(px(0.))
+                                    - was
+                            });
+                            // The two heights are measured differently. At a fractional display scale the same heading
+                            // comes out a tiny bit different, which is no move, and taking it for one on every redraw
+                            // would keep every link from being clicked.
+                            let grown = if grown.abs() < px(0.5) { px(0.) } else { grown };
+                            if grown != px(0.) {
+                                shown.shift();
+                            }
+                            let y = offset.y - (top - anchor.top) + grown;
+                            scroll.set_offset(point(offset.x, y));
                         }
                     },
                     |_, (), _, _| {},
                 )
                 .absolute()
                 .top_0()
-                .size_0()
+                .size_full()
             });
         let transcript = if self.inert {
             transcript.child(scroller)
@@ -8477,6 +8575,7 @@ impl Render for DirectAgentView {
             // one it reaches into view.
             let scroller = scroll_from_controls(scroller, &self.scroll);
             let scroller = focus::scroll_region(scroller, &self.scroll);
+            let transcript = transcript.capture_key_down(cx.listener(Self::page_key));
             let transcript = scroll_stop_on(
                 transcript.child(scroller).child(events),
                 &SharedString::from(TRANSCRIPT_STOP_ID),

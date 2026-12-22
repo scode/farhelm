@@ -80,8 +80,11 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   within cells first. Pan all columns together per table by deliberate horizontal gesture, Shift+wheel, draggable
   scrollbar or keyboard. Show where more remains. Vertical input always scrolls the transcript as over prose, even over
   the rail. What is left of a table's pan never moves another table or the transcript (when a pan ends is in detail).
-  Keep one accessible and selectable header, with values in reading order and column context. If pinned, it yields to
-  the table end without taking space, hiding actions or changing motion.
+  Keep one accessible and selectable header, with values in reading order and column context. Pin it to the top of the
+  view while the table's rows scroll by, unless it is taller than a quarter of the view. It yields to the table end
+  without taking space, hiding actions or changing how far the wheel moves the transcript. The page keys go less far
+  where they have to, so that no row passes behind it or the scrollbar unseen, and a drag onto it from elsewhere selects
+  only to the first row below it.
 - R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ).
 - R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it.
   Transcript times, stats, quiet notices and the status line are one point smaller, down to the smallest terminal size.
@@ -475,7 +478,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/view.rs::literal_links_keep_long_de
 test:crates/gui/farhelm-gui/src/direct_agent/view.rs::an_opened_recording_keeps_its_whole_path,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::only_whole_disclosed_targets_link,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::copy_table_copies_what_every_cell_shows,
-test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_panned_link_waits_for_the_pointer, review
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_panned_link_waits_for_the_pointer,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_link_moved_by_a_heading_waits_for_the_pointer, review
 
 ### R-PW8TS: Tables in replies
 
@@ -495,8 +499,11 @@ table and never scrolls the transcript. A pause, a moved pointer or a turn up or
 counts as a new gesture. A sideways gesture that began outside a wide table isn't told apart from a new one either.
 
 A table has one header, which assistive technology and the selection both see once. Each value is read in reading order
-with its column's title, also while it is outside the view. If the header is pinned, it yields to the end of the table
-and takes no space, hides no action and doesn't change how the transcript moves. Copying is in R-Z6HX9.
+with its column's title, also while it is outside the view. While rows of the table are in view, its header is pinned to
+the top of the view once it reaches it, unless it is taller than a quarter of the view. A pinned header yields to the
+end of the table. It takes no space, hides no action and doesn't change how far the wheel moves the transcript. What it
+covers can't be clicked, and a selection dragged onto it from elsewhere ends at the first row below it. The page keys go
+less far where they have to, so that no row passes behind the header or the scrollbar unseen. Copying is in R-Z6HX9.
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_reply_table_reads_as_columns,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::vertical_turns_over_a_table_scroll_as_over_prose,
@@ -504,6 +511,12 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_sideways_swipe_p
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::the_keyboard_reaches_and_pans_a_wide_table,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_table_forms_when_its_delimiter_completes,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_tall_tables_scrollbar_stays_in_view,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::the_heading_stays_until_its_table_ends,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_long_scroll_across_tables_matches_plain_lines,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_tall_heading_scrolls_away,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_link_behind_the_heading_cannot_be_clicked,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::paging_skips_no_row_behind_a_heading_or_scrollbar,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_drag_onto_a_pinned_heading_ends_below_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::the_first_rows_settle_the_columns,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_table_is_open_until_its_reply_is_over,
 test:crates/gui/farhelm-gui/src/direct_agent/table.rs::a_header_and_its_delimiter_start_a_table,

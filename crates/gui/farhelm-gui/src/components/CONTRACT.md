@@ -83,7 +83,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-2ZY9Q: Scroll stops take the region role (the status role for a direct agent's upload strip), the inset ring and the
   scroll keys, and count as text fields for macOS Tab reach. Only a reply table splits axes. Unmodified Left and Right
   pan it and the other scroll keys scroll its transcript.
-- R-PQ114: Scroll stops are built on `components::focus_stop`, on a focus handle the caller passes.
+- R-PQ114: Scroll stops are built on `components::focus_stop`, on a focus handle the caller passes. Only a reply table's
+  stop differs: a press on it doesn't take focus (detail).
 - R-Q56DY: A place where focus rests uses `focus_stop` (or `scroll_stop_on` if it scrolls) on a handle it owns.
 - R-N004A: A stop's keys are its own only while the stop itself holds focus.
 - R-73S9R: A dialog's notices region can take the body's stop (`DialogFrame::notices_stop`).
@@ -322,8 +323,13 @@ Scroll stops add the scroll keys to `components::focus_stop`, which supplies the
 reach. Its caller gives it the role, ring geometry and focus handle. `components::scroll_stop` keeps the handle in
 element state. `components::scroll_stop_on` takes a handle its caller owns (R-Q56DY).
 
+A reply table's stop (`components::split_scroll_stop_on`) has the same parts, but a press on it doesn't take focus. It
+counts as a press on the region around it, so clicking in a table leaves the prompt editor ready to type in. If Tab had
+already focused the table, a press in it leaves focus there.
+
 enforced_by:
-test:crates/gui/farhelm-gui/src/components/tests/focus_stop.rs::plain_tab_reaches_the_stop_which_shows_its_ring_role_and_name
+test:crates/gui/farhelm-gui/src/components/tests/focus_stop.rs::plain_tab_reaches_the_stop_which_shows_its_ring_role_and_name,
+test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_press_on_a_split_stop_belongs_to_its_region
 
 ### R-Q56DY: Resting places own their handle
 

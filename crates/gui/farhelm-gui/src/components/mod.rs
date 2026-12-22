@@ -888,6 +888,33 @@ pub(crate) fn scroll_detail_page(
     }
 }
 
+/// Handle Page Up, Page Down and Space for a region where something pinned at its edges stands in place of what scrolls
+/// past there. `covered` is how much of the region that is. The ordinary page leaves an overlap of an eighth, and when
+/// more than that is covered, whatever is behind it would go by without ever being seen. This goes on by less then.
+///
+/// The caller has to get the key before the region's own stop does ([`scroll_stop_on`]) and to make sure that focus is
+/// where such a key scrolls the region. Every other key is left alone.
+pub(crate) fn scroll_page_beside(
+    event: &KeyDownEvent,
+    scroll: &ScrollHandle,
+    covered: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if !matches!(
+        event.keystroke.key.as_str(),
+        "pageup" | "pagedown" | "space"
+    ) {
+        return;
+    }
+    let height = scroll.bounds().size.height;
+    // However little is left, the key still has to go on in its own direction.
+    let page = (height * PAGE_SHARE).min((height - covered).max(LINE_STEP));
+    if let Some(to) = scrolled_to(event, scroll, Axis::Vertical, page) {
+        scroll_to(to, scroll, Axis::Vertical, window, cx);
+    }
+}
+
 /// Consume only keys the scroll calculation handles. Refresh around the same focused control.
 fn apply_scroll_key(
     event: &KeyDownEvent,
@@ -896,22 +923,33 @@ fn apply_scroll_key(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if let Some(to) = scrolled_to(event, scroll, axis) {
-        cx.stop_propagation();
-        scroll.set_offset(scroll.offset().apply_along(axis, |_| to));
-        window.refresh();
+    let page = scroll.bounds().size.along(axis) * PAGE_SHARE;
+    if let Some(to) = scrolled_to(event, scroll, axis, page) {
+        scroll_to(to, scroll, axis, window, cx);
     }
 }
 
+fn scroll_to(to: Pixels, scroll: &ScrollHandle, axis: Axis, window: &mut Window, cx: &mut App) {
+    cx.stop_propagation();
+    scroll.set_offset(scroll.offset().apply_along(axis, |_| to));
+    window.refresh();
+}
+
+/// Where a scroll key takes `scroll`, with `page` the distance the page keys go.
+///
 /// GPUI counts from zero at the start toward a negative offset at the end. A single-line value also takes
 /// Left and Right as line steps. Held keys repeat and modified keys stay with the caller.
-fn scrolled_to(event: &KeyDownEvent, scroll: &ScrollHandle, axis: Axis) -> Option<Pixels> {
+fn scrolled_to(
+    event: &KeyDownEvent,
+    scroll: &ScrollHandle,
+    axis: Axis,
+    page: Pixels,
+) -> Option<Pixels> {
     if event.keystroke.modifiers.modified() {
         return None;
     }
     let offset = scroll.offset().along(axis);
     let end = -scroll.max_offset().along(axis);
-    let page = scroll.bounds().size.along(axis) * PAGE_SHARE;
     let to = match (axis, event.keystroke.key.as_str()) {
         (_, "up") | (Axis::Horizontal, "left") => offset + LINE_STEP,
         (_, "down") | (Axis::Horizontal, "right") => offset - LINE_STEP,
