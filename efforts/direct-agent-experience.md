@@ -4,8 +4,8 @@ Status: paused
 
 When I return to a session, I want to see what the agent is doing, who needs me and how long I've been waiting. Start
 with Antigravity (ACP). Once the basic experience works there, add direct Codex support to the same surface. Keep the
-existing terminal modes available. Claude Code informs design decisions only. A direct Claude Code integration and child
-conversation history are out of scope.
+existing terminal modes available. Prepare the [direct Claude design](#direct-claude-design) in parallel. Leave Claude
+implementation for a separate decision. Child conversation history stays out of scope.
 
 See the [direct Codex design](#direct-codex-design-ahead-of-the-ui-refresh) for the proposed integration and the checks
 to repeat after the visual redesign.
@@ -1053,6 +1053,528 @@ a Guarded decision, a human decision, a steer racing completion, an interrupted 
 Record version, settings, observed omissions and sanitized event order. Compare rendered panes at wide and narrow
 widths, including a pending child request while scrolled back. A passing protocol test won't catch another screen full
 of boilerplate.
+
+## Direct Claude design
+
+**2026-12-22.** The maintainer asked for the same depth of preparation as for Codex. This is a proposal for later
+planning. It doesn't schedule work or change terminal Claude. The common constraints above still apply. In particular, a
+passing experiment doesn't make a private interface usable.
+
+The maintainer wants to use an existing subscription and accepts a separate host-side SDK helper. Keep Farhelm and the
+desktop in Rust. The first target is the user's own unmodified installation on a trusted ordinary host. The outstanding
+question is whether Anthropic permits this specific use. Resolve that before investing in implementation.
+
+The decisive test is what happens if you ask Claude to run a build, send a correction, close the viewer and come back to
+a child asking for permission. You'll want to know which prompt Claude picked up, whether the build is still running,
+exactly what the child wants and whether Escape will stop the correction too. The SDK has useful answers to all four. A
+line of final text and an exit status would lose most of them.
+
+### What has to be decided first
+
+**Who pays, and what can Farhelm offer?** Read Anthropic's
+[terms for integrations](https://code.claude.com/docs/en/legal-and-compliance),
+[Commercial Terms](https://www.anthropic.com/legal/commercial-terms),
+[SDK guidance](https://code.claude.com/docs/en/agent-sdk/overview) and
+[billing explanation](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan)
+together. The last page describes what gets charged when a user runs the SDK. It doesn't grant a third-party product
+permission to offer subscription access.
+
+- Anthropic distinguishes an end user signing into its unmodified binary from a third-party developer offering Claude.ai
+  login or routing requests through users' plan credentials. Its developer guidance points to Console keys or supported
+  cloud providers. Calling the binary with `-p` doesn't settle this. Anthropic describes
+  [headless use](https://code.claude.com/docs/en/headless) as an SDK interface too.
+- Ask for written clarification before relying on subscriptions. Describe a distributed desktop application starting the
+  user's installed CLI on their local machine or own SSH host, showing structured output, forwarding prompts and
+  answering tool requests. Ask separately about the SDK driving that executable, the bundled executable, preinstalled
+  disposable environments and personal scripts versus a distributed product. No Farhelm login, token access, billing
+  proxy or shared account. Record the scope of any answer. Success on a developer's account settles none of this.
+- Keep sign-in outside Farhelm (R-RCF9H, R-7GQP7). A linked Console key can draw on monthly API credits on eligible
+  plans. That is still API billing. Never fall back to that key. If subscription use isn't cleared, keep terminal Claude
+  available and return to the maintainer before considering an API-only product.
+- Before distribution, have a human review the commercial conditions, including the competing-product restriction, who
+  runs the binary, keeping all its built-in authentication methods intact and who may redistribute what. Don't patch,
+  repackage, restrict the binary's login methods or resell usage. Choosing a supported credential for one SDK query and
+  changing the user's installation look distinct to me. Ask Anthropic explicitly whether refusing to launch with another
+  method would itself restrict built-in sign-in. Obtain any required commercial agreement before shipping. Start with a
+  neutral text label such as **Claude** in Agents with a separate direct-mode indicator. Clear branding before reusing a
+  mark or calling an SDK feature Claude Code.
+
+**Which supported interface?** Use the
+[TypeScript Agent SDK reference](https://code.claude.com/docs/en/agent-sdk/typescript) as the contract below. Unless
+linked separately, names of options, methods, callbacks and message fields here refer to that reference. Recheck the
+exact package, executable and documented minimum for each operation when planning.
+
+| Route                                                                                                                        | What it buys us                                                                                                                                                 | Where I'd stop                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rust launching the [documented CLI](https://code.claude.com/docs/en/cli-reference)                                           | The user's own binary, `-p --verbose --output-format stream-json --include-partial-messages`, streaming JSON input, user replay, `--session-id` and `--resume`. | I found individual control fields documented, no complete third-party transport contract for implementing the SDK in Rust. Don't generate private initialization, permission, interrupt or recovery frames, or depend on undocumented stdio flags.                                                                                                                                     |
+| CLI with an MCP permission tool or a [deferred tool hook](https://code.claude.com/docs/en/hooks#defer-a-tool-call-for-later) | Stays in Rust. A possible smaller product if the SDK is ruled out.                                                                                              | Establish the complete request schema, provenance, lifetime, exact decision and cancellation first. An ordinary model tool call must never be able to manufacture a grant. The permission tool can't approve every interactive MCP request. Deferral ends the turn and entails resume. Neither gives us all the Query controls. Denying prompts automatically changes the product too. |
+| Official SDK on the session host                                                                                             | `query()` with streaming input, callbacks, task identity, interruption receipts and partial recovery. This is the reference design.                             | Requires a host runtime and a maintained helper. Python also introduces a runtime and needs its own feature audit. Don't assume identical fields or use obsolete preview examples.                                                                                                                                                                                                     |
+
+Use the separate TypeScript helper. Document its narrow boundary alongside R-QDBET in the implementing change. R-5HAG9
+still rules out shipping JS in the desktop app. Build one driver. If Anthropic permits only the CLI route, bring the
+reduced feature set back for a decision.
+
+The concrete question for Anthropic is which rule governs a product using the SDK to run the end user's unmodified
+binary. Their product-hosting section explicitly includes subscriptions among the user's credential choices, while the
+SDK overview requires prior approval to offer plan limits. Ask whether approval is required for this exact design,
+whether the answer differs for CLI-only use, whether we may distribute the SDK helper without the CLI and what
+SDK/executable version skew they support. Record a written answer before treating a profile as eligible.
+
+### Subscription preflight if approved
+
+Use the user's destination installation and existing login. Don't start a login flow, handle a token, request a new
+scope, set up a gateway or forward a desktop login to a remote machine. An SSH host needs its own working sign-in.
+Recheck at creation and cold Restart, never as a side effect of listing sessions.
+
+1. After trust resolution run the documented [`claude auth status`](https://code.claude.com/docs/en/cli-reference) in
+   the exact target context. Read the JSON locally. Require success and `authMethod: "claude.ai"`. Reject `oauth_token`,
+   API keys, helpers, third-party providers, unknown methods and inconsistent evidence. Check `configDirectory` for a
+   different installation context. Optional `loginExpiresAt` is a hint. Give actionable guidance for an expired login,
+   locked keychain or missing remote configuration. Never log the response.
+2. Check for overrides separately. The status command doesn't prove what a subsequent noninteractive invocation will
+   use. Test login shell, wrapper, SDK options, user and project settings, managed policy and gateways against
+   [authentication precedence](https://code.claude.com/docs/en/authentication#authentication-precedence).
+   `resolveSettings()` is a diagnostic snapshot with documented differences from a live query. Never use it as
+   authorization. Refuse a conflicting configuration rather than rewriting it. If the supported interfaces can't
+   establish the route early enough, keep that profile unavailable.
+3. Compare initialization's `account` metadata and `claude_code_version` with the admitted profile. Omit email,
+   organization and raw values from the wire. Treat contradictions as fatal. In particular, `apiKeySource: "none"` on
+   init is consistent with a bearer or cloud credentials too. Neither that field nor `subscriptionType` proves the
+   charge destination. Don't rely on fields that arrive only after sending the first billable prompt.
+4. Surface `rate_limit_event` warnings, rejection and reported reset time. Subscription usage may incur extra charges
+   under the user's own usage-credit settings. Never enable them, buy credits or retry against a different account. For
+   explicit `/usage`, prefer structured `usage_report` where supported. Missing limits mean unavailable. Don't parse
+   prose or poll an undocumented usage endpoint. Keep the account's usage window separate from turn cost.
+
+### What the Claude probes established
+
+On Linux I used the public `query()` API in `@anthropic-ai/claude-agent-sdk` 0.3.354 with an explicit unmodified Claude
+Code 2.1.356 executable. Deno ran the scratch script. This doesn't select a production runtime. A disposable home and
+config, dummy API key and local scripted Messages endpoint let the real SDK and CLI run without a paid inference
+request. The endpoint returned stream events for a tool call and then plain text. It recorded marker presence. No
+transcript files, user login or private control traffic were needed.
+
+| Experiment                                                                                                                                                 | Observation                                                                                                                                                                                                                                                    | Consequence                                                                                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Open an async input stream, await `initializationResult()`, send a slash-prefixed literal, a second prompt, close and open `resume` with the original UUID | Initialization returned before input. `system/init` repeated. The resumed provider request included both earlier inputs.                                                                                                                                       | Don't use init as a turn boundary. Test both delivery of instructions and preservation of context. An allocated ID alone proves neither.        |
+| Use the Claude Code preset with an appended marker and `verbatimPrompts`. Compare `settingSources: []` with a run including `project`.                     | The appended marker and literal prompt reached the provider. The project's CLAUDE.md marker appeared only with project settings enabled.                                                                                                                       | Omitting settings can silently drop repository instructions. Test actual requests, including a changed append on resume.                        |
+| Emit a Write, deny it in `canUseTool`, then answer                                                                                                         | Both request and tool IDs were present. The state went through `requires_action` and back to running. The next provider request contained a tool error. The final result was successful with `num_turns: 2`. An assistant block could precede its stream stop. | Preserve the denied tool, show one Farhelm turn and render text once.                                                                           |
+| Call `reinitialize()` while Write is pending, submit another prompt before returning the denial                                                            | A background snapshot arrived. I saw only one callback in this run. The next request included the follow-up and one result named two input UUIDs.                                                                                                              | Preserve the live callback. Handle redelivery too. One result can settle several inputs.                                                        |
+| Repeat, calling `interrupt()` after sending the second input                                                                                               | The callback signal aborted. The receipt reported one queued input. An error result for the interrupted work was followed by a successful new turn containing the follow-up.                                                                                   | Escape can leave work queued inside Claude. Never resubmit it from Farhelm.                                                                     |
+| Emit an Agent call, let the child finish, send a second prompt and resume cold                                                                             | Background membership appeared before task start. Child output carried both attribution fields. A task update, completion and membership change arrived. An extra result without a user UUID list came between the two user results.                           | Counting results closed my first test's input twice. Waiting for results with user IDs fixed the reproduction. Match exact UUIDs in production. |
+
+I also repeated cold resume with a different appended instruction. With the default prompt snapshot, the resumed request
+contained the old marker and omitted the new one. With `snapshot: false` on both queries, it contained the new marker
+and omitted the old one while retaining the earlier user messages.
+
+Those runs used `permissionMode: "default"`. A second Agent fixture made the background child request Write. The
+callback had an agent ID, request ID and tool ID. Denying the child returned a tool error to its next request. In a
+separate run with `auto`, human origin and per-message `client_composed`, initialization reported the executable
+version, init reported auto, the literal prompt arrived and the same project Write didn't prompt. This doesn't prove the
+classifier ran. Verify an actual classified action separately.
+
+These are observations on one pair. The mock didn't establish entitlement, real model behavior, remote process cleanup,
+managed policy precedence, reliability of missing fields or parity across releases. Keep the denial, merge, interruption
+and child cases as separate fixtures. They disagree in ways a single happy-path recording would hide.
+
+### Process ownership and packaging
+
+Start from [the Codex ownership map](#what-owns-what). Keep existing `claude` selectors, saved launches, PTY hooks,
+status detection, positional capture and transcript existence checks terminal-only. Give direct Claude a distinct
+durable launch and runtime identity (proposed `claude-direct`). Never convert an existing session by guessing from a
+UUID. Audit every exhaustive decision reached from both Claude and Antigravity ACP, including the agent-kind map,
+serialized defaults, capability and permission checks at both ends, recipes and CLI help.
+
+- **Helm** resolves the destination, managed checkout, trust, wrapper, model, billing route, permissions and launch
+  approval. Apply the same checks to New, quick launches, templates, recents, Clone, inherited and agent-requested
+  spawns, Restart with and Replace. Show the effective choices to the approving person. Agents can't supply raw SDK
+  options, flags, helper paths, credentials or a looser mode. Keep direct launches unavailable to command templates and
+  `farhelm agent prompt`. Shell tabs remain PTYs.
+- **Supervisor** owns the session, launch generation, persisted identity, direct reducer and checkpoint. Add a sibling
+  driver on both creation and restore. Keep provider-specific choices there. Use the same typed direct events for the
+  helm and pane. Persist the capability set needed for replay. A new viewer doesn't renegotiate the live query.
+- **Agent host** owns one stdio child in the session's lifetime boundary. For the SDK route this is the helper. The
+  helper owns one live Query, its input iterator, pending callbacks and Claude subprocess. Keep them alive through
+  supervisor replacement. No shared daemon, listener, desktop proxy, new executable per prompt or dependency on a
+  desktop installation for a remote session.
+- **Helper** translates the official API into a small Farhelm-owned protocol. Keep policy, display, clocks and
+  persistence in Rust. Version the protocol independently of the SDK. Start with version, session generation, supported
+  operations and limits. Frame bounded records on private stdio. Reserve stdout, segregate stderr and wrapper output.
+  Reject incompatible versions before starting a query. No generic method invocation or pass-through JSON. Validate
+  fields, sizes, nesting, numbers and IDs at both boundaries. Never truncate an approval into something approvable.
+- **Distribution** needs a separate decision for the local host too. First evaluate a standalone helper built with
+  [Bun and the SDK core entry](https://code.claude.com/docs/en/agent-sdk/typescript#compile-to-a-single-executable).
+  Pass the user's installed executable rather than embedding or extracting Claude. Verify that combination per platform.
+  This avoids requiring Node but still ships runtime and SDK code. Compare size, signing, updates and redistribution
+  with a separately installed pinned Node runtime. Lock dependencies and verify platform, architecture, license,
+  provenance and actual CLI version. Select an explicit executable through the documented option. Account for the SDK
+  package's own binary even when overriding it. Resolve from a trusted installation outside the checkout, with no
+  project module search, preload flags, runtime package downloads or network install on launch. Keep old installations
+  usable by live hosts through upgrade, rollback and uninstall. No desktop bundle change by implication. Provide a GUI
+  path for prerequisite status and repair consistent with R-AXJCJ, or exclude the destination until one exists.
+
+Admit tested pairs per helper build, initially one matching SDK and CLI patch release. The mixed versions above are
+research evidence only. Check before every new process, including after a CLI auto-update. Refuse unsupported skew with
+both versions and a repair path. Never disrupt an already running pair to make it match the latest installation.
+
+Use the existing agent-host byte journal and input positions. A position means bytes were accepted at that boundary.
+Give each mutating command a generation and sequence number. Have the live helper reject stale generations, remember the
+last applied sequence and reply to repeats without reissuing the operation. Serialize application, not the lifetime of
+an approval or a turn. Keep reading decisions and interrupts while input or output is backpressured. Acknowledge receipt
+separately from SDK evidence. Bound the retained acknowledgments with a checkpoint watermark. If an old outcome is gone,
+say unknown. Never retry an ambiguous external effect on a fresh process.
+
+On a journal gap request a helper snapshot at an event sequence boundary, then apply only newer events. Include live
+callbacks, known input disposition, active work, mode and the most recent terminal evidence still retained. Bound and
+chunk it, with an explicit incomplete marker. Keep an omission in transcript history where bytes were lost. Reconcile
+the SDK separately as described below. Check partial lines, duplicate commands, helper crash between write and
+acknowledgment, old checkpoints and adoption of an older live helper. Change the agent-host contract only if its current
+framing or ownership can't support this. Follow the host compatibility rules and bump the helm–supervisor protocol for
+changed wire semantics.
+
+### From launch to the first prompt
+
+1. Resolve the real destination and directory before starting anything that can load project configuration.
+   [Noninteractive Claude skips the workspace trust dialog](https://code.claude.com/docs/en/permissions#what-runs-before-you-trust-a-folder).
+   Project hooks, helpers or servers can run before the first approval. This includes a supposedly harmless session
+   opened to populate a model picker. Never prewarm in an unresolved project. Use destination policy on every path
+   (R-ZTZX0). Require affirmative coverage of this directory including the home and ancestor exclusions. Clarify the
+   scope of the existing terminal switch before treating it as consent for headless execution. Refuse when uncertain.
+   Don't reproduce the terminal settings edit (R-83Q6H) or treat a missing prompt as trust.
+2. Pass a deliberate environment to the helper and to Query. Resolve the login shell and wrapper first, then test the
+   effective child environment, including wrapper changes. Preserve required session variables, PATH, locale, home,
+   config identity and OS services. Exclude ambient launch controls such as automatic interrupted-turn continuation,
+   scheduled-run flags and inherited child identity. Don't erase mandatory organizational policy. Fail closed on
+   conflicts. Keep secrets out of argv, helper frames, journal, diagnostics, approval previews and persisted launch
+   data. Show the owner and route in nonsecret terms. A same-account child, hook or command may inherit environment
+   credentials. Test with dummy markers across the wrapper, hooks, Bash, child agent, MCP and sibling shell tabs.
+   Disclose exposure and resolve unintended inheritance before enabling that path. Never promise a security boundary the
+   account doesn't have.
+3. Check [credential precedence](https://code.claude.com/docs/en/authentication#authentication-precedence). Provider
+   flags and a bearer can beat an API key. Print mode can use an environment key the interactive user never approved.
+   Helpers, profiles, OAuth and managed gateways complicate fallback. Reject ambiguous configurations before sending any
+   user content. Don't infer billing from a successful init, inspect login files or try a real request to discover the
+   route. Validate with distinct loopback sinks and inert credentials. Include overridden base URL, custom headers,
+   redirects, key rotation, a missing key on Restart and policy changes. Defer Farhelm endpoints, third-party clouds and
+   recipe provisioning until independently verified. In particular, the tokenless terminal endpoint sends a fixed bearer
+   (R-K9KZ9). Never let an inherited secret follow it to another URL. Settings `env` can override Query's environment.
+   First fixture: a trusted project tries to point the base URL at the other loopback sink. Require zero user bytes at
+   that sink. Refuse conflicting settings. Don't set
+   [`CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST`](https://code.claude.com/docs/en/env-vars) as a shortcut. It can also
+   override managed model settings and change telemetry behavior.
+4. Specify [settings sources](https://code.claude.com/docs/en/agent-sdk/configuration) explicitly. Evaluate normal
+   trusted `user`, `project` and `local` sources against the proposed billing route. Require evidence they cannot
+   silently change it. For an isolated configuration document exactly which instructions, rules, plugins, hooks, skills
+   and MCP servers are absent. Even empty sources can retain managed policy, the user's Claude config and auto memory.
+   Disclose shared memory with terminal sessions. Never write or delete it ourselves. Tell the user that personal,
+   project and plugin MCP servers and account connectors will be missing from this initial profile. Start with
+   `strictMcpConfig: true` and no application-added servers. Settings filtering alone isn't a sandbox. Do not silently
+   switch to `--bare`. Anthropic flags a future print-mode default change. Bare can change authentication, instruction
+   discovery, hooks and background work. Test actual SDK behavior before admitting a new CLI.
+5. Supply the Claude Code system preset explicitly. Append the existing ordered Farhelm instruction block once (R-ANJE2,
+   R-035YF), honoring the pointer switch, blocked-agent instruction and user extras. No checkout edits or synthetic user
+   prompt. The
+   [prompt snapshot](https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts#change-the-prompt-of-an-existing-session)
+   can survive resume. Use `snapshot: false`. Also test removal of the append, compaction and a child. Verify project
+   and managed markers survive and stale host instructions don't come back. Don't claim to erase history or that every
+   child receives the same prompt.
+6. Use [streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode), one open async iterator
+   and explicit `cwd`, `sessionId` for fresh or `resume` for restore, model, effort, permission mode, callbacks and
+   partial messages. Resolve initialization and consume events concurrently, with bounded startup and actionable errors.
+   Check negotiated features, reported identity, model and effective policy as soon as available. Some fields first
+   arrive after input. Don't rely on those to authorize the first send. A late mismatch stops further input, reports
+   what might already have run and invalidates unsafe controls.
+7. Use the existing model/effort catalog as a starting point. Intersect with the SDK's documented values,
+   `supportedModels()` and the destination's constraints. Retain default versus explicit selection, displayed alias
+   versus actual model, per-model efforts and unavailable saved choices. Don't substitute a cheaper or more permissive
+   model on failure. Start with launch-time choices. Gate live changes on an idle boundary and authoritative feedback,
+   including mode downgrade. Never present an unconfirmed requested effort as observed. Test old clients, list/info, CLI
+   initial prompts and unsupported options before exposing the launcher.
+
+Set `CLAUDE_CODE_STARTUP_FAILURE_RESULTS=1`. Read `startup_failure_reason` where supported and handle exit without a
+result too. Distinguish `provider_not_allowed` and `org_pin_api_key_conflict` from sign-in failure, `bypass_root` from
+permission denial, `cli_version_too_old` from missing executable, and `session_held_by_background`,
+`worktree_unverified` and `worktree_resume_refused` from missing history. Don't parse stderr to select recovery. Leave
+`fallbackModel` unset. Show both models on `model_refusal_fallback` and recheck permissions.
+
+### Initial tool policy
+
+Use the documented `tools` selection for a reviewed inventory, and bare names in `disallowedTools` where removal is
+needed. Verify what children inherit and what the loaded skills, plugins, project hooks and managed policy can add. An
+inventory is no sandbox. Bash can do many of these things too. Don't relax existing rules to make a fixture pass.
+
+| Group                                                                      | Proposed first profile                                                                                                                                                                                                                                     |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reads, search, edits, notebooks, Bash, web search and fetch                | Keep normal permission evaluation. Expose the documented result or a generic tool row.                                                                                                                                                                     |
+| Agent, foreground and background tasks, task tracking, top-level questions | Include with lifecycle and decision handling from the first launch. Check remote and worktree isolation arguments separately. If they can start unsupported work before review, exclude the affected tool until constrained through a supported interface. |
+| EnterPlanMode and ExitPlanMode                                             | Omit both until entering and exiting can preserve the chosen policy. Showing a task list doesn't require a mode switch.                                                                                                                                    |
+| EnterWorktree and ExitWorktree                                             | Omit both. Moving the session would break the directory binding for recovery.                                                                                                                                                                              |
+| Cron, scheduled wakeups, remote triggers, workflows and push notifications | Omit. Don't enroll the user in future work, remote execution or new delivery channels. Still handle unsolicited events, including inherited work on resume.                                                                                                |
+| MCP, third-party extensions and new tool families                          | Defer additions. Verify exclusions before launch. Deny unexpected interactive grants, retain unknown display events generically and fail closed on unknown authority changes.                                                                              |
+
+### What Enter and Escape do
+
+The SDK doesn't give us Codex's checked turn target. My proposal is **Enter sends after current tools**, with a separate
+**Queue** that Farhelm holds and a later **Send now** only if we can explain its side effects. Show the difference in
+the editor before sending. At idle Enter starts immediately. During approval keep the answer controls separate from the
+draft. No implicit answer, permission or cancellation from ordinary typing.
+
+| Action               | Send                                                                                             | What the user can rely on                                                                                                                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Send                 | A regular top-level `SDKUserMessage` with a new UUID and `priority: "next"`.                     | May join the current turn after tools, or start another if it ends first. Show pending until there is evidence. A long command can delay pickup.                                                           |
+| Queue                | Hold in the supervisor using the shared direct queue.                                            | Remains editable or retractable under the queue's rules until committed to dispatch. SDK `later` gives away that control. Pause on disconnect uncertainty, error, interrupt, replacement or missing media. |
+| Send now, if enabled | Human input with UUID and `priority: "now"` on verified versions (CLI 2.1.286+).                 | Can move running work into the background. Other combinations can interrupt it. Don't silently substitute one behavior for the other.                                                                      |
+| Escape while active  | Target the observed live generation and activity, then call `interrupt()` once if still current. | Interrupts current work. It doesn't retract sent inputs. Show the receipt's `still_queued` and any still-active children. The SDK method doesn't send `cancel_queued`.                                     |
+
+Use the same Escape order as Codex. Respect active menus, dictation, IME, draft and repeat guards first. On an empty
+editor retract the newest still-queued Farhelm input first. Only then does the interrupt row apply. Already sent
+messages aren't retractable. Guard against stale Escape twice, in the supervisor and immediately before calling Query. A
+completion can still race the SDK call. Don't promise compare-and-swap. Wait for terminal evidence, distinguish a
+withdrawn request from a denial and leave the session available. If the receipt capability is missing, report remaining
+sent work as uncertain. Never infer child cancellation. Offer explicit Stop for the whole session separately.
+
+An interrupt before the first turn starts can leave listed inputs in the conversation without a response. Mark them
+stopped and retained, offer continuation and don't resend. An empty receipt doesn't exclude other work. Ignore unknown
+UUIDs and don't expect child inputs in it.
+
+For example, send A, then B during a build, then queue C. Keep A's clock running and mark B sent. If the result names A
+and B, settle both against one turn. If it names A alone, keep B pending and give it a new clock when evidenced. Escape
+retracts C. A second Escape may interrupt A with B still pending. Explain that B may run next. Without Escape, only
+dispatch C once earlier inputs are accounted for, the process is idle, no decision is outstanding and the queue is
+eligible. A child completion can still win that race. Give C its own ID and report where it landed. If strict
+separate-turn delivery is required, offer manual release where the vendor can't enforce it.
+
+- Record authorship through initial prompts, recall, queue and dispatch. Set `origin: { kind: "human" }` on text the
+  person supplied. For application or agent-generated input use `isSynthetic: true`, no human origin and
+  `client_composed: true`. Test weaker synthetic UUID attribution separately before supporting agent-supplied starts.
+  Ignore observed `command_lifecycle` messages without a documented contract.
+- Allocate a stable Farhelm prompt ID before accepting even an initial, voice or repeated identical prompt. Map it
+  durably to one vendor UUID per dispatch. Preserve draft, attachments and queue order across lost acknowledgments.
+  Differentiate locally accepted, sent to helper, picked up, answered, stopped, failed and unknown. Never infer delivery
+  from matching text, an echo, the next assistant block or an input offset.
+- Use `user_message_uuids` on stream, assistant and result messages where provided. The singular field names only the
+  last merged input. The list has a 64-entry ceiling. Bound outstanding inputs below it and retain unresolved evidence
+  across turn boundaries. A submit hook can drop a mid-turn input without any result. After a bounded wait surface
+  unconfirmed delivery with Copy and explicit resend warning. Accept later matching evidence. A hook stopping the
+  initial prompt may yield success with zero model turns. Show the supplied explanation.
+- Track `result_index` per process, including errors and empty results. A gap means loss. Check `origin`, UUIDs,
+  `is_error`, subtype, `terminal_reason`, stop reason, number of model calls and pending interrupt together. Success can
+  carry an API error. An execution error needn't be a user stop. Keep auth, rate limit, budget, max turns, context,
+  provider, tool denial and transport failures distinguishable. Honor reported reset times and retry progress without
+  automatic Farhelm retries.
+- A `task-notification` can start work without a fresh prompt. This includes more than child completions. Preserve the
+  supplied origin and subkind, including peer or scheduled delivery. Don't display synthetic input as something the user
+  typed. Suppress empty bookkeeping turns while still accounting for results. Keep real follow-up text, activity and
+  duration. Never let an autonomous result clear a pending user message.
+- Queue waits for the parent turn. Set
+  [`CLAUDE_CODE_BG_TASKS_REPORT_RUNNING=0`](https://code.claude.com/docs/en/env-vars) on supported versions. Check the
+  result's `queued_turn_count` too. A positive count blocks dispatch. Zero excludes neither synthetic messages nor task
+  notifications. Keep independent background protection even after parent idle.
+- Opt into `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`. Repeated running, requires-action and idle events are independent
+  of results and can arrive in either order. Drive Waiting from live decisions, activity from actual work and pending
+  sends, completion from outcomes. Use the shared pinned spinner above the editor, freeze finished clocks, keep reply
+  ages and local-time hover. Distinguish waiting on Claude, waiting on the user and lost contact. Don't manufacture
+  activity from silence or count reconnect time twice.
+
+### What can require a person
+
+[Permission evaluation](https://code.claude.com/docs/en/agent-sdk/permissions) can resolve a call before the
+[user input callback](https://code.claude.com/docs/en/agent-sdk/user-input). Rules, hooks, modes and read-only actions
+matter. Never advertise approval of every action. Don't populate `allowedTools` as a tool inventory. It grants
+permission.
+
+- Target terminal Guarded semantics with explicit `auto` where supported. Separately offer human review via `default`.
+  An unavailable classifier, organization restriction or model change can make the requested mode unavailable. Detect
+  actual mode and changes, including fallback to default. Refuse a mismatched launch or pause for a new choice. Verify
+  `askWhenAutoModeCannotCheck` before enabling it. Surface `autoModeUnchecked` to a human. Never auto-answer it.
+- Treat `bypassPermissions` as YOLO with the existing explicit authorization and latch. Don't arm
+  `allowDangerouslySkipPermissions` in a guarded session. Even bypass can ask questions or require decisions. Keep
+  callbacks installed. Exclude arbitrary live switches, plan-mode transitions and automatic acceptance of edits until
+  each transition, child inheritance and restart can preserve authority. A child can have different permissions. Don't
+  infer them from its parent.
+- Key a request by live generation and `requestId`, keeping `toolUseID` for the transcript and optional `agentID` for
+  origin. Hold the promise in the helper. Preserve parallel independent requests, selected question, draft and scroll
+  when another arrives. Show destination, directory, origin, exact tool and full relevant input, paths, blocked path,
+  server provenance and supplied reason. Keep long text inspectable. Render untrusted values inert, including ANSI,
+  bidi, Markdown and deceptive filenames. If scope or provenance is incomplete, unsupported, oversized or cannot safely
+  be displayed, decline and explain.
+- Offer deny and one-time allow only. Return the original validated input as `updatedInput` for an ordinary allow. No
+  edited command, `updatedPermissions`, copied suggestions, remembered allow, directory expansion, settings write or
+  mode change. For `defaultToNo` focus decline and disable every single-key allow. Honor `suppressAlwaysAllowRule`.
+  Require deliberate confirmation for sensitive actions. Dismissing a view never approves. A deny is local to that call
+  unless the person separately interrupts.
+- Check the response against the exact request revision. Persist the chosen outcome before sending. Only a matching live
+  redelivery can reuse that answer, including the exact input or question answers needed to resolve it. Don't persist
+  secrets to make retries possible. If the answer can't be recovered safely, expire and reconcile. Concurrent clicks get
+  one decision. Changed payload under the same ID invalidates it. On callback signal abort, withdraw all copies and
+  reject late clicks. Do not return null and strand an unresolved call. Distinguish decision sent from tool execution.
+  Use result `permission_denials` as authoritative. Live denial events can miss hook denials. Explain
+  `auto_mode_unchecked` on the tool, including a missing verdict with success subtype and `is_error: true`.
+- `AskUserQuestion` is a form. Validate one to four questions, two to four options each, single and multiple selection,
+  free text, previews and skip support. Preserve labels and original questions. Return the documented answers keyed by
+  question text together with the required original input. Reject duplicate keys and ambiguous encodings. Don't offer
+  generic Allow. Gate skip annotations on `ask_user_question_unanswered_v1`. Agent children can't currently use this
+  question tool. Decline an unexpected child form safely. Child tool approvals remain supported. For `ExitPlanMode`,
+  tool-specific grants and MCP elicitation, use their separate documented response types or decline explicitly. Never
+  open an authentication URL, execute server content or collect credentials via a generic approval. Pending requests
+  have to survive a viewer going away.
+
+### Reading the transcript and the pinned roster
+
+Use the landed pane. A Claude-only capability shouldn't add an empty row to any other harness. Exercise the same turn at
+narrow and wide widths, while scrolled back, with keyboard navigation, selection, copy, search, reconnect and
+accessibility. Preserve a user's fold choices and viewport anchor through corrections.
+
+- Follow [streaming output](https://code.claude.com/docs/en/agent-sdk/streaming-output). Keep provisional text by
+  generation, attributed parent, model message and block index. Accept deltas only against their open attempt. Reconcile
+  completed assistant blocks even before stream stop, multiple blocks sharing a message ID and replies without partials.
+  Use event UUIDs for replay deduplication. Honor `supersedes`, `aborted` and retry invalidation. Replace or mark
+  partial output honestly. Don't append result text a second time. Feed stable text through the existing Markdown,
+  table, link and quote renderer. Keep reasoning activity separate. No raw thinking, encrypted blocks, signatures or
+  invented explanations.
+- Join complete `tool_use` and `tool_result` by tool ID and scope. A user envelope can be a tool result. Partial JSON
+  never authorizes anything. Separate request, running, output, denied, errored, interrupted and unknown. Render Bash
+  command and reported output, file actions and documented edits, search/read groups and generic MCP tools. Fold
+  confirmed successes under the shared rule, keep failures open and group repeated delegations without counting them as
+  live children. Never infer an exit code, actual diff or tool success from prose. Bound output and mark omissions. No
+  fetching paths from model output.
+- Show command and elapsed time while running. Main-thread `tool_progress` heartbeats can confirm activity every 30
+  seconds. Don't promise live stdout or infer a stalled child from missing heartbeats. Display `api_retry` and
+  `subagent_retry` separately. Before offering Send now, handle detached WebFetch and WebSearch with no second result
+  and MCP completion via task notification.
+- [Task tracking](https://code.claude.com/docs/en/agent-sdk/todo-tracking) is separate from live agents. Only project an
+  authoritative plan from documented successful updates. Distinguish replacement lists from incremental edits and clear
+  stale projections on loss. Otherwise leave visible tool calls. Compaction is a context boundary, not a new session.
+  Show reported progress and context limits when available. Use
+  [usage accounting](https://code.claude.com/docs/en/agent-sdk/cost-tracking) at one level, deduplicate repeated message
+  usage and never add child or streamed totals to inclusive result totals. Label cost estimates, never present them as
+  an invoice or subscription balance. Hide unavailable data.
+- For [subagents](https://code.claude.com/docs/en/agent-sdk/subagents) track `local_agent` by process, `task_id` and
+  `run_id`. One task can resume. Order run IDs only within that task. Link `tool_use_id` to the delegation only. Match
+  messages by `agent_id == task_id`. Resumed children can keep their original parent tool link. Attribute a missing run
+  ID by task alone only when unambiguous. Use explicit `parent_task_id` and depth when known, otherwise leave ungrouped.
+  Do not guess a parent from recency. A shell, monitor, workflow or MCP task can be active without being a child agent.
+- Upsert on `task_started`, apply `task_updated` patches without clearing omitted fields, and use `task_progress` for
+  reported description, last tool, counters and time. Settle the matching run on `task_notification`. A late
+  notification for an older run cannot close its successor. Use the notification origin's `runId` for a delivered
+  follow-up when present. Keep `agentProgressSummaries` off. It requests additional generation. Use supplied
+  descriptions and reports only, with fallbacks like a tool name and elapsed time. A task description isn't necessarily
+  what it's doing now.
+- Read documented Agent `tool_use_result` variants. An async launch isn't completion. For a foreground completion use
+  its returned report. In auto on CLI 2.1.271+ a non-fork child can return a handback note with the report delivered
+  separately via `SubagentHandback`. Preserve the note and only an explicitly identified parent-facing report. If
+  attribution is uncertain, omit the separate report. Leave `forwardSubagentText` off.
+- `background_tasks_changed` replaces background membership only. It can precede start. Merge by run, keep foreground
+  rows, distinguish a transition from a second child and reconcile removal without inventing success. Keep a bounded
+  pinned list with an overflow count and access to all pending decisions. A parent answer doesn't remove active rows.
+  Route messages carrying `agent_id` or `parent_tool_use_id` away from the root reply before persistence. No child
+  conversations, child prompts, output-file reads or transcript polling. Keep the parent-visible report and approval
+  origin. Defer individual stop or resume controls unless the operation can target the intended run safely.
+- Carry separate facts for needs-attention and protected work through snapshots, notifications, session list, automatic
+  suspension, Restart and Replace confirmation. Show Waiting while a child asks and a sibling works. Protect confirmed
+  background work even when the parent is idle. After a gap, reconcile before declaring idle. If still unknown, make
+  that visible with a recovery action. Avoid an invisible indefinite billing hold. Don't count ambient watchers as
+  active inference by default. Reuse the common policy for intentional long-running work.
+
+### Editor, commands and media
+
+Leave `verbatimPrompts` off so explicit commands remain possible. Require per-message `client_composed: true` except for
+a selected, approved native command ID. Preserve paste boundaries via `inline_pastes` where supported. A pasted `/clear`
+or `@path` must stay literal. Gate native commands separately using documented noninteractive support and the actual
+session command list. No arbitrary execution from autocomplete. Keep local actions distinct from skills. Defer commands
+that change auth, settings, model, tools or permissions outside the launch policy.
+
+A real `conversation_reset` replaces the conversation. Handle it even for unknown triggers. Correlate the initiating
+UUID when available, fence old events and controls, retire stale title, transcript, plans and draft bindings, and switch
+to the reported new conversation ID. Don't confuse that ID with the SDK session locator. Verify cold resume after clear
+before exposing it. Keep interruption, clear, compact, Restart and a fresh session distinct.
+
+Use the shared attachment lifecycle and destination transfer limits. For images prove the supported content-block type,
+model, media type, dimensions and encoded frame size before submission. Keep text and media in order, send each once,
+omit binary data from checkpoints and fail the entire send visibly on transfer or validation error. For ordinary files
+use only the supported host path handoff with the destination's access rules. Never send a desktop path to another host.
+No new cloud upload.
+
+I found no documented native WAV input for this route. Gate voice separately. A readable path alone doesn't establish
+that Claude hears audio. Leave dictation unavailable until the intended path works end to end. No external
+transcription, text-only auto-submit or dropping a recording. Preserve unsent drafts and explain the limitation. If
+enabled later reuse recording, cancellation, waiting, sent-voice folding and text-only recall without claiming a model
+interpretation is a transcript.
+
+### Reattach, cold Restart and stop
+
+| What survived                                    | Action                                                                                                                                                                                                                                                            |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Viewer or helm went away                         | Restore the supervisor snapshot and deltas. No new query, reinitialization, approval default or prompt replay.                                                                                                                                                    |
+| Supervisor restarted, same agent host and helper | Adopt at the checkpoint and replay. Reconcile input positions and command acknowledgments. With a complete journal keep the live callbacks.                                                                                                                       |
+| Events missing, Query still alive                | Reconcile the helper snapshot. No SDK reinitialization for journal loss. Missing text and unresolved inputs stay unknown unless independently recovered.                                                                                                          |
+| Helper or CLI died                               | Fence old controls, mark unfinished work unknown, retire the live roster, reap the owned process tree and preserve recoverable drafts. Never attach a new helper to private CLI pipes. A new process requires explicit cold recovery.                             |
+| Session ended intentionally                      | Fence sends, interrupt active work with bounded grace, call Query `close()` and escalate through existing host teardown and verify descendants on Linux and macOS. SIGTERM can end without a result. Don't paint it as completion. Never kill unrelated sessions. |
+
+End of input can [wait for background work](https://code.claude.com/docs/en/headless#background-tasks-at-exit) and
+trigger another turn. Never use EOF as Stop. A broken helper-to-CLI pipe ends the Query. Reserve `reinitialize()` for a
+documented recoverable SDK gap with the same Query, if one arises. It can replace hooks and redeliver requests. The SDK
+dispatches the wrapper's pending list via callbacks. Wait for the subsequent background snapshot, even empty. No
+foreground or text recovery is implied.
+
+Start with [resume](https://code.claude.com/docs/en/agent-sdk/sessions) of Farhelm-created direct sessions only. Store a
+typed locator bound to destination, canonical working directory, config identity, launch generation and nonsecret
+billing route. Separate allocated, observed, eligible and known-degraded states. A session with no prompt might have
+nothing to resume. On `session_writes_lost` show the risk and disable assertions of continuity. Never scrape a
+transcript, choose the latest session, offer arbitrary `--conversation`, fork implicitly or reconstruct a conversation
+by replaying prompts.
+
+Check `getSessionInfo(id, { dir })` with the same configuration and directory before cold resume. Never omit `dir`,
+which allows a wider lookup. Check the bound directory separately. Metadata can't prove complete history or exclude
+autonomous work. Initialization doesn't supply a guaranteed session ID. Require a verified preflight, explicit resume
+target and matching first session-bearing event. If verification requires input, hold automatic sends and make that
+limitation explicit before any manual continuation.
+
+For Restart, verify launch prerequisites before tearing down the old session. Warn that goals, scheduled work or
+interrupted activity may continue and incur charges. Ask before opening the replacement, even when idle, until the
+supported interface can exclude that possibility. Don't set `CLAUDE_CODE_RESUME_INTERRUPTED_TURN` implicitly. Interrupt
+active work first with bounded grace. Ensure only one Farhelm writer, including simultaneous clone and recovery
+requests. Warn against external concurrent resume. Bind replacement to the same ID and verify it before releasing
+pending input. Handle early events and `unfinished_at_resume` for the correct prior run. Don't carry forward a live
+approval, timer, callback or assumed active child.
+
+If missing, expired, unsupported, on a different host or unexpectedly fresh, keep the old history with a clear failure
+and an explicit start-new choice. Don't silently change directory, identity, provider, mode or model. Distinguish a
+failure before replacement from one after the old process ended. Delete only Farhelm-owned state under the existing
+lifecycle. Don't remove vendor history or add startup sweeps.
+
+### Planning boundary for Claude
+
+First settle subscription authorization and distribution. If those clear, I'd plan two pieces together. The remaining
+work depends on what those prove. Refresh against the then-current Codex and ACP drivers before deciding what can be
+shared.
+
+1. **Supported launch profile.** Prove or rule out one trusted host profile through the real wrapper with a local
+   scripted provider. Exercise cold startup with no prompt, trust off with inert hook and MCP markers, all settings
+   sources, conflicting credentials, bare/default behavior, instruction changes, model and mode fallback, no login,
+   version mismatch and no usable executable. Assert where requests went and which markers never ran. Document what is
+   actually safe to offer. Cover auto available and unavailable at startup, lost on model change and denied without a
+   callback. Require opt-in classifier evidence before defaulting to Guarded. No user-visible launcher yet.
+2. **Host lifetime and replay.** Independently use a scripted peer behind the real agent host. Split frames, fill the
+   journal, disconnect before and after approval writes, race snapshot restoration with withdrawal, restart the
+   supervisor mid-tool and kill the helper with descendants. Prove one decision, no duplicate prompt, bounded memory,
+   old-host adoption and an actionable unknown outcome. Include a macOS host and Linux over SSH. If a supported
+   deployment can't keep callbacks and the process alive, revisit the architecture before building UI.
+3. **One complete conversation**, after both. Land launch, persistence, permissions, questions, prompt IDs, literal
+   input, queue, interrupt, rendering, status, resume, stop and error handling behind the same availability gate.
+   Include child decisions and background lifecycle protection here. Claude can delegate without the user asking.
+   Include two identical inputs, hook-blocked pickup, a late result, unsolicited work, concurrent questions, large tool
+   output and an interrupted stream corrected on retry. Verify both visible state and exact actions sent. Update
+   relevant product and module contracts with implementation.
+4. **Richer surface.** Polish the pinned roster independently of optional usage, plan details, media and commands. Test
+   20 parallel calls, a foreground child becoming background, repeated task ID, child failure after the parent answered,
+   mixed tasks and a stale completion after reconnect. Compare narrow and wide panes with terminal Claude, direct Codex
+   and ACP regressions covered separately.
+5. **Release evidence.** With explicit opt-in use real accounts only on cleared paths. Record sanitized versions,
+   effective settings and omissions. Check billing destination, supported model and effort, human and automatic review,
+   a child needing input, mid-build correction, Escape, viewer loss, upgrade and cold recovery. Repeat at the oldest and
+   newest admitted versions. Disable a drifting capability or refuse an incompatible launch. Never fall back to a
+   private interface.
 
 ## Interface audit findings
 
