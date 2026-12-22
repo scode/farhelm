@@ -724,6 +724,10 @@ impl AskedEnv {
 }
 
 /// One prompt keeps every host in the same reword (R-FSJA7, R-16YDR, R-45WFZ).
+///
+/// The activity reads finish some time after the press that started them, so a key or click meant for something
+/// else can land as the prompt opens. Focus therefore starts on Cancel (R-DJG9G), and Confirm waits until the
+/// prompt has been on screen (R-XRNS6). A reword keeps the focus the user has by then (R-DAVT7).
 fn question(value: Rc<Disclosure>) -> Question<Rc<Disclosure>> {
     let (title, label, help) =
         environment_ui::bulk_question(value.action.verb == Verb::StopAndSuspend);
@@ -735,6 +739,8 @@ fn question(value: Rc<Disclosure>) -> Question<Rc<Disclosure>> {
     .keeps_focus_on_empty_click()
     .width(px(bulk::QUESTION_WIDTH))
     .scroll_stop("Sessions affected")
+    .starts_on_cancel()
+    .wait_until_shown()
     .body(|value: &Rc<Disclosure>, _, cx| cx.new(|_| Rows(value.clone())))
 }
 

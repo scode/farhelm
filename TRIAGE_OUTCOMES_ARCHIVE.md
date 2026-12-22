@@ -59966,3 +59966,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `wrqqskpm`, bookmark
   `plan/plain-replace-yolo-presentation-wait/01-plain-replace-yolo-wait`,
   [#5939](https://github.com/scode/farhelm/pull/5939/changes).
+
+## trailing-async-bulk-env-prompt-unpresented-confirm.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on `main` (`649b5362`). `session_list::bulk_environment::question`
+  (`crates/gui/farhelm-gui/src/session_list/bulk_environment.rs:726-739`), opened asynchronously after parallel
+  host-activity reads complete, omits both `.starts_on_cancel()` and `.wait_until_shown()`, so the delayed prompt
+  focuses the destructive bulk Stop and suspend / Suspend button immediately and accepts Enter/Space before its first
+  frame reaches the screen. This contradicts `CONTRACT/keyboard-focus.md` (`R-DJG9G`: "Questions that arrive later
+  always start on their harmless answer."; `R-ZQNZD`), `CONTRACT/helm-connection.md` (`R-XRNS6`, `R-G9KB0`), and
+  `CONTRACT/destructive-consent.md` (`R-MSEN9`). Five existing tests (`bulk_environment_tests.rs:537, 744, 776, 844`,
+  `context_menu_tests.rs:365`) assert `focused_id == Some("prompt-confirm")` incidentally without any comment intending
+  to override `R-DJG9G`.
+- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
+  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-DJG9G`, `R-XRNS6`, `R-MSEN9`, and `R-G9KB0`
+  state the required behavior directly and chaining `.starts_on_cancel().wait_until_shown()` follows directly with no
+  design or spec choice.
+- Completion criteria: Chain `.starts_on_cancel().wait_until_shown()` on `bulk_environment::question`
+  (`crates/gui/farhelm-gui/src/session_list/bulk_environment.rs`), update the 5 incidental focus assertions to expect
+  Cancel (`prompt-cancel`), and add GPUI regression tests confirming focus starts on Cancel and Confirm is ignored until
+  the prompt frame is presented. Size gate: block and return to the user if the diff (code, tests, and docs, excluding
+  `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
+- Execution: Fixed as decided. Change `mptnwrxl`, bookmark
+  `plan/async-bulk-env-presentation-wait/01-async-bulk-env-guard`,
+  [#5937](https://github.com/scode/farhelm/pull/5937/changes).
