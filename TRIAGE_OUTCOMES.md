@@ -80,33 +80,6 @@
   queue removal, and changelog fragment) exceeds about 100 lines.
 - Execution: planned in `plans/queue/readoption-placeholder-adopted-process.md`
 
-## trailing-acp-adopted-call-id-collision.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on `main` (`649b5362`). `AcpDriver::restore` adopts format 1/2 `open_tools` with `run_tag = 0`,
-  `next_call = 0`, and `action: None`, while `remember_call` mints `c0000000000000000-N` without checking collisions;
-  untrusted format 3–6 checkpoints can also carry duplicate `call.id` entries. Because `call_action`, `note_report`,
-  `keep_action`, and `on_request`'s `unshowable` check
-  (`crates/farhelm-supervisor/src/direct_agent/acp.rs:3682-3686, 4174-4230`) scan `self.state.calls` by stream `id`
-  rather than the resolved `CallRef` entry/index, a colliding adopted call borrows another call's benign `CallAction`
-  instead of cancelling and bypasses the retained-action byte budget. This contradicts
-  `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-AE47K`: "a call they left running keeps no action, so a
-  request about it is cancelled until the agent's own update gives the call's whole action again (R-2G0T3)"; `R-2G0T3`:
-  "A request about a running call whose action was not kept is cancelled whatever fields it gives, until the agent's own
-  update gives the call's whole action again" and "at most 256 KiB for one call and 512 KiB for all of them, and a call
-  past either keeps none").
-- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
-  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-AE47K` and `R-2G0T3` state the required
-  behavior directly and keying `call_action`, `note_report`, `keep_action`, and `on_request`'s `unshowable` lookup by
-  the resolved `CallRef` index (rather than stream `id`) follows directly without breaking `R-AE47K` compatibility.
-- Completion criteria: Key `call_action`, `note_report`, `keep_action` (summing `others` over all entries except the
-  target index), and `on_request`'s `unshowable` check by the resolved `CallRef` index/entry rather than scanning by
-  `call.id`. Do not reject duplicate `call.id` on format 3–6 restore so previously adopted format 1/2 checkpoints remain
-  readable under `R-AE47K`. Add unit tests covering both format 1/2 collision and duplicate-`id` checkpoint restore.
-  Size gate: block and return to the user if the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`,
-  `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
-- Execution: planned in `plans/queue/acp-duplicate-call-id-isolation.md`
-
 ## trailing-acp-diff-coerces-malformed-text.md
 
 - Outcome: `fix code`

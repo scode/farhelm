@@ -530,7 +530,8 @@ struct CallRef {
 /// call minted after it. That costs only the agent's own two calls: they
 /// share a drawer and its fold, as calls under one agent ID did before
 /// format 3. A permission request about either still shows only its own
-/// action, which it carries itself.
+/// action, because the driver looks a kept action up by the call's place in
+/// [`AcpState::calls`], never by this ID.
 fn mint_call_id(run_tag: u64, number: u64) -> String {
     format!("c{run_tag:016x}-{number}")
 }
@@ -3648,10 +3649,7 @@ impl AcpDriver {
         // `session/load` replays are forgotten once it finishes
         // ([`AcpDriver::forget_replayed_calls`]).
         let key = params.tool_call.tool_call_id.as_deref().map(tool_wire_id);
-        let running = key
-            .as_deref()
-            .and_then(|key| self.running_call(key))
-            .map(str::to_string);
+        let running = key.as_deref().and_then(|key| self.running_call(key));
         // A call a format 1 or 2 checkpoint left running is keyed by the ID
         // it was saved under, and an agent ID shaped like a digest
         // replacement now maps to a fresh digest, so a request naming such a
@@ -3679,9 +3677,8 @@ impl AcpDriver {
             );
             return;
         }
-        let fresh = key.is_some() && running.is_none();
-        let tool_call = match (&running, &key) {
-            (Some(id), _) => Some(id.clone()),
+        let tool_call = match (running, &key) {
+            (Some(index), _) => Some(self.state.calls[index].id.clone()),
             (None, Some(_)) => Some(mint_call_id(self.state.run_tag, self.state.next_call)),
             (None, None) => None,
         };
@@ -3703,16 +3700,11 @@ impl AcpDriver {
         // title hides a command the user would then approve unseen (below).
         // The agent's own update giving the call's whole action makes it
         // known again.
-        let base = match &running {
-            Some(call) => match self.call_action(call) {
+        let base = match running.map(|index| &self.state.calls[index]) {
+            Some(call) => match call.action.clone() {
                 Some(base) => base,
                 None => {
-                    let unshowable = self
-                        .state
-                        .calls
-                        .iter()
-                        .any(|kept| kept.id == *call && kept.unshowable);
-                    let refusal = if unshowable {
+                    let refusal = if call.unshowable {
                         "about a tool call whose earlier details hold what Farhelm cannot show"
                     } else {
                         "about a tool call whose earlier details Farhelm did not keep"
@@ -3812,37 +3804,36 @@ impl AcpDriver {
         // request that gives none then still shows the name the agent gave.
         // Only a request that is held does this, so the ID named above is
         // the one `remember_call` mints now.
-        let call = match (fresh, key, &wait.tool_call) {
-            (true, Some(key), _) => {
+        let call = match (running, key) {
+            (None, Some(key)) => {
                 // A request about a call the transcript has not seen yet
                 // starts its drawer when it brings anything to show in one
                 // (a diff, a command, the paths it touches). Let start_tool
                 // mint the ID so it can distinguish this first observation
                 // from a repeated start (R-5B6V2).
-                let id =
+                let index =
                     if params.tool_call.content.is_some() || params.tool_call.locations.is_some() {
                         self.start_tool(&params.tool_call, out)
                     } else {
                         self.remember_call(key, true)
                     };
-                debug_assert_eq!(wait.tool_call.as_deref(), Some(id.as_str()));
-                Some(id)
+                debug_assert_eq!(wait.tool_call.as_ref(), Some(&self.state.calls[index].id));
+                Some(index)
             }
-            (false, _, Some(id)) => {
+            (Some(index), _) => {
+                let id = self.state.calls[index].id.clone();
                 // Only what the request changes about the call: one that
                 // repeats the call's title (the usual case) is no news for
                 // its drawer. The comparison is with the call's own title,
                 // so a request repeating an earlier request's summary sends
                 // the drawer that summary again, which changes nothing it
                 // shows.
-                if let Some(update) =
-                    drawer_update(id.clone(), &params.tool_call, Some(&base), &supplied)
-                {
+                if let Some(update) = drawer_update(id, &params.tool_call, Some(&base), &supplied) {
                     out.event(update);
                 }
-                Some(id.clone())
+                Some(index)
             }
-            _ => None,
+            (None, None) => None,
         };
         // After the match, not before: `start_tool` above keeps what the
         // request gave, its title included, as the new call's action, and
@@ -3857,7 +3848,7 @@ impl AcpDriver {
                 action.details.locations,
                 action.details.body,
             );
-            self.keep_action(&call, Some(kept), false);
+            self.keep_action(call, Some(kept), false);
         }
         out.event(DirectAgentOutput::PermissionRequested(permission_request(
             &wait,
@@ -4000,29 +3991,26 @@ impl AcpDriver {
     // call's drawers and no other call's, even when it carries over into a
     // later turn beside newer calls (R-S4ME6), and after a supervisor
     // restart, since `calls` is checkpointed.
+    //
+    // NOTE: Name a call by its index in `calls`, never by its stream ID. An
+    // adopted checkpoint can hold two calls with one ID ([`mint_call_id`]),
+    // and finding a kept action by ID would then offer one call's action for
+    // approval in the other's place (R-2G0T3). An index is good only until an
+    // entry is removed: [`AcpDriver::remember_call`] may evict one.
 
-    /// The newest call remembered under `key`, running or ended.
-    fn newest_call(&mut self, key: &str) -> Option<&mut CallRef> {
-        self.state
-            .calls
-            .iter_mut()
-            .rev()
-            .find(|call| call.key == key)
+    /// The index of the newest call remembered under `key`, running or ended.
+    fn newest_call(&self, key: &str) -> Option<usize> {
+        self.state.calls.iter().rposition(|call| call.key == key)
     }
 
-    /// The stream ID of the call running under `key`, if one is.
-    fn running_call(&self, key: &str) -> Option<&str> {
-        self.state
-            .calls
-            .iter()
-            .rev()
-            .find(|call| call.key == key)
-            .filter(|call| call.running)
-            .map(|call| call.id.as_str())
+    /// The index of the call running under `key`, if one is.
+    fn running_call(&self, key: &str) -> Option<usize> {
+        self.newest_call(key)
+            .filter(|&index| self.state.calls[index].running)
     }
 
     /// Mint a stream ID for a new call under `key` and remember it, running
-    /// or already ended.
+    /// or already ended. Returns its index.
     ///
     /// The list keeps [`MAX_OPEN_TOOLS`] entries. Past that, the oldest
     /// ended one goes first, so remembering ended calls (for their late
@@ -4030,7 +4018,7 @@ impl AcpDriver {
     /// runs does the oldest running one go, as the running list's oldest
     /// did before format 3. A call forgotten that way is not reported
     /// cancelled when its turn ends, and its later messages show nowhere.
-    fn remember_call(&mut self, key: String, running: bool) -> String {
+    fn remember_call(&mut self, key: String, running: bool) -> usize {
         let id = mint_call_id(self.state.run_tag, self.state.next_call);
         // Never wraps, which would mint an ID viewers saw: restore bounds
         // the count well below the top ([`MAX_NEXT_CALL`]).
@@ -4046,12 +4034,12 @@ impl AcpDriver {
         }
         self.state.calls.push_back(CallRef {
             key,
-            id: id.clone(),
+            id,
             running,
             action: None,
             unshowable: false,
         });
-        id
+        self.state.calls.len() - 1
     }
 
     /// Show a call the agent started (`tool_call`), or the call a permission
@@ -4075,24 +4063,17 @@ impl AcpDriver {
     /// Repeating a start must never replace an unknown or trimmed start,
     /// but it can supply the first finish. A single report of a completed
     /// call gives neither endpoint of a measurable span (R-MG4R6).
-    fn start_tool(&mut self, fields: &ToolCallFields, out: &mut Effects) -> String {
+    ///
+    /// Returns the call's index.
+    fn start_tool(&mut self, fields: &ToolCallFields, out: &mut Effects) -> usize {
         let key = tool_wire_id(fields.tool_call_id.as_deref().unwrap_or(""));
         let outcome = tool_outcome(fields.status.as_deref());
         let running = self.running_call(&key);
         let repeated = running.is_some();
-        let id = match running {
-            Some(id) => {
-                let id = id.to_string();
-                if outcome.is_some()
-                    && let Some(call) = self.newest_call(&key)
-                {
-                    call.running = false;
-                }
-                id
-            }
-            None => self.remember_call(key, outcome.is_none()),
-        };
-        self.note_report(&id, Some(&CallAction::default()), fields);
+        let index = running.unwrap_or_else(|| self.remember_call(key, outcome.is_none()));
+        self.state.calls[index].running = outcome.is_none();
+        self.note_report(index, Some(&CallAction::default()), fields);
+        let id = self.state.calls[index].id.clone();
         out.event(DirectAgentOutput::ToolCallStarted {
             started_at_ms: out.event_time.filter(|_| !repeated && outcome.is_none()),
             id: id.clone(),
@@ -4111,13 +4092,13 @@ impl AcpDriver {
         });
         if let Some(outcome) = outcome {
             out.event(DirectAgentOutput::ToolCallFinished {
-                id: id.clone(),
+                id,
                 finished_at_ms: out.event_time.filter(|_| repeated),
                 outcome,
                 body: None,
             });
         }
-        id
+        index
     }
 
     /// Apply a `tool_call_update` to the newest call under its ID, running or
@@ -4135,9 +4116,10 @@ impl AcpDriver {
     fn update_tool(&mut self, fields: ToolCallFields, out: &mut Effects) {
         let key = tool_wire_id(fields.tool_call_id.as_deref().unwrap_or(""));
         let outcome = tool_outcome(fields.status.as_deref());
-        let Some(call) = self.newest_call(&key) else {
+        let Some(index) = self.newest_call(&key) else {
             return;
         };
+        let call = &mut self.state.calls[index];
         let was_running = call.running;
         if outcome.is_some() {
             call.running = false;
@@ -4146,7 +4128,7 @@ impl AcpDriver {
         match outcome {
             Some(outcome) => {
                 let body = fields.content.as_ref().map(|content| tool_body(content));
-                self.keep_action(&id, None, false);
+                self.keep_action(index, None, false);
                 // A late report can still carry content for the drawer,
                 // but cannot date the call's end a second time.
                 out.event(DirectAgentOutput::ToolCallFinished {
@@ -4159,8 +4141,8 @@ impl AcpDriver {
             None => {
                 if fields.title.is_some() || fields.locations.is_some() || fields.content.is_some()
                 {
-                    let base = self.call_action(&id);
-                    self.note_report(&id, base.as_ref(), &fields);
+                    let base = self.state.calls[index].action.clone();
+                    self.note_report(index, base.as_ref(), &fields);
                 }
                 if let Some(update) = drawer_update(id, &fields, None, &Supplied::NOTHING) {
                     out.event(update);
@@ -4169,40 +4151,24 @@ impl AcpDriver {
         }
     }
 
-    /// The action the call shown under stream ID `id` keeps, if it keeps
-    /// one ([`CallRef::action`]).
-    fn call_action(&self, id: &str) -> Option<CallAction> {
-        self.state
-            .calls
-            .iter()
-            .rev()
-            .find(|call| call.id == id)
-            .and_then(|call| call.action.clone())
-    }
-
     /// Take what one agent message (a start over an empty action, an
-    /// update over what the call kept) gave about the call shown under `id`
+    /// update over what the call kept) gave about the call at `index`
     /// as the action it keeps ([`AcpDriver::keep_action`]). A message
     /// holding something the stream cannot carry leaves the call keeping
     /// nothing and marked [`CallRef::unshowable`]; one that replaces the
     /// call's content clears that mark, since what could not be shown is
     /// gone.
-    fn note_report(&mut self, id: &str, base: Option<&CallAction>, fields: &ToolCallFields) {
+    fn note_report(&mut self, index: usize, base: Option<&CallAction>, fields: &ToolCallFields) {
         match Supplied::of(fields) {
-            None => self.keep_action(id, None, true),
+            None => self.keep_action(index, None, true),
             Some(supplied) => {
-                let unshowable = supplied.body.is_none()
-                    && self
-                        .state
-                        .calls
-                        .iter()
-                        .any(|call| call.id == id && call.unshowable);
-                self.keep_action(id, CallAction::merged(base, &supplied), unshowable);
+                let unshowable = supplied.body.is_none() && self.state.calls[index].unshowable;
+                self.keep_action(index, CallAction::merged(base, &supplied), unshowable);
             }
         }
     }
 
-    /// Have the call shown under stream ID `id` keep `action` as what it
+    /// Have the call at `index` keep `action` as what it
     /// does, or keep nothing. Only a running call keeps one (a request
     /// about an ended call's agent ID names a new call), and only within
     /// one request's worth and, with every other call's,
@@ -4210,17 +4176,16 @@ impl AcpDriver {
     /// later request about it is answered cancelled. `unshowable` is
     /// why it keeps nothing ([`CallRef::unshowable`]); a call that keeps an
     /// action, or no longer runs, is never marked.
-    fn keep_action(&mut self, id: &str, action: Option<CallAction>, unshowable: bool) {
+    fn keep_action(&mut self, index: usize, action: Option<CallAction>, unshowable: bool) {
         let others = self
             .state
             .calls
             .iter()
-            .filter(|call| call.id != id)
-            .filter_map(|call| call.action.as_ref())
+            .enumerate()
+            .filter(|&(other, _)| other != index)
+            .filter_map(|(_, call)| call.action.as_ref())
             .fold(0usize, |sum, action| sum.saturating_add(action.bytes));
-        let Some(call) = self.state.calls.iter_mut().rev().find(|call| call.id == id) else {
-            return;
-        };
+        let call = &mut self.state.calls[index];
         call.action = action.filter(|action| {
             call.running
                 && action.bytes <= MAX_PENDING_PERMISSION_BYTES
