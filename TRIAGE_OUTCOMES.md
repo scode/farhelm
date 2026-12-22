@@ -484,25 +484,6 @@
   proving a key-drawn unshown post-reconnect frame does not admit a `/clear` click.
 - Execution: planned in `plans/queue/slash-click-reconnect-presentation.md`
 
-## trailing-replace-with-silently-rebinds-failed-run.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on `main` (`649b5362`) by source inspection. `Launcher::render`
-  (`crates/gui/farhelm-gui/src/launcher/view.rs:2635-2664`) recomputes `source_consent` every frame and calls
-  `refresh_value` on inline YOLO and hook-setup questions while `replace::launcher_warning` stays byte-for-byte
-  identical, silently switching `failed_run` to a newer failed direct-agent run after ~16 ms—unlike plain Replace, which
-  freezes `Sent.guard` across its YOLO confirmation.
-- Decision: Maintainer chose "Freeze Replace with's YOLO/hook prompt to match plain Replace (#9); document live
-  rewording in bulk modals (#10)" on Q4 (`fix spec+code` for this item): freeze `failed_run` once Replace with enters
-  its inline YOLO or hook-setup confirmation so it matches plain Replace, and document in spec that the open launcher
-  before submission follows live warnings while confirmed inline prompts keep their frozen `failed_run`.
-- Completion criteria: Freeze `failed_run` in Replace with's inline YOLO and hook-setup confirmations once opened
-  (matching plain Replace so a newer failed run is refused by the supervisor instead of silently rebound), update
-  `CONTRACT/sessions-lifecycle.md` (`R-2PHC8`) and `crates/gui/farhelm-gui/src/prompt/CONTRACT.md` (`R-6DWQA`) to state
-  both the frozen inline-prompt guarantee and the accepted live-rebind behavior for the open launcher before submit, and
-  add GPUI tests.
-- Execution: planned in `plans/queue/replace-with-failed-run-pin.md`
-
 ## trailing-bulk-modal-silently-switches-failed-run.md
 
 - Outcome: `fix spec`

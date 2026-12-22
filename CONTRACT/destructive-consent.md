@@ -16,8 +16,8 @@ bulk bar and marks in the session-list part.
 **What consent covers**
 
 - R-MSEN9: A destructive confirmation authorizes only what the prompt on screen at the click said; a skipped prompt
-  authorizes only the state the screen showed (exceptions: R-A4QZ1, R-M5PQW, and verified unreachable leftover agent
-  runs on Delete or Replace, R-9BG71).
+  authorizes only the state the screen showed (exceptions: R-A4QZ1, R-M5PQW, verified unreachable leftover agent runs on
+  Delete or Replace, R-9BG71, and accepted same-text failed-run re-arming in R-2PHC8).
 - R-9BG71: Destructive requests carry the shown state as a precondition (verified no-tabs on Delete/Replace showing no
   tabs; same failed run on Stop/Delete/Replace for non-ended direct Errors), enforced in bulk and with confirmations
   skipped; Delete/Replace ended-agent and failed-run preconditions cover the displayed run (and unconfirmed launches)
@@ -87,12 +87,13 @@ tab's Close, permanent deletion in the archived-checkout trash, whose answer app
 was asked about, and configuration import (which authorizes only the exact inspected bundle digest, R-D49ES). A tab
 Close applies only to the tab its question named, or with the question skipped, to the tab on screen at the click
 (R-453WA, R-M0DN7). It includes a prompt that rewords itself while it is open because the session changed underneath it:
-the answer applies to the wording on screen at the click, never to a state the user was not shown. When Skip session
-confirmations skips a prompt, the click authorizes only the state the screen showed, under the same guards (R-9BG71).
-The exceptions are leftover background jobs after the main program exited (R-A4QZ1), processes that ignored hangup after
-the session read as ended (`CONTRACT/process-cleanup.md`, R-M5PQW), and verified unreachable leftover agent runs
-(earlier or half-started runs, or a run whose runtime was lost, not held by the displayed session) stopped by Delete or
-Replace (R-9BG71).
+the answer applies to the wording on screen at the click, never to a state the user was not shown (except for the
+accepted 1-frame same-text failed-run re-arming gap in an open Replace with launcher before submission, R-2PHC8). When
+Skip session confirmations skips a prompt, the click authorizes only the state the screen showed, under the same guards
+(R-9BG71). The exceptions are leftover background jobs after the main program exited (R-A4QZ1), processes that ignored
+hangup after the session read as ended (`CONTRACT/process-cleanup.md`, R-M5PQW), and verified unreachable leftover agent
+runs (earlier or half-started runs, or a run whose runtime was lost, not held by the displayed session) stopped by
+Delete or Replace (R-9BG71).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_confirmation_acts_only_on_what_it_showed,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,

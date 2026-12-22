@@ -60,12 +60,12 @@
 //! and a later report replacing it in the layer manager's one launch pill makes that expiry a no-op.
 
 use farhelm_helm_client::{ApiPath, Method};
-use farhelm_proto::SessionInfo;
 use farhelm_proto::provisioning::{ProvisioningView, RunStatus};
 use farhelm_proto::session_requests::{
     CreateSessionBody, EnvironmentCreateBody, ReplaceSessionBody, RestartSessionBody,
 };
 use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostView, SessionList};
+use farhelm_proto::{FailedRun, SessionInfo};
 use gpui::{AnyWindowHandle, App, AppContext as _, Entity, Global, Window};
 
 use super::draft::Install;
@@ -450,6 +450,15 @@ impl Request {
         Some(&create.cwd)
     }
 
+    /// The failed direct-agent run a Replace with may delete. A YOLO question about this request keeps it, because the
+    /// source can fail again while the request is out (R-2PHC8).
+    fn failed_run(&self) -> Option<FailedRun> {
+        match self {
+            Request::Replace { body, .. } => body.failed_run,
+            Request::Create(_) | Request::Environment(_) | Request::Restart { .. } => None,
+        }
+    }
+
     /// The operation store's key: a fresh launch key for a create, the source's own key for a Replace with or Restart
     /// with, which shares that key's one-request-at-a-time rule and its failure line with the plain Replace and
     /// Restart.
@@ -580,6 +589,7 @@ pub(super) fn start(
         work: request.work(),
         target,
         checkout_path: request.checkout_path().map(str::to_owned),
+        failed_run: request.failed_run(),
     };
     let started = operations.update(cx, |operations, cx| {
         operations.start(&key, command, cx, move |settled, cx| {
@@ -734,6 +744,8 @@ struct Sent {
     target: Option<YoloTarget>,
     /// The exact managed checkout the first dispatch targeted, even if reconnecting invalidates its preview.
     checkout_path: Option<String>,
+    /// The failed run the request named, if any ([`Request::failed_run`]).
+    failed_run: Option<FailedRun>,
 }
 
 /// The installation `host`'s registry row names in the current store, if the store lists the host.
@@ -796,6 +808,7 @@ fn settle(
         work,
         target,
         checkout_path,
+        failed_run,
     } = sent;
     hide_progress(window, cx);
     // The store counts from when it sent the create; `mark` from the answer that asked for it, which for a create sent
@@ -834,7 +847,7 @@ fn settle(
                 operations.update(cx, |operations, cx| operations.forget(&key, cx));
             }
             launcher.update(cx, |launcher, cx| {
-                launcher.yolo_asked(target, checkout_path, cx);
+                launcher.yolo_asked(target, checkout_path, failed_run, cx);
             });
             come_back(
                 launcher,

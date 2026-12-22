@@ -534,6 +534,11 @@ retired: R-CVE73
   Stops start, continue after a failure but withhold Suspend and its recovery button there. Explain why on siblings
   without implying their Stops failed. Admitted failures clear marks like successes. Skipped rows stay marked. Source:
   planning of `disposable-bulk-lifecycle`.
+- 2026-12-22 (R-2PHC8, R-MSEN9): the maintainer chose to freeze the failed run in Replace with's YOLO and hook-setup
+  questions, so that a source that fails again while one is open is refused as it is by plain Replace's own question.
+  Before, the question silently moved to the newer run under identical warning words. The same decision accepts that the
+  open launcher keeps following the listing until it is submitted, the newer run included, and R-MSEN9 names that as an
+  exception (R-4DGJ9); source: triage outcome `trailing-replace-with-silently-rebinds-failed-run.md`, question 4.
 
 ## Keyboard focus rulebook
 

@@ -56,7 +56,9 @@ use farhelm_proto::launcher::LaunchCatalogModel;
 use farhelm_proto::ui_channel::{
     HostStateView, HostView, PREFERENCES_KEY, Preferences, SessionRow,
 };
-use farhelm_proto::{DeleteGuard, LaunchHarness, LaunchPermission, SessionLaunch, SessionStatus};
+use farhelm_proto::{
+    DeleteGuard, FailedRun, LaunchHarness, LaunchPermission, SessionLaunch, SessionStatus,
+};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity,
@@ -581,6 +583,40 @@ pub(crate) struct BatchApplied {
 pub(super) struct SourceConsent {
     stop_working: bool,
     delete: Option<DeleteGuard>,
+}
+
+/// The failed run an open YOLO or hook-setup question of Replace with may delete (R-2PHC8, R-6DWQA).
+///
+/// The warning beside the question is the same sentence for every failed direct agent. A source that restarts and fails
+/// again while the question is open therefore looks unchanged, and a consent that followed it would let the answer kill
+/// a run the user never knew about. Keep the first run seen, including across a spell in which the source works again.
+/// The helm refuses the answer if that run is no longer the current one, and the next press starts from the live
+/// warning.
+///
+/// Everything else in the consent stays live, because its warning visibly changes with it: a source that now runs or
+/// has ended, and whether tabs were shown open. Pin the consent before both the answer and the launch snapshot beside
+/// it are built from it, since the permanent YOLO answer compares the two later.
+#[derive(Default)]
+struct FailedRunPin(Option<FailedRun>);
+
+impl FailedRunPin {
+    /// `source` with its failed run replaced by the one held, holding this one if none is held yet.
+    fn apply(&mut self, source: SourceConsent) -> SourceConsent {
+        let Some(DeleteGuard::FailedRun {
+            run,
+            refuse_if_tabs_open,
+        }) = source.delete
+        else {
+            return source;
+        };
+        SourceConsent {
+            delete: Some(DeleteGuard::FailedRun {
+                run: *self.0.get_or_insert(run),
+                refuse_if_tabs_open,
+            }),
+            ..source
+        }
+    }
 }
 
 /// The source permission this frame offers, with whether its action was available and which template edits it
@@ -2633,9 +2669,15 @@ impl Render for Launcher {
         // While the YOLO question's host write is out, the launcher holds still (`yolo_question`).
         let holding = self.yolo_in_flight(cx) || self.hook_write_in_flight(cx);
         let restart = matches!(self.draft.mode, Mode::RestartWith(_));
+        // The footer below follows the live source. An open question keeps the failed run it was asked about, whose
+        // replacement by a newer one would not change a word of the warning (`FailedRunPin`).
         let source = self.source_consent(cx);
+        let hook_source = self
+            .hook_question
+            .as_mut()
+            .map_or(source, |state| state.pin_failed_run(source));
         if let Some(state) = &self.hook_question {
-            state.show_launch(self, source, refusal.is_none(), cx);
+            state.show_launch(self, hook_source, refusal.is_none(), cx);
         }
         let launch_busy = holding || self.hook_answer_pending(cx);
         let source_action = if restart || matches!(self.draft.mode, Mode::ReplaceWith { .. }) {
@@ -2648,13 +2690,17 @@ impl Render for Launcher {
         } else {
             None
         };
+        let yolo_source = self
+            .yolo
+            .as_mut()
+            .map_or(source, |state| state.pin_failed_run(source));
         if let Some(state) = &self.yolo {
             let shown_checkout_wake = self
                 .checkout_wake_notice(cx)
                 .is_some_and(|(status, _)| status == "wake");
             state.show_launch(
-                source,
-                self.shown_yolo_launch(source, cx),
+                yolo_source,
+                self.shown_yolo_launch(yolo_source, cx),
                 shown_checkout_wake,
                 cx,
             );
