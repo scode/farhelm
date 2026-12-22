@@ -60053,3 +60053,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qmkztozu`, bookmark
   `plan/restart-with-presentation-guards/01-restart-with-guards`,
   [#5942](https://github.com/scode/farhelm/pull/5942/changes).
+
+## trailing-skip-confirmations-help-drops-single.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on `main` (`649b5362`). `environment_ui::skip_session_confirmations_help`
+  (`crates/gui/farhelm-gui/src/environment_ui.rs:1711-1723`) states "Deleting a session with open terminal tabs, or any
+  sandbox or container session, still asks to confirm", omitting "single" even though bulk Delete of marked sessions
+  deletes sessions with open terminal tabs without asking (`R-PAD9D`) and the function's own doc comment at lines
+  1703-1705 explains why "a single session" is required. This contradicts `CONTRACT/destructive-consent.md` (`R-0CP42`:
+  "Its help names Stop, Delete, Replace, Restart and tab Close and notes the exclusions: YOLO, host, trash and
+  configuration-import questions, deleting a single session with open terminal tabs (R-PAD9D), and deleting a sandbox or
+  container session (R-KZ5JW).") and `CONTRACT/sessions-delete.md` (`R-PAD9D`).
+- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
+  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-0CP42` and the function's own doc comment
+  specify the exact wording requirement and restoring "single" needs no design or spec choice.
+- Completion criteria: Restore "single" in `environment_ui::skip_session_confirmations_help`
+  (`crates/gui/farhelm-gui/src/environment_ui.rs`), add an assertion covering it in
+  `crates/gui/farhelm-gui/src/settings/transfer_tests.rs`, and run the user-facing text review per `AGENTS.md`. Size
+  gate: block and return to the user if the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`,
+  `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
+- Execution: Fixed as decided. Change `suwklvsusqss`, bookmark
+  `plan/skip-confirmations-help-single/01-skip-confirmations-single`,
+  [#5943](https://github.com/scode/farhelm/pull/5943/changes).

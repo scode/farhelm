@@ -752,16 +752,23 @@ fn search_finds_the_tunnel_checkbox_by_label_and_help(cx: &mut TestAppContext) {
 }
 
 /// R-0CP42 and R-HXPNJ: Skip session confirmations never skips the configuration import question, and its help must
-/// say so, or someone who turned it on could expect an import to replace everything without asking. Specified: the
-/// switch's help names config imports in both states, and searching those words finds the switch.
+/// say so, or someone who turned it on could expect an import to replace everything without asking. Its exception for
+/// open terminal tabs has to be as narrow as the behavior (R-PAD9D): the switch does skip the question for a bulk
+/// Delete, so help that promised one for every session with open tabs would lead someone into losing running terminals
+/// without being asked. The words "a single" were once lost in a copy edit, which is why they are pinned. Specified: in
+/// both states the switch's help names config imports and limits the open-tabs exception to deleting a single session,
+/// and searching the import words finds the switch.
 #[gpui::test]
 fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContext) {
     for on in [false, true] {
+        let help = Choice::SkipSessionConfirmations.help(on);
         assert!(
-            Choice::SkipSessionConfirmations
-                .help(on)
-                .contains("config imports"),
-            "help with the switch {on}"
+            help.contains("config imports"),
+            "help with the switch {on}: {help}"
+        );
+        assert!(
+            help.contains("Deleting a single session with open terminal tabs"),
+            "help with the switch {on}: {help}"
         );
     }
     let (_fake, cx) = open_transfer(cx);
