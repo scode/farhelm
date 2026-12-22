@@ -9,8 +9,9 @@
 //! followed by more text, lists that setting's advertised choices in the same menu, the active one marked. So
 //! Backspace, undo, a paste or a draft restored from an earlier view can never leave the menu showing something the
 //! text does not say. The only state besides the text is whether the menu is open, which row is highlighted, whether
-//! the user closed it, and which agent command name Farhelm last wrote into the draft (Tab's completion, or the leading
-//! name of a recalled or put-back prompt) while the draft still holds it ([`Slash`], [`Completed`]).
+//! the user dismissed it, a pick it lost when it closed otherwise ([`LostPick`]), and which agent command name Farhelm
+//! last wrote into the draft (Tab's completion, or the leading name of a recalled or put-back prompt) while the draft
+//! still holds it ([`Slash`], [`Completed`]).
 //!
 //! The arrows are the one exception to reading the rows afresh: they step over the rows the user was last shown for
 //! this draft ([`Frames`]), not the rows as the agent advertises them now. The agent can withdraw a row between a
@@ -106,7 +107,7 @@ use crate::components::{HoverHelp, OptionRow, Role, Vertical, command_glyph, opt
 use crate::focus::Mark;
 use crate::harness;
 use crate::host_text::{HostSentence, HostText};
-use crate::layers::{self, Anchor, LayerId, Popover};
+use crate::layers::{self, Anchor, DismissHook, Dismissal, LayerId, Popover};
 use crate::marks::HarnessGlyph;
 use crate::prompt;
 use crate::theme::{self, Palette, Token, metrics};
@@ -149,8 +150,8 @@ const MENU_MAX_HEIGHT: f32 = 260.;
 /// row (a 13 px line in 5 px of padding each way, and its border). With less, a waiting request and the editor take
 /// the pane's height, and the menu stays out of the way. Even hidden, an explicit pick still prevents Enter
 /// from substituting the destructive built-in (R-51AQN). The layer manager does the hiding, against the frame being drawn
-/// ([`Anchor::capped_to_room_above`]); Escape and a press outside still close the hidden layer (R-RWZ0K), and the
-/// menu then stays closed until the next edit, as any dismissal does, its pick dismissed with it.
+/// ([`Anchor::capped_to_room_above`]); Escape and a press outside still close the hidden layer (R-RWZ0K), as they do a
+/// drawn one: Escape dismisses its pick, a press outside leaves it as a lost one ([`Closed`]).
 pub(crate) const MENU_MIN_ROOM: f32 = 44.;
 
 /// The list's padding and the gap between rows, the launcher's floating lists'.
@@ -1226,8 +1227,8 @@ impl Completed {
 // ---- The open menu's state -----------------------------------------------------------------------------------------
 
 /// The menu's state besides the draft: its layer, its anchor, the frames it last drew and showed ([`Frames`]), the
-/// highlighted row, the agent command name Farhelm wrote into the draft ([`Completed`]), whether the user closed the
-/// menu, and a pick the menu lost when it closed without them ([`LostPick`]). Owned by the view; none of it outlives the
+/// highlighted row, the agent command name Farhelm wrote into the draft ([`Completed`]), whether the user dismissed the
+/// menu, and a pick it lost when it closed without that ([`LostPick`]). Owned by the view; none of it outlives the
 /// view except the completed command and the pick (open or lost), which the kept draft carries (`drafts::PromptDraft`).
 #[derive(Default)]
 pub(crate) struct Slash {
@@ -1253,9 +1254,9 @@ pub(crate) struct Slash {
     /// The open menu's list scroll, shared with its view so that Enter can bring a row it would not run unseen into
     /// view ([`Slash::bring_into_view`]).
     scroll: ScrollHandle,
-    /// The anchor the open menu was opened on: the one the layer manager watches and closes the menu with, kept apart
-    /// from [`Slash::anchor`] (the latest drawn) so [`Slash::follow`] asks about the very anchor that closed it.
-    opened_on: Option<Anchor>,
+    /// Whether Escape closed the menu last opened, set by its dismissal hook ([`Popover::on_dismiss`]) and read by
+    /// [`Slash::follow`]. A new cell for every menu opened, so one menu's Escape never counts against the next.
+    dismissed_by_escape: Rc<Cell<bool>>,
     /// The row the user moved the highlight to, by its row id ([`row_id`]: what it shows, never its place); `None`
     /// until they move it, when [`default_highlight`] decides. An identity rather than an index, because the agent can
     /// change its advertised rows while the menu is open: an index would then point at another command or value, and
@@ -1287,11 +1288,12 @@ pub(crate) struct Slash {
     /// another row is completed or, for Tab's pick, chosen with the arrows or clicked, and a history walk or put-back replaces it
     /// with the new draft's own record.
     pub(crate) completed: Option<Completed>,
-    /// The user closed the menu over this draft (Escape, a press outside): it stays closed until their next edit.
+    /// The user dismissed the menu over this draft with Escape: its pick is gone, and it stays closed until their next
+    /// edit. A press outside also closes it until then (only an edit opens it), but keeps the pick ([`Slash::lost`]).
     pub(crate) dismissed: bool,
-    /// The highlighted row and its draft when the editor went away (an unavailable host, a pane no longer shown)
-    /// or a history walk closed the hidden menu. During a walk the set-aside draft holds the pick so it can't
-    /// affect a recalled prompt. Nobody dismissed the menu, so Enter refuses to let the draft
+    /// The highlighted row and its draft when the editor went away (an unavailable host, a pane no longer shown),
+    /// a press outside closed the menu, or a history walk closed the hidden menu. During a walk the set-aside draft
+    /// holds the pick so it can't affect a recalled prompt. Nobody dismissed the menu, so Enter refuses to let the draft
     /// stand in for it until the user edits the draft (R-51AQN), unless it is the command [`Slash::completed`] sends.
     /// Like the completed command it is kept with the draft (`drafts::PromptDraft::pick`), so a view made again (a
     /// session switch, the pane dropped while the host is lost) opens on it too.
@@ -1306,7 +1308,7 @@ pub(crate) struct Slash {
     pub(crate) pressed: Option<DrawnIn>,
 }
 
-/// A pick the menu lost to a close the user did not make ([`Slash::lost`]): the row it highlighted, by its row id
+/// A pick the menu lost to a close other than Escape ([`Slash::lost`]): the row it highlighted, by its row id
 /// ([`row_id`]), and the draft it was picked over. It counts only while the draft is still that text. The view also
 /// drops it where a draft it replaces could come back reading the same (a sent prompt, Ctrl+C) and sets it aside for
 /// a history walk, so a recalled or cleared draft that happens to read the same never meets it.
@@ -1329,12 +1331,12 @@ pub(crate) struct MovedDefault {
 /// Why the menu closed without the view closing it ([`Slash::follow`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Closed {
-    /// The user closed it, its anchor still drawn (Escape, a press outside): a dismissal, which holds until their next
-    /// edit.
-    ByUser,
-    /// Its anchor went (the editor was not drawn in some frame), and the layer manager closed it with it. No
-    /// dismissal: the view records the pick it showed as lost ([`Slash::lose`]).
-    WithAnchor,
+    /// The user closed it with Escape: a dismissal, which holds until their next edit.
+    ByEscape,
+    /// Anything else closed it: a press outside, or its anchor going (the editor was not drawn in some frame). No
+    /// dismissal: the view records the pick it showed as lost ([`Slash::lose`]). A press outside belongs here because
+    /// it is also how a click on another session or a shell tab starts, and leaving is no answer to the pick (R-51AQN).
+    WithoutDismissal,
 }
 
 impl Slash {
@@ -1384,13 +1386,18 @@ impl Slash {
         };
         let menu = cx.new(|cx| SlashMenu::new(view, frames, cx));
         let container = cx.focus_handle();
+        self.dismissed_by_escape = Rc::default();
+        let by_escape = self.dismissed_by_escape.clone();
+        let hook: DismissHook = Rc::new(move |_, _| {
+            by_escape.set(true);
+            Dismissal::Close
+        });
         self.layer = layers::open_popover(
-            Popover::floating(menu, container, anchor.clone()),
+            Popover::floating(menu, container, anchor).on_dismiss(hook),
             mark,
             window,
             cx,
         );
-        self.opened_on = self.layer.is_some().then_some(anchor);
     }
 
     /// Whether the view opened the menu and has not yet seen it closed: open as far as the view's own state goes, drawn
@@ -1415,7 +1422,6 @@ impl Slash {
         {
             layers::close(layer, window, cx);
         }
-        self.opened_on = None;
         self.highlighted = None;
         self.unseen_pick = None;
         self.moved_default = None;
@@ -1425,42 +1431,33 @@ impl Slash {
     /// Notice a menu the layer manager closed on its own, and say why. Called as the view draws, so the first frame
     /// drawn after the close sees it.
     ///
-    /// The layer manager closes the menu for the user (Escape, a press outside) and when its anchor is no longer drawn,
-    /// and tells nobody which. The anchor it was opened on ([`Slash::opened_on`]) tells: GPUI releases an anchor's
-    /// state at the end of the first frame that does not draw it, and the layer manager closes the menu on that release
-    /// (R-RWZ0K: its anchor going closes it; R-B9746: [`Anchor::drawn_bounds`] turns `None` only once that frame has
-    /// ended), so by the time the close is seen here a gone anchor reads `None` and a drawn one does not. Still drawn
-    /// means the user closed it ([`Closed::ByUser`]): that is recorded as their dismissal and the highlight dropped.
-    /// Gone means the editor went ([`Closed::WithAnchor`]): the highlight is left for the view to read the pick from
-    /// and hand to [`Slash::lose`], since the row a menu showed without an arrow pick (the default) depends on the
+    /// The layer manager closes the menu on Escape, on a press outside it and when its anchor is no longer drawn
+    /// (R-RWZ0K), and tells the view of none of them, except that Escape alone runs the dismissal hook
+    /// ([`Slash::dismissed_by_escape`]). After Escape the pick is given up: the close is recorded as the user's
+    /// dismissal and the highlight dropped. After any other close the highlight is left for the view to read the pick
+    /// from and hand to [`Slash::lose`], since the row a menu showed without an arrow pick (the default) depends on the
     /// draft and the agent's rows, which the view holds.
     ///
-    /// This reads the close's cause as of the view's next draw, not as of the close. A user's close followed by the
-    /// editor going before the view draws again (Escape, then a switch to another session in the same frame) reads as
-    /// the anchor's, and Enter then refuses a conflicting pick where it would have read the draft. That is an accepted
-    /// gap on the safe side: it costs an edit, never a `/clear` the user did not choose. The layer manager reports no
-    /// cause at the close itself, which is what closing it would take.
+    /// The view learns of the close only here, at its next draw. If Escape is followed by a switch that drops the view
+    /// before then, the kept draft still carries the pick, and the view made again refuses a conflicting Enter until an
+    /// edit. That errs on the safe side: it costs an edit, never a `/clear` the user did not choose.
     pub(crate) fn follow(&mut self, window: &Window, cx: &App) -> Option<Closed> {
         if self.layer.is_none() || self.is_open(window, cx) {
             return None;
         }
         self.layer = None;
-        let anchor_drawn = self
-            .opened_on
-            .take()
-            .is_some_and(|anchor| anchor.drawn_bounds().is_some());
-        if !anchor_drawn {
-            return Some(Closed::WithAnchor);
+        if !self.dismissed_by_escape.get() {
+            return Some(Closed::WithoutDismissal);
         }
         self.highlighted = None;
         self.unseen_pick = None;
         self.moved_default = None;
         self.dismissed = true;
-        Some(Closed::ByUser)
+        Some(Closed::ByEscape)
     }
 
-    /// Keep the highlighted row with its draft when the menu closes automatically, either
-    /// with its anchor or as a history walk starts. A closed menu has no highlight of its own.
+    /// Keep the highlighted row with its draft when the menu closes without a dismissal: with its anchor, on a press
+    /// outside it, or as a history walk starts. A closed menu has no highlight of its own.
     pub(crate) fn lose(&mut self, pick: Option<SharedString>, draft: String) {
         self.lost = pick.map(|row| LostPick { row, draft });
         self.highlighted = None;
@@ -1671,7 +1668,8 @@ impl Slash {
         }
     }
 
-    /// The row a menu that closed with its anchor lost, if `draft` is still the text it was picked over.
+    /// The row a menu lost when it closed without a dismissal ([`Slash::lost`]), if `draft` is still the text it was
+    /// picked over.
     pub(crate) fn lost_pick(&self, draft: &str) -> Option<&SharedString> {
         self.lost
             .as_ref()

@@ -408,8 +408,9 @@ pub(crate) struct PromptDraft {
     /// holds it; the text alone cannot say what was picked (R-F8PMQ, R-51AQN).
     pub(crate) completed: Option<crate::direct_agent::Completed>,
     /// The slash-command menu row the user's pick stood on over `text`, by its row id: the open menu's highlighted row,
-    /// or one the menu lost when it closed with the editor. A view made again treats it as a pick that closure lost, so
-    /// Enter does not let the text stand in for a conflicting pick (R-51AQN). `None` with no menu and no lost pick.
+    /// or one the menu lost when it closed without Escape (with the editor, on a press outside it, for a history walk).
+    /// A view made again treats it as a pick such a closure lost, so Enter does not let the text stand in for a
+    /// conflicting pick (R-51AQN). `None` with no menu and no lost pick.
     pub(crate) pick: Option<gpui::SharedString>,
 }
 

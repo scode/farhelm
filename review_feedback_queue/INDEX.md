@@ -126,10 +126,6 @@ consequences.
   handler (`press_slash_menu`/`click_slash_entry`) accepts clicks on a dirty, unshown frame where `/clear` shifted under
   the pointer.
 
-- [`trailing-slash-pick-wiped-on-mouse-down-switch.md`](trailing-slash-pick-wiped-on-mouse-down-switch.md) — Clicking
-  another session or shell tab wipes the kept slash pick before the switch occurs, letting Enter run Farhelm's `/clear`
-  on return.
-
 - [`trailing-tab-completes-unseen-moved-slash-default.md`](trailing-tab-completes-unseen-moved-slash-default.md) —
   `DirectAgentView::complete_slash` skips `in_view` and `moved_default` when `highlighted` is `None`, letting Tab+Enter
   bypass the default guard and run an unseen swapped command or scrolled-out-of-view `/clear` (borderline

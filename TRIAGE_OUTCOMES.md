@@ -260,22 +260,6 @@
   menu shift cannot fire `/clear`.
 - Execution: planned in `plans/queue/slash-menu-click-unshown-frame.md`
 
-## trailing-slash-pick-wiped-on-mouse-down-switch.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on `main` (`649b5362`) by source inspection. Clicking another session in the sidebar or a shell
-  tab closes the slash popover on `MouseDown` (`layers.rs:2648-2650`), while the switch runs on `MouseUp`. Any
-  intermediate frame during a normal click (>16 ms) runs `Slash::follow` while `anchor.drawn_bounds().is_some()`,
-  misclassifying the close as `Closed::ByUser` and wiping `PromptDraft::pick` before the switch so pressing Enter on
-  return runs Farhelm's `/clear`.
-- Decision: Maintainer chose "Fix all 5 slash-menu guards" on Q3 (`fix spec+code` for this item): preserve a conflicting
-  slash pick across outside mouse-down closes (so only explicit Escape or an edit dismisses it) and update `R-51AQN`.
-- Completion criteria: Distinguish explicit Escape dismissal from outside-press closure for the slash menu so an outside
-  press preserves a conflicting pick as a lost-pick warning across session/tab switches, update
-  `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` (`R-51AQN`) to state this rule, and add a GPUI regression test
-  covering `MouseDown` -> frame -> `MouseUp` switching sessions or shell tabs and returning.
-- Execution: planned in `plans/queue/slash-pick-mouse-down-preserve.md`
-
 ## trailing-tab-completes-unseen-moved-slash-default.md
 
 - Outcome: `fix spec+code`

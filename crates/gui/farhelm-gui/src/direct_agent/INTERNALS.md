@@ -447,12 +447,13 @@ and the editor, capped to the room above it (R-JARBF), so it never covers a wait
 Enter, Tab and the arrows then treat it as closed, except that Enter refuses a hidden agent `/clear` pick and never runs
 Farhelm's `/clear` in place of another hidden pick (a recalled or put-back prompt's own name aside, which Enter sends as
 that prompt). Escape that reaches the editor closes it as it would a drawn menu. It closes when the editor goes (an
-inert, failed, lost or ended surface, or one kept attached out of view while another session is shown, R-CZFGC).
-Automatic closure is no dismissal by the user. If a pick was lost (the row the menu showed highlighted, the user's arrow
-pick or the default), require a fresh choice before acting on a conflicting command, the cases the refusal below covers
-for a hidden pick, and leave the draft and chips alone; a lost pick that is the command an intact completed agent
-command or recalled prompt sends is no conflict, and Enter sends it. An edit is that fresh choice. The lost pick is kept
-with the draft when the view is made again (R-F8PMQ), as a completed agent command is.
+inert, failed, lost or ended surface, or one kept attached out of view while another session is shown, R-CZFGC) or on an
+outside press (R-RWZ0K, such as clicking another session or shell tab). Neither automatic closure nor an outside press
+is a dismissal by the user; only explicit Escape dismisses the pick. If a pick was lost (the row the menu showed
+highlighted, the user's arrow pick or the default), require a fresh choice before acting on a conflicting command, the
+cases the refusal below covers for a hidden pick, and leave the draft and chips alone; a lost pick that is the command
+an intact completed agent command or recalled prompt sends is no conflict, and Enter sends it. An edit is that fresh
+choice. The lost pick is kept with the draft when the view is made again (R-F8PMQ), as a completed agent command is.
 
 It opens only on the user's own edit that leaves a one-line draft starting with `/`, with that edit's mark (R-35JH4). A
 restored draft (R-F8PMQ), a prompt put back after a reattach or a retraction and a history walk are not edits and never
@@ -535,7 +536,7 @@ the pick is shown again (listed and drawn highlighted in a frame drawn after the
 R-TS3VJ, not merely listed or drawn; Tab meanwhile completes nothing) or the user edits, chooses another row or
 dismisses the menu, except that for a completed agent command it lasts until the agent advertises it again (and, while a
 menu is drawn over it, until it is shown again as above), its name is edited or another row is chosen, and for a pick
-automatic closure lost it lasts until the user edits the draft.
+automatic or outside-press closure lost it lasts until the user edits the draft.
 
 A submitted prompt (sent, on its way or queued) that comes back, through a history walk, put back after a reattach or
 retracted, keeps its intent as a prompt until its leading name is edited or, as after Tab, what is typed after it brings
@@ -584,7 +585,8 @@ uncertain-send note stays visible across stream refreshes separately from upload
 other `/` text are prompts, sent as any prompt is. `/clear` keeps the attachment chips for the next prompt and follows
 the newest rows, so the cleared conversation opens at its bottom; a snapshot alone never sets following (R-Q76YA).
 
-enforced_by: test:tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,
+enforced_by: test:tests.rs::a_press_that_switches_away_keeps_the_menus_pick,
+test:tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,
 test:tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
 test:tests.rs::pointer_hover_never_moves_the_slash_menus_highlight,
 test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_transcript,
@@ -866,18 +868,18 @@ Every edit, every change the surface makes itself (`set_text` reports none) and 
 pick (an arrow, a close that lost it) writes the draft, chips and recordings (R-04EA0) to `drafts::PromptDrafts` under
 the current UI session, with the agent command name Farhelm wrote into it (Tab's completion, or a prompt put back or
 retracted) while that name is intact (R-51AQN), and the slash-command menu's pick (the open menu's highlighted row, or a
-pick it lost when the editor went or a history walk closed the hidden menu) while the draft is still the text it was
-picked over (R-51AQN); the editor is seeded from it when made. A reset makes a new UI session, which finds nothing
-(R-PFA82). A history walk shows entries without touching the kept draft; stepping back out of the walk (Down past the
-newest entry, or either arrow when the history emptied under the walk) restores the set-aside draft, its recordings, its
-intact command record and its lost pick into the editor without adding it to the prompt history. Leaving a walk any
-other way — sending a prompt, running a built-in, clearing a non-empty shown entry with Ctrl+C, editing a shown entry,
-or pasting over a shown entry's escaped command name — appends a non-empty set-aside draft to the view's in-memory
-prompt history (not `drafts::PromptDrafts`, matching a draft cleared with Ctrl+C) with its intact completed command
-record and without attachment chips, recordings or a lost slash-menu pick. On Ctrl+C over a non-empty shown entry, the
-shown entry is appended first and the set-aside draft after it, so Up recalls the set-aside draft before that entry:
-next, unless prompts the host holds or that are still on their way, which the history lists after kept drafts, come
-first.
+pick it lost when the editor went, an outside press closed it, or a history walk closed the hidden menu) while the draft
+is still the text it was picked over (R-51AQN); the editor is seeded from it when made. A reset makes a new UI session,
+which finds nothing (R-PFA82). A history walk shows entries without touching the kept draft; stepping back out of the
+walk (Down past the newest entry, or either arrow when the history emptied under the walk) restores the set-aside draft,
+its recordings, its intact command record and its lost pick into the editor without adding it to the prompt history.
+Leaving a walk any other way — sending a prompt, running a built-in, clearing a non-empty shown entry with Ctrl+C,
+editing a shown entry, or pasting over a shown entry's escaped command name — appends a non-empty set-aside draft to the
+view's in-memory prompt history (not `drafts::PromptDrafts`, matching a draft cleared with Ctrl+C) with its intact
+completed command record and without attachment chips, recordings or a lost slash-menu pick. On Ctrl+C over a non-empty
+shown entry, the shown entry is appended first and the set-aside draft after it, so Up recalls the set-aside draft
+before that entry: next, unless prompts the host holds or that are still on their way, which the history lists after
+kept drafts, come first.
 
 enforced_by: test:tests.rs::up_and_down_walk_the_prompt_history_back_to_the_draft,
 test:tests.rs::a_cut_off_recording_survives_handback_and_remount,
@@ -885,7 +887,7 @@ test:tests.rs::voice_preserves_the_draft_set_aside_during_a_walk,
 test:tests.rs::hidden_clear_history_saves_the_pick_across_a_remount,
 test:tests.rs::a_remounted_view_opens_on_the_kept_draft, test:tests.rs::a_view_made_again_keeps_what_tab_completed,
 test:tests.rs::a_view_made_again_forgets_a_completion_the_user_replaced,
-test:tests.rs::a_view_made_again_keeps_the_menus_pick,
+test:tests.rs::a_view_made_again_keeps_the_menus_pick, test:tests.rs::a_press_that_switches_away_keeps_the_menus_pick,
 test:tests.rs::escape_then_a_view_made_again_is_still_a_dismissal,
 test:tests.rs::ctrl_c_leaves_no_pick_over_the_draft_it_empties,
 test:tests.rs::a_paste_over_a_walked_entry_ends_the_walk_as_an_edit_does,

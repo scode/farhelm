@@ -95,14 +95,15 @@ bell, the host rail's notices panel, status sounds).
   an element, never to coordinates alone (pointer-opened context menus stay at their opening point while anchored to
   their row's button, detail); dialogs and the launch pill are placed against the window.
 - R-X7RG1: Armed keyboard capture takes Escape first. Otherwise, while a focus-taking layer is open, Escape closes only
-  the topmost layer (a never-focus popover over it closes alone first, R-RWZ0K), unless the topmost dialog's dismissal
+  the topmost layer (a never-focus popover over it closes alone first, R-RWZ0K), unless the topmost layer's dismissal
   hook or focus on an approval card prevents it. With no focus-taking layer, active dictation takes plain Escape after
   the half-second guard; otherwise a focused terminal keeps Escape unless dictation consumes the key under R-6VHWT
   (exceptions in detail).
-- R-DBKX9: The topmost dialog's dismissal hook decides each dismissal; an editor with a save in flight or an unsaved
+- R-DBKX9: The topmost layer's dismissal hook decides each dismissal; an editor with a save in flight or an unsaved
   draft stays (an unsaved draft asks first).
 - R-6E7NY: A question drawn inline in a dialog takes Escape first while focus is in it, as its Cancel.
-- R-KB711: A dialog's Close control goes through the dismissal hook; closes by opener, subject or reset do not.
+- R-KB711: A dialog's Close control goes through the dismissal hook; a popover's outside press (unlike a dismissible
+  dialog's veil) and closes by opener, anchor/subject loss, or reset do not.
 - R-H223C: Only a dialog that asks for it closes on a press its veil takes.
 - R-9VHNH: Dialogs are centered, or near the window's top when the opener asks.
 - R-SH3DN: An overlay closes when its subject is gone, not when it moves.
@@ -260,7 +261,7 @@ topmost layer, which may be a never-focus popover over it that closes alone (R-R
 (R-Y35VV, R-B6QNX, R-QHC43). Otherwise a focused terminal keeps Escape unless dictation consumes the key under R-6VHWT.
 
 Exceptions: while a mode the product says captures the keyboard (the quick-launch sequence) is armed, or while the
-topmost dialog's dismissal hook keeps it open, Escape closes nothing, not even a tooltip. Escape also passes over the
+topmost layer's dismissal hook keeps it open, Escape closes nothing, not even a tooltip. Escape also passes over the
 pointer-through popover (R-G5V54). A direct-agent prompt editor with no text keeps every Escape aimed at a prompt it
 shows waiting, whether the press takes it back, is held back by chips or an upload, or finds it gone or not yet the
 host's (a stale press), every Escape that sends or arms an interrupt, and every held repeat, so such a press neither
@@ -271,15 +272,18 @@ enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape
 test:crates/gui/farhelm-gui/src/actions_tests.rs::escape_in_a_terminal_goes_to_the_program_and_leaves_a_tooltip_open,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::escape_closes_a_menu_over_a_dialog_and_leaves_the_dialog,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_that_may_not_be_dismissed_ignores_escape,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_idle_escape_in_an_empty_editor_still_closes_a_tooltip
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_idle_escape_in_an_empty_editor_still_closes_a_tooltip,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popovers_dismissal_hook_is_asked_by_escape_and_by_no_other_close
 
 ### R-DBKX9: The dismissal hook
 
-The topmost dialog's dismissal hook (`Dialog::on_dismiss`) decides each dismissal: an editor whose save is in flight
-stays open; an editor leaving an unsaved draft stays and asks first, then closes itself if the answer says to leave.
+The topmost layer's dismissal hook (`Dialog::on_dismiss` or `Popover::on_dismiss`) decides each dismissal: an editor
+whose save is in flight stays open; an editor leaving an unsaved draft stays and asks first, then closes itself if the
+answer says to leave.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_can_ask_before_it_closes_and_each_answer_does_its_part
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_can_ask_before_it_closes_and_each_answer_does_its_part,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popovers_dismissal_hook_is_asked_by_escape_and_by_no_other_close
 
 ### R-6E7NY: Inline questions take Escape first
 
@@ -290,11 +294,13 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_inline_questions_link_opens_
 
 ### R-KB711: Close goes through the hook
 
-A dialog's own Close control goes through the same dismissal hook as Escape. A close its opener makes, its subject
+A dialog's own Close control goes through the same dismissal hook as Escape. A popover's outside press (unlike a
+dismissible dialog's veil, R-H223C), leaving a popover by focus or Tab, a close its opener makes, its anchor or subject
 going, and a reset do not ask.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::the_dialog_close_comes_first_in_tab_order_and_runs_its_handler,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popovers_dismissal_hook_is_asked_by_escape_and_by_no_other_close,
 review
 
 ### R-H223C: Veil presses

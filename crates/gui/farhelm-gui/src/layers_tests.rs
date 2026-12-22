@@ -1679,6 +1679,82 @@ fn a_popover_that_never_takes_focus_leaves_focus_and_tab_with_the_field(cx: &mut
     assert!(is_open(cx, list), "Tab does not close the list");
 }
 
+/// Why this matters: a direct agent's slash-command menu gives up its picked command only on Escape, and learns of
+/// Escape from this hook alone (R-51AQN). A press outside starts every click that leaves for another session or a shell
+/// tab, so a hook that ran there, or on any other close the user did not aim at the menu, would let a later Enter run
+/// Farhelm's `/clear` in place of the command picked (R-KB711).
+///
+/// Specified, for a popover that never takes focus opened with [`Popover::on_dismiss`]: Escape asks the hook; answered
+/// [`Dismissal::Stay`] it is taken and the popover stays open, answered [`Dismissal::Close`] the popover closes. A press
+/// outside it, its opener's [`layers::close`], a reset ([`layers::close_all`]) and its anchor going each close it
+/// without asking, even with the hook answering `Stay`. Leaving by focus or Tab does not arise for such a popover.
+#[gpui::test]
+fn a_popovers_dismissal_hook_is_asked_by_escape_and_by_no_other_close(cx: &mut TestAppContext) {
+    let (cx, page) = open_passing_page(cx);
+    let asked = Rc::new(Cell::new(0));
+    let answer = Rc::new(Cell::new(Dismissal::Stay));
+    let open_hooked = |cx: &mut VisualTestContext| {
+        let (count, answer, anchor) = (asked.clone(), answer.clone(), page.anchor());
+        let id = cx.update(move |window, cx| {
+            let view = cx.new(|_| FloatingList);
+            let mark = Mark::take(cx);
+            let list = Popover::floating(view, cx.focus_handle(), anchor).on_dismiss(Rc::new(
+                move |_, _| {
+                    count.set(count.get() + 1);
+                    answer.get()
+                },
+            ));
+            layers::open_popover(list, &mark, window, cx)
+        });
+        settle(cx);
+        id.expect("the premise: the popover opened")
+    };
+
+    let id = open_hooked(cx);
+    let taken = cx.update(layers::dismiss_top);
+    settle(cx);
+    assert!(taken, "Escape was taken by the popover that stayed");
+    assert!(is_open(cx, id), "the hook kept it open");
+    assert_eq!(asked.get(), 1);
+    answer.set(Dismissal::Close);
+    cx.update(layers::dismiss_top);
+    settle(cx);
+    assert!(!is_open(cx, id), "the hook let Escape close it");
+    assert_eq!(asked.get(), 2);
+
+    // From here a hook that is asked would also keep the popover open.
+    answer.set(Dismissal::Stay);
+    let id = open_hooked(cx);
+    let list = bounds(cx, "list");
+    let outside = bounds(cx, "covered").bottom_right() - point(px(4.), px(4.));
+    assert!(
+        !list.contains(&outside),
+        "the premise: {outside:?} is outside {list:?}"
+    );
+    cx.simulate_mouse_down(outside, MouseButton::Left, Modifiers::none());
+    settle(cx);
+    assert!(!is_open(cx, id), "a press outside closed it");
+    cx.simulate_mouse_up(outside, MouseButton::Left, Modifiers::none());
+    settle(cx);
+
+    let id = open_hooked(cx);
+    cx.update(|window, cx| layers::close(id, window, cx));
+    settle(cx);
+    assert!(!is_open(cx, id), "its opener closed it");
+
+    let id = open_hooked(cx);
+    // Deferred to after this update: `close_all` updates each window, which its own update forbids.
+    cx.update(|_, cx| cx.defer(layers::close_all));
+    settle(cx);
+    assert!(!is_open(cx, id), "a reset closed it");
+
+    let id = open_hooked(cx);
+    page.anchor_shown.set(false);
+    redraw(cx);
+    assert!(!is_open(cx, id), "its anchor going closed it");
+    assert_eq!(asked.get(), 2, "only Escape asked the hook");
+}
+
 /// Why this matters: the focus coordinator's moves made on the user's behalf (`focus::focus_control`) hold back while
 /// a dialog or menu is open, because focus never leaves the topmost layer for the page behind it. A popover that never
 /// takes focus is not such a layer: focus is on the page already, so holding back under it would freeze those moves for

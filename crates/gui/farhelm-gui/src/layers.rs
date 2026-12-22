@@ -9,10 +9,11 @@
 //!   closing a layer closes the layers opened from it, not every layer above it: one opened from an approval card over
 //!   a dialog belongs to no layer, and stays when the dialog goes ([`close`] has the rule). The user closes the
 //!   topmost layer with Escape ([`dismiss_top`]) or, for a popover, by clicking outside it; a popover that lets the
-//!   pointer through is not one the user answers, so both pass over it ([`Popover::passes_pointer`]). A dialog's own
-//!   hook decides each dismissal ([`Dialog::on_dismiss`]): it may keep the dialog open, as an editor with a save in
-//!   flight does, or keep it open and ask first, as an editor with an unsaved draft will. The one exception is a reset
-//!   of the connection to the helm, which closes everything ([`close_all`]) without asking.
+//!   pointer through is not one the user answers, so both pass over it ([`Popover::passes_pointer`]). A layer's own
+//!   hook decides each dismissal ([`Dialog::on_dismiss`], [`Popover::on_dismiss`]): it may keep a dialog open, as an
+//!   editor with a save in flight does, or keep it open and ask first, as an editor with an unsaved draft will. Other
+//!   closes never ask it, a press outside a popover among them (R-KB711). A reset of the connection to the helm closes
+//!   everything ([`close_all`]).
 //! - **Things the user did not start never open a layer.** Every open takes the [`Mark`] the feature took when the user
 //!   acted, and is refused once the user has moved on since (the focus coordinator's counter). Work that finishes later
 //!   shows its result where it belongs instead. At window start, a pending SSH question may open before the first key
@@ -309,7 +310,7 @@ struct Layer {
     /// Where closing it returns focus: `opener`, unless its opener named home or a control ([`Dialog::returns_to`],
     /// [`Popover::returns_to`]).
     returns_to: focus::ReturnTo,
-    /// What a dismissal of it does ([`Dialog::on_dismiss`]); `None` always closes.
+    /// What a dismissal of it does ([`Dialog::on_dismiss`], [`Popover::on_dismiss`]); `None` always closes.
     on_dismiss: Option<DismissHook>,
     /// What Enter does while the dialog itself (not one of its controls) has focus.
     main_action: Option<MainAction>,
@@ -325,14 +326,14 @@ struct Layer {
 /// A dialog's main action, which Enter presses while the dialog itself has focus.
 pub type MainAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// What a dialog does when the user dismisses it ([`Dialog::on_dismiss`]), asked at the moment of each dismissal. It
-/// gets the window so it can open a question over the dialog before it answers [`Dismissal::Stay`].
+/// What a layer does when the user dismisses it ([`Dialog::on_dismiss`], [`Popover::on_dismiss`]), asked at the moment
+/// of each dismissal. It gets the window so it can open a question over a dialog before it answers [`Dismissal::Stay`].
 pub type DismissHook = Rc<dyn Fn(&mut Window, &mut App) -> Dismissal>;
 
-/// A dialog's answer to a dismissal ([`Dialog::on_dismiss`]).
+/// A layer's answer to a dismissal ([`Dialog::on_dismiss`], [`Popover::on_dismiss`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dismissal {
-    /// Close the dialog, as a dismissal does without a hook.
+    /// Close the layer, as a dismissal does without a hook.
     Close,
     /// Keep it open: it is busy with work it must not lose, or it has just asked the user what to do (and closes itself
     /// later, through [`close`], if the answer says so).
@@ -853,8 +854,8 @@ pub struct Dialog {
 ///
 /// Build one through its presets, [`Popover::menu`] for a popover that takes focus and [`Popover::floating`] for one
 /// that never does, and change a default through a builder ([`Popover::returns_to`], [`Popover::tab_through`],
-/// [`Popover::passes_pointer`]). The fields are still public, but a new field gets its default in the presets rather
-/// than in every opener's file, so a struct literal is not the way to open one.
+/// [`Popover::passes_pointer`], [`Popover::on_dismiss`]). The fields are still public, but a new field gets its default
+/// in the presets rather than in every opener's file, so a struct literal is not the way to open one.
 pub struct Popover {
     /// What the popover draws.
     pub view: AnyView,
@@ -906,6 +907,8 @@ pub struct Popover {
     /// needs the focus tracking and the outside-press close that letting the pointer through leaves out, so it opens
     /// as an ordinary popover instead.
     pub passes_pointer: bool,
+    /// What the popover does when the user dismisses it ([`Popover::on_dismiss`]); `None` always closes.
+    pub on_dismiss: Option<DismissHook>,
 }
 
 impl Popover {
@@ -931,6 +934,7 @@ impl Popover {
             returns_to: focus::ReturnTo::Opener,
             traps_tab: true,
             passes_pointer: false,
+            on_dismiss: None,
         }
     }
 
@@ -950,6 +954,7 @@ impl Popover {
             returns_to: focus::ReturnTo::Opener,
             traps_tab: true,
             passes_pointer: false,
+            on_dismiss: None,
         }
     }
 
@@ -998,6 +1003,18 @@ impl Popover {
     /// z-order question too.
     pub fn passes_pointer(mut self) -> Self {
         self.passes_pointer = true;
+        self
+    }
+
+    /// Ask `hook` when the user dismisses the popover: Escape, or its owner calling [`dismiss`]. Its answer counts as a
+    /// dialog's does ([`Dialog::on_dismiss`]).
+    ///
+    /// No other close asks (R-KB711): not a press outside the popover, not focus or Tab leaving it, not its anchor
+    /// going, its owner's [`close`], the layer it was opened from closing, or a reset ([`close_all`]). So an owner that
+    /// must tell Escape from the rest can note it in the hook and answer [`Dismissal::Close`], as a direct agent's
+    /// slash-command menu does: only Escape gives up the command picked in it (R-51AQN).
+    pub fn on_dismiss(mut self, hook: DismissHook) -> Self {
+        self.on_dismiss = Some(hook);
         self
     }
 }
@@ -1221,6 +1238,7 @@ pub fn open_popover(
         returns_to,
         traps_tab,
         passes_pointer,
+        on_dismiss,
     } = popover;
     debug_assert!(
         !passes_pointer || start.is_none(),
@@ -1239,7 +1257,7 @@ pub fn open_popover(
         // A menu's empty space (a separator, padding) keeps focus on its item.
         focus::OnPress::Keep,
         returns_to,
-        None,
+        on_dismiss,
         mark,
         window,
         cx,
@@ -1789,8 +1807,8 @@ pub fn close_all(cx: &mut App) {
 
 /// The user closes the topmost layer they answer (Escape, [`top_layer`]), or the tooltip if no such layer is open.
 /// Returns whether Escape was taken, so the key can go on to whatever else wants it when nothing is open: a topmost
-/// dialog whose hook keeps it open ([`Dialog::on_dismiss`]) takes it too. A popover that lets the pointer through is
-/// passed over, so with only such a popover open Escape goes on as if it were not there.
+/// layer whose hook keeps it open ([`Dialog::on_dismiss`], [`Popover::on_dismiss`]) takes it too. A popover that lets
+/// the pointer through is passed over, so with only such a popover open Escape goes on as if it were not there.
 pub fn dismiss_top(window: &mut Window, cx: &mut App) -> bool {
     let Some(stack) = stack(window, cx) else {
         return false;
@@ -1810,12 +1828,13 @@ pub fn dismiss_top(window: &mut Window, cx: &mut App) -> bool {
 }
 
 /// The user dismisses the layer `id` (a dialog's header Close, or Escape through [`dismiss_top`]): its hook decides
-/// ([`Dialog::on_dismiss`]), and it closes unless the hook keeps it open. Nothing happens if `id` is no longer open.
+/// ([`Dialog::on_dismiss`], [`Popover::on_dismiss`]), and it closes unless the hook keeps it open. Nothing happens if
+/// `id` is no longer open.
 ///
-/// The hook runs outside the stack's own update, so it may open a question over the dialog (or close the dialog
+/// The hook runs outside the stack's own update, so it may open a question over the layer (or close the layer
 /// itself); its answer is acted on only if the layer is still open after it.
 ///
-/// NOTE: Call it from a plain event handler, not from inside an update of the dialog's own view: a hook that reads the
+/// NOTE: Call it from a plain event handler, not from inside an update of the layer's own view: a hook that reads the
 /// view (Rename's reads its draft) would find it already being updated, which GPUI refuses with a panic.
 pub fn dismiss(id: LayerId, window: &mut Window, cx: &mut App) {
     let Some(stack) = stack(window, cx) else {
