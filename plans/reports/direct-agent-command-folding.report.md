@@ -110,3 +110,67 @@ shape because the suggested one was no simpler.
 
 The spec-compliance review, covering the pull request and the whole plan together, was reviewed clean. Afterwards only
 the hashes of four republished pictures changed, which I checked locally. The user-facing text review was clean.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since it branched, main had gained only planning text: the plan and design for
+tables in direct agent replies (#5913, #5914). No code changed, the rebase applied without conflicts, and it left the
+plan's changes as delivered. The tables plan runs after this one.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased change and was clean. A separate review read the code against the plan and
+against what main gained. It found no interaction and nothing that should hold the landing. It raised the two small
+points under "Left for later".
+
+#### Fixes the landing made
+
+Nothing in the app changed. One code comment still said that only a finishing read folds by itself. It now also names a
+finishing command and a late rejection. This was closed without another review.
+
+#### Left for later
+
+- **`exit unknown` can lose its first letters when a command printed nothing.** By arithmetic, which nobody has tried in
+  the app, this happens in the narrowest pane with the text enlarged to size 16: the words need 108 pixels and get 107,
+  so the row shows something like `…it unknown`. A row that also has a line count gets extra room for its status, but a
+  row without one does not. This is a second cause of the enlarged-text cut that the executor's report mentions. The
+  default text size, which is what the plan guarantees, is fine for any command shorter than about 100 hours. The
+  reviewer suggested a fix of a few lines for this landing. The landing monitor left it out because it would also change
+  how other folded rows, such as voice recordings, divide a line in the same narrow, enlarged case. Ask for a follow-up
+  if you want it.
+- **A command in a very old session can stay open for no visible reason.** This needs a transcript written by an early
+  build that reused call IDs after a Restart, where you had rejected the earlier command with the same ID. Current
+  builds never reuse IDs. The landing monitor left this because the mistake only leaves a command open, and forgetting
+  rejections at a Restart would fold the command you did reject.
+
+What the executor's report says under "Things you should know" and "Open questions and possible follow-ups" still
+stands.
+
+#### Checks
+
+Checks run now, on Linux, on the plan's rebased code (commit 3e3edd32). What landed differs from that commit only in the
+reworded comment. After the comment fix, `cargo fmt --all --check` and the spec check ran again. All passed.
+
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4790 passed and 4 were skipped
+  (run c02e7194-b95f-4cd1-b5a5-981fcd47d098). The skipped tests are ignored by design.
+- The full screenshot comparison, `python3 scripts/check-gui-goldens.py`, passed (run
+  16d86add-63e4-45e1-8aa9-97f9a7af2278). The landing monitor looked at three of the changed pictures: the new command
+  scene in both sizes and the reply scene. They show what the plan asked for.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter (319 delays, none
+  without a reason), `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py` and
+  `dprint check` on the changed Markdown files passed.
+
+Reused: the executor's run of the desktop app with a simulated agent, described in the report. The report says which fix
+came after it.
+
+Skipped:
+
+- The helm, supervisor and end-to-end tests. Only the desktop app's direct session pane changed.
+- A real Antigravity session, because it spends vendor turns and needs you to ask for it.
+- A macOS run. Nobody has looked at the folded rows on a Mac yet.
+- On-demand CI. Landing does not require it.
