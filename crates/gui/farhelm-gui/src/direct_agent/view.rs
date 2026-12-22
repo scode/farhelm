@@ -1987,6 +1987,10 @@ impl DirectAgentView {
         self.cancel_voice(cx);
         self.cancel_gesture(cx);
         self.tables.dragged = None;
+        // The slash menu closes only once a frame leaves the editor out, so a press held on one of its rows could still
+        // run that row, `/clear` included, on the hidden conversation. `cancel_gesture` is only about the transcript's
+        // own link press and row drag.
+        self.slash.pressed = None;
         self.links.drawn(Vec::new(), cx);
         self.clock = None;
         self.spinner = None;
@@ -2000,8 +2004,8 @@ impl DirectAgentView {
     ///
     /// Like an inert terminal, it draws no control under the veil (no `↓ N new lines` pill, so no Tab stop), sets no
     /// key context and hears no keys or actions, and going inert ends whatever the pointer had under way: a row
-    /// selection, a link press, a drag of a table's scrollbar, and the link hover with its destination display and file
-    /// check (R-CZFGC, R-99F5K).
+    /// selection, a link press, a drag of a table's scrollbar, a press on the slash menu, and the link hover with its
+    /// destination display and file check (R-CZFGC, R-99F5K).
     pub fn set_inert(&mut self, inert: bool, cx: &mut Context<Self>) {
         if self.inert == inert {
             return;
@@ -2022,6 +2026,9 @@ impl DirectAgentView {
             self.links.went_inert();
             // The scrollbar goes with its drag, so it never reports the release.
             self.tables.dragged = None;
+            // Nor a press held on a slash-menu row, which would run if the surface came back before the menu closed with
+            // the next frame (R-51AQN).
+            self.slash.pressed = None;
         } else if self.is_live() {
             self.attachments
                 .update(cx, |attachments, cx| attachments.live(cx));
@@ -4529,6 +4536,11 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The menu drawn before the scrim can still take a click, and an inert surface acts on none (R-CZFGC).
+        // `composer_state` is `None` then too; this says so without relying on it.
+        if self.inert {
+            return;
+        }
         let Some(state) = self.composer_state() else {
             return;
         };
