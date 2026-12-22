@@ -3,7 +3,7 @@
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
 - [in-flight 28df96] `direct-agent-reply-tables.md` — Render Markdown tables in direct agent replies. (after `direct-agent-command-folding.md`, `direct-agent-pinned-spinner.md`)
-- [complete] `restart-with-presentation-guards.md` — Gate Restart With availability, template-application revisions, and hook-question withdrawal on presentation alongside Replace With.
+- [landing 488847] `restart-with-presentation-guards.md` — Gate Restart With availability, template-application revisions, and hook-question withdrawal on presentation alongside Replace With.
 - [in-flight c6a423] `replace-with-failed-run-pin.md` — Pin any captured non-ended direct-agent failed_run across live source refreshes once Replace With enters an inline YOLO or hook-setup confirmation.
 - [pending] `bulk-modal-failed-run-spec.md` — Record the accepted 1-frame same-text failed-run re-arming behavior and rationale for open bulk Stop, Delete, and Stop and suspend modals in R-G7ACS, R-5939G, and R-MSEN9. (after `replace-with-failed-run-pin.md`)
 - [in-flight 34d9fd] `settings-consent-switches-presentation.md` — Add ActionFrame presentation guards across Tensorlake, Choices, Checkouts, and Terminal Settings switches via Configured::consent_switch and a settings-local helper.
