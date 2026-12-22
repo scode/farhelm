@@ -52,6 +52,12 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   `direct-agent-turn-layout`. Effort: `efforts/direct-agent-experience.md`. Plan:
   `plans/queue/direct-agent-pinned-spinner.md`.
 
+- **Render Markdown tables in direct agent replies.** Keep comparisons in columns even in a narrow pane. Wrap cells
+  first, then pan all columns together. Vertical scrolling always moves the transcript. Never switch to vertical
+  records. Preserve links, selection and the reader's place as rows arrive. See the
+  [table design and acceptance cases](efforts/direct-agent-experience.md#tables-in-replies). From plan
+  `direct-agent-readable-replies`. Effort: `efforts/direct-agent-experience.md`.
+
 - **Wave 2: reduce recipe maintenance friction.** Address immutable recipe names (display label or explicit retirement
   before changing keys referenced by hosts/templates/credentials), deletion blocked by referencing or suspended
   sandboxes (preserving transactional credential safety on Resume), and disk shrinks below an existing snapshot size
