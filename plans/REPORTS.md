@@ -9,3 +9,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`recipe-place-readiness`](reports/recipe-place-readiness.report.md) landed 2026-12-22 in #5878, #5880, #5881: Recipe readiness by destination.
 - [`claude-5-6-models`](reports/claude-5-6-models.report.md) landed 2026-12-22 in #5886: Offer Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 in the launcher.
 - [`environment-create-consent`](reports/environment-create-consent.report.md) landed 2026-12-22 in #5892: Confirm billed work.
+- [`direct-agent-turn-layout`](reports/direct-agent-turn-layout.report.md) landed 2026-12-22 in #5887, #5888, #5890, #5893: Make the direct-agent pane match the animated proposal.

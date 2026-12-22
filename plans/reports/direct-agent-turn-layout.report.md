@@ -89,3 +89,83 @@ Opus reviewed all four changes. Corrections included folded row sizing, stable a
 controls. PR3 passed a spec delta review. PR4's local corrections clarified when the initial ready row clears and why
 the host delays its ready event. The whole-stack spec review caught the pinned warning size. An independent review
 verified the correction against the stack and the fourth PR. Gemini 4 Neon found no wording issues.
+
+### Landing
+
+#### What else landed
+
+This plan was the only one in its round. Since it branched, main gained the current Claude models with launcher search
+(#5886), the billed sandbox confirmation (#5892), design documents for direct Codex sessions and queue bookkeeping.
+Those changes are in the launcher, host setup and sandbox code. None touches the direct conversation pane or the shared
+controls this plan changed, and no interaction was found. The rebase applied without conflicts and left the plan's
+changes as delivered.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased stack, in two parts, because main had gained code. One part was clean. The
+other found one missing entry, described below. A separate code review and the landing monitor's own reading found
+nothing that should hold the landing. The monitor also looked at some of the new pictures. Ordinary terminal sessions
+keep their recording pill and upload strip as they were.
+
+#### Fixes the landing made
+
+Nothing the user sees changed. The voice code's list of rules to check now includes the one about control sizes in a
+direct session (R-Q52B9), so later voice changes are reviewed against it. A fresh independent review of just this fix
+was clean.
+
+#### Left for later
+
+- When a tool's row is open, its title wraps at 60% of the width, even if the right side holds only `1 line` or
+  `running`. A long command or path takes an extra line beside empty space. Commands stay open by default, so this will
+  be common. The landing monitor left it because the simplest fix could slow long conversations down, which the project
+  avoids, and a proper one needs a chosen width limit and new pictures. It recommends fixing this when the three direct
+  session plans are reviewed together.
+- In a very small pane with very large text, a recording, several attachments, a message that something was refused and
+  a failed upload, all at once, could make the prompt area a few pixels too tall for its space, so its edge might be cut
+  off. This is from arithmetic, not from a run. The new padding is given back only while an approval is waiting. The
+  landing monitor left it because giving it back at other times would move the draft when a recording starts, which the
+  plan avoids on purpose.
+- Two cosmetic points, for the same combined look: the running and failed marks sit tight against the title, and the
+  experimental notice nearly touches the rule under the header. The landing monitor left them because they are matters
+  of taste.
+
+#### Checks
+
+Checks run now, on the plan rebased onto the latest main, at e6b6b43f. The code that landed, 84b8e491, differs from it
+only in the one voice entry described above, which no build or test reads, so these results still apply.
+
+- On x86-64 Linux cloud sandboxes:
+  - `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+    `cargo clippy --locked -p farhelm --bins -- -D warnings` passed. The executor's report lists no clippy run.
+  - The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4718 passed and 4 were
+    skipped (run eb7adc8b-24c0-4f59-bbe6-8063313b79e5). It was run whole because the plan changed shared buttons, scroll
+    boxes and focus rings.
+  - The whole supervisor library suite, `cargo nextest run --locked -p farhelm-supervisor --lib`: 2155 passed and 12
+    were skipped (run 7b387106-e009-4932-bee3-597b8b673b51).
+  - The end-to-end tests for direct sessions, their viewers and structured launches, after
+    `cargo build --locked -p farhelm --bin farhelm`:
+    `cargo nextest run --locked -p farhelm --test e2e -E 'test(/^direct_agents::/) | test(/^direct_viewer::/) | test(/^structured_launches::/)'`,
+    reported 55 passes, of which 54 tested something (run ceb20172-82b3-4dfd-9305-d5a149d15f7a). The other, the check
+    that a direct session starts under a zsh login shell, did nothing because the sandbox has no zsh. This plan does not
+    change how sessions start.
+
+  The 16 tests skipped in the two library suites are ignored by design: screenshot comparison helpers, fixture and image
+  writers, measurements run by hand, and helper processes that other tests start.
+- On the landing machine:
+  - The full screenshot comparison, `python3 scripts/check-gui-goldens.py`, passed (run
+    1812c207-5c8e-4b76-bb0f-3e6bea2d8a73), so every new picture is published.
+  - `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter (319 delays, none
+    without a reason), `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+    `python3 scripts/check-agents-md.py` and `dprint check` on the changed Markdown files passed.
+  - `python3 -B scripts/spec-for check` passed with no errors and passed again at 84b8e491.
+
+Reused: the executor's walkthrough of the real app with a scripted agent (runs c1b2fb9a and 567e1661 in its report
+above). Nothing in the rebase or the landing fix changes what it showed.
+
+Skipped:
+
+- The rest of the workspace and end-to-end battery. The clippy build compiles every target, and the suites above cover
+  every module the plan changed.
+- A real microphone and a real Antigravity turn. The plan keeps the first for the maintainer on macOS, and the second
+  spends vendor turns.
+- On-demand CI. Landing does not require it.
