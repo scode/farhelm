@@ -73,3 +73,81 @@ Skipped:
   No rule needed changing. They suggested listing the new tests as evidence under the two rules they check. I left that
   out because this work edits no rule file, and both rules already list other tests.
 - User-facing text review: skipped, because no text shown in the app changed.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Just before it, main gained the same kind of fix for two other questions: the one
+for several marked sessions (`async-bulk-env-presentation-wait`, #5937) and Replace's YOLO question
+(`plain-replace-yolo-presentation-wait`, #5939). All three turn on the same existing options for different questions,
+and the landing found no interaction between them. The rebase had conflicts only in the triage and review-queue lists,
+where all three plans remove their own entry. All the removals stay.
+
+One thing in the executor's report is out of date. It says the question for several marked sessions still has both
+problems. That fix has landed, so none of the Suspend questions has them any more.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased change, split between two reviewers. Both were clean: no rule had to change. A
+separate review read the code and checked that every way to suspend from a session or from Hosts asks one of the two
+fixed questions, and that the wait can't trap you. It found no bug in this change.
+
+#### Fixes the landing made
+
+None.
+
+#### Left for later
+
+The landing's review looked for other questions that open from a late reply, and found several with the same kind of
+gap. All were there before this plan. None is in the review queue or has a plan of its own, but the TODO entry "Act only
+on what the window has shown" already asks for every confirmation dialog to wait until it is on screen, which would
+close the early-answer gap in all of them. The landing monitor left them because they belong to other features, that
+entry covers the wait, and this plan is already at its size limit.
+
+- **Deleting a whole environment.** You confirm deleting one session of a sandbox or container, and the helm finds it
+  can't reach the environment to do that. The app then asks again, this time about deleting the whole environment. That
+  second question starts on **Cancel**, so a stray Enter is safe. A click, or Tab and Enter, that lands just before it
+  appears could still delete the environment and its sessions unseen.
+- **Importing a configuration.** The question opens once the chosen file has been checked. It starts on **Cancel** but
+  accepts a click, or Tab and Enter, before it is on screen. An early answer would replace this Farhelm's configuration,
+  which cannot be undone.
+- **Uninstalling Farhelm from a host.** The question opens once the helm has worked out what will be removed, and the
+  keyboard starts on **Uninstall**. One stray Enter at that moment could uninstall Farhelm from the host unseen. The
+  TODO entry covers the wait but not where the keyboard should start, and that needs your decision because the rules
+  disagree: one names uninstall among the questions that start on the confirming button (R-YNKQ8), and another says
+  questions that arrive late start on Cancel (R-DJG9G). Starting on **Cancel** also protects against an Enter pressed
+  just after the question appears, and costs one Tab for people who confirm by keyboard. Keeping **Uninstall** is
+  quicker but leaves that risk. The landing monitor recommends **Cancel**.
+- **Setting up a host and creating a sandbox.** These questions also open from a late reply, start on the confirming
+  button and accept it before they are on screen. They delete nothing, but one installs Farhelm on a host and the other
+  creates a sandbox that can cost money. The decision about Uninstall affects where they should start too.
+
+The spec reviewers again suggested naming the new tests under the rules they check. The landing monitor left that out
+for the reason the executor gives.
+
+#### Checks
+
+Checks run now, on Linux, on the rebased change (commit 7b7648ee).
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4830 passed and 4 were skipped
+  (run 8ae1c8ac-d2df-4abe-8460-1d20a5bea8df). The skipped tests are ignored by design.
+- `python3 scripts/check-gui-goldens.py --scene '*yolo*' --scene '*suspend*'`: every scene that shows suspending, the
+  Hosts panel's question included, still matches its picture (run 008e5417-971b-47f5-bc67-b3666d4a7b44). No scene shows
+  the question a session asks.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py` and `python3 -B scripts/test-gui-agent.py`
+  passed.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's records are not edited, so they were left alone. This plan's entry is clean.
+
+Skipped:
+
+- The other pictures, because nothing else this plan changes is drawn.
+- The helm, supervisor and end-to-end tests, because only the desktop app changed.
+- A macOS run, because the landing's checks run on Linux only.
+- On-demand CI. Landing does not require it.
