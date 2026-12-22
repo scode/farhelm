@@ -818,7 +818,11 @@ fn a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order() {
         Some(LOADING_ACCOUNT)
     );
     assert_eq!(
-        check(&ready, Account::Unreadable("the helm is gone".into())).as_deref(),
+        check(
+            &ready,
+            Account::unreadable(crate::host_text::HostText::from_host("the helm is gone"))
+        )
+        .as_deref(),
         Some("the helm is gone")
     );
     assert_eq!(
@@ -827,7 +831,7 @@ fn a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order() {
             Account::Read(account(false, SshKeyStatus::NotCreated).into())
         )
         .as_deref(),
-        Some("Set a Tensorlake API key in Settings"),
+        Some("Save a Tensorlake API key in Settings → Tensorlake"),
         "the API key first"
     );
     assert_eq!(
@@ -994,6 +998,45 @@ fn only_a_sandbox_asks_before_creating_unless_its_setting_skips_it() {
                 .is_some(),
             provider.asks_before_creating(),
             "{provider:?} asks exactly when the helm requires consent"
+        );
+    }
+}
+
+/// The launcher reads the account again after Settings closes over it, so that a key the user just made counts. That
+/// read must not also let a billed create skip its question (R-H5QV0). Specified: with a proposal that allows the
+/// skip, only an account that allowed it both as the launcher opened and in the later read skips the question.
+#[test]
+fn a_second_account_read_never_grants_the_skip() {
+    let proposal = CreationProposal {
+        scope: CreationScope::new(
+            "ready",
+            Place::TensorlakeAccount,
+            CreationOwnership::Session,
+            built("ready").size,
+        ),
+        skip_authorized: true,
+        needs_build: false,
+        needs_prepare: false,
+        unavailable_reason: None,
+    };
+    let read = |skips| {
+        let mut account = account(true, ready_key("tl sbx ssh keys add"));
+        account.create_without_asking = skips;
+        crate::environment_ui::LaunchAvailability::from(account)
+    };
+    for (opening, later, skips) in [
+        (Some(true), true, true),
+        (Some(true), false, false),
+        (Some(false), true, false),
+        (None, true, false),
+    ] {
+        let account = read(later).read_again(opening.map(read).as_ref());
+        assert_eq!(
+            ProviderUi(ProviderKind::Tensorlake)
+                .creation_question(&proposal, Some(&account))
+                .is_none(),
+            skips,
+            "opening {opening:?}, later {later}"
         );
     }
 }

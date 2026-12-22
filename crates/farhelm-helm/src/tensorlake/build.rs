@@ -1521,7 +1521,7 @@ impl RecipeBuilds {
 
     /// Prepare an existing software snapshot without starting a billed build.
     /// Session launch can renew the installation checkpoint, but a missing
-    /// software snapshot is a separate explicit Build operation in Settings.
+    /// software snapshot needs its own explicit Build (R-8N38Y).
     pub(crate) async fn ensure_prepared_snapshot_from_built<F, Fut>(
         self: &Arc<Self>,
         name: &str,
@@ -1564,7 +1564,7 @@ impl RecipeBuilds {
                         .tensorlake_recipe_row(name)
                         .await?
                         .is_some_and(|(_, state)| state.snapshot.is_some()),
-                    "this recipe has no built snapshot; build it in Settings → Tensorlake first"
+                    "This recipe has no built snapshot. Build it in Settings → Recipes first."
                 );
             } else {
                 self.ensure_snapshot(name, frozen, Arc::clone(&events), &mut progress)

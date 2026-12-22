@@ -2,7 +2,7 @@
 summary = "The Tensorlake provider: write-only account and API client, Farhelm's own SSH key, adding Tensorlake hosts (row before billed work, pending-create settle window), per-attempt status, Suspend/Resume, unowned sandbox listing and deletion; and recipe snapshot builds and prepared snapshots (billed-resource bookkeeping, build steps, lineage and staleness)."
 depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 implements = ["tensorlake-hosts","environments-recipes","security","environments-sandbox-sessions","host-operation-waits","environments-credentials","harness-cursor","harness-grok","environments-containers","hosts-connection"]
-implements_rules = ["R-CC2S1","R-JPHQX","R-9Z36J"]
+implements_rules = ["R-CC2S1","R-JPHQX","R-9Z36J","R-B0KFE"]
 mixed = ["crates/farhelm-helm/src/tensorlake"]
 
 [[owns]]
@@ -580,7 +580,8 @@ built, not another build.
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_build_route_refuses_what_it_cannot_build_and_joins_a_running_build,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_build_of_only_a_missing_snapshot_never_replaces_one,
-test:crates/farhelm-helm/src/tensorlake/build_tests.rs::an_admitted_build_stops_when_the_missing_snapshot_appeared
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::an_admitted_build_stops_when_the_missing_snapshot_appeared,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::a_build_pressed_as_another_finishes_never_rebuilds
 
 ### R-WNNMX: What the recipes GET reports
 

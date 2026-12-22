@@ -34,7 +34,7 @@ use crate::local_time::{self, Zone};
 #[derive(Clone, Debug)]
 pub struct LaunchAvailability {
     available: bool,
-    refusal: Option<String>,
+    refusal: Option<Remedy>,
     register_command: Option<String>,
     skip_authorized: bool,
 }
@@ -69,23 +69,113 @@ pub(crate) fn read_launch_availability(
     }
 }
 
+/// What the user must fix before an account can be used: the app's words, then the helm's reason when it gave one. It
+/// is kept in parts because the reason is host text. Where it is drawn it needs its own direction isolate, while an
+/// option label or an accessible name takes the escaped words alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Remedy {
+    words: &'static str,
+    reason: Option<HostText>,
+}
+
+impl Remedy {
+    /// The app's own words, with nothing from the helm.
+    fn app(words: &'static str) -> Self {
+        Self {
+            words,
+            reason: None,
+        }
+    }
+
+    /// The helm's words alone, such as a failed read's.
+    pub(crate) fn host(reason: HostText) -> Self {
+        Self {
+            words: "",
+            reason: Some(reason),
+        }
+    }
+
+    /// The sentence to draw, as the element `id`. One remedy can be on screen several times, so the caller names it.
+    pub(crate) fn sentence(&self, id: impl Into<gpui::ElementId>) -> HostSentence {
+        let sentence = HostSentence::new(id).text(self.words);
+        match &self.reason {
+            Some(reason) => sentence.host(reason),
+            None => sentence,
+        }
+    }
+
+    /// The words escaped, for option labels and accessible names.
+    pub(crate) fn escaped(&self) -> String {
+        self.sentence("remedy").accessible_name().to_string()
+    }
+}
+
+/// Whether the provider account has what a snapshot build needs before it can start. Settings and the launcher read the
+/// account separately, so each makes its own, and both get the words a refused launch gives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AccountCheck {
+    /// No read has answered. Nothing may start, and nothing is known to be missing.
+    Unread,
+    /// Something is missing or unreadable.
+    Refused(Remedy),
+    /// Everything Farhelm can check is there. It cannot check that the SSH key is registered.
+    Ready,
+}
+
+impl AccountCheck {
+    /// The check for the account as the helm answered it.
+    pub(crate) fn of(account: &Settings) -> Self {
+        tensorlake_refusal(account).map_or(Self::Ready, Self::Refused)
+    }
+}
+
+impl LaunchAvailability {
+    /// The same check from the facts a launch kept.
+    pub(crate) fn check(&self) -> AccountCheck {
+        self.refusal
+            .clone()
+            .map_or(AccountCheck::Ready, AccountCheck::Refused)
+    }
+
+    /// These facts, read again while a launcher that opened with `opening` is still open. A later read can show a key
+    /// the user has just saved, but only the opening one may allow a create without the question, so this never turns
+    /// that on (R-H5QV0).
+    pub(crate) fn read_again(self, opening: Option<&LaunchAvailability>) -> Self {
+        Self {
+            skip_authorized: self.skip_authorized
+                && opening.is_some_and(|opening| opening.skip_authorized),
+            ..self
+        }
+    }
+}
+
+/// The hover help of the snapshot actions on [`ProviderUi::SNAPSHOTS`], the one provider that has them. It is here with
+/// the rest of the provider's words, though `crate::settings`' recipe builds decide which action a recipe offers. Build
+/// and Retry say before the press that they bill.
+pub(crate) const SNAPSHOT_BUILD_HELP: &str = "Build this recipe's snapshot in a temporary Tensorlake sandbox, which bills while it runs. Register Farhelm's SSH \
+     key with Tensorlake first.";
+/// Rebuild's help: what happens to the old snapshot and to the sandboxes already made from it.
+pub(crate) const SNAPSHOT_REBUILD_HELP: &str =
+    "Build a fresh snapshot and delete the old one. Existing sandboxes keep running.";
+/// Retry's help, after a failed first build or a failed rebuild.
+pub(crate) const SNAPSHOT_RETRY_HELP: &str =
+    "Start the snapshot build again in a temporary Tensorlake sandbox, which bills while it runs";
+
 /// A missing SSH key disables individual recipes while leaving the menu entry available.
-/// The refusal may contain host text, which needs escaping before it enters option labels.
-fn tensorlake_refusal(account: &Settings) -> Option<String> {
+fn tensorlake_refusal(account: &Settings) -> Option<Remedy> {
     if !account.api_key_set {
-        return Some("Set a Tensorlake API key in Settings".to_owned());
+        return Some(Remedy::app(
+            "Save a Tensorlake API key in Settings → Tensorlake",
+        ));
     }
     match &account.ssh_key {
-        SshKeyStatus::NotCreated => {
-            Some("Create Farhelm's SSH key in Settings → Tensorlake".to_owned())
-        }
-        SshKeyStatus::Unavailable { reason } => Some(
-            HostSentence::new("launcher-ssh-key-unavailable")
-                .text("Farhelm's local SSH key is unavailable: ")
-                .host(&HostText::from_host(reason.as_str()))
-                .accessible_name()
-                .to_string(),
-        ),
+        SshKeyStatus::NotCreated => Some(Remedy::app(
+            "Create Farhelm's SSH key in Settings → Tensorlake",
+        )),
+        SshKeyStatus::Unavailable { reason } => Some(Remedy {
+            words: "Farhelm's local SSH key is unavailable: ",
+            reason: Some(HostText::from_host(reason.as_str())),
+        }),
         SshKeyStatus::Ready { .. } => None,
     }
 }
@@ -834,7 +924,7 @@ impl ProviderUi {
                     Ok(account) => account,
                     Err(reason) => return Some(reason.to_owned()),
                 };
-                account.refusal.clone()
+                account.refusal.as_ref().map(Remedy::escaped)
             }
             ProviderKind::Podman => None,
         }
@@ -848,6 +938,25 @@ impl ProviderUi {
                 .snapshot
                 .is_none()
                 .then(|| "No snapshot yet".to_owned()),
+            ProviderKind::Podman => None,
+        }
+    }
+
+    /// Whether `recipe` could launch here once a snapshot is built: the launcher offers its Build snapshot then
+    /// ([`ProviderUi::build_notice`]). A recipe the provider cannot create from gets no build, since paying for one
+    /// would not help.
+    pub(crate) fn needs_snapshot(self, recipe: &RecipeView) -> bool {
+        self.creation_refusal(recipe).is_none() && self.artifact_refusal(recipe).is_some()
+    }
+
+    /// What the launcher says by its snapshot builds, before any press. `None` for a provider with nothing to build
+    /// ahead of a launch.
+    pub(crate) fn build_notice(self) -> Option<&'static str> {
+        match self.0 {
+            ProviderKind::Tensorlake => Some(
+                "Building a snapshot uses a temporary Tensorlake sandbox, which bills while it runs. It doesn't start a \
+                 session.",
+            ),
             ProviderKind::Podman => None,
         }
     }
@@ -900,8 +1009,8 @@ impl ProviderUi {
     ) -> Option<RegistrationNote<'_>> {
         match self.0 {
             ProviderKind::Tensorlake => Some(RegistrationNote {
-                words: "Register Farhelm's SSH key with Tensorlake before launching. Farhelm cannot check \
-                            account registration.",
+                words: "Register Farhelm's SSH key with Tensorlake before building a snapshot or launching. Farhelm \
+                            cannot check account registration.",
                 command: account?.register_command.as_deref()?,
                 copy_label: "Copy registration command",
                 copy_help: "Copy the command that registers Farhelm's SSH key with your Tensorlake account",

@@ -506,6 +506,7 @@ enum LauncherScene {
     Container,
     ContainerCheckoutRefusal,
     SandboxCheckout,
+    SandboxBuilds,
     RememberedWrapper,
     CustomAgent,
     CustomEscalation,
@@ -570,6 +571,11 @@ impl LauncherScene {
     /// Both layouts draw the same saved setup from a catalog that can name its registration.
     fn custom_recents(self) -> bool {
         matches!(self, Self::CustomRecents | Self::NarrowCustomRecents)
+    }
+
+    /// Whether the draft launches in a new sandbox, which needs a built recipe and an account ready to use it.
+    fn new_sandbox(self) -> bool {
+        matches!(self, Self::SandboxCheckout | Self::SandboxBuilds)
     }
 }
 
@@ -636,6 +642,12 @@ pub(super) fn launcher_sandbox_checkout_setup(
     cx: &mut App,
 ) {
     setup(state, LauncherScene::SandboxCheckout, window, cx);
+}
+
+/// Show New sandbox's snapshot builds beside the draft's own recipe: one not started, one running and one that failed,
+/// with a reason long enough to wrap.
+pub(super) fn launcher_sandbox_builds_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
+    setup(state, LauncherScene::SandboxBuilds, window, cx);
 }
 
 /// Show a wrapper brought in by the actual harness choice, without opening More options to see it.
@@ -978,26 +990,39 @@ fn setup(state: &SceneState, scene: LauncherScene, window: &mut Window, cx: &mut
             | LauncherScene::Container
             | LauncherScene::ContainerCheckoutRefusal
             | LauncherScene::SandboxCheckout
+            | LauncherScene::SandboxBuilds
     ) {
         // A sandbox needs a built snapshot for its recipe to be available. The host-menu fixtures also
         // use the catalog when picking New container.
-        let recipe = if scene == LauncherScene::SandboxCheckout {
-            extra.push(crate::launcher::environment_tests::sandbox_place(
-                "Development",
-                2,
-                false,
-            ));
+        let unbuilt = |name| recipe_json(name, json!({ "kind": "tensorlake_ubuntu" }));
+        let recipe = if scene.new_sandbox() {
+            let mut places =
+                crate::launcher::environment_tests::sandbox_place("Development", 2, false);
+            if scene == LauncherScene::SandboxBuilds {
+                places.entries.extend(unbuilt_recipes());
+                let keys: Vec<&str> = places.entries.iter().map(|row| row.key.as_str()).collect();
+                places.meta = meta(&keys);
+            }
+            extra.push(places);
             built_json("Development")
         } else {
-            recipe_json("Development", json!({ "kind": "tensorlake_ubuntu" }))
+            unbuilt("Development")
         };
+        let mut recipes = vec![("Development", recipe)];
+        if scene == LauncherScene::SandboxBuilds {
+            recipes.extend(UNBUILT_RECIPES.map(|name| (name, unbuilt(name))));
+        }
+        let names: Vec<&str> = recipes.iter().map(|(name, _)| *name).collect();
         extra.push(CollectionState {
             collection: Collection::Recipes,
-            meta: meta(&["Development"]),
-            entries: vec![KeyedEntry {
-                key: "Development".into(),
-                value: recipe,
-            }],
+            meta: meta(&names),
+            entries: recipes
+                .into_iter()
+                .map(|(name, value)| KeyedEntry {
+                    key: name.into(),
+                    value,
+                })
+                .collect(),
         });
     }
     if scene == LauncherScene::Container {
@@ -1005,6 +1030,36 @@ fn setup(state: &SceneState, scene: LauncherScene, window: &mut Window, cx: &mut
     }
     session_list_scene_preferring(state, &rows, preferences_state(preferences), extra, cx);
     state.after.set(Some(open_new_with_claude));
+}
+
+/// The recipes [`LauncherScene::SandboxBuilds`] offers to build, in the catalog's order.
+const UNBUILT_RECIPES: [&str; 3] = ["data-tools", "mobile", "website"];
+
+/// The account's rows of [`UNBUILT_RECIPES`]: a build not started, one at its fifth step and one that failed.
+fn unbuilt_recipes() -> [KeyedEntry; 3] {
+    use farhelm_proto::recipes::{BuildStep, BuildView};
+    let [idle, building, failed] = UNBUILT_RECIPES;
+    let row = crate::launcher::recipe_build_tests::unbuilt_place;
+    [
+        row(idle, BuildView::Idle),
+        row(
+            building,
+            BuildView::Building {
+                step: BuildStep::Packages,
+                started_at: 1_800_000_000,
+            },
+        ),
+        row(
+            failed,
+            BuildView::Failed {
+                step: BuildStep::Packages,
+                message: "E: Unable to locate package chromium-browser-stable-with-codecs. Check the package's name \
+                          and that the recipe's Ubuntu release still carries it."
+                    .into(),
+                at: 1_800_000_000,
+            },
+        ),
+    ]
 }
 
 /// The fleet's current local host has passed its Podman check and already built Development. Push both records
@@ -1261,13 +1316,15 @@ fn open_new_with_claude(
         });
         draft.choose_repository(farhelm_proto::parse_github_repo("acme/widget").unwrap());
         draft.edit_name("!!!".into());
-    } else if scene == LauncherScene::SandboxCheckout {
+    } else if scene.new_sandbox() {
         // The interaction test takes this same destination through the live host menu.
         draft.choose_placement(Some(LaunchTarget::Environment {
             recipe: "Development".into(),
             place: Place::TensorlakeAccount,
         }));
-        draft.choose_destination(DestinationKind::Checkout);
+        if scene == LauncherScene::SandboxCheckout {
+            draft.choose_destination(DestinationKind::Checkout);
+        }
     }
     assert!(
         entry::open_with(draft, None, window, cx),
@@ -1435,7 +1492,7 @@ fn answer_new_reads(
             Some(
                 json!([{ "id": "sonnet", "harness": "claude", "efforts": ["low", "medium", "high"] }]),
             )
-        } else if command.path == "/api/tensorlake" && scene == LauncherScene::SandboxCheckout {
+        } else if command.path == "/api/tensorlake" && scene.new_sandbox() {
             Some(json!(account(
                 true,
                 ready_key("tl sbx ssh keys add --name fixture 'ssh-ed25519 AAAA fixture'")
@@ -1670,14 +1727,27 @@ fn answer_new_reads(
         );
         assert!(click_control(window, cx, "launcher-launch"));
         state.after.set(Some(answer_new_reads));
-    } else if scene == LauncherScene::SandboxCheckout {
+    } else if scene.new_sandbox() {
         // The registration note is drawn with the ready account. Wait for it so the capture
         // includes the recipe without a loading reason and uses the settled destination layout.
         if nodes
             .iter()
             .any(|node| node.element_id.as_deref() == Some("launcher-registration-words"))
         {
-            assert_unselected_sandbox_checkout(window);
+            if scene == LauncherScene::SandboxCheckout {
+                assert_unselected_sandbox_checkout(window);
+            } else {
+                for name in UNBUILT_RECIPES {
+                    let id = format!("launcher-recipe-build-{name}");
+                    assert!(
+                        nodes.iter().any(|node| {
+                            node.element_id.as_deref() == Some(id.as_str())
+                                && !node.visible_bounds.is_empty()
+                        }),
+                        "{name} offers its build in view"
+                    );
+                }
+            }
         } else {
             state.after.set(Some(answer_new_reads));
         }

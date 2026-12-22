@@ -336,13 +336,18 @@ pub(super) fn places_state(places: Vec<Value>) -> CollectionState {
 
 /// Push `places` as every recipe's places, each entry replaced whole and nothing removed.
 pub(super) fn push_places(helm: &mut FakeHelm, places: Vec<Value>) {
+    helm.push(places_changes(places));
+}
+
+/// The change [`push_places`] sends, for a test that applies it itself, between two frames.
+pub(super) fn places_changes(places: Vec<Value>) -> CollectionChanges {
     let (meta, upsert) = keyed_places(places);
-    helm.push(CollectionChanges {
+    CollectionChanges {
         collection: Collection::RecipePlaces,
         meta,
         upsert,
         remove: Vec::new(),
-    });
+    }
 }
 
 /// `build-box` (registry id 7, a connected ssh host) as the pushed hosts collection lists it, where the places' names

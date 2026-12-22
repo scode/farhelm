@@ -17,7 +17,8 @@
 //!   pushed check, as in Settings → Containers once a host has a result. A host that can hold containers but has no
 //!   result yet is listed, disabled with the helm's "needs a Podman check", until the check its opening asked for
 //!   answers; one the helm cannot route a check to carries none, and says it cannot run containers.
-//! - **New sandbox and the account.** The launcher reads the Tensorlake account once as it opens ([`read_account`]);
+//! - **New sandbox and the account.** The launcher reads the Tensorlake account as it opens ([`read_account`]) and
+//!   again whenever Settings closes over it ([`reread_account`]);
 //!   New sandbox's menu row, recipe options and registration note take their rules from [`ProviderUi`]'s
 //!   `launch_place`, `recipe_pickable`, `recipe_listing`, `recipe_refusal` and `registration_note`.
 //! - **The question before a billed create**, "Create a sandbox for this session?", is the sibling `sandbox_question`
@@ -35,7 +36,7 @@ use std::rc::Rc;
 
 use super::{Launcher, after_reads};
 use crate::components::{CommandWell, HoverHelp, Role};
-use crate::environment_ui::{LaunchAvailability, ProviderUi};
+use crate::environment_ui::{AccountCheck, LaunchAvailability, ProviderUi};
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity::display_name;
 use crate::launcher::destination_rows::{
@@ -69,17 +70,38 @@ pub(super) fn read_account(launcher: WeakEntity<Launcher>, cx: &mut App) {
     });
 }
 
-/// The launcher's [`Account`] for the read's `answer`: the helm's failure words are host text, so they are kept
-/// escaped, as a select option's label and the launch refusal show them.
+/// Read the account again for a launcher that is still open, after Settings closed over it: the user may have just made
+/// the key its New sandbox was missing. The new answer never allows a create without the question unless the opening
+/// read did ([`LaunchAvailability::read_again`], R-H5QV0).
+///
+/// A failed read is shown, like a failed opening read, when the launcher has no usable account: it would otherwise go
+/// on asking for what the user may have just fixed (R-0GZCQ). A usable account is kept: a failed read shows nothing to
+/// be missing, and the helm checks again when work starts.
+pub(super) fn reread_account(launcher: WeakEntity<Launcher>, cx: &mut App) {
+    crate::environment_ui::read_launch_availability(cx, move |answer, cx| {
+        let _ = launcher.update(cx, |launcher, cx| {
+            let opening = match &launcher.account {
+                Account::Read(opening) => Some(opening),
+                Account::Reading | Account::Unreadable { .. } => None,
+            };
+            match answer {
+                Ok(account) => launcher.account = Account::Read(account.read_again(opening)),
+                Err(error) if launcher.build_account() == AccountCheck::Ready => {
+                    tracing::debug!(reason = %error.raw(), "Tensorlake account not read again");
+                }
+                Err(error) => launcher.account = Account::unreadable(error),
+            }
+            cx.notify();
+        });
+    });
+}
+
+/// The launcher's [`Account`] for the read's `answer`. The helm's failure words are host text, kept for drawing and,
+/// escaped, for option labels and the launch refusal.
 fn account_of(answer: Result<LaunchAvailability, HostText>) -> Account {
     match answer {
         Ok(settings) => Account::Read(settings),
-        Err(error) => Account::Unreadable(
-            HostSentence::new("launcher-account-error")
-                .host(&error)
-                .accessible_name()
-                .to_string(),
-        ),
+        Err(error) => Account::unreadable(error),
     }
 }
 

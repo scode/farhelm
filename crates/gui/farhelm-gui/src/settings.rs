@@ -117,6 +117,12 @@ pub(crate) use recipes::summary as recipe_summary;
 pub(crate) use recipes::{
     Departed as RecipeDeparted, Departure as RecipeDeparture, Editor as RecipeEditor,
 };
+/// A recipe's snapshot build, which the launcher's New sandbox offers for a recipe that has none (`settings/recipes/build.rs`).
+pub(crate) use recipes::{
+    Places as RecipePlaces, SnapshotBuild, Source as BuildSource, Surface as BuildSurface,
+    building_now as recipes_building_now, pushed_places as recipe_places, recipe_work,
+    refusal_line as recipe_refusal_line, settle_refusals as settle_recipe_refusals, snapshot_place,
+};
 mod refused;
 mod search;
 mod tensorlake;

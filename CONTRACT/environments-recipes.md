@@ -105,6 +105,9 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-C9QCN: The UI calls recipe artifacts snapshots, never templates; "template" is reserved for launch templates.
 - R-VBYPY: Saving a recipe never builds a snapshot; the list offers Build snapshot, Rebuild snapshot or Retry for the
   bases Tensorlake can run (R-M56KF), each needing a saved API key and Farhelm's registered SSH key.
+- R-BVTTT: For a supported recipe missing its snapshot, New sandbox keeps selection disabled and offers a separate,
+  explicitly invoked billed Build snapshot or Retry with the same checks, operation and status as Settings. Show the
+  remedy when blocked. A build neither selects a target nor launches.
 - R-M56KF: The recipe list shows a running or interrupted build and pending cleanup for every recipe; Tensorlake
   snapshot actions (Build snapshot, Rebuild snapshot and Retry) are available only for bases Tensorlake can run, and a
   container base's row says why it offers none (per-place container image Rebuild stays governed by R-7Y32C).
@@ -520,7 +523,21 @@ enforced_by:
 test:crates/farhelm-helm/src/environment/recipes_tests.rs::updates_write_the_spec_and_never_the_build_state,
 test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state,
 test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::without_an_api_key_build_is_unavailable_and_says_why,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::without_a_readable_ssh_key_build_is_unavailable_and_says_why,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::retry_replaces_a_snapshot_only_when_the_recipe_has_one,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_build_route_refuses_what_it_cannot_build_and_joins_a_running_build
+
+### R-BVTTT: Building from New sandbox
+
+The session launcher offers the build (R-X40DV, R-B0KFE); Settings → **Recipes** owns it. Saved recipes never build by
+themselves (R-VBYPY), so a user who meets an unbuilt recipe in the launcher needs a way to build it there.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_missing_snapshot_is_built_beside_its_recipe_without_touching_the_draft,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::enter_builds_only_on_the_build_button,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_failed_build_offers_retry_and_a_refusal_says_why,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_blocked_build_leads_to_settings_and_notices_the_fix,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_build_started_in_settings_is_the_launchers_too
 
 ### R-M56KF: Build state for every recipe
 
@@ -541,7 +558,7 @@ review
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_second_start_joins_the_running_build,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_build_route_refuses_what_it_cannot_build_and_joins_a_running_build,
-review
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_build_started_in_settings_is_the_launchers_too, review
 
 ### R-ZK4YA: What a build does
 

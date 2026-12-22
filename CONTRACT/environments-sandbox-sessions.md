@@ -28,7 +28,10 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 
 - R-X40DV: After New sandbox, Recipe lists options with a cube mark. Show size only for Tensorlake-capable bases. No
   snapshot, no API key or no readable SSH key disables a recipe. A container-only recipe stays unavailable with its
-  reason and no size.
+  reason and no size. For a missing snapshot, a separate Build snapshot or Retry action warns about billing, requires
+  the saved API key and readable SSH key, and starts or joins the Settings operation only on explicit activation. Show
+  the same progress, failure and Retry, with a path to Recipes when blocked. Never build on implicit submission, change
+  the target or launch on completion.
 - R-DHHS2: Once Farhelm's SSH key exists, New sandbox shows the copyable key-registration command and says Farhelm
   cannot check registration.
 - R-8N38Y: A sandbox session launch never starts a missing software snapshot build; Add host keeps its build-if-missing
@@ -252,11 +255,20 @@ After **New sandbox** is chosen in the host picker, Recipe shows CPUs and memory
 Without a built snapshot such a recipe is disabled with **No snapshot yet**. A missing API key, or an absent or
 unreadable local Farhelm SSH key, also disables it. A saved size on a container-only recipe stays hidden.
 
+Leaving the dialog keeps the work running. Refresh readiness without replacing the draft. If another build finished
+first, refresh instead of rebuilding. Check this at admission (R-327ED).
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::sandbox_recipes_are_listed_with_their_mark_size_and_refusal,
 test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_container_base_never_lists_sandbox_resources,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::entering_new_sandbox_chooses_the_first_built_recipe_and_names_the_missing_key,
-test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order
+test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_missing_snapshot_is_built_beside_its_recipe_without_touching_the_draft,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::enter_builds_only_on_the_build_button,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_failed_build_offers_retry_and_a_refusal_says_why,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_blocked_build_leads_to_settings_and_notices_the_fix,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::closing_the_launcher_leaves_the_build_running,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_build_of_only_a_missing_snapshot_never_replaces_one
 
 ### R-DHHS2: The key registration note
 
@@ -330,6 +342,7 @@ test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::only_a_sandbox_as
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_setting_skips_the_question_with_an_unconfirmed_create,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_press_after_a_create_on_the_skip_setting_asks,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::clone_asks_when_the_proposal_withdraws_the_opening_skip,
+test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_second_account_read_never_grants_the_skip,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_rechecks_skip_before_registration,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sandbox_template_on_a_number_key_comes_back_to_ask_before_creating
 
