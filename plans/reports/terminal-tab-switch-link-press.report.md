@@ -80,3 +80,61 @@ Skipped:
 - The spec-compliance review, of the whole change by a fresh reviewer, was clean: the change follows every rule it
   touches. It also confirmed the session-switching case by reading the code.
 - The user-facing text review was skipped, because no wording in the app changed.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since it branched, main had gained six other plans' changes and one chore. Only one
+of them touches the terminal: no automatic Enter when you type right after sending a voice prompt
+(`terminal-voice-drain-guard`, #5948). The two work together: switching tabs still stops that Enter, as it did before.
+
+The rebase had conflicts only in the archive of triage decisions and the review queue's index. Every plan's entry was
+kept.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased change and was clean. A separate code review found no new bugs. It checked in
+particular that a tab you come back to always accepts clicks again, and that dictation is stopped in the same cases as
+before. The landing made no fixes.
+
+#### Left for later
+
+- **Selecting a word or line and switching tabs before letting go.** If you double-click, triple-click or Shift-click
+  text and switch tabs before releasing the button, the text is not copied, and its highlight now goes too. Before this
+  plan the highlight stayed, so you could still copy it when you came back. The executor's report doesn't mention this
+  case. The landing monitor left it because the queued plan `terminal-non-left-outside-press-cancel` already covers it:
+  it will copy such a selection when the tab is switched. That plan's text expects the highlight to still be there, so
+  its executor has to copy before the highlight is cleared. The plan already asks for a test of this case, which would
+  catch a mistake.
+- **Switching sessions, rather than tabs.** If you hold a press on a link in a shell tab and switch sessions, releasing
+  when you come back can still open that link. This is the follow-up in the executor's report, and the spec reviewer
+  confirmed it by reading the code. No TODO entry, queued plan or review item covers it, so it needs a TODO entry if you
+  want it fixed. The executor left it because this plan covers tabs only.
+
+The rest of the executor's report still stands.
+
+#### Checks
+
+Checks run now, on Linux, on the rebased change (commit 9986a73f), which is what landed.
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`, in two halves at the same time
+  on two boat sandboxes: 4868 passed in all (runs afe21c13-ef42-4bfc-9c4f-b92b45bf57dc and
+  e220f8ee-8116-4cb3-87f9-bba8d11a2dcb). The 4 other tests in the suite are ignored by design. The executor had run only
+  the terminal tests.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed, on a third boat sandbox.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py` and `python3 -B scripts/test-gui-agent.py`
+  passed.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's records are not edited, so they were left alone. This plan's entry is clean.
+
+Skipped:
+
+- The reference pictures, because the change is in how mouse presses are handled, not in how anything is drawn at rest.
+- The helm, supervisor and end-to-end tests, because only the desktop app changed.
+- A macOS run, because the landing's checks run on Linux only.
+- On-demand CI. Landing does not require it.
