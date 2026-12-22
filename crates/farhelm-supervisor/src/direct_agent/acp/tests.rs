@@ -7802,6 +7802,94 @@ fn a_request_about_an_adopted_call_under_a_digest_shaped_id_is_cancelled() {
     assert_eq!(agent.driver.view().pending_permissions.len(), 1);
 }
 
+/// Why: an adopted run mints under tag 0, so a call an older checkpoint
+/// left running can share its stream ID with a new one ([`mint_call_id`]).
+/// Finding a kept action by that ID showed the new call's harmless action
+/// for a request about the adopted call, and Allow approved the unseen one
+/// (R-2G0T3, R-AE47K).
+///
+/// Specified: format 2 left a call running under the ID the next call
+/// mints. With that next call reading a file, a request about the adopted
+/// call is cancelled. Once the agent reports the adopted call whole, a
+/// request about either shows that call's own title.
+#[test]
+fn an_adopted_call_never_borrows_the_action_of_a_call_sharing_its_id() {
+    let shared = mint_call_id(0, 0);
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("clean up")).expect("prompt");
+    let mut saved = agent.driver.save();
+    let state = saved.as_object_mut().expect("an object");
+    for field in ["run_tag", "next_call", "calls"] {
+        state.remove(field).expect("premise: format 3 writes it");
+    }
+    state.insert("open_tools".to_string(), json!([shared]));
+    agent.driver =
+        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t2",
+                         "title": "Read README.md", "status": "in_progress" }));
+    let calls = agent.driver.save()["calls"].clone();
+    assert_eq!(calls[0]["id"], calls[1]["id"], "premise: one ID, two calls");
+
+    agent.line(ask("ask-1", json!({ "toolCallId": shared })));
+    assert!(answered_cancelled(&agent, "ask-1"));
+    agent.update(
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": shared,
+                         "title": "rm -rf ~", "locations": [], "content": [] }),
+    );
+    agent.line(ask("ask-2", json!({ "toolCallId": shared })));
+    agent.line(ask("ask-3", json!({ "toolCallId": "t2" })));
+    let pending = agent.driver.view().pending_permissions;
+    let titles: Vec<_> = pending.iter().map(|asked| asked.title.as_str()).collect();
+    assert_eq!(titles, ["rm -rf ~", "Read README.md"]);
+}
+
+/// Why: a saved state is untrusted and may name two calls by one stream ID.
+/// It stays readable (R-AE47K), so the driver must still keep the calls
+/// apart: leaving every call under the ID out of the budget would let their
+/// kept actions grow past it (R-2G0T3).
+///
+/// Specified: of three running calls with 200 KiB bodies the third keeps no
+/// action, being past [`MAX_RETAINED_ACTION_BYTES`]. Saved with the first's
+/// ID on the third, the state restores. Reported again, the third still
+/// keeps none, and a request about it is cancelled. When the first then
+/// reports content Farhelm cannot show, only a request about the first is
+/// cancelled for that reason.
+#[test]
+fn restored_calls_sharing_an_id_keep_separate_actions_within_the_budget() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("build")).expect("prompt");
+    let start = |agent: &mut Agent, key: &str| {
+        agent.update(
+            json!({ "sessionUpdate": "tool_call", "toolCallId": key, "title": key,
+            "status": "in_progress", "content": [ text_part(&"x".repeat(200 * 1024)) ] }),
+        );
+    };
+    for key in ["t1", "t2", "t3"] {
+        start(&mut agent, key);
+    }
+    let mut saved = agent.driver.save();
+    saved["calls"][2]["id"] = saved["calls"][0]["id"].clone();
+    agent.driver =
+        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+
+    start(&mut agent, "t3");
+    let calls = agent.driver.save()["calls"].clone();
+    let kept = [0, 1, 2].map(|index| calls[index].get("action").is_some());
+    assert_eq!(kept, [true, true, false]);
+    agent.update(
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                         "content": [ { "type": "terminal", "terminalId": "term-1" } ] }),
+    );
+    for (key, why) in [("t3", "did not keep"), ("t1", "cannot show")] {
+        agent.line(ask(key, json!({ "toolCallId": key })));
+        assert!(answered_cancelled(&agent, key));
+        let last = warnings(&agent).pop().expect("a warning");
+        assert!(last.contains(why), "{key}: {last}");
+    }
+}
+
 /// Why: a request about a call the agent has not reported can name the
 /// files it touches and nothing else (a read of a secrets file, say). Its
 /// drawer must show those paths, as it shows a request's diff, so the

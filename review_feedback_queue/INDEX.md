@@ -52,11 +52,6 @@ consequences.
   leaves pre-gap running `CallRef` entries and `CallAction` details intact in `AcpState::calls` and ignores calls
   started inside the gap, letting post-gap permission requests reuse stale actions or empty details before Allow.
 
-- [`trailing-acp-adopted-call-id-collision.md`](trailing-acp-adopted-call-id-collision.md) — A format 1/2 adopted
-  running call named `c0000000000000000-N` collides with tag-0 minted `CallRef.id`, causing
-  `call_action`/`note_report`/`keep_action` lookup by stream ID to swap kept permission actions and bypass
-  `R-AE47K`/`R-2G0T3` cancellation (borderline `highest`/`other`).
-
 - [`trailing-acp-diff-coerces-malformed-text.md`](trailing-acp-diff-coerces-malformed-text.md) — `body_part`
   (`direct_agent/acp.rs:3944`) silently coerces missing or non-string `newText` to `""` and non-string `oldText` to
   `None` instead of marking the diff unshowable, letting permission requests approve malformed edits.
