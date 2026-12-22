@@ -42,6 +42,8 @@ pub(super) enum Frame {
     VoiceEdited,
     VoiceQueued,
     VoiceReconnected,
+    /// Just after Enter, before the host has answered.
+    Sending,
     Prompt,
     Thinking,
     Parallel,
@@ -191,6 +193,10 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
             open_line(&view, &recording_line(), cx);
         }
         Frame::VoiceOpen => open_recording(&view, WAV, cx),
+        Frame::Sending => {
+            editor.set_text_at_end(QUESTION, window, cx);
+            view.update(cx, |agent, cx| agent.submit(window, cx));
+        }
         Frame::Reconnected | Frame::VoiceReconnected => {
             if frame == Frame::Reconnected {
                 editor.set_text_at_end("What about negative quotas?", window, cx);
@@ -228,7 +234,9 @@ fn conversation(frame: Frame, cx: &App) -> Event {
     .unwrap();
     match frame {
         Frame::Idle => snapshot(vec![], None, vec![]),
-        Frame::Listening | Frame::Upload => snapshot(previous_exchange(), None, vec![]),
+        Frame::Listening | Frame::Upload | Frame::Sending => {
+            snapshot(previous_exchange(), None, vec![])
+        }
         Frame::Typed
         | Frame::Voice
         | Frame::VoiceExpanded
@@ -241,6 +249,9 @@ fn conversation(frame: Frame, cx: &App) -> Event {
         _ => quota(frame, now),
     }
 }
+
+/// The prompt that starts the turn in the quota scenes.
+const QUESTION: &str = "Zero still allows uploads. Fix it and add a regression test.";
 
 fn prompt(text: &str) -> Event {
     Event::UserPrompt {
@@ -488,7 +499,7 @@ fn quota(frame: Frame, now: u64) -> Event {
     let at = |s: u64| now - (second - s) * 1000;
     let mut events = previous_exchange();
     events.extend([
-        prompt("Zero still allows uploads. Fix it and add a regression test."),
+        prompt(QUESTION),
         Event::TurnStarted {
             turn: 1,
             started_at_ms: at(4),

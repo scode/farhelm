@@ -427,7 +427,7 @@ Lint exceptions: none.
 Extension points: none (each of these is a use of the ticker from a view's own code, not a change here):
 
 - a view animates by holding `ticker::animate`'s handle, `ticker::blink`'s for a cursor blink, or `ticker::pulse`'s for
-  the running pulse;
+  the running pulse and anything that steps with it;
 - a deadline is `ticker::after`;
 - a view that shows an age holds `ticker::clock`'s handle, one for all its rows, and a view that shows a count of
   seconds `ticker::every_second`'s, and each reads the time from `ticker::wall_now`.

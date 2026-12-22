@@ -301,7 +301,8 @@ impl Blinking {
     }
 }
 
-/// Held by a view that draws the running pulse, for as long as it draws one. Dropping it stops the view's pulse ticks.
+/// Held by a view that draws the running pulse, or something else that moves with its steps (the direct agent's
+/// activity line steps a spinner), for as long as it draws one. Dropping it stops the view's pulse ticks.
 ///
 /// One handle serves any number of pulsing marks in the view, since the phase is shared: the view is notified once
 /// per step, so it redraws at most four times a second however many marks it draws. A view must not hold one while

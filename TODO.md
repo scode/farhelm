@@ -39,13 +39,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Pin a spinner above the direct agent prompt editor.** Use option A in the
-  [animated comparison](https://snippets.scode.org/s/turn-spinners/). Show it immediately on submission and keep it
-  moving through quiet stretches, including after a thinking update. Show the current action and elapsed time once.
-  Replace motion with a clear wait for input and stop it when the turn ends or the connection drops. From plan
-  `direct-agent-turn-layout`. Effort: `efforts/direct-agent-experience.md`. Plan:
-  `plans/queue/direct-agent-pinned-spinner.md`.
-
 - **Render Markdown tables in direct agent replies.** Keep comparisons in columns even in a narrow pane. Wrap cells
   first, then pan all columns together. Vertical scrolling always moves the transcript. Never switch to vertical
   records. Preserve links, selection and the reader's place as rows arrive. See the

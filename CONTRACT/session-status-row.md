@@ -104,8 +104,8 @@ part; each harness's own status reading is in its harness part.
 - R-EFWC2: Ended-state icons do not have the live dot's mark-read action.
 - R-XV0HA: A last-known status never pulses: a session on an unreachable host shows a grey, still dot whatever its
   status says.
-- R-4WW0S: Looping indicators step a few times per second, not continuously, and all stand still while the window is
-  unfocused or hidden.
+- R-4WW0S: Looping indicators move in discrete steps, at most ten a second (R-YHQG8), never continuously, and all stand
+  still while the window is unfocused or hidden.
 - R-HNZ2V: The dot has four colours: running green (pulsing), waiting red, idle grey when seen, idle blue when unseen.
 - R-KXH52: On a solid selected row status marks keep distinct shapes instead of colours: running circle, waiting
   triangle, unseen idle diamond, seen idle ring.
@@ -523,14 +523,15 @@ test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_stale_running_row_holds
 
 ### R-4WW0S: Looping indicators step and rest
 
-Looping indicators such as the running pulse change in a few discrete steps per second, and all of them stand still
-while the Farhelm window is not focused or not visible.
+Looping indicators change in discrete steps, never continuously. The running pulse takes four a second and spinners at
+most ten (R-YHQG8). All of them stand still while the Farhelm window is not focused or not visible.
 
 Why: to save CPU and battery.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/tests.rs::the_pulse_dips_to_its_minimum_in_four_steps_and_climbs_back_in_four,
-test:crates/gui/farhelm-gui/src/session_list/tests.rs::the_tickers_timer_stops_while_inactive_and_under_reduced_motion
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::the_tickers_timer_stops_while_inactive_and_under_reduced_motion,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::reduced_motion_and_an_inactive_window_stand_still_while_the_clock_counts
 
 ### R-HNZ2V: The dot's four colours
 

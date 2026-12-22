@@ -1768,6 +1768,13 @@ retired: R-0TFT7
 - 2026-12-22 (R-0STE1, R-P2FZ3): asked separately about the states between turns, the maintainer chose to move the whole
   header, `● Ready` and the startup, failed, lost and ended states included. The pane then has one place for status, and
   its height doesn't change when a turn starts or ends.
+- 2026-12-22 (R-P2FZ3, R-0STE1): the maintainer chose option A of an animated comparison, a dot spinner on the pinned
+  line that keeps moving through quiet stretches and says `Sending` from the submit until the turn starts. The pane
+  could look idle right after Enter and again after a thought.
+- 2026-12-22 (R-4WW0S): the maintainer approved, word for word, a summary allowing up to ten steps a second, up from a
+  few, so the spinner can move as it did in the comparison. The answer included a fallback to the pulse's four a second
+  if ten cost more than a tenth of a CPU core on a transcript at its limit. Ten cost that much even over a short one, so
+  the activity line takes four (R-F20D9).
 - 2026-12-12 (R-QHC43): the summary now also says the menu row warns about the discard and each side reports how many
   prompts and attachment references it discarded, duties only the detail had stated; no change of meaning; source: the
   landing spec-compliance review of the `acp-clear-queue` plan, fixed by the landing monitor

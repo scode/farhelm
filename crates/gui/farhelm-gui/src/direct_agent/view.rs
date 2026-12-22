@@ -21,12 +21,13 @@
 //! The stream says where the agent's protocol session stands (its phase: starting, ready, failed or lost), in every
 //! snapshot and in a live change after it, and the transcript model keeps it. The surface shows the way from launch to
 //! the first prompt in two places at once (R-0STE1): the activity line reads `Connecting…` until the attachment is
-//! live, then an amber `◐ Starting…`, then a green `● Ready` whenever no turn runs and no request waits. The editor's
-//! `›` gutter is dim until the agent is ready. A run that opened its conversation by loading it gets the conversation's
-//! earlier prompts replayed while it starts; they are history, not this run's, so the activity line reads none of them
-//! as a turn. Output from preparing the session (a clone, the post-clone command, the shell's startup messages) shows
-//! as notices while the agent starts and stays if the start fails, and the transcript model leaves it out once the
-//! agent is ready, so a ready session opens on a clean transcript (R-20EX4).
+//! live, then an amber `◐ Starting…`, then a green `● Ready` whenever no turn runs, no request waits and no prompt is
+//! on its way to the agent (see "Motion"). The editor's `›` gutter is dim until the agent is ready. A run that opened
+//! its conversation by loading it gets the conversation's earlier prompts replayed while it starts; they are history,
+//! not this run's, so the activity line reads none of them as a turn. Output from preparing the session (a clone, the
+//! post-clone command, the shell's startup messages) shows as notices while the agent starts and stays if the start
+//! fails, and the transcript model leaves it out once the agent is ready, so a ready session opens on a clean
+//! transcript (R-20EX4).
 //!
 //! A stream that stopped on the red band has nothing current to show, so the activity line reads `Not connected` until
 //! the user's Reconnect starts another attach. A stream the helm closed offers no Reconnect, so there the words stay.
@@ -35,6 +36,24 @@
 //! still ran takes no more prompts, as an ended agent takes none: the activity line says so in red, a calm line
 //! replaces the editor, and what was waiting to go is dropped with a note ([`Closed`]). None of these words name a
 //! remedy: whether Restart can help depends on why the run failed.
+//!
+//! ## Motion
+//!
+//! The activity line's dots move while a turn runs with nothing to answer, and while a prompt is on its way to an idle
+//! agent, when the line reads `Sending` ([`DirectAgentView::prompt_on_its_way`]). They are there because the pane can
+//! otherwise look idle right after Enter and again during a quiet stretch, so motion depends only on that state, never
+//! on how recently an event came. A waiting request stops it (`◆` stands still), as does the end of the turn or of the
+//! live stream, whose loss means nothing here is known to be current.
+//!
+//! The dots step with the shared running pulse ([`ticker::pulse`]), four times a second, instead of the ten a spinner
+//! may take (R-YHQG8). Each step redraws the pane, whose transcript is not virtualized, and at four the steps fall
+//! together with the redraws the sidebar's pulse already causes. Ten cost another tenth of a CPU core even over a short
+//! transcript. The handle is held only while the dots are drawn moving. A step changes no row, no scroll position and
+//! not the line's accessible name.
+//!
+//! A host refuses a prompt with a warning that names none (R-A70GF). So any live warning or error ends `Sending` for
+//! what was sent before it, and changes nothing else about those prompts. An unrelated warning can end it early; the
+//! prompt's echo or its turn then brings the motion back.
 //!
 //! ## Prompts and the queue
 //!
@@ -329,8 +348,8 @@ use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
     ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS, DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES,
     DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput, DirectAgentOutput, DirectAgentPhase,
-    PermissionOption, PermissionOptionKind, PermissionRequest, PromptRecording, QueuedPrompt,
-    diff_common_lines, queued_prompt_bytes,
+    NoticeKind, PermissionOption, PermissionOptionKind, PermissionRequest, PromptRecording,
+    QueuedPrompt, diff_common_lines, queued_prompt_bytes,
 };
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
@@ -441,6 +460,12 @@ pub(crate) const ACTIVITY_ENDED: ActivityState = ActivityState {
     glyph: None,
     words: "Ended",
 };
+/// A prompt is on its way to an idle agent ([`DirectAgentView::prompt_on_its_way`]). Its glyph is what reduced motion
+/// draws for the moving dots.
+pub(crate) const ACTIVITY_SENDING: ActivityState = ActivityState {
+    glyph: Some(STILL_MARK),
+    words: "Sending",
+};
 /// The stream stopped on the red band, which says why and offers Reconnect where the user can restart it. The activity
 /// line only says that nothing here is current any more.
 pub(crate) const ACTIVITY_NOT_CONNECTED: ActivityState = ActivityState {
@@ -448,11 +473,25 @@ pub(crate) const ACTIVITY_NOT_CONNECTED: ActivityState = ActivityState {
     words: "Not connected",
 };
 
+/// What the activity line draws where its spinner would be under reduced motion (R-P2FZ3): work goes on, without the
+/// motion that says so elsewhere.
+const STILL_MARK: &str = "●";
+
+/// The moving spinner, one glyph per step of the shared pulse ([`ticker::PULSE_STEPS`]). The usual run of Braille dots
+/// has ten; the pulse has eight steps, so the last two are left out.
+pub(crate) const DOTS: [&str; ticker::PULSE_STEPS as usize] =
+    ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
+
 /// What the activity line shows now ([`DirectAgentView::activity_state`]), in the parts its drawing and its accessible
 /// name take differently: the glyph and the running turn's elapsed time are drawn but left out of the name
 /// ([`DirectAgentView::activity_line`]).
 struct ActivityLine {
+    /// The still glyph. A line that [`moves`](Self::moves) draws it only under reduced motion.
     glyph: Option<&'static str>,
+    /// The agent is working or a prompt is on its way to it, so the spinner's dots stand in for the glyph
+    /// ([`DirectAgentView::moving_glyph`]). Never set while a request waits: the steady `◆` is what tells the user the
+    /// agent needs them.
+    moves: bool,
     words: HostSentence,
     /// The count goes outside the part a long title can truncate.
     more: String,
@@ -467,6 +506,7 @@ impl ActivityLine {
     fn state(state: ActivityState, tone: Tone) -> Self {
         Self {
             glyph: state.glyph,
+            moves: false,
             words: HostSentence::new(ACTIVITY_WORDS_ID).text(state.words),
             more: String::new(),
             running: None,
@@ -856,6 +896,11 @@ struct InFlight {
     /// one, with no id yet), an interrupt (one bound for the agent is a turn about to start) and the full-queue check
     /// read it; nothing waits on it.
     queued: bool,
+    /// A warning or error arrived live after this prompt went out. It may be the host refusing this very prompt, since
+    /// a refusal names none (R-A70GF), so the activity line stops saying `Sending` for it
+    /// ([`DirectAgentView::prompt_on_its_way`]). Nothing else reads this: the prompt is still unsettled, keeps its
+    /// `sending…` row, and counts for Escape and an interrupt as before.
+    warned: bool,
 }
 
 impl InFlight {
@@ -1530,7 +1575,8 @@ pub struct DirectAgentView {
     /// A ready agent's `UserPrompt` came and the view is waiting for its turn's start. The next `TurnStarted`,
     /// `TurnFinished`, `Exited` or snapshot clears this flag. The user can already interrupt the turn, and a prompt
     /// sent meanwhile to an agent that takes none mid-turn is one the supervisor will queue
-    /// ([`DirectAgentView::takes_prompt_now`]).
+    /// ([`DirectAgentView::takes_prompt_now`]). The activity line reads `Sending` until then
+    /// ([`DirectAgentView::prompt_on_its_way`]).
     turn_pending: bool,
     /// One interrupt pressed after a live startup prompt, good only for the next output on this usable attachment
     /// (R-DBDAA). Repeated presses in that gap still ask for one cancel. A new submission or losing the ability
@@ -1586,7 +1632,10 @@ pub struct DirectAgentView {
     /// Forwards focus from the view's handle to the editor, or to the transcript's stop once no editor is drawn.
     focus_in: Option<Subscription>,
     inert: bool,
+    /// The reconnect card's animation, held while the card is drawn in an active window.
     spinner: Option<Spinner>,
+    /// The activity line's animation, held while its dots are drawn moving (see "Motion" in the module docs).
+    dots: Option<ticker::Pulsing>,
     card_scroll: ScrollHandle,
     frame: Option<HostColor>,
     /// The session's agent type is an experimental integration (`LaunchHarness::is_experimental`).
@@ -1718,6 +1767,7 @@ impl DirectAgentView {
             focus_in: None,
             inert: false,
             spinner: None,
+            dots: None,
             card_scroll: ScrollHandle::new(),
             tunnels,
             clock: None,
@@ -1781,7 +1831,7 @@ impl DirectAgentView {
     /// The set chose a shell tab or the session pane parked this set. Withdraw the row probes until the next
     /// draw and disarm dictation. The agent and the prompts on their way stay live in the background.
     ///
-    /// Drop the clock and spinner here, since only a draw settles what this view subscribes to and a hidden view isn't
+    /// Drop the clock and animations here, since only a draw settles what this view subscribes to and a hidden view isn't
     /// drawn. They would tick for as long as it stayed hidden. The next draw takes back whichever it needs.
     pub(crate) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
         self.cancel_voice(cx);
@@ -1789,6 +1839,7 @@ impl DirectAgentView {
         self.links.drawn(Vec::new(), cx);
         self.clock = None;
         self.spinner = None;
+        self.dots = None;
     }
 
     /// Draw the surface dimmed and inert, or stop, as an attached terminal does (`AttachedTerminal::set_inert`, the
@@ -2131,11 +2182,11 @@ impl DirectAgentView {
         self.following
     }
 
-    /// Whether the view holds the animation its reconnect card moves by, for tests: a held one costs redraws even when
-    /// nothing on screen would show it.
+    /// Whether the view holds an animation, its reconnect card's or its activity line's, for tests: a held one costs
+    /// redraws even when nothing on screen would show it.
     #[cfg(test)]
     pub(crate) fn holds_spinner(&self) -> bool {
-        self.spinner.is_some()
+        self.spinner.is_some() || self.dots.is_some()
     }
 
     /// Whether the slash-command menu is open, for tests.
@@ -2342,7 +2393,21 @@ impl DirectAgentView {
             DirectAgentOutput::TurnStarted { .. }
             | DirectAgentOutput::TurnFinished { .. }
             | DirectAgentOutput::Exited { .. }
-            | DirectAgentOutput::Snapshot(_) => self.turn_pending = false,
+            | DirectAgentOutput::Snapshot(_) => {
+                self.turn_pending = false;
+            }
+            // The host's refusal of a prompt is one of these and names no prompt (R-A70GF), so each of them ends
+            // `Sending` for every unsettled prompt sent so far. Lost output counts too: after a gap the line claims
+            // only what new evidence shows (R-F20D9). A prompt already echoed was not refused, and nothing comes
+            // between its echo and its turn (R-6A50T), so `turn_pending` stays.
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Warning | NoticeKind::Error | NoticeKind::OutputLost,
+                ..
+            } => {
+                for in_flight in &mut self.in_flight {
+                    in_flight.warned = true;
+                }
+            }
             _ => {}
         }
         // The list a queue update replaces, and the prompt it names retracted, for settling what this view sent or
@@ -2944,8 +3009,8 @@ impl DirectAgentView {
     /// the session pane or a parked set can keep a retired view alive a while (R-CZFGC), and a task or timer it held
     /// would go on working for a surface that will never send again. Dropping the paste task drops the clipboard read
     /// still in flight and the earlier ones it waits on, as retiring an attached terminal does, so a read that finishes
-    /// later offers nothing and posts no refusal. The surface's clock and the reconnect card's spinner go too, and
-    /// the draw starts neither again on a retired view.
+    /// later offers nothing and posts no refusal. The surface's clock and its animations go too, and the draw starts
+    /// none of them again on a retired view.
     fn retire(&mut self, cx: &mut Context<Self>) {
         if self.retired {
             return;
@@ -2963,6 +3028,7 @@ impl DirectAgentView {
         self.paste = None;
         self.clock = None;
         self.spinner = None;
+        self.dots = None;
         self.live = false;
         cx.notify();
     }
@@ -3012,6 +3078,27 @@ impl DirectAgentView {
         }
         self.transcript.meta().mid_turn_prompts
             || (!self.turn_pending && self.transcript.turn().is_none() && self.in_flight.is_empty())
+    }
+
+    /// Whether a prompt is on its way to an idle agent, for the activity line's `Sending`: one this view sent on this
+    /// attachment that nothing has settled, or one the agent has echoed whose turn hasn't started yet, which covers
+    /// another viewer's prompt too. The caller has already ruled out a running turn and a waiting request, either of
+    /// which says more.
+    ///
+    /// Judged from what the supervisor last reported, not from the guess made at the send ([`InFlight::queued`]). An
+    /// idle agent whose queue is empty gets the next prompt at once, while a refused prompt stays unsettled and makes
+    /// that guess wrong for every prompt after it.
+    ///
+    /// Nothing here is timed. The prompt's settling, its turn's start, the end of the stream or a live warning ends it
+    /// ([`InFlight::warned`]).
+    fn prompt_on_its_way(&self) -> bool {
+        self.is_live()
+            && (self.turn_pending
+                || (self.transcript.held().is_empty()
+                    && self
+                        .in_flight
+                        .iter()
+                        .any(|in_flight| !in_flight.stale && !in_flight.warned)))
     }
 
     /// Why the supervisor's queue would refuse a prompt of `text` and `attachments` bound for it, if it would: it holds
@@ -3092,7 +3179,7 @@ impl DirectAgentView {
     /// that frame is refused with the choose-again note, one merely out of view is scrolled back without one. With no
     /// draft ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request with the option Up and Down
     /// picked. Chips alone are a prompt, sent like any other (R-P8XKC).
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(composer) = &self.composer else {
             return;
         };
@@ -3332,6 +3419,7 @@ impl DirectAgentView {
             stale: false,
             before_clear: false,
             queued,
+            warned: false,
         });
         self.next_send_label += 1;
         // Sending is the user looking at the newest rows: follow them again.
@@ -6064,14 +6152,16 @@ impl DirectAgentView {
     /// The activity line pinned above the prompt editor: where the agent stands, or the running turn and its elapsed
     /// time, with the plan's progress (R-P2FZ3). The active tool's title is agent text (R-67S0N). Its state words take
     /// their tone ([`DirectAgentView::activity_state`]), the plan's progress stays dim. Draw it in every state, and at
-    /// one height, so that nothing around it moves when a turn starts or ends.
+    /// one height, so that nothing around it moves when a turn starts or ends. Every glyph, the spinner's dots
+    /// included, is one cell wide, so the words don't move either.
     ///
     /// A status would announce every turn and plan step over the transcript. Keep the line a label
     /// with a stable accessible name across ticks. The clock has a separate label for
     /// reading the current count on demand (R-R6TZG). The closed line announces the end of the run.
-    fn activity_line(&self, activity: ActivityLine) -> AnyElement {
+    fn activity_line(&self, activity: ActivityLine, cx: &App) -> AnyElement {
         let ActivityLine {
             glyph,
+            moves,
             words,
             more,
             running,
@@ -6091,6 +6181,7 @@ impl DirectAgentView {
             .prepend_text(prefix)
             .text(format!("{more}{plan}"))
             .accessible_name();
+        let glyph = moves.then(|| self.moving_glyph(cx)).flatten().or(glyph);
         let shown = match glyph {
             Some(glyph) => words.prepend_text(format!("{glyph} ")),
             None => words,
@@ -6174,12 +6265,22 @@ impl DirectAgentView {
             .into_any_element()
     }
 
+    /// The spinner's dots at this frame, for an activity line that moves. `None` under reduced motion, when the line's
+    /// still glyph is drawn instead: the pulse rests at a step of its own, which would look like a stuck spinner.
+    /// Without a handle (an inactive window, an inert surface) the dots stand still at their first step.
+    fn moving_glyph(&self, cx: &App) -> Option<&'static str> {
+        (!ticker::reduced_motion(cx)).then(|| {
+            let step = self.dots.as_ref().map_or(0, |pulse| pulse.step(cx));
+            DOTS[step as usize]
+        })
+    }
+
     /// The activity line's state and its tone, the first that applies (see "Startup" in the module docs).
     /// `Connecting…` comes first while an attach is under way. Then the reason the agent takes no more prompts, if
     /// there is one ([`DirectAgentView::closed`]), since that holds with or without a stream. `Not connected` follows,
     /// because everything after it describes work we can only know about from a live stream: `Starting…`, a waiting
-    /// request, the running turn, and `● Ready` before and between turns. Static glyphs distinguish work from an
-    /// approval without needing another ticker.
+    /// request, the running turn, `Sending`, and `● Ready` before and between turns. Only a running turn with nothing
+    /// to answer and `Sending` move, so motion always means that the agent is busy or about to be.
     ///
     /// A request can wait with no turn open (R-S4ME6), so it needs no turn to show here. Any other operation does. The
     /// harness can announce a call before it starts executing. Use the drawer's action word and first line without
@@ -6210,7 +6311,14 @@ impl DirectAgentView {
         }
         let turn = self.transcript.turn();
         if turn.is_none() && self.transcript.ask().is_none() {
-            return ActivityLine::state(ACTIVITY_READY, Tone::Added);
+            return if self.prompt_on_its_way() {
+                ActivityLine {
+                    moves: true,
+                    ..ActivityLine::state(ACTIVITY_SENDING, Tone::Prompt)
+                }
+            } else {
+                ActivityLine::state(ACTIVITY_READY, Tone::Added)
+            };
         }
         let operation = self.transcript.operation();
         let waiting = matches!(operation, Operation::Waiting);
@@ -6237,7 +6345,9 @@ impl DirectAgentView {
             Operation::Working => words.text("Working"),
         };
         ActivityLine {
-            glyph: Some(if waiting { "◆" } else { "●" }),
+            glyph: Some(if waiting { "◆" } else { STILL_MARK }),
+            // A view retired mid-turn keeps the turn's words but will never hear how it ended.
+            moves: !waiting && self.is_live(),
             words,
             more,
             running: turn.map(|turn| {
@@ -7292,9 +7402,18 @@ impl Render for DirectAgentView {
         });
         let card =
             self.reconnecting() && !self.inert && !self.recovery_held && held == Hold::Nothing;
-        let spins = card && ticker::is_active(window, cx);
+        let activity = self.activity_state();
+        // The card and the line never move together: the card shows only while the stream is down, and the line moves
+        // only while it is live. Hold each handle for exactly as long as what it moves is drawn, because each of its
+        // steps redraws the whole pane, the transcript included.
+        let active = ticker::is_active(window, cx);
+        let spins = card && active;
         if spins != self.spinner.is_some() {
             self.spinner = spins.then(|| Spinner::start(window, cx));
+        }
+        let moves = activity.moves && !self.inert && active;
+        if moves != self.dots.is_some() {
+            self.dots = moves.then(|| ticker::pulse(window, cx));
         }
         let card = self.recovery.filter(|_| card).map(|status| {
             let step = self.spinner.as_ref().map_or(0, |spinner| spinner.step(cx));
@@ -7319,7 +7438,6 @@ impl Render for DirectAgentView {
         });
         self.refresh_rows();
         let zone = local_time::zone(cx);
-        let activity = self.activity_state();
         let wait = self
             .transcript
             .ask()
@@ -7736,7 +7854,7 @@ impl Render for DirectAgentView {
             .flex()
             .flex_col()
             .min_h_0()
-            .child(self.activity_line(activity))
+            .child(self.activity_line(activity, cx))
             .children(voice.map(|status| {
                 crate::voice::overlay::indicator(
                     status,

@@ -504,5 +504,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-22 (R-F20D9, R-67S0N, R-51AQN): The maintainer moved the pinned header above the editor as one activity line,
   which stays there between turns (R-P2FZ3, R-0STE1). It is inside the slash menu's anchor, so the menu opens above it.
   Its own words now start with a capital. A tool's action keeps the word its drawer uses.
+- 2026-12-22 (R-F20D9, R-A70GF): `Sending` covers the gap between a submit and its turn. A refusal reaches the app only
+  as a warning that names no prompt, so any live warning or error notice ends it for the prompts sent before. Settling
+  those prompts on the warning was rejected, because an unrelated warning would hand back a prompt the agent has. A
+  timer was rejected too. It would be a guess about the host.
 
 retired: R-89Q4W

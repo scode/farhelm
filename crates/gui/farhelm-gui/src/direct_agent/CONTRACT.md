@@ -70,9 +70,9 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   A turn's start draws no row. Answered asks leave one line, queued/`sending…` rows show host-queued and in-flight
   prompts, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line. While
   connected, the activity line above the editor shows a ready agent's waiting request, else a running turn's current
-  operation, on one line, else `● Ready`. Shrink permission details before scrolling options to keep the draft visible.
-  For R-3WY57's reply ages and live and frozen turn, tool and approval times, use one shared clock at a time and expose
-  values on demand (detail).
+  operation, else `Sending` for a prompt on its way to an idle agent, on one line, else `● Ready`. Shrink permission
+  details before scrolling options to keep the draft visible. For R-3WY57's reply ages and live and frozen turn, tool
+  and approval times, use one shared clock at a time and expose values on demand (detail).
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9: on macOS, remote loopback links require visible tunnel hover at press (a click
@@ -185,8 +185,9 @@ prompts dropped or replaced all stay).
 Accepted gap: a prompt the supervisor refuses comes back only as a warning that does not name it. With no later prompt
 sent on the same attachment, it shows `sending…` until the next reattach's snapshot settles it, and Escape, whose newest
 prompt is then still on its way, does nothing meanwhile; Ctrl+C still cancels. It holds up no later prompt and is never
-resent (R-PXT0D). Another viewer's prompt with the same text and attachments as a later one of ours can settle that one
-first, and an earlier one of ours still on its way is then handed back as refused.
+resent (R-PXT0D). The activity line stops saying `Sending` at the next live warning, which may be that refusal
+(R-F20D9). Another viewer's prompt with the same text and attachments as a later one of ours can settle that one first,
+and an earlier one of ours still on its way is then handed back as refused.
 
 Accepted gap: a lost prompt whose text and attachments equal one of the snapshot's newest prompts it is settled against
 (as many as were cut off) reads as delivered.
@@ -208,6 +209,7 @@ test:tests.rs::a_replacement_run_drops_a_cut_off_prompt_rather_than_putting_it_b
 test:tests.rs::a_replacement_run_drops_a_prompt_still_waiting_to_be_put_back,
 test:tests.rs::a_refused_prompt_comes_back_once_a_later_one_settles,
 test:tests.rs::a_refused_prompt_alone_holds_escape_back_but_not_ctrl_c,
+test:tests.rs::a_warning_ends_sending_and_leaves_the_prompt_unsettled,
 test:tests.rs::a_cut_off_retraction_that_may_have_gone_is_named_not_put_back,
 test:tests.rs::a_cut_off_retraction_and_prompt_come_back_under_one_note,
 test:tests.rs::a_closed_replacement_names_the_prompt_the_restart_left_unsent,
@@ -483,12 +485,12 @@ and one on its way shows `sending…` until its echo, the queue update that list
 Startup (R-0STE1): the activity line reads `Connecting…` while an attachment catches up, then `Ended` once the agent
 exits, and otherwise follows the phase: `◐ Starting…` (even while a launch prompt's turn already runs),
 `✕ Setup failed`, or `✕ Agent connection lost`, and for a ready agent a waiting permission request, else the turn's own
-activity while a turn runs, else `● Ready`, before and after turns alike (a prompt waiting or on its way does not change
-it); the `›` gutter is dim until the agent is ready. The current run starts after the last Restart separator. Its
-checkout-preparation notices (R-20EX4) hide once the agent is ready or lost, and an earlier run's always do. While the
-stream is stopped on an error band, the activity line reads `Not connected`, with no operation, plan or count, except
-that an ended, failed or lost agent keeps its own words. Once it is attaching again it reads `Connecting…` for any
-agent.
+activity while a turn runs, else `Sending` (below), else `● Ready`, before and after turns alike (a queued prompt does
+not change it); the `›` gutter is dim until the agent is ready. The current run starts after the last Restart separator.
+Its checkout-preparation notices (R-20EX4) hide once the agent is ready or lost, and an earlier run's always do. While
+the stream is stopped on an error band, the activity line reads `Not connected`, with no operation, plan or count,
+except that an ended, failed or lost agent keeps its own words. Once it is attaching again it reads `Connecting…` for
+any agent.
 
 For a ready agent, show the operation on one line in this order (R-P2FZ3). Everything after the first item needs a
 running turn.
@@ -506,6 +508,12 @@ running turn.
   an update or finish applied in place to an earlier row, ends that indication. Plan updates and ordinary notices don't
   interrupt a thought.
 - With only the open turn known, show `Working`.
+
+With no turn and no waiting request, show `Sending` while a prompt sent on this attachment is on its way to the agent
+rather than its queue, or a prompt's echo has arrived without its turn. Go by the queue the supervisor last reported,
+not the guess made at the send, since one refused prompt spoils that guess for the next. A live warning or error notice
+(`OutputLost` included) ends it for the unsettled prompts sent before that notice, since a refusal names no prompt
+(R-A70GF). A later echo shows the agent did get one of them, so `Sending` returns with it.
 
 Show each completed reply block's age (R-3WY57) with the session list's buckets and its last text observation as hover
 help via `components::with_hover_help`. Use `local_time::stamp` with whole Unix seconds and the viewer's zone read once
@@ -525,6 +533,13 @@ showing ages. Count running turns, tools and approval waits only while the strea
 their end otherwise. Reply ages go on. Hold neither clock for frozen durations alone, once retired, or while the surface
 is hidden or parked. Give each time an accessible label with its kind and current value, including the exact local time
 alongside a reply age. Keep ticks out of live announcements (R-R6TZG).
+
+The activity line's dots step with the shared running pulse, four a second. Hold its handle only while the line of a
+live, drawn and not inert surface is working with no request waiting or shows `Sending`. The reconnect card holds its
+spinner instead, never both at once. Drop either while the window is inactive. Under reduced motion draw a static `●`.
+
+Why four: each step redraws the whole pane, whose transcript is not virtualized. Ten a second took another tenth of a
+CPU core even over a short transcript, and four took nothing measurable beyond the redraws of the sidebar's pulse.
 
 Closing (R-0HQSX): once the agent has ended, could not be set up to take prompts or lost its connection, a calm line
 replaces the prompt editor and says which of the three happened, without blame and without promising a way back.
@@ -548,6 +563,13 @@ test:tests.rs::only_disclosed_reads_show_their_durations,
 test:tests.rs::the_activity_line_names_the_latest_action_across_prompts,
 test:tests.rs::the_activity_line_reserves_room_for_the_count_clock_and_plan,
 test:tests.rs::the_activity_line_stays_directly_above_the_prompt_controls,
+test:tests.rs::a_prompt_to_an_idle_agent_reads_sending_until_its_turn_starts,
+test:tests.rs::a_prompt_sent_mid_turn_hands_over_without_standing_still,
+test:tests.rs::another_viewers_prompt_reads_sending_from_its_echo,
+test:tests.rs::a_warning_ends_sending_and_leaves_the_prompt_unsettled,
+test:tests.rs::motion_returns_after_a_warning_that_was_not_a_refusal,
+test:tests.rs::a_prompt_the_host_queues_after_clear_stops_reading_sending,
+test:tests.rs::reduced_motion_and_an_inactive_window_stand_still_while_the_clock_counts,
 test:transcript.rs::thinking_tracks_the_newest_activity_even_when_a_finish_edits_an_earlier_row,
 test:transcript.rs::the_latest_unfinished_call_needs_evidence_after_a_gap,
 test:tests.rs::ask_details_shrink_before_wrapped_buttons_in_a_minimum_window,
