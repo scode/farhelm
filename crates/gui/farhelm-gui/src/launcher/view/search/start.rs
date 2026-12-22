@@ -508,7 +508,9 @@ fn recent_choice(
     let placement = compact_match(placement.raw(), short_host.raw(), query);
     let path = destination_label(entry);
     let folder = compact_match(&path, &crate::session_list::abbreviate_home(&path), query);
+    // The row's name gives the whole setup, so none of the drawn lines is a label of its own.
     let destination = HostSentence::new("launcher-recent-destination")
+        .named_by_parent()
         .mono(&placement)
         .text(":")
         .mono(&folder)
@@ -520,7 +522,7 @@ fn recent_choice(
     if !selection.harness.is_shell() && !yolo && !uses_guarded_default(selection) {
         choices.push(Choice::permission(permission));
     }
-    let details = HostSentence::new("launcher-recent-details");
+    let details = HostSentence::new("launcher-recent-details").named_by_parent();
     let details = if choices.is_empty() && !yolo {
         details.text(ALL_DEFAULTS)
     } else {
@@ -535,7 +537,7 @@ fn recent_choice(
         .items_center()
         .gap(px(6.))
         .child(super::recent_agent_words(
-            HostSentence::new("launcher-recent-agent"),
+            HostSentence::new("launcher-recent-agent").named_by_parent(),
             selection,
             query,
             collections,
@@ -710,6 +712,8 @@ pub(super) fn typed_choice(
         ),
         _ => (words, None, None),
     };
+    // Whichever arm chose it, the title repeats the result's own name.
+    let title = title.named_by_parent();
     let title = match row {
         Row::Template(_) => title.underline_template_matches(query),
         _ => title.underline_matches(query),
@@ -762,7 +766,9 @@ fn template_choice(
 ) -> (String, SharedString, HostSentence, AnyElement) {
     let id = format!("launcher-template-{}", template.name);
     let name = HostText::from_host(template.name.as_str());
-    let title = HostSentence::new("launcher-template-title").host(&name);
+    let title = HostSentence::new("launcher-template-title")
+        .host(&name)
+        .named_by_parent();
     let label = HostSentence::new("launcher-start-template-label")
         .text("Template: ")
         .host(&name);

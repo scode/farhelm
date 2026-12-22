@@ -153,11 +153,11 @@ fn import_work(cx: &mut VisualTestContext) -> Option<Work> {
     })
 }
 
-/// Every accessible name drawn now.
+/// Everything a screen reader could read of what is drawn now ([`crate::test_support::spoken`]), one per element.
 fn labels(cx: &mut VisualTestContext) -> Vec<String> {
     frame(cx)
         .into_iter()
-        .filter_map(|node| node.label.map(|label| label.to_string()))
+        .filter_map(|node| crate::test_support::spoken(&node).map(str::to_owned))
         .collect()
 }
 

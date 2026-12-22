@@ -440,6 +440,8 @@ impl Launcher {
             Some(words) => format!("Host: {}", words.accessible_name()).into(),
             None => "Host".into(),
         };
+        // The button is named with these words, so they are not a label of their own.
+        let words = words.map(HostSentence::named_by_parent);
         // The address gives Host a fixed width. Let the menu open wider when it has longer names to show.
         let anchor = Anchor::for_element("launcher-host-anchor", window, cx);
         let tracker = anchor.track();
@@ -639,7 +641,8 @@ impl HostRows {
         let (id, label, help, content) = match choice {
             HostChoice::Existing(host) => {
                 let id = format!("launcher-host-option-{}", host.id);
-                let words = host_words(SharedString::from(format!("{id}-words")), &host);
+                let words =
+                    host_words(SharedString::from(format!("{id}-words")), &host).named_by_parent();
                 let mark = host_mark(host.icon, host.color, px(MARK), palette);
                 // A host's own color never sits on the solid selection fill.
                 let mark = mark.when(selected, |mark| {

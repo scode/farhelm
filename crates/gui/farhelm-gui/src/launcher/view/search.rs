@@ -1158,7 +1158,10 @@ fn draw_search_rows(
                 active_child = Some(children.len());
             }
             let id = search_option_id(row);
-            let words = row.words(SharedString::from(format!("{id}-words")), collections);
+            // The row takes these words into its own name.
+            let words = row
+                .words(SharedString::from(format!("{id}-words")), collections)
+                .named_by_parent();
             let label = row.label(&words, collections);
             let help = row.help(
                 harness,
@@ -1479,7 +1482,10 @@ fn recent_lines(
     collections: &farhelm_helm_client::Collections,
     orphans: &[&str],
 ) -> AnyElement {
-    let part = |name: &str| SharedString::from(format!("{id}-{name}"));
+    // One drawn piece of the row. The row's name already gives the whole setup, so no piece is a label of its own.
+    let part = |name: &str| {
+        HostSentence::new(SharedString::from(format!("{id}-{name}"))).named_by_parent()
+    };
     let selection = &entry.selection;
     let (permission, yolo) = permission_presentation(selection);
     let destination = HostText::from_host(destination_label(entry));
@@ -1489,11 +1495,7 @@ fn recent_lines(
     // would get half the row, and two setups whose folders differ only at the end would read alike. Only built-in
     // agent types are experimental, so such a setup is never a registered agent's, whose name already leads.
     let experimental = experimental_setup(selection);
-    let first = HostSentence::new(part("destination")).text(if experimental {
-        ""
-    } else {
-        "Recent setup: "
-    });
+    let first = part("destination").text(if experimental { "" } else { "Recent setup: " });
     let registered = selection.custom_agent.is_some();
     let first = if registered {
         recent_agent_words(first, selection, query, collections, orphans).text(" · ")
@@ -1509,7 +1511,7 @@ fn recent_lines(
     let shell = selection.harness.is_shell();
     let first = if experimental {
         let agent = recent_agent_words(
-            HostSentence::new(part("agent")).text("Recent setup: "),
+            part("agent").text("Recent setup: "),
             selection,
             query,
             collections,
@@ -1562,18 +1564,14 @@ fn recent_lines(
                 .text_color(theme::color(quiet))
                 .when(shell, |line| {
                     line.child(
-                        summary_without_wrapper(
-                            HostSentence::new(part("selection")),
-                            selection,
-                            collections,
-                        )
-                        .underline_matches(query),
+                        summary_without_wrapper(part("selection"), selection, collections)
+                            .underline_matches(query),
                     )
                 })
                 .when(!shell, |line| {
                     // A custom model id is host-supplied text, so it is drawn escaped in an isolate of its own.
                     line.child(
-                        summary_before_permissions(HostSentence::new(part("selection")), selection)
+                        summary_before_permissions(part("selection"), selection)
                             .text(" · Permissions: ")
                             .underline_matches(query),
                     )
@@ -1581,17 +1579,13 @@ fn recent_lines(
                         div()
                             .flex_none()
                             .when(yolo, |word| word.text_color(theme::color(palette.danger)))
-                            .child(
-                                HostSentence::new(part("permission"))
-                                    .text(permission)
-                                    .underline_matches(query),
-                            ),
+                            .child(part("permission").text(permission).underline_matches(query)),
                     )
                 })
                 .when_some(wrapper_summary(selection), |line, wrapper| {
                     line.child(wrapper_tail(
                         wrapper
-                            .append_to(HostSentence::new(part("wrapper")).text(" · "))
+                            .append_to(part("wrapper").text(" · "))
                             .underline_matches(query),
                     ))
                 }),

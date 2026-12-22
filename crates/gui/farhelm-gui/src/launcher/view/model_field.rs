@@ -476,15 +476,15 @@ fn names_harness(show_all: bool, chosen: Option<LaunchHarness>) -> bool {
 }
 
 /// Row `row`'s words, drawn and named the same way: the default, a model id (host text, escaped) with its agent's name
-/// when the list shows more than one agent's models, or the show-all switch saying what it would do.
+/// when the list shows more than one agent's models, or the show-all switch saying what it would do. The option takes
+/// its name from them, so they are drawn without a label of their own.
 fn row_words(
     row: &str,
     option: &ModelOption,
     show_all: bool,
     chosen: Option<LaunchHarness>,
 ) -> HostSentence {
-    // Each row's words are a labelled node of their own, so each needs its own id.
-    let words = HostSentence::new(SharedString::from(format!("{row}-words")));
+    let words = HostSentence::new(SharedString::from(format!("{row}-words"))).named_by_parent();
     match option {
         ModelOption::HarnessDefault => words.text(HARNESS_DEFAULT),
         ModelOption::Model { id, harness, .. } => {

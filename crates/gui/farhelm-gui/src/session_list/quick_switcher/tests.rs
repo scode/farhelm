@@ -2023,18 +2023,21 @@ fn the_quick_launch_row_follows_the_matches_and_names_the_mark(cx: &mut TestAppC
 /// fragments to a screen reader unless it carries one sentence of its own, which is how instruction text in the
 /// dialog reaches assistive technology alongside the status lines R-R6TZG covers.
 ///
-/// Specified: with the switcher open on an empty field, the header hints are a label named "Type tl: to search
-/// templates; Enter on a name with no match opens New with that name" and the footer keys a label named "Up
-/// and Down to move, Enter to open, Escape to close". In the template list, the header hints are named "⌘P to quick
-/// launch; number keys ⌘1 to ⌘0 start their templates" on macOS (Ctrl+Shift+P, Ctrl+Shift+1 and Ctrl+Shift+0
-/// elsewhere) and the footer keys "Up and Down to move, Enter to start, Escape to close".
+/// Specified, as the text a screen reader gets: with the switcher open on an empty field, the header hints are a label
+/// reading "Type tl: to search templates, or press Enter on a new name to open the session launcher." and the footer
+/// keys one reading "Up and Down to move, Enter to open, Escape to close". In the template list, the header hints read
+/// "⌘P to quick launch; number keys ⌘1 to ⌘0 start their templates" on macOS (Ctrl+Shift+P, Ctrl+Shift+1 and
+/// Ctrl+Shift+0 elsewhere) and the footer keys "Up and Down to move, Enter to start, Escape to close".
 #[gpui::test]
 fn each_hint_strip_reads_as_one_sentence(cx: &mut TestAppContext) {
     let mut main = open_main(cx, template_fleet(None));
     let strip = |cx: &mut VisualTestContext, id: &str| {
         let nodes = frame(cx);
         let strip = node(&nodes, id).unwrap_or_else(|| panic!("{id} is drawn"));
-        (strip.role, strip.label.as_deref().map(str::to_owned))
+        (
+            strip.role,
+            crate::test_support::spoken(strip).map(str::to_owned),
+        )
     };
     let label = |text: &str| (Some(gpui::Role::Label), Some(text.to_owned()));
 

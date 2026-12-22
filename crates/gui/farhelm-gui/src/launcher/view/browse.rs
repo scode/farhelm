@@ -278,7 +278,7 @@ impl Launcher {
             HoverHelp::tooltip(help).beside_list(false),
             Role::Button,
         )
-        .content(words)
+        .content(words.named_by_parent())
         .tier(Tier::BrowseRow)
         .on_click(move |_, window, cx| {
             let folder = taken.clone();

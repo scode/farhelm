@@ -308,7 +308,7 @@ impl Launcher {
 /// Each value gets its own chip so one long value can shorten without taking the other value out of the summary.
 /// The editor and the disclosure's accessible name retain the full value.
 fn value_pill(id: &'static str, value: &HostText, mono: bool, palette: &theme::Palette) -> Div {
-    let sentence = HostSentence::new(id);
+    let sentence = HostSentence::new(id).named_by_parent();
     let sentence = if mono {
         sentence.mono(value)
     } else {

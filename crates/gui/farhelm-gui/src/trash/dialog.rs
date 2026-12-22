@@ -837,7 +837,7 @@ fn host_section(
     )
     .tier(Tier::DangerOutline)
     .accessible_name(delete_label.accessible_name())
-    .content(delete_label)
+    .content(delete_label.named_by_parent())
     .on_click(drawing.handles.ask(Some(id)));
     let delete = drawing.offered(delete, &controls.delete, drawing.allowed.bulk(host));
     // `.checkout-trash-host-header`: the name and totals, then the host's own Delete all, spread apart and wrapping.

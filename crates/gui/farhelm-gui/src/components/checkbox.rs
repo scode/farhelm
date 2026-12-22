@@ -280,7 +280,7 @@ impl RenderOnce for Checkbox {
                     .unwrap_or_else(|| self.label.clone().into_any_element()),
             );
         // Some platform adapters infer an off value from a switch role alone.
-        // While the value is unread, expose the name and availability as text.
+        // While the value is unread, expose the name and availability as a label's text.
         let name = if self.value_unknown {
             SharedString::from(format!("{}. Unavailable.", self.label))
         } else {
@@ -295,8 +295,7 @@ impl RenderOnce for Checkbox {
             } else {
                 self.role
             })
-            .aria_label(name.clone())
-            .when(self.value_unknown, |control| control.aria_value(name))
+            .aria_label(name)
             .when(!self.value_unknown, |control| {
                 control.aria_toggled(if self.checked {
                     Toggled::True

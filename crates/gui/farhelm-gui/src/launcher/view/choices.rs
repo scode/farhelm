@@ -420,7 +420,8 @@ impl Launcher {
                 let label = HostSentence::new(gpui::SharedString::from(format!(
                     "launcher-custom-name-{id}"
                 )))
-                .host(&HostText::from_host(name));
+                .host(&HostText::from_host(name))
+                .named_by_parent();
                 RadioOption::new("", help, HarnessChoice::Custom(id.to_owned()))
                     .catalog_label(id.to_owned(), label.into())
                     .mark(

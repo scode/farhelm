@@ -42,11 +42,11 @@ fn node<'a>(nodes: &'a [DriverNode], id: &str) -> Option<&'a DriverNode> {
         .find(|node| node.element_id.as_deref() == Some(id))
 }
 
-/// The accessible name drawn under `id`; fails when nothing with a name was drawn there.
+/// What a screen reader gets for what was drawn under `id` ([`crate::test_support::spoken`]); fails if that is nothing.
 fn label(nodes: &[DriverNode], id: &str) -> String {
-    match node(nodes, id).and_then(|node| node.label.as_deref()) {
+    match node(nodes, id).and_then(crate::test_support::spoken) {
         Some(label) => label.to_owned(),
-        None => panic!("{id} was not drawn with a name"),
+        None => panic!("{id} was not drawn with text a screen reader reads"),
     }
 }
 

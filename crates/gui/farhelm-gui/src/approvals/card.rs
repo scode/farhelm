@@ -265,6 +265,11 @@ fn header(card: &Card, state: &CardState, palette: &Palette) -> impl IntoElement
 ///
 /// The parts are labelled values, not live statuses, so they carry [`Role::Label`] as the session pane's details do;
 /// and they keep the card's full-contrast ink, as the old spans inherited it, rather than a status mark's quiet one.
+///
+/// Each part's name holds its field and its whole value, because a label's name is all a screen reader gets of it: named
+/// "From host" alone, the card would not say which host asks. A title is quoted in its name as it is on screen, so that
+/// a session titled "title unknown" cannot pass for the app's own words (R-V4DS0, R-3PVQA). Each part's hover help only
+/// repeats its value, so it is not also the part's description.
 fn from_line(
     card: &Card,
     from: &Requester,
@@ -274,9 +279,13 @@ fn from_line(
     let narrow = width <= NARROW_WIDTH;
     let id = |part: &str| SharedString::from(format!("approval-{}-from-{part}", card.id));
     let full = HostText::identity(from.id.as_str());
+    let host_name = HostSentence::new(id("host-name"))
+        .text("From host: ")
+        .host(&from.host)
+        .accessible_name();
     let host = StatusMark::new(
         id("host"),
-        "From host",
+        host_name,
         HoverHelp::sentence(HostSentence::new(id("host-help")).host(&from.host)),
         Role::Label,
         "",
@@ -287,24 +296,30 @@ fn from_line(
             .font_weight(FontWeight::BOLD)
             .child(host_text::element(&from.host)),
     )
+    .described(false)
     .truncate();
     let title = match &from.title {
         Some(title) => StatusMark::new(
             id("title"),
-            "From session",
+            HostSentence::new(id("title-name"))
+                .text("From session: “")
+                .host(title)
+                .text("”")
+                .accessible_name(),
             HoverHelp::sentence(HostSentence::new(id("title-help")).host(title)),
             Role::Label,
             "",
         )
         .ink(palette.fg_0)
         .content(host_text::element(title))
+        .described(false)
         .truncate()
         .into_any_element(),
-        // The old span was named "From session" too, so a screen reader hears what the words stand in for.
+        // Without quotation marks, here and on screen: these are the app's words, not a title.
         None => div()
             .id(ElementId::Name(id("title")))
             .role(Role::Label)
-            .aria_label("From session")
+            .aria_label("From session: title unknown")
             .child("title unknown")
             .into_any_element(),
     };
@@ -324,6 +339,7 @@ fn from_line(
     .content(host_text::element(&HostText::identity_abbreviated(
         from.id.as_str(),
     )))
+    .described(false)
     .monospace();
     div()
         .flex()
@@ -424,12 +440,21 @@ fn value(card: &Card, fact: &Fact, palette: &Palette) -> AnyElement {
         // The app's own words, sentence-cased as the old card showed them ("Generated", "None"). The old card set them
         // in italics; they stay upright here because the app bundles no italic face (a recorded deviation), and asking
         // for one would let the platform substitute another family.
-        Fact::Words(_, words) => match fact.shape() {
-            Shape::Chip => chip(div().child(sentence_case(words)), false, palette),
-            Shape::OneLine | Shape::WrappedMono | Shape::Wrapped => {
-                div().child(sentence_case(words)).into_any_element()
+        //
+        // They are a label named with the row's own label, since a bare string is in no accessibility tree and these rows
+        // include what Allow costs (R-R6TZG, R-VC2HW).
+        Fact::Words(_, words) => {
+            let words = SharedString::from(sentence_case(words));
+            let shown = div()
+                .id(ElementId::Name(id))
+                .role(Role::Label)
+                .aria_label(format!("{}: {words}", fact.label()))
+                .child(words);
+            match fact.shape() {
+                Shape::Chip => chip(shown, false, palette),
+                Shape::OneLine | Shape::WrappedMono | Shape::Wrapped => shown.into_any_element(),
             }
-        },
+        }
         Fact::Identity(_, raw) => identity(raw).into_any_element(),
         Fact::CopyIdentity(_, raw) => div()
             .flex()
@@ -465,8 +490,8 @@ struct FactLine {
 impl RenderOnce for FactLine {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self { id, label, value } = self;
-        // As on the Permissions row, set both fields on one Label. AccessKit's Linux adapter derives the
-        // spoken name from its value. The optional scroll region has only the short field label.
+        // As on the Permissions row, one label says both the field and its value. The optional scroll region has
+        // only the short field label.
         let name = HostSentence::new(id.clone())
             .text(format!("{label}: "))
             .mono(&value)
@@ -488,8 +513,7 @@ impl RenderOnce for FactLine {
                 div()
                     .id("value")
                     .role(Role::Label)
-                    .aria_label(name.clone())
-                    .aria_value(name)
+                    .aria_label(name)
                     .flex()
                     .overflow_x_scroll()
                     .whitespace_nowrap()
@@ -611,13 +635,10 @@ fn permission(id: SharedString, label: &str, chips: &Chips, palette: &Palette) -
                 )
             })
     });
-    let accessible_text = SharedString::from(accessible_text);
     div()
         .id(ElementId::Name(id))
         .role(Role::Label)
-        .aria_label(accessible_text.clone())
-        // Linux exposes a static label's text through the value.
-        .aria_value(accessible_text)
+        .aria_label(accessible_text)
         .flex()
         .flex_col()
         .child(line)
@@ -737,7 +758,8 @@ fn answer_bar(
         }))
 }
 
-/// One answer button, with its words (naming the requesting host as host text where they do) and its help.
+/// One answer button, with its words (naming the requesting host as host text where they do) and its help. The drawn
+/// sentence is the button's own name, so it adds no label inside the button.
 fn answer_button(card: &Card, answer: &Answer, busy: bool, on_answer: OnAnswer) -> Button {
     let id = SharedString::from(format!(
         "approval-{}-answer-{}",
@@ -782,7 +804,7 @@ fn answer_button(card: &Card, answer: &Answer, busy: bool, on_answer: OnAnswer) 
         .busy(busy)
         .on_click(move |_, window, cx| on_answer(chosen, window, cx));
     match sentence {
-        Some(sentence) => button.content(sentence),
+        Some(sentence) => button.content(sentence.named_by_parent()),
         None => button,
     }
 }

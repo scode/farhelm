@@ -227,7 +227,10 @@ fn list(
             .role(Role::ListItem)
             .aria_label(name.accessible_name())
             .min_w_0()
-            .child(name.with_id(SharedString::from(format!("{line}-name"))))
+            .child(
+                name.with_id(SharedString::from(format!("{line}-name")))
+                    .named_by_parent(),
+            )
     });
     ScrollBox::new(
         id,

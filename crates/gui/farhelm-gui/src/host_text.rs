@@ -428,7 +428,6 @@ pub struct HostSentence {
     id: ElementId,
     parts: Vec<Part>,
     underlined_query: Option<(String, bool)>,
-    live_value: bool,
     named_by_parent: bool,
     /// How many characters fit on a line of the column it is drawn in, if it is ([`HostSentence::in_column`]). Kept small
     /// for the same reason `links` is boxed.
@@ -466,7 +465,6 @@ impl HostSentence {
             id: id.into(),
             parts: Vec::new(),
             underlined_query: None,
-            live_value: false,
             named_by_parent: false,
             column: None,
             links: None,
@@ -479,8 +477,10 @@ impl HostSentence {
         self
     }
 
-    /// Draw the isolated words without repeating their accessible name as a child label. The caller must give
-    /// the owning control this sentence's `accessible_name`, as the recovery card does for its focusable group.
+    /// Draw the isolated words without repeating their accessible name as a child label, which a screen reader would
+    /// read a second time. The caller must give the owning control a name that says what this sentence says: its
+    /// `accessible_name`, as the recovery card does for its focusable group, or a longer name that includes it, as the
+    /// launcher's rows do.
     pub(crate) fn named_by_parent(mut self) -> Self {
         self.named_by_parent = true;
         self
@@ -497,14 +497,6 @@ impl HostSentence {
             return element(value);
         }
         div().child(self.named_by_parent())
-    }
-
-    /// Give the label the same escaped words as its accessible name and value. AccessKit's macOS adapter reads
-    /// the value, and its Linux adapter derives the spoken name of a Label from that value. This applies to
-    /// static text too, such as the tunnel warning. In a live region, the region sets the announcement priority.
-    pub(crate) fn with_live_value(mut self) -> Self {
-        self.live_value = true;
-        self
     }
 
     /// Append the app's own words.
@@ -750,7 +742,8 @@ impl HostSentence {
     /// its isolate balanced and never show a partial escape, even when only the "<" would fit.
     ///
     /// Only an uncut title fills the frame's fresh link probe. The accessible name and the
-    /// caller's cached sentence for copying always cover the entire title.
+    /// caller's cached sentence for copying always cover the entire title. As in [`RenderOnce::render`], a title
+    /// [`named_by_parent`](Self::named_by_parent) is drawn without a label of its own, or the row would be read twice.
     pub(crate) fn folded_title(
         self,
         width: Pixels,
@@ -802,10 +795,10 @@ impl HostSentence {
             .into_iter()
             .filter(|(range, _)| range.end <= end)
             .map(|(range, style)| (range, style.highlight()));
+        let name = (!self.named_by_parent).then(|| self.accessible_name());
         div()
             .id(self.id.clone())
-            .role(Role::Label)
-            .aria_label(self.accessible_name())
+            .when_some(name, |label, name| label.role(Role::Label).aria_label(name))
             .child(StyledText::new(shown).with_highlights(highlights))
             .into_any_element()
     }
@@ -1507,14 +1500,14 @@ impl RenderOnce for HostSentence {
         });
         // GPUI puts an element in the accessibility tree (and the bridge's record) only when it declares a role; a
         // div's label alone is dropped. `Label` is the role GPUI gives its own id-bearing text.
+        //
+        // The name is also what is read aloud. AccessKit's macOS adapter reads a label's value, and its Linux adapter
+        // derives a label's spoken name from that value, so the vendored GPUI core copies the name there
+        // (`vendor/README.md`, "GPUI", the label-value layer). That covers static text too, such as the tunnel warning.
+        // In a live region, the region sets the announcement priority.
         div()
             .id(self.id)
-            .when_some(name, |label, name| {
-                label
-                    .role(Role::Label)
-                    .aria_label(name.clone())
-                    .when(self.live_value, |label| label.aria_value(name))
-            })
+            .when_some(name, |label, name| label.role(Role::Label).aria_label(name))
             // `min_w_0` lets the sentence shrink to a flex row it sits in and wrap there. Without it a flex item's
             // minimum width is its whole unwrapped line (GPUI measures text with no wrap width for that query), so a
             // long session title in a dialog summary ran past the dialog's edge and was cut off there, hiding the part
@@ -1893,11 +1886,12 @@ pub(crate) mod tests {
     /// Why this matters: GPUI keeps an element out of the accessibility tree unless it declares a role, and drops its
     /// label with it, so a sentence could compute the right name and still reach a screen reader with none (the first
     /// draft of this type did exactly that). The agent bridge reads the same per-frame record, so the sentence is also
-    /// what an automated check of a view finds.
+    /// what an automated check of a view finds. A screen reader takes a label's text from its value, which the vendored
+    /// GPUI core copies from the name, so host text has to be escaped there too (R-07RYQ).
     ///
     /// Specification: with GPUI's driver record on, a drawn sentence is a node under its own id with the `Label` role
-    /// and its escaped accessible name as the label, without the isolates its drawn text holds; and the nodes inside it
-    /// (its text element, at least) have no role of their own.
+    /// and its escaped accessible name as both its label and its value, without the isolates its drawn text holds; and
+    /// the nodes inside it (its text element, at least) have no role of their own.
     #[gpui::test]
     fn a_drawn_sentence_is_one_labelled_node_with_its_escaped_name(cx: &mut gpui::TestAppContext) {
         crate::test_support::install(cx);
@@ -1911,10 +1905,9 @@ pub(crate) mod tests {
             panic!("the sentence was not recorded; recorded ids: {ids:?}");
         };
         assert_eq!(nodes[sentence].role, Some(Role::Label));
-        assert_eq!(
-            nodes[sentence].label.as_deref(),
-            Some("Delete invoice<U+202E>fdp.exe?")
-        );
+        let escaped = "Delete invoice<U+202E>fdp.exe?";
+        assert_eq!(nodes[sentence].label.as_deref(), Some(escaped));
+        assert_eq!(nodes[sentence].value.as_deref(), Some(escaped));
         // Every node recorded below the sentence, at any depth: its text element.
         let inside = |mut index: usize| loop {
             match nodes[index].parent {
@@ -3018,6 +3011,47 @@ pub(crate) mod tests {
             HostText::from_host("pay\u{200B}pal")
         );
         assert_eq!(HostText::from_host("paypal"), HostText::from_host("paypal"));
+    }
+
+    /// Why this matters: a transcript row names itself with its whole title and then draws that title, cut to fit. If the
+    /// cut title were a label too, a screen reader would read it twice, once whole and once as part of the row; and where
+    /// nothing else names it, dropping the label would leave it silent.
+    ///
+    /// Specified: a title too wide for its room is drawn shortened either way. Named by its parent, it exposes no role,
+    /// name or value. Otherwise it is a label whose value is the whole title.
+    #[gpui::test]
+    fn a_shortened_title_is_a_label_only_when_no_parent_names_it(cx: &mut gpui::TestAppContext) {
+        const TITLE: &str = "a title far too long for the room it is given";
+        let cx = crate::test_support::open(cx, |window, _| {
+            let title = |id: &'static str| HostSentence::new(id).text(TITLE);
+            let (room, size) = (px(80.), px(13.));
+            gpui::div()
+                .child(title("alone").folded_title(room, size, window))
+                .child(
+                    title("named")
+                        .named_by_parent()
+                        .folded_title(room, size, window),
+                )
+                .into_any_element()
+        });
+        let nodes = crate::test_support::frame(cx);
+        let exposed = |id: &str| {
+            let node = nodes
+                .iter()
+                .find(|node| node.element_id.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("{id} was not drawn"));
+            let painted = crate::session_list::tests::texts_within(&nodes, id);
+            assert!(
+                painted.iter().any(|line| line.text.ends_with('…')),
+                "the premise: {id} is drawn shortened: {painted:?}"
+            );
+            (node.role, node.label.as_deref(), node.value.as_deref())
+        };
+        assert_eq!(
+            exposed("alone"),
+            (Some(Role::Label), Some(TITLE), Some(TITLE))
+        );
+        assert_eq!(exposed("named"), (None, None, None));
     }
 
     /// Why this matters: tables often have no title over their first column, and a name read as ", Before, After" or

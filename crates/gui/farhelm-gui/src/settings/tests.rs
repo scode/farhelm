@@ -4374,12 +4374,12 @@ pub(super) fn finish_a_closing_checkout_save(
     );
 }
 
-/// The accessible name of what is drawn under `id`, if anything is.
+/// What a screen reader gets for what is drawn under `id` ([`crate::test_support::spoken`]), if anything.
 pub(super) fn label_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
     frame(cx)
         .into_iter()
         .find(|node| node.element_id.as_deref() == Some(id))
-        .and_then(|node| node.label.map(|label| label.to_string()))
+        .and_then(|node| crate::test_support::spoken(&node).map(str::to_owned))
 }
 
 /// These routes are helm configuration the helm does not push, so the section reads them once when it is first shown.

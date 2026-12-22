@@ -86,9 +86,6 @@ constraints and the larger designs that were rejected. Item numbers refer to it.
   reading of the session. Unsaved model and effort choices and the last error output must survive. Stop, Delete and
   Restart must keep reaching the process Farhelm adopted. Items 4 and 7. Plan: `plans/queue/direct-agent-host-loss.md`.
 
-- **Make screen readers speak label text by default.** Most plain labels are silent, and the tests can't tell. Item 5.
-  Plan: `plans/queue/screen-reader-labels.md`.
-
 - **Show what an environment launch approval covers.** The card must show the sandbox size and any billed snapshot build
   or preparation that Allow authorizes. Item 6. Plan: `plans/queue/agent-launch-env-card-size-prepare.md`.
 

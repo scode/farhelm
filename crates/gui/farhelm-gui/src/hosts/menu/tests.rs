@@ -88,11 +88,11 @@ fn node(nodes: &[DriverNode], id: &str) -> Option<DriverNode> {
         .cloned()
 }
 
-/// The accessible name of what was drawn under `id`; fails if nothing was.
+/// What a screen reader gets for what was drawn under `id` ([`crate::test_support::spoken`]); fails if that is nothing.
 fn label(nodes: &[DriverNode], id: &str) -> String {
-    match node(nodes, id).and_then(|node| node.label) {
-        Some(label) => label.to_string(),
-        None => panic!("{id} was not drawn with a name"),
+    match node(nodes, id).and_then(|node| crate::test_support::spoken(&node).map(str::to_owned)) {
+        Some(label) => label,
+        None => panic!("{id} was not drawn with text a screen reader reads"),
     }
 }
 

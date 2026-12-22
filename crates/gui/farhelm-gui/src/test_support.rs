@@ -647,14 +647,25 @@ pub(crate) fn terminal_focused(cx: &mut VisualTestContext) -> bool {
     })
 }
 
-/// The accessible name of what is drawn under element id `id` in a fresh [`frame`], or `None` when nothing with that id
-/// was drawn or it has no name. For a test that reads a line the app wrote (a refusal, a status, a host value drawn
-/// through a host sentence, whose name is its escaped text) or a control's label, by the id the view gave it.
+/// The text a screen reader gets for `node`: a plain label's accessible value, and every other role's accessible name.
+/// The accessibility library reads a `Role::Label` from its value alone, so a label with a name and no value is silent,
+/// and this returns `None` for it. Never fall back to the name there: tests that read names passed on notes and
+/// warnings no screen reader could read (R-R6TZG).
+pub(crate) fn spoken(node: &gpui::DriverNode) -> Option<&str> {
+    match node.role {
+        Some(gpui::Role::Label) => node.value.as_deref(),
+        _ => node.label.as_deref(),
+    }
+}
+
+/// The [`spoken`] text of what is drawn under element id `id` in a fresh [`frame`], or `None` when nothing with that id
+/// was drawn or a screen reader gets nothing from it. For a test that reads a line the app wrote (a refusal, a status, a
+/// host value drawn through a host sentence, whose text is escaped) or a control's label, by the id the view gave it.
 pub(crate) fn label(cx: &mut VisualTestContext, id: &str) -> Option<String> {
     frame(cx)
         .into_iter()
         .find(|node| node.element_id.as_deref() == Some(id))
-        .and_then(|node| node.label.map(|label| label.to_string()))
+        .and_then(|node| spoken(&node).map(str::to_owned))
 }
 
 /// The one command the fake helm received since its commands were last taken, which must be `method` on `path`: its
@@ -914,7 +925,7 @@ pub(crate) fn last_label(cx: &mut VisualTestContext, id: &str) -> Option<String>
             .driver_nodes()
             .iter()
             .find(|node| node.element_id.as_deref() == Some(id))
-            .and_then(|node| node.label.as_ref().map(|label| label.to_string()))
+            .and_then(|node| spoken(node).map(str::to_owned))
     })
 }
 
@@ -1352,10 +1363,39 @@ mod shared_helper_tests {
         );
     }
 
+    /// Why this matters: tests across the crate ask this helper what a user of a screen reader gets. When it read every
+    /// element's name, they passed on dozens of notes and warnings that no screen reader could read, because a plain
+    /// label is read from its value (R-R6TZG).
+    ///
+    /// Specified: a label whose value and name differ reads as its value; a label with no name reads as nothing, whatever
+    /// it draws; a button reads as its name; an id that was not drawn reads as nothing.
+    #[gpui::test]
+    fn label_reads_a_labels_value_and_any_other_roles_name(cx: &mut TestAppContext) {
+        use gpui::{Role, StatefulInteractiveElement as _};
+
+        let cx = open(cx, |_, _| {
+            div()
+                .child(
+                    div()
+                        .id("size")
+                        .role(Role::Label)
+                        .aria_label("Size")
+                        .aria_value("2 CPUs"),
+                )
+                .child(div().id("unnamed").role(Role::Label).child("drawn only"))
+                .child(div().id("allow").role(Role::Button).aria_label("Allow"))
+                .into_any_element()
+        });
+        assert_eq!(super::label(cx, "size").as_deref(), Some("2 CPUs"));
+        assert_eq!(super::label(cx, "unnamed"), None);
+        assert_eq!(super::label(cx, "allow").as_deref(), Some("Allow"));
+        assert_eq!(super::label(cx, "never-drawn"), None);
+    }
+
     /// Rename tests prove with this helper that a pushed change redrew what shows it by itself, so it must read the
     /// frame last drawn and never draw one: a helper that drew would let a view that missed the change pass.
-    /// Specified: a label drawn and then changed with no notification still reads as drawn until a frame is drawn,
-    /// after which it reads the new words; an id that was not drawn reads as `None`.
+    /// Specified: a status and a label drawn and then changed with no notification still read as drawn until a frame is
+    /// drawn, after which they read the new words, the label by its value; an id that was not drawn reads as `None`.
     #[gpui::test]
     fn last_label_reads_the_last_drawn_frame_without_drawing(cx: &mut TestAppContext) {
         use gpui::{Role, StatefulInteractiveElement as _};
@@ -1364,10 +1404,21 @@ mod shared_helper_tests {
         let drawn_words = words.clone();
         let cx = open(cx, move |_, _| {
             div()
-                .id("last-label-check")
-                .role(Role::Status)
-                .aria_label(drawn_words.get())
-                .size(px(20.))
+                .child(
+                    div()
+                        .id("last-label-check")
+                        .role(Role::Status)
+                        .aria_label(drawn_words.get())
+                        .size(px(20.)),
+                )
+                .child(
+                    div()
+                        .id("last-label-value")
+                        .role(Role::Label)
+                        .aria_label("the name, never read")
+                        .aria_value(drawn_words.get())
+                        .size(px(20.)),
+                )
                 .into_any_element()
         });
         assert_eq!(
@@ -1376,17 +1427,21 @@ mod shared_helper_tests {
             "the premise: a frame drew the first words, with the driver record on"
         );
         words.set("after");
-        assert_eq!(
-            super::last_label(cx, "last-label-check").as_deref(),
-            Some("before"),
-            "no frame was drawn since the change"
-        );
+        for id in ["last-label-check", "last-label-value"] {
+            assert_eq!(
+                super::last_label(cx, id).as_deref(),
+                Some("before"),
+                "{id}: no frame was drawn since the change"
+            );
+        }
         super::redraw(cx);
-        assert_eq!(
-            super::last_label(cx, "last-label-check").as_deref(),
-            Some("after"),
-            "the next frame's words"
-        );
+        for id in ["last-label-check", "last-label-value"] {
+            assert_eq!(
+                super::last_label(cx, id).as_deref(),
+                Some("after"),
+                "{id}: the next frame's words"
+            );
+        }
         assert_eq!(super::last_label(cx, "never-drawn"), None);
     }
 }

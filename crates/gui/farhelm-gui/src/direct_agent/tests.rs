@@ -25098,14 +25098,15 @@ impl Harness<'_> {
         self.painted().0.iter().any(|painted| painted == text)
     }
 
-    /// The accessibility role and name a fresh frame gives the element under `id`, as assistive technology sees it, or
-    /// `None` when nothing under `id` was drawn. GPUI exposes an element only when it has an id and a role, so a line
-    /// drawn as a bare string under an id reads as `Some((None, None))` here: drawn, but invisible to a screen reader.
+    /// The accessibility role a fresh frame gives the element under `id` and the text a screen reader gets for it
+    /// ([`test_support::spoken`]), or `None` when nothing under `id` was drawn. GPUI exposes an element only when it has an
+    /// id and a role, so a line drawn as a bare string under an id reads as `Some((None, None))` here: drawn, but
+    /// invisible to a screen reader.
     fn exposed(&mut self, id: &str) -> Option<(Option<gpui::Role>, Option<String>)> {
         test_support::frame(self.cx)
             .into_iter()
             .find(|node| node.element_id.as_deref() == Some(id))
-            .map(|node| (node.role, node.label.map(|label| label.to_string())))
+            .map(|node| (node.role, test_support::spoken(&node).map(str::to_owned)))
     }
 
     /// Every string a fresh frame paints inside the activity line, joined in draw order: what a sighted user reads
@@ -27273,7 +27274,7 @@ fn a_commands_status_is_named_folded_and_open(cx: &mut TestAppContext) {
             assert_eq!(
                 nodes
                     .iter()
-                    .filter(|node| node.label.as_deref() == Some(name))
+                    .filter(|node| test_support::spoken(node) == Some(name))
                     .map(|node| node.role)
                     .collect::<Vec<_>>(),
                 [Some(gpui::Role::Label)],
@@ -28318,14 +28319,14 @@ impl Harness<'_> {
         self.read(|_, cx| crate::ticker::clock_holders(id, cx))
     }
 
-    /// Each displayed time has a name a screen reader can query, on a label with its own ID. Also check the
+    /// Each displayed time has text a screen reader can query, on a label with its own ID. Also check the
     /// status names separately, since a second copy there would announce every tick.
     fn check_times(&mut self, expected: &[(&str, &str)]) {
         let nodes = test_support::frame(self.cx);
         let labels: Vec<_> = nodes
             .iter()
             .filter(|node| node.role == Some(gpui::Role::Label) && node.element_id.is_some())
-            .filter_map(|node| node.label.as_deref())
+            .filter_map(test_support::spoken)
             .collect();
         let painted: Vec<&str> = nodes
             .iter()

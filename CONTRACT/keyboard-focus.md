@@ -16,7 +16,8 @@ the test in R-8E0C9.
   rules and never override them.
 - R-R42A3: Where the UI and these rules differ, the rules are the intended behavior and the UI is behind (named gaps in
   detail).
-- R-R6TZG: Consent, warning and status text in the desktop app is available to assistive technology.
+- R-R6TZG: Consent, warning and status text in the desktop app is available to assistive technology (known gap: some
+  approval text, R-R42A3).
 
 **Who may move focus**
 
@@ -164,16 +165,24 @@ The known differences, each a known gap until fixed:
 - The dialogs R-K8WN2 names as not having the empty-space click rule yet.
 - Approval cards under a layer opened over the raised tunnel warning (R-1Q5TH, R-PB8A8): while such a layer is up, its
   veil covers the cards, so they are not usable.
+- Some approval text reaches no assistive technology (R-R6TZG). On an approval card: the "Agent request" badge, the
+  count of waiting requests, values that wrap or are drawn as a chip (names, titles, a link's URL, permission flags, and
+  choices such as the agent, the model or a template's permission mode; rows in Farhelm's fixed words and a launch's
+  Permissions row are exposed), the text inside the command, resume command, wrapper and prompt boxes (only each box's
+  label is exposed), the fixed notes, and the reason an answer was refused. In an agent's Add host request: who asks and
+  the details Add approves.
 
 enforced_by: review
 
 ### R-R6TZG: Consent, warning and status text reaches assistive technology
 
 All consent, warning and status text shown in the desktop app is exposed to assistive technology (screen readers and
-similar). The cited tests cover one instance each: a consent question's title as its accessible name, and a status line
-announced as a status. Every other surface is checked in review.
+similar). A plain label exposes its accessible name as its text unless it sets a value of its own, so a consent, warning
+or status label named only for its field does not expose what it shows. The cited tests cover that default and one
+instance each of a consent question's title as its accessible name and a status line announced as a status. Every other
+surface is checked in review. The UI is behind here for some approval text (R-R42A3).
 
-enforced_by:
+enforced_by: test:vendor/gpui-pre/tests/driver_record.rs::a_plain_label_exposes_its_name_unless_it_sets_a_value,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_title_that_names_a_host_value_is_drawn_and_named_escaped,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::only_the_headers_copy_of_a_wait_line_is_announced, review
 

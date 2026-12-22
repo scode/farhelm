@@ -1197,7 +1197,8 @@ fn new_row(
     let sentence = HostSentence::new("quick-switcher-new-text")
         .text("New session named \"")
         .host(&HostText::from_host(name))
-        .text("\"");
+        .text("\"")
+        .named_by_parent();
     let row = OptionRow::new(
         NEW_ROW_ID,
         sentence.accessible_name(),
@@ -1510,7 +1511,7 @@ fn quick_row(target: HostSentence, selected: bool, palette: &Palette) -> OptionR
                 .min_w_0()
                 .truncate()
                 .font_weight(FontWeight::MEDIUM)
-                .child(target),
+                .child(target.named_by_parent()),
         );
     let line = command_row_content(
         Some(row_marks::cell(

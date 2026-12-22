@@ -101,12 +101,12 @@ fn drawn(cx: &mut VisualTestContext, id: &str) -> bool {
         .any(|node| node.element_id.as_deref() == Some(id))
 }
 
-/// The accessible name of the element drawn with id `id`.
+/// What a screen reader gets for the element drawn with id `id` ([`test_support::spoken`]).
 fn label(cx: &mut VisualTestContext, id: &str) -> Option<String> {
     test_support::frame(cx)
         .into_iter()
         .find(|node| node.element_id.as_deref() == Some(id))
-        .and_then(|node| node.label.map(|label| label.to_string()))
+        .and_then(|node| test_support::spoken(&node).map(str::to_owned))
 }
 
 /// The look the check button was last drawn with.

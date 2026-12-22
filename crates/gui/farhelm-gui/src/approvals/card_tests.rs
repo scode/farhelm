@@ -1,7 +1,7 @@
 //! Tests of the expanded approval card's drawing: what it paints and names, that its answer buttons answer only their
 //! own request and only while not busy, that Copy copies the raw reference, that a refused answer's reason is
-//! announced, that a narrow card stacks its labels, and that it cuts the requester's title to one line with the whole
-//! title on hover.
+//! announced, that a narrow card stacks its labels, that it cuts the requester's title to one line with the whole title
+//! on hover, and that a screen reader gets who is asking and every row in Farhelm's own words.
 //!
 //! These matter because the card is all the user sees of an agent's request: a value painted as the app's words, a
 //! button named for the wrong host, a busy button that still answered, or a copy of the escaped spelling instead of
@@ -15,8 +15,10 @@ use std::rc::Rc;
 use farhelm_proto::approvals::{
     ApprovalAction, ApprovalAnswer, ApprovalSession, LaunchVerb, PendingApproval,
 };
+use farhelm_proto::launcher::TemplateFields;
 use farhelm_proto::{
-    CommandLaunch, LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch, SessionRef,
+    CommandLaunch, LaunchHarness, LaunchPermission, LaunchSelection, Place, SessionLaunch,
+    SessionRef,
 };
 use gpui::{
     DriverNode, DriverText, IntoElement as _, Modifiers, Role, TestAppContext, VisualTestContext,
@@ -24,7 +26,7 @@ use gpui::{
 };
 
 use super::card::{CardState, NARROW_WIDTH, card};
-use super::model::{Card, TRUSTED_WORKSPACE, TunnelOffer};
+use super::model::{Card, Fact, TRUSTED_WORKSPACE, TunnelOffer, facts, sentence_case};
 use crate::host_text::HostText;
 use crate::host_text::tests::paints_isolated;
 use crate::layers;
@@ -153,7 +155,8 @@ fn node<'a>(nodes: &'a [DriverNode], id: &str) -> &'a DriverNode {
         .unwrap_or_else(|| panic!("{id} was not drawn"))
 }
 
-/// One-line facts must expose the full text both by name and through the value Linux reads aloud.
+/// A drawn fact is one label named `expected`, the row's label and all its words, and a screen reader reads the same
+/// text, which it takes from the value.
 pub(super) fn assert_fact_label(nodes: &[DriverNode], expected: &str) {
     let label = nodes
         .iter()
@@ -162,8 +165,8 @@ pub(super) fn assert_fact_label(nodes: &[DriverNode], expected: &str) {
     assert_eq!(label.value.as_deref(), Some(expected));
 }
 
-/// The accessible names of the card's answer buttons, in drawing order. Only the buttons themselves: a label naming a
-/// host is a sentence inside its button, with an accessible name of its own.
+/// The accessible names of the card's answer buttons, in drawing order. Where an answer names a host, the sentence drawn
+/// inside the button gives the button this name and has none of its own.
 fn answer_names(nodes: &[DriverNode]) -> Vec<String> {
     nodes
         .iter()
@@ -174,6 +177,37 @@ fn answer_names(nodes: &[DriverNode]) -> Vec<String> {
                 .is_some_and(|id| id.starts_with("approval-req-1-answer-"))
         })
         .filter_map(|node| node.label.as_ref().map(ToString::to_string))
+        .collect()
+}
+
+/// The recorded nodes of `approval`'s card, wide and unanswered, in a window of its own.
+fn drawn_nodes(cx: &mut TestAppContext, approval: PendingApproval) -> Vec<DriverNode> {
+    let drawn = Rc::new(RefCell::new(Drawn {
+        approval,
+        width: 660.,
+        busy: false,
+        refusal: None,
+        pressed: Rc::default(),
+    }));
+    frame(open(cx, drawn))
+}
+
+/// What a screen reader must get for each of `action`'s rows that hold Farhelm's own words.
+///
+/// The match has no wildcard on purpose: a new kind of row does not compile here until someone says whether it holds
+/// Farhelm's words, so it cannot be left silent unnoticed.
+fn own_words(action: &ApprovalAction) -> Vec<String> {
+    facts(action)
+        .iter()
+        .filter_map(|fact| match fact {
+            Fact::Words(_, words) => Some(format!("{}: {}", fact.label(), sentence_case(words))),
+            // Host values and identities, and the Permissions row, whose label other tests check.
+            Fact::Value(..)
+            | Fact::Box(..)
+            | Fact::Identity(..)
+            | Fact::CopyIdentity(..)
+            | Fact::Permission(_) => None,
+        })
         .collect()
 }
 
@@ -384,7 +418,8 @@ fn host_names_on_the_card_are_escaped_host_text(cx: &mut TestAppContext) {
 }
 
 /// A requester whose title the helm does not know still has its From line read sensibly: the old card's "title unknown"
-/// stand-in, named "From session" as the old span was, so a screen reader hears what the words stand in for.
+/// stand-in, with no quotation marks on screen or in its name, "From session: title unknown", because these are
+/// Farhelm's words and not a title.
 #[gpui::test]
 fn an_untitled_requester_reads_as_title_unknown(cx: &mut TestAppContext) {
     let mut approval = launch("build");
@@ -400,11 +435,119 @@ fn an_untitled_requester_reads_as_title_unknown(cx: &mut TestAppContext) {
     let nodes = frame(cx);
     let title = node(&nodes, "approval-req-1-from-title");
     assert_eq!(title.role, Some(Role::Label));
-    assert_eq!(title.label.as_deref(), Some("From session"));
+    assert_eq!(
+        test_support::spoken(title),
+        Some("From session: title unknown")
+    );
     assert_eq!(
         painted(&nodes, "approval-req-1-from-title"),
         ["title unknown"]
     );
+}
+
+/// Why this matters: who is asking decides whether to allow it (R-FAE6X). The From line's labels used to be named only
+/// "From host" and "From session", so a screen reader got the fields and not the answers. The title is text an agent
+/// controls (R-V4DS0): one that reads "title unknown", or reorders the line around it, must not pass for Farhelm's own
+/// words.
+///
+/// Specified: with a right-to-left override in both, the host's label reads "From host: " and the escaped host, and the
+/// title's reads "From session: " and the escaped title in quotation marks. A session titled "title unknown" reads with
+/// the quotation marks too, unlike one whose title is not known.
+#[gpui::test]
+fn the_from_line_reads_out_the_host_and_the_quoted_title(cx: &mut TestAppContext) {
+    let mut approval = launch("bu\u{202E}ild");
+    approval.session.title = Some("ask\u{202E}er".to_owned());
+    let nodes = drawn_nodes(cx, approval);
+    let read = |nodes: &[DriverNode], part: &str| {
+        let part = node(nodes, &format!("approval-req-1-from-{part}"));
+        assert_eq!(part.role, Some(Role::Label));
+        test_support::spoken(part).map(str::to_owned)
+    };
+    assert_eq!(
+        read(&nodes, "host").as_deref(),
+        Some("From host: bu<U+202E>ild")
+    );
+    assert_eq!(
+        read(&nodes, "title").as_deref(),
+        Some("From session: “ask<U+202E>er”")
+    );
+
+    let mut titled = launch("build");
+    titled.session.title = Some("title unknown".to_owned());
+    assert_eq!(
+        read(&drawn_nodes(cx, titled), "title").as_deref(),
+        Some("From session: “title unknown”")
+    );
+    let mut untitled = launch("build");
+    untitled.session.title = None;
+    assert_eq!(
+        read(&drawn_nodes(cx, untitled), "title").as_deref(),
+        Some("From session: title unknown")
+    );
+}
+
+/// Why this matters: the card for a new sandbox is the only place an agent's sandbox is confirmed (R-VC2HW), and what
+/// Allow costs is in rows of Farhelm's own words. They were drawn as bare strings, which are in no accessibility tree, so
+/// someone using a screen reader could allow it without learning that it bills (R-R6TZG). Template cards run through the
+/// same check because only they draw such a row as a chip, which is a separate path.
+///
+/// Specified: on the card for a new Tensorlake sandbox and on one that writes a template claiming YOLO, every row the
+/// model gives in Farhelm's own words is a label that reads "<label>: <words>", the words as drawn. The sandbox card's
+/// "What this does" sentence and the template card's "Claimed YOLO: Yes" are also checked as literal text, so the check
+/// does not rest on the model alone.
+#[gpui::test]
+fn every_row_in_farhelms_own_words_is_read_with_its_label(cx: &mut TestAppContext) {
+    let sandbox = ApprovalAction::LaunchEnvironment {
+        verb: LaunchVerb::Create,
+        recipe: "dev".to_owned(),
+        place: Place::TensorlakeAccount,
+        place_name: None,
+        cwd: "~".to_owned(),
+        repo: None,
+        title: None,
+        launch: SessionLaunch::Command(CommandLaunch {
+            custom_agent: None,
+            command: "agent --go".to_owned(),
+            yolo: false,
+            agent: None,
+            resume: None,
+        }),
+        source: None,
+        prompt: None,
+    };
+    let template = ApprovalAction::TemplateWrite {
+        name: "quick fix".to_owned(),
+        replaces_existing: false,
+        fields: TemplateFields {
+            command: Some("agent --go".to_owned()),
+            yolo: Some(true),
+            ..TemplateFields::default()
+        },
+        host_name: None,
+    };
+    for (action, literal) in [
+        (
+            sandbox,
+            "What this does: Allow creates a new Tensorlake sandbox for this session. It bills while running; Suspend \
+             stops CPU and memory billing, and deleting its last session removes the sandbox and its files.",
+        ),
+        (template, "Claimed YOLO: Yes"),
+    ] {
+        let own_words = own_words(&action);
+        assert!(
+            !own_words.is_empty(),
+            "the premise: the card has rows in Farhelm's own words"
+        );
+        let approval = PendingApproval {
+            action,
+            ..launch("build")
+        };
+        let nodes = drawn_nodes(cx, approval);
+        for row in &own_words {
+            assert_fact_label(&nodes, row);
+        }
+        assert_fact_label(&nodes, literal);
+    }
 }
 
 /// A host removal's card paints the model's notes, in order, after its facts, and offers only Allow and Deny (R-P0GA9:
