@@ -4,8 +4,10 @@
 //!
 //! [`presented_switch`] is the guard under that switch, and under every other Settings switch that saves the moment it
 //! is pressed over a value someone else can change: the choices on the preference row, tunnel consent and Tensorlake's
-//! create-without-asking. A press on one of them acts on the value the user was shown or on nothing (R-G9KB0, R-DT3YT,
-//! R-TS3VJ). Checkboxes that only edit a form are not drawn with it, since nothing is sent until Save.
+//! create-without-asking. A host's own settings ([`crate::hosts::settings`]) use it for the same reason, for the host's
+//! permissions and its Tailscale switch. A press on one of them acts on the value the user was shown or on nothing
+//! (R-G9KB0, R-DT3YT, R-TS3VJ). Checkboxes that only edit a form are not drawn with it, since nothing is sent until
+//! Save.
 //!
 //! The section reads the switch's route when it is first shown in an opening, and the switch is unavailable rather
 //! than shown off until that read answers (R-FPC4P: a failed settings read never counts as an off switch). A flip saves
@@ -14,7 +16,7 @@
 //! helm's reason under the switch ([`failure`]). Nothing is retried or read back.
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
-use gpui::{App, Div, ElementId, Stateful, Window};
+use gpui::{App, Div, ElementId, SharedString, Stateful, Window};
 
 use super::choices;
 use crate::components::{Checkbox, HoverHelp, Role};
@@ -139,19 +141,22 @@ impl Configured {
     }
 }
 
-/// A Settings switch showing `value` (`None` while it is unavailable, drawn off) whose press asks for the opposite of
-/// what the user was shown, or does nothing if this value has not been on screen yet.
+/// A switch that saves at once, in Settings or in a host's settings. It shows `value` (`None` while it is unavailable,
+/// drawn off), and a press asks for the opposite of what the user was shown, or does nothing if this value has not been
+/// on screen yet.
 ///
 /// The plain [`Checkbox`] is not enough for a switch that saves at once. GPUI redraws a changed window before it
 /// dispatches a key, so when a save is refused, a save is acknowledged or another client changes the value, Space can
 /// reach a switch that already holds the new value while the user still looks at the old one. Inverting the new value
 /// would then send the opposite of what they asked for, such as turning a billing or confirmation opt-out back on. A
-/// press refused this way is not replayed; the user presses again once the new value shows.
+/// press refused this way is not replayed; the user presses again once the new value shows. That is judged when the
+/// press completes: a click runs on its release, so a mouse press that began on the old value and is released once the
+/// new one is on screen asks for the opposite of the new one.
 ///
 /// How an unavailable switch looks and announces itself is left to the caller ([`Checkbox::value_unknown`] or
 /// [`Checkbox::disabled`]). Call it once per `id` in a frame, since the snapshot is kept under `id`.
-pub(super) fn presented_switch(
-    id: &'static str,
+pub(crate) fn presented_switch(
+    id: impl Into<SharedString>,
     label: &'static str,
     tooltip: &'static str,
     value: Option<bool>,
@@ -159,7 +164,8 @@ pub(super) fn presented_switch(
     window: &mut Window,
     cx: &mut App,
 ) -> Checkbox {
-    let frame = window.use_keyed_state((ElementId::from(id), "presented"), cx, |_, _| {
+    let id = id.into();
+    let frame = window.use_keyed_state((ElementId::from(id.clone()), "presented"), cx, |_, _| {
         ActionFrame::default()
     });
     // An unavailable switch captures no action, so a press does nothing even if a caller forgets to disable it.
