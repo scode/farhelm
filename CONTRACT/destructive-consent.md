@@ -17,7 +17,7 @@ bulk bar and marks in the session-list part.
 
 - R-MSEN9: A destructive confirmation authorizes only what the prompt on screen at the click said; a skipped prompt
   authorizes only the state the screen showed (exceptions: R-A4QZ1, R-M5PQW, verified unreachable leftover agent runs on
-  Delete or Replace, R-9BG71, and accepted same-text failed-run re-arming in R-2PHC8).
+  Delete or Replace, R-9BG71, and accepted same-text failed-run re-arming in R-G7ACS and R-2PHC8).
 - R-9BG71: Destructive requests carry the shown state as a precondition (verified no-tabs on Delete/Replace showing no
   tabs; same failed run on Stop/Delete/Replace for non-ended direct Errors), enforced in bulk and with confirmations
   skipped; Delete/Replace ended-agent and failed-run preconditions cover the displayed run (and unconfirmed launches)
@@ -64,8 +64,9 @@ bulk bar and marks in the session-list part.
   confirmation and each dispatch. Skipped rows stay marked and explain why even with confirmations off. Rows name the
   agent and tabs ended and any container left running. Each target shown with no tabs carries a separate no-tabs
   precondition.
-- R-G7ACS: Confirm only the identities and effects shown. Changes reword in place and never dispatch. A question can
-  lose targets but never gain them, and closes when none remain.
+- R-G7ACS: Confirm only the identities and effects shown (accepted same-text failed-run re-arming gap in detail).
+  Changes reword in place and never dispatch. A question can lose targets but never gain them, and closes when none
+  remain.
 - R-WDCMN: Cancel, Close and Escape dismiss the bulk question without clearing marks; after confirmation, focus returns
   to the marked count.
 - R-849X5: Pending launches and actions on other sessions do not lock the bulk buttons; each action still refuses its
@@ -88,12 +89,12 @@ was asked about, and configuration import (which authorizes only the exact inspe
 Close applies only to the tab its question named, or with the question skipped, to the tab on screen at the click
 (R-453WA, R-M0DN7). It includes a prompt that rewords itself while it is open because the session changed underneath it:
 the answer applies to the wording on screen at the click, never to a state the user was not shown (except for the
-accepted 1-frame same-text failed-run re-arming gap in an open Replace with launcher before submission, R-2PHC8). When
-Skip session confirmations skips a prompt, the click authorizes only the state the screen showed, under the same guards
-(R-9BG71). The exceptions are leftover background jobs after the main program exited (R-A4QZ1), processes that ignored
-hangup after the session read as ended (`CONTRACT/process-cleanup.md`, R-M5PQW), and verified unreachable leftover agent
-runs (earlier or half-started runs, or a run whose runtime was lost, not held by the displayed session) stopped by
-Delete or Replace (R-9BG71).
+accepted 1-frame same-text failed-run re-arming gaps in open bulk modals, R-G7ACS, and in an open Replace with launcher
+before submission, R-2PHC8). When Skip session confirmations skips a prompt, the click authorizes only the state the
+screen showed, under the same guards (R-9BG71). The exceptions are leftover background jobs after the main program
+exited (R-A4QZ1), processes that ignored hangup after the session read as ended (`CONTRACT/process-cleanup.md`,
+R-M5PQW), and verified unreachable leftover agent runs (earlier or half-started runs, or a run whose runtime was lost,
+not held by the displayed session) stopped by Delete or Replace (R-9BG71).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_confirmation_acts_only_on_what_it_showed,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,
@@ -327,6 +328,10 @@ targets, accept an old answer after a reword or dispatch on fact or preference c
 Reword in place on target changes. For environments retain fetched activity and reword on host, phase, launch refusal,
 warning or skip changes. Freeze Stop guards at press and reword. Tab, failed-run or ended-agent changes need a new
 answer even if wording matches. Withhold a host losing a Stop at Confirm. Close without sending when no host remains.
+
+Accepted gap: an open bulk Stop, Delete, or Stop and suspend question follows a newer failed run. If it failed with the
+same error text, nothing visible changes, yet Confirm covers it once a reworded frame is on screen (R-45WFZ). Why: open
+bulk questions reword in place the same way for every target change.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_reword_replaces_the_failed_run,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_question_narrows_and_closes_without_regaining_hosts,

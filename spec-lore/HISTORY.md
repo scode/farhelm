@@ -548,6 +548,12 @@ retired: R-CVE73
   Before, the question silently moved to the newer run under identical warning words. The same decision accepts that the
   open launcher keeps following the listing until it is submitted, the newer run included, and R-MSEN9 names that as an
   exception (R-4DGJ9); source: triage outcome `trailing-replace-with-silently-rebinds-failed-run.md`, question 4.
+- 2026-12-22 (R-G7ACS, R-MSEN9): in the same answer the maintainer chose to keep rewording open bulk Stop, Delete, and
+  Stop and suspend questions in place when a target's failed run changes, and to accept that Confirm re-arms for the
+  newer run after one shown frame even when the error text is the same. The review finding had suggested keeping the run
+  the question opened with, so that a newer one is refused, or showing the change. R-MSEN9 names the gap as an exception
+  (R-4DGJ9); source: triage outcome `trailing-bulk-modal-silently-switches-failed-run.md`, question 4, which said "bulk
+  modals"; the `bulk-modal-failed-run-spec` plan names the three.
 
 ## Keyboard focus rulebook
 

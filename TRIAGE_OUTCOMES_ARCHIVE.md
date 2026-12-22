@@ -60181,3 +60181,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   suppress auto-Enter.
 - Execution: Fixed as decided. Change `tqpxwwzp`, bookmark `plan/terminal-voice-drain-guard/01-voice-drain-guard`,
   [#5948](https://github.com/scode/farhelm/pull/5948/changes).
+
+## trailing-bulk-modal-silently-switches-failed-run.md
+
+- Outcome: `fix spec`
+- Assessment: Confirmed on `main` (`649b5362`) by source inspection. `SessionList::reconcile_bulk_question`
+  (`crates/gui/farhelm-gui/src/session_list/bulk.rs:1441-1467`) rewords an open bulk Stop/Delete modal in place when
+  `failed_run` changes, re-arming Confirm after one presented frame (~16 ms) even when the visible error wording is
+  unchanged (already asserted by `bulk_tests.rs:1043-1071`). Current rules (`R-G7ACS`, `R-5939G`, `R-45WFZ`) describe
+  the mechanism without stating an explicit accepted gap and rationale for identical-text re-arming.
+- Decision: Maintainer chose "Freeze Replace with's YOLO/hook prompt to match plain Replace (#9); document live
+  rewording in bulk modals (#10)" on Q4 (`fix spec` for this item): keep live in-place rewording in bulk modals and
+  explicitly document the 1-frame same-text re-arming behavior and rationale as an accepted gap in the spec.
+- Completion criteria: Update `CONTRACT/destructive-consent.md` (`R-G7ACS`) and
+  `crates/gui/farhelm-gui/src/session_list/CONTRACT.md` (`R-5939G`) to explicitly state as an accepted gap (with
+  rationale) that live in-place rewording of an open bulk modal re-arms Confirm after one presented frame even when a
+  newer failed run produces identical error text.
+- Execution: Fixed as decided. Change `lmklkmvs`, bookmark
+  `plan/bulk-modal-failed-run-spec/01-bulk-modal-failed-run-spec`,
+  [#5952](https://github.com/scode/farhelm/pull/5952/changes).

@@ -54,6 +54,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   host-provisioning-and-creds-ui
 - 2026-12-19 (R-EQYJ5, R-JPHQX): the maintainer extended the Tunnels failed problem row to connected ordinary SSH hosts.
   A blocking connection phase still takes precedence. Source: `ssh-host-outbound-tunnels`, decision 6.
+- 2026-12-22 (R-5939G): the maintainer accepted that an open bulk Stop, Delete, or Stop and suspend question follows a
+  newer failed run, re-arming Confirm after one shown frame even when the error text is the same (R-G7ACS has the
+  decision); source: triage outcome `trailing-bulk-modal-silently-switches-failed-run.md`, question 4, which said "bulk
+  modals"; the `bulk-modal-failed-run-spec` plan names the three.
 
 ## Rule moves
 
