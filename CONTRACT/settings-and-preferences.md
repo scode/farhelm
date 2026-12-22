@@ -72,7 +72,7 @@ error rule and its full list of best-effort exceptions are in the global part.
 - R-BD379: Cmd+F (Mac) or Ctrl+F (Linux) moves focus to Settings search, except where a Linux text field uses Ctrl+F to
   move its caret.
 - R-2KR14: A click or Enter on a search result opens it and reveals its control, or the top of its section for a choice
-  group or help entry (result cards and marking in detail).
+  group, a help entry or a control that is unavailable at that moment (result cards and marking in detail).
 - R-X1F3D: Escape in the Settings search field clears the query before it closes the dialog.
 
 **Saving and closing**
@@ -104,8 +104,8 @@ error rule and its full list of best-effort exceptions are in the global part.
 
 - R-5YFKT: Settings → Export & import saves this helm's configuration to a file and replaces it from one, to move to
   another machine. Credentials require an unencrypted opt-in and ordinary SSH host outbound tunnels a separate opt-in
-  (defaults and warnings in detail). Only same-version imports are guaranteed, and an import whose outcome is unknown is
-  reported as one that may have replaced the configuration.
+  (defaults, locking and warnings in detail). Only same-version imports are guaranteed, and an import whose outcome is
+  unknown is reported as one that may have replaced the configuration.
 - R-818J3: An import is refused while a Settings save, Test, Clear or Delete a close waits for, a leftover list's Delete
   question or Delete, a launch or a host-registry change is in flight, a launch is refused while an import is out, a
   path that is not valid UTF-8 is refused before sending, and a blocker only a deletion clears withholds the confirming
@@ -354,10 +354,15 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::ctrl_f_keeps_focus_in_a_setti
 The results are grouped in cards by section, with matching words emphasized and the current result marked with the
 selection fill.
 
+A control that is unavailable when its result is chosen (a switch or select still loading, an export opt-in locked under
+R-5YFKT) can't take focus, so the result shows the top of its section and focus stays in the search field. A switch or
+select that becomes available before the user does anything else then takes focus. A locked export opt-in doesn't.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/search/tests.rs::search_skips_hidden_sections_and_enters_the_selected_switch,
 test:crates/gui/farhelm-gui/src/settings/search/tests.rs::idle_auto_suspend_search_reveals_the_picker,
 test:crates/gui/farhelm-gui/src/settings/search/tests.rs::a_top_result_reveals_the_start_of_the_current_scrolled_page,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::searching_for_a_locked_opt_in_shows_it_without_moving_focus_later,
 review
 
 ### R-X1F3D: Escape in search
@@ -479,7 +484,8 @@ same-version imports are guaranteed.
 Beside the credentials choice, **Include SSH host outbound tunnels** starts unchecked each time Settings opens. Explain
 that once the imported SSH hosts connect, they can reach those local services on the new machine. The explanation is
 accessible (R-R6TZG) and Settings search finds the option (R-JTDBW). Export uses both choices as shown when clicked
-(R-DT3YT).
+(R-DT3YT), and both opt-in checkboxes are disabled while a Save or Open panel, an export, an inspection, or an import is
+active on the page.
 
 **Import configuration…** has the helm inspect a file from the Open panel and asks first (R-D49ES), starting on Cancel
 (R-4PAGG). Its confirming answer is **Replace configuration**, or, when another version wrote the file, **Import
@@ -499,6 +505,11 @@ test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_that_may_h
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_credentials_checkbox_starts_unchecked_each_time_settings_opens,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::ssh_tunnel_export_requires_a_presented_opt_in,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_tunnel_checkbox_starts_unchecked_each_time_settings_opens,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_export_opt_ins_are_locked_from_the_save_panel_until_the_export_ends,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_export_opt_ins_are_locked_while_an_import_file_is_picked_and_inspected,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_opt_in_clicked_before_the_export_press_is_drawn_does_not_change,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_opt_in_unchecked_right_before_export_shows_what_the_export_carries,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::searching_for_a_locked_opt_in_shows_it_without_moving_focus_later,
 review
 
 ### R-818J3: What refuses a configuration import

@@ -1338,6 +1338,12 @@ retired: R-M5WZD
   dynamically listed built-in agent names outside Agents so those lists can't outrank an agent's own page. The waiting
   switch takes its synonyms (`questions`, `approvals`, `folder-trust`, `prompts`) from the built-ins'
   `WaitingAlertSupport`.
+- 2026-12-22 (R-5YFKT): the maintainer confirmed that both export opt-ins, credentials and SSH host tunnels, are locked
+  while the Save panel is open or an export is out. They used to stay enabled on purpose, with a change applying to the
+  next export. On macOS the Save panel leaves Settings usable, so unchecking credentials there hid the "Not encrypted."
+  banner while Save still wrote every saved credential in the clear. The `config-export-lock-opt-in-checkboxes` plan
+  extended the lock to an import's Open panel, inspection and import, since the page does one thing at a time. Source:
+  triage outcome `trailing-config-export-uncheck-creds-while-save-open.md`, Q8.
 
 ## Desktop app chrome
 

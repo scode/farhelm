@@ -60683,3 +60683,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `oxqylrnp`, bookmark
   `plan/import-colliding-ssh-host-clear-trust/01-colliding-ssh-host-trust`,
   [#5972](https://github.com/scode/farhelm/pull/5972/changes).
+
+## trailing-config-export-uncheck-creds-while-save-open.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on `main` (`649b5362`) by source inspection, now covering both
+  `"Include credentials (unencrypted)"` and `"Include SSH host outbound tunnels"`
+  (`crates/gui/farhelm-gui/src/settings/transfer.rs:1126-1197, 274-345`). Because `NSSavePanel` on macOS is modeless,
+  unchecking either opt-in while the Save panel is open hides the red `"Not encrypted."` banner yet clicking Save still
+  exports all saved credentials in plaintext (or includes tunnels) from the pre-panel capture.
+- Decision: Maintainer chose "Fix both trust boundaries" on Q8 (`fix spec+code` for this item): disable both export
+  opt-in checkboxes while the Save panel or export transfer is active, and update `R-5YFKT` to state that both opt-ins
+  are locked while export is in flight.
+- Completion criteria: Pass `.disabled(self.busy())` to both `CREDENTIALS_ID` and `TUNNELS_ID` checkboxes in
+  `Transfer::export_card` (`crates/gui/farhelm-gui/src/settings/transfer.rs`), update the `Transfer::export` doc comment
+  and `CONTRACT/settings-and-preferences.md` (`R-5YFKT`) so both opt-in choices are locked while picking a destination
+  or exporting, and add a GPUI regression test in `transfer_tests.rs`.
+- Execution: Fixed as decided. Change `qntzvvxk`, bookmark
+  `plan/config-export-lock-opt-in-checkboxes/01-export-lock-checkboxes`,
+  [#5984](https://github.com/scode/farhelm/pull/5984/changes).
