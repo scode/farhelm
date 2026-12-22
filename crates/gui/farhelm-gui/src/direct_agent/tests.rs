@@ -23895,7 +23895,7 @@ fn the_startup_state_and_catch_up_line_reach_assistive_technology(cx: &mut TestA
     );
     let drawn = h.activity_painted();
     assert!(
-        drawn.starts_with("● Working · plan 1/2 ") && drawn.contains(':'),
+        drawn.starts_with(&moving("Working · plan 1/2 ")) && drawn.contains(':'),
         "the premise: elapsed time follows the operation and plan: {drawn:?}"
     );
     advance(h.cx, Duration::from_secs(2));
@@ -24054,7 +24054,11 @@ fn the_activity_line_reserves_room_for_the_count_clock_and_plan() {
         });
         let ordinary =
             crate::session_list::tests::texts_within(&test_support::frame(h.cx), ACTIVITY_LINE_ID);
-        assert!(ordinary.iter().any(|line| line.text.starts_with("● read")));
+        assert!(
+            ordinary
+                .iter()
+                .any(|line| line.text.starts_with(&moving("read")))
+        );
         let tail = ordinary
             .iter()
             .find(|line| line.text.contains("(+1 more)"))
@@ -24090,7 +24094,7 @@ fn the_activity_line_reserves_room_for_the_count_clock_and_plan() {
         assert!(suffix.visible_bounds.size.width + px(0.5) >= suffix.bounds.size.width);
         let action = texts
             .iter()
-            .find(|line| line.text.starts_with("● rea"))
+            .find(|line| line.text.starts_with(&moving("rea")))
             .unwrap();
         assert!(action.visible_bounds.right() <= suffix.bounds.left() + px(1.));
         assert_eq!(action.bounds.top(), suffix.bounds.top());
@@ -24103,7 +24107,10 @@ fn the_activity_line_reserves_room_for_the_count_clock_and_plan() {
         });
         let wide =
             crate::session_list::tests::texts_within(&test_support::frame(h.cx), ACTIVITY_LINE_ID);
-        assert!(wide.iter().any(|line| line.text.starts_with("● read")));
+        assert!(
+            wide.iter()
+                .any(|line| line.text.starts_with(&moving("read")))
+        );
         let restored = wide
             .iter()
             .find(|line| line.text.contains("(+1 more)"))
@@ -24199,9 +24206,426 @@ fn the_activity_line_reads_ready_before_and_after_a_turn(cx: &mut TestAppContext
     h.send(user_prompt("hello"));
     h.send(turn_one_started());
     let activity = h.activity_painted();
-    assert!(activity.starts_with("● Working"), "{activity:?}");
+    assert!(activity.starts_with(&moving("Working")), "{activity:?}");
     h.send(turn_one_done());
     assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+}
+
+// ---- The activity line's motion --------------------------------------------------------------------------------------
+
+/// The activity line as a sighted user reads it the moment it starts moving: the dots at their first step, then
+/// `words`.
+fn moving(words: &str) -> String {
+    format!("{} {words}", super::view::DOTS[0])
+}
+
+impl Harness<'_> {
+    /// Whether the view holds an animation handle after a fresh frame, which is what settles it.
+    fn animates(&mut self) -> bool {
+        self.present();
+        self.read(|view, _| view.holds_spinner())
+    }
+
+    /// A warning, an error or another notice of `kind`, live.
+    fn notice(&mut self, kind: NoticeKind) {
+        self.send(DirectAgentOutput::Notice {
+            kind,
+            text: "Something the host says".into(),
+        });
+    }
+}
+
+/// Why: R-P2FZ3 and R-F20D9. Between Enter and the agent's first sign of life the pane looked idle, so the user could
+/// not tell whether the prompt had gone. The hand-off to the turn must not flash `● Ready` either.
+///
+/// Spec: with an idle ready agent, the frame after Enter reads `Sending` beside the moving dots, named `Sending`, with
+/// no clock running. The prompt's echo changes nothing. The turn's start makes it the turn's own work, still moving. A
+/// second prompt sent while the turn runs, which the host then queues, changes neither the words nor the clock, and
+/// the turn's end reads `● Ready` and drops the animation. (An agent that takes prompts mid-turn is
+/// `a_prompt_sent_mid_turn_hands_over_without_standing_still`.)
+#[gpui::test]
+fn a_prompt_to_an_idle_agent_reads_sending_until_its_turn_starts(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.pin_timing();
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert!(!h.animates(), "the premise: an idle line stands still");
+    h.submit("hello");
+    assert_eq!(h.sent(), [send_prompt("hello")]);
+    assert_eq!(h.activity_painted(), moving("Sending"));
+    assert_eq!(
+        h.exposed(ACTIVITY_LINE_ID),
+        Some((Some(gpui::Role::Label), Some("Sending".to_owned())))
+    );
+    assert!(h.animates());
+    assert_eq!(h.clock_handles(), (0, 0));
+    h.send(user_prompt("hello"));
+    assert!(
+        h.in_flight().is_empty(),
+        "the premise: the echo settled the prompt"
+    );
+    assert_eq!(h.activity_painted(), moving("Sending"));
+    h.send(turn_one_started());
+    let working = h.activity_painted();
+    assert!(working.starts_with(&moving("Working")), "{working:?}");
+    assert!(h.animates());
+
+    h.submit("next");
+    assert_eq!(h.read(|view, _| view.bound_for_queue()), [true]);
+    assert_eq!(h.activity_painted(), working);
+    h.send(queue_updated(&["next"], 1));
+    assert_eq!(h.activity_painted(), working);
+    h.send(queue_updated(&[], 2));
+    h.send(turn_one_done());
+    assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+    assert!(!h.animates());
+}
+
+/// Why: R-F20D9. An agent that takes prompts mid-turn has one on its way while a turn runs, and the running work says
+/// more than `Sending` does. The host then ends the old turn just before the new one, and the line must not come to
+/// rest in between.
+///
+/// Spec: with a turn running, a prompt such an agent takes at once changes neither the words nor the clock. After the
+/// old turn's end and the prompt's echo the line reads `Sending`, and after the new start `Working`, moving at every
+/// step.
+#[gpui::test]
+fn a_prompt_sent_mid_turn_hands_over_without_standing_still(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let now = h.pin_timing();
+    let turn = ActiveTurn {
+        turn: 1,
+        started_at_ms: now - 10_000,
+        uncertain: false,
+    };
+    h.attach(taking_prompts_mid_turn(snapshot(
+        Vec::new(),
+        Some(turn),
+        Vec::new(),
+    )));
+    h.choose();
+    let working = h.activity_painted();
+    assert!(working.starts_with(&moving("Working")), "{working:?}");
+    assert!(working.contains("0:10"), "the premise: {working:?}");
+    h.submit("steer");
+    assert_eq!(h.sent(), [send_prompt("steer")]);
+    assert_eq!(
+        h.read(|view, _| view.bound_for_queue()),
+        [false],
+        "the premise: on its way to the agent"
+    );
+    assert_eq!(h.activity_painted(), working);
+    assert!(h.animates());
+    h.send(turn_one_done());
+    assert_eq!(h.activity_painted(), moving("Sending"));
+    assert!(h.animates());
+    h.send(user_prompt("steer"));
+    assert!(h.in_flight().is_empty(), "the premise: settled");
+    assert_eq!(h.activity_painted(), moving("Sending"));
+    assert!(h.animates());
+    h.send(DirectAgentOutput::TurnStarted {
+        turn: 2,
+        started_at_ms: now,
+    });
+    assert!(h.activity_painted().starts_with(&moving("Working")));
+    assert!(h.animates());
+}
+
+/// Why: R-F20D9. A prompt another window sends to this session starts a turn here too, and its echo is the first this
+/// view hears of it.
+///
+/// Spec: with an idle ready agent, a prompt this view never sent reads `Sending` from its echo to its turn's start.
+#[gpui::test]
+fn another_viewers_prompt_reads_sending_from_its_echo(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.send(user_prompt("from elsewhere"));
+    assert!(h.in_flight().is_empty());
+    assert_eq!(h.activity_painted(), moving("Sending"));
+    assert!(h.animates());
+    h.send(turn_one_started());
+    assert!(h.activity_painted().starts_with(&moving("Working")));
+}
+
+/// Why: R-A70GF and R-F20D9. The host refuses a prompt with a warning that names none, so without this the line would
+/// say `Sending` and keep moving over a prompt nothing is happening to. The warning proves nothing about the prompt,
+/// though, so everything else that waits for its fate has to stay as it was.
+///
+/// Spec: with a prompt on its way to an idle agent, a live warning, an error and a lost-output notice each make the
+/// line `● Ready` with no animation held. The `sending…` row stays, and Escape and Ctrl+C each still interrupt the
+/// turn the prompt may be about to start, as they do before the warning. An informational notice and checkout output
+/// leave the line saying `Sending`.
+#[gpui::test]
+fn a_warning_ends_sending_and_leaves_the_prompt_unsettled(cx: &mut TestAppContext) {
+    let ends = [
+        (NoticeKind::Warning, true),
+        (NoticeKind::Error, true),
+        (NoticeKind::OutputLost, true),
+        (NoticeKind::Info, false),
+        (NoticeKind::CheckoutPrep, false),
+    ];
+    for (kind, ended) in ends {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        h.choose();
+        h.submit("work");
+        assert_eq!(h.sent(), [send_prompt("work")]);
+        assert_eq!(h.activity_painted(), moving("Sending"), "the premise");
+        h.notice(kind);
+        let expected = if ended {
+            ACTIVITY_READY.shown()
+        } else {
+            moving("Sending")
+        };
+        assert_eq!(h.activity_painted(), expected, "{kind:?}");
+        assert_eq!(h.animates(), !ended, "{kind:?}");
+        assert_eq!(h.in_flight(), ["work"], "{kind:?}");
+        assert!(
+            h.painted().1.iter().any(|row| row == "work  sending…"),
+            "{kind:?}"
+        );
+        for key in ["escape", "ctrl-c"] {
+            keys(h.cx, key);
+            assert_eq!(
+                h.sent(),
+                [(DirectAgentInput::CancelTurn, true)],
+                "{kind:?}, {key}"
+            );
+            assert_eq!(h.in_flight(), ["work"], "{kind:?}, {key}");
+        }
+        app.quit();
+    }
+}
+
+/// Why: R-A70GF. A warning can have nothing to do with the prompt on its way, and then the turn it was sent for does
+/// come. The line must pick it up again. A warning that was a refusal leaves its prompt unsettled for good, and that
+/// must not silence the next prompt: for an agent that takes none mid-turn, the unsettled one makes the view guess that
+/// the next is bound for the queue.
+///
+/// Spec: for an agent that takes prompts mid-turn and one that doesn't, after a warning ended `Sending` a second prompt
+/// reads `Sending` again, whatever the view guessed about the queue, and another warning ends that too. The first
+/// prompt's echo then brings `Sending` back, and the turn's start keeps the motion.
+#[gpui::test]
+fn motion_returns_after_a_warning_that_was_not_a_refusal(cx: &mut TestAppContext) {
+    for mid_turn in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let idle = snapshot(Vec::new(), None, Vec::new());
+        h.attach(if mid_turn {
+            taking_prompts_mid_turn(idle)
+        } else {
+            idle
+        });
+        h.choose();
+        h.submit("first");
+        h.notice(NoticeKind::Warning);
+        assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+        h.submit("second");
+        assert_eq!(
+            h.read(|view, _| view.bound_for_queue()),
+            [false, !mid_turn],
+            "the premise: what the view guessed at each send"
+        );
+        assert_eq!(h.activity_painted(), moving("Sending"), "{mid_turn}");
+        assert!(h.animates(), "{mid_turn}");
+        h.notice(NoticeKind::Warning);
+        assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+        assert_eq!(h.in_flight(), ["first", "second"]);
+
+        h.send(user_prompt("first"));
+        assert_eq!(h.activity_painted(), moving("Sending"), "{mid_turn}");
+        h.send(turn_one_started());
+        assert!(h.activity_painted().starts_with(&moving("Working")));
+        assert!(h.animates(), "{mid_turn}");
+        app.quit();
+    }
+}
+
+/// Why: R-ACCKR. The host decides whether a prompt queues, whatever the app guessed when it sent it. Right after
+/// `/clear` the agent still reads as idle here while the host is already opening the new conversation.
+///
+/// Spec: with an idle agent, `/clear` and then a prompt go out, the prompt guessed bound for the agent, so the line
+/// reads `Sending`. The host's update listing the prompt as queued makes it `● Ready` with no animation held.
+#[gpui::test]
+fn a_prompt_the_host_queues_after_clear_stops_reading_sending(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+    h.submit("next");
+    assert_eq!(h.sent(), [send_prompt("next")]);
+    assert_eq!(h.read(|view, _| view.bound_for_queue()), [false]);
+    assert_eq!(h.activity_painted(), moving("Sending"));
+    h.send(queue_updated(&["next"], 1));
+    assert!(h.in_flight().is_empty(), "the premise: the host queued it");
+    assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+    assert!(!h.animates());
+}
+
+/// Why: R-P2FZ3 and R-0STE1. Without a stream nothing can say how a send or a turn went on, so motion there would be a
+/// claim the app cannot back. A reconnect must not carry the old attachment's activity over either.
+///
+/// Spec: a detach that stops the stream, while a prompt is on its way and while a turn runs, reads `Not connected` with
+/// no animation held. After Reconnect the new snapshot alone decides: one with neither turn nor prompt reads `● Ready`,
+/// standing still.
+#[gpui::test]
+fn motion_stops_with_the_stream_and_a_reconnect_does_not_bring_it_back(cx: &mut TestAppContext) {
+    for turn in [None, turn_one()] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let sending = turn.is_none();
+        h.attach(snapshot(Vec::new(), turn, Vec::new()));
+        if sending {
+            h.choose();
+            h.submit("work");
+            assert_eq!(h.activity_painted(), moving("Sending"), "the premise");
+        }
+        assert!(h.animates(), "the premise");
+        h.fake().detach(
+            Some(farhelm_proto::DetachCode::Stalled),
+            farhelm_proto::DETACH_REASON_STALLED,
+        );
+        settle(h.cx);
+        assert_eq!(h.activity_painted(), ACTIVITY_NOT_CONNECTED.shown());
+        assert!(!h.animates());
+        let view = h.view.clone();
+        h.cx.update(|_, cx| view.update(cx, |view, cx| view.reconnect(cx)));
+        settle(h.cx);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+        assert!(!h.animates());
+        app.quit();
+    }
+}
+
+/// Why: R-P2FZ3. A request is the one thing in a turn that needs the user, so it must not look like more work going on.
+///
+/// Spec: a request during a turn replaces the dots with a still `◆ Waiting for your answer` and drops the animation
+/// while the turn's clock goes on; the answer brings the dots back. A request that arrives with a prompt on its way
+/// and no turn stands still the same way, with no clock.
+#[gpui::test]
+fn a_waiting_request_stands_still_and_motion_resumes_with_the_turn(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let now = h.pin_timing();
+    let turn = ActiveTurn {
+        turn: 1,
+        started_at_ms: now - 10_000,
+        uncertain: false,
+    };
+    h.attach(snapshot(Vec::new(), Some(turn), Vec::new()));
+    assert!(h.animates(), "the premise");
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r1", None,
+    )));
+    let waiting = h.activity_painted();
+    assert!(
+        waiting.starts_with("◆ Waiting for your answer"),
+        "{waiting:?}"
+    );
+    assert!(!h.animates());
+    advance(h.cx, Duration::from_secs(2));
+    assert_ne!(h.activity_painted(), waiting, "the turn's clock goes on");
+    h.send(resolved("r1", "o-no"));
+    assert!(h.activity_painted().starts_with(&moving("Working")));
+    assert!(h.animates());
+
+    h.send(turn_one_done());
+    h.choose();
+    h.submit("work");
+    assert_eq!(h.activity_painted(), moving("Sending"), "the premise");
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r2", None,
+    )));
+    assert_eq!(h.activity_painted(), "◆ Waiting for your answer");
+    assert!(!h.animates());
+}
+
+/// Why: R-P2FZ3, R-Q76YA and R-R6TZG. The dots have to keep moving through a quiet stretch, when nothing else on screen
+/// changes, and each step redraws the whole pane. It must not cost a reader their place or read out to anyone.
+///
+/// Spec: with a turn running, no events arriving and the reader scrolled up over a long reply, one cycle of the shared
+/// pulse draws the eight dots in order and the next starts over. Throughout, the line's name, the scroll position and
+/// extent, the row count and the new-lines pill stay the same.
+#[gpui::test]
+fn the_dots_go_round_through_a_quiet_stretch_and_move_nothing_else(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], turn_one(), Vec::new()));
+    h.present();
+    h.wheel(200.);
+    h.send(DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
+        text: "\nmore\nand more".into(),
+    });
+    let steady = |h: &mut Harness<'_>| {
+        (
+            h.scroll(),
+            h.rows().len(),
+            h.pill(),
+            h.exposed(ACTIVITY_LINE_ID),
+        )
+    };
+    let before = steady(&mut h);
+    assert!(before.2.is_some(), "the premise: the pill counts new lines");
+    let dot = |h: &mut Harness<'_>| h.activity_painted().chars().next().expect("a glyph");
+    let mut seen = vec![dot(&mut h)];
+    for _ in 0..crate::ticker::PULSE_CYCLE_TICKS {
+        advance(h.cx, crate::ticker::TICK);
+        seen.push(dot(&mut h));
+        assert_eq!(steady(&mut h), before);
+    }
+    // A step lasts two or three ticks.
+    seen.dedup();
+    assert_eq!(seen, "⠋⠙⠹⠸⠼⠴⠦⠧⠋".chars().collect::<Vec<_>>());
+}
+
+/// Why: R-P2FZ3, R-4WW0S, R-XNP4W and R-YHQG8. A user who asked for less motion must get none, and must still see that
+/// the agent is busy and for how long. A window nobody looks at must not be redrawn for it. The clock is not an
+/// animation and goes on in both.
+///
+/// Spec: with a turn running, reduced motion draws a still `●`, and a held animation gets no ticks. With motion allowed
+/// again, an inactive window draws the dots at rest and holds no animation, as does an inert surface. The elapsed time
+/// advances each time.
+#[gpui::test]
+fn reduced_motion_and_an_inactive_window_stand_still_while_the_clock_counts(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    let now = h.pin_timing();
+    let turn = ActiveTurn {
+        turn: 1,
+        started_at_ms: now - 10_000,
+        uncertain: false,
+    };
+    h.attach(snapshot(Vec::new(), Some(turn), Vec::new()));
+    assert!(h.animates(), "the premise");
+    let still_but_counting = |h: &mut Harness<'_>, glyph: &str| {
+        let before = h.activity_painted();
+        assert!(
+            before.starts_with(&format!("{glyph} Working")),
+            "{before:?}"
+        );
+        advance(h.cx, Duration::from_millis(1_300));
+        let after = h.activity_painted();
+        assert!(after.starts_with(&format!("{glyph} Working")), "{after:?}");
+        assert_ne!(after, before, "the clock goes on");
+    };
+
+    h.cx.update(|_, cx| crate::ticker::set_reduced_motion(true, cx));
+    still_but_counting(&mut h, "●");
+    assert!(!h.cx.update(|_, cx| crate::ticker::holds_animation_task(cx)));
+    h.cx.update(|_, cx| crate::ticker::set_reduced_motion(false, cx));
+
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+    assert!(!h.animates());
+    still_but_counting(&mut h, super::view::DOTS[0]);
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+    assert!(h.animates(), "the premise: motion is back");
+
+    h.cx.deactivate_window();
+    assert!(!h.animates());
+    still_but_counting(&mut h, super::view::DOTS[0]);
 }
 
 /// Why: R-0STE1 and R-P2FZ3. An agent can ask between turns (R-S4ME6), or a restored request can wait with no turn
@@ -25307,7 +25731,7 @@ fn a_launch_turn_before_ready_is_a_turn_of_this_run(cx: &mut TestAppContext) {
     assert_eq!(h.in_flight(), ["mine"]);
     let activity = h.activity_painted();
     assert!(
-        activity.starts_with("● Working"),
+        activity.starts_with(&moving("Working")),
         "the launch turn is a turn of this run: {activity:?}"
     );
     h.send(turn_one_done());
@@ -26908,8 +27332,8 @@ fn running_counts_stop_with_the_stream_and_reply_ages_go_on(cx: &mut TestAppCont
 /// shell tab or parked for another session isn't drawn. A review found both left ticking for as long as it stayed
 /// hidden, waking the app for nothing.
 ///
-/// Spec: a view counting a turn, one showing only a reply's age, and one behind its reconnect card each hold no clock
-/// and no spinner once hidden, and drawing the surface again takes back what it had.
+/// Spec: a view with a running turn (a clock and moving dots), one showing only a reply's age, and one behind its
+/// reconnect card each hold no clock and no spinner once hidden, and drawing the surface again takes back what it had.
 #[gpui::test]
 fn a_hidden_surface_holds_no_clock_or_spinner(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -26942,7 +27366,7 @@ fn a_hidden_surface_holds_no_clock_or_spinner(cx: &mut TestAppContext) {
         }),
         Vec::new(),
     ));
-    hide_and_show(&mut h, ((1, 0), false));
+    hide_and_show(&mut h, ((1, 0), true));
     h.send(turn_one_done());
     hide_and_show(&mut h, ((0, 1), false));
     h.fake().drop_proven_link();

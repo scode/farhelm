@@ -29,10 +29,11 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-P2FZ3: The surface is local and terminal-styled: flat monospace rows in the terminal palette, a 2-cell status
   gutter, each sent prompt on a full-width tinted band, collapsible tool, thought and recording rows (R-MQKCY) that take
   one line while folded, and one activity line pinned above the prompt editor with the agent's state or current
-  operation, plan progress (`plan n/m`) and elapsed time. Consecutive successful reads and searches in a turn fold
-  together. Manual folds stay put for retained thoughts, calls, groups and recordings, even after a group loses its
-  first members. A turn starts without a divider. A normal end shows its duration when known. Other endings and a lost
-  connection say what happened.
+  operation, plan progress (`plan n/m`) and elapsed time. Its spinner moves while the agent works or a prompt is on its
+  way to an idle agent, and a steady mark stands in while a request waits (when nothing moves is in detail). Consecutive
+  successful reads and searches in a turn fold together. Manual folds stay put for retained thoughts, calls, groups and
+  recordings, even after a group loses its first members. A turn starts without a divider. A normal end shows its
+  duration when known. Other endings and a lost connection say what happened.
 - R-MQKCY: A recording dictated into a prompt shows in the transcript as one line,
   `Voice prompt · <file name> · <m:ss>`. Opening it shows the instruction Farhelm inserted and the file's full path.
   Fold only an instruction Farhelm recorded inserting and the user left unedited. Everything else in the prompt stays
@@ -149,13 +150,22 @@ The activity line sits outside the transcript, directly above the recording stat
 editor, and stays in place between turns. The pane has no other status header or turn clock. For a ready agent a pending
 permission request comes first, whether or not a turn is open. With an open turn the line then shows what the harness
 reports: the latest known unfinished tool action, then thinking if that is the current activity, and otherwise
-`Working`. Farhelm generates no summaries and carries no claim of current activity across missing output (R-F20D9).
+`Working`. A prompt submitted to an idle agent shows `Sending`, with no elapsed time, from the next frame until its turn
+starts, a permission request arrives, the host queues or refuses it, or the agent or the connection stops (an unrelated
+warning can end it early, R-A70GF). The spinner keeps moving through quiet stretches. A steady mark replaces it while a
+request waits. The spinner stands still under reduced motion (R-XNP4W) and while the window is unfocused or hidden
+(R-4WW0S), and goes when the turn ends or the connection drops. Farhelm generates no summaries and carries no claim of
+current activity across missing output (R-F20D9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::recordings_keep_their_folds_and_scroll_anchors,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_reserves_room_for_the_count_clock_and_plan,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_stays_directly_above_the_prompt_controls,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_to_an_idle_agent_reads_sending_until_its_turn_starts,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_waiting_request_stands_still_and_motion_resumes_with_the_turn,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_dots_go_round_through_a_quiet_stretch_and_move_nothing_else,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::motion_stops_with_the_stream_and_a_reconnect_does_not_bring_it_back,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_stat_disables_a_fully_visible_link,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_resolved_hour_long_wait_fits_at_maximum_zoom,
@@ -235,10 +245,11 @@ An agent takes a while to start: a managed checkout may be cloned or updated fir
 its protocol session. The activity line says where that stands. It reads `Connecting…` until the desktop app has the
 session's transcript, `Not connected` once the connection has stopped and only the user can restart it, if anyone can
 (an ended, failed or lost agent keeps its own words), `◐ Starting…` in amber while the agent sets up, `● Ready` in green
-whenever it takes prompts, no turn is running and no permission request waits, before and after turns alike, and a red
-line when its setup failed. The prompt editor's `›` stays dim until the agent is ready. The move from starting to ready
-is the visible transition: the activity line turns green and the `›` lights up. When a launch prompt's turn already runs
-at that move, the activity line shows that turn instead. After a Restart the new run starts again from `◐ Starting…`.
+whenever it takes prompts, no turn is running and no permission request waits, before and after turns alike (`Sending`
+replaces it while a prompt is on its way to the idle agent, R-P2FZ3), and a red line when its setup failed. The prompt
+editor's `›` stays dim until the agent is ready. The move from starting to ready is the visible transition: the activity
+line turns green and the `›` lights up. When a launch prompt's turn already runs at that move, the activity line shows
+that turn instead. After a Restart the new run starts again from `◐ Starting…`.
 
 A `/clear` that opens a fresh conversation (R-BWGME) but fails the run during setup (R-3CZP5) reads as failed in the
 same words, which say that the setup failed rather than naming startup. A failed agent keeps its transcript and takes no
