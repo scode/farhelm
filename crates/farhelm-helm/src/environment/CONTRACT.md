@@ -127,7 +127,9 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   applicable resources, billing and confirmation policy. The helm admits only the disclosed scope or a currently
   authorized skip. It checks eligibility directly and keeps the scope through execution. Estimates can change within
   that scope. Only an explicit build allowance permits starting a missing build. Agent launches require their separate
-  Allow (R-VC2HW), never a client claim or a skip.
+  Allow (R-VC2HW), never a client claim or a skip. For billed user confirmations, Add host and the launcher share a
+  summary of work, resources, possible charges, pricing, both idle policies and deletion terms. Reruns use recorded
+  ownership.
 
 **Launching an environment session**
 
@@ -486,6 +488,11 @@ The provider owns account reads and skip policy. The projection (R-Y8CT1) neithe
 Podman keeps its unbilled session path (R-EPZTY). For a billed create, apply the offered resource limits even to
 conditional work the estimate omits. Check the actual source before each preparation, including after a join or
 replacement. The limits cap neither elapsed time nor cost.
+
+For billed user confirmations, Add host and the launcher share a summary of the proposed work and applicable resources
+for the chosen recipe and place. Include possible charges even for conditional work, pricing, suspension while connected
+and after disconnect, and who deletes the environment. On a setup rerun use the host's recorded ownership (R-F9GHF).
+Keep the controls and build permissions specific to each operation (R-HW2HV, R-1FQYB).
 
 enforced_by: test:build.rs::creation_proposals_separate_permission_from_freshness,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::preparation_checks_the_source_under_exclusion,

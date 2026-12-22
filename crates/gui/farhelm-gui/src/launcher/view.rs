@@ -37,9 +37,9 @@
 //!   both reads before it applies its templates. Hosts, sessions and the remembered permission are read from the store
 //!   while drawing, and the remembered wrapper prefixes when an agent type is chosen.
 //!
-//! NOTE: Not built yet, each with the piece that brings it: the rest of managed checkouts (`checkout` says which); and
-//! keyboard scrolling of an overflowing notice (the old region took focus once it overflowed; today's refusals are one
-//! or two lines). Launch text holding invisible characters is spelled out by `shown_text`. The model field is
+//! The creation question opts into keyboard scrolling in the notices region. Other notices keep their existing keys.
+//! `checkout` says which parts of managed checkouts remain. Launch text holding invisible characters is spelled out
+//! by `shown_text`. The model field is
 //! `model_field`, the host picker
 //! `host_picker`, Restart with's "● Changed" markers `changed`, the managed-checkout destination `checkout`, Browse
 //! `browse`, recent setup edits `recents`, the escalation banner `escalation`, Save as template's side `save`. The
@@ -3143,8 +3143,7 @@ impl Render for Launcher {
             .map(IntoElement::into_any_element)
             .or_else(|| {
                 self.sandbox_inline()
-                    .cloned()
-                    .map(IntoElement::into_any_element)
+                    .map(sandbox_question::scrollable_question)
             })
             .or_else(|| {
                 self.hook_inline(cx)
@@ -3285,6 +3284,11 @@ impl Render for Launcher {
         if let Some(notices) = notices {
             // Under the actions row: the refusal, the Replace and Restart warnings and the YOLO question follow it.
             frame = frame.notices(notices).notices_below();
+            // Focus reveals Cancel at the bottom. Let the user page back
+            // through the terms without leaving the question or answering it.
+            if self.sandbox_inline().is_some() {
+                frame = frame.notices_stop("Creation confirmation");
+            }
         }
         if let Some(escalation) = escalation {
             frame = frame.top_band(escalation);

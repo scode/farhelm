@@ -31,28 +31,22 @@ use farhelm_proto::environment::{CreationOwnership, CreationScope};
 use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::ui_channel::{Availability, Collection};
 use farhelm_proto::{RecipePlaceView, session_requests::EnvironmentCreateBody};
-use gpui::{Context, Window};
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Window, div,
+};
 
 use super::Launcher;
 use crate::components::{HoverHelp, Tier};
 use crate::environment_ui::{CreationQuestion, ProviderUi};
-use crate::focus::Mark;
+use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
 use crate::prompt::{self, Answer, Inline, Question};
 
-/// Freeze the typed scope alongside the provider's wording so a catalog update
-/// cannot change what this answer authorizes. A draft edit retires the question.
-#[derive(Clone, Debug)]
-pub(in crate::launcher) struct SandboxAsk {
-    recipe: HostText,
-    words: CreationQuestion,
-}
-
-/// The question's state in the launcher: what it asks about, and the question once asked (`None` while the launcher is
-/// out of sight, until it is next shown).
+/// Freeze the scope and wording together. A quick launch can wait out of sight
+/// through catalog updates before its inline question first appears.
 pub(in crate::launcher) struct SandboxState {
-    ask: SandboxAsk,
-    inline: Option<Inline<SandboxAsk>>,
+    ask: CreationQuestion,
+    inline: Option<Inline<CreationScope>>,
 }
 
 impl Launcher {
@@ -148,10 +142,7 @@ impl Launcher {
             return false;
         };
         self.sandbox = Some(SandboxState {
-            ask: SandboxAsk {
-                recipe: HostText::from_host(body.recipe.as_str()),
-                words,
-            },
+            ask: words,
             inline: None,
         });
         if self.layer.is_some() {
@@ -180,18 +171,11 @@ impl Launcher {
         state.inline = Some(prompt::ask_inline(
             question(&state.ask),
             mark,
-            move |ask: SandboxAsk, window, cx| {
+            move |scope: CreationScope, window, cx| {
                 // The answer is the press the launch's moved-on check counts from.
                 let mark = Mark::take(cx);
                 let _ = launcher.update(cx, |launcher, cx| {
-                    launcher.submit(
-                        None,
-                        Some(ask.words.scope),
-                        Default::default(),
-                        mark,
-                        window,
-                        cx,
-                    )
+                    launcher.submit(None, Some(scope), Default::default(), mark, window, cx)
                 });
             },
             window,
@@ -201,18 +185,38 @@ impl Launcher {
     }
 
     /// The question while it is up, for drawing where the launcher's notices go.
-    pub(in crate::launcher) fn sandbox_inline(&self) -> Option<&Inline<SandboxAsk>> {
+    pub(in crate::launcher) fn sandbox_inline(&self) -> Option<&Inline<CreationScope>> {
         self.sandbox
             .as_ref()
             .and_then(|state| state.inline.as_ref())
     }
 }
 
-/// The question for `ask`: the title, the recipe, its size and what creating it means, the pricing link, then Cancel
-/// and "Create and launch", starting on Cancel. Plain, not loud: the old question was an ordinary confirmation beside
-/// the launcher's actions, unlike the YOLO one.
-fn question(ask: &SandboxAsk) -> Question<SandboxAsk> {
-    let words = &ask.words;
+/// Paging back to the terms can leave focus on a button outside the
+/// notices viewport. The first activation then reveals the button. Only
+/// a fresh press in view can answer the question (R-G9KB0).
+pub(super) fn scrollable_question(inline: &Inline<CreationScope>) -> AnyElement {
+    div()
+        .capture_key_down(|event, window, cx| {
+            if !event.is_held
+                && !event.keystroke.modifiers.modified()
+                && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                && let Some(focused) = window.focused(cx)
+                && focus::fully_clipped(&focused, window, cx)
+            {
+                cx.stop_propagation();
+                focus::reveal_control(&focused, window, cx);
+            }
+        })
+        .child(inline.clone())
+        .into_any_element()
+}
+
+/// The launcher keeps its own answers and starts on Cancel. Only the
+/// typed scope travels back with Create and launch. The pricing link and
+/// everything it describes come from the same summary as Add host.
+fn question(words: &CreationQuestion) -> Question<CreationScope> {
+    let summary = &words.summary;
     Question::new(
         words.title,
         Answer::new(
@@ -220,23 +224,20 @@ fn question(ask: &SandboxAsk) -> Question<SandboxAsk> {
             HoverHelp::tooltip(words.confirm_help),
             Tier::Primary,
         ),
-        ask.clone(),
+        words.scope.clone(),
     )
     .line(
         HostSentence::new("sandbox-question-recipe")
             .text("Recipe ")
-            .host(&ask.recipe),
+            .host(&HostText::from_host(summary.recipe.as_str())),
     )
-    .line(HostSentence::new("sandbox-question-size").text(words.size.clone()))
-    .line(
-        HostSentence::new("sandbox-question-work")
-            .text(crate::environment_ui::creation_work(&words.scope)),
-    )
-    .line(HostSentence::new("sandbox-question-consequence").text(words.consequence))
+    .line(HostSentence::new("sandbox-question-size").text(summary.size.clone()))
+    .line(HostSentence::new("sandbox-question-work").text(summary.work.clone()))
+    .line(HostSentence::new("sandbox-question-consequence").text(summary.consequence.clone()))
     .link(
-        words.link_label,
-        words.link_url,
-        HoverHelp::tooltip(words.link_help),
+        summary.link_label,
+        summary.link_url,
+        HoverHelp::tooltip(summary.link_help),
     )
     .cancel_answer(Answer::new(
         "Cancel",

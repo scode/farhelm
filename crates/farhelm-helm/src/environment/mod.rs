@@ -68,8 +68,9 @@
 //! helm writes itself is decided here instead, per provider: refusals over the
 //! handle, [`plain_stop_refusal`], [`suspended_refusal`], the provider names a
 //! recipe cleanup refusal gives ([`cleanup_provider_name`]), and the launch's
-//! progress step names over the place ([`LaunchStepNames`]). Tensorlake's
-//! account remedies and Copy plan disclosures live in [`tensorlake_creation`].
+//! progress names and wait explanations over the place ([`LaunchStepNames`]). Tensorlake's
+//! account remedies, snapshot wait explanation and Copy plan disclosures
+//! live in [`tensorlake_creation`].
 
 pub(crate) mod auto_suspend;
 pub(crate) mod build;
@@ -457,7 +458,8 @@ pub(crate) fn stopped_refusal(
 
 /// What a new environment's launch progress calls its provider-shaped steps,
 /// in the words of R-XVXMX (sandbox) and R-778KG (container). The run's
-/// step ids are the same for every provider; only these names differ.
+/// step ids are the same for every provider. The preparation step's name
+/// and explanation travel together so both describe the same artifact.
 ///
 /// The steps those rules do not name (selecting the recipe source, configuring
 /// credentials, launching the session) keep the shared launch's own wording.
@@ -465,8 +467,8 @@ pub(crate) fn stopped_refusal(
 /// step's name and restarts its seconds when that name changes, so two steps
 /// sharing a name would read as one.
 pub(crate) struct LaunchStepNames {
-    /// `prepare-snapshot`, shown only when preparation turns out to be needed.
-    pub(crate) preparing: String,
+    /// Name and wait explanation for `prepare-snapshot`, shown only when needed.
+    pub(crate) preparing: (String, &'static str),
     /// `create-sandbox`, whatever the provider creates.
     pub(crate) creating: String,
     /// `attach-supervisor`.
@@ -483,14 +485,21 @@ impl LaunchStepNames {
     pub(crate) fn at(place: Place, recipe: &str, place_name: Option<&str>) -> Self {
         match place {
             Place::TensorlakeAccount => Self {
-                preparing: format!("Preparing {recipe} for sessions…"),
+                preparing: (
+                    format!("Preparing {recipe} for sessions…"),
+                    tensorlake_creation::PREPARATION_EXPLANATION,
+                ),
                 creating: format!("Creating a {recipe} sandbox…"),
                 starting: "Starting Farhelm in the sandbox…".into(),
             },
             Place::PodmanHost(host) => {
                 let host = place_name.map_or_else(|| format!("host {host}"), str::to_owned);
                 Self {
-                    preparing: format!("Preparing {recipe} on {host}…"),
+                    preparing: (
+                        format!("Preparing {recipe} on {host}…"),
+                        "Farhelm prepares a container image on first use, after a rebuild or Farhelm update, \
+                         or when the prepared image is more than 24 hours old.",
+                    ),
                     creating: format!("Creating a {recipe} container on {host}…"),
                     starting: "Starting Farhelm in the container…".into(),
                 }
@@ -554,6 +563,7 @@ pub(crate) struct CreationPolicy {
 /// key can be reported without copying key paths into the catalog.
 pub(crate) mod tensorlake_creation {
     use farhelm_proto::environment::{CreationOwnership, CreationScope};
+    use farhelm_proto::provisioning::PlanSteps;
     use farhelm_proto::recipes::RecipeSize;
 
     pub(crate) const ACCOUNT_UNREADABLE: &str = "Farhelm could not read its Tensorlake settings";
@@ -562,16 +572,33 @@ pub(crate) mod tensorlake_creation {
     pub(crate) const SSH_KEY_MISSING: &str = "Create Farhelm's SSH key in Settings → Tensorlake";
     pub(crate) const SSH_KEY_UNAVAILABLE: &str = "Check Farhelm's SSH key in Settings → Tensorlake";
 
-    /// Copy plan needs the owner and possible charges even when the steps
-    /// omit work that looks unnecessary at probe time (R-HW2HV). A setup
-    /// retry can name a session sandbox as well as a standalone host.
+    /// The reason for the wait stays on the step as phase messages change.
+    /// A rebuild can invalidate even a brand new prepared snapshot.
+    pub(crate) const PREPARATION_EXPLANATION: &str = "Farhelm prepares a snapshot on first use, after a rebuild or Farhelm update, \
+         or when the prepared snapshot is more than 24 hours old.";
+
+    /// Copy plan needs the possible charges even when the steps omit work
+    /// that looks unnecessary at probe time (R-HW2HV). On a setup retry
+    /// the row's owner still determines the timeout and deletion policy,
+    /// even when the host has no sessions. Keep these disclosures in sync
+    /// with the GUI's creation summary in environment_ui.rs.
     pub(crate) fn setup_disclosure(
         scope: &CreationScope,
         resources: RecipeSize,
-    ) -> (&'static str, String) {
-        let owner = match scope.ownership {
-            CreationOwnership::Standalone => "Tensorlake host",
-            CreationOwnership::Session => "Sandbox session",
+        steps: &PlanSteps,
+    ) -> String {
+        let (owner, lifetime) = match scope.ownership {
+            CreationOwnership::Standalone => (
+                "Tensorlake host",
+                "On Usage Credits, Tensorlake suspends the idle sandbox after 24 hours without a Farhelm connection. \
+                 This sandbox stays until you delete it in Hosts.",
+            ),
+            CreationOwnership::Session => (
+                "Sandbox session",
+                "Tensorlake suspends the idle sandbox after 30 minutes without a Farhelm connection. \
+                 Deleting its last session irreversibly removes the sandbox, every process, its files and snapshots. \
+                 If the sandbox has no sessions, delete it in Hosts.",
+            ),
         };
         let work = if scope.allow_build {
             let unit = if resources.cpus == 1 { "CPU" } else { "CPUs" };
@@ -582,7 +609,26 @@ pub(crate) mod tensorlake_creation {
         } else {
             "Setup will not build or prepare a snapshot.".to_owned()
         };
-        (owner, work)
+        let actions = steps
+            .steps
+            .iter()
+            .map(|s| match &s.explanation {
+                Some(explanation) => format!("{}\n  {explanation}", s.name),
+                None => s.name.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "{}\n{owner} · Recipe: {}\n{actions}\n{work}\n\
+             This sandbox bills while running. See https://www.tensorlake.ai/pricing. \
+             While Farhelm is connected, it suspends idle sandboxes after {} minutes by default. \
+             You can change the delay or turn auto-suspend off in Settings → Hosts. \
+             Snapshot storage still bills while suspended, and Farhelm never resumes a sandbox on its own. \
+             {lifetime}",
+            steps.lead,
+            scope.recipe,
+            farhelm_proto::DEFAULT_IDLE_AUTO_SUSPEND_MINUTES,
+        )
     }
 }
 

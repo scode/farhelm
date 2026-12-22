@@ -720,10 +720,9 @@ menu offers Re-run once a setup failed (`hosts::setup::rerun`). Replacing tests,
   offers once the run ends is `offers`' `a_running_run_holds_the_host_until_it_ends`. Its rail half (the avatar's
   progress mark) belongs to [Sidebar and session view](sidebar-and-session-view.md) (routed there by the migration's
   orchestrator on 2026-11-16).
-- The Tensorlake snapshot preparation step's explanation ("Only the first time, and then at most once every 24 hours or
-  after Farhelm updates.") under its name and above its message, and no other step's, which belongs to the setup's
-  confirmation, as the old panel drew only that step's (`progress_step_explanation`):
-  `the_step_list_explains_snapshot_preparation_and_no_other_step`.
+- The explanation of when Farhelm prepares a Tensorlake snapshot under the step's name and above its message, and no
+  other step's explanation, which belongs to the setup's confirmation, as the old panel drew only that step's
+  (`progress_step_explanation`): `the_step_list_explains_snapshot_preparation_and_no_other_step`.
 - The failed run's step and reason (the drive of part 2 found the helm's "disk full" shown nowhere), as the old specs'
   `.provisioning-run-message` checks read them: `a_failed_setup_opens_its_row_with_the_step_and_the_reason`, also when
   the user folded the run first; end to end, step 43.
@@ -1907,15 +1906,14 @@ Where the port does not match the old app, and why. Each stays until the work na
   the SSH setup confirmation does, and a hand-drawn question with its own buttons inside Add host is the one-off the
   foundations exist to prevent (decided by the migration's orchestrator). So the plan closes Add host and opens the
   question in its place, with the old answers in the old order and focus on Create sandbox; Back reopens Add host on the
-  Tensorlake sandbox kind with the name and recipe kept and focus in Name, from the account as it was read, and Continue
-  asks for a new plan. A plan that arrives after the user moved on opens nothing, as an SSH plan's does, and Add host
-  says to press Continue again.
-- **The billing callout's Usage Credits sentence starts a line of its own.** The old callout was one paragraph, the
-  pricing link inline after "This sandbox bills while running." and the Usage Credits sentence flowing on after it. GPUI
-  has no inline flow for a control inside a paragraph, so the first sentence and the link share a row (the link wrapping
-  under the sentence where it does not fit), and the Usage Credits sentence is a paragraph under them that wraps inside
-  the callout (`the_usage_credits_sentence_wraps_inside_the_billing_callout`). A sandbox's rerun asks the same question
-  and draws the same callout.
+  Tensorlake sandbox kind with the name and recipe kept and focus in Name, keeping the form's first answer on skipping
+  confirmation, and Continue asks for a new plan. A plan that arrives after the user moved on opens nothing, as an SSH
+  plan's does, and Add host says to press Continue again.
+- **The billing callout is several paragraphs with the pricing link last.** The old callout was one paragraph with the
+  link inline after "This sandbox bills while running.". GPUI has no inline flow for a control inside a paragraph, so
+  the recipe, the possible work and the billing terms are full-width paragraphs that wrap inside the callout, and the
+  link has a line of its own under them (`the_usage_credits_sentence_wraps_inside_the_billing_callout`). A sandbox's
+  rerun asks the same question and draws the same callout.
 - **Create sandbox goes out as Set up does.** It closes the question at the press, where the old dialog went back to its
   locked fields, and the creation runs under Add host's key. During a session launch it sends nothing and reopens Add
   host with the fields and the launch's reason, as Set up does (the old button was disabled while the page-wide token

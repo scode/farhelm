@@ -490,17 +490,6 @@ pub(super) fn hosts_panel_credentials_not_delivered_setup(
     hosts_panel_scene(state, &listed, true, cx);
 }
 
-/// The Tensorlake account as a sandbox's Add host form has read it with a key saved, for the sandbox scenes below: no
-/// SSH key made and creation asking first, as the helm's defaults have it.
-fn saved_key_account() -> farhelm_proto::tensorlake::Settings {
-    farhelm_proto::tensorlake::Settings {
-        api_key_set: true,
-        create_without_asking: false,
-        helm_tag: "fixture".into(),
-        ssh_key: farhelm_proto::tensorlake::SshKeyStatus::NotCreated,
-    }
-}
-
 /// The pushed recipe catalog with the one recipe the sandbox scenes choose, `rust-dev`: 2 CPUs, 4 GB memory and 20 GB
 /// disk on an image, with two packages and no snapshot built yet.
 fn rust_dev_catalog() -> farhelm_proto::ui_channel::CollectionState {
@@ -557,8 +546,8 @@ fn with_sandbox_catalog(
 
 /// The Add host dialog on the Tensorlake sandbox kind with a key saved (against reference `host-add-dialog`, whose
 /// stack had no Tensorlake account): the kind choice, Name holding `gpubox` and focus, Recipe with `rust-dev` chosen
-/// and its summary, and Cancel and Continue. It opens as a sandbox's creation question's Back reopens it
-/// (`hosts::add::reopen_sandbox`), from the account as read, so no read is answered and no Tensorlake account reached.
+/// and its summary, and the SSH key disclosure beside Cancel and Continue. It opens as Back reopens it
+/// (`hosts::add::reopen_environment`), from the account as read, so no read is answered and no Tensorlake account reached.
 pub(super) fn host_add_tensorlake_form_setup(
     state: &SceneState,
     window: &mut Window,
@@ -568,16 +557,17 @@ pub(super) fn host_add_tensorlake_form_setup(
 }
 
 /// Reopen Add host on the sandbox kind as [`host_add_tensorlake_form_setup`] pictures it: `gpubox` and `rust-dev`
-/// from [`saved_key_account`], with the scene's ring handle as the opener.
+/// with an API key configured and the scene's ring handle as the opener.
 fn reopen_gpubox(opener: &gpui::FocusHandle, window: &mut Window, cx: &mut App) {
     let mark = Mark::take(cx);
-    let seed = crate::hosts::add::SandboxSeed {
+    let seed = crate::hosts::add::EnvironmentSeed {
         name: "gpubox".to_owned(),
         recipe: "rust-dev".to_owned(),
-        account: saved_key_account(),
+        ui: crate::environment_ui::StandaloneUi::Tensorlake,
+        skip_at_open: false,
         problem: None,
     };
-    let _ = crate::hosts::add::reopen_sandbox(opener, &mark, seed, window, cx);
+    let _ = crate::hosts::add::reopen_environment(opener, &mark, seed, window, cx);
 }
 
 /// The recipe editor inside Add host (against reference `host-add-dialog`, whose stack had no Tensorlake account), as
@@ -599,7 +589,8 @@ pub(super) fn host_add_tensorlake_recipe_editor_setup(
 /// The creation question Continue opens for `gpubox` (against reference `host-add-setup-plan`, the SSH setup's
 /// confirmation, since the reference stack had no Tensorlake account): its title and size, the helm's plan for a
 /// sandbox from `rust-dev` in the helm's words with Copy plan, the billing callout with its pricing link, and Cancel,
-/// Back and Create sandbox, focus on Create sandbox. The plan is the scene's own, so no Tensorlake account is reached.
+/// Back and Create sandbox, focus on Create sandbox. Use a cold first launch to show the Prepare explanation.
+/// The plan is the scene's own, so no Tensorlake account is reached.
 pub(super) fn host_add_tensorlake_creation_setup(
     state: &SceneState,
     window: &mut Window,
@@ -621,21 +612,21 @@ pub(super) fn host_add_tensorlake_creation_setup(
                     "build-snapshot",
                     "Build the snapshot for recipe rust-dev (packages, Claude Code and Codex; takes a few minutes)",
                 ),
+                PlanStep {
+                    explanation: Some("Farhelm prepares a snapshot on first use, after a rebuild or Farhelm update, or when the prepared snapshot is more than 24 hours old.".into()),
+                    ..step("prepare-snapshot", "Prepare snapshot")
+                },
                 step(
                     "create-sandbox",
-                    "Create sandbox farhelm-host-fixture-gpubox with 2 CPUs, 4 GB memory and 20 GB disk",
-                ),
-                step(
-                    "prepare-sandbox",
-                    "Start the sandbox's login manager and keep the user manager running",
+                    "Create sandbox farhelm-host-fixture-gpubox with 2 CPUs, 4 GB memory and 20 GB disk from the prepared snapshot",
                 ),
                 step(
                     "configure-agents",
                     "Configure host credentials and agent endpoints, preserving other settings",
                 ),
                 step(
-                    "set-up-farhelm",
-                    "Install Farhelm's supervisor, as on any host",
+                    "attach-supervisor",
+                    "Connect to the supervisor that starts when the sandbox boots",
                 ),
             ],
         };
@@ -665,14 +656,15 @@ pub(super) fn host_add_tensorlake_creation_setup(
             probe_id: "golden-sandbox-plan".to_owned(),
             confirmation,
             steps,
-            target: crate::hosts::setup::Target::Sandbox(crate::hosts::setup::Sandbox {
+            target: crate::hosts::setup::Target::Environment(crate::hosts::setup::Environment {
                 opener: opener.clone(),
                 name: "gpubox".to_owned(),
                 recipe: "rust-dev".to_owned(),
-                account: saved_key_account(),
+                skip_at_open: false,
                 creation: crate::hosts::setup::Creation {
-                    resources,
-                    disclosure: crate::environment_ui::creation_disclosure(&scope),
+                    ui: crate::environment_ui::StandaloneUi::Tensorlake,
+                    summary: crate::environment_ui::CreationSummary::new(&scope)
+                        .expect("the standalone offer has a billed allocation"),
                 },
             }),
             mark: Mark::take(cx),

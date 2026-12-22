@@ -33,3 +33,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-21 (R-E9DEE, R-A55N7) In `environment-create-consent`, the maintainer approved retaining the offered recipe
   across edits while checking eligibility again. A prepared snapshot can expire without another question when the offer
   covered preparation and the source fits the offered disk.
+- 2026-12-21 (R-E9DEE) In `sandbox-create-flows`, the maintainer closed the December 8 disclosure gap. The probe can
+  create a missing SSH key before any confirmation, so both Add and setup reruns must say so before the probe.

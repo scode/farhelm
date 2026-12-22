@@ -169,14 +169,17 @@ impl HostKind {
     }
 
     /// How the menu's Re-run runs the host's failed setup again ([`super::setup::rerun`]), or `None` where it cannot:
-    /// an SSH host probes its registered destination, and a Tensorlake sandbox asks the helm for a creation plan for
-    /// the sandbox the host already names. The helm's own machine never runs a setup from the panel, so it has no
-    /// failed one, and a container is set up through its environment's launch, as the old app told the user.
+    /// an SSH host probes its registered destination. Environment hosts
+    /// support this recovery wherever the provider offers host setup, even
+    /// if the original host was created for a session.
     pub(crate) fn setup_rerun(self) -> Option<SetupRerun> {
         match self {
             HostKind::Ssh => Some(SetupRerun::Ssh),
-            HostKind::Tensorlake => Some(SetupRerun::Tensorlake),
-            HostKind::Local | HostKind::Podman | HostKind::Unrecognized => None,
+            HostKind::Tensorlake | HostKind::Podman => self
+                .provider()
+                .and_then(crate::environment_ui::StandaloneUi::for_provider)
+                .map(SetupRerun::Environment),
+            HostKind::Local | HostKind::Unrecognized => None,
         }
     }
 
@@ -373,9 +376,9 @@ pub(crate) fn adoptable(state: &HostStateView) -> Option<&str> {
 pub(crate) enum SetupRerun {
     /// Probe the host's registered SSH destination; a plan is the setup confirmation's ("Set up host").
     Ssh,
-    /// Ask for a plan for the sandbox the host names; a plan is the sandbox's creation question ("Create Tensorlake
-    /// sandbox"), skipped by Tensorlake's own "Create Tensorlake sandboxes without asking".
-    Tensorlake,
+    /// Reuse the provider's creation question and skip policy. The helm
+    /// looks up the original ownership even for a session's host.
+    Environment(crate::environment_ui::StandaloneUi),
 }
 
 /// The provider lifecycle command a sandbox's or container's row offers ([`Offers::lifecycle`]).

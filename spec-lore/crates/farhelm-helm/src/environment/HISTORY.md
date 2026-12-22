@@ -31,6 +31,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   to the work and resource limits offered. A provider's estimate may change. A change outside those limits needs a fresh
   answer. The provider decides whether the user can skip the question at admission.
 
+- 2026-12-21 (R-623VR) In `sandbox-create-flows`, the maintainer chose to share the summary of proposed work while
+  keeping distinct host and session creation controls. A setup rerun takes its lifetime from the recorded ownership.
+
 ## Retired designs
 
 - undated (R-CEJ97): the checkout-confinement browser adapter and supervisor checks belonged to the retired

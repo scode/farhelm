@@ -446,6 +446,10 @@ retired: R-CVE73
   machine goes silent, ordinary SSH supervisor connections with tunnels get the same two-minute deadline as environment
   connections.
 
+- 2026-12-21 (R-XJC7V, R-Y8MF7) In `sandbox-create-flows`, the maintainer superseded the December 8 decision to leave
+  the missing disclosure alone. Add and setup reruns must explain possible SSH key creation before the probe, even when
+  the later confirmation is skipped. The operations that can generate a key stay the same.
+
 ## Destructive consent
 
 - 2026-10-01 (R-MSEN9, R-9BG71, R-SBZ3E, R-7KJS4): the maintainer confirmed that a destructive confirmation authorizes
@@ -899,6 +903,11 @@ retired: R-976QA
   asking about possible billed work even when a prepared snapshot looks fresh. The displayed size limits preparation
   too. A session never starts a missing software build. Add can if the offer covers it. A launcher skip lasts one
   attempt, and the helm rechecks skips for launches, Add and setup reruns. Agents still need their own Allow.
+
+- 2026-12-21 (R-HW2HV, R-1FQYB, R-B2292) In `sandbox-create-flows`, the maintainer chose a shared creation summary with
+  separate controls. Standalone sandboxes stay until manually deleted. A session sandbox goes with its last session.
+  Explain the applicable disconnected timeout, the configurable connected default and continued storage charges during
+  suspension. The preparation step also names rebuilds as a reason to prepare again.
 
 ## Local install and uninstall
 

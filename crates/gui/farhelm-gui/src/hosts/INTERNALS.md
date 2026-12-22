@@ -25,14 +25,15 @@ these rules add to.
   ambiguous submission.
 - R-PW287: A Tensorlake rerun keeps the Tensorlake plan kind, consults only that acknowledged setting, and offers no
   answer that writes the general SSH setup preference.
-- R-J6JKN: A Tensorlake creation offer renders the setup confirmation as the add dialog's own header, body and footer,
-  carrying the confirmed size as its summary.
+- R-J6JKN: The centered setup confirmation replaces Add, with the confirmed size below its title and a summary of the
+  recipe, applicable work and resources, billing, pricing, both idle policies and deletion responsibility shared with
+  New sandbox.
 - R-J583P: Back on a Tensorlake creation offer retires only that offer, keeps the fields and focuses Name; Continue must
   probe again.
 - R-HRGRZ: A creation confirmation is bound to the Continue that opened it, so a cancelled or replaced opening never
   authorizes a later billed creation.
-- R-A4B89: When a creation offer appears in the open add dialog, focus moves to Create once; ordinary field and busy
-  redraws do not repeat it.
+- R-A4B89: When the requested creation offer opens in the centered setup prompt after Add closes, focus moves to Create
+  once; ordinary field and busy redraws do not repeat it.
 - R-4C4KA: Authority to create the sandbox stays with the helm's one-use plan, the user's mark and the operation claim,
   not with the rendered confirmation.
 - R-KVBRQ: The Tensorlake confirmation shows one callout combining billing, pricing and the idle limit, for add and
@@ -86,9 +87,8 @@ enforced_by: test:setup/tests.rs::remove_starts_during_host_setup_sign_in_and_de
 ### R-EZSBF: The plan step's explanation in progress
 
 Beyond R-B2292 (the Prepare snapshot explanation stays visible while waiting, including in folded progress), the
-explanation (first time, 24 hours, or update) is part of `PlanStep`, copied into the plain confirmation and the live
-progress. Only this step's explanation enters live progress; ordinary setup, Update and Uninstall explanations stay
-confirmation detail (R-38S1R).
+explanation is part of `PlanStep`, copied into the plain confirmation and the live progress. Only this step's
+explanation enters live progress; ordinary setup, Update and Uninstall explanations stay confirmation detail (R-38S1R).
 
 enforced_by: test:tests.rs::the_step_list_explains_snapshot_preparation_and_no_other_step, review
 
@@ -113,9 +113,10 @@ Beyond R-2BNDN (the sandbox confirmation never changes the ordinary preference),
 
 enforced_by: test:environment_tests.rs::a_sandboxs_rerun_asks_its_creation_question_without_back, review
 
-### R-J6JKN: The creation offer is the add dialog's own frame
+### R-J6JKN: The centered setup confirmation replaces Add host
 
-Beyond R-HW2HV (the sandbox setup confirmation and its size), the offer is not a nested dialog.
+Beyond R-HW2HV (the sandbox setup confirmation and its size), the offer is not a nested dialog. The inline launcher
+question (R-1FQYB) shares the summary data and keeps its own answers and initial focus.
 
 enforced_by: test:add/tensorlake_tests.rs::continue_asks_for_the_plan_and_the_question_shows_its_size_steps_and_billing
 
@@ -137,7 +138,11 @@ test:add/tensorlake_tests.rs::a_plan_after_the_user_moved_on_opens_no_question, 
 
 ### R-A4B89: Focus moves to Create once
 
-enforced_by: review
+If the user has moved on since Continue, the late offer opens no question and takes no focus (R-8E0C9). The initial
+focus on Create applies to the requested setup plan (R-YNKQ8). Unexpected questions still start on Cancel (R-4PAGG).
+
+enforced_by: test:add/tensorlake_tests.rs::continue_asks_for_the_plan_and_the_question_shows_its_size_steps_and_billing,
+test:add/tensorlake_tests.rs::a_plan_after_the_user_moved_on_opens_no_question, review
 
 ### R-4C4KA: Where creation authority lives
 

@@ -130,7 +130,7 @@ parts = ["templates","templates-quick-launch","agent-cli-launch","harness-cursor
 
 [[docs]]
 page = "website/src/content/docs/docs/using/manage-hosts.mdx"
-parts = ["hosts-connection","hosts-provisioning","hosts-ui","tensorlake-hosts","destructive-consent","environments-credentials","harness-claude"]
+parts = ["hosts-connection","hosts-provisioning","hosts-ui","tensorlake-hosts","destructive-consent","environments-credentials","environments-sandbox-sessions","harness-claude"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/send-feedback.md"
@@ -146,7 +146,7 @@ parts = ["tensorlake-hosts","environments-recipes","environments-credentials","e
 
 [[docs]]
 page = "website/src/content/docs/docs/using/start-a-session.mdx"
-parts = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","direct-agents","harness-cursor","harness-grok","harness-codex","hosts-connection"]
+parts = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","direct-agents","harness-cursor","harness-grok","harness-codex","hosts-connection","environments-sandbox-sessions","environments-containers"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/stop-restart-resume.mdx"

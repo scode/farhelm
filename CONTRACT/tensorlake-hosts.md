@@ -91,7 +91,8 @@ the environments-sandbox-sessions part.
 - R-Q7DTF: **Add host** offers **SSH** and **Tensorlake sandbox**; Podman containers are created only for sessions,
   through the launcher.
 - R-Y8MF7: A sandbox needs a Name and a saved recipe; **New recipe…** edits and saves a recipe inside the dialog;
-  without an API key the form points to Settings → Tensorlake.
+  without an API key the form points to Settings → Tensorlake. Add and setup rerun disclose possible generation of a
+  missing SSH key before the probe, even when confirmation is skipped.
 - R-KVEEM: The inline recipe editor opens at **New recipe**, focuses Name, keeps Cancel and Save in the pinned footer,
   and has no Recipes back button.
 - R-QRKZW: Help under Name distinguishes the host name from the generated `farhelm-host-…` sandbox name. Recipe shows
@@ -99,7 +100,9 @@ the environments-sandbox-sessions part.
   unavailable with its reason and no size.
 - R-HW2HV: Continue opens the setup confirmation **Create Tensorlake sandbox · `<Name>`** with size, numbered steps,
   Copy plan and a billing callout (contents in detail). The confirmation and Copy plan name the recipe and disclose
-  permitted billed work, including any conditional build or preparation even if the current steps omit it.
+  permitted billed work, including any conditional build or preparation even if the current steps omit it. The summary
+  names the recipe, who deletes the sandbox and which disconnected timeout applies, using recorded ownership on a rerun.
+  Create has initial focus for the requested plan. Only Add offers Back.
 - R-AFB81: **Back** returns to Name and Recipe without creating anything; the next Continue obtains a fresh plan.
 - R-2BNDN: Only **Create Tensorlake sandboxes without asking** skips the sandbox confirmation (setup reruns too); the
   ordinary host-setup preference neither skips it nor is changed by it. The helm distinguishes an answer from a skip
@@ -418,6 +421,8 @@ review
 Settings is an inline entry point that opens Settings at its Tensorlake section.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::only_the_tensorlake_setting_sends_the_plan_without_asking,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::the_tensorlake_skip_creates_without_asking_and_a_failed_read_asks,
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::without_a_key_the_body_opens_settings_and_reads_the_account_again_when_it_closes,
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::a_done_save_chooses_the_new_recipe_and_returns_focus_to_recipe
 
@@ -438,16 +443,21 @@ review
 
 ### R-HW2HV: The sandbox setup confirmation
 
-It is the standard setup confirmation, with the size beneath the title and the numbered setup steps and Copy plan in the
-body. One callout says the sandbox bills while running, links to Tensorlake pricing, and explains both idle timeouts.
-Farhelm's timeout while connected can be changed or turned off in Settings → Hosts. After disconnect, Tensorlake's limit
-is 24 hours on Usage Credits for a standalone host and 30 minutes for a session sandbox (R-NV79D).
+The centered setup confirmation replaces Add host, with the size beneath the title and the numbered setup steps and Copy
+plan in the body. One callout says the sandbox bills while running and storage still bills while suspended, links to
+Tensorlake pricing, and explains both idle timeouts. Farhelm's timeout while connected defaults to 30 minutes and can be
+changed or turned off in Settings → Hosts. Show the lifetime that applies to the offer, including on a rerun. A
+standalone sandbox stays until the user deletes it and has a disconnected idle limit of 24 hours on Usage Credits. For a
+session sandbox the limit is 30 minutes and deleting the last session deletes the sandbox (R-NV79D, R-21Z2X).
 
 The offer binds the recipe, place, ownership, generated or recorded target, resource limits and permitted work. A build
 requires disclosed permission even if the snapshot disappears. Preparation may become necessary after the offer. Its
 source disk must fit the offered disk. Execution keeps the frozen definition and rechecks eligibility.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_session_owned_rerun_discloses_the_sessions_lifetime,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::setup_retry_on_a_leftover_session_owned_row_keeps_the_idle_timeout,
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::the_smallest_window_keeps_copy_plan_and_the_answers_reachable,
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::continue_asks_for_the_plan_and_the_question_shows_its_size_steps_and_billing,
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::the_usage_credits_sentence_wraps_inside_the_billing_callout,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::tensorlake_probe_is_free_and_validates_outer_fields,
@@ -503,10 +513,12 @@ review
 
 ### R-B2292: Prepare snapshot
 
-The explanation reads **Only the first time, and then at most once every 24 hours or after Farhelm updates.**
+The explanation reads **Farhelm prepares a snapshot on first use, after a rebuild or Farhelm update, or when the
+prepared snapshot is more than 24 hours old.**
 
 enforced_by:
-test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::lazy_preparation_explains_its_wait_and_fresh_cache_skips_installation
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::lazy_preparation_explains_its_wait_and_fresh_cache_skips_installation,
+test:crates/gui/farhelm-gui/src/hosts/tests.rs::the_step_list_explains_snapshot_preparation_and_no_other_step
 
 ### R-Q9K79: Snapshot path and install path
 

@@ -1261,6 +1261,31 @@ pub(crate) fn control_bounds(
     Some(entry.bounds)
 }
 
+/// Whether the enclosing scroll regions hid the entire tab stop when it
+/// was last drawn. Scrolling can leave keyboard focus on such a control.
+/// Use the drawn bounds here. A requested scroll offset can already refer
+/// to a reveal the user hasn't seen yet.
+pub(crate) fn fully_clipped(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
+    let Some(state) = state(window, cx) else {
+        return false;
+    };
+    let control = handle.downgrade();
+    state
+        .read(cx)
+        .controls
+        .iter()
+        .find(|entry| entry.control == control)
+        .is_some_and(|entry| {
+            entry
+                .regions
+                .iter()
+                .fold(entry.bounds, |visible, region| {
+                    visible.intersect(&region.handle.bounds())
+                })
+                .is_empty()
+        })
+}
+
 /// The control inside `container` that is drawn now and sits closest to where the focused control last was, or `None`
 /// when that position is not known to belong to the control that vanished.
 fn closest_control(container: &FocusHandle, window: &Window, cx: &App) -> Option<FocusHandle> {

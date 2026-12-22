@@ -261,6 +261,20 @@ pub(crate) fn reference_hosts() -> Vec<HostView> {
 
 // ---- The harness ---------------------------------------------------------------------------------------------------
 
+/// Both probes can create Farhelm's key even if the user cancels the creation question or skips
+/// it altogether. Registration still needs the user.
+pub(super) fn assert_key_disclosure(words: &str) {
+    for phrase in [
+        "Farhelm may create",
+        "missing",
+        "SSH key",
+        "even if you cancel",
+        "register",
+    ] {
+        assert!(words.contains(phrase), "{phrase:?} missing from {words:?}");
+    }
+}
+
 /// A root view holding one panel, wired as every root view is, filling the window as the sidebar's column would.
 struct Harness {
     panel: Entity<HostsPanel>,
@@ -933,16 +947,13 @@ fn a_failed_setup_opens_its_row_with_the_step_and_the_reason(cx: &mut TestAppCon
     assert!(!details(&nodes, 3).is_empty(), "the row's details show too");
 }
 
-/// Why this matters: R-B2292: Prepare snapshot shows "with the explanation **Only the first time, and then
-/// at most once every 24 hours or after Farhelm updates.** The explanation stays visible while waiting", a wait long
-/// enough to make the user wonder whether every new host costs it. Every other step's explanation belongs to the
-/// setup's confirmation, and the old panel left it out of the step list (`progress_step_explanation`). Specified: in
-/// an open row's step list, a running Prepare snapshot step (the helm's `prepare-snapshot`) draws its explanation
-/// under its name and above its message; a completed step whose plan carried an explanation draws none.
+/// Preparing a snapshot can take long enough to wonder whether every new host will take this long.
+/// Keep the helm's explanation of when preparation recurs above the running step's message and
+/// visible even when the user folds the row (R-B2292).
+/// Other steps' explanations belong only in the setup confirmation.
 #[gpui::test]
 fn the_step_list_explains_snapshot_preparation_and_no_other_step(cx: &mut TestAppContext) {
-    const PREPARATION: &str =
-        "Only the first time, and then at most once every 24 hours or after Farhelm updates.";
+    const PREPARATION: &str = "Farhelm prepares a snapshot on first use, after a rebuild or Farhelm update, or when the prepared snapshot is more than 24 hours old.";
     const CONFIRMATION_ONLY: &str = "Creates ~/.local/share/farhelm and keeps what is there.";
     let step = crate::hosts::progress::tests::step;
     let mut running = run(3, ProvisioningOperation::Add, RunStatus::Running);
@@ -975,6 +986,17 @@ fn the_step_list_explains_snapshot_preparation_and_no_other_step(cx: &mut TestAp
         !painted(&nodes).contains(CONFIRMATION_ONLY),
         "the confirmation's words stay out"
     );
+    test_support::click(cx, "host-run-fold-3");
+    let folded = frame(cx);
+    assert!(
+        node(&folded, "host-run-3").is_none(),
+        "the step list is folded"
+    );
+    assert_eq!(
+        label(&folded, "host-3-folded-prepare-explanation"),
+        PREPARATION
+    );
+    assert!(!painted(&folded).contains(CONFIRMATION_ONLY));
 }
 
 /// Why this matters: the helm registers a host when it accepts its setup, before the setup runs, so the new host's row

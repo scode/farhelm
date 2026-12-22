@@ -459,7 +459,8 @@ async fn cold_container_launch_success_establishes_real_task_and_session_premise
 /// destination), under the step ids every provider shares. Why: the
 /// launcher's pill shows these names as they are, and the shared launch used
 /// to show provider-neutral ones and a "Prepare snapshot" step for a
-/// container. Specified on the run's listed steps while its create is held at
+/// container. The wait explanation must also describe the container image.
+/// Specified on the run's listed steps while its create is held at
 /// the session run, after preparation has been needed.
 #[farhelm_testtrace::test]
 async fn cold_container_launch_progress_names_its_steps_in_container_words() {
@@ -494,6 +495,13 @@ async fn cold_container_launch_progress_names_its_steps_in_container_words() {
             ("attach-supervisor", "Starting Farhelm in the container…"),
             ("create-session", "Launch the session"),
         ]
+    );
+    assert_eq!(
+        run.steps[1].explanation.as_deref(),
+        Some(
+            "Farhelm prepares a container image on first use, after a rebuild or Farhelm update, \
+             or when the prepared image is more than 24 hours old."
+        )
     );
     let peer = f.peer(host, false, false);
     f.commands.release_session();

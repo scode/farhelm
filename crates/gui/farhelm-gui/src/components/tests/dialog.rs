@@ -593,7 +593,7 @@ fn page_keys_scroll_the_notices_from_an_answer_inside_them(cx: &mut TestAppConte
 
 /// Why this matters: for the notices, taking keys from a control inside them is an opt-in, not a property of every
 /// notices region (R-4QMTF names plain notices among the exceptions to the rule that a scrolling region scrolls with
-/// the page keys from a control inside it). The launcher's notices, for one, do not opt in.
+/// the page keys from a control inside it). The launcher opts in only for its environment creation question.
 ///
 /// Specified, in the same overflowing question drawn through plain notices (no `notices_stop`), with Tab on Delete
 /// permanently (which scrolls the notices to show it): Page Up and Home leave the notices where they are, and the

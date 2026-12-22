@@ -432,9 +432,16 @@ impl Render for HostMenu {
             });
         let rerun = rerun(&view, &offered).map(|(which, enabled)| {
             let (menu, host) = (cx.weak_entity(), self.host);
-            let asks = which == Rerun::Setup
-                && HostKind::of(&view).setup_rerun() == Some(offers::SetupRerun::Ssh)
-                && super::setup::asks_first(cx);
+            // Only ordinary setup uses the general preference. The provider
+            // owns both the pre-probe disclosure and the skip decision.
+            let (asks, note) = match which {
+                Rerun::Setup => match HostKind::of(&view).setup_rerun() {
+                    Some(offers::SetupRerun::Ssh) => (super::setup::asks_first(cx), None),
+                    Some(offers::SetupRerun::Environment(ui)) => (false, Some(ui.probe_note())),
+                    None => (false, None),
+                },
+                Rerun::Update => (false, None),
+            };
             let frame = self
                 .rerun_frame
                 .capture((view.clone(), which, asks), enabled, window);
@@ -442,35 +449,46 @@ impl Render for HostMenu {
                 Rerun::Setup => "Re-run: try this host's failed setup again",
                 Rerun::Update => "Re-run: try this host's failed update again",
             };
-            MenuItem::new(
+            let item = MenuItem::new(
                 "host-menu-rerun",
                 Icon::Restart,
                 "Re-run",
                 HoverHelp::tooltip(help),
                 Role::MenuItem,
-            )
-            .description(which.description())
-            .disabled(!enabled)
-            .focus(&self.rerun_focus)
-            .on_click(move |_, window, cx| {
-                let Some((drawn, which, asks)) = frame.shown() else {
-                    return;
-                };
-                // Live state may refuse a stale press, but cannot substitute another run or setup destination.
-                if !current(host, cx)
-                    .is_some_and(|(view, offered)| rerun(&view, &offered) == Some((*which, true)))
-                {
-                    return;
-                }
-                // The mark of this click, taken before the menu closes, which returns focus where it was before; the
-                // setup confirmation and an Update's refusal open only through it.
-                let mark = Mark::take(cx);
-                close(&menu, window, cx);
-                match which {
-                    Rerun::Setup => super::setup::rerun(drawn, *asks, mark, window, cx),
-                    Rerun::Update => super::update::rerun(host, mark, window, cx),
-                }
-            })
+            );
+            // A skip bypasses the question and the probe can create the key
+            // even when the user cancels that question. Keep this in the
+            // visible, accessible description of the action itself.
+            let item = match note {
+                Some(note) => item.description_sentence(
+                    HostSentence::new("rerun-key-note")
+                        .text(which.description())
+                        .text(". ")
+                        .text(note),
+                ),
+                None => item.description(which.description()),
+            };
+            item.disabled(!enabled)
+                .focus(&self.rerun_focus)
+                .on_click(move |_, window, cx| {
+                    let Some((drawn, which, asks)) = frame.shown() else {
+                        return;
+                    };
+                    // Live state may refuse a stale press, but cannot substitute another run or setup destination.
+                    if !current(host, cx).is_some_and(|(view, offered)| {
+                        rerun(&view, &offered) == Some((*which, true))
+                    }) {
+                        return;
+                    }
+                    // The mark of this click, taken before the menu closes, which returns focus where it was before; the
+                    // setup confirmation and an Update's refusal open only through it.
+                    let mark = Mark::take(cx);
+                    close(&menu, window, cx);
+                    match which {
+                        Rerun::Setup => super::setup::rerun(drawn, *asks, mark, window, cx),
+                        Rerun::Update => super::update::rerun(host, mark, window, cx),
+                    }
+                })
         });
         if rerun.is_none() {
             self.rerun_frame.clear();
