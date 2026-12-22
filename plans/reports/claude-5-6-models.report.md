@@ -57,3 +57,68 @@ Three recorded `cargo nextest run` selections passed. All three records were ava
 Opus 5.6 High found no blocking defects. Its suggestions improved the test diagnostic and clarified search and release
 wording. The three-part spec review caught the custom agent collision. A fresh delta review verified the fix at
 `7306e7e9`. Gemini 4 Neon High found no wording issues.
+
+### Landing
+
+#### What else landed
+
+This plan was the only one in its round. Since it branched, main gained only queue bookkeeping, so there was nothing on
+main for it to interact with. The rebase applied without conflicts and left the plan's changes exactly as delivered.
+
+#### The landing's spec review
+
+It was skipped, as the landing rules allow when four things hold: the executor's final spec review of the whole change
+was complete (it found one problem, a custom agent whose ID is `opus` taking over launcher search; the executor fixed it
+and a fresh review of the fix found nothing more); this was the only plan in the round; main gained only queue
+bookkeeping since the plan branched; and the rebase changed nothing in the plan's diff.
+
+The landing monitor read the whole diff against the plan and found no defects. The launcher now lists Fable 5.2, Opus
+5.6 and Sonnet 5.6 as current Claude models, each with all five effort levels, and moves Fable 5 to Older models.
+
+#### Fixes the landing made
+
+None.
+
+#### Left for later
+
+Nothing.
+
+#### Checks
+
+Checks run now, on the plan rebased onto the latest main, at 87fcd486. That is the code that landed.
+
+- On an arm64 Linux test machine:
+  - `cargo build --locked -p farhelm --bin farhelm` passed first. The helm's real SSH provisioning test installs that
+    binary, and a library-only run does not rebuild it.
+  - `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+    `cargo clippy --locked -p farhelm --bins -- -D warnings` passed. The executor's report lists no clippy run. The
+    first also compiles the end-to-end test helpers the plan changed.
+  - The whole protocol, helm and desktop app library suites,
+    `cargo nextest run --locked -p farhelm-proto -p farhelm-helm -p farhelm-gui --lib`: 7401 passed and 7 were skipped
+    (run 3229fa55-86af-4036-8bdb-e6c7f38d49f4). They were run because the executor's broad desktop app selection came
+    before its launcher search fix, and launcher search is shared by every launch. The 7 skipped tests are ignored by
+    design: three run the screenshot comparison, which ran separately below, two write fixtures, and two are macOS-only
+    provisioning cases. The run printed no runtime skip notice.
+  - The executor's end-to-end selection for structured launches, restart with resume and the offline drift helpers,
+    `cargo nextest run --locked -p farhelm --test e2e -E 'test(structured_launches::) | test(restart_with_resume::) | test(/^real_agent_capture::drift::/)'`,
+    passed all 168 (run bcb2d3c5-ceed-412a-91ca-cf236c2f4802), with no runtime skip notice. It was run again because the
+    executor's run came before its last changes.
+- On the landing machine:
+  - The full screenshot comparison, `python3 scripts/check-gui-goldens.py`, passed (run
+    8a4560c4-8730-45fb-b911-7ef3b29b9711). It was run because the launcher's screenshot scenes use `sonnet` as a model
+    name, which the launcher now expands to the full Sonnet 5.6 ID.
+  - `cargo fmt --all --check` and `python -B scripts/check-test-sleeps.py` with the isolated interpreter (319 delays,
+    none without a reason) passed.
+  - `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check` and
+    `python3 -B scripts/spec-for check` (no errors) passed.
+  - `dprint check` passed on the 5 changed Markdown files.
+
+Reused: nothing. The executor's runs are listed in its report above.
+
+Skipped:
+
+- The rest of the workspace and end-to-end battery. The clippy build compiles every target, and the three library suites
+  and the end-to-end selection above cover every module the plan changed.
+- Paid live Claude launches. The plan's goal file skips them, and so did the executor.
+- A macOS run. The change has no macOS-only code.
+- On-demand CI. Landing does not require it.
