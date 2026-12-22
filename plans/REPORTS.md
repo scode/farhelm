@@ -3,7 +3,6 @@
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
 - [`recipe-place-readiness`](reports/recipe-place-readiness.report.md) landed 2026-12-22 in #5878, #5880, #5881: Recipe readiness by destination.
-- [`direct-agent-voice-prompts`](reports/direct-agent-voice-prompts.report.md) landed 2026-12-22 in #5895, #5897: Show a sent recording as one line that opens.
 - [`direct-agent-readable-replies`](reports/direct-agent-readable-replies.report.md) landed 2026-12-22 in #5896, #5898: Draw links and quotes in direct-agent replies and shorten long paths.
 - [`direct-agent-command-folding`](reports/direct-agent-command-folding.report.md) landed 2026-12-22 in #5915: Fold completed commands in direct agent sessions.
 - [`direct-agent-pinned-spinner`](reports/direct-agent-pinned-spinner.report.md) landed 2026-12-22 in #5916, #5918, #5919: Pin the activity line and its spinner above the direct agent prompt editor.
