@@ -437,6 +437,12 @@ consequences.
   End/PageDown + Enter) or a 1 px partially visible button confirm a billed sandbox before it is shown (`R-TS3VJ`,
   `R-G9KB0`; borderline `high`/`other`, elevated from reviewer's `other`).
 
+- [`trailing-direct-agent-role-label-missing-aria-value.md`](trailing-direct-agent-role-label-missing-aria-value.md) —
+  Direct-agent `stat_label`, `ACTIVITY_LINE_ID`, `direct-agent-turn-time`, `waiting_prompt`, and `Timing::label`
+  `Role::Label` nodes (`direct_agent/view.rs:5371-5411,6230-6259,7072-7075`) omit `.aria_value(...)` (leaving them
+  silent/empty on macOS VoiceOver and Linux AT-SPI), and `CONNECTING_ID` (`Role::Status`, `view.rs:7581-7588`) omits
+  `Live::Polite` and `aria_value` (`R-R6TZG`; borderline `high`/`other`).
+
 ## Other: correctness, diagnostics, cleanup, or convenience
 
 - [`trailing-r-pryfd-summary-omits-warning-fields.md`](trailing-r-pryfd-summary-omits-warning-fields.md) — Spec text:
@@ -1338,3 +1344,23 @@ consequences.
 - [`trailing-links-linked-adjacent-label-touching-skips-path.md`](trailing-links-linked-adjacent-label-touching-skips-path.md)
   — `links::linked` (`direct_agent/links.rs:176-192`) checks containment only on the first touching Markdown label,
   skipping path shortening inside a second adjacent label when the first ends in a delimiter.
+
+- [`trailing-ensure-snapshot-passes-build-intent-always.md`](trailing-ensure-snapshot-passes-build-intent-always.md) —
+  `RecipeBuilds::ensure_snapshot` (`tensorlake/build.rs:559-574`) passes `BuildIntent::Always` after checking
+  `is_building` and `state.snapshot` outside the registry lock, allowing a concurrent finished build or rebuild to
+  trigger an unintended second billed snapshot build (`R-AM4NQ`).
+
+- [`trailing-hidden-launcher-retains-recipe-build-pulse.md`](trailing-hidden-launcher-retains-recipe-build-pulse.md) —
+  Hidden launcher retains `self.recipe_builds.pulse` (`launcher/view/recipe_build.rs:162-166`,
+  `launcher/view.rs:1704-1710,3426-3428`) while `LaunchSlot::held` keeps the entity alive during a pending launch or
+  behind `Notice::LaunchNotStarted`, keeping the animation timer awake off-screen (`R-YHQG8`).
+
+- [`trailing-folded-zero-output-command-stat-width.md`](trailing-folded-zero-output-command-stat-width.md) —
+  `DirectAgentView::folded_title` (`direct_agent/view.rs:5687-5697`) gates the 60% status-width floor on
+  `rsplit_once(" · ")`, capping zero-output commands' bare `"exit unknown"` at 45% and truncating it earlier than
+  commands with output (`R-F20D9`).
+
+- [`trailing-window-geometry-zoom-regression-downgraded.md`](trailing-window-geometry-zoom-regression-downgraded.md) —
+  Maintainer tooling: `require_frame_changes()` (`releasing/mac-vm-test/window_geometry.py:200-207`) breaks as
+  `NoGestureEffect` on `same(zoomed, restored, rectangle)` before checking whether `zoomed` enlarged over `before`,
+  downgrading a non-enlarging zoom regression when restore stays put.

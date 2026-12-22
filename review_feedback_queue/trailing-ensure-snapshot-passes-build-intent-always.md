@@ -1,0 +1,66 @@
+# ensure_snapshot passes BuildIntent::Always and can trigger a second billed build after a concurrent build finishes
+
+Reviewed commit: d2cbcf281e87b92785e9df1ad282fbcc392faf19
+
+## TLDR
+
+When adding a Tensorlake host while a snapshot build or rebuild for that recipe is finishing, Farhelm can miss the join
+window and start an unintended second billed snapshot build instead of reusing the snapshot that just finished.
+
+## Details
+
+Bucket: `other` (requires a narrow timing window where a concurrent build or rebuild finishes between
+`ensure_snapshot`'s initial status read and `start_definition` acquiring the registry lock; causes an unintended
+redundant billed snapshot build rather than bypassing creation consent or losing user work).
+
+From the trailing review of `47a0a6f85288a3a81cad91b8d58f3862e950823b..f7c380967876199507cee652fc7ab56e9749c3ba` (run
+`5ab26c2e-9d4a-43fe-8c54-90e3c1af472c`, Antigravity CLI `agy -p`, `gemini-4-neon` at high effort under
+`persistent-review`). Source and contract analysis only.
+
+### `RecipeBuilds::ensure_snapshot` uses `BuildIntent::Always` across a TOCTOU window
+
+Reviewer record `launcher-recipe-build/f2` (finding, log line 2); location:
+`crates/farhelm-helm/src/tensorlake/build.rs:559-574` (commit `d2cbcf281e87b92785e9df1ad282fbcc392faf19`, also present
+at tip `f7c380967876199507cee652fc7ab56e9749c3ba`).
+
+- Reviewed commit: `d2cbcf281e87b92785e9df1ad282fbcc392faf19` (also present at
+  `f7c380967876199507cee652fc7ab56e9749c3ba`)
+- Suggested bucket: `other`
+- Confidence: `confirmed`
+- Proposed drop: `none`
+- Possible cover: `R-AM4NQ`, `R-8YH0K`, `R-327ED` (none accepts a redundant rebuild from `ensure_snapshot`; `R-AM4NQ`
+  requires reusing a ready snapshot unless an explicit Rebuild was requested).
+- Caveats: Source and contract analysis only; not executed in tests.
+
+In `crates/farhelm-helm/src/tensorlake/build.rs:559-574`, `RecipeBuilds::ensure_snapshot` reads `tensorlake_recipe_row`,
+checks `!self.is_building(name) && let Some(snapshot) = state.snapshot`, and otherwise calls
+`self.start_definition(name, events, Some(frozen.clone()), BuildIntent::Always)` (updated in commit `d2cbcf28` to pass
+`BuildIntent::Always`). By `R-AM4NQ` and `ensure_snapshot`'s own docstring (`build.rs:535-542`), `ensure_snapshot` must
+only build a missing snapshot or join an already-running build, never replace an existing snapshot.
+
+Because `BuildIntent::Always` is passed instead of `BuildIntent::OnlyMissing`, two TOCTOU races between lines 564-565
+and line 574 start an unintended second billed build:
+
+1. `Add host` observes `is_building(name) == true` (for example, a Settings Rebuild is running) and skips the early
+   return to join it, but that Rebuild finishes and removes itself from `registry.active` before `start_definition`
+   acquires the registry lock; `start_definition` then starts a brand-new build replacing the snapshot that just
+   finished.
+2. `Add host` observes `state.snapshot.is_none()`, and a concurrent first build starts and finishes before
+   `start_definition` runs, again starting a redundant second build.
+
+How to verify: Trace `ensure_snapshot` (`build.rs:559-618`) and its callers (`tensorlake_add.rs:1405,1534`,
+`build.rs:1570`) with a concurrent build completing between `is_building(name)` and `start_definition`.
+
+Fix: Pass `BuildIntent::OnlyMissing` in `ensure_snapshot` (`build.rs:574`). `BuildIntent::OnlyMissing` already joins any
+active build before checking `state.snapshot.is_some()` and rechecks atomically in `run()` before any provider call; on
+`BuildStart::AlreadyBuilt`, `ensure_snapshot` falls through to lines 590-615, sees no active build, reads the freshly
+recorded `state.snapshot` (still checking `state.last_failure` and `disk_gb`), and returns it without billing a second
+build.
+
+### Provenance
+
+Trailing code review of `47a0a6f85288a3a81cad91b8d58f3862e950823b..f7c380967876199507cee652fc7ab56e9749c3ba` (run
+`5ab26c2e-9d4a-43fe-8c54-90e3c1af472c`), Antigravity CLI `agy -p` (`gemini-4-neon` at high effort) under
+`persistent-review`.
+
+- `launcher-recipe-build/f2` (finding), group `launcher-recipe-build`, findings log line 2
