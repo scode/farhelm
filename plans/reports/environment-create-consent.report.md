@@ -78,3 +78,81 @@ review found that an agent could ask about a known oversized snapshot and a refu
 bypass the next question. Fixed both and verified by independent delta review across all three parts at f4de551f. Neon
 High's twelve wording findings were addressed, including clearer charges, ownership and remedies. Verified the wording
 and matching fixtures locally at 8a2a9bf3 with no new spec routing.
+
+### Landing
+
+#### What else landed
+
+This plan was the only one in its round. Since it branched, main gained one code change: the current Claude models and
+the launcher search that finds them (#5886). It also gained design documents for direct agent sessions and queue
+bookkeeping. The model change can alter which agent or model a launcher draft uses, but not where the session runs or
+what the user has approved, and every launch still passes through the same sandbox question. The rebase applied without
+conflicts and left the plan's changes as delivered.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased change, in three parts, because main had gained code. All three parts were
+clean. A separate review looked for any way a billed sandbox could start without one of the three permitted approvals:
+the user's answer, a skip that is still allowed at that moment, or an agent request the user allowed. It found none, and
+neither did the landing monitor's own reading.
+
+#### Fixes the landing made
+
+Two code comments the plan had made outdated: what the registration lock covers, and where an agent launch's approval is
+checked. Nothing that runs changed. The landing monitor closed these locally, without another review.
+
+#### Left for later
+
+- Two launches that need the same snapshot prepared share one preparation, and it uses the disk limit of whichever
+  launch started it. Say the first was approved at 20 GB, and then the recipe was raised to 40 GB and rebuilt before
+  that preparation began. A second launch, approved at 40 GB, joins it and is refused with "above the 20 GB limit"
+  although its own limit is enough. Trying again works, and nothing is started or billed beyond what was approved. The
+  landing monitor left it because the fix changes how shared preparations retry, which is more than a landing should
+  improvise, and the timing needed is narrow. It recommends a follow-up only if this is seen in practice.
+- If the Tensorlake API key is removed while the launcher is open, the launcher can say "Recipe setup details are
+  unavailable. Check the recipe in Settings and try again." That points at the recipe rather than the missing key. This
+  plan added that message. It still refuses safely. The landing monitor left it because new wording in the app needs its
+  own text review.
+
+#### Checks
+
+Checks run now, on the plan rebased onto the latest main, at f9f63730. The code that landed, 3b05da5c, differs from it
+only in the two comments described above, so these results still apply.
+
+- On x86-64 Linux cloud sandboxes:
+  - `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+    `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+  - `cargo build --locked -p farhelm --bin farhelm` passed first. The helm's real SSH provisioning test installs that
+    binary, and a library-only run does not rebuild it.
+  - The whole protocol, helm and helm client library suites,
+    `cargo nextest run --locked -p farhelm-proto -p farhelm-helm -p farhelm-helm-client --lib`: 2811 passed and 3 were
+    skipped (run f7c10fa7-4a4e-4081-9f8e-170cc5a02199).
+  - The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4711 passed and 4 were
+    skipped (run 3bf11cd7-25fa-46b6-9121-9380e477f5ab).
+  - The end-to-end tests that create containers, hosts and structured sessions,
+    `cargo nextest run --locked -p farhelm --test e2e -E 'test(/^podman_environments::/) | test(/^host_creates::/) | test(/^structured_launches::/)'`,
+    passed all 49, including the one that uses real Podman (run 642765f7-2def-49b4-a76d-a29a7ab490f0).
+
+  The library suites were run whole because the executor's broad selections came before its later fixes, and main had
+  changed the launcher since. The 7 skipped tests are ignored by design: three run or support the screenshot comparison,
+  which ran separately below, two write fixtures or images, and two need a dedicated Mac. No run printed a runtime skip
+  notice.
+- On the landing machine:
+  - The full screenshot comparison, `python3 scripts/check-gui-goldens.py`, passed (run
+    03054551-c02a-41d5-b405-631caf8b20dd). It was run because the plan changed pictures and main changed the launcher.
+  - `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check` and `dprint check` on the
+    changed Markdown files passed.
+  - `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter (319 delays, none
+    without a reason) and `python3 -B scripts/spec-for check` (no errors, the same 374 warnings) passed again at
+    3b05da5c.
+
+Reused: none of the executor's runs, which are listed in its report above. The landing's own results from f9f63730 carry
+over to 3b05da5c because only comments changed.
+
+Skipped:
+
+- The rest of the workspace and end-to-end battery. The clippy build compiles every target, and the suites above cover
+  every module the plan changed.
+- Creating real Tensorlake sandboxes, which costs money. The tests use fake providers for billing decisions, as the
+  executor's did.
+- On-demand CI. Landing does not require it.
