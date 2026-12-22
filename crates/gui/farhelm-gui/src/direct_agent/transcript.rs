@@ -2587,6 +2587,11 @@ pub(crate) struct Span {
     pub(super) target: Option<String>,
 }
 
+/// Whether a label among `runs` stands for a destination it doesn't show.
+pub(super) fn hides_target(runs: &[Span]) -> bool {
+    runs.iter().any(|span| span.target.is_some())
+}
+
 /// A real subsecond span can read 0:00. An absent or backwards measurement must stay distinguishable.
 fn duration(start: Option<u64>, finish: Option<u64>) -> Option<Duration> {
     let start = start.filter(|&ms| ms != 0)?;
@@ -2658,6 +2663,14 @@ pub(crate) enum RowText {
     /// The spans style one reply line. Escape the line as a whole so changing emphasis inside a link cannot
     /// separate it from an adjacent escape.
     Markdown(Vec<Span>),
+    /// A table row, each cell its own line of spans. Nothing in one cell can affect how another is read. Cells the
+    /// agent left out at the end aren't here, so a row costs what it holds however many columns the table has.
+    #[cfg_attr(not(test), expect(dead_code, reason = "tables aren't drawn yet"))]
+    Cells {
+        cells: Vec<Vec<Span>>,
+        /// The whole line was short enough to look for printed links in. Its cells may be, one by one, when it wasn't.
+        links: bool,
+    },
 }
 
 impl Row {
@@ -2665,7 +2678,14 @@ impl Row {
     /// escaped line. Only the cached sentence does that work, once per changed row.
     fn disclosable(&mut self, source: &str, folds: &HashMap<FoldKey, bool>) {
         if source.contains('/')
-            || matches!(&self.text, RowText::Markdown(runs) if runs.iter().any(|span| span.target.is_some()))
+            || match &self.text {
+                RowText::Markdown(runs) => hides_target(runs),
+                RowText::Cells { cells, .. } => cells.iter().any(|runs| hides_target(runs)),
+                RowText::App(_)
+                | RowText::Host(_)
+                | RowText::Path(_)
+                | RowText::Recording { .. } => false,
+            }
         {
             let key = FoldKey::Line(source.to_owned());
             let open = folds.contains_key(&key);
@@ -3892,6 +3912,15 @@ mod tests {
                 }
                 RowText::Recording { path, .. } => path.clone(),
                 RowText::Markdown(spans) => spans.iter().map(|span| span.text.as_str()).collect(),
+                RowText::Cells { cells, .. } => cells
+                    .iter()
+                    .map(|cell| {
+                        cell.iter()
+                            .map(|span| span.text.as_str())
+                            .collect::<String>()
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\t"),
             })
             .collect()
     }

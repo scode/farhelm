@@ -64,9 +64,10 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, Div, ElementId, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement,
-    Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled,
-    StyledText, TextLayout, UnderlineStyle, Window, canvas, div, px,
+    App, Bounds, Div, ElementId, HighlightStyle, InteractiveElement as _, IntoElement,
+    ParentElement, Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled, StyledText, TextAlign, TextLayout, UnderlineStyle, Window, WrapBoundary, canvas, div,
+    point, px, size,
 };
 
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -1049,12 +1050,95 @@ impl HostSentence {
 #[derive(Clone, Default)]
 pub(crate) struct TextProbe(Rc<RefCell<Option<Probed>>>);
 
-/// One render's layout and its links' byte ranges in the drawn string ([`HostSentence::drawn_with_links`]), with
-/// whether that render was painted.
+/// One render's layout and its links' byte ranges in the drawn string ([`HostSentence::drawn_with_links`]).
 struct Probed {
     layout: TextLayout,
     links: Vec<Range<usize>>,
-    painted: Rc<Cell<bool>>,
+    /// How that render was painted, once it was.
+    painted: Rc<Cell<Option<Painted>>>,
+}
+
+/// What a painted text's layout doesn't know about itself.
+#[derive(Clone, Copy)]
+struct Painted {
+    /// The part of the window the text could draw in. What surrounds it can cut it off, as a scrolled region does.
+    clip: Bounds<Pixels>,
+    align: TextAlign,
+}
+
+/// One line as drawn, wrapped ones separately.
+struct DrawnLine {
+    /// Where it was painted, only as wide as its text.
+    bounds: Bounds<Pixels>,
+    /// Its glyphs from left to right, each with its byte in the drawn string and its part of the window's width.
+    glyphs: Vec<(usize, Range<Pixels>)>,
+}
+
+impl Probed {
+    /// The drawn lines from top to bottom, if this render was painted.
+    fn lines(&self) -> Option<Vec<DrawnLine>> {
+        let align = self.painted.get()?.align;
+        let bounds = self.layout.bounds();
+        let height = self.layout.line_height();
+        let mut lines = Vec::new();
+        let mut top = bounds.top();
+        let mut first = 0;
+        for line in self.layout.line_layouts() {
+            let whole = &line.unwrapped_layout;
+            let mut glyphs = whole
+                .runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .map(|glyph| (first + glyph.index, glyph.position.x))
+                .peekable();
+            let wrap = |at: &WrapBoundary| whole.runs[at.run_ix].glyphs[at.glyph_ix].position.x;
+            let ends = line.wrap_boundaries.iter().map(wrap);
+            let mut start = px(0.);
+            for end in ends.chain([whole.width]) {
+                let width = end - start;
+                let spare = bounds.size.width - width;
+                let left = bounds.left()
+                    + match align {
+                        TextAlign::Left => px(0.),
+                        TextAlign::Center => spare / 2.,
+                        TextAlign::Right => spare,
+                    };
+                let mut drawn = Vec::new();
+                while let Some((byte, x)) = glyphs.next_if(|(_, x)| *x < end) {
+                    let next = glyphs.peek().map_or(end, |(_, next)| (*next).min(end));
+                    drawn.push((byte, left + x - start..left + next - start));
+                }
+                lines.push(DrawnLine {
+                    bounds: Bounds::new(point(left, top), size(width, height)),
+                    glyphs: drawn,
+                });
+                top += height;
+                start = end;
+            }
+            first += whole.len + 1;
+        }
+        Some(lines)
+    }
+
+    /// Where link `index` was painted, a box per line it is on. Clipping is left out of account.
+    ///
+    /// The boxes come from the glyphs, because the layout can't say where the end of a link is that runs into
+    /// right-to-left text: it has one position for all of that text.
+    fn link_boxes(&self, index: usize) -> Option<Vec<Bounds<Pixels>>> {
+        let link = self.links.get(index)?;
+        let boxes = self.lines()?.into_iter().filter_map(|line| {
+            let glyphs = line.glyphs.iter().filter(|(byte, _)| link.contains(byte));
+            let (left, right) = glyphs.fold(None, |found, (_, glyph)| {
+                let (left, right) = found.unwrap_or((glyph.start, glyph.end));
+                Some((left.min(glyph.start), right.max(glyph.end)))
+            })?;
+            Some(Bounds::from_corners(
+                point(left, line.bounds.top()),
+                point(right, line.bounds.bottom()),
+            ))
+        });
+        Some(boxes.collect())
+    }
 }
 
 impl TextProbe {
@@ -1063,26 +1147,64 @@ impl TextProbe {
     /// whole advance, so the pointer may rest anywhere on a link's characters.
     pub(crate) fn link_at(&self, position: Point<Pixels>) -> Option<usize> {
         let probed = self.0.borrow();
-        let probed = probed.as_ref().filter(|probed| probed.painted.get())?;
-        let index = probed.layout.index_for_position(position).ok()?;
+        let probed = probed.as_ref()?;
+        // The layout answers as if every line began at the left edge, also when it was painted centered or at the
+        // right.
+        let shift = if probed.painted.get()?.align == TextAlign::Left {
+            px(0.)
+        } else {
+            let line = probed
+                .lines()?
+                .into_iter()
+                .find(|line| (line.bounds.top()..line.bounds.bottom()).contains(&position.y))?;
+            line.bounds.left() - probed.layout.bounds().left()
+        };
+        let index = probed
+            .layout
+            .index_for_position(position - point(shift, px(0.)))
+            .ok()?;
         probed
             .links
             .iter()
             .position(|range| range.start <= index && index < range.end)
     }
 
+    /// Whether all of link `index` can be seen: painted, and cut off nowhere by what surrounds it. Something drawn on
+    /// top of it is the caller's to notice.
+    pub(crate) fn shows_whole_link(&self, index: usize) -> bool {
+        // Positions are sums of advances, so an edge can miss the clip's by the last bits.
+        const SLACK: Pixels = px(0.5);
+        let probed = self.0.borrow();
+        let Some((probed, painted)) = probed
+            .as_ref()
+            .and_then(|probed| Some((probed, probed.painted.get()?)))
+        else {
+            return false;
+        };
+        let clip = painted.clip.dilate(SLACK);
+        probed.link_boxes(index).is_some_and(|boxes| {
+            !boxes.is_empty()
+                && boxes
+                    .iter()
+                    .all(|part| clip.contains(&part.origin) && clip.contains(&part.bottom_right()))
+        })
+    }
+
     /// A point on link `index`'s first glyph, a little inside it and halfway down its line, for tests to point at.
     #[cfg(test)]
     pub(crate) fn link_point(&self, index: usize) -> Option<Point<Pixels>> {
         let probed = self.0.borrow();
-        let probed = probed.as_ref().filter(|probed| probed.painted.get())?;
-        let range = probed.links.get(index)?;
-        let start = probed.layout.position_for_index(range.start)?;
-        Some(start + gpui::point(px(2.), probed.layout.line_height() / 2.))
+        let first = *probed.as_ref()?.link_boxes(index)?.first()?;
+        Some(first.origin + point(px(2.), first.size.height / 2.))
     }
 
     /// Take this render's layout and link ranges, unpainted until `painted` is set.
-    fn fill(&self, layout: TextLayout, links: Vec<Range<usize>>, painted: Rc<Cell<bool>>) {
+    fn fill(
+        &self,
+        layout: TextLayout,
+        links: Vec<Range<usize>>,
+        painted: Rc<Cell<Option<Painted>>>,
+    ) {
         *self.0.borrow_mut() = Some(Probed {
             layout,
             links,
@@ -1337,14 +1459,22 @@ impl RenderOnce for HostSentence {
                 mono.into_iter()
                     .map(|range| (range, SharedString::from(assets::TERMINAL_FONT))),
             );
-        // The probe's painted flag is set by a canvas drawn after the text, so by then the text has been measured and
-        // placed and its layout can be asked about positions ([`TextProbe`] says why that matters).
+        // A canvas drawn after the text tells the probe about it, so by then the text has been measured and placed and
+        // its layout can be asked about positions ([`TextProbe`] says why that matters).
         let painted = self.links.and_then(|links| links.probe).map(|probe| {
-            let painted = Rc::new(Cell::new(false));
+            let painted = Rc::new(Cell::new(None));
             probe.fill(text.layout().clone(), links, painted.clone());
-            canvas(|_, _, _| (), move |_, (), _, _| painted.set(true))
-                .absolute()
-                .size_0()
+            canvas(
+                |_, _, _| (),
+                move |_, (), window, _| {
+                    painted.set(Some(Painted {
+                        clip: window.content_mask().bounds,
+                        align: window.text_style().text_align,
+                    }));
+                },
+            )
+            .absolute()
+            .size_0()
         });
         // GPUI puts an element in the accessibility tree (and the bridge's record) only when it declares a role; a
         // div's label alone is dropped. `Label` is the role GPUI gives its own id-bearing text.
@@ -2320,6 +2450,102 @@ pub(crate) mod tests {
             })
             .unwrap();
         assert_eq!(line.text, "\u{2066}abe\u{301}e\u{301}");
+    }
+
+    /// A sentence with a link, in a box that can be aligned and cut off by the one around it.
+    struct ProbedView {
+        /// The sentence, with the link between brackets.
+        text: &'static str,
+        probe: TextProbe,
+        align: TextAlign,
+        /// How much of the box's left and right is cut off.
+        cut: [f32; 2],
+    }
+
+    /// The box's width, with room for the first two words of its text and not the third.
+    const PROBED_WIDTH: f32 = 160.;
+
+    impl gpui::Render for ProbedView {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let link = self.text.find('[').unwrap()..self.text.find(']').unwrap() - 1;
+            let sentence = HostSentence::new("probed")
+                .host(&HostText::from_host(self.text.replace(['[', ']'], "")))
+                .link(0, link)
+                .probe(self.probe.clone());
+            div()
+                .font_family(assets::TERMINAL_FONT)
+                .text_size(gpui::px(FLOW_SIZE))
+                .line_height(gpui::px(FLOW_LINE))
+                .child(
+                    div()
+                        .overflow_hidden()
+                        .w(px(PROBED_WIDTH - self.cut[0] - self.cut[1]))
+                        .child(
+                            div()
+                                .ml(px(-self.cut[0]))
+                                .w(px(PROBED_WIDTH))
+                                .text_align(self.align)
+                                .child(sentence),
+                        ),
+                )
+        }
+    }
+
+    /// Clicks are decided by what is under the pointer, and a table's columns can be centered, aligned right and
+    /// panned half out of view. Specified, for a link that wraps, at each alignment: it is found at the middle of both
+    /// its lines and not beside them, and it counts as wholly shown until one of its lines is cut off. The same goes
+    /// for a link that runs into right-to-left text, whose end is drawn to the right of the words that follow it.
+    #[test]
+    fn a_probe_follows_alignment_and_clipping() {
+        let probed = |text: &'static str, align: TextAlign, cut: [f32; 2]| {
+            let probe = TextProbe::default();
+            let drawn = probe.clone();
+            draw_real(linux_text_system(), move || ProbedView {
+                text,
+                probe: drawn,
+                align,
+                cut,
+            });
+            probe
+        };
+        for align in [TextAlign::Left, TextAlign::Center, TextAlign::Right] {
+            let text = "see [alpha bravocharlie] end";
+            let probe = probed(text, align, [0., 0.]);
+            let boxes = probe.0.borrow().as_ref().unwrap().link_boxes(0).unwrap();
+            assert_eq!(boxes.len(), 2, "the premise: the link wraps: {boxes:?}");
+            for part in &boxes {
+                assert_eq!(probe.link_at(part.center()), Some(0), "{align:?}");
+                let beside = point(part.left() - px(4.), part.center().y);
+                assert_eq!(probe.link_at(beside), None, "{align:?}");
+            }
+            assert!(probe.shows_whole_link(0), "{align:?}");
+            // Cut a little into the widest line from either side.
+            let left = boxes.iter().map(|part| part.left()).min().unwrap();
+            let right = boxes.iter().map(|part| part.right()).max().unwrap();
+            let cuts = [f32::from(left), PROBED_WIDTH - f32::from(right)];
+            assert!(
+                probed(text, align, cuts).shows_whole_link(0),
+                "{align:?} {cuts:?}"
+            );
+            let clipped = [[cuts[0] + 3., 0.], [0., cuts[1] + 3.]];
+            for cut in clipped {
+                assert!(!probed(text, align, cut).shows_whole_link(0), "{align:?}");
+            }
+        }
+        let text = "[a/\u{5d0}\u{5d1}] \u{5d2}\u{5d3}";
+        let probe = probed(text, TextAlign::Left, [0., 0.]);
+        let (part, line) = {
+            let probed = probe.0.borrow();
+            let probed = probed.as_ref().unwrap();
+            let line = probed.lines().unwrap().remove(0).bounds;
+            (probed.link_boxes(0).unwrap().remove(0), line)
+        };
+        assert!(
+            (part.right() - line.right()).abs() < px(0.5),
+            "{part:?} {line:?}"
+        );
+        let cut = [0., PROBED_WIDTH - f32::from(part.right()) + 3.];
+        assert!(!probed(text, TextAlign::Left, cut).shows_whole_link(0));
     }
 
     /// Runs [`check_column_breaks`] on the Linux engine with only the bundled fonts.
