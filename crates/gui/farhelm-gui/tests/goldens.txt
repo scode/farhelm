@@ -248,6 +248,8 @@ linux/interrupted-upload-notices--dark.png 114f78c0d9ab68f4ef267b95738fbf8450301
 linux/interrupted-upload-notices--light.png ea8162565e66f9dac09deba650d66219176bb269
 linux/keyboard-shortcuts-dialog--dark.png 8feb3ee38996b9c25285bb1ab8ba6016b1135e45
 linux/keyboard-shortcuts-dialog--light.png a0aa966a0505193392c53f7060dcf46801b815ff
+linux/launch-progress--dark.png bb078ee5e18283049f1266ebc793279eb171de2e
+linux/launch-progress--light.png fd5ee8eaeeccaeb44d50a9f7345411adb500ec37
 linux/launcher-agent-registration-deleted--dark.png eb319908175478b5e1bca54cf0c462f2615db053
 linux/launcher-agent-registration-deleted--light.png fe245f4702ec1a86c8d72a57d79ad57ac5c1f04a
 linux/launcher-agent-registration-loading--dark.png 3573f1419d9d7ca2ddbec26f7782ccea53efa503
@@ -316,10 +318,10 @@ linux/launcher-new--dark.png a523da1901e230fd09e383cc581dff428ebbc3cc
 linux/launcher-new--light.png 923bab1cfee941a93e3af6126f6d6c304955489c
 linux/launcher-new-container--dark.png 74c74fb18b046ffd1764925fbc763a4be61ed2a1
 linux/launcher-new-container--light.png 3f3cd85dddc542faafd0106f78134ad18ec7b970
-linux/launcher-new-sandbox-builds--dark.png d02adb60ae212113b2ee75f8592ed1a410c5f75a
-linux/launcher-new-sandbox-builds--light.png d608abb5189a546eba80a3bcc09b6693fb989124
-linux/launcher-new-sandbox-checkout--dark.png fa43472b493037cc78781c47bda6c8ac079d7648
-linux/launcher-new-sandbox-checkout--light.png 9436cc8952e1285c7ccbb5942e6598b54cb72294
+linux/launcher-new-sandbox-builds--dark.png d6d6602d111f4df4b60d56c9d2baffdff500aec4
+linux/launcher-new-sandbox-builds--light.png 9cd1075c876dcd7c5acc62c262f78ff01687f7dd
+linux/launcher-new-sandbox-checkout--dark.png 707d8a5eb95bf9735df21123781f82687e78a883
+linux/launcher-new-sandbox-checkout--light.png d3569655cd80d4b5b125b3773db78d59642c5519
 linux/launcher-recent-custom-flags--dark.png bbc7f32f14f03450fc64d7efe8530635c8e73650
 linux/launcher-recent-custom-flags--light.png 7dd45e02730c069c3264ec12cfde00e0e3346a33
 linux/launcher-recent-custom-flags-narrow--dark.png 849e607c42025b9f790d896077d16bf4009d37cc
@@ -334,8 +336,8 @@ linux/launcher-restart-wake-refusal--dark.png 6f5fd2b7f951564d13df84533584fefe17
 linux/launcher-restart-wake-refusal--light.png 3e07d8e05dd57e264e7205bdb557172e540f190c
 linux/launcher-restart-with--dark.png 522cdaebaf3c8d6bfbaf7c2b8dafa2176fd96e21
 linux/launcher-restart-with--light.png e654a0472c025dc6278bdb19c986baaa8a9d18a4
-linux/launcher-resuming-host--dark.png 8d1e89b9612f324c8130949236822c20f0f9e832
-linux/launcher-resuming-host--light.png 4c09aa785b9525d440aafddf01058e70ceacc494
+linux/launcher-resuming-host--dark.png 00855de4234f7db2eab5c6eb8fc15c1eaba827cb
+linux/launcher-resuming-host--light.png d3ce6453e644308ef458e15336889786ea4b3660
 linux/launcher-shell-help--dark.png 9a2c53e1c46f9312bc3ca0e6240080c14a4f695b
 linux/launcher-shell-help--light.png 4d727e320f2c19488488f3fdea46037fcef0ee90
 linux/launcher-shell-wrapper--dark.png 5e39bd98c118cc331390654a50d8ed83a917dd94

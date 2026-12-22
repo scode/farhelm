@@ -22,11 +22,18 @@
 //!   pill holds the ticker's once-a-second clock to redraw, so tests move it with GPUI's simulated clock.
 //! - **An environment create's steps.** Once the helm has accepted a create in a new environment and named the run it
 //!   lands on (`launch::followed_run`), the pill names that run's running step instead ("Preparing <recipe> on
-//!   <host>…", "Creating a <recipe> container on <host>…"), with the step's explanation beside it and in its accessible
-//!   name, and the seconds counted from when the pill first saw the step (the first one it sees, from the press), read
-//!   from the pushed host progress as it draws (R-XVXMX: launch progress names each step "with elapsed time"; the
-//!   old `PendingLaunch::observe_stage`). The steps' words are the helm's and name a recipe and a host, so they are
-//!   drawn as host text.
+//!   <host>…", "Creating a <recipe> sandbox…"). Under it are the step's explanation, which says why there is another
+//!   wait, and its message, which says what it is doing now. The seconds count from when the pill first saw the step
+//!   (the first one it sees, from the press). All of it is read from the pushed host progress as the pill draws
+//!   (R-XVXMX; the old `PendingLaunch::observe_stage`), which holds the run under its own host's id, so a sandbox with
+//!   no host to name shows the same. The words are the helm's and can carry a recipe's name or a build tool's output,
+//!   so they are drawn as host text.
+//! - **The message is outside the status.** The step and its explanation name the status, so each step is announced
+//!   once. The message can change many times a minute (a container build's output lines), and a status's children are
+//!   announced with it. It is a labelled line beside the status instead: there to read, never read out by itself.
+//! - **Words wrap.** The explanation is a sentence or two, longer than the pill's width in most windows, and it is the
+//!   part the user is waiting to read. Nothing here clips it, so the text column has a width limit and wraps. Only the
+//!   message is limited, to [`MESSAGE_LINES`], since a build tool's line can be long and the next replaces it.
 
 use std::time::{Duration, SystemTime};
 
@@ -56,6 +63,16 @@ const PAD: (f32, f32) = (10., 14.);
 const GAP: f32 = 6.;
 /// The old `.delete-spinner`'s size inside the pill.
 const SPINNER: f32 = 12.;
+/// The widest the progress pill's words go before they wrap: about 80 characters, so an explanation reads as a short
+/// paragraph instead of one line across a wide window.
+const WORDS_WIDTH: f32 = 480.;
+/// The gap between a step's name, its explanation and its message.
+const LINE_GAP: f32 = 2.;
+/// How many lines of a step's message show before it ends in an ellipsis. Its accessible name has all of it.
+const MESSAGE_LINES: usize = 2;
+/// The capsule's corner radius. GPUI caps a radius at half the box's height, so a one-line report is still a capsule.
+/// A taller one gets ordinary rounded corners, which keep clear of its text.
+const RADIUS: f32 = 20.;
 
 /// The progress pill of one pending launch: its captured words, when it was sent, and the spinner and clock that redraw
 /// it.
@@ -74,6 +91,15 @@ pub(super) struct ProgressPill {
     /// clock below runs either way, since a wait is about the user's time.
     spinner: Option<Spinner>,
     _seconds: ticker::Clock,
+}
+
+/// What the pill shows of a run's running step, in the helm's words.
+struct RunningStep {
+    name: String,
+    /// Why the step is needed, fixed while it runs.
+    explanation: Option<HostText>,
+    /// What the step is doing now.
+    message: Option<HostText>,
 }
 
 impl ProgressPill {
@@ -100,8 +126,8 @@ impl ProgressPill {
     }
 
     /// The running step of the run the launch waits on, if it is an accepted environment create
-    /// (`launch::followed_run`), as the store shows it now: its name and its explanation, if it has one.
-    fn running_step(&self, cx: &gpui::App) -> Option<(String, Option<String>)> {
+    /// (`launch::followed_run`), as the store shows it now.
+    fn running_step(&self, cx: &gpui::App) -> Option<RunningStep> {
         let (host, run) = super::launch::followed_run(cx)?;
         let store = session::current_store(cx)?;
         let collections = store.read(cx).collections();
@@ -112,7 +138,11 @@ impl ProgressPill {
             .steps
             .iter()
             .find(|step| step.status == StepStatus::Running)?;
-        Some((step.name.clone(), step.explanation.clone()))
+        Some(RunningStep {
+            name: step.name.clone(),
+            explanation: step.explanation.clone().map(HostText::from_host),
+            message: step.message.clone().map(HostText::from_host),
+        })
     }
 
     /// The pill's words without the seconds: "Launching “name” on host…" (or "Replacing ..."), or without the name when
@@ -136,7 +166,6 @@ impl Render for ProgressPill {
         }
         let step = self.spinner.as_ref().map_or(0, |spinner| spinner.step(cx));
         let palette = theme::palette(cx);
-        let ink = theme::color(palette.fg_0);
         let now = ticker::wall_now(cx);
         // A step seen running for the first time starts the seconds over (the old `observe_stage`). Kept here, in the
         // pill's own state, because the helm publishes no step timestamps. The first step the pill sees counts from
@@ -144,16 +173,20 @@ impl Render for ProgressPill {
         // seconds later. Strictly, the first step it sees may be a later one, if an earlier step ended before the pill
         // saw it running; that step is then counted from the press too, the earlier steps' time included.
         let running = self.running_step(cx);
-        let detail = running
-            .as_ref()
-            .and_then(|(_, detail)| detail.clone())
-            .map(HostText::from_host);
-        if let Some((name, _)) = running
-            && self.stage.as_ref().is_none_or(|(shown, _)| *shown != name)
-        {
-            let seen = if self.stage.is_none() { self.sent } else { now };
-            self.stage = Some((name, seen));
-        }
+        let (explanation, message) = match running {
+            Some(step) => {
+                if self
+                    .stage
+                    .as_ref()
+                    .is_none_or(|(shown, _)| *shown != step.name)
+                {
+                    let seen = if self.stage.is_none() { self.sent } else { now };
+                    self.stage = Some((step.name, seen));
+                }
+                (step.explanation, step.message)
+            }
+            None => (None, None),
+        };
         let since = self.stage.as_ref().map_or(self.sent, |(_, seen)| *seen);
         let seconds = now
             .duration_since(since)
@@ -164,30 +197,86 @@ impl Render for ProgressPill {
             }
             None => self.words(),
         };
-        // The step's explanation is part of what the status says, as it is part of what it shows.
-        let name = match &detail {
-            Some(detail) => {
-                let detail = HostSentence::new("launch-progress-detail").host(detail);
-                format!("{} {}", words.accessible_name(), detail.accessible_name())
-            }
-            None => words.accessible_name().to_string(),
+        let report = Report {
+            words,
+            explanation,
+            message,
+            seconds,
         };
-        capsule("launch-progress", palette)
+        report.draw(step, palette)
+    }
+}
+
+/// What the progress pill says at one moment, apart from where it read it, so the screenshot scenes can draw the pill
+/// without a launch in flight.
+pub(crate) struct Report {
+    /// The running step, or the plain "Launching …" words before a run has one.
+    pub(crate) words: HostSentence,
+    pub(crate) explanation: Option<HostText>,
+    pub(crate) message: Option<HostText>,
+    pub(crate) seconds: u64,
+}
+
+impl Report {
+    /// The pill, its spinner at `step`.
+    pub(crate) fn draw(self, step: u8, palette: &theme::Palette) -> impl IntoElement + use<> {
+        // The explanation is part of what the status says, as it is part of what it shows.
+        let name = match &self.explanation {
+            Some(why) => {
+                let why = HostSentence::new("launch-progress-explanation").host(why);
+                format!("{} {}", self.words.accessible_name(), why.accessible_name())
+            }
+            None => self.words.accessible_name().to_string(),
+        };
+        let quiet = theme::color(palette.fg_1);
+        let status = div()
+            .id("launch-progress")
+            .debug_selector(|| "launch-progress".into())
             .role(Role::Status)
             .aria_label(SharedString::from(name))
+            .flex()
+            .flex_col()
+            .gap(px(LINE_GAP))
+            .min_w_0()
+            .child(self.words)
+            .children(
+                self.explanation
+                    .as_ref()
+                    .map(|why| host_text::element(why).text_color(quiet)),
+            );
+        let message = self.message.as_ref().map(|now| {
+            let spoken = HostSentence::new("launch-progress-message-words").host(now);
+            div()
+                .id("launch-progress-message")
+                .debug_selector(|| "launch-progress-message".into())
+                .role(Role::Label)
+                .aria_label(spoken.accessible_name())
+                .min_w_0()
+                .text_color(quiet)
+                .child(host_text::element(now).line_clamp(MESSAGE_LINES))
+        });
+        capsule("launch-progress-pill", palette)
             .flex()
             .flex_row()
             .items_center()
             .gap(px(GAP))
             .min_w_0()
-            .child(spinner_icon(step, px(SPINNER), ink))
-            .child(div().flex_1().min_w_0().overflow_hidden().child(words))
-            .children(
-                detail
-                    .as_ref()
-                    .map(|detail| host_text::element(detail).min_w_0().overflow_hidden()),
+            .child(div().flex_none().child(spinner_icon(
+                step,
+                px(SPINNER),
+                theme::color(palette.fg_0),
+            )))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(LINE_GAP))
+                    .min_w_0()
+                    .max_w(px(WORDS_WIDTH))
+                    .child(status)
+                    .children(message),
             )
-            .child(div().flex_none().child(format!("{seconds} s")))
+            .child(div().flex_none().child(format!("{} s", self.seconds)))
     }
 }
 
@@ -231,8 +320,7 @@ fn capsule(id: &'static str, palette: &theme::Palette) -> gpui::Stateful<gpui::D
         .px(px(PAD.1))
         .border_1()
         .border_color(theme::color(palette.border_dialog))
-        // `--radius-pill`: a capsule whatever the pill's height.
-        .rounded_full()
+        .rounded(px(RADIUS))
         .bg(theme::color(palette.bg_2))
         .shadow(dialog_shadow(palette))
         .text_size(metrics::TEXT_SM)

@@ -1711,6 +1711,12 @@ static SCENES: &[Scene] = &[
         setup: launcher_sandbox_builds_setup,
     },
     Scene {
+        name: "launch-progress",
+        size: (640., 420.),
+        draw: launch_progress,
+        setup: no_setup,
+    },
+    Scene {
         name: "launcher-more-options",
         size: (1080., 1160.),
         draw: session_lists_then,

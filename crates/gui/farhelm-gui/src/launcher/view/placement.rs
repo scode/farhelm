@@ -21,10 +21,14 @@
 //!   again whenever Settings closes over it ([`reread_account`]);
 //!   New sandbox's menu row, recipe options and registration note take their rules from [`ProviderUi`]'s
 //!   `launch_place`, `recipe_pickable`, `recipe_listing`, `recipe_refusal` and `registration_note`.
+//! - **The wait before the environment exists.** A launch whose pushed proposal expects the recipe's snapshot to be
+//!   prepared first says so under the destination ([`ProviderUi::preparation_notice`]), with the wait and its cost. The
+//!   progress pill repeats the reasons while it runs (`crate::launcher::pill`).
 //! - **The question before a billed create**, "Create a sandbox for this session?", is the sibling `sandbox_question`
 //!   module's: attempting to launch into a new sandbox asks it there, unless "Create Tensorlake sandboxes without asking"
 //!   is on.
 
+use farhelm_proto::environment::CreationOwnership;
 use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::ui_channel::{Availability, Collection, HostView, PREFERENCES_KEY, Preferences};
 use farhelm_proto::{LaunchTarget, RecipePlaceView};
@@ -285,6 +289,35 @@ impl Launcher {
                 .text_size(metrics::TEXT_SM)
                 .text_color(theme::color(palette.fg_2))
                 .child(sentence)
+                .into_any_element(),
+        )
+    }
+
+    /// The extra wait and cost this launch may have before its environment is created
+    /// ([`ProviderUi::preparation_notice`]), from the pushed proposal for the chosen recipe and place. It is here, not
+    /// only in the creation question, because the question can be turned off. Nothing shows until the proposal arrives.
+    pub(super) fn preparation_note(
+        &self,
+        palette: &theme::Palette,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let target = self.draft.target.as_ref()?;
+        let key = RecipePlaceView::key(target.recipe(), target.place());
+        let note = self
+            .store
+            .read(cx)
+            .collections()
+            .get::<RecipePlaceView>(&key)?
+            .proposal(CreationOwnership::Session)
+            .and_then(|proposal| ProviderUi(target.provider()).preparation_notice(proposal))?;
+        Some(
+            div()
+                .id("launcher-preparation-notice")
+                .role(Role::Label)
+                .aria_label(note)
+                .text_size(metrics::TEXT_SM)
+                .text_color(theme::color(palette.fg_2))
+                .child(note)
                 .into_any_element(),
         )
     }

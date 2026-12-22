@@ -874,6 +874,27 @@ impl ProviderUi {
         }
     }
 
+    /// What the launcher says when `proposal` expects this launch to prepare something first: another billed wait, after
+    /// a build that may have just finished. The reasons are the ones the preparation step gives while it runs (the
+    /// helm's `PREPARATION_EXPLANATION`), so the pill repeats what was said before the press.
+    ///
+    /// It says "may" because the proposal is an estimate (R-623VR): another launch can prepare the snapshot first. A
+    /// recipe that cannot be launched yet, because it needs a build or the helm gives another reason, has nothing to say
+    /// here. A container's first launch is announced by [`ProviderUi::launch_place_note`].
+    pub(crate) fn preparation_notice(self, proposal: &CreationProposal) -> Option<&'static str> {
+        match self.0 {
+            ProviderKind::Tensorlake => (proposal.needs_prepare
+                && !proposal.needs_build
+                && proposal.unavailable_reason.is_none())
+            .then_some(
+                "Farhelm may first prepare this recipe's snapshot, which takes about a minute and uses a billed temporary \
+                 sandbox. It does this on first use, after a rebuild or Farhelm update, or when the prepared snapshot is \
+                 more than 24 hours old.",
+            ),
+            ProviderKind::Podman => None,
+        }
+    }
+
     /// Why the launcher cannot create this provider's environment from `recipe`, or `None` when it can, in the old
     /// app's order (`ProviderUi::recipe_refusal` and `sandbox_sessions::recipe_refusal` at the reference commit, worded
     /// as they were): a base the provider cannot run or a missing required size, then what the account lacks, then what the

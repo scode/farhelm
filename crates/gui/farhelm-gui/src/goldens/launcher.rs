@@ -10,7 +10,10 @@ use farhelm_proto::ui_channel::{
 use farhelm_proto::{
     LaunchEffort, LaunchHarness, LaunchPermission, LaunchTarget, Place, RecipePlaceView,
 };
-use gpui::{App, AppContext as _, Entity, IntoElement as _, Window, div, point, px};
+use gpui::{
+    App, AppContext as _, Entity, IntoElement as _, ParentElement as _, Styled as _, Window, div,
+    point, px,
+};
 use serde_json::json;
 
 use super::{SceneState, fleet, session_list_scene_preferring};
@@ -642,6 +645,40 @@ pub(super) fn launcher_sandbox_checkout_setup(
     cx: &mut App,
 ) {
     setup(state, LauncherScene::SandboxCheckout, window, cx);
+}
+
+/// The launch pill: an ordinary launch on one line, then a sandbox's preparation with its reason and current message, at
+/// the pill's full width and as a narrow window squeezes it.
+pub(super) fn launch_progress(_: &SceneState, _: &mut Window, cx: &mut App) -> gpui::AnyElement {
+    use crate::host_text::{HostSentence, HostText};
+    use crate::launcher::pill::Report;
+    let palette = crate::theme::palette(cx);
+    let preparing = || Report {
+        words: HostSentence::new("scene-step").text("Preparing Development for sessions…"),
+        explanation: Some(HostText::from_host(
+            "Farhelm prepares a snapshot on first use, after a rebuild or Farhelm update, or when the prepared \
+             snapshot is more than 24 hours old.",
+        )),
+        message: Some(HostText::from_host(
+            "Preparing snapshot: installing Farhelm (step 2 of 4)",
+        )),
+        seconds: 34,
+    };
+    let launching = Report {
+        words: HostSentence::new("scene-launching").text("Launching “Fix login” on build-box…"),
+        explanation: None,
+        message: None,
+        seconds: 3,
+    };
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(16.))
+        .child(launching.draw(0, palette))
+        .child(preparing().draw(0, palette))
+        .child(div().flex().w(px(300.)).child(preparing().draw(0, palette)))
+        .into_any_element()
 }
 
 /// Show New sandbox's snapshot builds beside the draft's own recipe: one not started, one running and one that failed,

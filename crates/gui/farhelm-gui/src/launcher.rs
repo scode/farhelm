@@ -49,7 +49,7 @@ pub mod draft;
 pub mod entry;
 pub mod launch;
 pub(crate) mod model;
-mod pill;
+pub(crate) mod pill;
 pub mod recents;
 pub mod request;
 pub mod search;

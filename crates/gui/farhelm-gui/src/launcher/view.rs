@@ -2967,6 +2967,7 @@ impl Render for Launcher {
                         .child(note),
                 )
             }))
+            .children(self.preparation_note(palette, cx))
             .children(recipe_builds)
             .children(self.registration_note(palette))
             .children(self.folder_problem_line(palette, cx));

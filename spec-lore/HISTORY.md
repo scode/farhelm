@@ -294,6 +294,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   and Retry in New sandbox, with the draft kept throughout. Before that the launcher only said **No snapshot yet** and
   the build was in Settings alone. A build still never selects a recipe, launches, or starts from an implicit submit,
   templates, Clone or an agent request.
+- 2026-12-21 (R-CTE70, R-E733N, R-XVXMX) In `launcher-recipe-build` the maintainer asked for the wait after a build to
+  be explained. The plan does it before launch from the projected work, and while it runs in the progress pill, with the
+  step's message and reason. The pill already named the step but cut its reason off at the pill's edge and left the
+  message out. Preparing stays the provider's own step, with no action of its own.
 
 ## Durability and upgrades
 
