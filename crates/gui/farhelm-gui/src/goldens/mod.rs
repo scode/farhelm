@@ -30,6 +30,9 @@
 //! appearances, compared pixel for pixel. (The terminal stays dark in both appearances, so it draws identically in both
 //! pictures; only the scene's ground around it differs.)
 //!
+//! The direct-agent pane shows typed and voice prompts, listening, upload and a turn from thinking through approval,
+//! failure, edit, reply and reattachment, at normal and minimum sizes.
+//!
 //! The agent approval card has its own two scenes, wide and narrow, and the Add host dialog as an agent's host add
 //! request opens it one more, in both appearances. A dialog's notices made a stop of their own have one too, focused
 //! with the keyboard's ring.
@@ -59,6 +62,7 @@
 mod approvals;
 mod changes;
 mod desktop;
+mod direct_agent;
 mod foundations;
 mod hosts;
 mod launcher;
@@ -561,6 +565,210 @@ fn session_lists_at(state: &SceneState, height: Pixels, cx: &mut App) -> AnyElem
 /// addition, and during two rebases jj's automatic merge left that length wrong without a conflict marker; both were
 /// caught and fixed by hand before building.
 static SCENES: &[Scene] = &[
+    Scene {
+        name: "direct-agent-idle",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Idle, cx),
+    },
+    Scene {
+        name: "direct-agent-idle-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Idle, cx),
+    },
+    Scene {
+        name: "direct-agent-listening",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Listening, cx),
+    },
+    Scene {
+        name: "direct-agent-listening-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Listening, cx),
+    },
+    Scene {
+        name: "direct-agent-upload",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Upload, cx),
+    },
+    Scene {
+        name: "direct-agent-upload-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Upload, cx),
+    },
+    Scene {
+        name: "direct-agent-typed",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Typed, cx),
+    },
+    Scene {
+        name: "direct-agent-typed-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Typed, cx),
+    },
+    Scene {
+        name: "direct-agent-voice",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Voice, cx),
+    },
+    Scene {
+        name: "direct-agent-voice-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Voice, cx),
+    },
+    Scene {
+        name: "direct-agent-voice-expanded",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::VoiceExpanded, cx),
+    },
+    Scene {
+        name: "direct-agent-voice-expanded-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::VoiceExpanded, cx),
+    },
+    Scene {
+        name: "direct-agent-prompt",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Prompt, cx),
+    },
+    Scene {
+        name: "direct-agent-prompt-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Prompt, cx),
+    },
+    Scene {
+        name: "direct-agent-thinking",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Thinking, cx),
+    },
+    Scene {
+        name: "direct-agent-thinking-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Thinking, cx),
+    },
+    Scene {
+        name: "direct-agent-parallel",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Parallel, cx),
+    },
+    Scene {
+        name: "direct-agent-parallel-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Parallel, cx),
+    },
+    Scene {
+        name: "direct-agent-reads",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Reads, cx),
+    },
+    Scene {
+        name: "direct-agent-reads-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Reads, cx),
+    },
+    Scene {
+        name: "direct-agent-approval",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Approval, cx),
+    },
+    Scene {
+        name: "direct-agent-approval-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Approval, cx),
+    },
+    Scene {
+        name: "direct-agent-voice-approval",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::VoiceApproval, cx),
+    },
+    Scene {
+        name: "direct-agent-voice-approval-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::VoiceApproval, cx),
+    },
+    Scene {
+        name: "direct-agent-failure",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Failure, cx),
+    },
+    Scene {
+        name: "direct-agent-failure-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Failure, cx),
+    },
+    Scene {
+        name: "direct-agent-edit",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Edit, cx),
+    },
+    Scene {
+        name: "direct-agent-edit-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Edit, cx),
+    },
+    Scene {
+        name: "direct-agent-reply",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Reply, cx),
+    },
+    Scene {
+        name: "direct-agent-reply-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Reply, cx),
+    },
+    Scene {
+        name: "direct-agent-reconnected",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Reconnected, cx),
+    },
+    Scene {
+        name: "direct-agent-reconnected-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Reconnected, cx),
+    },
+    Scene {
+        name: "direct-agent-aged",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Aged, cx),
+    },
+    Scene {
+        name: "direct-agent-aged-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Aged, cx),
+    },
     Scene {
         name: "buttons",
         size: (560., 152.),
@@ -2495,6 +2703,7 @@ fn settle(
             let (ready, pane_unready) = cx.update_window(window, |_, window, cx| {
                 let state = view.read(cx).state.clone();
                 let ready = state.after.get().is_none()
+                    && !direct_agent::advance(&state, window, cx)
                     && !settings::advance_settings_scene(&state, window, cx)
                     && state.hover.get().is_none();
                 (ready, session_pane_unready(&state, window))
@@ -2508,6 +2717,7 @@ fn settle(
                 pane_unready
                     .or(cx.update_window(window, |_, window, cx| {
                         launcher::container_staging_status(&view.read(cx).state, window)
+                            .or_else(|| direct_agent::staging_status(&view.read(cx).state, cx))
                     })?)
                     .map_or_else(String::new, |reason| format!(": {reason}"))
             );

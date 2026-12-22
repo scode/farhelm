@@ -732,15 +732,16 @@ systemd or SSH substrate ran.
 - `python3 scripts/record-test-run.py --kind development --selection 'GPUI app goldens' --concurrency 'up to four renderer processes' -- python3 scripts/check-gui-goldens.py`
   — the GPUI app's screenshot goldens (`crates/gui/farhelm-gui/src/goldens/`): every component, the dialog frame and the
   layer manager's overlays (a tooltip, a popover, the prompt over its veil), the keyboard focus ring, host-supplied text
-  over its spoofing corpus, the terminal's styles and cursor shapes, and an attached terminal's status line and exit
-  line, light and dark, compared pixel for pixel with reference PNGs. The references are in a separate private
-  repository, not this one (`scripts/gui-goldens.py` has the why and the storage's shape), and main keeps only the
-  manifest `crates/gui/farhelm-gui/tests/goldens.txt`, one line per picture with its git blob id. The script fetches the
-  pictures the manifest names (`scripts/gui-goldens.py fetch`, into `target/gui-goldens/`; every picture ever published
-  the first time, then only what changed) and points the test at them through `FARHELM_GOLDENS_DIR`. That needs read
-  access to the storage repository through plain `git` over HTTPS with whatever credentials the running machine has (on
-  a maintainer's machine `gh auth setup-git` is enough); git never prompts on the terminal for HTTPS credentials, so a
-  missing credential fails the run. A machine without that access runs the goldens against a copy fetched elsewhere
+  over its spoofing corpus, a direct agent's conversation, activity, approvals and voice controls at two pane sizes, the
+  terminal's styles and cursor shapes, and an attached terminal's status line and exit line, light and dark, compared
+  pixel for pixel with reference PNGs. The references are in a separate private repository, not this one
+  (`scripts/gui-goldens.py` has the why and the storage's shape), and main keeps only the manifest
+  `crates/gui/farhelm-gui/tests/goldens.txt`, one line per picture with its git blob id. The script fetches the pictures
+  the manifest names (`scripts/gui-goldens.py fetch`, into `target/gui-goldens/`; every picture ever published the first
+  time, then only what changed) and points the test at them through `FARHELM_GOLDENS_DIR`. That needs read access to the
+  storage repository through plain `git` over HTTPS with whatever credentials the running machine has (on a maintainer's
+  machine `gh auth setup-git` is enough); git never prompts on the terminal for HTTPS credentials, so a missing
+  credential fails the run. A machine without that access runs the goldens against a copy fetched elsewhere
   (`scripts/gui-goldens.py fetch --manifest <file> --cache <dir> --dir <dir>`, which also works when the script is
   extracted from any commit and run outside a checkout, fetches for another commit's manifest saved to a file): with
   `FARHELM_GOLDENS_DIR` set to it, and `--keep-farhelm-env FARHELM_GOLDENS_DIR` passed to the recorder, the script
