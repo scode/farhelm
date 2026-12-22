@@ -15,3 +15,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`direct-agent-readable-replies`](reports/direct-agent-readable-replies.report.md) landed 2026-12-22 in #5896, #5898: Draw links and quotes in direct-agent replies and shorten long paths.
 - [`launcher-recipe-build`](reports/launcher-recipe-build.report.md) landed 2026-12-22 in #5901, #5904, #5905: Build from the launcher.
 - [`direct-agent-command-folding`](reports/direct-agent-command-folding.report.md) landed 2026-12-22 in #5915: Fold completed commands in direct agent sessions.
+- [`direct-agent-pinned-spinner`](reports/direct-agent-pinned-spinner.report.md) landed 2026-12-22 in #5916, #5918, #5919: Pin the activity line and its spinner above the direct agent prompt editor.

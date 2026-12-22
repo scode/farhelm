@@ -141,3 +141,80 @@ Skipped:
   surface shows at startup and on how looping indicators move, match your text.
 - **Wording review.** Gemini 4 Neon found one thing, which I applied. Screen readers now hear `Turn 1 · Working` instead
   of `turn 1 · Working`, like the line's other words.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since it branched, main had gained the folding of finished commands in the same
+pane (#5915). It had also gained the plan for tables in replies (#5913), which is only queued and changes nothing in the
+app yet. This plan and command folding both change the direct session pane, so the landing checked those two against
+each other. The new line's redraws leave folded rows, the scroll position and the new-lines count alone. Times on folded
+and open commands follow the same rule as the line: they stop when the connection does.
+
+The rebase had conflicts in three places, none of which needed a decision: one paragraph of the pane's spec, where both
+plans changed neighboring sentences and both changes stay, the TODO list, and the list of reference pictures.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased stack, split between two reviewers, and was clean. A separate review read the
+code against the plan and against command folding. It found nothing that should hold the landing.
+
+#### Fixes the landing made
+
+- Sixteen reference pictures were drawn again: the commands, reply, reconnected and aged scenes, in both sizes and
+  themes. Neither plan's own pictures showed folded commands together with the new line. The landing monitor looked at
+  all four scenes in both sizes, in dark, along with the `Sending` scene, a running turn and the smallest pane with a
+  recording and a request. They show what both plans asked for.
+- A comment that lists the app's reference scenes now mentions the new `Sending` scene, and a stray blank line is gone.
+
+These were closed without another review.
+
+#### Left for later
+
+- **A command you reject could stay on the line as if it were running, with moving dots.** This happens only if the
+  agent never reports that the rejected command ended. Another running tool takes its place on the line, but the
+  rejected command comes back when that tool finishes. It goes for good when the turn ends, unless you ended that turn
+  by sending a new prompt, which carries it into the next one. The old header had the same gap, without the motion.
+  Nobody has checked whether Antigravity ever leaves that report out, so the landing monitor left it. The fix would
+  change what the spec says the line shows.
+- **In the narrowest pane, `Waiting for your answer` is cut to `Waiting for your…` when a plan count and the time share
+  the line.** The amber `◆` and the request itself, right below, still make it clear. The landing monitor left it
+  because fixing it means choosing which part gives way.
+- **Two queued review findings about this pane still describe the old header at the top.** One is about a long upload
+  failure drawing over the header, the other about the notes after `/clear` pushing the editor out of a small pane at a
+  large text size. They need another look against the new layout when they are triaged, which is why the landing monitor
+  did not edit them here.
+
+The executor's report says the scenes shared with command folding still had to be drawn again. That is done. The rest of
+the report still stands.
+
+#### Checks
+
+Checks run now, on Linux, on the plan's rebased code (commit 5bb98403). What landed differs from that commit only in the
+ids of the 16 redrawn pictures, one code comment and one removed blank line. After those edits,
+`cargo fmt --all --check`, the spec check and a comparison of the direct session scenes ran again. All passed.
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4805 passed and 4 were skipped
+  (run 328d29d8-65a9-49cf-be06-4be65f955396). The skipped tests are ignored by design.
+- `python3 scripts/check-gui-goldens.py --update` redrew every scene of the app (run
+  f39d288e-2616-497a-8514-98afe99dcead). Only the 16 pictures named above differed from the plan's.
+- `python3 scripts/check-gui-goldens.py --scene 'direct-agent-*'`, on the code that landed, matched the published
+  pictures (run 5d352402-075f-4e8d-9423-6fc0c9f7fa3a).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py` and
+  `dprint check` on the changed Markdown files passed.
+
+Reused: the executor's run of the real desktop app with a scripted agent and its processor measurements, both described
+in the report. The rebase changed nothing they cover except that finished commands now fold.
+
+Skipped:
+
+- The helm, supervisor and end-to-end tests. Outside the desktop app only a comment changed.
+- A real Antigravity session, because it spends vendor turns and needs you to ask for it.
+- A macOS run, because the landing's checks run on Linux only. Nobody has looked at the line or its dots on a Mac yet,
+  so look at both when you try it there.
+- On-demand CI. Landing does not require it.
