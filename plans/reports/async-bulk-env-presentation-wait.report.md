@@ -75,3 +75,57 @@ Skipped:
   had to be fixed. Its notes for the record are the last item under "Things you should know" and the two possible
   follow-ups above.
 - The user-facing text review was skipped, because no wording in the app changed.
+
+### Landing
+
+#### What else landed
+
+This landed together with the same kind of fix for Replace's YOLO question (`plain-replace-yolo-presentation-wait`,
+#5939). The two turn on the same existing wait for two different questions, and the landing found no interaction between
+them. Main had gained only queue bookkeeping since this plan branched. The rebase had one conflict, in the archive of
+triage decisions, where both plans add a record at the end. Both records stay.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased change and was clean: no rule had to change. A separate review read the code
+and found no bug and no way for the wait to trap you: Cancel and Escape always work, and a question whose contents
+change before it is first shown still waits for the newest version.
+
+#### Fixes the landing made
+
+None.
+
+#### Left for later
+
+- **Suspending a single session or a host can still accept an answer before its question is on screen.** The executor's
+  report mentions this too. The landing monitor left it because it has its own plan,
+  `async-stop-suspend-presentation-wait`, which was finished and waiting for the next landing round when this landed.
+- The two small spec tidy-ups in the executor's report were also left out here, for the reasons it gives.
+
+The executor's report still stands.
+
+#### Checks
+
+Checks run now, on Linux, on this round's two plans rebased and stacked together (commit 11672abd).
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4828 passed and 4 were skipped
+  (run b5ce6d55-da49-4125-a6d3-169201694d74). The skipped tests are ignored by design.
+- `python3 scripts/check-gui-goldens.py --scene '*yolo*' --scene '*suspend*'`: every scene that shows a YOLO question or
+  suspending still matches its picture (run da374268-bb15-4b77-b9a6-7f8a0dc501ea). None of these scenes shows the
+  marked-session suspend question.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py` and `python3 -B scripts/test-gui-agent.py`
+  passed.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's records are not edited, so they were left alone. The two entries added in this round are clean.
+
+Skipped:
+
+- The other pictures, because nothing else these plans change is drawn.
+- The helm, supervisor and end-to-end tests, because only the desktop app changed.
+- A macOS run, because the landing's checks run on Linux only.
+- On-demand CI. Landing does not require it.

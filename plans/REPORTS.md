@@ -4,3 +4,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`recipe-maintenance`](reports/recipe-maintenance.report.md) landed 2026-12-22 in #5917, #5920, #5921: Maintain saved recipes.
 - [`plain-replace-yolo-presentation-wait`](reports/plain-replace-yolo-presentation-wait.report.md) landed 2026-12-22 in #5939: Require plain Replace's inline YOLO confirmation to wait for a presented frame before accepting non-Cancel answers.
+- [`async-bulk-env-presentation-wait`](reports/async-bulk-env-presentation-wait.report.md) landed 2026-12-22 in #5937: Start async bulk Suspend / Stop and suspend prompts on Cancel and ignore Confirm until presented.
