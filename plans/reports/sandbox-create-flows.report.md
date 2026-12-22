@@ -61,3 +61,79 @@ Opus identified wording, provider dispatch and menu coverage fixes. The three-pa
 action and snapshot wording reaching Podman image preparation. Both parts of the independent delta review passed at
 `cd90e1c9`. The final Neon review led to five wording fixes across the UI and Copy plan, verified locally and on the
 worker.
+
+### Landing
+
+#### What else landed
+
+This plan landed first in a round with two others: voice prompts in direct Antigravity sessions (#5895, #5897) and
+readable replies in those sessions (#5896, #5898). Both change the conversation pane, not host setup or sandbox
+creation, and no interaction was found. Main had also moved since this plan branched, with a docs refresh among other
+things. The rebase applied without conflicts and left the plan's changes as delivered.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased stack, in three parts, because main had gained code. It asked for small wording
+fixes, described below. A separate review read the code of all three plans against each other and against main. Neither
+found anything that should hold the landing. A fresh independent review of the fixes was clean.
+
+#### Fixes the landing made
+
+Nothing you see in the app changed.
+
+- The rules about the explanation shown while a sandbox is prepared now name all the cases it covers: first launch,
+  rebuild, the 24-hour limit and an update (R-XVXMX, R-778KG).
+- The rule about snapshot preparation steps now names the test that checks it (R-B2292).
+- Two entries in the notes on how the desktop app differs from the old web app still described the billing message as it
+  was before this plan. They now describe the new one.
+
+#### Left for later
+
+- Add host always says Farhelm may create its SSH key and that you would need to register a new one, even when it
+  already knows the key exists. That is correct but can be noise. The landing monitor left it because changing it means
+  new wording in the app, which needs its own review.
+- The docs page on Tensorlake sandboxes does not say that Continue or Re-run can create the SSH key. Someone relying on
+  the docs learns it only from the app's own warning. The landing monitor left it because code plans do not edit docs
+  pages. It belongs in the next docs refresh.
+
+#### Checks
+
+Checks run now, on Linux, with the round's three plans stacked on the latest main, so they cover the plans together. The
+full suites ran at bc1fdf39. The code that landed, 8aec1090, differs from it only in one test, described below.
+
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed. Clippy passed again on the desktop app at 8aec1090.
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4758 passed, 1 failed and 4
+  were skipped (run 1a5813d5-61a6-4bf4-8ac9-319bcb41da93). The failure was in a test the landing had just written for
+  opened recordings. It checked the recording's heading instead of the path below it. The app's behavior was right. With
+  the test corrected, every conversation, host text and link test passed at 8aec1090, 587 tests in all (run
+  2d72c484-7a5c-40ec-9176-7296ce3786bb).
+- The whole protocol, helm client, helm and supervisor library suites,
+  `cargo nextest run --locked -p farhelm-proto -p farhelm-helm-client -p farhelm-helm -p farhelm-supervisor --lib`: 4975
+  passed and 15 were skipped (run 96a699d2-b294-402e-8d03-a94c665c27c9).
+- The end-to-end tests for direct sessions, their viewers and structured launches, after
+  `cargo build --locked -p farhelm --bin farhelm`:
+  `cargo nextest run --locked -p farhelm --test e2e -E 'test(/^direct_agents::/) | test(/^direct_viewer::/) | test(/^structured_launches::/)'`,
+  reported 55 passes, of which 54 tested something (run dcfdf7b1-e03c-4006-be1e-53a0bde18488). The other, the check that
+  a direct session starts under a zsh login shell, did nothing because the machine has no zsh.
+- The first readable replies PR lands on its own before the second, so its conversation, host text and link tests also
+  ran at that commit: 579 passed (run 37edf227-830e-4316-bcfd-ee2b2bb9d6a8).
+- The full screenshot comparison, `python3 scripts/check-gui-goldens.py`, passed (run
+  0374c845-9cce-4644-8e76-e5927eccf434), so every new picture is published.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter (319 delays, none
+  without a reason), `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py` and `dprint check` on the changed Markdown
+  files passed.
+
+The tests skipped in the library suites are ignored by design: screenshot helpers, fixture and image writers,
+measurements run by hand, and helper processes that other tests start.
+
+Reused: the executors' walkthroughs of the real app and their macOS runs, listed in the reports above. The landing
+changed only how replies are formatted inside brackets and around stray markers, which those runs did not depend on.
+
+Skipped:
+
+- The rest of the workspace and end-to-end tests. The suites above cover every crate the plans changed.
+- A real sandbox, a real microphone and real vendor agents. The plans leave the microphone to the maintainer, and the
+  others cost money.
+- On-demand CI. Landing does not require it.
