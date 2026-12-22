@@ -11,6 +11,7 @@
 //!
 //! - **The transcript model** (`transcript`): a pure model of what the stream's events add up to, and the flat rows
 //!   it lays them out as. No GPUI, so its folding, layout and escaping boundaries are tested without a window.
+//! - **The tables** (`table`): where a reply's pipe tables and their cells are, read from the reply's text alone.
 //! - **The view** ([`DirectAgentView`], `view`): the stream's owner and the surface itself. It shares the terminal's
 //!   stream client (one state machine over two codecs) and the terminal's stream notices
 //!   ([`crate::terminal::chrome`]), so an outage reads the same on either surface.
@@ -22,6 +23,9 @@
 
 mod links;
 mod slash;
+// Nothing draws a table yet. The rows start using it once the grid can be scrolled, copied and clicked safely.
+#[cfg_attr(not(test), expect(dead_code))]
+mod table;
 mod transcript;
 pub(crate) mod view;
 
