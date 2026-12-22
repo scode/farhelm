@@ -1,7 +1,8 @@
 # Enforce Config Bundle Aggregate Size Cap, String Bounds, and Template Invariants
 
-Enforce the confirmed 32 MiB aggregate decoded cap (on both import and export per R-YDKKK), 4 KiB host / 16 KiB
-(256-word) wrapper bounds, and shared non-grandfathered template invariants, updating R-XQSR9 and R-GTD84.
+Enforce the confirmed 32 MiB aggregate cap on what a configuration pushes to the app (measured as the JSON sent, on both
+import and export per R-YDKKK), 4 KiB host / 16 KiB (256-word) wrapper bounds, and shared non-grandfathered template
+invariants, and refuse host IDs below 1, updating R-XQSR9 and R-GTD84.
 
 ## Goal
 
@@ -21,18 +22,43 @@ aggregate decoded pushed-collection cap (on both import AND export per `R-YDKKK`
 `destination`/`remote_farhelm`/`remote_state_dir` and 16 KiB / 256-word `wrapper_prefix` bounds (aligned with live saves
 so a helm never saves what it refuses to export/import), and update `R-XQSR9` and `R-GTD84`.
 
+The plan also refuses a bundle holding a host ID below 1 (2026-12-22, second planning page). Farhelm never assigns such
+an ID. The import parks a template's container place on host 0 when its host isn't in the bundle (`R-YQD2C`), so a
+crafted host 0 would be handed those places.
+
 ### Acceptance criteria
 
 - Factor non-grandfathered template checks out of `check_template_shape` (`crates/farhelm-proto/src/launcher.rs`) into
   `pub fn check_stored_template_fields(fields: &TemplateFields) -> Result<(), String>` (keeping save-only the
-  grandfathered checks required by `R-WQSFF`, `R-SN1KA`, `R-7K330`, `R-GAE06`, and `R-MDN9D`'s save-only
-  `command_agent_refusal` and `validate_command_placeholders` checks), have `check_template_shape` call it, and call it
-  from `decode_templates` (`crates/farhelm-helm/src/store/config_bundle.rs`) alongside the
-  `manifest.local_host_templates` placement-exclusivity check (refusing any template named in
-  `manifest.local_host_templates` that already sets `host` or a launch target).
+  grandfathered checks required by `R-WQSFF`, `R-SN1KA`, `R-7K330`, `R-GAE06`, `R-ZKT83` (no explicit YOLO No for
+  Custom) and `R-HBESS`/`R-JGKYE` (the custom agent model grammar), both added after v0.45.0 could save such templates,
+  and `R-MDN9D`'s save-only `command_agent_refusal` and `validate_command_placeholders` checks), have
+  `check_template_shape` call it, and call it from `decode_templates` (`crates/farhelm-helm/src/store/config_bundle.rs`)
+  alongside the `manifest.local_host_templates` placement-exclusivity check (refusing any template named in
+  `manifest.local_host_templates` that already sets `host` or a launch target). Before moving any other check, confirm
+  that the oldest stable release whose templates can hold that field already made it. If not, keep it save-only.
 - Enforce the confirmed **32 MiB** aggregate decoded pushed-collection size cap on BOTH bundle import AND bundle export
   (`build_bundle` / `check_export_fits`, returning `ExportTooLarge` -> HTTP 422 per `R-YDKKK` and `R-TV26A`), computing
-  it directly from the decoded pushed structures.
+  it as the next criterion says.
+- Measure that cap on what the app is sent, as **serialized** JSON, not on the decoded rows or the length of their raw
+  text (2026-12-22, second planning page):
+  - Count every entry the configuration produces in the pushed collections, with its key and its place in the
+    collection's order list. Count each host as the `HostView` it becomes: the helm adds fields, and repeats the
+    destination as the name when there is no alias.
+  - Count the recipe places (`Collection::RecipePlaces`, `R-ZE775`). There is one entry for each recipe at each place
+    that can run it, and for a container-only recipe that includes every ordinary SSH host, reachable or not. They
+    therefore grow with recipes times hosts, and nothing limits either number.
+  - Use an upper bound for whatever the helm adds: a fixed allowance per host and per pair of recipe and place, plus the
+    serialized names, with checked arithmetic. Don't build that product in memory to measure it. An estimate that can
+    fall below the real size isn't enough. Text that the running helm adds later (connection states, failures) isn't
+    counted: the room between 32 and 64 MiB is for that.
+  - Why JSON: the app's 64 MiB limit applies to it, one control character takes six bytes there, and stored templates
+    may still hold control characters (`R-GAE06`).
+  - Import and export use the same measurement. Its docstring says why and cites `R-5CAC5`.
+- In `decode_hosts` (`crates/farhelm-helm/src/store/config_bundle.rs`), refuse any row whose `id` is below 1 with
+  `ConfigBundleError::Invalid` and the fixed sentence "the bundle holds a host with an ID Farhelm never assigns". Check
+  it in the existing row loop before the row's other checks, so the exporting machine's own row is covered too
+  (2026-12-22, second planning page).
 - Enforce the confirmed per-field string caps: **4 KiB** (4,096 bytes) on SSH host `destination`, `remote_farhelm`, and
   `remote_state_dir`; **16 KiB** total UTF-8 bytes and **256 words** on `wrapper_prefix` (preference-level,
   template-level, and `custom_agents.remembered_wrapper_prefix`), aligning live saves (`check_wrapper_prefix` for
@@ -41,18 +67,41 @@ so a helm never saves what it refuses to export/import), and update `R-XQSR9` an
   (`crates/farhelm-supervisor/src/service/core.rs` `prepare_launch` / `wrapped_agent_shell_line`) on a shape-only helper
   (e.g., `check_wrapper_prefix_shape`: non-empty, no NUL, no Farhelm placeholders) so existing stored sessions keep
   restarting (`R-75ND8`) and same-protocol older helms keep interoperating (`R-BHMV9`, `R-JS9B1`).
+- Apply these per-value limits on export too. A value stored before this change can already be over one. Export checks
+  the scrubbed copy with the import's own limit checks and refuses with `ExportTooLarge`, so it never writes a file the
+  import refuses (`R-YDKKK`).
+- Each live refusal names the limit it applied and doesn't echo the oversized value (`R-0GZCQ`). For the host strings
+  that needs its own words, such as "the ssh destination is longer than 4096 bytes": today's errors repeat the value and
+  say only that it isn't usable. This is user-visible text, so the step-11 text review applies.
 - Update `R-XQSR9` (`crates/farhelm-helm/src/store/CONTRACT.md`, appending `"R-8TTK1"` to its `implements_rules` so
   single-module edits to `config_bundle.rs` route `R-8TTK1`), `R-GTD84` (`CONTRACT/security.md`), `R-NQHRB`
   (`crates/farhelm-proto/src/launch/CONTRACT.md`, adding `implements_rules = ["R-GTD84"]` so single-module edits to
   `launch.rs`/`launcher.rs` route `R-GTD84`), and `R-2EJVX` (`CONTRACT/launch-agent-options.md`) with the exact wording
-  recorded under `## Spec compliance`, and record `R-SMCM7` entries in `spec-lore/HISTORY.md` and
-  `spec-lore/crates/farhelm-helm/src/store/HISTORY.md`.
+  recorded under `## Spec compliance`, and record `R-SMCM7` entries in `spec-lore/HISTORY.md` (`R-GTD84` and `R-2EJVX`),
+  `spec-lore/crates/farhelm-proto/src/launch/HISTORY.md` (`R-NQHRB`) and
+  `spec-lore/crates/farhelm-helm/src/store/HISTORY.md` (`R-XQSR9`).
 - Add unit tests in `config_bundle.rs` (including extending `an_export_the_import_would_refuse_is_refused`) and
   `farhelm-proto` covering the 32 MiB import + export cap, 4 KiB / 16 KiB string bounds, non-grandfathered template
   invariants, `local_host_templates` exclusivity, and grandfathered stored templates remaining loadable (`R-GAE06`,
-  `R-WQSFF`, `R-SN1KA`, `R-7K330`, and `R-MDN9D` save-only legacy command-agent / quoted-placeholder templates).
+  `R-WQSFF`, `R-SN1KA`, `R-7K330`, `R-ZKT83`, `R-HBESS`, and `R-MDN9D` save-only legacy command-agent /
+  quoted-placeholder templates).
+- Also test (2026-12-22, second planning page):
+  - A bundle whose pushed text is under 32 MiB raw but over it once serialized is refused. It needs control characters
+    in a session name, command or resume command, and many templates, because each one's fields are capped at 64 KiB.
+  - A bundle of many small container-only recipes and many small SSH hosts, whose rows are far under 32 MiB but whose
+    recipe places are over it, is refused on import and export.
+  - For a representative bundle, the measured size is at least the size of the same collections in the real snapshot.
+  - A stored wrapper prefix over its limit makes the export refuse (in `an_export_the_import_would_refuse_is_refused`).
+  - A stored launch with an oversized wrapper prefix still restarts (`R-75ND8`).
+  - As two cases in `bundles_with_inconsistent_hosts_or_references_are_refused`: a host with ID 0 and one with a
+    negative ID are each refused with the new sentence.
+- Correct the comments that become false: the docstrings of `check_wrapper_prefix` and `decode_templates`, and the
+  comment on `validate_wrapper_source` that direct API vectors keep a shape-only check.
 - Remove `review_feedback_queue/trailing-config-bundle-unbounded-snapshot-brick.md` and its entry in
   `review_feedback_queue/INDEX.md` in the same PR.
+- Remove `review_feedback_queue/trailing-config-bundle-nonpositive-host-id.md` and its entry in
+  `review_feedback_queue/INDEX.md` in the same PR. It has no `TRIAGE_OUTCOMES.md` entry to move (2026-12-22, second
+  planning page).
 - Move the `## trailing-config-bundle-unbounded-snapshot-brick.md` entry from `TRIAGE_OUTCOMES.md` to the end of
   `TRIAGE_OUTCOMES_ARCHIVE.md` with its final `Execution:` field recording the commit/bookmark and PR URL in the same PR
   (`review_feedback_queue/AGENTS.md`, "Lifecycle").
@@ -73,6 +122,8 @@ so a helm never saves what it refuses to export/import), and update `R-XQSR9` an
   and the proposed `R-GTD84` text.
 - **Planning-page batch decisions (2026-12-22):** Schedule as its own single-outcome plan in `[pending]` state; run in
   no-workhorse mode; require a single fresh-context **opus high** per-PR review gate with the general charter below.
+- **Second planning page (2026-12-22):** The maintainer agreed to correct this plan so that it refuses host IDs below 1,
+  whose wording in `R-XQSR9` they approved the same day, and says how the 32 MiB is measured.
 
 ### Binding repository constraints
 
@@ -108,14 +159,15 @@ Factor `check_stored_template_fields` in `farhelm-proto/src/launcher.rs`, enforc
 - `CONTRACT/security.md`
 - `CONTRACT/launch-agent-options.md`
 - `spec-lore/HISTORY.md`
+- `spec-lore/crates/farhelm-proto/src/launch/HISTORY.md`
 - `spec-lore/crates/farhelm-helm/src/store/HISTORY.md`
 
 ### Planned PR
 
 1. **`plan/config-bundle-snapshot-cap-invariants/01-bundle-snapshot-cap`** — implements
    `## trailing-config-bundle-unbounded-snapshot-brick.md` (`fix spec+code`), including any listed spec/manifest/history
-   updates, regression tests, queue removal, `TRIAGE_OUTCOMES.md` graduation to `TRIAGE_OUTCOMES_ARCHIVE.md`, and
-   changelog fragment (if required).
+   updates, the host ID refusal, regression tests, both queue removals, `TRIAGE_OUTCOMES.md` graduation to
+   `TRIAGE_OUTCOMES_ARCHIVE.md`, and changelog fragment (if required).
 
 ### Validation
 
@@ -262,10 +314,17 @@ python3 -B scripts/spec-for crates/farhelm-proto/src/launcher.rs crates/farhelm-
   import caps (HTTP 422).
 - `R-5CAC5` (`CONTRACT/durability-and-upgrades.md`): No imported bundle can exceed the 64 MiB UI channel cap.
 - `R-GAE06`, `R-5YPHQ`, `R-WQSFF`, `R-SN1KA`, `R-7K330`, `R-8TTK1`, `R-MDN9D` (`launches/CONTRACT.md`), `R-TS670`,
-  `R-G1759`: Grandfathered stored template and custom-agent shapes stay loadable.
+  `R-G1759`, `R-ZKT83`, `R-HBESS`, `R-JGKYE`: Grandfathered stored template and custom-agent shapes stay loadable.
 - `R-75ND8` (`CONTRACT/sessions-restart.md`), `R-BHMV9` (`farhelm-proto/CONTRACT.md`), `R-JS9B1`
   (`CONTRACT/durability-and-upgrades.md`): Supervisor replay of stored launches checks wrapper shape only so existing
   stored sessions keep restarting and same-protocol older helms keep interoperating.
+- `R-SHJD9`, `R-ZE775` (`ui_channel/CONTRACT.md`), `R-Y8CT1`, `R-WVPRC`: What the app is sent, recipe places at each
+  place included, is what the 32 MiB cap measures.
+- `R-P3M2C`, `R-89YGK`: `farhelm agent clone` and `--inherit-agent` copy the stored launch, oversized prefix included.
+- `R-CC2S1` (`CONTRACT/durability-and-upgrades.md`): Every bundle Farhelm exports stays importable by the same version.
+- `R-E1FN4` (`launches/CONTRACT.md`): A session name kind without a name is refused.
+- `R-YQD2C` (`crates/farhelm-helm/src/store/CONTRACT.md`): Places whose host isn't in the bundle stay parked on host 0,
+  which no registry row ever has.
 - `R-569FE`, `R-BN9KY`, `R-0GZCQ` (`CONTRACT/global.md`): Refusals stay fixed sentences omitting bundle values and
   SQLite diagnostics (`R-TD045`).
 
@@ -280,15 +339,18 @@ planning questions page (2026-12-22)_:
   approved addition below.)_
 - **Proposed addition to detail (para 4):**
   `Cap total decoded pushed-collection size at 32 MiB, SSH host destination and remote path strings at 4 KiB each, and wrapper prefixes at 16 KiB total UTF-8 bytes and 256 words. Enforce non-grandfathered launch-template invariants while keeping grandfathered stored shapes loadable.`
-- Plus dated `spec-lore/HISTORY.md` `R-SMCM7` entry.
+- Plus dated `spec-lore/HISTORY.md` `R-SMCM7` entry, which also cites `R-2EJVX`.
 
 **`R-XQSR9`** (`crates/farhelm-helm/src/store/CONTRACT.md`, summary + detail) — _follows directly from maintainer Q9 +
-planning confirmation (plus `spec-lore/crates/farhelm-helm/src/store/HISTORY.md` `R-SMCM7` entry)_:
+planning confirmation (plus `spec-lore/crates/farhelm-helm/src/store/HISTORY.md` `R-SMCM7` entry, which names the
+limits, how the 32 MiB is measured, the host ID refusal and the refused repacked archives). The maintainer approved
+adding "a host ID below 1," after "an environment host," on 2026-12-22 (first planning page), and moving it into this
+plan (2026-12-22, second planning page)_:
 
 - **Current summary:**
   `Loading a bundle unpacks it under caps, migrates and decodes it only in a private temporary copy, refuses schema 0 or newer, and refuses with fixed text that names no bundle value but the manifest's validated version (detail).`
 - **Proposed summary:**
-  `Loading a bundle unpacks and decodes it under caps (including a 32 MiB aggregate decoded collection cap), migrates and decodes it only in a private temporary copy, refuses schema 0 or newer, and refuses with fixed text that names no bundle value but the manifest's validated version (detail).`
+  `Loading a bundle unpacks and decodes it under caps (including 32 MiB for everything it would push to the app, measured as sent), migrates and decodes it only in a private temporary copy, refuses schema 0 or newer, and refuses with fixed text that names no bundle value but the manifest's validated version (detail).`
 - **Current detail:**
   `A bundle is input from another machine. Loading (shared by inspection and import) accepts at most 64 MiB of bundle, 256 KiB of manifest and 128 MiB of database, and exactly the two members as regular files by exact name. The database is opened from a private temporary directory, without create, in defensive mode with untrusted schema functions off; it must pass a quick check and hold no trigger or view. Its schema version must match the manifest; 0 or newer is refused before any confirmation, an older one is migrated on the temporary copy only, and the result must equal a freshly created schema.`
   /
@@ -296,7 +358,10 @@ planning confirmation (plus `spec-lore/crates/farhelm-helm/src/store/HISTORY.md`
 - **Proposed detail:**
   `A bundle is input from another machine. Loading (shared by inspection and import) accepts at most 64 MiB of bundle, 256 KiB of manifest, 128 MiB of database, and a bounded decompressed tar stream (member caps plus framing overhead) with exactly the two members as regular files by exact name and no PAX or GNU extended headers. The database is opened from a private temporary directory, without create, in defensive mode with untrusted schema functions off; it must pass a quick check and hold no trigger or view. Its schema version must match the manifest; 0 or newer is refused before any confirmation, an older one is migrated on the temporary copy only, and the result must equal a freshly created schema.`
   /
-  `Decoded pushed collections are capped at 32 MiB in aggregate so an imported configuration cannot exceed the UI channel snapshot frame cap (R-5CAC5). Records are checked with the live write paths' validators — including 4 KiB caps on SSH host destination, remote_farhelm, and remote_state_dir, and 16 KiB / 256-word caps on wrapper_prefix — and templates and custom agents as stored rows load: templates pass the non-grandfathered field invariants (TEMPLATE_FIELDS_CAP, placement exclusivity including manifest.local_host_templates, prompt/permission/wrapper/model/effort/container checks, custom-agent ID shape, and R-E1FN4 session name kind normalization) while grandfathered save-only checks (R-WQSFF, R-SN1KA, R-7K330, R-GAE06, and R-MDN9D's legacy command-agent and placeholder checks) stay loadable. Refused: an environment host, anything but one row for the exporting machine, two hosts under one name, an override for a host the bundle lacks, a manifest.local_host_templates entry that is missing or already carries a host or launch target, and a manifest claiming no credentials over a database holding any secret or reference to one. With a confirmed digest, any other bundle is refused before unpacking (R-MSEN9, R-D49ES). Refusals are fixed sentences that name no bundle value but the manifest's farhelm_version (validated as printable ASCII of at most 64 bytes) and no decoder or SQLite diagnostic (R-TD045); a state folder that is not valid UTF-8 is refused by name (R-039HR).`
+  `The collections a configuration would push to the app are capped at 32 MiB in aggregate, on import and export alike, measured as the JSON the app is sent for them (keys, order, helm-added fields and one recipe place per recipe at each place that can run it) and not as raw text, so an imported configuration cannot exceed the UI channel snapshot frame cap (R-5CAC5). Records are checked with the live write paths' validators — including 4 KiB caps on SSH host destination, remote_farhelm, and remote_state_dir, and 16 KiB / 256-word caps on wrapper_prefix — and templates and custom agents as stored rows load: templates pass the non-grandfathered field invariants (TEMPLATE_FIELDS_CAP, placement exclusivity including manifest.local_host_templates, prompt/permission/wrapper/effort/container checks, custom-agent ID shape, and the session name kind rules of R-E1FN4) while grandfathered save-only checks (R-WQSFF, R-SN1KA, R-7K330, R-GAE06, R-ZKT83, R-HBESS, and R-MDN9D's legacy command-agent and placeholder checks) stay loadable. Refused: an environment host, a host ID below 1, anything but one row for the exporting machine, two hosts under one name, an override for a host the bundle lacks, a manifest.local_host_templates entry that is missing or already carries a host or launch target, and a manifest claiming no credentials over a database holding any secret or reference to one. With a confirmed digest, any other bundle is refused before unpacking (R-MSEN9, R-D49ES). Refusals are fixed sentences that name no bundle value but the manifest's farhelm_version (validated as printable ASCII of at most 64 bytes) and no decoder or SQLite diagnostic (R-TD045); a state folder that is not valid UTF-8 is refused by name (R-039HR).`
+
+- **`enforced_by`:** Add the new tests for the size cap, the per-value limits, the template invariants and
+  `local_host_templates`. The host ID cases are in a test it already lists.
 
 **`R-NQHRB`** (`crates/farhelm-proto/src/launch/CONTRACT.md`, summary + detail) — _follows directly from maintainer
 planning confirmation of the 16 KiB / 256-word wrapper cap_:
@@ -304,11 +369,13 @@ planning confirmation of the 16 KiB / 256-word wrapper cap_:
 - **Current summary:**
   `` `LaunchSelection.wrapper_prefix` stores optional raw shell words before both composed commands; it is omitted when absent, and the protocol bump refuses older peers rather than translating. ``
 - **Proposed summary:**
-  `` `LaunchSelection.wrapper_prefix` stores optional raw shell words before both composed commands (capped at 16 KiB total UTF-8 bytes and 256 words on live launches, templates, remembered prefixes, and configuration bundles; supervisor launch preparation checks shape only); it is omitted when absent, and the protocol bump refuses older peers rather than translating. ``
+  `` `LaunchSelection.wrapper_prefix` stores optional raw shell words before both composed commands (capped at 16 KiB total UTF-8 bytes and 256 words on newly composed launches, templates, remembered prefixes, and configuration bundles; supervisor launch preparation checks shape only); it is omitted when absent, and the protocol bump refuses older peers rather than translating. ``
 - **Current detail:**
   `The raw words keep their quotes and escapes. They precede all compiler-supplied words, including Goose's leading env words.`
 - **Proposed detail addition:**
-  ``Live launches, template saves and application, remembered prefixes, and configuration bundles enforce a 16 KiB total UTF-8 byte cap and 256-word cap via `check_wrapper_prefix`; supervisor launch preparation (`prepare_launch`, `wrapped_agent_shell_line`) checks shape only (non-empty, no NUL, no Farhelm placeholders) so existing stored sessions keep restarting (R-75ND8) and same-protocol older helms keep interoperating (R-BHMV9, R-JS9B1).``
+  ``Newly composed launches, template saves and application, remembered prefixes, and configuration bundles enforce a 16 KiB total UTF-8 byte cap and 256-word cap via `check_wrapper_prefix`; supervisor launch preparation (`prepare_launch`, `wrapped_agent_shell_line`) checks shape only (non-empty, no NUL, no Farhelm placeholders) so existing stored sessions keep restarting (R-75ND8) and same-protocol older helms keep interoperating (R-BHMV9, R-JS9B1). An exact copy of a stored launch (`farhelm agent clone`, plain Replace, `--inherit-agent`) keeps its prefix unchecked by these caps (R-P3M2C, R-89YGK).``
+
+- **`enforced_by`:** Add the new wrapper-limit test, here and on `R-2EJVX`.
 
 **Manifest fixes:**
 
@@ -330,8 +397,9 @@ KiB / 256-word wrapper cap_:
 - Root triggers: `R-3BX7G` **Yes** (edits `launch.rs` `check_wrapper_prefix`; keep supervisor replay shape-only for
   `R-BHMV9`/`R-JS9B1`; opened `farhelm-proto/CONTRACT.md`, `farhelm-proto/src/launch/CONTRACT.md`); `R-ZM4W8` **Yes**
   (adds validation caps on bundle decode/export and live host/wrapper bounds; opened `store/CONTRACT.md`,
-  `CONTRACT/security.md`, `CONTRACT/durability-and-upgrades.md`); `R-QMPWJ` **Yes** (keep supervisor Restart replay
-  shape-only for `R-75ND8`; opened `CONTRACT/sessions-restart.md`); `R-6D400`, `R-RDJKN`, `R-C5698` **No**.
+  `CONTRACT/security.md`, `CONTRACT/durability-and-upgrades.md`, `CONTRACT/settings-and-preferences.md`); `R-QMPWJ`
+  **Yes** (keep supervisor Restart replay shape-only for `R-75ND8`; opened `CONTRACT/sessions-restart.md`); `R-6D400`,
+  `R-RDJKN`, `R-C5698` **No**.
 - Path-independent checklist: wire/persisted/live-save validation caps **Yes** (32 MiB decoded cap, 4 KiB host / 16 KiB
   256-word wrapper caps); trust/destructive action **Yes** (hardens untrusted configuration bundle validation; opened
   `CONTRACT/security.md`, `store/CONTRACT.md`, `CONTRACT/templates.md`, `CONTRACT/launch-agent-options.md`); all others

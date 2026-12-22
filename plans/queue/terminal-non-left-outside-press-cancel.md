@@ -25,11 +25,20 @@ listener (reusing `AttachedTerminal::cancel_gesture`, preserving PTY `self.repor
 - In `AttachedTerminal`'s existing `room` canvas paint closure (`crates/gui/farhelm-gui/src/terminal/attached.rs`),
   handle non-left `MouseUpEvent` and window-level capture `MouseDownEvent` by invoking `self.cancel_gesture(cx)` while
   preserving PTY `self.reporting` and a new left press's capture-phase visibility check.
+- `cancel_gesture` leaves `press_visibility` alone, and copies text that a double-click, triple-click or Shift-click has
+  already selected instead of dropping it uncopied (2026-12-22, second planning page). See "Corrections to
+  `cancel_gesture`" below. This holds for the tab switch too, which shares the function.
 - Add the new single-undisturbed-gesture rule (minting a fresh `R-XXXXX` ID at execution time) under
   `**Link hovers and clicks**` in `crates/gui/farhelm-gui/src/terminal/INTERNALS.md`, plus a dated `R-SMCM7` entry in
-  `spec-lore/crates/gui/farhelm-gui/src/terminal/HISTORY.md`.
+  `spec-lore/crates/gui/farhelm-gui/src/terminal/HISTORY.md`. The entry records Q2 (terminals cancel like the
+  transcript) and the second planning page of 2026-12-22: pressing another button while dragging over text stops the
+  selection without copying it, where it used to carry on and copy, and text already selected by a double-click,
+  triple-click or Shift-click is still copied.
+- Leave the TODO entry about held link presses in place: `terminal-dictation-and-links` runs after this plan and its PR
+  removes it.
 - Add deterministic GPUI tests in `crates/gui/farhelm-gui/src/terminal/attached/tests.rs` covering non-left release
-  (including Control-click) and outside capture `MouseDown` cancellation without disturbing PTY `self.reporting`.
+  (including Control-click) and outside capture `MouseDown` cancellation without disturbing PTY `self.reporting`, plus
+  the tests listed under "Corrections to `cancel_gesture`".
 - Remove `review_feedback_queue/trailing-terminal-ignores-non-left-release-and-outside-press.md` and its entry in
   `review_feedback_queue/INDEX.md` in the same PR.
 - Move the `## trailing-terminal-ignores-non-left-release-and-outside-press.md` entry from `TRIAGE_OUTCOMES.md` to the
@@ -49,6 +58,11 @@ listener (reusing `AttachedTerminal::cancel_gesture`, preserving PTY `self.repor
 - Triage outcome `trailing-terminal-ignores-non-left-release-and-outside-press.md` (Q2, `fix spec+code`).
 - **Planning-page batch decisions (2026-12-22):** Schedule as its own single-outcome plan in `[pending]` state; run in
   no-workhorse mode; require a single fresh-context **opus high** per-PR review gate with the general charter below.
+- **Correction (2026-12-22, second planning page):** the maintainer approved correcting the two held-link plans, because
+  read the wrong way they would block clicks on some links, and together they could leave double-clicked text
+  highlighted but not copied. The maintainer also accepted that pressing another button while dragging over text stops
+  the selection without copying it. `terminal-tab-switch-link-press.md` was already being built, so both corrections are
+  made here.
 
 ### Binding repository constraints
 
@@ -72,10 +86,37 @@ Extend `room`'s canvas paint closure in `crates/gui/farhelm-gui/src/terminal/att
 `crates/gui/farhelm-gui/src/terminal/INTERNALS.md` + `terminal/HISTORY.md`, and add GPUI tests in
 `terminal/attached/tests.rs`.
 
+### Corrections to `cancel_gesture` (2026-12-22, second planning page)
+
+`terminal-tab-switch-link-press.md` asks for a `cancel_gesture` that clears `link_press`, `press_visibility`, unfinished
+`select` and `drag_notice.pressed`. Read what landed. If it has either problem below, fix it in this plan's PR. If it
+has neither, add only the tests that are missing.
+
+1. **Don't clear `press_visibility`.** The `terminal-grid` element's `capture_any_mouse_down` records it for the very
+   press that is arriving, and it runs before `room`'s window listener. Clearing it there makes `press` fall back to
+   `Err(Hidden::NotVisible)`, so a link that must show its destination first would never open. Take it out of
+   `cancel_gesture`. `tab_hidden` may clear it itself if the tab switch needs that.
+   `crates/gui/farhelm-gui/src/direct_agent/links.rs` leaves its own alone for the same reason.
+2. **Copy text the press itself already selected.** A double-click, a triple-click and a Shift-click that extends a
+   selection select text at mouse down, but `end_selection` copies it only when the gesture ends. Dropping `select`
+   leaves it highlighted and not copied (`R-TASG4`). Remember in `SelectGesture` the selection the press made. When
+   canceling, if that selection isn't empty and is still the current one, call `end_selection(None, cx)`, which copies
+   it. Otherwise drop the gesture without copying: that is a drag in progress, including one that began with a
+   double-click and has since grown.
+
+Tests, in addition to those above:
+
+- With the new listeners in place, a fresh click on a link that must show its destination first still opens it.
+- Double-click a word, then release the right button before the left: the word is on the clipboard. The same for a
+  Shift-click that extends a selection, with a press outside the grid.
+- Drag over text, then press another button: the clipboard is unchanged, and moving on doesn't extend the selection.
+- In `terminal/set/tests.rs`: double-click a word and switch tabs before the release. The word is on the clipboard.
+
 ### Planned paths
 
 - `crates/gui/farhelm-gui/src/terminal/attached.rs`
 - `crates/gui/farhelm-gui/src/terminal/attached/tests.rs`
+- `crates/gui/farhelm-gui/src/terminal/set/tests.rs`
 - `crates/gui/farhelm-gui/src/terminal/INTERNALS.md`
 - `spec-lore/crates/gui/farhelm-gui/src/terminal/HISTORY.md`
 
@@ -88,7 +129,8 @@ Extend `room`'s canvas paint closure in `crates/gui/farhelm-gui/src/terminal/att
 
 ### Validation
 
-- Run targeted GPUI tests in `terminal::attached::tests` via `python3 scripts/record-test-run.py`.
+- Run targeted GPUI tests in `terminal::attached::tests` and `terminal::set::tests` via
+  `python3 scripts/record-test-run.py`.
 - Run `python -B scripts/check-test-sleeps.py` and `python3 -B scripts/spec-for check`.
 
 ## Scope reassessment
@@ -226,8 +268,15 @@ python3 -B scripts/spec-for crates/gui/farhelm-gui/src/terminal/attached.rs crat
 
 ### Must honor
 
-- `R-Y6G4A`, `R-AKPGS`, `R-TDWGH`, `R-D132T`, `R-5QGED`, `R-CVZHA` (`CONTRACT/terminal-links.md`): PTY mouse reporting
-  and completed selections remain undisturbed.
+- `R-Y6G4A`, `R-AKPGS`, `R-TDWGH`, `R-D132T`, `R-5QGED`, `R-CVZHA`, `R-FYYPX` (`CONTRACT/terminal-links.md`): PTY mouse
+  reporting and completed selections remain undisturbed.
+- `R-TASG4` (`CONTRACT/terminal-links.md`): Every completed selection re-copies, including text selected by the press,
+  as the new rule below says.
+- `R-7RPY1` (`CONTRACT/terminal-links.md`), `R-E8249`, `R-PZMVY` (`crates/gui/farhelm-gui/src/terminal/INTERNALS.md`): A
+  click still needs its display visible at the press, and a fresh press keeps that check.
+- `R-2P4J5` (`CONTRACT/voice-dictation.md`): Only hiding the tab leaves the voice target. A cancelled gesture doesn't.
+- `R-1JGRX` (`CONTRACT/file-links.md`), `R-KB6F9` (`crates/gui/farhelm-gui/src/components/CONTRACT.md`): The copy goes
+  through the counted clipboard write.
 - `R-5MHWF`, `R-ESYF1` (`crates/gui/farhelm-gui/src/terminal/INTERNALS.md`): Capture-phase cover check on a new left
   press remains intact.
 - `R-KJ5VF` (`CONTRACT/global.md`): Matches `DirectAgentView`'s single-undisturbed-gesture rule (`R-NFHM0`).
@@ -235,13 +284,14 @@ python3 -B scripts/spec-for crates/gui/farhelm-gui/src/terminal/attached.rs crat
 ### Must change
 
 **New rule (mint fresh ID at execution)** (`crates/gui/farhelm-gui/src/terminal/INTERNALS.md`, under
-`**Link hovers and clicks**`) — _follows directly from maintainer Q2 decision_:
+`**Link hovers and clicks**`) — _follows directly from maintainer Q2 decision; what is and isn't copied follows the
+maintainer's answer on the second planning page (2026-12-22)_:
 
 - **Current text:** No current rule.
 - **Proposed summary:**
-  `A terminal link click requires one undisturbed primary press and release on the same link; any other mouse press or non-left release anywhere in the window, or hiding the tab, cancels pending link presses, unfinished selections, and drag-notice tracking without disturbing PTY mouse reporting.`
+  `A terminal link click requires one undisturbed primary press and release on the same link; any other mouse press or non-left release anywhere in the window, or hiding the tab, cancels pending link presses, selection drags in progress and drag-notice tracking without disturbing PTY mouse reporting. Text the press itself selected (a double-click, triple-click or Shift-click) is still copied.`
 - **Proposed detail:**
-  `Beyond R-Y6G4A and R-AKPGS: Like a directly integrated agent's transcript (R-NFHM0), a terminal link click requires a single undisturbed primary press and its matching release on the same link. Any other mouse press (capture phase) or non-left release anywhere in the window cancels pending link presses, unfinished selections, and drag-notice press tracking while leaving PTY mouse reporting (self.reporting) and a new left press's capture-phase visibility check undisturbed. Switching away from a main terminal or shell tab (AttachedTerminal::tab_hidden) cancels the same gesture state, clears the last-painted grid record (R-ESYF1), and leaves the voice target (R-2P4J5).`
+  `Beyond R-Y6G4A and R-AKPGS: Like a directly integrated agent's transcript (R-NFHM0), a terminal link click requires a single undisturbed primary press and its matching release on the same link. Any other mouse press (capture phase) or non-left release anywhere in the window cancels pending link presses, selection drags in progress, and drag-notice press tracking while leaving PTY mouse reporting (self.reporting) and a new left press's capture-phase visibility check undisturbed. Switching away from a main terminal or shell tab (AttachedTerminal::tab_hidden) cancels the same gesture state, clears the last-painted grid record (R-ESYF1), and leaves the voice target (R-2P4J5). A cancelled drag is not a completed selection (R-D132T, R-TASG4): it stops where it is and is not copied, even if it began with a double-click and has since grown. Text that a double-click, triple-click or Shift-click selected at the press is complete, so canceling the gesture copies it.`
   (Plus `enforced_by` and `spec-lore/crates/gui/farhelm-gui/src/terminal/HISTORY.md` entry.)
 
 ### Concern answers

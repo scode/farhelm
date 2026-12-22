@@ -21,10 +21,20 @@ inside `tar 0.4.46` on PAX/GNU extended headers. Wrap `GzDecoder` in a small bou
   adapter returning `io::Error::new(io::ErrorKind::InvalidData, ...)` (mapped to `ConfigBundleError::Malformed`) once
   total decompressed bytes exceed `MAX_MANIFEST_BYTES + MAX_DATABASE_BYTES + 16 * 1024` (do NOT use
   `std::io::Read::take`, whose silent EOF `tar::Archive` can treat as clean end-of-archive).
-- Reject tar entries carrying PAX or GNU extended headers (`entry.pax_extensions()` / non-regular header types) with
-  fixed `ConfigBundleError::Malformed` sentences omitting bundle values and decoder diagnostics (`R-TD045`).
+- Reject tar entries carrying PAX or GNU extended headers, GNU long-name and long-link headers included, with fixed
+  `ConfigBundleError::Malformed` sentences omitting bundle values and decoder diagnostics (`R-TD045`). Read the entries
+  in raw mode (`.raw(true)` on what `archive.entries()` returns), so that each extended header arrives as an entry of
+  its own and the existing regular-file check refuses it. `entry.pax_extensions()` isn't enough: it reports PAX headers
+  only, and outside raw mode `tar 0.4.46` consumes GNU long-name and long-link headers itself and yields only the member
+  after them (2026-12-22, second planning page).
 - Add a unit test in `crates/farhelm-helm/src/store/config_bundle.rs` with a crafted compressed PAX/GNU longname bomb
   confirming fast refusal without unbounded allocation.
+- Add cases to `hostile_archives_and_databases_are_refused`: an otherwise valid bundle with one **small** GNU long-name
+  header, and one with a small PAX header, each refused as "this configuration file holds something other than plain
+  files". The headers must be small, so that only the header check can refuse them, not the size limit. The other way
+  round, raw mode refuses a bomb at its header before the size limit applies, so test the bounded `Read` adapter on its
+  own too, with a small limit: input at the limit reads through, and one byte more returns `InvalidData` (2026-12-22,
+  second planning page).
 - Remove `review_feedback_queue/trailing-config-bundle-unpack-oom-bomb.md` and its entry in
   `review_feedback_queue/INDEX.md` in the same PR.
 - Move the `## trailing-config-bundle-unpack-oom-bomb.md` entry from `TRIAGE_OUTCOMES.md` to the end of
@@ -39,7 +49,9 @@ inside `tar 0.4.46` on PAX/GNU extended headers. Wrap `GzDecoder` in a small bou
 
 - **Size gate (`TRIAGE_OUTCOMES.md`):** If the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`,
   `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines, block per
-  `plans/.agents/executing.md`, "Executing one plan", step 10.
+  `plans/.agents/executing.md`, "Executing one plan", step 10. The lines for the GNU header check, its two test cases
+  and the adapter's own test don't count towards the gate: the maintainer asked on 2026-12-22 that plans be gated by
+  unexpected complexity, not by a line count.
 
 ## Decisions already made
 
@@ -48,6 +60,8 @@ inside `tar 0.4.46` on PAX/GNU extended headers. Wrap `GzDecoder` in a small bou
 - Triage outcome `trailing-config-bundle-unpack-oom-bomb.md` (`fix code`, clearly-settled rule, ~100-line size gate).
 - **Planning-page batch decisions (2026-12-22):** Schedule as its own single-outcome plan in `[pending]` state; run in
   no-workhorse mode; require a single fresh-context **opus high** per-PR review gate with the general charter below.
+- **Second planning page (2026-12-22):** The maintainer agreed to correct this plan so that its header check also sees
+  GNU long-name headers, and accepted that a configuration file repacked with an ordinary archive tool can be refused.
 
 ### Binding repository constraints
 
@@ -220,6 +234,8 @@ python3 -B scripts/spec-for crates/farhelm-helm/src/store/config_bundle.rs
 - `R-XQSR9` (`store/CONTRACT.md`), `R-GTD84` (`CONTRACT/security.md`), `R-5CAC5`
   (`CONTRACT/durability-and-upgrades.md`): Untrusted bundle unpack stays strictly bounded with fixed, diagnostic-free
   refusal text (`R-TD045`).
+- `R-YDKKK` (`store/CONTRACT.md`), `R-CC2S1` (`CONTRACT/durability-and-upgrades.md`): every bundle Farhelm exports stays
+  importable by the same version.
 
 ### Must change
 
@@ -227,9 +243,12 @@ None.
 
 ### Concern answers
 
-- Root triggers (`R-3BX7G`, `R-6D400`, `R-RDJKN`, `R-ZM4W8`, `R-QMPWJ`, `R-C5698`): all **No**.
-- Path-independent checklist: trust/destructive action **Yes** (hardens untrusted bundle decompression boundary; opened
-  `CONTRACT/security.md`, `store/CONTRACT.md`); all others **No**.
+- Root triggers: `R-ZM4W8` **Yes** (import now refuses a bundle whose archive has PAX or GNU headers, which it accepts
+  today; Farhelm's own exports never have them; opened `store/CONTRACT.md`, `farhelm-supervisor/src/store/CONTRACT.md`,
+  `CONTRACT/durability-and-upgrades.md`, `CONTRACT/settings-and-preferences.md`); `R-3BX7G`, `R-6D400`, `R-RDJKN`,
+  `R-QMPWJ`, `R-C5698` **No**.
+- Path-independent checklist: persisted file format **Yes** (as above); trust/destructive action **Yes** (hardens
+  untrusted bundle decompression boundary; opened `CONTRACT/security.md`, `store/CONTRACT.md`); all others **No**.
 
 ### Execution-time review
 

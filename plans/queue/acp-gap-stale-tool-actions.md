@@ -38,24 +38,37 @@ running calls in `on_gap` (emitting undated `ToolCallFinished { Cancelled }` so 
   `key.is_none()`), cancel immediately with a warning naming the loss cause. Calls freshly started after the loss by
   `tool_call` enter `self.state.calls` with `running = true` and `action = Some(...)` (`running.is_some()`) and proceed
   normally.
-- Clear `self.state.tool_state_lost = None` ONLY on genuine turn end (`end_turn` when `how != TurnEnd::Superseded` —
-  preserving it across `TurnEnd::Superseded`, including `on_gap`'s immediate `send_queued`, `R-S4ME6`) or `/clear`
-  (`new_conversation_opened`). When triggered while `Phase::Ready` with `turn.is_none()`, keep it active until the next
-  genuine turn end or `/clear`.
+- Clear `self.state.tool_state_lost = None` ONLY when the agent answers the open turn's prompt (`on_response`'s
+  `Call::Prompt` arm, after its check that the answer is for the open turn, for a result and an error alike) or on
+  `/clear` (`new_conversation_opened`, once the new ID is accepted). Never clear it in `end_turn`: a cancel of an
+  uncertain turn also ends it with `TurnEnd::Over`, but the agent may not have read the cancel yet and can still ask for
+  permission. So the guard survives that cancel and `TurnEnd::Superseded`, including `on_gap`'s immediate `send_queued`
+  (`R-S4ME6`). An answer to a turn already ended here is ignored, as today, so a later turn's answer clears the guard.
+  When triggered while `Phase::Ready` with `turn.is_none()`, keep it active until a later turn's answer or `/clear`.
+- After adopting formats 1–6, treat an open turn marked `uncertain` as an output gap: retire the running calls and set
+  `tool_state_lost = Some(ToolStateLoss::Gap)` as `on_gap` does, and drop the kept action (`PermissionWait::details`) of
+  every request waiting there, so that each can only be refused, with one warning saying why.
 - Bump direct-agent checkpoint format 6 -> 7 (`FORMAT_V7` in
   `crates/farhelm-supervisor/src/direct_agent/checkpoint.rs`): persist `AcpState.tool_state_lost`, refuse
   `tool_state_lost` in raw JSON under formats 1–6 (even when `null`, `R-HADPJ`), keep formats 1–6 readable adopting
-  `tool_state_lost = None`, add `crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/*.blob` and
-  `*.view.json` golden fixtures, claim them via `[[owns]]` in `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`,
-  and add golden adoption tests.
+  `tool_state_lost = None` unless the open turn is uncertain (above), add
+  `crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/*.blob` and `*.view.json` golden fixtures, claim
+  them via `[[owns]]` in `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, and add golden adoption tests.
 - Update `R-2G0T3` and `R-AE47K` (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`) and `R-5B6V2` and `R-MG4R6`
   (`crates/farhelm-proto/src/direct_agent/CONTRACT.md`) with the exact wording recorded under `## Spec compliance`, plus
   `spec-lore/crates/farhelm-supervisor/src/direct_agent/HISTORY.md` and `spec-lore/crates/farhelm-proto/HISTORY.md`
   (`R-SMCM7`).
 - Add unit/checkpoint/adoption tests covering post-gap cancellation (including a post-gap permission request with no
   `toolCallId`), fresh post-gap `tool_call` minting a new ID and proceeding, `TurnEnd::Superseded` preservation,
-  idle-gap persistence until genuine turn end, pre-gap drawer cancellation, format 7 goldens, format 1–6 rejection of
-  `tool_state_lost`, and mid-turn supervisor re-adoption preserving the guard.
+  idle-gap persistence until the next turn's answer, pre-gap drawer cancellation, format 7 goldens, format 1–6 rejection
+  of `tool_state_lost`, and mid-turn supervisor re-adoption preserving the guard. Also cover the guard ending with a
+  result and with an error; a request arriving after the user cancelled an uncertain turn being cancelled, with the
+  guard lasting until the next turn is answered; and a format 6 state with an open turn, uncertain and not. When
+  uncertain, a new request is cancelled, and one already waiting offers only its refusal, with one warning and none
+  again after the next adoption; one that already had no details gets no second warning. When not uncertain, both work
+  as today. The existing test `no_step_sends_more_than_the_declared_bound` asks, after a gap, about a call that never
+  started, which the guard now cancels: start that call after the gap, with the title its requests give, and keep the
+  test's counts and bounds.
 - Remove `review_feedback_queue/trailing-acp-gap-keeps-stale-tool-actions.md` and its entry in
   `review_feedback_queue/INDEX.md` in the same PR.
 - Move the `## trailing-acp-gap-keeps-stale-tool-actions.md` entry from `TRIAGE_OUTCOMES.md` to the end of
@@ -74,8 +87,14 @@ running calls in `on_gap` (emitting undated `ToolCallFinished { Cancelled }` so 
 
 - Triage outcome `trailing-acp-gap-keeps-stale-tool-actions.md` (Q6, `fix spec+code`).
 - Planning-page decisions (2026-12-22): Maintainer confirmed (1) persisting `tool_state_lost` via checkpoint format 6 ->
-  7 (`R-AE47K`), and (2) the `R-2G0T3` reset boundary (survives `TurnEnd::Superseded` and idle `Phase::Ready` losses;
-  clears only on genuine non-superseded turn end or `/clear`) and wording.
+  7 (`R-AE47K`), and (2) that the `R-2G0T3` guard survives `TurnEnd::Superseded` and idle `Phase::Ready` losses.
+- The guard also protects two more cases (2026-12-22, second planning page): it ends only when the agent answers the
+  turn or on `/clear`, never at the user's cancel; and an uncertain open turn in a checkpoint of formats 1–6 counts as
+  an output gap whose waiting requests can only be refused. The maintainer approved the `R-2G0T3` and `R-AE47K` wording
+  for both.
+- Measured on 2026-12-22 with Antigravity 1.6.2 through Farhelm's supervisor: in two turns it made three permission
+  requests (a command, a read and a file edit), each after it had reported the tool call with the same ID, so the guard
+  should seldom cancel a harmless request, though three requests are a small sample.
 - **Planning-page batch decisions (2026-12-22):** Schedule as its own single-outcome plan in `[pending]` state; run in
   no-workhorse mode; require a single fresh-context **opus high** per-PR review gate with the general charter below.
 
@@ -97,14 +116,24 @@ running calls in `on_gap` (emitting undated `ToolCallFinished { Cancelled }` so 
 - Keep `tool_state_lost` separate from `Turn::uncertain` so follow-up plans (`acp-overlong-tool-call-guard.md`,
   `acp-max-open-tools-eviction-guard.md`) can set `tool_state_lost` without breaking turn continuity or withdrawing
   pending permissions.
+- Handle the older checkpoints in `on_restored`, when the open turn is `uncertain` and `tool_state_lost` is `None`. That
+  needs no format number there: under format 7 an uncertain open turn always has the guard set, since only `on_gap`
+  marks a turn uncertain and only that turn's answer, a later turn's, or `/clear` clears the guard. Retiring also covers
+  calls that started after the gap, which the older state can't tell apart.
+- Reuse the refuse-only path of requests adopted without details (`permission_request`, `R-2G0T3`). A restore can only
+  report to viewers, so it can't cancel them. `unkept_request_notice`'s words ("saved a waiting permission request
+  without the details") aren't true of these requests and stay for formats 1 and 2. Give these their own, for example
+  "some of the agent's output was lost before Farhelm was updated, so Farhelm cannot rely on the details of a waiting
+  permission request and does not show them", with the same two endings.
 
 ## Implementation outline
 
 Introduce `ToolStateLoss` and `AcpState.tool_state_lost: Option<ToolStateLoss>` in
 `crates/farhelm-supervisor/src/direct_agent/acp.rs`, retire pre-gap running calls with undated
 `ToolCallFinished { Cancelled }` in `on_gap`, check `running.is_none() && tool_state_lost.is_some()` in `on_request`,
-clear only on genuine non-superseded turn end or `/clear`, bump checkpoint format to `FORMAT_V7` in `checkpoint.rs` with
-`v7/` goldens + `[[owns]]`, update `R-2G0T3`, `R-AE47K`, `R-5B6V2`, `R-MG4R6` + `HISTORY.md`, and add full unit + golden
+clear only in `on_response` when the agent answers the open turn, or on `/clear`, treat an uncertain open turn adopted
+from formats 1–6 as a gap in `on_restored`, bump checkpoint format to `FORMAT_V7` in `checkpoint.rs` with `v7/`
+goldens + `[[owns]]`, update `R-2G0T3`, `R-AE47K`, `R-5B6V2`, `R-MG4R6` + `HISTORY.md`, and add full unit + golden
 adoption tests.
 
 ### Planned paths
@@ -281,29 +310,36 @@ python3 -B scripts/spec-for crates/farhelm-supervisor/src/direct_agent/acp.rs cr
 ### Must change
 
 **`R-2G0T3`** (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`) — _confirmed with the maintainer on Q6 and the
-planning questions page (2026-12-22)_:
+planning questions page, with the end of the guard and the older checkpoints as approved later that day (2026-12-22,
+second planning page)_. The sentence on when the guard clears is reworded to say which answer counts; the approved
+behavior is unchanged (wording approved by the maintainer on the third page):
 
 - **Current summary:**
   `Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival action and options independent of trimmed history; cancel oversize, unshowable, or gap-invalidated requests with a notice, a stdout line dropped past 4 MiB counting as a gap unless it starts as a notification; a gap in a ready session retires unanswered mode and setting changes with a warning, a switch to a mode that does not ask counting as made (older checkpoints, title mismatch, and post-gap read in detail). Omit optional times before refusing an otherwise admissible request for size.`
 - **Proposed summary:**
-  `Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival action and options independent of trimmed history; cancel oversize, unshowable, or lost-tool-state/gap-invalidated requests with a notice (an output gap retires pre-gap running calls and engages the persisted lost-tool-state guard until genuine non-superseded turn end or a fresh conversation (/clear); a stdout line dropped past 4 MiB counts as a gap unless it starts as a notification); a gap in a ready session retires unanswered mode and setting changes with a warning, a switch to a mode that does not ask counting as made (older checkpoints, title mismatch, and post-gap read in detail). Omit optional times before refusing an otherwise admissible request for size.`
+  `Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival action and options independent of trimmed history; cancel oversize, unshowable, or lost-tool-state/gap-invalidated requests with a notice (an output gap retires pre-gap running calls and engages the persisted lost-tool-state guard until the agent answers the turn or a fresh conversation (/clear); a stdout line dropped past 4 MiB counts as a gap unless it starts as a notification); a gap in a ready session retires unanswered mode and setting changes with a warning, a switch to a mode that does not ask counting as made (older checkpoints, title mismatch, and post-gap read in detail). Omit optional times before refusing an otherwise admissible request for size.`
 - **Current detail (para 1, sentences 2–3):**
   `When the journal evicted output the checkpoint had not yet covered, the runtime knows it has a gap: a request it held may have been answered or withdrawn inside it, so it is withdrawn with a notice. A gap also makes the turn in progress uncertain: a cancel then ends it locally rather than waiting on an agent whose turn may have ended inside the gap.`
 - **Proposed detail (para 1, sentences 2–4):**
-  `When the journal evicted output the checkpoint had not yet covered, the runtime knows it has a gap: a request it held may have been answered or withdrawn inside it, so it is withdrawn with a notice. In a ready session, a gap also retires every pre-gap running tool call (clearing its kept action and reporting it cancelled without a finish time, R-5B6V2, R-MG4R6) and engages the lost-tool-state guard (persisted from checkpoint format 7, R-AE47K): any subsequent permission request whose call is not currently tracked as running (including one with no toolCallId) is cancelled at once with a warning naming the loss cause, while a call freshly started after the gap by tool_call proceeds normally. The guard survives a mid-turn superseding prompt (TurnEnd::Superseded, R-S4ME6) and an idle-session gap, clearing only on a genuine non-superseded turn end or when /clear opens a fresh conversation (R-BWGME). A gap also makes the turn in progress uncertain: a cancel then ends it locally rather than waiting on an agent whose turn may have ended inside the gap.`
+  `When the journal evicted output the checkpoint had not yet covered, the runtime knows it has a gap: a request it held may have been answered or withdrawn inside it, so it is withdrawn with a notice. In a ready session, a gap also retires every pre-gap running tool call (clearing its kept action and reporting it cancelled without a finish time, R-5B6V2, R-MG4R6) and engages the lost-tool-state guard (persisted from checkpoint format 7, R-AE47K): any subsequent permission request whose call is not currently tracked as running (including one with no toolCallId) is cancelled at once with a warning naming the loss cause, while a call freshly started after the gap by tool_call proceeds normally. The guard survives a mid-turn superseding prompt (TurnEnd::Superseded, R-S4ME6), a cancel that ends the turn here before the agent answers, and an idle-session gap. It clears only when the agent answers the prompt of the turn that is open here when the answer arrives, or when /clear opens a fresh conversation (R-BWGME). A late answer to a turn already ended here is ignored (R-S4ME6), so after such a cancel, a superseding prompt or a loss in an idle session, a later turn's answer clears it. A gap also makes the turn in progress uncertain: a cancel then ends it locally rather than waiting on an agent whose turn may have ended inside the gap.`
 - **Current detail (para 6, sentence 1):**
   `A request whose action cannot be held whole is answered cancelled at once, with a warning naming the cause: a path the stream cannot carry, content it cannot show (a terminal, an image), more than 512 paths or parts, more than the bounds above, or a running call whose action was not kept, told apart from one whose earlier report held content Farhelm cannot show.`
 - **Proposed detail (para 6, sentence 1):**
   `A request whose action cannot be held whole is answered cancelled at once, with a warning naming the cause: a path the stream cannot carry, content it cannot show (a terminal, an image), more than 512 paths or parts, more than the bounds above, a running call whose action was not kept (told apart from one whose earlier report held content Farhelm cannot show), or an unestablished call while the lost-tool-state guard is active (naming whether an output gap caused the loss).`
+- **Current detail (para 6, sentence 2):**
+  `(one adopted from a format 1 or 2 checkpoint, R-AE47K, kept its title alone)`
+- **Proposed detail (para 6, sentence 2):**
+  `(one adopted from a format 1 or 2 checkpoint, which kept its title alone, or from a format 3 to 6 one whose open turn is marked uncertain, whose details are dropped, R-AE47K)`
 - Plus `direct_agent/HISTORY.md` (`R-SMCM7`) and `enforced_by`.
 
 **`R-AE47K`** (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`) — _confirmed with the maintainer on the
-planning questions page (2026-12-22)_:
+planning questions page, with the adoption of formats 1–6 as approved later that day (2026-12-22, second planning
+page)_:
 
 - **Current detail (para 2, sentence 1 & last sentence):** `Format 6 is what this build writes.` ...
   `On a waiting prompt under format 6, such a list makes the checkpoint unreadable (R-HADPJ).`
 - **Proposed detail (new para 2 + updated Format 6 para):** Add new para 2:
-  `Format 7 is what this build writes. Its only addition to format 6's frozen state is optional tool_state_lost on AcpState (R-2G0T3). Check field presence in raw JSON and refuse tool_state_lost under formats 1–6 even when null (R-HADPJ). Adopting formats 1–6 starts with tool_state_lost absent. Accepted gap: a pre-upgrade checkpoint saved after lost tool state lacks this flag, so an untracked permission request immediately after upgrading is not guarded until a post-upgrade loss occurs.`
+  `Format 7 is what this build writes. Its only addition to format 6's frozen state is optional tool_state_lost on AcpState (R-2G0T3). Check field presence in raw JSON and refuse tool_state_lost under formats 1–6 even when null (R-HADPJ). Adopting formats 1–6 starts with tool_state_lost absent, unless the open turn is marked uncertain, which counts as an output gap and withholds approval of the requests waiting there (R-2G0T3). Accepted gap: they record no other loss.`
   Update Format 6 para: `Format 6 is still read and adopted.` and
   `On a waiting prompt under formats 6–7, such a list makes the checkpoint unreadable (R-HADPJ).`
 - **Current detail (para 3, sentence 5):** `Formats 5 and 6 keep the observations in the embedded events (R-FTVTY).`

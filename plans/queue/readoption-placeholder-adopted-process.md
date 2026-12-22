@@ -14,9 +14,13 @@ reviewable commit, bookmark `plan/readoption-placeholder-adopted-process/01-read
 `session_hosts.rs` and `host_restart.rs` to treat them as never-adopted startup placeholders and probe or signal
 whatever replacement process now serves the socket path — violating `R-FYA95` and `R-DMQQK`. Add
 `HostTerminal::is_startup_placeholder()` (`placeholder && adopted.is_none()`, keeping `is_placeholder()` unchanged for
-live-task callers), use it across all 5 settlement/ending sites (plus `sweep_roots` at `session_hosts.rs:845`),
-reconcile the pre-existing contradicting clauses in `R-6EKEX` and `R-NNGTQ`, and fix the missing `checkouts/trash`
-dependency in `service/sweep/CONTRACT.md`.
+live-task callers), use it across all 5 settlement/ending sites (plus `sweep_roots` at `session_hosts.rs:845`), update
+`R-6EKEX`, `R-NNGTQ` and `R-9BG71`, and fix the missing `checkouts/trash` dependency in `service/sweep/CONTRACT.md`.
+
+The change also widens what a guarded Delete may do. Today `R-6EKEX` and `R-NNGTQ` make a no-tabs Delete or Replace
+(what the desktop app sends for a session showing no shell tabs) refuse once a reconnect to a hung main terminal has
+failed. With this plan it goes ahead and ends the process Farhelm originally connected to. The maintainer approved that,
+with the exact rule wording below (2026-12-22, second planning page).
 
 ### Acceptance criteria
 
@@ -26,17 +30,57 @@ dependency in `service/sweep/CONTRACT.md`.
 - Call `is_startup_placeholder()` at the settlement/ending sites (`session_hosts.rs:398, 405, 845, 1110` and
   `host_restart.rs:704, 903`) so handles carrying `adopted_process` stay on the adopted-process shutdown/signal path
   without probing or signalling a replacement process at the socket path.
-- Update the stale comment on `can_defer_main_probe` (`crates/farhelm-supervisor/src/service/teardown.rs:137-139`).
-- Reconcile `R-6EKEX` (`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`) and `R-NNGTQ`
-  (`crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md`) with `R-FYA95` / `R-DMQQK` (plus their `HISTORY.md`
-  entries) so neither rule requires probing a socket when a handle kept `adopted_process` after a failed re-adoption
-  retry.
+- Update the stale comment on `can_defer_main_probe` (`crates/farhelm-supervisor/src/service/teardown.rs:137-139`), and
+  the other comments this makes false (2026-12-22, second planning page): in `service/session_hosts.rs`, the module docs
+  under "Which hosts" and the "something that does not answer usefully" bullet, the `placeholder_tabs` field, and the
+  comments at the changed sites in `session_hosts`, `sweep_roots` and `end`; in `service/core.rs`, "For a main
+  placeholder, check what serves its socket now" on `still_alive_for_delete` and the comment above its main-terminal
+  probe. Also (2026-12-22, rule review), in `hosts/terminal.rs`: "For a main placeholder, that Delete checks what serves
+  its socket now" on `HostTerminal`, which now holds only for a startup placeholder, and the doc of the `placeholder`
+  field ("Made by [`HostTerminal::unavailable`]: no runtime ever ran"), which is already wrong for `unavailable_again`
+  and `gone`.
+- Change `R-6EKEX` (`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`) and `R-NNGTQ`
+  (`crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md`), plus their `HISTORY.md` entries, so neither rule
+  requires probing a socket when a handle kept `adopted_process` after a failed re-adoption retry. The `R-NNGTQ` entry
+  names the accepted gap its closing paragraph now states (2026-12-22, rule review).
+- Change `R-MARCS`, `R-JTD92` and `R-EEMBV` (`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`) as
+  `### Must change` says, and record the three in `spec-lore/crates/farhelm-supervisor/src/service/sweep/HISTORY.md`
+  (2026-12-22, rule review). Left as they are, they would still order the refusal this plan removes.
+- Change `R-9BG71` (`CONTRACT/destructive-consent.md`) in the three places under `### Must change`, and record it in
+  `spec-lore/HISTORY.md` (2026-12-22, second planning page). The entry names the maintainer's word-for-word confirmation
+  of 2026-12-13 that unreadable recorded hosts still refuse, and the maintainer's answer of 2026-12-22 that makes this
+  exception to it: Delete and Replace of a hung session end the process Farhelm originally connected to and leave
+  whatever else answers there alone, also when Farhelm's record of starting the terminal is missing. It also names the
+  accepted gap: if what answers there now is a shell tab, its shell keeps running after the session is gone (2026-12-22,
+  rule review).
 - Add `"crates/farhelm-supervisor/src/checkouts/trash"` to `depends` in
   `crates/farhelm-supervisor/src/service/sweep/CONTRACT.md` (manifest honesty fix caught in spec review).
 - Add a regression test in `crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs` proving Delete ends the
-  adopted process and leaves a replacement process at the socket untouched after a failed re-adoption.
+  adopted process and leaves a replacement process at the socket untouched after a failed re-adoption. Use a real host
+  (`tests::host_supervisor`, `R-A91E5`) for the adopted process; a stand-in can serve as the replacement. If a real host
+  is impractical there, put the case beside `delete_ends_the_adopted_host_and_never_one_that_replaced_it` in
+  `crates/farhelm/tests/e2e/host_terminals.rs`. Add the test to `enforced_by` of `R-FYA95` and `R-MARCS` (2026-12-22,
+  rule review).
+- Add a test in `crates/farhelm/tests/e2e/host_terminals.rs` that a no-tabs Delete ends a hung session after a failed
+  reconnect (2026-12-22, second planning page): suspend a session's real host, wait until a reconnect has failed (the
+  session's terminal reads as a placeholder that kept its adopted process), and delete with the guard
+  `DeleteGuard::for_session` picks for the listed row. The session goes and its host process has ended. It must fail at
+  the PR's base. Add it to `enforced_by` of `R-9BG71` and `R-NNGTQ`. A stand-in host doesn't work here, since its
+  process is the test runner and can't be ended. Suspending a host may not drop its connection, so the test has to
+  provoke the failed reconnect, with the re-adoption task running (2026-12-22, rule review).
+- Log a `DECISION` about a shell tab marked gone because its socket file is missing (`probe_readopted_tab` in
+  `host_tabs.rs`, the `None` arm) (2026-12-22, rule review). Today Delete settles that tab's record, which looks for a
+  live process, and a guarded Delete can refuse. With this change the tab counts as neither open nor unreadable, so a
+  no-tabs Delete ends its adopted process.
 - Remove `review_feedback_queue/trailing-readoption-placeholder-drops-adopted-process.md` and its entry in
   `review_feedback_queue/INDEX.md` in the same PR.
+- Also remove `review_feedback_queue/trailing-readoption-retry-locks-out-notabs-delete.md` and its entry in
+  `review_feedback_queue/INDEX.md` in the same PR, since this fixes it (2026-12-22, second planning page). It has no
+  `TRIAGE_OUTCOMES.md` entry.
+- Narrow `review_feedback_queue/trailing-manifests-omit-grok-and-delete-consent.md` and
+  `review_feedback_queue/trailing-hosts-terminal-split-omits-depends-and-implements.md`, and their `INDEX.md` entries,
+  by dropping the `destructive-consent` part for the manifests this PR changes (2026-12-22, rule review). Everything
+  else in them stays, `sessions-delete` included. Neither has a `TRIAGE_OUTCOMES.md` entry.
 - Move the `## trailing-readoption-placeholder-drops-adopted-process.md` entry from `TRIAGE_OUTCOMES.md` to the end of
   `TRIAGE_OUTCOMES_ARCHIVE.md` with its final `Execution:` field recording the commit/bookmark and PR URL in the same PR
   (`review_feedback_queue/AGENTS.md`, "Lifecycle").
@@ -49,7 +93,9 @@ dependency in `service/sweep/CONTRACT.md`.
 
 - **Size gate (`TRIAGE_OUTCOMES.md`):** If the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`,
   `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines, block per
-  `plans/.agents/executing.md`, "Executing one plan", step 10.
+  `plans/.agents/executing.md`, "Executing one plan", step 10. The lines added by what is marked (2026-12-22, second
+  planning page) or (2026-12-22, rule review) don't count towards the gate: that day the maintainer asked for plans to
+  be gated by unexpected complexity, not by a line count.
 
 ## Decisions already made
 
@@ -59,6 +105,13 @@ dependency in `service/sweep/CONTRACT.md`.
   size gate).
 - **Planning-page batch decisions (2026-12-22):** Schedule as its own single-outcome plan in `[pending]` state; run in
   no-workhorse mode; require a single fresh-context **opus high** per-PR review gate with the general charter below.
+
+- **Hung sessions (2026-12-22, second planning page):** the maintainer chose that Delete and Replace of a session with
+  no shell tabs, whose terminal stopped answering, go ahead: they end the process Farhelm originally connected to and
+  leave whatever else answers there alone, without checking what it is. That also holds when Farhelm's record of
+  starting the terminal is missing. The rejected option was to refuse when a different or unknown process answers there.
+  Delete still refuses when the session shows as ended, when a shell tab can't be read, and when a restarted supervisor
+  never connected to the terminal's process.
 
 ### Binding repository constraints
 
@@ -78,9 +131,9 @@ dependency in `service/sweep/CONTRACT.md`.
 ## Implementation outline
 
 Add `HostTerminal::is_startup_placeholder()` in `hosts/terminal.rs`, switch the 6 settlement/ending/sweep sites in
-`service/session_hosts.rs` and `service/core/host_restart.rs` to use it, update the stale comment in
-`service/teardown.rs`, reconcile `R-6EKEX`, `R-NNGTQ`, and `service/sweep/CONTRACT.md`, and add the regression test in
-`host_terminals.rs`.
+`service/session_hosts.rs` and `service/core/host_restart.rs` to use it, update the stale comments in
+`hosts/terminal.rs`, `service/teardown.rs`, `service/session_hosts.rs` and `service/core.rs`, change `R-6EKEX`,
+`R-NNGTQ`, `R-9BG71`, `R-MARCS`, `R-JTD92`, `R-EEMBV` and the manifests, and add the two tests.
 
 ### Planned paths
 
@@ -88,12 +141,18 @@ Add `HostTerminal::is_startup_placeholder()` in `hosts/terminal.rs`, switch the 
 - `crates/farhelm-supervisor/src/service/session_hosts.rs`
 - `crates/farhelm-supervisor/src/service/core/host_restart.rs`
 - `crates/farhelm-supervisor/src/service/teardown.rs`
+- `crates/farhelm-supervisor/src/service/core.rs` (comments only)
+- `crates/farhelm/tests/e2e/host_terminals.rs`
+- `CONTRACT/destructive-consent.md`
+- `spec-lore/HISTORY.md`
 - `crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs`
 - `crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`
 - `crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md`
 - `crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`
 - `spec-lore/crates/farhelm-supervisor/src/service/core/host_handover/HISTORY.md`
 - `spec-lore/crates/farhelm-supervisor/src/hosts/HISTORY.md`
+- `spec-lore/crates/farhelm-supervisor/src/service/sweep/HISTORY.md`
+- the queue files and `INDEX.md` named under `### Acceptance criteria`
 
 ### Planned PR
 
@@ -104,7 +163,8 @@ Add `HostTerminal::is_startup_placeholder()` in `hosts/terminal.rs`, switch the 
 
 ### Validation
 
-- Run targeted supervisor tests in `host_terminals` via `python3 scripts/record-test-run.py`.
+- Run targeted supervisor tests in `host_terminals`, and the `host_terminals::` end-to-end tests, via
+  `python3 scripts/record-test-run.py`.
 - Run `python -B scripts/check-test-sleeps.py` and `python3 -B scripts/spec-for check`.
 
 ## Scope reassessment
@@ -237,20 +297,40 @@ text changed), and passes targeted validation. Delivering the report is the exec
 **Planned routing command:**
 
 ```sh
-python3 -B scripts/spec-for crates/farhelm-supervisor/src/hosts/terminal.rs crates/farhelm-supervisor/src/service/session_hosts.rs crates/farhelm-supervisor/src/service/core/host_restart.rs crates/farhelm-supervisor/src/service/teardown.rs crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md crates/farhelm-supervisor/src/service/sweep/CONTRACT.md
+python3 -B scripts/spec-for crates/farhelm-supervisor/src/hosts/terminal.rs crates/farhelm-supervisor/src/service/session_hosts.rs crates/farhelm-supervisor/src/service/core/host_restart.rs crates/farhelm-supervisor/src/service/teardown.rs crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md crates/farhelm-supervisor/src/service/sweep/CONTRACT.md crates/farhelm-supervisor/src/service/core.rs CONTRACT/destructive-consent.md
 ```
 
 ### Must honor
 
 - `R-FYA95`, `R-DMQQK`, `R-FECXS`, `R-QNMRT`, `R-JTD92`, `R-EEMBV`, `R-GPRZM`, `R-JGQCF` (`service/sweep/CONTRACT.md`),
   `R-E9QT5` (`sweep/INTERNALS.md`), `R-KQHJK`, `R-NJAEC`, `R-4ZJMK` (`hosts/terminal/CONTRACT.md`), `R-5S878`
-  (`host_launch/INTERNALS.md`): Adopted processes are signalled via verified identity; startup placeholders with no
-  adopted process settle via launch record/tag.
+  (`host_launch/INTERNALS.md`): Apart from the edits below, adopted processes are signalled via verified identity;
+  startup placeholders with no adopted process settle via launch record/tag.
+
+- `R-9BG71` (`CONTRACT/destructive-consent.md`) apart from its edits below, `R-MSEN9`, `R-F64VS`, `R-4DGJ9`: every other
+  refusal of a guarded Delete stays (2026-12-22, second planning page).
 
 ### Must change
 
+**`R-9BG71`** (`CONTRACT/destructive-consent.md`, detail) — _approved word for word by the maintainer (2026-12-22,
+second planning page)_:
+
+- **Current, end of the paragraph that starts "A Delete or Replace that showed no open terminal tabs":**
+  `A warning that explicitly covers all tabs still covers them.`
+- **New:** the same, followed by
+  `When the request may stop the agent, the session's own main terminal not answering doesn't refuse it, as long as the supervisor still knows which process it connected to there. That process is ended, and any other now serving the terminal is left alone (R-NNGTQ, R-FYA95).`
+- **Current, confirmed word for word on 2026-12-13:**
+  `Foreign session tags, unreadable or corrupt launch records, refused socket directories, unreadable recorded hosts, and open terminal tabs still refuse before teardown.`
+- **New:**
+  `Foreign session tags, unreadable or corrupt launch records, refused socket directories, unreadable recorded hosts (except the session's own main terminal when the request may stop the agent, as above), and open terminal tabs still refuse before teardown.`
+
+And in the summary, _follows from the approved detail_ (2026-12-22, rule review):
+
+- **Current summary ending:** `(warnings and Restart exception in detail).`
+- **New:** `(warnings, the unanswering main terminal and the Restart exception in detail).`
+
 **`R-6EKEX`** (`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, summary & detail para 2) —
-_reconciles pre-existing contradiction with `R-FYA95`/`R-DMQQK`_:
+_approved word for word by the maintainer (2026-12-22, second planning page)_:
 
 - **Current summary:**
   `A host that may run but cannot be used is never treated as gone. Its unavailable handle records nothing durable, lists an unsettled session as unknown and makes verbs refuse. A no-tabs Delete checks a main placeholder's socket afresh (Delete rules in R-NNGTQ).`
@@ -261,8 +341,8 @@ _reconciles pre-existing contradiction with `R-FYA95`/`R-DMQQK`_:
 - **Proposed detail para 2:**
   `R-NNGTQ allows an unconditional Delete to end the host. A Delete requiring only that no tabs be open can end an unreadable main terminal through its pinned host process identity from adoption (including a handle kept after a failed re-adoption retry). For a main startup placeholder with no adopted process identity, that Delete must settle its socket afresh (R-DMQQK); a live tab there or an unreadable host still refuses.`
 
-**`R-NNGTQ`** (`crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md`, detail paras 3–4) — _reconciles pre-existing
-contradiction with `R-FYA95`/`R-DMQQK`_:
+**`R-NNGTQ`** (`crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md`, detail paras 3–4) — _approved word for word
+by the maintainer (2026-12-22, second planning page)_:
 
 - **Current detail paras 3–4:**
   `A Delete requiring only that no tabs be open has permission to stop the agent. It can end an unreadable main terminal if the supervisor still holds its runtime and the host process identity pinned at adoption. The supervisor must check the pinned child (R-KQHJK) and confirm the adopted host ended.`
@@ -273,8 +353,38 @@ contradiction with `R-FYA95`/`R-DMQQK`_:
   /
   `A main startup placeholder (no adopted process identity) can be unavailable even when its host now answers. For that same Delete, settle its socket afresh (R-DMQQK). It must be gone or answer with a tag naming the session. Count a tab-role host as an open tab (crates/farhelm-supervisor/src/service/sweep/CONTRACT.md, R-FECXS) and keep the checked connection through shutdown (R-QNMRT, R-FYA95).`
 
+And its closing paragraph, _follows from the second page's "go ahead" answer; wording approved by the maintainer on the
+third page_ (2026-12-22, rule review):
+
+- **Current:**
+  `In both cases the supervisor must establish that no tabs are open. An unreadable tab or an unreadable recorded host still refuses (R-JTD92).`
+- **New:**
+  `In both cases the supervisor must establish that no tabs are open, except that it doesn't check what now serves the socket of a main terminal it adopted: if that is a shell tab, its shell keeps running after the session is gone (accepted gap). An unreadable tab, or an unreadable recorded host other than that adopted main terminal, still refuses (R-JTD92).`
+
+**`R-MARCS`** (`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`, summary & detail) — _follows from `R-FYA95`
+and the approved `R-NNGTQ` text_ (2026-12-22, rule review):
+
+- **Current summary:**
+  `Delete settles every record whose socket no runtime holds, all at once, as a retried create does: first stage waited for then ended by the verified signal.`
+- **New summary:** the same, followed by `A handle that kept its adopted process counts as a runtime here (detail).`
+- **Detail, new last paragraph (before `enforced_by`):**
+  `A handle that kept the process its runtime adopted after a failed reconnect counts as the runtime holding its socket, here and wherever this contract speaks of a host no runtime holds. Its record is not settled, whatever serves the socket now is neither read nor judged (R-EEMBV, R-JTD92), and only the adopted process is ended (R-FYA95). Whether a guarded Delete may go ahead over it is decided by R-NNGTQ for the main terminal and R-FECXS for a tab.`
+
+**`R-JTD92`** and **`R-EEMBV`** (same file, summaries) — _follow from the approved behavior_ (2026-12-22, rule review).
+Only the start of each changes:
+
+- **Current `R-JTD92` start:** `Unusable recorded hosts refuse guarded Delete`
+- **New:** `Unusable recorded hosts no runtime holds (R-MARCS) refuse guarded Delete`
+- **Current `R-EEMBV` start:** `A recorded socket serving a host whose tag names anything else,`
+- **New:** `A recorded socket no runtime holds (R-MARCS) serving a host whose tag names anything else,`
+
 **Manifest fix (`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`)**: Add
 `"crates/farhelm-supervisor/src/checkouts/trash"` to `depends`.
+
+**Manifests that now carry `R-9BG71` (2026-12-22, second planning page):** add `implements_rules = ["R-9BG71"]` to
+`crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md` and
+`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, whose `R-NNGTQ` and `R-6EKEX` say when a guarded
+Delete may go ahead.
 
 ### Concern answers
 
@@ -282,8 +392,9 @@ contradiction with `R-FYA95`/`R-DMQQK`_:
   protocol; opened `hosts/terminal/CONTRACT.md`, `service/sweep/CONTRACT.md`, `crates/terminal-host/SPEC.md`);
   `R-3BX7G`, `R-RDJKN`, `R-ZM4W8`, `R-C5698` **No**.
 - Path-independent checklist: trust/destructive action **Yes** (protects unrelated processes renamed over a socket
-  during Delete/Restart; opened `service/sweep/CONTRACT.md`, `CONTRACT/process-cleanup.md`,
-  `CONTRACT/sessions-delete.md`); all others **No**.
+  during Delete/Restart, and lets a no-tabs Delete or Replace end a hung session's own process, approved by the
+  maintainer (2026-12-22, second planning page); opened `CONTRACT/destructive-consent.md`, `service/sweep/CONTRACT.md`,
+  `CONTRACT/process-cleanup.md`, `CONTRACT/sessions-delete.md`); all others **No**.
 
 ### Execution-time review
 
