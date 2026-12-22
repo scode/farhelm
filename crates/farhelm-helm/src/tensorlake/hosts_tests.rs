@@ -4215,6 +4215,7 @@ async fn lifecycle_holds_end_tunnels_and_resume_reads_the_recipe_again() {
         Arc::new(crate::tensorlake::prepared::UnavailablePreparer),
     )));
     let mut recipe = RecipeSave {
+        label: None,
         size: Some(RecipeSize {
             cpus: 2,
             memory_gb: 4,

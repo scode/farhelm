@@ -28,6 +28,13 @@ use crate::operations::{OpKey, Work};
 use crate::session;
 use crate::test_support::{bounds, click, focused_id, frame, keys, settle};
 
+/// Kit's Paste shortcut in a text field on this platform.
+const PASTE: &str = if cfg!(target_os = "macos") {
+    "cmd-v"
+} else {
+    "ctrl-v"
+};
+
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
 /// The gear's rail over a helm whose first snapshot pushes `recipes` as the catalog and its account places, with Settings open
@@ -497,6 +504,78 @@ fn a_saved_recipes_name_is_fixed(cx: &mut TestAppContext) {
         "rust-dev",
         "still fixed once the form is editable again"
     );
+}
+
+/// The label is what a user edits instead of the name, so it must save on the name's own route and show beside the name
+/// it describes, not in its place. It is free text, so a hidden character in it is shown and right-to-left text cannot
+/// run into the words around it (R-BHA03). Specified: typing a label into a saved recipe and Save send `PUT` to the
+/// name's route with the label; once the helm pushes it, the row is still announced as the name and holds the name and
+/// the label, escaped; Edit loads it again, and clearing it sends a save with no label.
+#[gpui::test]
+fn a_saved_recipes_label_changes_and_shows_beside_its_name(cx: &mut TestAppContext) {
+    let (mut helm, cx) = show(cx, one_recipe());
+    open_editor(&mut helm, cx, "recipe-edit-rust-dev");
+    fill(cx, "recipe-label", "כלים\u{202e} tools");
+    click(cx, "recipe-save");
+    let save = one_command(&mut helm);
+    assert_eq!(
+        (save.method, save.path.as_str()),
+        (Method::Put, "/api/tensorlake/recipes/rust-dev")
+    );
+    assert_eq!(save.body.unwrap()["label"], json!("כלים\u{202e} tools"));
+
+    let mut labeled = entry("rust-dev", idle(), Value::Null);
+    labeled["label"] = json!("כלים\u{202e} tools");
+    push(&mut helm, vec![labeled.clone()]);
+    helm.reply(save.id, 200, Some(labeled));
+    settle(cx);
+    assert!(!drawn(cx, "recipe-editor"));
+    assert_eq!(label_of(cx, "recipe-rust-dev").as_deref(), Some("rust-dev"));
+    assert_eq!(
+        label_of(cx, "recipe-label-rust-dev").as_deref(),
+        Some("כלים<U+202E> tools")
+    );
+    assert!(
+        painted(cx).contains("rust-dev"),
+        "the name stays beside its label"
+    );
+
+    open_editor(&mut helm, cx, "recipe-edit-rust-dev");
+    assert_eq!(draft(cx).label, "כלים\u{202e} tools");
+    fill(cx, "recipe-label", "");
+    click(cx, "recipe-save");
+    let save = one_command(&mut helm);
+    assert_eq!(save.path, "/api/tensorlake/recipes/rust-dev");
+    assert_eq!(save.body.unwrap().get("label"), None, "blank clears it");
+}
+
+/// Pasting is how a line break gets into a label, and a field that dropped it would save two lines joined into words
+/// the user never typed. Specified: pasting two lines into Label and pressing Save sends nothing and shows the shared
+/// rule's reason; the pasted text stays in the field; typing a one-line label over it drops the reason, and Save then
+/// sends that label.
+#[gpui::test]
+fn a_label_pasted_with_a_line_break_is_refused_rather_than_joined(cx: &mut TestAppContext) {
+    let (mut helm, cx) = show(cx, one_recipe());
+    open_editor(&mut helm, cx, "recipe-edit-rust-dev");
+    cx.update(|_, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Team\ntools".into()));
+    });
+    click(cx, "recipe-label");
+    keys(cx, PASTE);
+    assert_eq!(draft(cx).label, "Team\ntools", "the field keeps the paste");
+    click(cx, "recipe-save");
+    assert_eq!(sent(&mut helm), [], "a local refusal sends nothing");
+    assert_eq!(
+        label_of(cx, "recipe-editor-error").as_deref(),
+        Some("A recipe label must be a single line without control characters")
+    );
+    assert_eq!(draft(cx).label, "Team\ntools");
+
+    fill(cx, "recipe-label", "Team tools");
+    assert!(!drawn(cx, "recipe-editor-error"));
+    click(cx, "recipe-save");
+    let save = one_command(&mut helm);
+    assert_eq!(save.body.unwrap()["label"], json!("Team tools"));
 }
 
 /// R-68T9A: a failed save keeps the draft and shows the reason, here beside the pinned answers. The refusal shares the

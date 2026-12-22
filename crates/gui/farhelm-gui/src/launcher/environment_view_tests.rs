@@ -86,6 +86,7 @@ fn the_environment_group_is_hidden_when_only_existing_hosts_remain(cx: &mut Test
 /// unusable, New container chooses `web` on host1, the first usable host. The picker names the environment and Folder
 /// shows `~` as text, with no field; host2's option says why and cannot be chosen; the note says the build status is
 /// being checked while the helm has pushed nothing about `web` there; the footer names "new web container on host1".
+/// host2's reason can quote that host's own command output, so the list draws it isolated, as host text (R-N9C6S).
 /// host3, an SSH host carrying no Podman check, is listed too, disabled with the helm's words for it. What the note
 /// says once the recipe place arrives is [`the_note_follows_the_recipe_place`]'s.
 #[gpui::test]
@@ -119,11 +120,17 @@ fn new_container_shows_its_rows_with_unusable_hosts_disabled(cx: &mut TestAppCon
     assert!(name_of(cx, "launcher-recipe").is_some());
     test_support::click(cx, "launcher-container-host");
     let painted = crate::session_list::tests::painted(&test_support::frame(cx));
+    // The lines as painted, not `painted`, which leaves out the isolates. The name and the reason each have their own,
+    // so both are drawn as host text. The reason's last letters are cut here only because the test text system gives an
+    // isolate a character's width; a real font gives it none, so the check stops short of them.
+    let raw: Vec<String> = test_support::frame(cx)
+        .iter()
+        .flat_map(|node| node.texts.iter().map(|text| text.text.to_string()))
+        .collect();
     assert!(
-        painted
-            .iter()
-            .any(|line| line.contains("Podman is not installed on this host")),
-        "host2 says why: {painted:?}"
+        raw.iter()
+            .any(|line| line.contains("host2\u{2069} ·\u{2066} Podman is not installed on this")),
+        "host2 says why, as host text: {raw:?}"
     );
     assert!(
         painted

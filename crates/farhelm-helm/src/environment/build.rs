@@ -889,6 +889,7 @@ async fn creation_proposals_separate_permission_from_freshness() {
     let provider = Tensorlake::detached(store);
     let builds = provider.builds();
     let recipe = Recipe {
+        label: None,
         size: Some(RecipeSize {
             cpus: 2,
             memory_gb: 4,

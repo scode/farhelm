@@ -6,7 +6,7 @@ summary = "helm.db: where it lives and what it holds, WAL/NORMAL with FULL for t
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy","crates/farhelm-supervisor/src/store"]
 wire_depends = ["crates/farhelm-supervisor"]
 implements = ["durability-and-upgrades","environments-credentials","harness-claude","settings-and-preferences","session-list","sessions-restart","destructive-consent","terminal-links","open-url-and-tunnels","file-links","hosts-provisioning","terminal-core","app-updates","feedback-announcements-help","desktop-chrome-and-ui","agent-integration","launch-agent-options","templates-quick-launch","session-view","hosts-connection","templates","launcher-flow","harness-grok","agent-cli-approvals","agent-cli-launch","session-status-row","session-identity","environments-sandbox-sessions","environments-containers","tensorlake-hosts","harness-cursor","checkouts","notifications-notices","notifications-alerts"]
-implements_rules = ["R-2CQ24", "R-XYM7C", "R-GTD84", "R-AM5N4", "R-CTAZT", "R-PPJJJ", "R-BDE4P"]
+implements_rules = ["R-2CQ24", "R-XYM7C", "R-GTD84", "R-AM5N4", "R-CTAZT", "R-PPJJJ", "R-BDE4P", "R-3PHWN"]
 mixed = ["crates/farhelm-helm/src/store"]
 
 [[allowance]]

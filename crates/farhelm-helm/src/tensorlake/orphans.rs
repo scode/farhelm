@@ -500,6 +500,7 @@ mod tests {
             .create_tensorlake_recipe(
                 "saved".into(),
                 RecipeSave {
+                    label: None,
                     size: Some(RecipeSize {
                         cpus: 1,
                         memory_gb: 1,

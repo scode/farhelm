@@ -81,7 +81,7 @@ impl Launcher {
     pub(super) fn build_account(&self) -> AccountCheck {
         match &self.account {
             Account::Reading => AccountCheck::Unread,
-            Account::Unreadable { reason, .. } => AccountCheck::Refused(reason.clone()),
+            Account::Unreadable(reason) => AccountCheck::Refused(reason.clone()),
             Account::Read(account) => account.check(),
         }
     }

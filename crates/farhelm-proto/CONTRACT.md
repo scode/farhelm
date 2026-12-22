@@ -229,6 +229,9 @@ supervisor use the protocol; they live here because both ends must agree on them
   `codex_login` kinds.
 - R-8STPK: A recipe name is embedded verbatim, unsanitized, in its builder's sandbox name, so the name grammar only
   admits valid Tensorlake name parts.
+- R-CC888: A recipe label is one line of at most 64 Unicode scalar values, counted without surrounding whitespace, which
+  is dropped. A control character or a line or paragraph separator anywhere in the text, its edges included, is refused
+  rather than trimmed. A blank label is no label. A payload or stored row without one has no label.
 - R-EB2EB: Recipe package words must start with a lowercase letter or digit.
 - R-EAETN: Outbound tunnel destinations for recipes and ordinary SSH hosts take DNS names, IPv4 literals or bracketed
   IPv6 literals.
@@ -795,6 +798,16 @@ verbatim in the snapshot builder's sandbox name (`farhelm-build-<helm tag>-<reci
 Why: mapping the name without sanitizing keeps two recipes from sharing a builder.
 
 enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::recipe_names_follow_the_sandbox_name_grammar
+
+### R-CC888: Recipe labels
+
+Any other character is accepted, direction controls included, because the label is escaped and isolated where it is
+drawn (R-07RYQ). The limit counts what is left after trimming. A line break or control character is refused even at the
+edges, so a pasted block of text is never quietly shortened to something that looks like a label.
+
+enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::recipe_labels_are_one_short_line_in_any_script,
+test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::a_missing_label_stays_missing_on_the_wire,
+test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::a_label_pasted_with_a_line_break_is_refused_rather_than_joined
 
 ### R-EB2EB: Package words
 

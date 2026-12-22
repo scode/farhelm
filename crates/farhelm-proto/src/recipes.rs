@@ -5,7 +5,8 @@
 //! which providers can build it, while each provider owns its artifacts.
 //! Recipes belong to the helm, with one catalog for every client, and are
 //! stored by name. The name never changes
-//! after creation because hosts refer to their recipe by it.
+//! after creation because hosts refer to their recipe by it. A recipe may
+//! also carry a label, which is display text that can change at any time.
 //!
 //! The types here are the HTTP shapes the helm and the UI share, and the
 //! validation both run: the UI checks a draft before sending it so the user
@@ -38,6 +39,12 @@ use crate::ProviderKind;
 /// 4-character helm tag, a hyphen and the recipe name, stays within
 /// Tensorlake's 63-byte name limit with room to spare.
 pub const RECIPE_NAME_CAP: usize = 32;
+
+/// The longest recipe label, in Unicode scalar values rather than bytes, so
+/// the limit means the same length in every script. A label is display text
+/// and never reaches a command line or a sandbox name, so nothing external
+/// sets this bound.
+pub const RECIPE_LABEL_CAP: usize = 64;
 
 /// The most packages one recipe may install.
 pub const PACKAGES_CAP: usize = 500;
@@ -188,6 +195,11 @@ pub struct EndpointSave {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(try_from = "strict::RecipeSave")]
 pub struct RecipeSave {
+    /// Optional display text shown beside the immutable name, never an
+    /// identifier (R-3PHWN). Leaving this out (or blank) clears an earlier
+    /// label (R-MGEX3), unlike an omitted `size`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     /// Omit only for a container-only base. An edit that omits this
     /// keeps any previously saved size for a later switch back.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -231,6 +243,7 @@ mod strict {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     pub(super) struct RecipeSave {
+        label: Option<String>,
         size: Option<RecipeSize>,
         base: RecipeBase,
         packages: Vec<String>,
@@ -290,6 +303,7 @@ mod strict {
 
         fn try_from(save: RecipeSave) -> Result<Self, Self::Error> {
             let recipe = Self {
+                label: save.label,
                 size: save.size.map(|size| super::RecipeSize {
                     cpus: size.cpus,
                     memory_gb: size.memory_gb,
@@ -353,6 +367,10 @@ pub struct BuildSnapshot {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct RecipeView {
     pub name: String,
+    /// Display text only ([`RecipeSave::label`]). Absent for a recipe without
+    /// one, and from a helm that predates labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     /// Includes dormant choices so the editor can restore them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<RecipeSize>,
@@ -606,6 +624,38 @@ pub fn check_recipe_name(name: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The label a save stores for `text`: without surrounding blanks, and none at
+/// all when nothing else is left. That is how clearing the editor's field
+/// removes a label. [`check_recipe_label`] judges the text as typed, so this
+/// never hides a line break from it.
+pub fn recipe_label(text: &str) -> Option<String> {
+    let label = text.trim();
+    (!label.is_empty()).then(|| label.to_owned())
+}
+
+/// Refuse a recipe label that is not one short line of text.
+///
+/// Labels sit beside other words in rows and menus, so control characters and
+/// the Unicode line and paragraph separators (which are not control
+/// characters) are refused. Everything else is allowed, including
+/// right-to-left text and invisible format characters. Showing them safely is
+/// the display's job (R-07RYQ, R-BHA03). The length limit counts what would be
+/// stored, without surrounding blanks.
+pub fn check_recipe_label(label: &str) -> Result<(), String> {
+    if label
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return Err("a recipe label must be a single line without control characters".into());
+    }
+    if label.trim().chars().count() > RECIPE_LABEL_CAP {
+        return Err(format!(
+            "a recipe label can be at most {RECIPE_LABEL_CAP} characters"
+        ));
+    }
+    Ok(())
+}
+
 /// Split the editor's package text into package words: separated by any ASCII
 /// whitespace (spaces, tabs, newlines), in order, exact duplicates dropped.
 ///
@@ -790,7 +840,8 @@ pub fn check_size(size: RecipeSize) -> Result<(), String> {
 /// at most [`PACKAGES_CAP`]; an image name of 1 to 200 bytes of
 /// `[A-Za-z0-9._/:-]` not starting with `-`; a snapshot ID of 1 to 64
 /// lowercase letters and digits, each endpoint's base URL and credential
-/// name, and the outbound mappings per [`check_tunnels`].
+/// name, the outbound mappings per [`check_tunnels`], and the label per
+/// [`check_recipe_label`].
 /// Container image references and login users retain their literal spelling.
 /// Both are required and must fit process arguments, which exclude NUL. The
 /// recipe write's existing request-body bound limits their combined size.
@@ -801,6 +852,9 @@ pub fn check_size(size: RecipeSize) -> Result<(), String> {
 /// are fixed. Duplicate packages are not refused here: the helm drops them
 /// when it stores the recipe, as [`parse_packages`] does.
 pub fn check_recipe(recipe: &RecipeSave) -> Result<(), String> {
+    if let Some(label) = &recipe.label {
+        check_recipe_label(label)?;
+    }
     recipe.base.check_recipe_size(recipe.size)?;
     if recipe.packages.len() > PACKAGES_CAP {
         return Err(format!(

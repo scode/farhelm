@@ -76,9 +76,11 @@ pub struct MenuItem {
     /// A choice's own mark, drawn after the icon's slot ([`MenuItem::mark`]).
     mark: Option<Icon>,
     label: SharedString,
+    /// The label drawn part by part, when it holds a host's value ([`MenuItem::drawn_label`]).
+    drawn_label: Option<HostSentence>,
     description: Option<Line>,
     /// Words drawn after the label on its line ([`MenuItem::suffix`]).
-    suffix: Option<SharedString>,
+    suffix: Option<Line>,
     shortcut: Option<&'static str>,
     /// Whether this is a choice ([`MenuItem::choice`]), and then whether it is the chosen one.
     chosen: Option<bool>,
@@ -120,6 +122,7 @@ impl MenuItem {
             icon: Some(icon),
             mark: None,
             label: label.into(),
+            drawn_label: None,
             description: None,
             suffix: None,
             shortcut: None,
@@ -175,8 +178,16 @@ impl MenuItem {
     /// Words drawn after the label on the same line, after a middle dot: why an unavailable choice cannot be chosen
     /// ("Podman · Needs setup"), as the old app's disabled options read. They are the item's accessible description
     /// too, so a screen reader hears the reason; give an item a suffix or a [`MenuItem::description`], not both.
-    pub fn suffix(mut self, suffix: impl Into<SharedString>) -> Self {
+    pub fn suffix(mut self, suffix: impl Into<Line>) -> Self {
         self.suffix = Some(suffix.into());
+        self
+    }
+
+    /// Draw `sentence` as the label instead of the plain words: for a choice named by a host's value, which a plain
+    /// string would let reorder the words after it. The label given to [`MenuItem::choice`] stays the accessible name,
+    /// so it must be this sentence's own [`HostSentence::accessible_name`].
+    pub(crate) fn drawn_label(mut self, sentence: HostSentence) -> Self {
+        self.drawn_label = Some(sentence);
         self
     }
 
@@ -299,11 +310,15 @@ impl RenderOnce for MenuItem {
 
         // A choice keeps its label (and any suffix) to one line, cut with an ellipsis: the list is as wide as its
         // control, and a pop-up menu never wrapped an option.
-        let words: SharedString = match (&self.suffix, self.checked) {
-            (Some(suffix), _) => format!("{} · {suffix}", self.label).into(),
-            (None, Some(true)) => format!("{} ✓", self.label).into(),
-            (None, _) => self.label.clone(),
-        };
+        let label = self
+            .drawn_label
+            .map_or_else(|| Line::App(self.label.clone()), Line::Sentence);
+        let words = match (&self.suffix, self.checked) {
+            (Some(suffix), _) => label.followed_by(&" · ".into()).followed_by(suffix),
+            (None, Some(true)) => label.followed_by(&" ✓".into()),
+            (None, _) => label,
+        }
+        .label_element(ElementId::Name(format!("{}-label", self.id).into()));
         let line = div()
             .min_w_0()
             .when(self.chosen.is_some(), |line| line.truncate());
@@ -410,8 +425,8 @@ impl RenderOnce for MenuItem {
             .when_some(
                 self.description
                     .as_ref()
-                    .map(Line::accessible_text)
-                    .or(self.suffix),
+                    .or(self.suffix.as_ref())
+                    .map(Line::accessible_text),
                 |item, description| item.aria_description(description),
             );
         if ring {

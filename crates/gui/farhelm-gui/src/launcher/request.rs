@@ -57,7 +57,7 @@ use super::draft::{
     RestartBaseline, Tab, repo_identifier,
 };
 use crate::environment_ui::{LaunchAvailability, ProviderUi, Remedy};
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::offers::{HostKind, resumable};
 
 /// The facts used to check a draft. A creation proposal belongs to the individual
@@ -83,13 +83,8 @@ pub struct Target<'a> {
 pub enum Account {
     /// The read is out.
     Reading,
-    /// The read failed or could not be sent. Made by [`Account::unreadable`].
-    Unreadable {
-        /// The helm's words, for drawing.
-        reason: Remedy,
-        /// The same words escaped, for option labels and names.
-        words: String,
-    },
+    /// The read failed or could not be sent, in the helm's words. Made by [`Account::unreadable`].
+    Unreadable(Remedy),
     /// The launch facts the provider extracted from the account read.
     Read(LaunchAvailability),
 }
@@ -97,16 +92,16 @@ pub enum Account {
 impl Account {
     /// The account whose read failed with `reason`.
     pub fn unreadable(reason: HostText) -> Self {
-        let reason = Remedy::host(reason);
-        let words = reason.escaped();
-        Account::Unreadable { reason, words }
+        Account::Unreadable(Remedy::host(reason))
     }
 
     /// Keep a pending read distinct from a failed one so the launcher can explain either to the user.
-    pub fn settings(&self) -> Result<&LaunchAvailability, &str> {
+    pub fn settings(&self) -> Result<&LaunchAvailability, &Remedy> {
+        /// A `static` because [`Account::Reading`] has nothing to lend.
+        static LOADING: Remedy = Remedy::app(LOADING_ACCOUNT);
         match self {
-            Account::Reading => Err(LOADING_ACCOUNT),
-            Account::Unreadable { words, .. } => Err(words.as_str()),
+            Account::Reading => Err(&LOADING),
+            Account::Unreadable(reason) => Err(reason),
             Account::Read(settings) => Ok(settings),
         }
     }
@@ -172,20 +167,27 @@ const CANNOT_RUN_CONTAINERS: &str = "This host cannot run containers";
 /// "needs a Podman check" before it has one. An entry with no check is one the helm cannot route a check to, and says
 /// what the helm's places read says of it. Settings → Containers draws a host's state from the same pushed check
 /// (`settings/containers.rs`).
-pub fn container_reason(host: &HostView) -> Option<String> {
+///
+/// A failed check's reason can quote the host's own command output, so it stays host text for whoever draws it.
+pub fn container_reason(host: &HostView) -> Option<Line> {
     let Some(check) = host.container_check.as_ref() else {
-        return Some(CANNOT_RUN_CONTAINERS.to_owned());
+        return Some(CANNOT_RUN_CONTAINERS.into());
     };
     match check.checked_at {
         Some(_) if check.usable => None,
-        Some(_) => Some(
-            check
-                .reason
-                .clone()
-                .unwrap_or_else(|| NEEDS_PODMAN_CHECK.to_owned()),
-        ),
-        None => Some(NEEDS_PODMAN_CHECK.to_owned()),
+        Some(_) => Some(check.reason.as_deref().map_or_else(
+            || NEEDS_PODMAN_CHECK.into(),
+            |reason| host_words("container-host-reason", reason),
+        )),
+        None => Some(NEEDS_PODMAN_CHECK.into()),
     }
+}
+
+/// The helm's `words` as a line of host text, under `id`.
+fn host_words(id: &'static str, words: &str) -> Line {
+    HostSentence::new(id)
+        .host(&HostText::from_host(words))
+        .into()
 }
 
 /// Whether `host` can hold containers at all: the helm's own machine or an SSH host, never an environment's own host
@@ -233,13 +235,14 @@ pub(super) fn has_checkout_identity(host: &HostView) -> bool {
     host.identity.as_deref().is_some_and(|id| !id.is_empty())
 }
 
-/// An app-written reason a launch cannot start, shared by its button's help and inline refusal.
-pub(super) struct Refusal(pub(super) String);
+/// Why a launch cannot start, shared by its button's help and inline refusal. Most reasons are the app's own words, but
+/// a new environment's can quote the helm or a container host, so the reason keeps which part is which until it is drawn.
+pub(super) struct Refusal(pub(super) Line);
 
 impl Refusal {
     /// Append the reason after any lead the surface needs, such as "Not launched. ".
     pub(super) fn append_to(&self, line: HostSentence) -> HostSentence {
-        line.text(self.0.clone())
+        line.line(&self.0)
     }
 }
 
@@ -265,8 +268,10 @@ impl LaunchDraft {
         target: Target<'_>,
         live: Option<&SessionLaunch>,
     ) -> Option<Refusal> {
-        self.place_refusal(target)
-            .or_else(|| self.draft_refusal(target, live).map(Refusal))
+        self.place_refusal(target).or_else(|| {
+            self.draft_refusal(target, live)
+                .map(|words| Refusal(words.into()))
+        })
     }
 
     /// The draft's own reasons, after the place has been found usable. None of these name host values.
@@ -494,7 +499,7 @@ impl LaunchDraft {
                 Some("Choose a connected host before launching".to_owned())
             }
         };
-        words.map(Refusal)
+        words.map(|words: String| Refusal(words.into()))
     }
 
     /// Request builders require an actual connection even when the press is allowed to wake the host.
@@ -849,20 +854,20 @@ impl LaunchDraft {
 /// A new environment's reason, if it has one, in the old launcher's order: the catalog has arrived and can be read, it
 /// lists the recipe, the provider can run it with the account as read ([`ProviderUi::recipe_refusal`]: a sandbox's API
 /// key, SSH key and snapshot), and a container's host can hold it.
-fn environment_refusal(environment: &LaunchTarget, target: Target<'_>) -> Option<String> {
+fn environment_refusal(environment: &LaunchTarget, target: Target<'_>) -> Option<Line> {
     let recipes = match target.recipes {
-        Recipes::Loading => return Some(LOADING_RECIPES.to_owned()),
+        Recipes::Loading => return Some(LOADING_RECIPES.into()),
         // The read's own words, as the old launcher showed them.
-        Recipes::Unreadable(error) => return Some(error.clone()),
+        Recipes::Unreadable(error) => return Some(host_words("recipe-catalog-error", error)),
         Recipes::Listed(recipes) => recipes,
     };
     let name = environment.recipe();
     // Entering a segment while the catalog lists no recipe the provider can run leaves the recipe unchosen.
     if name.is_empty() {
-        return Some(CHOOSE_RECIPE.to_owned());
+        return Some(CHOOSE_RECIPE.into());
     }
     let Some(recipe) = recipes.iter().find(|recipe| recipe.name == name) else {
-        return Some(format!("Recipe \"{name}\" is unavailable"));
+        return Some(format!("Recipe \"{name}\" is unavailable").into());
     };
     if let Some(reason) =
         ProviderUi(environment.provider()).recipe_refusal(recipe, target.account.settings())
@@ -876,7 +881,7 @@ fn environment_refusal(environment: &LaunchTarget, target: Target<'_>) -> Option
         .iter()
         .find(|host| host.id == id && is_container_host(host))
     {
-        None => Some(CONTAINER_HOST_UNAVAILABLE.to_owned()),
+        None => Some(CONTAINER_HOST_UNAVAILABLE.into()),
         Some(host) => container_reason(host),
     }
 }

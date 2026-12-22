@@ -662,12 +662,32 @@ impl Recipes {
                     .gap(px(LINE_GAP))
                     .flex_1()
                     .min_w_0()
+                    // The label sits beside the name it describes and wraps under it when the row is narrow. It is its
+                    // own label node: the row stays announced, and found, by the name alone.
                     .child(
                         div()
-                            .font_family(crate::assets::TERMINAL_FONT)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::color(palette.fg_0))
-                            .child(name.clone()),
+                            .flex()
+                            .flex_wrap()
+                            .items_baseline()
+                            .gap_x(px(8.))
+                            .child(
+                                div()
+                                    .font_family(crate::assets::TERMINAL_FONT)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme::color(palette.fg_0))
+                                    .child(name.clone()),
+                            )
+                            .children(view.label.as_deref().map(|label| {
+                                div()
+                                    .min_w_0()
+                                    .text_color(theme::color(palette.fg_0))
+                                    .child(
+                                        HostSentence::new(ElementId::Name(
+                                            format!("recipe-label-{name}").into(),
+                                        ))
+                                        .host(&HostText::from_host(label)),
+                                    )
+                            })),
                     )
                     .child(
                         div()

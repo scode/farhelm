@@ -298,6 +298,9 @@ where a later entry describes one of those decisions at more length, it repeats 
   be explained. The plan does it before launch from the projected work, and while it runs in the progress pill, with the
   step's message and reason. The pill already named the step but cut its reason off at the pill's edge and left the
   message out. Preparing stays the provider's own step, with no action of its own.
+- 2026-12-21 (R-3PHWN, R-MGEX3, R-X40DV, R-QRKZW) In the `recipe-maintenance` plan's “Maintainer decisions” the
+  maintainer chose editable labels beside fixed names. The request's alternative was to retire a name explicitly before
+  changing the key, which hosts, launch templates and recent setups refer to.
 
 ## Durability and upgrades
 

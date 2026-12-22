@@ -411,6 +411,44 @@ fn the_recipe_choice_offers_the_catalog_shows_the_summary_and_keeps_a_vanished_c
     ));
 }
 
+/// Why this matters: a label is a description, so what Add host sends and remembers must stay the recipe's name even
+/// when two recipes carry the same label.
+///
+/// Specified: two recipes labeled "Team tools" are offered as their name and then the label; choosing the second shows
+/// its words in the closed control and asks for a sandbox from its name.
+#[gpui::test]
+fn labeled_recipes_are_offered_with_their_names_and_sent_by_name(cx: &mut TestAppContext) {
+    let recipes = ["rust-dev", "web"].map(|name| {
+        let mut recipe = recipe(name, "team/devbox");
+        recipe["label"] = json!("Team tools");
+        recipe
+    });
+    let (mut helm, cx, _) = open_rail_with(cx, vec![catalog(&recipes)]);
+    open_dialog(cx);
+    let read = choose_tensorlake(cx, &mut helm);
+    helm.reply(read, 200, Some(account(true)));
+    cx.run_until_parked();
+    keys(cx, "tab");
+    type_text(cx, "gpubox");
+    click(cx, "add-tensorlake-recipe");
+    let offered: Vec<String> = frame(cx)
+        .into_iter()
+        .filter(|node| node.role == Some(gpui::Role::MenuListOption))
+        .filter_map(|node| node.label.map(|label| label.to_string()))
+        .collect();
+    assert_eq!(
+        offered,
+        ["rust-dev (Team tools)", "web (Team tools)", "New recipe…"]
+    );
+    click(cx, "add-tensorlake-recipe-option-web");
+    assert_eq!(recipe_shown(cx).as_deref(), Some("web (Team tools)"));
+    let (_, body) = continue_to_probe(cx, &mut helm);
+    assert_eq!(
+        body,
+        json!({ "target": { "kind": "tensorlake", "name": "gpubox", "recipe": "web" } })
+    );
+}
+
 /// Why this matters: the sandbox body hides the SSH fields but keeps their draft, and Enter on the dialog itself runs
 /// the dialog's main action; if that were still Add, Enter would send the hidden destination to the helm, which then
 /// dials it, for a draft the user cannot see.

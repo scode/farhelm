@@ -86,7 +86,7 @@ pub(super) fn reread_account(launcher: WeakEntity<Launcher>, cx: &mut App) {
         let _ = launcher.update(cx, |launcher, cx| {
             let opening = match &launcher.account {
                 Account::Read(opening) => Some(opening),
-                Account::Reading | Account::Unreadable { .. } => None,
+                Account::Reading | Account::Unreadable(_) => None,
             };
             match answer {
                 Ok(account) => launcher.account = Account::Read(account.read_again(opening)),
@@ -100,8 +100,8 @@ pub(super) fn reread_account(launcher: WeakEntity<Launcher>, cx: &mut App) {
     });
 }
 
-/// The launcher's [`Account`] for the read's `answer`. The helm's failure words are host text, kept for drawing and,
-/// escaped, for option labels and the launch refusal.
+/// The launcher's [`Account`] for the read's `answer`. The helm's failure words are host text, and stay so in option
+/// labels and the launch refusal.
 fn account_of(answer: Result<LaunchAvailability, HostText>) -> Account {
     match answer {
         Ok(settings) => Account::Read(settings),
@@ -259,10 +259,11 @@ impl Launcher {
             .collections()
             .get::<RecipePlaceView>(&RecipePlaceView::key(target.recipe(), target.place()))
             .cloned();
-        // The reasons are the helm's words, which can quote a host, so they are host values; the rest is the app's.
+        // A build's reasons are the helm's words, which can quote a host, so they are host values; the rest is the
+        // app's. The container host's own reason already says which it is.
         let sentence = HostSentence::new("launcher-place-note-words");
         let sentence = match (place_reason, build) {
-            (Some(reason), _) => sentence.host(&HostText::from_host(reason)),
+            (Some(reason), _) => sentence.line(&reason),
             (None, None) => sentence.text(note.checking),
             (None, Some(build)) => match (
                 build.reason.as_ref().or(build.unavailable_reason.as_ref()),

@@ -202,6 +202,12 @@ impl HoverHelp {
         HoverHelp::of(Help::Line(Line::Sentence(sentence)))
     }
 
+    /// Help from a line that may or may not name host values: the app's own words as [`HoverHelp::tooltip`] shows them,
+    /// anything else as [`HoverHelp::sentence`] does.
+    pub(crate) fn line(line: Line) -> Self {
+        HoverHelp::of(Help::Line(line))
+    }
+
     /// Help in paragraphs, one per sentence, for help whose closing sentences must stay visible (the agent mark's and
     /// the permission shield's, as CONTRACT/session-status-row.md describes them: the agent, what its permission means
     /// and the caveat after it, the stored command). The tooltip is the old app's paragraph help: up to 440 pixels wide

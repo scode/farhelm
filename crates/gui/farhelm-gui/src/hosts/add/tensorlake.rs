@@ -67,7 +67,9 @@ use super::{
 use crate::components::{Button, HoverHelp, Select, SelectOption, TextInput, TextInputState, Tier};
 use crate::drafts::DraftInput;
 pub(super) use crate::environment_ui::tensorlake_add::MOVED_ON;
-use crate::environment_ui::{CreationSummary, ProviderUi, StandaloneUi, tensorlake_add};
+use crate::environment_ui::{
+    CreationSummary, ProviderUi, StandaloneUi, recipe_choice_help, recipe_words, tensorlake_add,
+};
 use crate::focus::{self, Mark};
 use crate::host_text::{self, HostSentence, HostText};
 use crate::hosts::{self, setup};
@@ -583,20 +585,30 @@ impl TensorlakeForm {
             HoverHelp::tooltip(MISSING_RECIPE),
         )
         .options(recipes.iter().map(|recipe| {
+            const ID: &str = "add-tensorlake-recipe-option";
+            let words = recipe_words(ID, recipe);
             // A recipe Tensorlake can run says what choosing it does; one it cannot names itself and shows the reason
             // beside its label, since "create the sandbox from" would promise something Continue then refuses.
             match ProviderUi(self.ui.provider()).creation_refusal(recipe) {
-                Some(reason) => SelectOption::new(
-                    recipe.name.clone(),
-                    recipe.name.clone(),
-                    HoverHelp::tooltip(recipe.name.clone()),
-                )
-                .unavailable(reason),
-                None => SelectOption::new(
-                    recipe.name.clone(),
-                    recipe.name.clone(),
-                    HoverHelp::tooltip(tensorlake_add::recipe_choice_help(&recipe.name)),
-                ),
+                Some(reason) => {
+                    // The whole reason too: a long label can push it out of view.
+                    let whole = words
+                        .clone()
+                        .with_id(format!("{ID}-help-{}", recipe.name))
+                        .text(format!(" · {reason}"));
+                    SelectOption::sentence(recipe.name.clone(), words, HoverHelp::sentence(whole))
+                        .unavailable(reason)
+                }
+                None => {
+                    let help = recipe_choice_help(
+                        ID,
+                        recipe,
+                        &words,
+                        None,
+                        tensorlake_add::recipe_choice_help(&recipe.name),
+                    );
+                    SelectOption::sentence(recipe.name.clone(), words, help)
+                }
             }
         }))
         .options([SelectOption::new(

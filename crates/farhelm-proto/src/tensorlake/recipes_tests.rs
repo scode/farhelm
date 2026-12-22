@@ -133,6 +133,7 @@ fn places_round_trip_with_their_provider() {
 /// A valid managed recipe that each test varies in one field.
 fn recipe() -> RecipeSave {
     RecipeSave {
+        label: None,
         size: Some(RecipeSize {
             cpus: 2,
             memory_gb: 4,
@@ -172,6 +173,82 @@ fn recipe_names_follow_the_sandbox_name_grammar() {
     ] {
         assert!(check_recipe_name(bad).is_err(), "{bad:?}");
     }
+}
+
+/// Spec: a label is one line of at most 64 Unicode scalar values, counted
+/// without surrounding blanks. Control characters and the line and paragraph
+/// separators are refused wherever they stand; right-to-left text and
+/// invisible format characters are not.
+///
+/// Why: labels are drawn inside menu rows that hold one line, and the
+/// separators break a line without being control characters. The limit counts
+/// characters so a label in a non-Latin script is not cut to a third of the
+/// length. Hidden characters are the display's job (R-07RYQ).
+#[test]
+fn recipe_labels_are_one_short_line_in_any_script() {
+    let longest = "語".repeat(RECIPE_LABEL_CAP);
+    for good in [
+        "",
+        "   ",
+        "Rust and web tools",
+        "כלי פיתוח",
+        "hidden\u{202e}mark",
+        &longest,
+        &format!("  {longest}  "),
+    ] {
+        assert_eq!(check_recipe_label(good), Ok(()), "{good:?}");
+    }
+    for bad in [
+        "two\nlines",
+        "tab\there",
+        "trailing\n",
+        "nul\0",
+        "next\u{85}line",
+        "line\u{2028}separator",
+        "paragraph\u{2029}separator",
+        &"語".repeat(RECIPE_LABEL_CAP + 1),
+    ] {
+        assert!(check_recipe_label(bad).is_err(), "{bad:?}");
+        let mut save = recipe();
+        save.label = Some(bad.into());
+        assert!(check_recipe(&save).is_err(), "a save is refused: {bad:?}");
+    }
+    assert_eq!(recipe_label("  Web tools "), Some("Web tools".into()));
+    assert_eq!(recipe_label(" \u{a0} "), None, "only blanks is no label");
+}
+
+/// Spec: a save or view without a label carries no `label` field, and one
+/// that never had the field decodes to no label. The save's other fields stay
+/// strict.
+///
+/// Why: recipes stored, exported or pushed before labels existed must keep
+/// loading, and a helm that predates labels refuses unknown save fields, so
+/// an unlabeled recipe must not send one.
+#[test]
+fn a_missing_label_stays_missing_on_the_wire() {
+    let unlabeled = serde_json::to_value(recipe()).unwrap();
+    assert!(unlabeled.get("label").is_none());
+    let decoded: RecipeSave = serde_json::from_value(unlabeled.clone()).unwrap();
+    assert_eq!(decoded.label, None);
+    let mut labeled = unlabeled.clone();
+    labeled["label"] = "Web tools".into();
+    let decoded: RecipeSave = serde_json::from_value(labeled.clone()).unwrap();
+    assert_eq!(decoded.label.as_deref(), Some("Web tools"));
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), labeled);
+
+    let mut view = unlabeled;
+    view["name"] = "web".into();
+    let decoded: RecipeView = serde_json::from_value(view.clone()).unwrap();
+    assert_eq!(decoded.label, None);
+    assert!(
+        serde_json::to_value(&decoded)
+            .unwrap()
+            .get("label")
+            .is_none()
+    );
+    view["label"] = "Web tools".into();
+    let decoded: RecipeView = serde_json::from_value(view).unwrap();
+    assert_eq!(decoded.label.as_deref(), Some("Web tools"));
 }
 
 /// Spec: package text splits on any ASCII whitespace, keeps order, and drops

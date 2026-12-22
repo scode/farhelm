@@ -25,6 +25,7 @@ use super::request::{
     Recipes, SELECT_REPOSITORY, Target,
 };
 use crate::environment_ui::ProviderUi;
+use crate::host_text::{HostText, Line};
 
 /// The helm's pinned host-list fixture's first three hosts (`view_tests::fixture_hosts`): host1 (connected, Podman
 /// usable), host2 (Podman not installed) and host3 (an SSH host carrying no Podman check, as one the helm cannot route
@@ -820,7 +821,7 @@ fn a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order() {
     assert_eq!(
         check(
             &ready,
-            Account::unreadable(crate::host_text::HostText::from_host("the helm is gone"))
+            Account::unreadable(HostText::from_host("the helm is gone"))
         )
         .as_deref(),
         Some("the helm is gone")
@@ -905,12 +906,70 @@ fn a_container_base_never_lists_sandbox_resources() {
         assert_eq!(sandbox.recipe_listing(&boxed).unwrap().size, None);
         assert_eq!(
             sandbox
-                .recipe_refusal(&boxed, Err(LOADING_ACCOUNT))
+                .recipe_refusal(&boxed, Account::Reading.settings())
+                .map(|reason| reason.accessible_text().to_string())
                 .as_deref(),
             Some("This recipe's base cannot run as a sandbox")
         );
         assert!(!sandbox.recipe_pickable(&boxed));
         assert!(ProviderUi(ProviderKind::Podman).recipe_pickable(&boxed));
+    }
+}
+
+/// Why this matters: the account's failure and the SSH key's are the helm's own words, which can carry characters that
+/// hide or reorder text. The refusal keeps them as host text, so the control that draws it can isolate them and nothing
+/// escapes them twice (R-07RYQ). Specified: for a failed account read and for an unusable SSH key, New sandbox's refusal
+/// is a sentence whose accessible text escapes the helm's words exactly once.
+#[test]
+fn an_account_refusal_keeps_the_helms_words_as_host_text() {
+    let words = "disk \u{202e}full";
+    let unread = Account::unreadable(HostText::from_host(words));
+    let unusable = Account::Read(
+        account(
+            true,
+            SshKeyStatus::Unavailable {
+                reason: words.into(),
+            },
+        )
+        .into(),
+    );
+    for account in [unread, unusable] {
+        let refusal = ProviderUi(ProviderKind::Tensorlake)
+            .recipe_refusal(&built("ready"), account.settings())
+            .expect("the account cannot launch");
+        assert!(matches!(refusal, Line::Sentence(_)), "{refusal:?}");
+        let shown = refusal.accessible_text();
+        assert!(shown.contains("disk <U+202E>full"), "{shown}");
+    }
+}
+
+/// Why this matters: Launch's help and the line beside it repeat the reason the picker gives, and that reason can be the
+/// words of a container host's own failed command. Flattened into the app's words, a character that reorders text would
+/// reach the screen raw (R-07RYQ). Specified: for a container host whose failed check quotes such a character, and for an
+/// unreadable catalog that does, the draft's refusal is a sentence whose accessible text escapes the words exactly once.
+#[test]
+fn a_launch_refusal_keeps_the_helms_words_as_host_text() {
+    let words = "disk \u{202e}full";
+    let recipes = catalog();
+    let mut hosts = fixture_hosts();
+    let failed = hosts
+        .iter_mut()
+        .find(|host| host.id == 2)
+        .and_then(|host| host.container_check.as_mut())
+        .expect("host 2 carries a Podman check");
+    assert!(failed.checked_at.is_some() && !failed.usable, "the premise");
+    failed.reason = Some(words.into());
+    let mut container = in_container();
+    container.choose_container_host(2);
+    let unreadable = Recipes::Unreadable(words.into());
+    for (draft, recipes) in [(container, &recipes), (in_container(), &unreadable)] {
+        let refusal = draft
+            .launch_refusal(target(&hosts, recipes), None)
+            .expect("the draft cannot launch")
+            .0;
+        assert!(matches!(refusal, Line::Sentence(_)), "{refusal:?}");
+        let shown = refusal.accessible_text();
+        assert_eq!(shown.matches("disk <U+202E>full").count(), 1, "{shown}");
     }
 }
 

@@ -26,6 +26,10 @@ Tensorlake hosts in the tensorlake-hosts part.
   image used for hosts or sessions.
 - R-M101V: Recipe names are lowercase letters, digits and hyphens (start with a letter, no trailing hyphen, ≤32 chars)
   and never change; duplicates and deleting in-use recipes are refused.
+- R-3PHWN: A recipe can have an editable display label, shown beside its name in the editor, the recipe list and every
+  recipe choice (Add host, New sandbox, New container and the template editor). Labels may repeat and a blank one clears
+  it. Only the name identifies a recipe, including in references and approvals. Labels travel with configuration
+  transfer and never affect snapshots, images or existing hosts.
 - R-W34RE: Size edits affect only hosts created afterwards, base and package edits only hosts created after the next
   snapshot build; tunnels and credential selections are read when a host connects or is set up.
 - R-BXNWF: Upgrading drops old recipe-embedded tokens rather than importing them; the user re-enters them in
@@ -59,10 +63,10 @@ Tensorlake hosts in the tensorlake-hosts part.
 
 **The recipe list**
 
-- R-7Y32C: The list shows each recipe's name, supported providers, base, package and tunnel counts. The Tensorlake
-  account (even without an API key or a supported base) and each eligible container host (R-JGP9G) have separate rows
-  under the recipe, each with build status, readiness, any reason it is unavailable and the applicable build action
-  (R-S3PE0, R-M56KF, R-VBYPY).
+- R-7Y32C: The list shows each recipe's name, display label (R-3PHWN), supported providers, base, package and tunnel
+  counts. The Tensorlake account (even without an API key or a supported base) and each eligible container host
+  (R-JGP9G) have separate rows under the recipe, each with build status, readiness, any reason it is unavailable and the
+  applicable build action (R-S3PE0, R-M56KF, R-VBYPY).
 - R-JGP9G: Which container hosts get a per-place line follows fixed conditions (buildable, artifacts, failure, work,
   availability, cleanup) (list in detail).
 - R-S3PE0: A container host's Rebuild is disabled when the place is unavailable or the base cannot run there, with the
@@ -248,6 +252,24 @@ test:crates/farhelm-helm/src/environment/recipes_tests.rs::create_refuses_an_exi
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recipe_in_use_cannot_be_deleted,
 test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::a_saved_recipes_name_is_fixed
 
+### R-3PHWN: Recipe labels
+
+The name always comes first and stays visible, so two recipes with the same label can still be told apart. A label can
+be in any script. It is drawn like other host text (R-07RYQ), so a right-to-left label cannot move or hide the name or
+the size beside it. Screens that refer to a recipe already in use (a host, an approval, a setup plan) show its name
+alone, and a launch template stores only the name.
+
+Why: a name can't change because hosts and launch templates refer to the recipe by it. A label gives the user something
+they can reword without touching any of them.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::a_saved_recipes_label_changes_and_shows_beside_its_name,
+test:crates/gui/farhelm-gui/src/settings/recipes/draft_tests.rs::labels_reopen_change_and_clear,
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::labeled_recipes_are_offered_with_their_names_and_sent_by_name,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::labeled_recipes_are_chosen_by_name,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::labels_change_nothing_but_themselves,
+test:crates/farhelm-helm/src/store/config_bundle.rs::bundles_carry_recipe_labels, review
+
 ### R-W34RE: When recipe edits take effect
 
 Base and package edits take effect only after the next snapshot build.
@@ -408,7 +430,8 @@ enforced_by: review
 
 ### R-RK2HF: The editor's cards
 
-The software choices are a two-by-two grid. Each agent's mark precedes the mode and fields for its credentials.
+The Name card also holds the optional display label (R-3PHWN). The software choices are a two-by-two grid. Each agent's
+mark precedes the mode and fields for its credentials.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::each_base_card_shows_its_fields_and_keeps_every_bases_text,
