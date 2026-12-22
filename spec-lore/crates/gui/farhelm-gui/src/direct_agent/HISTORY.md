@@ -515,5 +515,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   only Escape or an edit gives the pick up. Such a press used to count as a dismissal. It also starts every click on
   another session or a shell tab, so a frame drawn before the release dropped the pick, and Enter on return ran
   Farhelm's `/clear` in place of the agent's.
+- 2026-12-22 (R-51AQN): Tab on the slash-command menu's default highlight is held to what the screen shows, as Enter has
+  been since 2026-12-14. Before, Tab completed the live default unseen, and an Enter in the same frame then ran it.
+  Source: the maintainer's triage decision to fix all five slash-menu guards.
 
 retired: R-89Q4W

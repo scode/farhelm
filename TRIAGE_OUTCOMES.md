@@ -260,21 +260,6 @@
   menu shift cannot fire `/clear`.
 - Execution: planned in `plans/queue/slash-menu-click-unshown-frame.md`
 
-## trailing-tab-completes-unseen-moved-slash-default.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on `main` (`649b5362`) by source inspection. `DirectAgentView::complete_slash`
-  (`crates/gui/farhelm-gui/src/direct_agent/view.rs:4616-4665`) checks only `refused_pick_unshown` (which returns
-  `false` when `highlighted` is `None`), skipping `in_view` and `moved_default` checks and letting Tab + Enter complete
-  and send an unseen swapped default command or scrolled-out-of-view `/clear` even right after Enter refused it.
-- Decision: Maintainer chose "Fix all 5 slash-menu guards" on Q3 (`fix spec+code` for this item): enforce the same
-  `in_view` and `moved_default` presentation guards on Tab as Enter and state Tab parity in `R-51AQN`.
-- Completion criteria: Apply the `in_view` and `moved_default` guards in `DirectAgentView::complete_slash` (matching
-  `submit`, including scrolling a scrolled-out-of-view default back into view without completing and refusing while
-  `moved_default` is held), update `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` (`R-51AQN`) to state Tab's
-  parity with Enter for automatic highlights, and add GPUI tests.
-- Execution: planned in `plans/queue/slash-tab-unseen-moved-default.md`
-
 ## trailing-moved-default-refusal-retires-on-pre-refusal-frame.md
 
 - Outcome: `fix spec+code`

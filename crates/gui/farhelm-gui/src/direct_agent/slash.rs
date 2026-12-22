@@ -23,10 +23,11 @@
 //! typed, and never saw where it landed.
 //!
 //! The highlight the user did not choose (the default for the draft) is also held to what was shown: the wheel scrolls
-//! the list without moving it, so Enter runs it only while its row is wholly in view, both in the last frame shown and
-//! in the frame drawn for the key ([`Frame`], [`Slash::in_view`]). A row the user chose (the arrows, Tab onto an agent
-//! command or a choice, a recalled prompt's own name) is their explicit pick and runs scrolled out of view too (R-51AQN;
-//! for the arrows, R-P2EH0). Tab onto a built-in keeps no pick, so what the menu then highlights is a default again.
+//! the list without moving it, so Enter runs it and Tab completes it only while its row is wholly in view, both in the
+//! last frame shown and in the frame drawn for the key ([`Frame`], [`Slash::in_view`]). A row the user chose (the
+//! arrows, Tab onto an agent command or a choice, a recalled prompt's own name) is their explicit pick, run scrolled
+//! out of view too (R-51AQN; for the arrows, R-P2EH0). Tab onto a built-in keeps no pick, so what the menu then
+//! highlights is a default again.
 //!
 //! ## What a command does
 //!
@@ -1240,7 +1241,7 @@ pub(crate) struct Slash {
     /// The open menu's latest shown frame ([`Frame`]), written by the menu's view once that frame is on screen. A new
     /// cell for every menu opened, so a frame of a menu since closed never writes into this one.
     presented: Frames,
-    /// How many times Enter has refused a pick over the open menu as no longer shown, asking the user to choose again
+    /// How many times a key has refused a row of the open menu as no longer shown, asking the user to choose again
     /// ([`Slash::note_refusal`]). Every menu frame is stamped with this count when it is drawn ([`Frame::refusals`]),
     /// so a shown frame tells by its own stamp whether it was drawn after the latest refusal, which is what a refused
     /// pick needs to count as shown again ([`Slash::shown_again`]). The stamp dates the draw, not the moment the frame
@@ -1251,7 +1252,7 @@ pub(crate) struct Slash {
     /// The open menu's latest drawn frame, shown or not: what a key sees, since GPUI draws a dirty frame before it
     /// dispatches one. Written at the list's prepaint, so it knows which rows the layout put in view.
     drawn: Frames,
-    /// The open menu's list scroll, shared with its view so that Enter can bring a row it would not run unseen into
+    /// The open menu's list scroll, shared with its view so that a key can bring a row it must not act on unseen into
     /// view ([`Slash::bring_into_view`]).
     scroll: ScrollHandle,
     /// Whether Escape closed the menu last opened, set by its dismissal hook ([`Popover::on_dismiss`]) and read by
@@ -1273,7 +1274,7 @@ pub(crate) struct Slash {
     /// frame drawing it highlighted ([`Slash::note_seen`]). A close that loses the pick ([`Slash::lose`]) clears it
     /// too, and the kept draft does not carry it: the lost pick then follows the rule for any lost pick.
     pub(crate) unseen_pick: Option<SharedString>,
-    /// The default highlight Enter last refused because it moved after the frame on screen ([`MovedDefault`]): the
+    /// The default highlight Enter or Tab refused because it moved after the frame on screen ([`MovedDefault`]): the
     /// agent replaced or reordered its commands, or moved a value command's current choice, before a frame drawing the
     /// new default went up, so the user saw another row highlighted. While it stands, the view keeps up the note asking
     /// them to choose again (R-51AQN), which would otherwise go at the next draw for want of a pick of theirs. It
@@ -1318,7 +1319,7 @@ pub(crate) struct LostPick {
     pub(crate) draft: String,
 }
 
-/// A default highlight Enter refused because it moved since the frame on screen ([`Slash::moved_default`]): the draft
+/// A default highlight Enter or Tab refused as moved since the frame on screen ([`Slash::moved_default`]): the draft
 /// it was refused over, and the row that frame drew highlighted, the one the user saw. That row can be `None` (a frame
 /// that drew nothing highlighted, the live default since appearing), and it need not be listed any more. It counts only
 /// while the draft is still that text, like [`LostPick`].
@@ -1497,7 +1498,7 @@ impl Slash {
             })
     }
 
-    /// Note that Enter has just refused a pick as no longer shown (the choose-again note), so that the pick counts as
+    /// Note that a key has just refused a row as no longer shown (the choose-again note), so that a pick counts as
     /// shown again only on a frame drawn from now on and shown ([`Slash::shown_again`]). The view calls this wherever
     /// it puts that note up.
     pub(crate) fn note_refusal(&mut self) {
@@ -1540,7 +1541,7 @@ impl Slash {
 
     /// Whether `row` is wholly in view in the open menu for `draft`, as far as the frames for that draft tell: both the
     /// latest shown frame and the latest drawn one must have it inside the list's scrolled viewport, and the shown one
-    /// must have drawn it highlighted. Enter runs the default highlight only while this holds (R-G9KB0; R-51AQN). Both
+    /// must have drawn it highlighted. Enter and Tab act on a default only while this holds (R-G9KB0; R-51AQN). Both
     /// frames, because each misses a case the other covers: the drawn frame is the one a key sees, a wheel scroll
     /// included, and the shown one is what the user saw, which a frame drawn for the key but not yet up may differ from.
     /// The highlight check is for a default that moved since the user saw it (the agent changing a value command's
@@ -1562,12 +1563,12 @@ impl Slash {
         in_view(&self.presented, true) && in_view(&self.drawn, false)
     }
 
-    /// Why Enter cannot run the default `live` over `draft` when [`Slash::in_view`] says no: `Some` when it moved since
+    /// Why no key acts on the default `live` over `draft` when [`Slash::in_view`] says no: `Some` when it moved since
     /// the frame on screen, which drew another row highlighted (or none), and `None` when it is only out of view (that
     /// frame drew it highlighted, or no frame for `draft` has gone up yet, so nothing on screen showed another row).
     /// The two get different answers (R-51AQN): a moved default is refused with a note asking the user to choose
-    /// again, since what they saw highlighted is not what Enter would run (R-2TZ5M), while one the wheel scrolled away
-    /// is brought back into view without a word, the row the user saw being still the one Enter will run.
+    /// again, since what they saw highlighted is not what the key would act on (R-2TZ5M), while one the wheel scrolled
+    /// away is brought back into view without a word, the row the user saw being still the one a key will act on.
     pub(crate) fn moved_default_over(
         &self,
         draft: &str,
