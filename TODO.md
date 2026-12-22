@@ -90,10 +90,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Near term
 
-- **Make direct-agent replies and paths easy to read.** After the layout work, shorten repeated paths and present
-  Markdown links and quotes clearly. Compare with the mock and preserve link safety and copying. Effort:
-  `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-readable-replies.md`.
-
 - **Make the main agent tab closeable like any other terminal tab.** Allow closing the main agent tab on its own while
   keeping the session and any open shell tabs alive, with Restart/Replace recreating the agent tab and its only special
   status being that it always sits left-most when present. Deferred from `terminal-tab-shortcuts` because it spans the

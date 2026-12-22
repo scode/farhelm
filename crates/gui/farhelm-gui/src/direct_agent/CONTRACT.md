@@ -449,10 +449,11 @@ lone call, a fetch and a think call each keep their own row. Opening a group rev
 usual links and fold choices (R-W4Y0S).
 
 A thought starts folded from its first chunk to a dim first-line preview with its line count. A folded thought, call or
-group takes one line at every pane width, cut with `…` if needed. Every open drawer initially shows up to 12 body lines.
-Its header wraps to show the title's whole first line. Any remaining title lines lead the body and count toward the 12.
-Clicking `… N more lines` shows the whole retained body, including paths, output and the changed lines of inline edits
-(R-BGGMT). The same control returns to the preview. Both toggles count as folds for selection and copying (R-NZ6AQ).
+group takes one line at every pane width, cut with `…` if needed. Shorten long paths in a folded tool title first
+(R-Z6HX9). Every open drawer initially shows up to 12 body lines. Its header wraps to show the title's whole first line.
+Any remaining title lines lead the body and count toward the 12. Clicking `… N more lines` shows the whole retained
+body, including paths, output and the changed lines of inline edits (R-BGGMT). The same control returns to the preview.
+Both toggles count as folds for selection and copying (R-NZ6AQ).
 
 A recording starts folded to its line. The `sending…` and queued rows name a prompt as R-MQKCY says and don't open. Take
 the file name from the last component of its host path in every state, since the name its chip showed doesn't survive a
@@ -520,6 +521,7 @@ replaces the prompt editor and says which of the three happened, without blame a
 
 enforced_by: test:transcript.rs::an_answered_ask_leaves_one_record_line,
 test:tests.rs::waiting_recordings_name_the_users_text_first, test:tests.rs::a_recording_copies_only_what_it_discloses,
+test:tests.rs::a_shortened_tool_path_opens_its_drawer,
 test:tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
 test:tests.rs::a_cut_stat_disables_a_fully_visible_link, test:tests.rs::a_resolved_hour_long_wait_fits_at_maximum_zoom,
 test:tests.rs::folded_running_call_leaves_the_clock_visible_at_maximum_zoom,

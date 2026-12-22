@@ -62,10 +62,11 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   that dictation has not consumed under R-6VHWT.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
-  web link choice. A differing label only toggles the full line. Name its target to assistive technology even when
-  closed. A link moved under the pointer by either toggle waits for pointer movement (whole-target and fold rules in
-  detail). Copying gives what the surface shows, except that a folded row cut at the pane's edge copies its whole line.
-  Its links do nothing while it is cut.
+  web link choice. A shortened path or differing label only toggles the full line (the drawer for a tool title). Name
+  the full path or target to assistive technology even when closed. A link moved under the pointer by either toggle
+  waits for pointer movement (whole-target and fold rules in detail). Keep an unfinished or unsupported inline
+  `[label](target)` literal, including the path. Copying gives what the surface shows, except that a folded row cut at
+  the pane's edge copies its whole line with long paths still shortened. Its links do nothing while it is cut.
 - R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ).
 - R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it.
   Transcript times, stats, quiet notices and the status line are one point smaller, down to the smallest terminal size.
@@ -373,9 +374,9 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::held_keys_still_copy_a_se
 ### R-Z6HX9: Markdown and copy
 
 Headings, emphasis, quotes and code blocks are styled within the monospace grid, and web links and file paths are
-clickable. A folded row copies its summary line whole, even where the pane's edge cuts it. An open row copies its
-content. The gutter and a quote's rule are never copied. While a folded row is cut, its links do nothing. They work once
-the row is open.
+clickable. A folded row copies its whole summary line with long paths still shortened, even where the pane's edge cuts
+it. An open row copies its content. The gutter and a quote's rule are never copied. While a folded row is cut, its links
+do nothing. They work once the row is open.
 
 In a reply, `*word*` and `_word_` give italics at word boundaries. Inside square brackets that start no link, a lone `*`
 or `_` is text, since it is often part of an address or a subscript. Bold and code there still format. A quiet rule
@@ -386,9 +387,18 @@ and unfinished links show as written.
 When the label differs from the target, clicking it with or without modifiers reveals the line's full text. Each such
 target appears after its label. Clicking the line again anywhere but on a live link closes it. The line stays open
 through updates and reattachment. A growing line takes the fold of its new text, closed by default. A link that opening
-or closing a line brings under the pointer can't be clicked until the pointer moves. Assistive technology gets the
-target with the label even while the line is closed. A web address or path shown in full follows the rules below. A
-`file://` address never opens, and Farhelm never treats it as the same file as a path.
+or closing a line or a tool call's drawer brings under the pointer can't be clicked until the pointer moves. Assistive
+technology gets the target with the label even while the line is closed. A web address or path shown in full follows the
+rules below. A `file://` address never opens, and Farhelm never treats it as the same file as a path.
+
+A long path in a reply, attachment row or folded tool title keeps its start and its whole file name, with `…` in the
+middle. Resizing the pane leaves that spelling alone. Clicking it with or without modifiers reveals the full line just
+as clicking a label does. In a tool title it opens the drawer. Assistive technology gets the full path even when the
+path is shortened. Leave paths intact everywhere else, including fenced code, open tool output, prompts, the path inside
+an opened recording (R-MQKCY), thoughts, notices, permission requests (R-N40W8) and the line an answered request leaves.
+Never shorten a path that contains or touches a visible escape. Use the same printed paths the terminal recognizes,
+including within a label. An attachment is one path even when it contains spaces. A line past the terminal's length
+limit (R-1A6GH) gets neither links nor shortening.
 
 Links are found by the terminal's own rules for printed web addresses and paths (`CONTRACT/terminal-links.md`,
 `CONTRACT/file-links.md`). A web address opens on this machine on a plain click with no confirmation, subject to hover
@@ -423,6 +433,11 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::leaving_a_quote_ends
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_printed_url_keeps_its_underscores_on_click,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_label_discloses_its_escaped_target_without_opening_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::opening_and_closing_a_line_hold_back_the_link_under_the_pointer,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_shortened_path_discloses_before_its_first_check,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::approvals_and_literal_rows_keep_paths_exact,
+test:crates/gui/farhelm-gui/src/direct_agent/view.rs::shortening_respects_the_recognizers_limit_and_keeps_the_filename,
+test:crates/gui/farhelm-gui/src/direct_agent/view.rs::literal_links_keep_long_destinations_as_typed,
+test:crates/gui/farhelm-gui/src/direct_agent/view.rs::an_opened_recording_keeps_its_whole_path,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::only_whole_disclosed_targets_link, review
 
 ### R-TVR0D: Escaping

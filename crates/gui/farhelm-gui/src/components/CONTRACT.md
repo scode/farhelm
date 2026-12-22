@@ -166,10 +166,9 @@ test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_rows_host_text_is_paint
 
 ### R-3K9DF: Escaped to show, raw to edit
 
-The only strings that come out of host text are its escaped spellings (the presentation, for display, and the accessible
-spelling, for accessible names; the same string except for an abbreviated identity), its raw value, for editing and
-operations, and its plain stretches (`HostText::plain_stretches`). Raw values keep their bytes, and an escaped spelling
-never becomes a saved value.
+Host text yields only its escaped spellings for display and accessibility, its raw value for editing and operations, and
+its plain stretches (`HostText::plain_stretches`). The two escaped spellings match except for abbreviated identities and
+shortened paths, both named in full. Raw values keep their bytes, and an escaped spelling never becomes a saved value.
 
 One exception puts an escaped spelling in a text field the user edits: a directly integrated agent's command or choice
 completed into its prompt editor, or a command name in a prompt put back there (its whole name, words after a space

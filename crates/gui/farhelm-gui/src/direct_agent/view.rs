@@ -211,7 +211,7 @@
 //! selection instead while the editor is drawn, holds focus and has text selected. A selection Kit keeps
 //! in an editor that lost focus, or that a closed or inert surface no longer draws, never takes precedence. A copy is
 //! what the rows show: a folded drawer's entire summary even when cut to one line, an open drawer's lines,
-//! markdown without its markers, every host value in its escaped presentation, and stats and times as of
+//! Markdown without its markers, host values escaped, paths as shortened, and stats and times as of
 //! the last draw. A cut summary offers no links. The gutter and the exact reply
 //! time shown only on hover stay out. A copy goes through the tracked clipboard write, so it supersedes a
 //! file copy still pending (R-1JGRX). Switching to a shell tab cancels an unfinished drag without copying. A completed
@@ -227,7 +227,8 @@
 //! The view's own focus handle
 //! is no tab stop (see "Focus"). A press on the transcript still sends focus to the editor, since the
 //! innermost focus target under a press wins and the transcript's own is the view's handle. Group headings,
-//! drawer heads, body previews and links' labels toggle by click only. None adds a tab stop between the editor and transcript.
+//! drawer heads, body previews, link labels and shortened paths toggle by click only.
+//! None adds a tab stop between the editor and transcript.
 //!
 //! ## Links
 //!
@@ -5333,7 +5334,7 @@ const CODE_SPAN: theme::Token = theme::TERMINAL.ansi[11];
 /// host value escaped by the host-text element. What the row draws and what a copy of it holds
 /// ([`HostSentence::shown_text`]) are both the sentence.
 ///
-/// Names include the expanded destinations even when the drawn and copied line only shows labels.
+/// Names include full paths and expanded destinations even when the drawn and copied line only shows labels.
 /// In either form, contiguous Markdown runs share escaping and link recognition across style boundaries.
 fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTarget>) {
     let mut sentence = HostSentence::new(id);
@@ -5349,10 +5350,12 @@ fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTa
         RowText::Recording { path, duration_ms } => {
             return (recording_label(sentence, path, *duration_ms), Vec::new());
         }
-        RowText::Host(text) => sentence.host(&HostText::from_host(text.as_str())),
+        RowText::Host(text) | RowText::Path(text) => {
+            sentence.host(&HostText::from_host(text.as_str()))
+        }
         RowText::Markdown(spans) => {
             let heading = row.block == Block::Heading;
-            if row.line.is_some() && !open {
+            if !open && spans.iter().any(|span| span.target.is_some()) {
                 let (expanded, _) = markdown_line(sentence.clone(), spans, heading, true);
                 sentence = sentence.named_by_expansion(&expanded);
             }
@@ -5367,7 +5370,40 @@ fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTa
             sentence = sentence.host(&HostText::from_host(suffix.as_str()));
         }
     }
-    links::linked(sentence, index, markdown.as_deref())
+    // Only the folded read title has to fit beside the action, stat and time at
+    // minimum width. Wrapping rows can keep ordinary repository paths intact.
+    // Both budgets stay fixed so resizing leaves copied text alone.
+    const WRAPPING: usize = 38;
+    let attachment = matches!(row.text, RowText::Path(_));
+    if attachment {
+        // The upload supplies a single path, so even spaces and parentheses
+        // belong to the filename. Only a full spelling gets to link detection.
+        let path = sentence
+            .host_parts()
+            .next()
+            .map(|p| (p.index, p.value.raw().len(), p.value.is_escaped()));
+        let Some((part, len, false)) = path else {
+            return (sentence, Vec::new());
+        };
+        // Without a line of its own to open, as in an opened recording, the path stays exact.
+        if row.line.is_some()
+            && !open
+            && let Some(short) = sentence.shorten_path(part, 0..len, WRAPPING)
+        {
+            return (sentence.link(part, short), vec![LinkTarget::Label]);
+        }
+    }
+    let limit =
+        if row.drawer.as_ref().is_some_and(|head| {
+            !head.open && matches!(head.key, super::transcript::FoldKey::Tool(_))
+        }) {
+            Some(17)
+        } else if row.line.is_some() && !open && !attachment {
+            Some(WRAPPING)
+        } else {
+            None
+        };
+    links::linked(sentence, index, markdown.as_deref(), limit, attachment)
 }
 
 /// Only app punctuation separates host values. In an open line each prose part ends with a
@@ -5641,12 +5677,18 @@ impl DirectAgentView {
         };
         let gutter = self.gutter();
         let folded = !row.indented && row.drawer.as_ref().is_some_and(|head| !head.open);
+        // A slash can belong to a URL, an escaped path or a short filename.
+        // Only hand the accessible name to a control when one will be drawn.
+        let disclosure = row
+            .line
+            .as_ref()
+            .filter(|(_, open)| *open || targets.contains(&LinkTarget::Label));
         let recording = row
             .drawer
             .as_ref()
             .filter(|head| matches!(head.key, super::transcript::FoldKey::Recording(_)));
-        // A recording's or a line's control announces the sentence together with its disclosure state.
-        let title_sentence = if recording.is_some() || row.line.is_some() {
+        // A recording's control announces the sentence with its disclosure state, and a line's the sentence alone.
+        let title_sentence = if recording.is_some() || disclosure.is_some() {
             sentence.clone().named_by_parent()
         } else {
             sentence.clone()
@@ -5829,12 +5871,12 @@ impl DirectAgentView {
                 }),
             )
             .child(line);
-        let element = if let Some((key, open)) = row.line.clone() {
+        let element = if let Some((key, open)) = disclosure.cloned() {
             let id = row_id("direct-agent-line", row);
             let help = if open {
-                "Hide link destinations"
+                "Show the short version again"
             } else {
-                "Click a label to show link destinations"
+                "Show the full path or link destination"
             };
             let control = activate_on_click(
                 div()
@@ -5916,7 +5958,8 @@ impl DirectAgentView {
                             move |view, event: &gpui::ClickEvent, _, cx| {
                                 // A hidden row has lost its link probes. Don't mistake a late click on a link for a
                                 // click to fold the drawer. A selection drag also leaves the drawer alone.
-                                if !view.links.row_drawn(index)
+                                if view.inert
+                                    || !view.links.row_drawn(index)
                                     || view.selected_rows().is_some()
                                     || view.links.on_link(index, event.position())
                                 {
@@ -5925,13 +5968,28 @@ impl DirectAgentView {
                                 // No selection to drop: the guard above returned while there was one. A selection made
                                 // later is checked against the changed rows by `refresh_rows`. The row's own drawn state
                                 // goes with the key, so the click flips the drawer it landed on.
+                                if matches!(drawer.key, super::transcript::FoldKey::Tool(_)) {
+                                    view.links.line_toggled(event.position(), cx);
+                                }
                                 view.toggle_drawer(&drawer, cx);
                             },
                         ))),
                     )
                     .child(line);
-                    with_hover_help(head, &id, &HoverHelp::tooltip(help), true, None, window, cx)
-                        .into_any_element()
+                    if self.links.line_help(index, true) {
+                        with_hover_help(
+                            head,
+                            &id,
+                            &HoverHelp::tooltip(help),
+                            true,
+                            None,
+                            window,
+                            cx,
+                        )
+                    } else {
+                        head
+                    }
+                    .into_any_element()
                 }
                 None => line.into_any_element(),
             }
@@ -7989,5 +8047,134 @@ mod history_exit_tests {
                 assert!(matches!(kept.as_slice(), [Kept::Draft(saved, None)] if saved == text));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    /// A literal link must survive the shortening pass as well as parsing. A
+    /// path earlier on the same line keeps its own disclosure while we stream.
+    #[test]
+    fn literal_links_keep_long_destinations_as_typed() {
+        use crate::terminal::files::LinkRange;
+        let path = "/workspace/inbox/recordings/voice-1.wav";
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: format!("![image]({path})\n[notes]({path}\n{path} [notes]({path}"),
+        });
+        let rows = transcript.rows();
+        let line = |index| sentence("literal".into(), index, &rows[index]);
+        assert_eq!(line(0).0.shown_text(), format!("![image]({path})"));
+        assert_eq!(line(1).0.shown_text(), format!("[notes]({path}"));
+        let (shown, hits) = line(2);
+        assert_eq!(
+            shown.shown_text(),
+            format!("/workspace/inbox/…/voice-1.wav [notes]({path}")
+        );
+        let text = shown.shown_text();
+        assert!(matches!(hits.as_slice(),
+            [LinkTarget::Label, LinkTarget::File(LinkRange::Span { range, .. })]
+                if &text[range.clone()] == path));
+        transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: ")".into(),
+        });
+        let (shown, hits) = sentence("closed".into(), 2, &transcript.rows()[2]);
+        assert_eq!(shown.shown_text(), "/workspace/inbox/…/voice-1.wav notes");
+        assert_eq!(hits, [LinkTarget::Label, LinkTarget::Label]);
+    }
+
+    /// A fragment of an attachment may name a different file. Check both
+    /// the short control and the file actions available after disclosure.
+    #[test]
+    fn attachment_links_require_the_entire_filename() {
+        let path = "/workspace/inbox/recordings/voice-1.wav notes.txt";
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::UserPrompt {
+            text: "Review".into(),
+            attachments: vec![path.into(), "notes.txt:12".into()],
+            recordings: Vec::new(),
+        });
+        let rows = transcript.rows();
+        assert_eq!(sentence("path".into(), 1, &rows[1]).1, [LinkTarget::Label]);
+        assert!(sentence("suffix".into(), 2, &rows[2]).1.is_empty());
+        let (key, open) = rows[1].line.as_ref().unwrap();
+        transcript.toggle(key, *open);
+        let (shown, hits) = sentence("path".into(), 1, &transcript.rows()[1]);
+        assert_eq!(shown.shown_text(), format!("attached {path}"));
+        assert!(hits.is_empty());
+    }
+
+    /// Opening a recording promises the file's full path (R-MQKCY). Shortening it there would leave
+    /// nothing to reveal the rest, and a tail after a space could name another file.
+    #[test]
+    fn an_opened_recording_keeps_its_whole_path() {
+        use super::super::transcript::FoldKey;
+        let links = |path: &str| {
+            let mut transcript = Transcript::default();
+            transcript.apply(DirectAgentOutput::UserPrompt {
+                text: String::new(),
+                attachments: vec![path.into()],
+                recordings: vec![PromptRecording {
+                    attachment: 0,
+                    duration_ms: 6_000,
+                    instruction: None,
+                }],
+            });
+            transcript.toggle(&FoldKey::Recording(path.into()), false);
+            let rows = transcript.rows();
+            let find = |wanted: fn(&RowText) -> bool| {
+                let index = rows.iter().position(|row| wanted(&row.text)).unwrap();
+                sentence("row".into(), index, &rows[index])
+            };
+            let (_, head) = find(|text| matches!(text, RowText::Recording { .. }));
+            assert!(head.is_empty());
+            let (shown, hits) = find(|text| matches!(text, RowText::Path(_)));
+            assert_eq!(shown.shown_text(), path);
+            hits
+        };
+        let hits = links("/workspace/inbox/recordings/voice-1.wav");
+        assert!(matches!(hits.as_slice(), [LinkTarget::File(_)]));
+        assert!(links("/workspace/my inbox/recordings/voice-1.wav").is_empty());
+    }
+
+    /// The limit applies to the original line, even when collapsing the path would
+    /// make it fit. A diagnostic suffix stays outside a hit. A long filename
+    /// survives intact, including when it alone exceeds the budget (R-Z6HX9).
+    #[test]
+    fn shortening_respects_the_recognizers_limit_and_keeps_the_filename() {
+        let name = "a-very-long-recording-name-from-this-morning.wav";
+        let path = format!("/workspace/recordings/{name}");
+        let long = format!("{path} {}", "🎙".repeat(4065));
+        assert!(long.encode_utf16().count() > 8192);
+        assert!(
+            long.replace(&path, &format!("/…/{name}"))
+                .encode_utf16()
+                .count()
+                <= 8192
+        );
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: format!("{long}\n{path}:32\n{name}\n/éééé/voice-1.wav\nread/write/execute scripts/gui-agent.py\n[{path}](file://{path})"),
+        });
+        let rows = transcript.rows();
+        let line = |index| sentence("reply".into(), index, &rows[index]);
+        let (first, links) = line(0);
+        assert!(links.is_empty());
+        assert_eq!(first.shown_text(), long);
+        assert_eq!(line(1).0.shown_text(), format!("/…/{name}:32"));
+        assert_eq!(line(2).0.shown_text(), name);
+        assert_eq!(line(3).0.shown_text(), "/éééé/voice-1.wav");
+        assert_eq!(
+            line(4).0.shown_text(),
+            "read/write/execute scripts/gui-agent.py"
+        );
+        let (label, hits) = line(5);
+        assert_eq!(label.shown_text(), format!("/…/{name}"));
+        assert_eq!(hits, [LinkTarget::Label]);
     }
 }

@@ -16,6 +16,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-13 (R-3K9DF): the direct-agent editor's raw read-back is narrowed to command names Farhelm wrote into the
   editor; typed and pasted text stays literal. See the direct_agent history entry of the same date. Source: PR 2 of the
   `slash-command-selection` plan, executing the triage decision on `trailing-slash-pasted-command.md`.
+- 2026-12-21 (R-3K9DF): in `direct-agent-readable-replies` the accessible name gives the full escaped path so a screen
+  reader can distinguish files whose shortened paths look alike (R-Z6HX9). The shortened spelling is for display and
+  transcript copy only.
 
 ## How the port compared with the old app
 

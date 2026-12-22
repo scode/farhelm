@@ -30,6 +30,8 @@
 //! hashes, and a fenced block keeps its contents literally. Inline code and link destinations likewise keep
 //! their punctuation. Emphasis can surround either. A label differing from its destination carries both spellings
 //! until the view builds the escaped sentence. This keeps the fold independent of the arrival of later lines.
+//! The same line fold reveals shortened paths in replies and attachment rows. A tool title follows its drawer.
+//! Keep the model's paths exact so a disclosure always goes back to the original text.
 //!
 //! ## Folding
 //!
@@ -1530,13 +1532,15 @@ impl Transcript {
                                     Tone::Dim,
                                 );
                             }
-                            rows.push(Row::host(Mark::None, Tone::Dim, path));
+                            rows.push(Row::path(path));
                             for row in &mut rows[start + 1..] {
                                 row.indented = true;
                             }
                         }
                     } else {
-                        rows.push(Row::host(Mark::None, Tone::Dim, path).prefixed("attached "));
+                        let mut row = Row::path(path).prefixed("attached ");
+                        row.disclosable(path, &self.folds);
+                        rows.push(row);
                     }
                     if !recordings.is_empty() {
                         for row in &mut rows[start..] {
@@ -2108,17 +2112,14 @@ fn reply_into(rows: &mut Vec<Row>, text: &str, folds: &HashMap<FoldKey, bool>) {
                     block: Block::Heading,
                     ..Row::with(mark, Tone::Heading, RowText::Markdown(spans))
                 }
-            } else if spans.is_empty() || matches!(spans.as_slice(), [span] if span.text == body) {
+            } else if spans.is_empty()
+                || matches!(spans.as_slice(), [span] if span.text == body && !span.literal_link)
+            {
                 Row::host(mark, Tone::Plain, body)
             } else {
                 Row::with(mark, Tone::Plain, RowText::Markdown(spans))
             };
-            if matches!(&row.text, RowText::Markdown(runs) if runs.iter().any(|span| span.target.is_some()))
-            {
-                let key = FoldKey::Line(source.to_owned());
-                let open = folds.contains_key(&key);
-                row.line = Some((key, open));
-            }
+            row.disclosable(source, folds);
             row
         };
         row.indented = depth != 0;
@@ -2289,6 +2290,16 @@ fn inline(line: &str, strong: bool, italic: bool, runs: &mut Vec<Span>) {
                 continue;
             };
             let Some((target, tail)) = destination(dest) else {
+                // A space ends a possible destination. Don't exempt unrelated
+                // paths in the rest of a malformed line from shortening.
+                let end = dest
+                    .find(char::is_whitespace)
+                    .map_or(line.len(), |n| line.len() - dest.len() + n);
+                emit(Span {
+                    literal_link: true,
+                    ..plain(&line[at..end])
+                });
+                start = end;
                 break;
             };
             rest = tail;
@@ -2299,6 +2310,11 @@ fn inline(line: &str, strong: bool, italic: bool, runs: &mut Vec<Span>) {
                 || target.contains(char::is_whitespace)
                 || target.contains(['<', '>'])
             {
+                emit(Span {
+                    literal_link: true,
+                    ..plain(&line[at..line.len() - rest.len()])
+                });
+                start = line.len() - rest.len();
                 continue;
             }
             // Compare what the label shows. A backtick-quoted file name often already
@@ -2469,6 +2485,8 @@ pub(crate) struct Span {
     pub(super) strong: bool,
     pub(super) italic: bool,
     pub(super) code: bool,
+    /// Unfinished and unsupported links retain their spelling through the later path pass.
+    pub(super) literal_link: bool,
     /// Only a differing destination needs a disclosure. An address naming itself is ordinary printed text.
     pub(super) target: Option<String>,
 }
@@ -2509,7 +2527,7 @@ pub(crate) struct Row {
     pub(super) timing: Option<Timing>,
     /// The drawer this row heads, which a press on it folds or opens.
     pub(crate) drawer: Option<DrawerHead>,
-    /// A disclosure changes this line in place. It keeps its item and line identity for scroll anchoring.
+    /// A possible disclosure changes this line in place. Keep its item and line identity for scroll anchoring.
     pub(crate) line: Option<(FoldKey, bool)>,
     /// Drawn one gutter further in for drawer bodies and reply quotes.
     pub(crate) indented: bool,
@@ -2537,6 +2555,8 @@ pub(crate) enum RowText {
     App(String),
     /// Host or agent text, drawn escaped.
     Host(String),
+    /// An attachment's host path, spaces and all. Only the whole of it may offer a link (R-NFHM0).
+    Path(String),
     /// The basename belongs to a label. Only the separate full path may offer a link.
     Recording { path: String, duration_ms: u64 },
     /// The spans style one reply line. Escape the line as a whole so changing emphasis inside a link cannot
@@ -2545,6 +2565,24 @@ pub(crate) enum RowText {
 }
 
 impl Row {
+    /// Mark candidates cheaply. Whether a path actually qualifies depends on the whole
+    /// escaped line. Only the cached sentence does that work, once per changed row.
+    fn disclosable(&mut self, source: &str, folds: &HashMap<FoldKey, bool>) {
+        if source.contains('/')
+            || matches!(&self.text, RowText::Markdown(runs) if runs.iter().any(|span| span.target.is_some()))
+        {
+            let key = FoldKey::Line(source.to_owned());
+            let open = folds.contains_key(&key);
+            self.line = Some((key, open));
+        }
+    }
+
+    /// An attachment's own path. Alone it always draws in full, as in an opened recording (R-MQKCY).
+    /// The `attached` row can shorten it once it is made [`Self::disclosable`].
+    fn path(path: &str) -> Row {
+        Row::with(Mark::None, Tone::Dim, RowText::Path(path.to_owned()))
+    }
+
     /// A row of the app's own words.
     fn app(mark: Mark, tone: Tone, words: impl Into<String>) -> Row {
         Row::with(mark, tone, RowText::App(words.into()))
@@ -3464,7 +3502,9 @@ mod tests {
     fn texts(rows: &[Row]) -> Vec<String> {
         rows.iter()
             .map(|row| match &row.text {
-                RowText::App(text) | RowText::Host(text) => format!("{}{text}", row.prefix),
+                RowText::App(text) | RowText::Host(text) | RowText::Path(text) => {
+                    format!("{}{text}", row.prefix)
+                }
                 RowText::Recording { path, .. } => path.clone(),
                 RowText::Markdown(spans) => spans.iter().map(|span| span.text.as_str()).collect(),
             })
@@ -4749,7 +4789,15 @@ mod tests {
         };
         assert!(runs[0].italic && runs[2].italic && runs[4].strong);
         assert_eq!(runs[4].target.as_deref(), Some("notes/a.md"));
-        assert!(rows[1..].iter().all(|row| row.line.is_none()));
+        // The unfinished URL has a slash, so it can be a path candidate, but
+        // the parser must not treat it as a completed label.
+        assert!(
+            rows[1..]
+                .iter()
+                .all(|row| !matches!(&row.text, RowText::Markdown(runs)
+            if runs.iter().any(|span| span.target.is_some())))
+        );
+        assert!(rows[4].line.is_none());
     }
 
     /// Link detection uses the drawn text. Losing a marker inside an address or a glob
