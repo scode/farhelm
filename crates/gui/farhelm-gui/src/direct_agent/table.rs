@@ -69,7 +69,11 @@ pub(super) fn find(text: &str, ended: bool) -> Found {
         let terminated = line.strip_suffix('\n');
         let whole = ended || terminated.is_some();
         let line = terminated.unwrap_or(line);
-        let shown = line.strip_suffix('\r');
+        // A `\r` belongs to the line break after it, which may still be on its way. One that ends the whole reply is
+        // text, and a line that ends in it is no delimiter, which would leave it out of sight (R-67S0N).
+        let shown = line
+            .strip_suffix('\r')
+            .filter(|_| terminated.is_some() || !ended);
         let (depth, body, place) = blocks.read(shown.unwrap_or(line));
         let above = header.take();
 

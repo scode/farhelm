@@ -57,10 +57,6 @@ consequences.
   `call_action`/`note_report`/`keep_action` lookup by stream ID to swap kept permission actions and bypass
   `R-AE47K`/`R-2G0T3` cancellation (borderline `highest`/`other`).
 
-- [`trailing-layout-lines-strips-trailing-cr.md`](trailing-layout-lines-strips-trailing-cr.md) — `layout_lines`
-  (`farhelm-proto/src/direct_agent.rs:917`) strips a lone trailing `\r` at end of text instead of keeping it to be
-  escaped in tool titles and permission ask-bar commands (borderline `highest`/`other`).
-
 - [`trailing-acp-diff-coerces-malformed-text.md`](trailing-acp-diff-coerces-malformed-text.md) — `body_part`
   (`direct_agent/acp.rs:3944`) silently coerces missing or non-string `newText` to `""` and non-string `oldText` to
   `None` instead of marking the diff unshowable, letting permission requests approve malformed edits.

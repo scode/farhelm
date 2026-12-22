@@ -1049,9 +1049,25 @@ fn attachments_are_host_paths() {
 
 // ---- How a viewer draws a diff ---------------------------------------------------------------------------------------
 
-/// The removed and added lines a viewer that compares lines as laid out draws for a diff: its changed region, as the
-/// v0.47 desktop's ask bar and drawers draw it (R-BGGMT). Today's desktop compares lines as written; the GUI's own test
-/// ties that comparison to the reduction.
+/// Why: every viewer escapes the control characters left in a line, so a `\r` taken out here is one the user never sees,
+/// in a command they are asked to approve too (R-TVR0D). The end of the text is where that is easy to get wrong: a `\r`
+/// there looks like half of a line break.
+///
+/// Specified: a `\r` goes only with the `\n` right after it. One that ends the text stays, on a line of its own too,
+/// and a diff that only adds one reaches the request with both sides whole.
+#[test]
+fn a_carriage_return_that_ends_the_text_stays() {
+    assert_eq!(layout_lines("a\r"), ["a\r"]);
+    assert_eq!(layout_lines("a\r\n"), ["a"]);
+    assert_eq!(layout_lines("a\n\r"), ["a", "\r"]);
+    assert_eq!(
+        diff_as_drawn(Some("KEY=val"), "KEY=val\r"),
+        (Some("KEY=val".to_owned()), "KEY=val\r".to_owned())
+    );
+}
+
+/// The removed and added lines a viewer that compares lines as laid out draws for a diff: its changed region
+/// (R-BGGMT). The desktop compares lines as written; the GUI's own test ties that comparison to the reduction.
 fn drawn(old_text: Option<&str>, new_text: &str) -> (Vec<String>, Vec<String>) {
     let old = old_text.map(layout_lines).unwrap_or_default();
     let new = layout_lines(new_text);

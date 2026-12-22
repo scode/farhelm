@@ -1638,7 +1638,7 @@ impl Transcript {
             } => {
                 let first = rows.len();
                 for part in prompt_parts(text, recordings) {
-                    lines_into(rows, prompt_lines(part), Mark::None, Tone::Prompt);
+                    lines_into(rows, layout_lines(part), Mark::None, Tone::Prompt);
                 }
                 for (slot, path) in attachments.iter().enumerate() {
                     let start = rows.len();
@@ -1660,7 +1660,7 @@ impl Transcript {
                             if let Some(range) = &recording.instruction {
                                 lines_into(
                                     rows,
-                                    prompt_lines(&text[range.clone()]),
+                                    layout_lines(&text[range.clone()]),
                                     Mark::None,
                                     Tone::Dim,
                                 );
@@ -2143,23 +2143,10 @@ fn item_bytes(item: &Item) -> usize {
     }
 }
 
-/// Cutting at an instruction can leave a bare CR at the end of a slice. The shared
-/// layout strips it even without LF. Restore it so its escape stays visible and a
-/// path touching it stays unclickable (R-NFHM0). Real CRLF still ends a line.
-fn prompt_lines(text: &str) -> Vec<String> {
-    let mut lines = layout_lines(text);
-    if text.ends_with('\r')
-        && let Some(last) = lines.last_mut()
-    {
-        last.push('\r');
-    }
-    lines
-}
-
 /// Some whitespace, including U+0085, appears as a visible escape (R-67S0N).
 /// Check after layout so tabs and line breaks still count as separators.
 pub(super) fn first_prompt_line(text: &str) -> Option<String> {
-    prompt_lines(text).into_iter().find(|line| {
+    layout_lines(text).into_iter().find(|line| {
         line.chars()
             .any(|ch| !ch.is_whitespace() || farhelm_proto::text::is_presentation_unsafe(ch))
     })
@@ -2285,6 +2272,7 @@ fn reply_into(
     let mut coming = found.tables.iter().peekable();
     let mut blocks = ReplyBlocks::default();
     let mut first = true;
+    let breaks = text.matches('\n').count();
     for (number, (source, line)) in text.split('\n').zip(layout_lines(text)).enumerate() {
         let (depth, body, place) = blocks.read(&line);
         if place == Place::Fence {
@@ -2316,8 +2304,15 @@ fn reply_into(
                     arriving: !table.complete && table.lines.end == text.split('\n').count(),
                 });
             }
-            let mut row = table_row(mark, source, table.columns.len(), within == Some(0));
+            // As in `layout_lines`, a `\r` goes only with the `\n` right after it. One that ends the text is shown.
+            let shown = if number < breaks {
+                source.strip_suffix('\r').unwrap_or(source)
+            } else {
+                source
+            };
+            let mut row = table_row(mark, shown, table.columns.len(), within == Some(0));
             // A literal line has nothing to open.
+            // Keyed by the whole line, as below, so a line opened before its table formed stays open.
             if matches!(row.text, RowText::Cells { .. }) {
                 row.disclosable(source, folds);
             }
@@ -2356,8 +2351,7 @@ fn reply_into(
 ///
 /// A line with more cells than there are columns has nowhere to put the rest. It stays as the agent typed it, because
 /// dropping cells would hide output and moving them would misplace it.
-fn table_row(mark: Mark, source: &str, columns: usize, heading: bool) -> Row {
-    let line = source.strip_suffix('\r').unwrap_or(source);
+fn table_row(mark: Mark, line: &str, columns: usize, heading: bool) -> Row {
     // A table never holds a code block, so its lines' quote marks don't depend on the lines above.
     let (_, body, _) = ReplyBlocks::default().read(line);
     let cells = table::cells(body);
@@ -2369,7 +2363,7 @@ fn table_row(mark: Mark, source: &str, columns: usize, heading: bool) -> Row {
                 .into_iter()
                 .map(|cell| cell_spans(&body[cell]))
                 .collect(),
-            links: within_link_limit(source),
+            links: within_link_limit(line),
         }
     };
     Row {
@@ -2399,13 +2393,16 @@ fn cell_spans(cell: &str) -> Vec<Span> {
 
 /// A markdown heading's text without its markers: one to six `#`, a space, then the text. `None` for any other line,
 /// `#hashtag` and a seven-`#` line included, as markdown reads them. The space may be a tab, which only a line read
-/// before its tabs are expanded still has.
+/// before its tabs are expanded still has. Only the spaces and tabs around the text go: other whitespace, a lone `\r`
+/// say, is not layout and has to reach the escaping (R-67S0N).
 pub(super) fn heading(line: &str) -> Option<&str> {
     let level = line.bytes().take_while(|&byte| byte == b'#').count();
     if !(1..=6).contains(&level) {
         return None;
     }
-    line[level..].strip_prefix([' ', '\t']).map(str::trim)
+    line[level..]
+        .strip_prefix([' ', '\t'])
+        .map(|text| text.trim_matches([' ', '\t']))
 }
 
 /// Interpret only closed markup on this line. In particular, an incomplete destination in a
@@ -2672,7 +2669,7 @@ fn inline(line: &str, within: Inline, runs: &mut Vec<Span>) {
 }
 
 /// The lines of agent text as a row shows them: the stream's own layout ([`layout_lines`]), shared with the
-/// supervisor so a diff it reduces to what is drawn splits and compares its lines exactly as rows do. The host-text
+/// supervisor so a diff it reduces to what is drawn splits its lines exactly as rows do. The host-text
 /// escaping only ever meets characters that are not layout (see "Rows" in the module docs).
 pub(crate) use farhelm_proto::direct_agent::layout_lines;
 
@@ -2995,8 +2992,8 @@ mod tests {
             instruction: Some(1..7),
         }];
         assert_eq!(prompt_parts("\rListen", &recordings), ["\r"]);
-        assert_eq!(prompt_lines("notes.md\r"), ["notes.md\r"]);
-        assert_eq!(prompt_lines("notes.md\r\n"), ["notes.md"]);
+        assert_eq!(layout_lines("notes.md\r"), ["notes.md\r"]);
+        assert_eq!(layout_lines("notes.md\r\n"), ["notes.md"]);
     }
 
     /// Check drawer identity independently of which rows a collapsed group happens to show.
@@ -4146,6 +4143,31 @@ mod tests {
         assert_eq!(layout_lines(""), [""]);
     }
 
+    /// Why: a row that drops a character shows one text for two different ones, and a tool's title is the command the
+    /// user judges the call by (R-TVR0D). The escaping can only show what the rows still hold.
+    ///
+    /// Spec: a `\r` that ends a prompt, a reply's heading or a tool's title is in its row exactly once.
+    #[test]
+    fn a_carriage_return_that_ends_the_text_is_in_its_row() {
+        let heading = DirectAgentOutput::AssistantTextDelta {
+            text: "# make\r".into(),
+            observed_at_ms: None,
+        };
+        let mut tool = read_call("t1");
+        if let DirectAgentOutput::ToolCallStarted { title, .. } = &mut tool {
+            *title = "make\r".into();
+        }
+        for (event, row) in [
+            (prompt("make\r"), "make\r"),
+            (heading, "make\r"),
+            (tool, "read make\r"),
+        ] {
+            let mut transcript = Transcript::default();
+            transcript.apply(event);
+            assert_eq!(texts(&transcript.rows())[0], row);
+        }
+    }
+
     /// Why: the agent streams its reply in many small pieces, and a transcript row per piece would scatter one answer
     /// over the screen; a thought arriving after a reply is a new drawer, not part of the reply.
     ///
@@ -4475,11 +4497,12 @@ mod tests {
     ///
     /// Spec: in an open edit drawer and in the ask bar's details, a tab turned into the spaces it lays out as, a `\n`
     /// turned into `\r\n` and a dropped final line break each count `+1 −1` and draw the old line as removed and the new
-    /// one as added, both laid out (the tab expanded, the `\r` and line breaks gone); a line added to an empty file
-    /// counts `+1 −0` and draws only the added line; emptying a one-line file counts `+0 −1`.
+    /// one as added, both laid out (the tab expanded, the `\r` and line breaks gone); so does a `\r` added to the end of
+    /// the text, which is no line break and stays in the added line; a line added to an empty file counts `+1 −0` and
+    /// draws only the added line; emptying a one-line file counts `+0 −1`.
     #[test]
     fn a_diff_shows_changes_only_in_layout_and_counts_an_empty_file_as_no_lines() {
-        let cases: [(&str, &str, &str, &[&str]); 5] = [
+        let cases: [(&str, &str, &str, &[&str]); 6] = [
             (
                 "\techo hi\n",
                 "        echo hi\n",
@@ -4493,6 +4516,7 @@ mod tests {
                 &["- #!/bin/sh", "+ #!/bin/sh"],
             ),
             ("a\nb\n", "a\nb", "+1 −1", &["- b", "+ b"]),
+            ("a=b", "a=b\r", "+1 −1", &["- a=b", "+ a=b\r"]),
             ("", "a\n", "+1 −0", &["+ a"]),
             ("a\n", "", "+0 −1", &["- a"]),
         ];
@@ -5581,6 +5605,28 @@ mod tests {
         );
     }
 
+    /// A reply's table forms when its delimiter arrives, by which time the user may have opened the line above to read
+    /// a link in full. Reading that line as a header must not close it under them (R-W4Y0S).
+    ///
+    /// Specified: an opened line stays open when it becomes a table's header, whichever line ending the agent uses.
+    #[test]
+    fn a_link_line_stays_open_when_it_becomes_a_table_header() {
+        for end in ["\n", "\r\n"] {
+            let reply = |text: String| DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
+                text,
+            };
+            let mut transcript = Transcript::default();
+            transcript.apply(snapshot(vec![reply(format!("[a](b)|c{end}"))]));
+            let (key, open) = transcript.rows()[0].line.clone().unwrap();
+            transcript.toggle(&key, open);
+            transcript.apply(reply(format!("-|-{end}")));
+            let layout = transcript.layout();
+            assert_eq!(layout.tables.len(), 1, "{end:?}");
+            assert_eq!(layout.rows[0].line, Some((key, true)), "{end:?}");
+        }
+    }
+
     // ---- The phase, runs and startup output ----------------------------------------------------------------------
 
     /// A notice of `kind` saying `text`.
@@ -6073,6 +6119,37 @@ mod tests {
             );
         }
         assert!(!texts(&layout.rows)[0].contains('\t'));
+    }
+
+    /// A table's rows are read from the reply as written rather than through [`layout_lines`], so they have to keep a
+    /// final `\r` on their own, or the one character the user can't see is left out here (R-67S0N).
+    ///
+    /// Specified: a `\r` that ends the reply is in the table's last row, whether the reply is over or not, and one that
+    /// belongs to a line break is in no row. A last line that is a delimiter but for its `\r` makes no table, since a
+    /// delimiter isn't drawn.
+    #[test]
+    fn a_table_keeps_a_carriage_return_that_ends_the_reply() {
+        for (text, tables, last) in [
+            ("a|b\r\n-|-\r\n1|2\r\n", 1, "1\t2"),
+            ("a|b\r\n-|-\r\n1|2\r", 1, "1\t2\r"),
+            ("a|b\n-|-\n|1|2|\r", 1, "|1|2|\r"),
+            ("a|b\n-|-\r", 0, "-|-\r"),
+        ] {
+            for over in [false, true] {
+                let mut transcript = Transcript::default();
+                transcript.apply(snapshot(vec![said(text)]));
+                if over {
+                    transcript.apply(DirectAgentOutput::Notice {
+                        kind: NoticeKind::Info,
+                        text: "later".into(),
+                    });
+                }
+                let layout = transcript.layout();
+                assert_eq!(layout.tables.len(), tables, "{text:?}, over: {over}");
+                let rows = texts(&layout.rows);
+                assert_eq!(rows[rows.len() - 1 - usize::from(over)], last, "{text:?}");
+            }
+        }
     }
 
     /// The columns' widths are settled by the first rows that are all there, and Copy table waits for the last one, so
