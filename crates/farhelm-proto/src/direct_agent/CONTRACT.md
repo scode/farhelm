@@ -246,7 +246,7 @@ test:crates/farhelm-proto/src/direct_agent/tests.rs::the_phase_is_pinned_and_req
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_ready_is_a_turn_of_this_run,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_loads_replay_leaves_the_header_ready,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_loads_replay_leaves_the_activity_line_ready,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_starting_or_failed_snapshot_puts_the_runs_startup_notices_ahead,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_long_replay_keeps_the_runs_startup_notices_in_a_failed_snapshot,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_user_message_chunk_is_a_prompt_only_while_a_load_replays,

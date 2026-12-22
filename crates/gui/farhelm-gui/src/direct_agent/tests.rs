@@ -40,11 +40,12 @@ use gpui::{
 
 use super::transcript::Tone;
 use super::view::{
-    ASK_BAR_ID, ASK_DETAILS_ID, ASK_GUARD, ASK_OPTIONS_ID, ATTACHMENT_NOTE_ID, CLEAR_REFUSAL_ID,
-    CLOSED_UNSENT_TEXT, COMPOSER_ID, CONNECTING_ID, CONNECTING_TEXT, ENDED_ID, ENDED_TEXT, EXP_ID,
-    FAILED_TEXT, HEADER_CONNECTING, HEADER_ENDED, HEADER_FAILED, HEADER_LOST, HEADER_NOT_CONNECTED,
-    HEADER_READY, HEADER_STARTING, HandedBack, LOST_TEXT, More, NOT_READY_TEXT, NOTE_ID,
-    REFUSAL_ID, REPLACED_UNSENT_TEXT, TURN_HEADER_ID, UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID, elapsed,
+    ACTIVITY_CONNECTING, ACTIVITY_ENDED, ACTIVITY_FAILED, ACTIVITY_LINE_ID, ACTIVITY_LOST,
+    ACTIVITY_NOT_CONNECTED, ACTIVITY_READY, ACTIVITY_STARTING, ASK_BAR_ID, ASK_DETAILS_ID,
+    ASK_GUARD, ASK_OPTIONS_ID, ATTACHMENT_NOTE_ID, CLEAR_REFUSAL_ID, CLOSED_UNSENT_TEXT,
+    COMPOSER_ID, CONNECTING_ID, CONNECTING_TEXT, ENDED_ID, ENDED_TEXT, EXP_ID, FAILED_TEXT,
+    HandedBack, LOST_TEXT, More, NOT_READY_TEXT, NOTE_ID, REFUSAL_ID, REPLACED_UNSENT_TEXT,
+    STATUS_ID, TRANSCRIPT_STOP_ID, UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID, elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 use crate::session::Connection;
@@ -73,6 +74,10 @@ struct Pane {
     width: gpui::Pixels,
     /// The pane's height, [`PANE`]'s unless a test resizes it ([`Harness::resize`]).
     height: gpui::Pixels,
+    /// How far below the top of the window's content the pane starts. In the app the session's top row is always there,
+    /// and the slash menu's room is measured to the top of the content, so a test of the tightest fit has to leave it
+    /// ([`Harness::below_top_row`]). Elsewhere the pane starts at the top, which keeps positions simple.
+    above: gpui::Pixels,
     /// Whether the view is drawn. Hidden, it is still alive and receiving its stream, as when a shell tab or another
     /// session is in front of it in the app ([`Harness::show`]).
     shown: bool,
@@ -97,6 +102,7 @@ impl Render for Pane {
             // hides the pill before the transcript asks whether the link's display was covered, the order the cover
             // check must not depend on (R-PKRA3). With no sequence armed it does nothing.
             .child(crate::templates::watch_sequence_presses())
+            .child(div().h(self.above))
             .child(if self.shown {
                 pane.child(self.view.clone()).child(anchor.track())
             } else {
@@ -211,6 +217,7 @@ fn harness_with(cx: &mut TestAppContext, more: Vec<CollectionState>) -> Harness<
             after: cx.focus_handle().tab_stop(true),
             width: px(PANE.0),
             height: px(PANE.1),
+            above: px(0.),
             shown: true,
             pane_anchor: None,
         }
@@ -2649,7 +2656,7 @@ fn a_retired_surface_forgets_a_startup_interrupt(cx: &mut TestAppContext) {
 /// Why: a reset drops the UI's async owners (R-PFA82), but the session pane or a parked set can keep a retired view
 /// alive a while (R-CZFGC), so whatever the view runs on its own must stop with its stream. A review found that
 /// retiring kept the paste task, so a clipboard read finishing later still offered its file to a surface that can never
-/// send and posted a refusal on it, and kept the turn header's one-second clock, which went on redrawing the view.
+/// send and posted a refusal on it, and kept the activity line's one-second clock, which went on redrawing the view.
 ///
 /// Spec: with a paste of another program's file waiting on the clipboard, three seconds redraw an idle view some
 /// number of times (whatever else redraws the window) and a view with a turn running more often (the clock); once the
@@ -4394,8 +4401,8 @@ fn a_drawer_the_user_folded_stays_folded_when_its_call_finishes(cx: &mut TestApp
 /// Why: an agent that exits leaves its transcript to read (R-0HQSX); the surface should say so calmly and stop offering
 /// an editor whose prompts nothing could take.
 ///
-/// Spec: after `Exited`, the ended line is drawn, the editor is not, the header reads `ended`, and the experimental
-/// session's `· exp` mark stays on the status line.
+/// Spec: after `Exited`, the ended line is drawn, the editor is not, the activity line reads `Ended`, and the
+/// experimental session's `· exp` mark stays on the status line.
 #[gpui::test]
 fn an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -4419,7 +4426,7 @@ fn an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line(cx: &mut Tes
         "the experimental mark stays"
     );
     let (texts, _) = h.painted();
-    assert!(texts.iter().any(|text| text == "ended"), "{texts:?}");
+    assert!(texts.iter().any(|text| text == "Ended"), "{texts:?}");
 }
 
 /// Why: every attach's catch-up starts with the snapshot that rebuilds the transcript; an event before it would be
@@ -5501,9 +5508,20 @@ enum Recording {
 }
 
 impl Harness<'_> {
+    /// Start the pane below the session's top row at its lowest, as the app always does.
+    fn below_top_row(&mut self) {
+        self.cx.update(|_, cx| {
+            self.pane.update(cx, |pane, cx| {
+                pane.above = px(crate::session_pane::header::ROW_MIN_HEIGHT);
+                cx.notify();
+            });
+        });
+    }
+
     /// Leave room for the session chrome in a minimum window, with the sidebar at its widest.
     fn minimum_pane(&mut self) {
         self.cx.simulate_resize(gpui::size(px(720.), px(560.)));
+        self.below_top_row();
         self.cx.update(|_, cx| {
             self.pane.update(cx, |pane, cx| {
                 pane.width = px(320.);
@@ -5584,7 +5602,7 @@ impl Harness<'_> {
 }
 
 /// In a minimum window the long action gives up height before a typical three-row list. At every
-/// text size the whole list and draft still fit under the slash menu.
+/// text size the activity line, the whole list and the draft still fit under the slash menu.
 #[test]
 fn ask_details_shrink_before_wrapped_buttons_in_a_minimum_window() {
     wrapped_ask(None);
@@ -5634,11 +5652,14 @@ fn wrapped_ask(recording: Option<Recording>) {
             let details = bounds(ASK_DETAILS_ID);
             let buttons = bounds(ASK_OPTIONS_ID);
             let editor = bounds(COMPOSER_ID);
+            let line = bounds(ACTIVITY_LINE_ID);
             assert!(h.menu_open());
-            assert!(bounds(super::slash::MENU_ID).bottom() <= details.top());
+            assert!(bounds(super::slash::MENU_ID).bottom() <= line.top());
+            assert!(!line.is_empty() && bounds(VIEW_ID).intersect(&line) == line);
+            assert!(line.bottom() <= details.top());
             if recording.is_some() {
                 let bar = bounds("voice-status");
-                assert!(bounds(super::slash::MENU_ID).bottom() <= bar.top());
+                assert!(line.bottom() <= bar.top());
                 assert!(bar.bottom() <= details.top());
                 h.assert_recording_fits(&nodes, true);
             }
@@ -7675,8 +7696,136 @@ impl Harness<'_> {
     }
 }
 
+/// Why: R-P2FZ3. The line has one place, right above everything the user might type into or answer. A turn that moved
+/// it, or moved anything else by starting or ending, would shift the text under a reader and the editor under a hand
+/// already typing.
+///
+/// Spec: from top to bottom the pane draws the transcript, the upload strip while one shows, the activity line, the
+/// recording bar, the ask bar, a warning, the draft's chips, the editor and the status line, each directly below the
+/// one before. The state's words are drawn once. Between `● Ready`, a running turn and `● Ready` again, the
+/// transcript, the line and the editor keep their exact bounds. Once the agent ends, the line sits between the
+/// transcript and the closed line. Real text, since line heights decide what fits.
+#[test]
+fn the_activity_line_stays_directly_above_the_prompt_controls() {
+    use super::view::{ATTACHMENT_NOTE_ROW_ID, CHIPS_ID};
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+        h.choose();
+        let steady = |h: &mut Harness<'_>| {
+            let frame = test_support::frame(h.cx);
+            [TRANSCRIPT_STOP_ID, ACTIVITY_LINE_ID, COMPOSER_ID].map(|id| node_bounds(&frame, id))
+        };
+        let times_drawn = |h: &mut Harness<'_>, words: &str| {
+            let (texts, _) = h.painted();
+            texts.iter().filter(|text| text.contains(words)).count()
+        };
+        let idle = steady(&mut h);
+        assert_eq!(h.activity_painted(), ACTIVITY_READY.shown(), "the premise");
+        assert_eq!(times_drawn(&mut h, ACTIVITY_READY.words), 1);
+        // The editor's own rule and padding lie between it and the row above, and nothing else fits there.
+        let line_height = h.read(|view, cx| {
+            CellMetrics::measure(view.text_size(), cx)
+                .unwrap()
+                .line_height()
+        });
+        let next = |above: gpui::Bounds<gpui::Pixels>, below: gpui::Bounds<gpui::Pixels>| {
+            let gap = below.top() - above.bottom();
+            gap >= px(0.) && gap < line_height
+        };
+        assert!(next(idle[0], idle[1]) && next(idle[1], idle[2]), "{idle:?}");
+        h.send(turn_one_started());
+        assert_ne!(h.activity_painted(), ACTIVITY_READY.shown(), "the premise");
+        assert_eq!(times_drawn(&mut h, "Working"), 1);
+        assert_eq!(steady(&mut h), idle, "a turn that starts moves nothing");
+        h.send(turn_one_done());
+        assert_eq!(steady(&mut h), idle, "nor does one that ends");
+
+        // One file takes the last attachment slot, so its upload shows in the strip and the next file is refused.
+        h.remount_with_chips("hello", 31);
+        h.attach(snapshot(vec![long_reply(100)], turn_one(), Vec::new()));
+        h.choose();
+        for _ in 0..2 {
+            let at = test_support::center(h.cx, CHIPS_ID);
+            h.drop_files_at(&[real_file()], at);
+        }
+        h.assert_attachment_note(ONE_REFUSED);
+        h.show_recording(Recording::HandsFree);
+        h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+            "r1", None,
+        )));
+        h.present();
+        let frame = test_support::frame(h.cx);
+        let order = [
+            TRANSCRIPT_STOP_ID,
+            STRIP_ID,
+            ACTIVITY_LINE_ID,
+            "voice-status",
+            ASK_BAR_ID,
+            ATTACHMENT_NOTE_ROW_ID,
+            CHIPS_ID,
+            COMPOSER_ID,
+            STATUS_ID,
+        ];
+        for pair in order.windows(2) {
+            let (above, below) = (node_bounds(&frame, pair[0]), node_bounds(&frame, pair[1]));
+            assert!(next(above, below), "{pair:?}: {above:?}, {below:?}");
+        }
+        h.cx.update(|_, cx| crate::voice::controller::cancel(cx));
+        h.send(resolved("r1", "o-no"));
+
+        h.send(DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        });
+        h.present();
+        let frame = test_support::frame(h.cx);
+        let line = node_bounds(&frame, ACTIVITY_LINE_ID);
+        assert!(line.bottom() <= node_bounds(&frame, ENDED_ID).top());
+        assert!(line.top() >= node_bounds(&frame, TRANSCRIPT_STOP_ID).bottom());
+    });
+}
+
+/// Why: a review found the catch-up words drawn over the experimental notice wherever the notice took more than one
+/// line, as it does in a narrow pane or at a large text size, and neither could be read.
+///
+/// Spec: before any snapshot, in a minimum window at the default and the largest text size, the notice wraps and the
+/// catch-up words start below it.
+#[test]
+fn the_catch_up_words_sit_below_a_wrapped_notice() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.minimum_pane();
+        for step in [0, 30] {
+            h.cx.update(|_, cx| text_size::step(step, cx));
+            h.present();
+            let frame = test_support::frame(h.cx);
+            let drawn = |id, words: &str| {
+                crate::session_list::tests::texts_within(&frame, id)
+                    .into_iter()
+                    .find(|text| text.text.contains(words))
+                    .unwrap_or_else(|| panic!("{words} missing"))
+                    .bounds
+            };
+            let notice = drawn(VIEW_ID, "Experimental");
+            let words = drawn(CONNECTING_ID, "Connecting");
+            let line_height = h.read(|view, cx| {
+                CellMetrics::measure(view.text_size(), cx)
+                    .unwrap()
+                    .line_height()
+            });
+            assert!(
+                notice.size.height > line_height,
+                "the premise: the notice wraps"
+            );
+            assert!(words.top() >= notice.bottom(), "{words:?} over {notice:?}");
+        }
+    });
+}
+
 /// Answering an approval should not move the draft or the top of the conversation
-/// when there is room for the controls at their usual spacing.
+/// when there is room for the controls at their usual spacing. The activity line rises above the
+/// request (R-P2FZ3) and comes back down with it.
 #[test]
 fn a_roomy_pane_keeps_the_draft_in_place_during_approval() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -7686,7 +7835,9 @@ fn a_roomy_pane_keeps_the_draft_in_place_during_approval() {
         h.type_in("keep");
         let positions = |h: &mut Harness<'_>| {
             let frame = test_support::frame(h.cx);
-            [TURN_HEADER_ID, COMPOSER_ID].map(|id| node_bounds(&frame, id))
+            let transcript = node_bounds(&frame, TRANSCRIPT_STOP_ID).top();
+            let line = node_bounds(&frame, ACTIVITY_LINE_ID);
+            (transcript, node_bounds(&frame, COMPOSER_ID), line)
         };
         let initial = positions(&mut h);
         h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
@@ -7694,7 +7845,9 @@ fn a_roomy_pane_keeps_the_draft_in_place_during_approval() {
         )));
         h.present();
         assert!(h.has_element(ASK_OPTIONS_ID));
-        assert_eq!(positions(&mut h), initial);
+        let asking = positions(&mut h);
+        assert_eq!((asking.0, asking.1), (initial.0, initial.1));
+        assert_eq!(asking.2.size, initial.2.size, "the line keeps its padding");
         h.send(resolved("r1", "o-no"));
         h.present();
         assert!(!h.has_element(ASK_OPTIONS_ID));
@@ -14433,8 +14586,8 @@ fn escape_closes_the_menu_and_keeps_the_draft_and_the_turn(cx: &mut TestAppConte
 /// not cover them, and a menu of one row must not land below the editor or on top of it either, which a placement
 /// below the editor that flips only when it runs out of room would do.
 ///
-/// Spec: `/clear` (one row) opens the menu wholly above the ask bar and editor's container; with a permission request
-/// waiting, the menu ends above the ask bar's top.
+/// Spec: `/clear` (one row) opens the menu wholly above the container of the activity line, ask bar and editor; with a
+/// permission request waiting, the menu ends above the activity line, which is above the ask bar.
 #[gpui::test]
 fn the_menu_opens_above_the_editor_and_any_waiting_request(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -14462,9 +14615,10 @@ fn the_menu_opens_above_the_editor_and_any_waiting_request(cx: &mut TestAppConte
     assert!(h.menu_open(), "the premise: the menu is open again");
     let menu = test_support::bounds(h.cx, super::slash::MENU_ID);
     let ask = test_support::bounds(h.cx, ASK_BAR_ID);
+    let activity = test_support::bounds(h.cx, ACTIVITY_LINE_ID);
     assert!(
-        menu.bottom() <= ask.top(),
-        "the menu {menu:?} leaves the ask bar {ask:?} uncovered"
+        menu.bottom() <= activity.top() && activity.bottom() <= ask.top(),
+        "the menu {menu:?} leaves the activity line {activity:?} and the ask bar {ask:?} uncovered"
     );
 }
 
@@ -14950,11 +15104,14 @@ fn startup_ask(mode: Option<Recording>) {
             refusal.size.height
         );
         let pane = node_bounds(&nodes, VIEW_ID);
-        let mut edge = pane.top();
+        let line = node_bounds(&nodes, ACTIVITY_LINE_ID);
+        assert!(!line.is_empty() && line.intersect(&pane) == line);
+        let mut edge = line.bottom();
         if recording {
             let strip = node_bounds(&nodes, STRIP_ID);
             let bar = node_bounds(&nodes, "voice-status");
-            assert!(!strip.is_empty() && strip.bottom() <= bar.top());
+            assert!(!strip.is_empty() && strip.bottom() <= line.top());
+            assert!(bar.top() >= edge);
             assert!(!bar.is_empty() && bar.intersect(&pane) == bar);
             h.assert_recording_fits(&nodes, true);
             edge = bar.bottom();
@@ -14985,7 +15142,7 @@ fn startup_ask(mode: Option<Recording>) {
             assert!(option_node(&nodes, 8).visible_bounds.is_empty());
             let details = node_bounds(&nodes, ASK_DETAILS_ID);
             assert!(
-                details.size.height <= node_bounds(&nodes, TURN_HEADER_ID).size.height + px(1.)
+                details.size.height <= node_bounds(&nodes, ACTIVITY_LINE_ID).size.height + px(1.)
             );
             advance(h.cx, ASK_GUARD);
             assert!(h.editor_focused());
@@ -16304,12 +16461,13 @@ fn a_reconnect_retires_the_not_connected_refusal(cx: &mut TestAppContext) {
 
 /// Why: `/clear` has a refusal row of its own, apart from the editor's other refusal, and going live used to retire
 /// neither (#5360 made it retire both), so a `/clear` refused while the view was still connecting kept saying the agent
-/// was not connected beside the header's `● Ready` until the user edited the draft. The other row's reconnect case has
-/// its own test (`a_reconnect_retires_the_not_connected_refusal`); this one pins `/clear`'s row on the first attach.
+/// was not connected beside the activity line's `● Ready` until the user edited the draft. The other row's reconnect
+/// case has its own test (`a_reconnect_retires_the_not_connected_refusal`); this one pins `/clear`'s row on the first
+/// attach.
 ///
 /// Spec: on the view's first attach, before the first snapshot, `/clear` and Enter send nothing and say the agent is
-/// not connected; once the Ready snapshot arrives and the catch-up ends, the header reads `● Ready`, the refusal is
-/// gone, nothing has been sent, and the draft stays for the user to send.
+/// not connected; once the Ready snapshot arrives and the catch-up ends, the activity line reads `● Ready`, the refusal
+/// is gone, nothing has been sent, and the draft stays for the user to send.
 #[gpui::test]
 fn going_live_retires_a_clear_refused_during_the_first_catch_up(cx: &mut TestAppContext) {
     use super::view::NOT_CONNECTED_TEXT;
@@ -16341,8 +16499,8 @@ fn going_live_retires_a_clear_refused_during_the_first_catch_up(cx: &mut TestApp
         "the premise: the catch-up ended"
     );
     assert_eq!(
-        h.header_painted(),
-        HEADER_READY.shown(),
+        h.activity_painted(),
+        ACTIVITY_READY.shown(),
         "the premise: the agent is ready"
     );
     assert!(
@@ -23605,10 +23763,11 @@ impl Harness<'_> {
             .map(|node| (node.role, node.label.map(|label| label.to_string())))
     }
 
-    /// Every string a fresh frame paints inside the turn header, joined in draw order: what a sighted user reads there.
-    fn header_painted(&mut self) -> String {
+    /// Every string a fresh frame paints inside the activity line, joined in draw order: what a sighted user reads
+    /// there.
+    fn activity_painted(&mut self) -> String {
         let nodes = test_support::frame(self.cx);
-        crate::session_list::tests::texts_within(&nodes, TURN_HEADER_ID)
+        crate::session_list::tests::texts_within(&nodes, ACTIVITY_LINE_ID)
             .into_iter()
             .map(|text| text.text.to_string())
             .collect()
@@ -23632,54 +23791,59 @@ impl Harness<'_> {
 }
 
 /// Why: R-0STE1. Before this, nothing told a user whether an agent had started: the transcript showed only dim
-/// notices, and a prompt typed too early went nowhere visible. The header and the editor's `›` are where the user's
-/// eyes already are, so they carry the startup phase, and the move to ready has to be a change the user can see.
+/// notices, and a prompt typed too early went nowhere visible. The activity line and the editor's `›` are where the
+/// user's eyes already are, so they carry the startup phase, and the move to ready has to be a change the user can see.
 ///
-/// Spec: before any snapshot the header reads `connecting…` and the `›` is dim; a snapshot taken while the agent
-/// starts makes it `◐ starting…`, the `›` still dim; the agent becoming ready makes it `● Ready` and the `›` takes the
+/// Spec: before any snapshot the activity line reads `Connecting…` and the `›` is dim; a snapshot taken while the agent
+/// starts makes it `◐ Starting…`, the `›` still dim; the agent becoming ready makes it `● Ready` and the `›` takes the
 /// prompt tone.
 #[gpui::test]
-fn the_header_and_gutter_show_the_agent_starting_then_ready(cx: &mut TestAppContext) {
+fn the_activity_line_and_gutter_show_the_agent_starting_then_ready(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     settle(h.cx);
-    assert!(h.paints(&HEADER_CONNECTING.shown()), "{:?}", h.painted().0);
+    assert!(
+        h.paints(&ACTIVITY_CONNECTING.shown()),
+        "{:?}",
+        h.painted().0
+    );
     assert_eq!(h.read(|view, _| view.prompt_gutter_tone()), Tone::Dim);
     h.attach(in_phase(
         DirectAgentPhase::Starting,
         snapshot(Vec::new(), None, Vec::new()),
     ));
-    assert!(h.paints(&HEADER_STARTING.shown()), "{:?}", h.painted().0);
-    assert!(!h.paints(&HEADER_CONNECTING.shown()));
+    assert!(h.paints(&ACTIVITY_STARTING.shown()), "{:?}", h.painted().0);
+    assert!(!h.paints(&ACTIVITY_CONNECTING.shown()));
     assert_eq!(h.read(|view, _| view.prompt_gutter_tone()), Tone::Dim);
     assert!(
         h.has_element(COMPOSER_ID),
         "the editor takes a draft already"
     );
     h.send(phase_changed(DirectAgentPhase::Ready));
-    assert!(h.paints(&HEADER_READY.shown()), "{:?}", h.painted().0);
-    assert!(!h.paints(&HEADER_STARTING.shown()));
+    assert!(h.paints(&ACTIVITY_READY.shown()), "{:?}", h.painted().0);
+    assert!(!h.paints(&ACTIVITY_STARTING.shown()));
     assert_eq!(h.read(|view, _| view.prompt_gutter_tone()), Tone::Prompt);
 }
 
-/// Why: R-R6TZG. The header was drawn as bare strings, which GPUI gives no accessibility node, so a screen reader user
-/// could not tell whether the agent was still connecting, starting or ready, or how far its turn and plan had got. The
-/// name leaves out what is display only: the state's glyph, which a screen reader would read out as a shape, and the
-/// running turn's elapsed time, which ticks every second and would have a screen reader re-read the header each second.
+/// Why: R-R6TZG. The activity line was drawn as bare strings, which GPUI gives no accessibility node, so a screen
+/// reader user could not tell whether the agent was still connecting, starting or ready, or how far its turn and plan
+/// had got. The name leaves out what is display only: the state's glyph, which a screen reader would read out as a
+/// shape, and the running turn's elapsed time, which ticks every second and would have a screen reader re-read the
+/// activity line each second.
 ///
-/// Spec: before any snapshot the header is a label named `connecting…` and the catch-up placeholder is a status named
-/// with its drawn words; a snapshot taken while the agent starts draws the header `◐ starting…`, names it `starting…`,
-/// and the placeholder is gone; the agent becoming ready names it `Ready`; turn 1 running with a plan one step of two
-/// done names it `turn 1 · working · plan 1/2`, while it draws that turn's elapsed time too; two seconds later the
-/// drawn header has changed and its name has not. Finishing returns to `Ready`, without the old plan.
+/// Spec: before any snapshot the activity line is a label named `Connecting…` and the catch-up placeholder is a status
+/// named with its drawn words; a snapshot taken while the agent starts draws the activity line `◐ Starting…`, names it
+/// `Starting…`, and the placeholder is gone; the agent becoming ready names it `Ready`; turn 1 running with a plan one
+/// step of two done names it `Turn 1 · Working · plan 1/2`, while it draws that turn's elapsed time too; two seconds
+/// later the drawn activity line has changed and its name has not. Finishing returns to `Ready`, without the old plan.
 #[gpui::test]
-fn the_startup_header_and_catch_up_line_reach_assistive_technology(cx: &mut TestAppContext) {
+fn the_startup_state_and_catch_up_line_reach_assistive_technology(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     settle(h.cx);
     assert_eq!(
-        h.exposed(TURN_HEADER_ID),
+        h.exposed(ACTIVITY_LINE_ID),
         Some((
             Some(gpui::Role::Label),
-            Some(HEADER_CONNECTING.words.to_owned())
+            Some(ACTIVITY_CONNECTING.words.to_owned())
         ))
     );
     assert_eq!(
@@ -23691,19 +23855,22 @@ fn the_startup_header_and_catch_up_line_reach_assistive_technology(cx: &mut Test
         snapshot(Vec::new(), None, Vec::new()),
     ));
     assert_eq!(
-        h.header_painted(),
-        "◐ starting…",
+        h.activity_painted(),
+        "◐ Starting…",
         "the premise: the glyph is drawn"
     );
     assert_eq!(
-        h.exposed(TURN_HEADER_ID),
-        Some((Some(gpui::Role::Label), Some("starting…".to_owned())))
+        h.exposed(ACTIVITY_LINE_ID),
+        Some((Some(gpui::Role::Label), Some("Starting…".to_owned())))
     );
     assert_eq!(h.exposed(CONNECTING_ID), None, "caught up");
     h.send(phase_changed(DirectAgentPhase::Ready));
     assert_eq!(
-        h.exposed(TURN_HEADER_ID),
-        Some((Some(gpui::Role::Label), Some(HEADER_READY.words.to_owned())))
+        h.exposed(ACTIVITY_LINE_ID),
+        Some((
+            Some(gpui::Role::Label),
+            Some(ACTIVITY_READY.words.to_owned())
+        ))
     );
     h.send(DirectAgentOutput::TurnStarted {
         turn: 1,
@@ -23721,35 +23888,35 @@ fn the_startup_header_and_catch_up_line_reach_assistive_technology(cx: &mut Test
             },
         ],
     });
-    let name = "turn 1 · working · plan 1/2";
+    let name = "Turn 1 · Working · plan 1/2";
     assert_eq!(
-        h.exposed(TURN_HEADER_ID),
+        h.exposed(ACTIVITY_LINE_ID),
         Some((Some(gpui::Role::Label), Some(name.to_owned())))
     );
-    let drawn = h.header_painted();
+    let drawn = h.activity_painted();
     assert!(
-        drawn.starts_with("● working · plan 1/2 ") && drawn.contains(':'),
+        drawn.starts_with("● Working · plan 1/2 ") && drawn.contains(':'),
         "the premise: elapsed time follows the operation and plan: {drawn:?}"
     );
     advance(h.cx, Duration::from_secs(2));
-    assert_ne!(h.header_painted(), drawn, "the drawn time ticked");
+    assert_ne!(h.activity_painted(), drawn, "the drawn time ticked");
     assert_eq!(
-        h.exposed(TURN_HEADER_ID),
+        h.exposed(ACTIVITY_LINE_ID),
         Some((Some(gpui::Role::Label), Some(name.to_owned()))),
         "the name did not tick with it"
     );
     h.send(turn_one_done());
     assert_eq!(
-        h.exposed(TURN_HEADER_ID),
+        h.exposed(ACTIVITY_LINE_ID),
         Some((Some(gpui::Role::Label), Some("Ready".to_owned())))
     );
 }
 
-/// A launch can start work before the surface is ready and a second prompt can leave commands open. The header
+/// A launch can start work before the surface is ready and a second prompt can leave commands open. The activity line
 /// gives startup and then permission requests precedence, names the carried command by its first escaped line,
 /// and counts a repeated start just once. Its finish must retire both copies.
 #[gpui::test]
-fn the_turn_header_names_the_latest_action_across_prompts(cx: &mut TestAppContext) {
+fn the_activity_line_names_the_latest_action_across_prompts(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let command = DirectAgentOutput::ToolCallStarted {
         started_at_ms: None,
@@ -23767,10 +23934,10 @@ fn the_turn_header_names_the_latest_action_across_prompts(cx: &mut TestAppContex
             Vec::new(),
         ),
     ));
-    assert_eq!(h.header_painted(), HEADER_STARTING.shown());
+    assert_eq!(h.activity_painted(), ACTIVITY_STARTING.shown());
     h.send(phase_changed(DirectAgentPhase::Ready));
     assert!(crate::host_text::tests::paints_isolated(
-        &h.header_painted(),
+        &h.activity_painted(),
         "one     <U+202E>two"
     ));
     h.send(command);
@@ -23780,34 +23947,37 @@ fn the_turn_header_names_the_latest_action_across_prompts(cx: &mut TestAppContex
         turn: 2,
         started_at_ms: 1,
     });
-    let name = |h: &mut Harness<'_>| h.exposed(TURN_HEADER_ID).unwrap().1.unwrap();
-    assert_eq!(name(&mut h), "turn 2 · run one     <U+202E>two");
+    let name = |h: &mut Harness<'_>| h.exposed(ACTIVITY_LINE_ID).unwrap().1.unwrap();
+    assert_eq!(name(&mut h), "Turn 2 · run one     <U+202E>two");
     h.send(running_read("b"));
-    assert_eq!(name(&mut h), "turn 2 · read the plan (+1 more)");
+    assert_eq!(name(&mut h), "Turn 2 · read the plan (+1 more)");
     h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
         "r",
         Some("b"),
     )));
-    assert_eq!(name(&mut h), "turn 2 · waiting for your answer");
-    assert!(h.header_painted().starts_with("◆ waiting for your answer"));
+    assert_eq!(name(&mut h), "Turn 2 · Waiting for your answer");
+    assert!(
+        h.activity_painted()
+            .starts_with("◆ Waiting for your answer")
+    );
     h.send(DirectAgentOutput::PermissionResolved {
         resolved_at_ms: None,
         request_id: "r".into(),
         outcome: PermissionOutcome::Cancelled,
     });
     h.send(read_finished("b"));
-    assert_eq!(name(&mut h), "turn 2 · run one     <U+202E>two");
+    assert_eq!(name(&mut h), "Turn 2 · run one     <U+202E>two");
     h.send(DirectAgentOutput::ToolCallFinished {
         finished_at_ms: None,
         id: "command".into(),
         outcome: ToolOutcome::Completed,
         body: None,
     });
-    assert_eq!(name(&mut h), "turn 2 · working");
+    assert_eq!(name(&mut h), "Turn 2 · Working");
     h.send(DirectAgentOutput::ThoughtDelta {
         text: "next".into(),
     });
-    assert_eq!(name(&mut h), "turn 2 · thinking");
+    assert_eq!(name(&mut h), "Turn 2 · Thinking");
     // A blank first line leaves the action alone, without a separator or a later line of host text.
     h.send(DirectAgentOutput::ToolCallStarted {
         started_at_ms: None,
@@ -23817,14 +23987,14 @@ fn the_turn_header_names_the_latest_action_across_prompts(cx: &mut TestAppContex
         locations: Vec::new(),
         body: Vec::new(),
     });
-    assert_eq!(name(&mut h), "turn 2 · read");
+    assert_eq!(name(&mut h), "Turn 2 · read");
 }
 
 /// A long title can push the clock and plan out of the pane. At the pane floor the default text size still
 /// fits. Even at the largest setting the whole suffix stays visible. Widening restores the chosen size
 /// in the same frame. Only the accessible name carries the turn number, even with room to spare.
 #[test]
-fn the_turn_header_reserves_room_for_the_count_clock_and_plan() {
+fn the_activity_line_reserves_room_for_the_count_clock_and_plan() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         let title = "long title ".repeat(100);
@@ -23873,7 +24043,7 @@ fn the_turn_header_reserves_room_for_the_count_clock_and_plan() {
             }],
         });
         assert_eq!(
-            test_support::bounds(h.cx, TURN_HEADER_ID).size.width,
+            test_support::bounds(h.cx, ACTIVITY_LINE_ID).size.width,
             px(320.)
         );
         let cell = h.read(|view, cx| {
@@ -23883,7 +24053,7 @@ fn the_turn_header_reserves_room_for_the_count_clock_and_plan() {
                 .char_width()
         });
         let ordinary =
-            crate::session_list::tests::texts_within(&test_support::frame(h.cx), TURN_HEADER_ID);
+            crate::session_list::tests::texts_within(&test_support::frame(h.cx), ACTIVITY_LINE_ID);
         assert!(ordinary.iter().any(|line| line.text.starts_with("● read")));
         let tail = ordinary
             .iter()
@@ -23898,14 +24068,14 @@ fn the_turn_header_reserves_room_for_the_count_clock_and_plan() {
             h.read(|view, _| view.text_size()).points(),
             crate::terminal::TextSize::MAX
         );
-        let header = test_support::bounds(h.cx, TURN_HEADER_ID);
-        assert_eq!(header.size.width, px(320.));
+        let activity = test_support::bounds(h.cx, ACTIVITY_LINE_ID);
+        assert_eq!(activity.size.width, px(320.));
         assert_eq!(
-            h.exposed(TURN_HEADER_ID).unwrap().1.unwrap(),
-            format!("turn 1 · read {title} (+1 more) · plan 0/1")
+            h.exposed(ACTIVITY_LINE_ID).unwrap().1.unwrap(),
+            format!("Turn 1 · read {title} (+1 more) · plan 0/1")
         );
         let texts =
-            crate::session_list::tests::texts_within(&test_support::frame(h.cx), TURN_HEADER_ID);
+            crate::session_list::tests::texts_within(&test_support::frame(h.cx), ACTIVITY_LINE_ID);
         let suffix = texts
             .iter()
             .find(|line| line.text.contains("(+1 more)"))
@@ -23913,10 +24083,10 @@ fn the_turn_header_reserves_room_for_the_count_clock_and_plan() {
         assert!(suffix.text.ends_with(" · plan 0/1"));
         let clock = texts.iter().find(|line| line.text.contains(':')).unwrap();
         assert!(suffix.bounds.right() <= clock.bounds.left() + px(1.));
-        assert!((clock.bounds.right() - (header.right() - px(8.))).abs() <= px(1.));
+        assert!((clock.bounds.right() - (activity.right() - px(8.))).abs() <= px(1.));
         assert!(clock.visible_bounds.size.width + px(0.5) >= clock.bounds.size.width);
-        assert!(suffix.bounds.right() <= header.right());
-        assert!(suffix.bounds.left() > header.left());
+        assert!(suffix.bounds.right() <= activity.right());
+        assert!(suffix.bounds.left() > activity.left());
         assert!(suffix.visible_bounds.size.width + px(0.5) >= suffix.bounds.size.width);
         let action = texts
             .iter()
@@ -23932,7 +24102,7 @@ fn the_turn_header_reserves_room_for_the_count_clock_and_plan() {
             });
         });
         let wide =
-            crate::session_list::tests::texts_within(&test_support::frame(h.cx), TURN_HEADER_ID);
+            crate::session_list::tests::texts_within(&test_support::frame(h.cx), ACTIVITY_LINE_ID);
         assert!(wide.iter().any(|line| line.text.starts_with("● read")));
         let restored = wide
             .iter()
@@ -23953,25 +24123,25 @@ fn the_turn_header_reserves_room_for_the_count_clock_and_plan() {
 
 /// Why: R-R6TZG and R-0HQSX. Once the agent ended, failed setup or lost its connection, the editor gives way to a calm
 /// line saying which. Drawn as a bare string it reached no screen reader, so a user relying on one found the editor
-/// gone with no reason given. The line is a status, so it is announced as it appears, and the header names the same
-/// state.
+/// gone with no reason given. The line is a status, so it is announced as it appears, and the activity line names the
+/// same state.
 ///
-/// Spec: for each of setup failing, the connection being lost and the agent exiting, the header is a label named
-/// `setup failed`, `agent connection lost` or `ended` (its words without the glyph it draws), and the line where the
+/// Spec: for each of setup failing, the connection being lost and the agent exiting, the activity line is a label named
+/// `Setup failed`, `Agent connection lost` or `Ended` (its words without the glyph it draws), and the line where the
 /// editor was is a status named with its drawn words.
 #[gpui::test]
-fn a_closed_surface_names_its_header_and_announces_why_the_editor_went(cx: &mut TestAppContext) {
+fn a_closed_surface_names_its_state_and_announces_why_the_editor_went(cx: &mut TestAppContext) {
     let cases = [
         (
             "setup failed",
             phase_changed(DirectAgentPhase::Failed),
-            HEADER_FAILED.words,
+            ACTIVITY_FAILED.words,
             FAILED_TEXT,
         ),
         (
             "connection lost",
             phase_changed(DirectAgentPhase::SessionLost),
-            HEADER_LOST.words,
+            ACTIVITY_LOST.words,
             LOST_TEXT,
         ),
         (
@@ -23980,11 +24150,11 @@ fn a_closed_surface_names_its_header_and_announces_why_the_editor_went(cx: &mut 
                 code: Some(0),
                 signal: None,
             },
-            HEADER_ENDED.words,
+            ACTIVITY_ENDED.words,
             ENDED_TEXT,
         ),
     ];
-    for (state, closing, header, line) in cases {
+    for (state, closing, activity, line) in cases {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
         h.attach(snapshot(Vec::new(), None, Vec::new()));
@@ -24000,8 +24170,8 @@ fn a_closed_surface_names_its_header_and_announces_why_the_editor_went(cx: &mut 
             h.painted().0
         );
         assert_eq!(
-            h.exposed(TURN_HEADER_ID),
-            Some((Some(gpui::Role::Label), Some(header.to_owned()))),
+            h.exposed(ACTIVITY_LINE_ID),
+            Some((Some(gpui::Role::Label), Some(activity.to_owned()))),
             "{state}"
         );
         assert_eq!(
@@ -24013,36 +24183,36 @@ fn a_closed_surface_names_its_header_and_announces_why_the_editor_went(cx: &mut 
     }
 }
 
-/// Why: R-0STE1. The header is the only place that says the agent takes prompts, so it has to say so before the first
-/// turn and again after it, and never while a turn runs.
+/// Why: R-0STE1. The activity line is the only place that says the agent takes prompts, so it has to say so before the
+/// first turn and again after it, and never while a turn runs.
 ///
-/// Spec: with a ready agent and an empty transcript the header reads `● Ready`; the prompt's `UserPrompt` and turn 1's
-/// start make it read turn 1's work, and turn 1's end makes it `● Ready` again.
+/// Spec: with a ready agent and an empty transcript the activity line reads `● Ready`; the prompt's `UserPrompt` and
+/// turn 1's start make it read turn 1's work, and turn 1's end makes it `● Ready` again.
 #[gpui::test]
-fn the_header_reads_ready_before_and_after_a_turn(cx: &mut TestAppContext) {
+fn the_activity_line_reads_ready_before_and_after_a_turn(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
-    assert_eq!(h.header_painted(), HEADER_READY.shown());
+    assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
     h.submit("hello");
     assert_eq!(h.sent(), [send_prompt("hello")]);
     h.send(user_prompt("hello"));
     h.send(turn_one_started());
-    let header = h.header_painted();
-    assert!(header.starts_with("● working"), "{header:?}");
+    let activity = h.activity_painted();
+    assert!(activity.starts_with("● Working"), "{activity:?}");
     h.send(turn_one_done());
-    assert_eq!(h.header_painted(), HEADER_READY.shown());
+    assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
 }
 
 /// Why: R-0STE1 and R-P2FZ3. An agent can ask between turns (R-S4ME6), or a restored request can wait with no turn
-/// open. A review found the header saying a green `● Ready` then, though the host holds every prompt until the request
-/// is answered and the sidebar reads Waiting.
+/// open. A review found the activity line saying a green `● Ready` then, though the host holds every prompt until the
+/// request is answered and the sidebar reads Waiting.
 ///
-/// Spec: a ready snapshot with a waiting request and no turn heads the pane `◆ waiting for your answer`, with no turn
+/// Spec: a ready snapshot with a waiting request and no turn makes the line `◆ Waiting for your answer`, with no turn
 /// number, clock or plan though the snapshot has a plan; the answer makes it `● Ready`; a request that arrives after a
 /// turn ended shows the same way.
 #[gpui::test]
-fn a_request_waiting_between_turns_shows_in_the_header(cx: &mut TestAppContext) {
+fn a_request_waiting_between_turns_shows_on_the_activity_line(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let DirectAgentOutput::Snapshot(mut waiting) =
         snapshot(Vec::new(), None, vec![three_way_ask("r1", None)])
@@ -24055,31 +24225,31 @@ fn a_request_waiting_between_turns_shows_in_the_header(cx: &mut TestAppContext) 
     }];
     h.attach(DirectAgentOutput::Snapshot(waiting));
     assert_eq!(h.read(|view, _| view.transcript().turn()), None);
-    assert_eq!(h.header_painted(), "◆ waiting for your answer");
+    assert_eq!(h.activity_painted(), "◆ Waiting for your answer");
     assert_eq!(
-        h.exposed(TURN_HEADER_ID),
+        h.exposed(ACTIVITY_LINE_ID),
         Some((
             Some(gpui::Role::Label),
-            Some("waiting for your answer".to_owned())
+            Some("Waiting for your answer".to_owned())
         ))
     );
     h.send(resolved("r1", "o-no"));
-    assert_eq!(h.header_painted(), HEADER_READY.shown());
+    assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
     h.send(turn_one_started());
     h.send(turn_one_done());
     h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
         "r2", None,
     )));
-    assert_eq!(h.header_painted(), "◆ waiting for your answer");
+    assert_eq!(h.activity_painted(), "◆ Waiting for your answer");
 }
 
-/// Why: R-0STE1. A stream that stopped on the red band has nothing current to show. The header used to go on naming the
-/// last action, or a green `● Ready`, over a connection that was gone. A refusal can also come before any snapshot,
-/// where it read `connecting…` though nothing was connecting any more.
+/// Why: R-0STE1. A stream that stopped on the red band has nothing current to show. The activity line used to go on
+/// naming the last action, or a green `● Ready`, over a connection that was gone. A refusal can also come before any
+/// snapshot, where it read `Connecting…` though nothing was connecting any more.
 ///
 /// Spec: after a detach during a turn, a detach between turns, a refusal before any snapshot, and a stream error past
-/// the last restart, the header reads `not connected` and nothing else, with no plan or clock. The user's Reconnect
-/// makes it `connecting…` in each case.
+/// the last restart, the activity line reads `Not connected` and nothing else, with no plan or clock. The user's
+/// Reconnect makes it `Connecting…` in each case.
 #[gpui::test]
 fn a_stopped_stream_reads_not_connected_until_the_user_reconnects(cx: &mut TestAppContext) {
     let stalled = |h: &mut Harness<'_>| {
@@ -24105,7 +24275,7 @@ fn a_stopped_stream_reads_not_connected_until_the_user_reconnects(cx: &mut TestA
                         status: PlanStatus::InProgress,
                     }],
                 });
-                let shown = h.header_painted();
+                let shown = h.activity_painted();
                 assert!(
                     shown.contains("plan 0/1") && shown.ends_with("0:10"),
                     "the premise: a plan and a clock to lose: {shown:?}"
@@ -24117,7 +24287,7 @@ fn a_stopped_stream_reads_not_connected_until_the_user_reconnects(cx: &mut TestA
             "detached between turns",
             Box::new(move |h| {
                 h.attach(snapshot(Vec::new(), None, Vec::new()));
-                assert_eq!(h.header_painted(), HEADER_READY.shown(), "the premise");
+                assert_eq!(h.activity_painted(), ACTIVITY_READY.shown(), "the premise");
                 stalled(h);
             }),
         ),
@@ -24148,7 +24318,11 @@ fn a_stopped_stream_reads_not_connected_until_the_user_reconnects(cx: &mut TestA
             h.read(|view, _| view.status_line()).is_some(),
             "{case}: the premise: the red band is up"
         );
-        assert_eq!(h.header_painted(), HEADER_NOT_CONNECTED.shown(), "{case}");
+        assert_eq!(
+            h.activity_painted(),
+            ACTIVITY_NOT_CONNECTED.shown(),
+            "{case}"
+        );
         let view = h.view.clone();
         h.cx.update(|_, cx| view.update(cx, |view, cx| view.reconnect(cx)));
         assert_eq!(
@@ -24157,31 +24331,31 @@ fn a_stopped_stream_reads_not_connected_until_the_user_reconnects(cx: &mut TestA
             "{case}: the premise: Reconnect started another attach"
         );
         settle(h.cx);
-        assert_eq!(h.header_painted(), HEADER_CONNECTING.shown(), "{case}");
+        assert_eq!(h.activity_painted(), ACTIVITY_CONNECTING.shown(), "{case}");
         app.quit();
     }
 }
 
 /// Why: R-0STE1. The words for an agent that takes no more prompts stay true without a connection, and say more than
-/// `not connected` would.
+/// `Not connected` would.
 ///
 /// Spec: for an agent that failed its setup, lost its connection or exited, a detach that stops the stream leaves the
-/// header as it was. Pressing Reconnect reads `connecting…` like any other attach, since the new snapshot decides what
-/// the agent is.
+/// activity line as it was. Pressing Reconnect reads `Connecting…` like any other attach, since the new snapshot
+/// decides what the agent is.
 #[gpui::test]
 fn a_closed_agent_keeps_its_own_words_after_the_stream_stops(cx: &mut TestAppContext) {
     let cases = [
-        (phase_changed(DirectAgentPhase::Failed), HEADER_FAILED),
-        (phase_changed(DirectAgentPhase::SessionLost), HEADER_LOST),
+        (phase_changed(DirectAgentPhase::Failed), ACTIVITY_FAILED),
+        (phase_changed(DirectAgentPhase::SessionLost), ACTIVITY_LOST),
         (
             DirectAgentOutput::Exited {
                 code: Some(0),
                 signal: None,
             },
-            HEADER_ENDED,
+            ACTIVITY_ENDED,
         ),
     ];
-    for (closing, header) in cases {
+    for (closing, activity) in cases {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
         h.attach(snapshot(Vec::new(), None, Vec::new()));
@@ -24195,7 +24369,7 @@ fn a_closed_agent_keeps_its_own_words_after_the_stream_stops(cx: &mut TestAppCon
             h.read(|view, _| view.status_line()).is_some(),
             "the premise: the red band is up"
         );
-        assert_eq!(h.header_painted(), header.shown());
+        assert_eq!(h.activity_painted(), activity.shown());
         let view = h.view.clone();
         h.cx.update(|_, cx| view.update(cx, |view, cx| view.reconnect(cx)));
         assert_eq!(
@@ -24204,7 +24378,7 @@ fn a_closed_agent_keeps_its_own_words_after_the_stream_stops(cx: &mut TestAppCon
             "the premise: Reconnect started another attach"
         );
         settle(h.cx);
-        assert_eq!(h.header_painted(), HEADER_CONNECTING.shown());
+        assert_eq!(h.activity_painted(), ACTIVITY_CONNECTING.shown());
         app.quit();
     }
 }
@@ -24253,7 +24427,8 @@ fn prompts_typed_while_the_agent_starts_go_to_the_host_at_once(cx: &mut TestAppC
 /// Why: R-QHC43's built-ins act on the agent's protocol session, which a starting agent does not have yet, and they
 /// never queue (R-51AQN): a `/clear` held until the agent is ready could wipe a conversation the user has since
 /// started. Refusing with a note, the draft kept, lets the user run it once the agent is ready. The note says the agent
-/// is still starting, so a review found it contradicting the green header once the agent was ready; it goes then.
+/// is still starting, so a review found it contradicting the green activity line once the agent was ready; it goes
+/// then.
 ///
 /// Spec: with the agent starting, `/clear` and Enter send nothing, keep `/clear` in the editor and show the
 /// not-ready note; once the agent is ready, the note is gone and `/clear` still in the editor, and Enter sends
@@ -24390,14 +24565,14 @@ fn the_not_ready_note_shows_beside_a_dropped_prompt_after_a_restart(cx: &mut Tes
 
 /// Why: R-20EX4 and R-0STE1. A Restart carries the earlier run's transcript, checkout notices included, and starts
 /// the agent again. The earlier run's notices describe a start that is over, so they stay hidden; the new run's say
-/// how this start is going until the agent is ready. The header and the editor start over with the new run, though the
-/// transcript holds earlier turns and the earlier run's exit. Carrying over that exit closed the new run's editor for
-/// good.
+/// how this start is going until the agent is ready. The activity line and the editor start over with the new run,
+/// though the transcript holds earlier turns and the earlier run's exit. Carrying over that exit closed the new run's
+/// editor for good.
 ///
 /// Spec: a starting snapshot holding run 1's checkout notice, its prompt, turns 1 and 8, its exit, the Restart
 /// separator and run 2's checkout notice paints run 2's notice and the separator but not run 1's notice, with the
-/// header `◐ starting…`; the agent becoming ready hides run 2's notice too, reads `● Ready` and draws the editor; a
-/// prompt submitted then is sent, and once run 2's turn 1 ends the header reads `● Ready`.
+/// activity line `◐ Starting…`; the agent becoming ready hides run 2's notice too, reads `● Ready` and draws the
+/// editor; a prompt submitted then is sent, and once run 2's turn 1 ends the activity line reads `● Ready`.
 #[gpui::test]
 fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -24437,7 +24612,7 @@ fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut Test
     assert!(paints("Updating an earlier checkout"), "{texts:?}");
     assert!(paints(RESTART_SEPARATOR), "{texts:?}");
     assert!(!paints("Cloning into"), "{texts:?}");
-    assert!(h.paints(&HEADER_STARTING.shown()));
+    assert!(h.paints(&ACTIVITY_STARTING.shown()));
     h.send(phase_changed(DirectAgentPhase::Ready));
     let (texts, _) = h.painted();
     assert!(
@@ -24446,7 +24621,7 @@ fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut Test
             .any(|text| text.contains("Updating an earlier")),
         "{texts:?}"
     );
-    assert!(h.paints(&HEADER_READY.shown()), "{texts:?}");
+    assert!(h.paints(&ACTIVITY_READY.shown()), "{texts:?}");
     assert!(
         h.has_element(COMPOSER_ID),
         "the earlier run's exit does not close this run's editor"
@@ -24457,7 +24632,7 @@ fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut Test
     h.send(user_prompt("again"));
     h.send(turn_one_started());
     h.send(turn_one_done());
-    assert_eq!(h.header_painted(), "● Ready");
+    assert_eq!(h.activity_painted(), "● Ready");
 }
 
 /// Why: R-0HQSX and R-A70GF. An agent whose protocol session could not be set up takes no prompts. Before this, a
@@ -24468,9 +24643,9 @@ fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut Test
 /// read the transcript at once rather than reaching nothing.
 ///
 /// Spec: with the agent starting, the editor focused and `first` and `second` sent and unanswered, the agent failing
-/// draws the failed line where the editor was, the header `✕ setup failed`, drops both, sends nothing more and names
-/// `first` in the note; focus is then on the transcript's stop, and stays there when the session is chosen again; with
-/// a 100-line transcript, Home there scrolls it to the top.
+/// draws the failed line where the editor was, the activity line `✕ Setup failed`, drops both, sends nothing more and
+/// names `first` in the note; focus is then on the transcript's stop, and stays there when the session is chosen again;
+/// with a 100-line transcript, Home there scrolls it to the top.
 #[gpui::test]
 fn a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -24493,7 +24668,7 @@ fn a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts(cx: &mut Tes
     let (texts, labels) = h.painted();
     assert!(texts.iter().any(|text| text == FAILED_TEXT), "{texts:?}");
     assert!(
-        texts.iter().any(|text| *text == HEADER_FAILED.shown()),
+        texts.iter().any(|text| *text == ACTIVITY_FAILED.shown()),
         "{texts:?}"
     );
     assert!(
@@ -24659,8 +24834,8 @@ fn a_prompt_is_named_by_its_first_words_or_else_its_attachments() {
 /// take it, so it is dropped and named instead, and never resent (R-PXT0D).
 ///
 /// Spec: a prompt sent to a ready agent, then a reattach whose snapshot lacks it and says the connection was lost,
-/// leaves no `sending…` slot and no draft, names the prompt in the note, draws the lost line and the header
-/// `✕ agent connection lost` with no editor, and sends nothing.
+/// leaves no `sending…` slot and no draft, names the prompt in the note, draws the lost line and the activity line
+/// `✕ Agent connection lost` with no editor, and sends nothing.
 #[gpui::test]
 fn a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -24679,7 +24854,7 @@ fn a_lost_connection_drops_a_prompt_on_its_way_instead_of_handing_it_back(cx: &m
     let (texts, labels) = h.painted();
     assert!(texts.iter().any(|text| text == LOST_TEXT), "{texts:?}");
     assert!(
-        texts.iter().any(|text| *text == HEADER_LOST.shown()),
+        texts.iter().any(|text| *text == ACTIVITY_LOST.shown()),
         "{texts:?}"
     );
     assert!(
@@ -25035,12 +25210,12 @@ fn a_connection_lost_before_the_next_draw_drops_the_prompt_waiting_to_be_put_bac
 }
 
 /// Why: R-0STE1. A `session/load` replays the conversation's earlier prompts and replies into the transcript while the
-/// agent starts. They are history, not work this run is doing, so the header must not take them for a turn.
+/// agent starts. They are history, not work this run is doing, so the activity line must not take them for a turn.
 ///
 /// Spec: a starting snapshot whose transcript holds a replayed prompt and reply (no turn events), then the agent
 /// becoming ready, reads `● Ready`.
 #[gpui::test]
-fn a_loads_replay_leaves_the_header_ready(cx: &mut TestAppContext) {
+fn a_loads_replay_leaves_the_activity_line_ready(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(in_phase(
         DirectAgentPhase::Starting,
@@ -25056,9 +25231,9 @@ fn a_loads_replay_leaves_the_header_ready(cx: &mut TestAppContext) {
             Vec::new(),
         ),
     ));
-    assert_eq!(h.header_painted(), HEADER_STARTING.shown());
+    assert_eq!(h.activity_painted(), ACTIVITY_STARTING.shown());
     h.send(phase_changed(DirectAgentPhase::Ready));
-    assert_eq!(h.header_painted(), HEADER_READY.shown());
+    assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
 }
 
 /// Why: R-6A50T and R-A70GF. While the agent starts, a `UserPrompt` is either a `session/load` replaying history or a
@@ -25108,12 +25283,12 @@ fn a_replayed_prompt_does_not_settle_a_held_prompt_with_its_text(cx: &mut TestAp
 /// Why: R-6A50T and R-0STE1. The step that opens the session also sends the launch prompt and starts its turn, and the
 /// supervisor tells the move to ready after that step's events, so the launch prompt and its `TurnStarted` come while
 /// the phase still reads starting. The launch turn must count although it starts before the move to ready, so the
-/// header goes from starting straight to that turn; and the app, which holds no queue, must send nothing on its own
-/// when it ends.
+/// activity line goes from starting straight to that turn; and the app, which holds no queue, must send nothing on its
+/// own when it ends.
 ///
 /// Spec: with the agent starting, `mine` goes out at once, bound for the queue; the launch prompt's `UserPrompt` and
-/// turn 1's start, delivered while starting, leave the header at `◐ starting…`; a separate `Ready` keeps `mine` on its
-/// way and makes the header read the turn's work; turn 1's end sends nothing more.
+/// turn 1's start, delivered while starting, leave the activity line at `◐ Starting…`; a separate `Ready` keeps `mine`
+/// on its way and makes the activity line read the turn's work; turn 1's end sends nothing more.
 #[gpui::test]
 fn a_launch_turn_before_ready_is_a_turn_of_this_run(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -25127,13 +25302,13 @@ fn a_launch_turn_before_ready_is_a_turn_of_this_run(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, _| view.bound_for_queue()), [true]);
     h.send(user_prompt("launch"));
     h.send(turn_one_started());
-    assert_eq!(h.header_painted(), HEADER_STARTING.shown());
+    assert_eq!(h.activity_painted(), ACTIVITY_STARTING.shown());
     h.send(phase_changed(DirectAgentPhase::Ready));
     assert_eq!(h.in_flight(), ["mine"]);
-    let header = h.header_painted();
+    let activity = h.activity_painted();
     assert!(
-        header.starts_with("● working"),
-        "the launch turn is a turn of this run: {header:?}"
+        activity.starts_with("● Working"),
+        "the launch turn is a turn of this run: {activity:?}"
     );
     h.send(turn_one_done());
     assert!(h.sent().is_empty(), "the host sends what it holds");
@@ -26097,6 +26272,7 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
         request.title = WRAPPING_ASK_TITLE.into();
         request.body = long_edit_body();
         h.send(DirectAgentOutput::PermissionRequested(request));
+        h.below_top_row();
         h.cx.update(|_, cx| {
             h.pane.update(cx, |pane, cx| {
                 pane.width = px(320.);
@@ -26640,7 +26816,7 @@ fn an_inactive_surface_switches_between_one_clock_and_none(cx: &mut TestAppConte
     h.send(DirectAgentOutput::TurnUncertain { turn: 2 });
     h.present();
     assert_eq!(h.clock_handles(), (0, 1), "only the reply can still tick");
-    assert!(!h.header_painted().contains(':'));
+    assert!(!h.activity_painted().contains(':'));
     h.send(timed_read("live", now + 28_000));
     h.present();
     h.check_times(&[("0:03", "Tool elapsed 0:03")]);

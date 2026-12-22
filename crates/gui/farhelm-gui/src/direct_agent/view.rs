@@ -20,21 +20,21 @@
 //!
 //! The stream says where the agent's protocol session stands (its phase: starting, ready, failed or lost), in every
 //! snapshot and in a live change after it, and the transcript model keeps it. The surface shows the way from launch to
-//! the first prompt in two places at once (R-0STE1): the turn header reads `connecting…` until the attachment is
-//! live, then an amber `◐ starting…`, then a green `● Ready` whenever no turn runs and no request waits. The editor's
+//! the first prompt in two places at once (R-0STE1): the activity line reads `Connecting…` until the attachment is
+//! live, then an amber `◐ Starting…`, then a green `● Ready` whenever no turn runs and no request waits. The editor's
 //! `›` gutter is dim until the agent is ready. A run that opened its conversation by loading it gets the conversation's
-//! earlier prompts replayed while it starts; they are history, not this run's, so the header reads none of them as a
-//! turn. Output from preparing the session (a clone, the post-clone command, the shell's startup messages) shows as
-//! notices while the agent starts and stays if the start fails, and the transcript model leaves it out once the agent
-//! is ready, so a ready session opens on a clean transcript (R-20EX4).
+//! earlier prompts replayed while it starts; they are history, not this run's, so the activity line reads none of them
+//! as a turn. Output from preparing the session (a clone, the post-clone command, the shell's startup messages) shows
+//! as notices while the agent starts and stays if the start fails, and the transcript model leaves it out once the
+//! agent is ready, so a ready session opens on a clean transcript (R-20EX4).
 //!
-//! A stream that stopped on the red band has nothing current to show, so the header reads `not connected` until the
-//! user's Reconnect starts another attach. A stream the helm closed offers no Reconnect, so there the words stay.
+//! A stream that stopped on the red band has nothing current to show, so the activity line reads `Not connected` until
+//! the user's Reconnect starts another attach. A stream the helm closed offers no Reconnect, so there the words stay.
 //!
 //! A run that failed (its start, or a `/clear` it could not set up) or whose protocol stream ended while the agent
-//! still ran takes no more prompts, as an ended agent takes none: the header says so in red, a calm line replaces the
-//! editor, and what was waiting to go is dropped with a note ([`Closed`]). None of these words name a remedy: whether
-//! Restart can help depends on why the run failed.
+//! still ran takes no more prompts, as an ended agent takes none: the activity line says so in red, a calm line
+//! replaces the editor, and what was waiting to go is dropped with a note ([`Closed`]). None of these words name a
+//! remedy: whether Restart can help depends on why the run failed.
 //!
 //! ## Prompts and the queue
 //!
@@ -241,22 +241,26 @@
 //!
 //! ## Layout
 //!
-//! The pinned turn header sits below any red stream banner. It shows the agent's state or the current operation
-//! and plan with elapsed time on the right. The scrolling transcript starts with the experimental notice, then the
+//! The scrolling transcript sits below any red stream banner. It starts with the experimental notice, then the
 //! model's rows, the prompts the supervisor holds and the prompts on their way.
 //!
-//! The upload strip, recording controls and ask bar (R-N40W8) each have their own space above the editor so they
-//! never cover the newest rows. Once the agent takes no more prompts a calm line replaces the editor beside any
-//! remaining chips. Below that the status line shows mode, model, effort and queue count with `· exp` on the right
-//! for an experimental integration (R-X7A0R).
+//! The prompt area below it starts with the activity line (R-P2FZ3), which shows the agent's state or its current
+//! operation and plan, with elapsed time on the right. The line is there in every state, so a turn that starts or ends
+//! moves nothing in the pane, and it is outside the transcript, so it stays in view while the user reads earlier
+//! output. Nothing else in the pane shows the turn's status or clock.
+//!
+//! The upload strip has its own space above the activity line. The recording controls and ask bar (R-N40W8) have
+//! theirs below it, so none of them covers the newest rows. Once the agent takes no more prompts a calm line replaces
+//! the editor beside any remaining chips. Below that the status line shows mode, model, effort and queue count with
+//! `· exp` on the right for an experimental integration (R-X7A0R).
 //!
 //! An unsent prompt, a refused submission or command, and a refused attachment each get a warning between
 //! the ask bar and editor (or the closed line), in that order, below the upload strip, and `/clear`'s notes follow them
 //! there. None takes another's place, so a refusal never hides the only note naming a prompt that may not have gone
-//! (R-A70GF). Voice controls, the ask bar, warnings, notes and editor share the slash menu's anchor, so it opens above
-//! them and closes when the editor goes.
+//! (R-A70GF). The activity line, voice controls, the ask bar, warnings, notes and editor share the slash menu's
+//! anchor, so it opens above them all and closes when the editor goes.
 //!
-//! Each of these that is status text reaches assistive technology (R-R6TZG). The turn header is a label named by its
+//! Each of these that is status text reaches assistive technology (R-R6TZG). The activity line is a label named by its
 //! words, without its glyph or the ticking elapsed time. Each timing label can be read on demand without announcing
 //! every tick. The catch-up placeholder and the closed line are statuses, announced as they appear, so a screen reader
 //! hears why the editor went.
@@ -391,19 +395,19 @@ pub(crate) const FAILED_TEXT: &str =
 pub(crate) const LOST_TEXT: &str =
     "Lost connection to the agent. The transcript above is still available.";
 
-/// One turn-header state that is no turn (see [`DirectAgentView::turn_header`]): the glyph drawn before its words, if
-/// any, and the words. Each glyph is paired with words, so the state never rests on its color or its glyph alone
-/// (R-R6TZG). The glyph is display only: the header's accessible name is the words, since a screen reader would read
-/// `◐` as "circle with left half black".
+/// One state of the activity line that is no turn (see [`DirectAgentView::activity_line`]): the glyph drawn before its
+/// words, if any, and the words. Each glyph is paired with words, so the state never rests on its color or its glyph
+/// alone (R-R6TZG). The glyph is display only: the line's accessible name is the words, since a screen reader would
+/// read `◐` as "circle with left half black".
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct HeaderState {
+pub(crate) struct ActivityState {
     pub(crate) glyph: Option<&'static str>,
     pub(crate) words: &'static str,
 }
 
-impl HeaderState {
-    /// The state as the header draws it, the glyph, a space, then the words, for tests to find among what a frame
-    /// painted.
+impl ActivityState {
+    /// The state as the activity line draws it, the glyph, a space, then the words, for tests to find among what a
+    /// frame painted.
     #[cfg(test)]
     pub(crate) fn shown(self) -> String {
         match self.glyph {
@@ -413,41 +417,41 @@ impl HeaderState {
     }
 }
 
-pub(crate) const HEADER_CONNECTING: HeaderState = HeaderState {
+pub(crate) const ACTIVITY_CONNECTING: ActivityState = ActivityState {
     glyph: None,
-    words: "connecting…",
+    words: "Connecting…",
 };
-pub(crate) const HEADER_STARTING: HeaderState = HeaderState {
+pub(crate) const ACTIVITY_STARTING: ActivityState = ActivityState {
     glyph: Some("◐"),
-    words: "starting…",
+    words: "Starting…",
 };
-pub(crate) const HEADER_READY: HeaderState = HeaderState {
+pub(crate) const ACTIVITY_READY: ActivityState = ActivityState {
     glyph: Some("●"),
     words: "Ready",
 };
-pub(crate) const HEADER_FAILED: HeaderState = HeaderState {
+pub(crate) const ACTIVITY_FAILED: ActivityState = ActivityState {
     glyph: Some("✕"),
-    words: "setup failed",
+    words: "Setup failed",
 };
-pub(crate) const HEADER_LOST: HeaderState = HeaderState {
+pub(crate) const ACTIVITY_LOST: ActivityState = ActivityState {
     glyph: Some("✕"),
-    words: "agent connection lost",
+    words: "Agent connection lost",
 };
-pub(crate) const HEADER_ENDED: HeaderState = HeaderState {
+pub(crate) const ACTIVITY_ENDED: ActivityState = ActivityState {
     glyph: None,
-    words: "ended",
+    words: "Ended",
 };
-/// The stream stopped on the red band, which says why and offers Reconnect where the user can restart it. The header
-/// only says that nothing here is current any more.
-pub(crate) const HEADER_NOT_CONNECTED: HeaderState = HeaderState {
+/// The stream stopped on the red band, which says why and offers Reconnect where the user can restart it. The activity
+/// line only says that nothing here is current any more.
+pub(crate) const ACTIVITY_NOT_CONNECTED: ActivityState = ActivityState {
     glyph: None,
-    words: "not connected",
+    words: "Not connected",
 };
 
-/// What the turn header shows now ([`DirectAgentView::header_state`]), in the parts its drawing and its accessible name
-/// take differently: the glyph and the running turn's elapsed time are drawn but left out of the name
-/// ([`DirectAgentView::turn_header`]).
-struct HeaderLine {
+/// What the activity line shows now ([`DirectAgentView::activity_state`]), in the parts its drawing and its accessible
+/// name take differently: the glyph and the running turn's elapsed time are drawn but left out of the name
+/// ([`DirectAgentView::activity_line`]).
+struct ActivityLine {
     glyph: Option<&'static str>,
     words: HostSentence,
     /// The count goes outside the part a long title can truncate.
@@ -458,12 +462,12 @@ struct HeaderLine {
     tone: Tone,
 }
 
-impl HeaderLine {
+impl ActivityLine {
     /// A state that is no turn, which has no elapsed time.
-    fn state(state: HeaderState, tone: Tone) -> Self {
+    fn state(state: ActivityState, tone: Tone) -> Self {
         Self {
             glyph: state.glyph,
-            words: HostSentence::new(TURN_STATE_ID).text(state.words),
+            words: HostSentence::new(ACTIVITY_WORDS_ID).text(state.words),
             more: String::new(),
             running: None,
             tone,
@@ -714,8 +718,8 @@ pub(crate) const VIEW_ID: &str = "direct-agent";
 pub(crate) const TRANSCRIPT_ID: &str = "direct-agent-transcript";
 pub(crate) const ROW_ID: &str = "direct-agent-row";
 pub(crate) const DRAWER_ID: &str = "direct-agent-drawer";
-pub(crate) const TURN_HEADER_ID: &str = "direct-agent-turn";
-const TURN_STATE_ID: &str = "direct-agent-turn-state";
+pub(crate) const ACTIVITY_LINE_ID: &str = "direct-agent-activity";
+const ACTIVITY_WORDS_ID: &str = "direct-agent-activity-words";
 pub(crate) const ASK_BAR_ID: &str = "direct-agent-ask";
 pub(crate) const ASK_TITLE_ID: &str = "direct-agent-ask-title";
 pub(crate) const ASK_OPTION_ID: &str = "direct-agent-ask-option";
@@ -792,7 +796,7 @@ const ASK_DETAIL_LINES: f32 = 12.;
 /// leaves about 145 px for the permission buttons, their key hint and the bar's spacing at the narrowest width.
 const ASK_CONTROLS: f32 = 354.;
 
-/// Both edges of the header, editor and status line. A short pane gives this space to approvals.
+/// Both edges of the activity line, editor and status line. A short pane gives this space to approvals.
 const TURN_PADDING: f32 = 2. * (6. + 8. + 6.);
 
 /// The most height, in pixels, the upload strip takes below the transcript: about two of its lines, after which it
@@ -2385,7 +2389,7 @@ impl DirectAgentView {
         }
         // The still-starting refusal is stale once the agent is ready or the pane has closed (it exited, or its setup
         // failed or lost its session), by a live change or a reattach's snapshot: left up, it would contradict the
-        // header and the failure line beside it. Every other refusal still says what is wrong.
+        // activity line and the failure line beside it. Every other refusal still says what is wrong.
         if self.ready() || self.closed().is_some() {
             if self.refusal == Some(ViewRefusal::Static(NOT_READY_TEXT)) {
                 self.refusal = None;
@@ -6057,21 +6061,22 @@ impl DirectAgentView {
             .children(stat)
     }
 
-    /// The pinned turn header: where the agent stands, or the running turn and its elapsed time, with the plan's
-    /// progress (R-P2FZ3). The active tool's title is agent text (R-67S0N). Its state words take their tone
-    /// ([`DirectAgentView::header_state`]), the plan's progress stays dim.
+    /// The activity line pinned above the prompt editor: where the agent stands, or the running turn and its elapsed
+    /// time, with the plan's progress (R-P2FZ3). The active tool's title is agent text (R-67S0N). Its state words take
+    /// their tone ([`DirectAgentView::activity_state`]), the plan's progress stays dim. Draw it in every state, and at
+    /// one height, so that nothing around it moves when a turn starts or ends.
     ///
-    /// A status would announce every turn and plan step over the transcript. Keep the header a label
+    /// A status would announce every turn and plan step over the transcript. Keep the line a label
     /// with a stable accessible name across ticks. The clock has a separate label for
     /// reading the current count on demand (R-R6TZG). The closed line announces the end of the run.
-    fn turn_header(&self, header: HeaderLine) -> AnyElement {
-        let HeaderLine {
+    fn activity_line(&self, activity: ActivityLine) -> AnyElement {
+        let ActivityLine {
             glyph,
             words,
             more,
             running,
             tone,
-        } = header;
+        } = activity;
         let plan = running
             .as_ref()
             .and_then(|_| self.transcript.plan_progress())
@@ -6079,7 +6084,7 @@ impl DirectAgentView {
             .unwrap_or_default();
         let prefix = running
             .as_ref()
-            .map(|(turn, _)| format!("turn {turn} · "))
+            .map(|(turn, _)| format!("Turn {turn} · "))
             .unwrap_or_default();
         let name = words
             .clone()
@@ -6156,48 +6161,48 @@ impl DirectAgentView {
         .w_full()
         .h(metrics.line_height());
         div()
-            .id(TURN_HEADER_ID)
-            .debug_selector(|| TURN_HEADER_ID.into())
+            .id(ACTIVITY_LINE_ID)
+            .debug_selector(|| ACTIVITY_LINE_ID.into())
             .role(Role::Label)
             .aria_label(name)
             .flex_none()
             .px(px(PANE_PADDING))
             .when(self.use_padding(), |line| line.py(px(6.)))
-            .border_b_1()
+            .border_t_1()
             .border_color(tone_color(Tone::Dim).opacity(0.3))
             .child(fitted)
             .into_any_element()
     }
 
-    /// The turn header's state and its tone, the first that applies (see "Startup" in the module docs). `connecting…`
-    /// comes first while an attach is under way. Then the reason the agent takes no more prompts, if there is one
-    /// ([`DirectAgentView::closed`]), since that holds with or without a stream. `not connected` follows, because
-    /// everything after it describes work we can only know about from a live stream: `starting…`, a waiting request,
-    /// the running turn, and `● Ready` before and between turns. Static glyphs distinguish work from an approval
-    /// without needing another ticker.
+    /// The activity line's state and its tone, the first that applies (see "Startup" in the module docs).
+    /// `Connecting…` comes first while an attach is under way. Then the reason the agent takes no more prompts, if
+    /// there is one ([`DirectAgentView::closed`]), since that holds with or without a stream. `Not connected` follows,
+    /// because everything after it describes work we can only know about from a live stream: `Starting…`, a waiting
+    /// request, the running turn, and `● Ready` before and between turns. Static glyphs distinguish work from an
+    /// approval without needing another ticker.
     ///
     /// A request can wait with no turn open (R-S4ME6), so it needs no turn to show here. Any other operation does. The
     /// harness can announce a call before it starts executing. Use the drawer's action word and first line without
     /// claiming that any two calls are running in parallel.
-    fn header_state(&self) -> HeaderLine {
+    fn activity_state(&self) -> ActivityLine {
         let stopped = self.status_line().is_some();
         if !self.live && !self.retired && !stopped {
-            return HeaderLine::state(HEADER_CONNECTING, Tone::Dim);
+            return ActivityLine::state(ACTIVITY_CONNECTING, Tone::Dim);
         }
         match self.closed() {
-            Some(Closed::Ended) => return HeaderLine::state(HEADER_ENDED, Tone::Dim),
-            Some(Closed::Failed) => return HeaderLine::state(HEADER_FAILED, Tone::Error),
-            Some(Closed::Lost) => return HeaderLine::state(HEADER_LOST, Tone::Error),
+            Some(Closed::Ended) => return ActivityLine::state(ACTIVITY_ENDED, Tone::Dim),
+            Some(Closed::Failed) => return ActivityLine::state(ACTIVITY_FAILED, Tone::Error),
+            Some(Closed::Lost) => return ActivityLine::state(ACTIVITY_LOST, Tone::Error),
             None => {}
         }
         if stopped {
-            return HeaderLine::state(HEADER_NOT_CONNECTED, Tone::Dim);
+            return ActivityLine::state(ACTIVITY_NOT_CONNECTED, Tone::Dim);
         }
         match self.transcript.phase() {
             // Only a view retired before its first snapshot gets here.
-            None => return HeaderLine::state(HEADER_CONNECTING, Tone::Dim),
+            None => return ActivityLine::state(ACTIVITY_CONNECTING, Tone::Dim),
             Some(DirectAgentPhase::Starting) => {
-                return HeaderLine::state(HEADER_STARTING, Tone::Warning);
+                return ActivityLine::state(ACTIVITY_STARTING, Tone::Warning);
             }
             Some(
                 DirectAgentPhase::Ready | DirectAgentPhase::Failed | DirectAgentPhase::SessionLost,
@@ -6205,14 +6210,14 @@ impl DirectAgentView {
         }
         let turn = self.transcript.turn();
         if turn.is_none() && self.transcript.ask().is_none() {
-            return HeaderLine::state(HEADER_READY, Tone::Added);
+            return ActivityLine::state(ACTIVITY_READY, Tone::Added);
         }
         let operation = self.transcript.operation();
         let waiting = matches!(operation, Operation::Waiting);
-        let words = HostSentence::new(TURN_STATE_ID);
+        let words = HostSentence::new(ACTIVITY_WORDS_ID);
         let mut more = String::new();
         let words = match operation {
-            Operation::Waiting => words.text("waiting for your answer"),
+            Operation::Waiting => words.text("Waiting for your answer"),
             Operation::Tool { call, more: others } => {
                 if others > 0 {
                     more = format!(" (+{others} more)");
@@ -6228,10 +6233,10 @@ impl DirectAgentView {
                     words.text(action).host(&HostText::from_host(title))
                 }
             }
-            Operation::Thinking => words.text("thinking"),
-            Operation::Working => words.text("working"),
+            Operation::Thinking => words.text("Thinking"),
+            Operation::Working => words.text("Working"),
         };
-        HeaderLine {
+        ActivityLine {
             glyph: Some(if waiting { "◆" } else { "●" }),
             words,
             more,
@@ -6681,7 +6686,7 @@ impl DirectAgentView {
         }
         // Without a request, budget 274 px for eight 17 px warning lines (see `ASK_CONTROLS`), three chip rows
         // (85 px) and the slot the upload strip and the menu share (44 px, `STRIP_ROOM`). Allow two terminal lines for
-        // the header and one for the status, plus at least one for the request's scrolling text when it is up.
+        // the activity line and one for the status, plus at least one for the request's scrolling text when it is up.
         // Four reserved lines plus one for the draft must fit before keeping the extra padding.
         let roomy = height >= px(ASK_CONTROLS + TURN_PADDING) + self.metrics.line_height() * 5.;
         if composer.room_for_padding != roomy {
@@ -7314,13 +7319,13 @@ impl Render for DirectAgentView {
         });
         self.refresh_rows();
         let zone = local_time::zone(cx);
-        let header = self.header_state();
+        let activity = self.activity_state();
         let wait = self
             .transcript
             .ask()
             .and_then(|ask| ask.requested_at_ms)
             .and_then(|ms| self.running_for(ms));
-        let mut cadence = (matches!(header.running, Some((_, Some(_)))) || wait.is_some())
+        let mut cadence = (matches!(activity.running, Some((_, Some(_)))) || wait.is_some())
             .then_some(Cadence::Seconds);
         let row_count = self.cache.as_ref().map_or(0, |cache| cache.rows.len());
         let (new_lines, anchor) = self.follow_tail(row_count);
@@ -7333,6 +7338,8 @@ impl Render for DirectAgentView {
                 None,
             )
             .px(px(PANE_PADDING))
+            // The first thing in the pane, so keep it off the pane's edge.
+            .pt(px(6.))
             .text_size(self.secondary_size())
         });
         let (rows, row_links): (Vec<AnyElement>, Vec<RowLinks>) = match &self.cache {
@@ -7444,6 +7451,24 @@ impl Render for DirectAgentView {
         // Record the newest waiting prompt these local rows draw, for Escape to act on once the frame is on screen.
         let newest = self.waiting_target();
         self.escape_frame.capture(newest, (), window);
+        // Before any snapshot the pane says it is catching up, unless a notice says why it is not. A status, as the
+        // terminal's reconnecting card is, so a screen reader hears the pane is not empty but still loading (R-R6TZG).
+        // It flows below the experimental notice, which wraps to several lines in a narrow pane or at a large text size.
+        let connecting = (self.status_line().is_none()
+            && !self.reconnecting()
+            && !self.retired
+            && self.transcript.items().is_empty()
+            && !self.live)
+            .then(|| {
+                div()
+                    .id(CONNECTING_ID)
+                    .debug_selector(|| CONNECTING_ID.into())
+                    .role(Role::Status)
+                    .aria_label(CONNECTING_TEXT)
+                    .p(px(PANE_PADDING * 3.))
+                    .text_color(tone_color(Tone::Dim))
+                    .child(CONNECTING_TEXT)
+            });
         let scroller = div()
             .id(TRANSCRIPT_ID)
             .debug_selector(|| TRANSCRIPT_ID.into())
@@ -7487,6 +7512,7 @@ impl Render for DirectAgentView {
                 }),
             )
             .children(experimental)
+            .children(connecting)
             .children(rows)
             .children(
                 local
@@ -7582,27 +7608,6 @@ impl Render for DirectAgentView {
                 .text_color(tone_color(Tone::Dim))
                 .child(closed.line())
         });
-        // Before any snapshot the pane says it is catching up, unless a notice says why it is not. A status, as the
-        // terminal's reconnecting card is, so a screen reader hears the pane is not empty but still loading (R-R6TZG).
-        let connecting = (self.status_line().is_none()
-            && !self.reconnecting()
-            && !self.retired
-            && self.transcript.items().is_empty()
-            && !self.live)
-            .then(|| {
-                div()
-                    .id(CONNECTING_ID)
-                    .debug_selector(|| CONNECTING_ID.into())
-                    .role(Role::Status)
-                    .aria_label(CONNECTING_TEXT)
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .p(px(PANE_PADDING * 3.))
-                    .text_color(tone_color(Tone::Dim))
-                    .child(CONNECTING_TEXT)
-            });
         // Records the transcript's scroll offset as this frame leaves it. GPUI clamps the offset and applies a scroll
         // to the bottom while the transcript prepaints, after this render, and this canvas prepaints after the
         // transcript, so it reads the final offset; the next frame tells the user's scrolling from it (see
@@ -7713,14 +7718,15 @@ impl Render for DirectAgentView {
         // When a long call can take up the whole pane, leave room above the prompt area for one menu row (R-51AQN)
         // even before the first warning. Growing a short transcript when the menu opens or an offer is refused can
         // clamp a scrolled-up reader to the bottom. The room is kept across the transcript and the upload strip
-        // together, since the menu opens over the strip (see `STRIP_ROOM`).
+        // together, since the menu opens over the strip (see `STRIP_ROOM`). The few pixels a popover keeps from its
+        // anchor are not in it: the menu can use the room above the pane too, where the session's top row always is.
         let asking = self.transcript.ask().is_some();
         let reserve = asking
             && self
                 .composer
                 .as_ref()
                 .is_some_and(|editor| editor.room_for_menu);
-        // Keep the recording inside the slash menu's anchor so the menu can't cover its controls.
+        // Keep the activity line and the recording inside the slash menu's anchor so the menu can't cover either.
         // Like the draft it stays in full view while the transcript and permission details shrink.
         // A tap can replace the hint with buttons without changing the recording phase.
         let voice_room = voice.as_ref().map_or(0., |status| {
@@ -7730,6 +7736,7 @@ impl Render for DirectAgentView {
             .flex()
             .flex_col()
             .min_h_0()
+            .child(self.activity_line(activity))
             .children(voice.map(|status| {
                 crate::voice::overlay::indicator(
                     status,
@@ -7865,7 +7872,6 @@ impl Render for DirectAgentView {
             .text_size(self.metrics.font_size())
             .line_height(self.metrics.line_height())
             .children(banner)
-            .child(self.turn_header(header))
             .child(
                 div()
                     .flex()
@@ -7887,8 +7893,7 @@ impl Render for DirectAgentView {
                             ))
                             .children(disclosure_anchor)
                             .children(link_message)
-                            .children(pill)
-                            .children(connecting),
+                            .children(pill),
                     )
                     .children(strip),
             )

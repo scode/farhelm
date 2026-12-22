@@ -707,7 +707,7 @@ impl Anchor {
 
     /// This anchor, placed [`Anchor::above`] it, with the layer's height capped to the room above it
     /// ([`room_above_in`]), so it never flips below: for a list over a control whose surroundings below must stay
-    /// visible (the direct agent's slash-command menu over its ask bar and editor). Only a placement above caps.
+    /// visible (the direct agent's slash-command menu over its prompt area). Only a placement above caps.
     ///
     /// Where the room is less than `least` (what the owner needs to show anything useful, such as one row of a list)
     /// the layer is drawn not at all, though it stays open: neither squeezed to nothing nor flipped below. The owner

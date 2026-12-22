@@ -1762,6 +1762,12 @@ retired: R-0TFT7
 - 2026-12-22 (R-0STE1, R-P2FZ3): in the same plan, a permission request that waits with no turn open shows in the header
   ahead of `● Ready`, and a stopped connection reads `not connected`. Trailing review had found the header calling the
   agent ready in the first case and repeating its last action in the second.
+- 2026-12-22 (R-P2FZ3, R-TVR0D): the maintainer chose to pin the line with the current action, plan and elapsed time
+  directly above the prompt editor instead of in a header at the top of the pane (`efforts/direct-agent-experience.md`,
+  "Pinned turn spinner"). The pane could look idle right after Enter and again after a thinking update.
+- 2026-12-22 (R-0STE1, R-P2FZ3): asked separately about the states between turns, the maintainer chose to move the whole
+  header, `● Ready` and the startup, failed, lost and ended states included. The pane then has one place for status, and
+  its height doesn't change when a turn starts or ends.
 - 2026-12-12 (R-QHC43): the summary now also says the menu row warns about the discard and each side reports how many
   prompts and attachment references it discarded, duties only the detail had stated; no change of meaning; source: the
   landing spec-compliance review of the `acp-clear-queue` plan, fixed by the landing monitor
