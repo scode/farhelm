@@ -23,11 +23,6 @@ consequences.
   Checkouts spare switch, and Allow tunnels) wire `Checkbox::on_toggle` without an `ActionFrame` guard, so Space before
   presentation can invert the visible switch state.
 
-- [`trailing-refused-fallible-prompt-rearms-unpresented.md`](trailing-refused-fallible-prompt-rearms-unpresented.md) —
-  `Prompt::settle` clears `in_flight` on failure without bumping `wording`, so Enter or Space before the next presented
-  frame can fire a re-armed consequential answer (such as "Remove, don't ask again" or permanent YOLO) while the prompt
-  still looks busy (borderline `highest`/`high`).
-
 - [`trailing-restart-with-skips-presentation-guards.md`](trailing-restart-with-skips-presentation-guards.md) —
   `Launcher::apply_now`, `Launcher::render`, and `Launcher::shown_consent` gate `replace_available` and
   `template_revision` checks on `source.delete.is_some()`, skipping them for `Restart with`

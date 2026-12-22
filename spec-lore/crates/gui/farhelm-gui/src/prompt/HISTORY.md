@@ -30,6 +30,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   kept on purpose by the focus-return change, but R-DK175 allowed no exception for it and R-0Q647 gave no reason;
   source: the maintainer's planning answers of 2026-12-13 for the `settings-dialogs-and-focus` plan (triage outcome
   `trailing-focus-return-change-loose-ends.md`).
+- 2026-12-22 (R-VMEW7): the maintainer decided that after a refusal the answers other than Cancel wait until a frame
+  showing the refusal is on screen, and approved the rule's wording; Cancel and Escape still act at once. Until then the
+  answers were re-armed as soon as the refusal arrived, so an Enter pressed while the question still looked busy could
+  retry the action or run "Remove, don't ask again". Where focus goes after a refusal is unchanged (the 2026-12-08
+  decision on R-HJR7J and R-53Q3V); source: the maintainer's planning answers of 2026-12-22 for the
+  `refused-fallible-prompt-presentation-wait` plan (triage outcome
+  `trailing-refused-fallible-prompt-rearms-unpresented.md`).
 
 ## Earlier behavior
 

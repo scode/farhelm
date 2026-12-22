@@ -48,8 +48,9 @@
 //! refused action again, and a retry is a press on the answer again. It moves focus only while the user has not moved
 //! on since pressing the answer (R-HJR7J, R-8E0C9's test): any key press or click inside Farhelm after that press
 //! counts, presses on the busy question itself included (R-53Q3V), so a user who did anything meanwhile keeps focus
-//! where it is, even on the re-armed answer. An extra
-//! answer that can fail may sit on an inline question or on a centered one built with
+//! where it is, even on the re-armed answer. Because a consequential answer can hold focus as the refusal arrives, the
+//! re-armed answers other than Cancel wait until the refusal is on screen, by the same check a reword uses (R-VMEW7).
+//! An extra answer that can fail may sit on an inline question or on a centered one built with
 //! [`Question::keeps_focus_on_empty_click`]. Both presentations can also have a fallible confirmation, through
 //! [`ask_inline_fallible`] or [`ask_fallible`]. [`Question::fallible_alternative`] describes what keeps each
 //! presentation open during the attempt.
@@ -736,9 +737,10 @@ impl Attempt {
     }
 
     /// The action failed: the question stays up showing `reason` and arms its answers again, with focus moved to Cancel
-    /// on a centered question unless the user has moved on since pressing the answer (see the module docs). `reason`
-    /// may quote a host (the helm's refusal): pass it as a [`HostSentence`](crate::host_text::HostSentence), never as a
-    /// string made from the raw value.
+    /// on a centered question unless the user has moved on since pressing the answer (see the module docs). Cancel can
+    /// answer at once, the others only once `reason` is on screen (R-VMEW7). `reason` may quote a host (the helm's
+    /// refusal): pass it as a [`HostSentence`](crate::host_text::HostSentence), never as a string made from the raw
+    /// value.
     pub fn failed(self, reason: impl Into<Line>, cx: &mut App) {
         (self.settle)(Some(reason.into()), cx);
     }
@@ -775,8 +777,9 @@ pub struct Prompt<T: 'static> {
     /// be when the refusal arrives decides nothing. `None` while no attempt runs.
     attempt_mark: Option<Mark>,
     /// The current wording's revision and the revision of the last wording shown on screen. A question that waits
-    /// for presentation starts at revision 1. A reword increments the revision. Only Cancel answers while the
-    /// revisions differ, since the user has yet to see the words the other answers would act on.
+    /// for presentation starts at revision 1. A reword increments the revision, and so does a refusal, whose reason is
+    /// part of what the question says ([`Prompt::settle`]). Only Cancel answers while the revisions differ, since the
+    /// user has yet to see the words the other answers would act on.
     wording: u32,
     drawn_wording: u32,
     confirm_focus: FocusHandle,
@@ -835,8 +838,8 @@ impl<T: Clone + 'static> Prompt<T> {
     /// Run `which`, if no answer has run yet and no attempt is in flight: close the question (returning focus to its
     /// opener), then, for Confirm or an extra answer, hand the frozen value to its action. A fallible answer instead
     /// starts an attempt and leaves the question open, frozen, until the attempt settles. Every answer but Cancel does
-    /// nothing while waiting for the current wording to be shown. `clicked` is the mark of the click
-    /// that pressed the answer, `None` for a key.
+    /// nothing while waiting for the current wording, a refusal's reason included, to be shown. `clicked` is the mark of
+    /// the click that pressed the answer, `None` for a key.
     fn answer(
         &mut self,
         which: Which,
@@ -895,6 +898,10 @@ impl<T: Clone + 'static> Prompt<T> {
         match reason {
             Some(reason) => {
                 self.reason = Some(reason);
+                // Until a frame shows the reason, the user still sees a busy question, and a key they press then may
+                // reach a re-armed answer that kept focus. Counting the reason as new wording keeps every answer but
+                // Cancel waiting for that frame (R-VMEW7).
+                self.wording += 1;
                 // The old host remove dialog sent focus to its Cancel after a refusal (`focus_remove_refusal` at
                 // reference commit `24bc0580`), "so the refusal can be dismissed with Enter or Escape" rather than
                 // Enter sending the refused action again; the same for either of its answers. Only for a user who has
