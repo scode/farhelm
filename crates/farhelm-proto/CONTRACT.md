@@ -569,6 +569,7 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::bulk_replace_keeps_a_sessi
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::bulk_replace_keeps_the_source_on_a_retry_and_on_a_late_resume,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::bulk_restart_refuses_a_live_idle_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_that_can_continue_nothing_withdraws_restart_and_keeps_the_capture,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::bulk_replace_refuses_an_ended_run_whose_conversation_was_never_recorded,
 review
 
 ### R-5T2HF: Last activity

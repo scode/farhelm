@@ -10,7 +10,7 @@
 //! either one.
 //!
 //! The guarantee that shape buys holds for the SYNCHRONOUS
-//! classification core — `session_status`, `session_restart_offer`, and
+//! classification core — `session_status`, `entry_restart_offer`, and
 //! `entry_info`, the three a reply is actually built from. None of those
 //! consults the session map, and none issues an I/O round trip of its own;
 //! each is a pure read of the entry. That is what lets a list pass
@@ -34,9 +34,8 @@
 //!   off disk; it is `async` and does not belong inside a lock hold. It
 //!   sits here because it answers the same question, not because it shares
 //!   the core's constraints.
-//! - "Lock-free" — no. `session_status` and `session_restart_offer` take
-//!   the per-ENTRY `outcome`, `activity` and `capture` mutexes (and
-//!   `entry_info` takes all three, through them). Those are leaf mutexes
+//! - "Lock-free" — no. `entry_info` takes the per-ENTRY `outcome`, `activity`
+//!   and `capture` mutexes, some through its helpers. Those are leaf mutexes
 //!   held across no await, so they are safe to call from anywhere, but
 //!   they are locks.
 //! - "Uniform signature" — no. `observe_entry` takes the supervisor. The
@@ -66,7 +65,7 @@ use super::launch_artifacts::{
     wrapper_failure_detail,
 };
 use crate::agent_kind::screen_reader::ScreenState;
-use crate::direct_agent::DirectStatus;
+use crate::direct_agent::{DirectAgentHandle, DirectStatus, runtime::DirectReading};
 use crate::hosts::HostTerminal;
 use crate::store::{LastOutcome, SessionStore, Transition};
 use anyhow::Context;
@@ -232,7 +231,12 @@ pub(crate) fn direct_evidence(status: &crate::direct_agent::DirectStatus) -> Ter
 /// status that ends up `Exited`: a session that has since been relaunched
 /// into a live terminal must not still be labelled with how its PREVIOUS
 /// run ended.
-pub(crate) fn session_status(entry: &SessionEntry) -> (SessionStatus, Option<String>) {
+///
+/// `direct` is one status of the entry's runtime, when it has one.
+fn session_status(
+    entry: &SessionEntry,
+    direct: Option<&DirectStatus>,
+) -> (SessionStatus, Option<String>) {
     // The guard is held across the whole match rather than cloned out of:
     // this function is synchronous (no await can intervene) and every arm
     // only reads, so the clone would have bought nothing but an allocation
@@ -253,9 +257,8 @@ pub(crate) fn session_status(entry: &SessionEntry) -> (SessionStatus, Option<Str
     // Take the run identity and the protocol failure from one publication.
     // A reconnect can leave an old failure readable while the host cannot
     // be identified. The failure stays visible without authorizing a Stop.
-    let direct = entry.direct.as_ref().map(|direct| direct.status());
     if !matches!(&*recorded, LastOutcome::Error { .. })
-        && let Some(status) = &direct
+        && let Some(status) = direct
         && let Some(core) = &status.core
         && let Some(detail) = &core.error
         && !(core.ended_before_opening && user_stopped(&recorded))
@@ -269,7 +272,10 @@ pub(crate) fn session_status(entry: &SessionEntry) -> (SessionStatus, Option<Str
             None,
         );
     }
-    let live = match entry_evidence(entry) {
+    let live = match direct.map_or_else(
+        || terminal_evidence(entry.terminal.as_ref()),
+        direct_evidence,
+    ) {
         TerminalEvidence::Owned(state) => Some(state),
         TerminalEvidence::Absent => None,
         // A settled outcome is retained knowledge and still speaks below; an
@@ -286,15 +292,18 @@ pub(crate) fn session_status(entry: &SessionEntry) -> (SessionStatus, Option<Str
         // new consent takes from them.
         (LastOutcome::Error { detail }, _) => (
             SessionStatus::Error {
-                failed_run: direct.as_ref().and_then(DirectStatus::run_id),
-                agent_ended: error_agent_ended(entry, direct.as_ref()),
+                failed_run: direct.and_then(DirectStatus::run_id),
+                agent_ended: error_agent_ended(entry, direct),
                 detail: detail.clone(),
             },
             None,
         ),
         // A live reading takes precedence over any exit annotation. The
         // annotation describes an ended run.
-        (_, Some(state)) if !state.dead => (live_status(entry), None),
+        (_, Some(state)) if !state.dead => (
+            direct.map_or_else(|| live_status(entry), DirectStatus::session_status),
+            None,
+        ),
         (LastOutcome::Launching, Some(state)) if state.dead => (SessionStatus::Unknown, None),
         (recorded, Some(state)) => {
             let (recorded_code, annotation) = match recorded {
@@ -329,6 +338,13 @@ pub(crate) fn session_status(entry: &SessionEntry) -> (SessionStatus, Option<Str
             (SessionStatus::Exited { exit_code: None }, None)
         }
     }
+}
+
+/// [`session_status`] with the runtime's status now.
+#[cfg(test)]
+pub(crate) fn session_status_now(entry: &SessionEntry) -> (SessionStatus, Option<String>) {
+    let direct = entry.direct.as_ref().map(DirectAgentHandle::status);
+    session_status(entry, direct.as_ref())
 }
 
 /// `agent_ended` for session `entry`'s listed `Error`, read from `direct`
@@ -449,6 +465,7 @@ pub(crate) fn live_status(entry: &SessionEntry) -> SessionStatus {
 /// starting point rather than an answer. Reads only the COMMITTED identity
 /// ([`super::capture::CaptureState::committed_conversation`]), which keeps
 /// the offer from promising a resume that no stored value could fill.
+#[cfg(test)]
 pub(super) fn session_restart_offer(entry: &SessionEntry) -> RestartOffer {
     let continues_none = continues_no_conversation(entry);
     let capture = entry.run.capture.lock().expect("capture mutex poisoned");
@@ -465,8 +482,8 @@ pub(super) fn session_restart_offer(entry: &SessionEntry) -> RestartOffer {
 /// resolves), so none of them promises a Restart the decision would
 /// refuse.
 ///
-/// Lock order: `continues_none` comes from [`continues_no_conversation`],
-/// which takes the runtime's state lock. The listing reads it before it
+/// Lock order: `continues_none` comes from [`continues_no_conversation`] or
+/// [`DirectAgentHandle::reading`], which take the runtime's state lock. The listing reads it before it
 /// locks the capture, but [`super::capture::advance_capture`] reads it
 /// while its callers hold the capture mutex, so the runtime's lock is
 /// taken inside a capture mutex there. That is safe only because the
@@ -554,22 +571,36 @@ pub(super) fn agent_terminal_missing(terminal: Option<&HostTerminal>) -> bool {
 /// launch evidence. A completed stop cannot be overwritten by an observer's
 /// now-uncommittable fallback. Replies never touch launch artifacts themselves.
 pub(crate) fn entry_info(entry: &SessionEntry) -> SessionInfo {
+    let direct = entry.direct.as_ref().map(DirectAgentHandle::reading);
+    entry_info_with_direct(entry, direct.as_ref())
+}
+
+/// [`entry_info`] from `direct`, one reading of the entry's runtime. Bulk
+/// Replace must not check one moment of a run and build the row from another.
+pub(super) fn entry_info_with_direct(
+    entry: &SessionEntry,
+    direct: Option<&DirectReading>,
+) -> SessionInfo {
+    let continues_none = direct.is_some_and(|direct| direct.continues_none);
+    let direct = direct.map(|direct| &direct.status);
     let mut info = entry.info.clone();
-    info.terminal_missing = entry_terminal_missing(entry);
+    info.terminal_missing = direct.map_or_else(
+        || agent_terminal_missing(entry.terminal.as_ref()),
+        DirectStatus::host_missing,
+    );
     // List and rename replies read the same run cell; the immutable entry was
     // built before any footer was sampled and must not freeze that first value.
     let activity = entry.run.activity.lock().expect("activity mutex poisoned");
     // A directly integrated agent has no footer to sample; its runtime's
     // latch stands in for it (R-3CZP5).
-    info.screen_yolo = activity.screen_yolo
-        || entry
-            .direct
-            .as_ref()
-            .is_some_and(|direct| direct.status().yolo_latched());
+    info.screen_yolo = activity.screen_yolo || direct.is_some_and(DirectStatus::yolo_latched);
     info.claude_trust_prompt = activity.claude_trust_prompt;
     info.workspace_trust_prompt = activity.workspace_trust_prompt;
     drop(activity);
-    info.restart_offer = session_restart_offer(entry);
+    info.restart_offer = {
+        let capture = entry.run.capture.lock().expect("capture mutex poisoned");
+        entry_restart_offer(entry, continues_none, &capture)
+    };
     // The entry's `info` froze this at build time (creation, reload, or
     // restart); the sampler has been advancing the cell beside it ever
     // since. Overwritten here rather than kept in sync on the entry
@@ -601,7 +632,7 @@ pub(crate) fn entry_info(entry: &SessionEntry) -> SessionInfo {
     // reap may lag this reply by a tick — hiding the corpse here is what
     // keeps the listing honest in that window.
     info.tabs = super::core::listed_host_tabs(&entry.session.host_tabs, false);
-    let (mut status, mut annotation) = session_status(entry);
+    let (mut status, mut annotation) = session_status(entry, direct);
     let launch_error = entry
         .run
         .launch_error
@@ -619,7 +650,7 @@ pub(crate) fn entry_info(entry: &SessionEntry) -> SessionInfo {
             // That fence may have committed after the first status read.
             // Refresh its status too, so rejecting a stale error cannot lose
             // the new durable failure or stop annotation. No guard is held.
-            (status, annotation) = session_status(entry);
+            (status, annotation) = session_status(entry, direct);
         }
         applicable
     });
@@ -629,10 +660,9 @@ pub(crate) fn entry_info(entry: &SessionEntry) -> SessionInfo {
         info.status = status;
         info.annotation = annotation;
     } else if let Some(detail) = launch_error {
-        let direct = entry.direct.as_ref().map(|direct| direct.status());
         info.status = SessionStatus::Error {
-            failed_run: direct.as_ref().and_then(DirectStatus::run_id),
-            agent_ended: error_agent_ended(entry, direct.as_ref()),
+            failed_run: direct.and_then(DirectStatus::run_id),
+            agent_ended: error_agent_ended(entry, direct),
             detail: detail.detail,
         };
         info.annotation = None;
@@ -926,6 +956,7 @@ pub(crate) async fn observe_entry(
 #[cfg(test)]
 mod tests {
     use super::super::core::tests::{a_terminal, entry_with};
+    use super::session_status_now as session_status;
     use super::*;
     use crate::agent_kind::IntegrationSnapshot;
     use crate::agent_kind::screen_reader::QUIET_SAMPLES_BEFORE_IDLE;

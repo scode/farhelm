@@ -7860,7 +7860,7 @@ impl Supervisor {
                         // Computed honestly here from the snapshot plus
                         // whatever identity was stored, but — like
                         // `status` — recomputed by `ListSessions` on
-                        // every reply (`session_restart_offer`): capture
+                        // every reply (`entry_restart_offer`): capture
                         // can upgrade a session from `NotCaptured` to
                         // `Resume` at any moment, and a value frozen at
                         // reload would go stale the first time it did.
@@ -14574,7 +14574,10 @@ impl Supervisor {
         if !super::report_files::reports_settled(&dir).await || !self.may_record() {
             return Err(uncertain());
         }
-        if let Some(direct) = &entry.direct {
+        // One reading for this check and the row below, so an ended run
+        // never shows without the conversation it named just before.
+        let reading = entry.direct.as_ref().map(|direct| direct.reading());
+        if let (Some(direct), Some(reading)) = (&entry.direct, &reading) {
             // Without a link or a known exit, the host could still
             // have a conversation the supervisor hasn't seen (a
             // runtime catching up with its host's tail reads connecting). A
@@ -14582,12 +14585,11 @@ impl Supervisor {
             // can also leave an accepted identity ahead of the row.
             // Error by itself is fine, even with a live process, when
             // the displayed Delete guard allows stopping it.
-            let run = direct.carried_run();
-            let status = direct.status();
+            let status = &reading.status;
             // A retrying runtime gets the refusal Stop and Restart give it,
             // which names a socket directory that holds it back (R-0GZCQ),
             // worded as a sentence like this check's other refusals.
-            if direct_agents::direct_runtime_retrying(&status) {
+            if direct_agents::direct_runtime_retrying(status) {
                 let mut message = direct_agents::retrying_host_refusal(
                     direct.socket(),
                     "The original session's",
@@ -14597,7 +14599,7 @@ impl Supervisor {
                 return Err(RequestError::new(ErrorKind::Conflict, message));
             }
             if status.agent_running().is_none()
-                || run.conversation.as_deref().is_some_and(|conversation| {
+                || reading.conversation.as_deref().is_some_and(|conversation| {
                     snapshot.captured_conversation.as_deref() != Some(conversation)
                         && crate::agent_kind::accepts_reported_conversation(
                             entry.snapshot.kind,
@@ -14608,7 +14610,7 @@ impl Supervisor {
                 return Err(uncertain());
             }
         }
-        let mut info = super::status::entry_info(entry);
+        let mut info = super::status::entry_info_with_direct(entry, reading.as_ref());
         // A missing terminal usually means an ended session. An
         // unconfirmed launch can also have no terminal, and its agent
         // may still be running even though the listing has no handle.
@@ -14620,7 +14622,8 @@ impl Supervisor {
         }
         // A direct agent can rule out continuing a conversation an
         // earlier run captured. Its stored offer alone would say Resume.
-        if snapshot.restart_offer.can_restart() && !super::status::continues_no_conversation(entry)
+        if snapshot.restart_offer.can_restart()
+            && !reading.is_some_and(|reading| reading.continues_none)
         {
             info.restart_offer = snapshot.restart_offer;
         }
@@ -16854,7 +16857,7 @@ impl Supervisor {
     ///   vendor files. Reports establish readiness; Restart verifies the exact
     ///   target when used. A reload restores the stored identity directly.
     ///
-    /// What the divergence costs is one thing only: `session_restart_offer`
+    /// What the divergence costs is one thing only: `entry_restart_offer`
     /// reads the ENTRY, so `ListSessions` advertises `NotCaptured` for the
     /// interval. That is an understatement of what the session can do, and
     /// an understatement is the safe direction — it never offers a resume of
@@ -18994,7 +18997,7 @@ pub(crate) mod tests {
     use super::super::channels::ConnectionChannels;
     use super::super::connection::{CONNECTION_WRITER_QUEUE, ConnectionCtx};
     use super::super::handlers::handle_control;
-    use super::super::status::session_status;
+    use super::super::status::session_status_now as session_status;
     use super::*;
     use farhelm_proto::{ControlMsg, Frame, LaunchHarness};
     use tokio::sync::mpsc;

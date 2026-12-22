@@ -2454,6 +2454,14 @@ pub(crate) struct ClosingReading {
     pub(crate) clear_holds_prompts: bool,
 }
 
+/// One coherent look at a run ([`DirectAgentHandle::reading`]). `status` is
+/// the published one, never newer than `conversation`.
+pub(crate) struct DirectReading {
+    pub(crate) status: DirectStatus,
+    pub(crate) conversation: Option<String>,
+    pub(crate) continues_none: bool,
+}
+
 /// A direct agent's status, as the session list and its alerts read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DirectStatus {
@@ -3205,6 +3213,28 @@ impl DirectAgentHandle {
             .map_or(state.continues_none, Core::continues_no_conversation)
     }
 
+    /// The run's status, conversation and Restart flag, read together: bulk
+    /// Replace deletes the session on them (R-M429Y), and separate reads
+    /// could miss a conversation the agent named just before it exited.
+    /// Takes the state lock, then the watch, as [`publish_status`] does.
+    /// The conversation is [`Self::carried_run`]'s, or the last published
+    /// one once the core is dropped (never an unsaved cleared one, R-BWGME).
+    pub(crate) fn reading(&self) -> DirectReading {
+        let state = self.shared.state.lock().expect("direct agent state lock");
+        let (status, core) = (self.status(), state.core.as_ref());
+        let view = core.map(|core| core.driver.view());
+        DirectReading {
+            continues_none: (view.as_ref())
+                .map_or(state.continues_none, |view| view.continues_no_conversation),
+            conversation: match core {
+                Some(core) if core.opening_unsaved() && status.link == Link::Gone => None,
+                Some(_) => view.and_then(|view| view.conversation),
+                None => (status.core.as_ref()).and_then(|core| core.conversation.clone()),
+            },
+            status,
+        }
+    }
+
     /// Whether a `/clear` still holds prompts for the conversation it is
     /// setting up ([`Core::clear_holds_prompts`]; `false` with no core), as
     /// Restart's decision-time check reads it. The check that counts is
@@ -3235,7 +3265,7 @@ impl DirectAgentHandle {
     /// A cleared conversation not yet saved whose host is gone is carried
     /// as its held prompts alone: no transcript and no conversation. Nothing will ever
     /// checkpoint that core again, so naming the conversation would refuse
-    /// every unnamed Restart (and a bulk replace) with "try again shortly"
+    /// every unnamed Restart (and, in [`Self::reading`], a bulk replace) with "try again shortly"
     /// for good. The clear ended with the host, as one a reconnect rebuilds
     /// in the old conversation does (R-BWGME), and the session goes on
     /// from the conversation it recorded
