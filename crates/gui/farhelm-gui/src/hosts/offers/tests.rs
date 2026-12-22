@@ -582,7 +582,9 @@ fn each_kind_decides_its_own_offers() {
             "tensorlake",
             false,
             Some(ProviderKind::Tensorlake),
-            Some(SetupRerun::Tensorlake),
+            Some(SetupRerun::Environment(
+                crate::environment_ui::StandaloneUi::Tensorlake,
+            )),
             Locality::Environment(ProviderKind::Tensorlake),
             false,
         ),

@@ -1,5 +1,6 @@
-//! Add host's Tensorlake sandbox: the body Add host shows once its host kind is "Tensorlake sandbox", with the Name and
-//! Recipe of the sandbox to create.
+//! Tensorlake is the only provider with a standalone Add host form.
+//! [`StandaloneUi::form`] selects it for both a new choice and Back.
+//! Its account decoder and Settings link belong to this provider.
 //!
 //! `CONTRACT/tensorlake-hosts.md` (adding a Tensorlake host). Ported from the old app's `TensorlakeAddDialog`
 //! (`tensorlake/add_host.rs` at reference commit `24bc0580`) and the `.add-tensorlake-*` rules in `app.css`. Here's the
@@ -31,7 +32,8 @@
 //! - **Continue asks the helm for a creation plan.** Continue needs a name and a compatible recipe. Enter in Name
 //!   checks the same requirements. It refuses while a session launch is in flight, as Add
 //!   does, and otherwise sends `POST /api/hosts/probe` for the name (trimmed) and recipe under Add host's key, reading
-//!   "Checking…" meanwhile with the fields read-only. The helm's plan is free and local: nothing is created yet. A
+//!   "Checking…" meanwhile with the fields read-only. The helm's plan is free and local. The probe may generate
+//!   Farhelm's missing SSH key, so Add explains that beside Continue even when the next question will be skipped. A
 //!   refusal, or a reply that is not a Tensorlake plan, shows in Add host's error line with the fields kept.
 //! - **The plan is confirmed on the prompt.** Add host closes and the creation confirmation opens in its place,
 //!   through the Continue's mark, as an SSH plan's setup confirmation does; its answers, Back and what a refusal does
@@ -40,11 +42,10 @@
 //!   in Settings → Tensorlake both when the form opened and when the helm issued the offer, the plan is
 //!   submitted as it arrives instead, with Add host closed first, as an SSH plan is under "Set up new hosts without
 //!   asking"; a session launch started while the probe was out refuses it as it refuses Create sandbox. A reopened
-//!   Add host (Back, or a refused creation) starts on this form with the name and recipe as they were, the account as
-//!   it was read, and focus in Name.
+//!   Add host (Back, or a refused creation) starts on this form with the name, recipe and original skip choice
+//!   intact and focus in Name.
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
-use farhelm_proto::ProviderKind;
 use farhelm_proto::provisioning::{PlanSteps, ProbeReply, SetupConsent};
 use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::tensorlake::Settings;
@@ -60,10 +61,13 @@ use gpui::{
     WeakEntity, Window, div, px,
 };
 
-use super::{AddHostDialog, BODY_GAP, FIELD_HEIGHT, Problem, SandboxSeed, error_line, field, help};
+use super::{
+    AddHostDialog, BODY_GAP, EnvironmentSeed, FIELD_HEIGHT, Problem, error_line, field, help,
+};
 use crate::components::{Button, HoverHelp, Select, SelectOption, TextInput, TextInputState, Tier};
 use crate::drafts::DraftInput;
-use crate::environment_ui::ProviderUi;
+pub(super) use crate::environment_ui::tensorlake_add::MOVED_ON;
+use crate::environment_ui::{CreationSummary, ProviderUi, StandaloneUi, tensorlake_add};
 use crate::focus::{self, Mark};
 use crate::host_text::{self, HostSentence, HostText};
 use crate::hosts::{self, setup};
@@ -72,54 +76,73 @@ use crate::session::{self, ObservingCurrent};
 use crate::settings::{self, RecipeDeparted, RecipeDeparture, RecipeEditor, Section};
 use crate::theme;
 
-/// The route the account is read from, as a failed read names it: here, and by a sandbox's rerun, which reads whether
-/// to ask (`crate::hosts::setup`).
-const ACCOUNT_ROUTE: &str = "GET /api/tensorlake";
-
-/// Read the acknowledged Tensorlake choice at either decision point. Only an affirmative account reply allows a
-/// skip, so an unavailable or failed read requires the question.
-pub(in crate::hosts) fn read_sandbox_skip(
+/// Keep the account route, decoder and diagnostic together. The form and
+/// both skip checks on Re-run use the ordered lane.
+fn read_tensorlake_account(
     cx: &mut App,
-    settle: impl FnOnce(bool, &mut App) + 'static,
-) {
-    let path = match ApiPath::api(&["tensorlake"]) {
-        Ok(path) => path,
-        // A constant path always builds; were it not to, asking is the safe way on.
-        Err(error) => {
-            tracing::debug!(?error, "Tensorlake account read not built");
-            settle(false, cx);
-            return;
-        }
+    settle: impl FnOnce(Result<Settings, HostText>, &mut App) + 'static,
+) -> bool {
+    let Ok(path) = ApiPath::api(&["tensorlake"]) else {
+        return false;
     };
-    let pending = Rc::new(Cell::new(Some(settle)));
-    let answered = Rc::clone(&pending);
-    let sent = crate::operations::read::<Settings>(path, ACCOUNT_ROUTE, cx, move |read, cx| {
-        if let Some(settle) = answered.take() {
-            settle(read.is_ok_and(|account| account.create_without_asking), cx);
-        }
-    });
-    if !sent && let Some(settle) = pending.take() {
-        settle(false, cx);
-    }
+    crate::operations::read(path, "GET /api/tensorlake", cx, settle)
 }
 
-/// What the body says when the account read could not be sent at all.
-const NOT_SENT: &str = "Not connected to the helm — couldn't load Tensorlake settings.";
+impl StandaloneUi {
+    /// Both entry points choose the form here. A new provider needs its own
+    /// account handling before it can offer a host in Add.
+    pub(super) fn form(
+        self,
+        key: OpKey,
+        opener: FocusHandle,
+        seed: Option<EnvironmentSeed>,
+        window: &mut Window,
+        cx: &mut Context<AddHostDialog>,
+    ) -> super::Body {
+        let dialog = cx.weak_entity();
+        match self {
+            Self::Tensorlake => super::Body::Environment(
+                cx.new(|cx| TensorlakeForm::new(self, dialog, key, opener, seed, window, cx)),
+            ),
+        }
+    }
+
+    /// Send the registry ID so a rerun can recover the original binding
+    /// even when the row has no sessions (R-F9GHF, R-HW2HV).
+    pub(in crate::hosts) fn rerun_body(self, host: i64) -> Value {
+        match self {
+            Self::Tensorlake => json!({ "target": { "kind": "tensorlake-host", "host": host } }),
+        }
+    }
+
+    /// Read the acknowledged provider choice at either decision point. Only an affirmative account reply allows a
+    /// skip, so an unavailable or failed read requires the question.
+    pub(in crate::hosts) fn read_skip(
+        self,
+        cx: &mut App,
+        settle: impl FnOnce(bool, &mut App) + 'static,
+    ) {
+        let pending = Rc::new(Cell::new(Some(settle)));
+        let answered = Rc::clone(&pending);
+        let sent = match self {
+            Self::Tensorlake => read_tensorlake_account(cx, move |read, cx| {
+                if let Some(settle) = answered.take() {
+                    settle(read.is_ok_and(|account| account.create_without_asking), cx);
+                }
+            }),
+        };
+        if !sent && let Some(settle) = pending.take() {
+            settle(false, cx);
+        }
+    }
+}
 
 /// The Recipe choice's option that opens the recipe editor rather than choosing a recipe. No recipe can be named this:
 /// the helm's rule allows no underscore in a recipe name (`farhelm_proto::recipes::check_recipe_name`).
 const NEW_RECIPE: &str = "__new__";
 
-/// A compatible recipe with a valid size can proceed even before it has a snapshot.
-const TENSORLAKE: ProviderUi = ProviderUi(ProviderKind::Tensorlake);
 /// A retained choice can outlive the catalog entry it came from.
 const MISSING_RECIPE: &str = "This recipe was removed. Choose another one.";
-
-/// What Continue says on hover: where it leads.
-const CONTINUE_HELP: &str = "Review sandbox size and billing before creating it";
-
-/// What the error line says when the plan arrived after the user moved on since Continue, so no confirmation opens.
-pub(super) const MOVED_ON: &str = "Press Continue again to see the sandbox's size and billing.";
 
 /// Where the account read stands.
 enum Account {
@@ -127,13 +150,17 @@ enum Account {
     Reading,
     /// The read failed, in the helm's words or the app's for an answer it could not read.
     Failed(HostText),
-    /// The account as the helm answered.
-    Read(Settings),
+    /// An account without an API key offers only the link to Settings.
+    MissingKey,
+    /// Back restores only the skip choice acknowledged at opening.
+    /// It cannot authorize a skip on its own (R-2BNDN).
+    Ready { skip_at_open: bool },
 }
 
 /// The Tensorlake sandbox body of one choice of the kind: made each time the user chooses Tensorlake sandbox, or as a
 /// reopened Add host starts on it, and dropped, with its draft, when SSH is chosen again (`Body`).
 pub(super) struct TensorlakeForm {
+    pub(super) ui: StandaloneUi,
     account: Account,
     /// Add host's key, which the probe runs under and the creation continues under.
     key: OpKey,
@@ -173,11 +200,12 @@ pub(super) struct TensorlakeForm {
 impl TensorlakeForm {
     /// The form for `dialog`, opened by `opener`, running under its `key`: empty with the account read started for a
     /// new choice of the kind, or as `seed` left it, without a read, for a reopened Add host.
-    pub(super) fn new(
+    fn new(
+        ui: StandaloneUi,
         dialog: WeakEntity<AddHostDialog>,
         key: OpKey,
         opener: FocusHandle,
-        seed: Option<SandboxSeed>,
+        seed: Option<EnvironmentSeed>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -185,7 +213,7 @@ impl TensorlakeForm {
             Some(seed) => (
                 seed.name,
                 Some(SharedString::from(seed.recipe)),
-                Some(seed.account),
+                Some(seed.skip_at_open),
                 seed.problem,
             ),
             None => (String::new(), None, None, None),
@@ -208,7 +236,10 @@ impl TensorlakeForm {
             }
         });
         let mut form = TensorlakeForm {
-            account: account.map_or(Account::Reading, Account::Read),
+            ui,
+            account: account.map_or(Account::Reading, |skip_at_open| Account::Ready {
+                skip_at_open,
+            }),
             key,
             opener,
             problem,
@@ -231,17 +262,9 @@ impl TensorlakeForm {
         form
     }
 
-    /// The account as read, once it is.
-    fn settings(&self) -> Option<&Settings> {
-        match &self.account {
-            Account::Read(account) => Some(account),
-            Account::Reading | Account::Failed(_) => None,
-        }
-    }
-
     /// Whether the account says an API key is saved, which the form needs before anything else.
-    fn key_saved(&self) -> bool {
-        self.settings().is_some_and(|account| account.api_key_set)
+    pub(super) fn key_saved(&self) -> bool {
+        matches!(self.account, Account::Ready { .. })
     }
 
     /// Name's focus handle, where a reopened Add host starts.
@@ -256,15 +279,11 @@ impl TensorlakeForm {
     /// sent (no UI session, which the dialog does not outlive in practice) shows why, with Retry, rather than loading
     /// for good.
     fn read_account(&mut self, cx: &mut Context<Self>) {
-        // A constant path: it always builds.
-        let Ok(path) = ApiPath::api(&["tensorlake"]) else {
-            return;
-        };
         let form = cx.weak_entity();
-        let sent = crate::operations::read::<Settings>(path, ACCOUNT_ROUTE, cx, move |read, cx| {
+        let sent = read_tensorlake_account(cx, move |read, cx| {
             let _ = form.update(cx, |form, cx| form.account_read(read, cx));
         });
-        let on_screen = matches!(self.account, Account::Read(_));
+        let on_screen = matches!(self.account, Account::MissingKey | Account::Ready { .. });
         if sent {
             if !on_screen {
                 self.account = Account::Reading;
@@ -273,7 +292,8 @@ impl TensorlakeForm {
             // Nothing will answer: keep an account on screen as it is, or say why there is none, with Retry.
             self.returned = None;
             if !on_screen {
-                self.account = Account::Failed(HostText::from_host(NOT_SENT));
+                self.account =
+                    Account::Failed(HostText::from_host(tensorlake_add::ACCOUNT_NOT_SENT));
             }
         }
         cx.notify();
@@ -284,7 +304,10 @@ impl TensorlakeForm {
     fn account_read(&mut self, read: Result<Settings, HostText>, cx: &mut Context<Self>) {
         let had_key = self.key_saved();
         self.account = match read {
-            Ok(settings) => Account::Read(settings),
+            Ok(settings) if settings.api_key_set => Account::Ready {
+                skip_at_open: settings.create_without_asking,
+            },
+            Ok(_) => Account::MissingKey,
             Err(words) => Account::Failed(words),
         };
         let has_key = self.key_saved();
@@ -344,7 +367,7 @@ impl TensorlakeForm {
             RecipeDeparture::Back => {
                 // The helm projects the catalog before replying. Choose only a compatible entry it supplied.
                 if let Some(name) =
-                    saved.filter(|name| Self::recipe_refusal(Some(name), cx).is_none())
+                    saved.filter(|name| self.recipe_refusal(Some(name), cx).is_none())
                 {
                     self.recipe = Some(name.into());
                 }
@@ -374,7 +397,7 @@ impl TensorlakeForm {
         let name = self.name();
         let refused = if name.is_empty() {
             Some("Enter a name for the host".to_owned())
-        } else if let Some(reason) = Self::recipe_refusal(self.recipe.as_deref(), cx) {
+        } else if let Some(reason) = self.recipe_refusal(self.recipe.as_deref(), cx) {
             Some(reason)
         } else {
             hosts::launch_in_flight(cx).then(|| format!("Add host: {}", hosts::LAUNCH_IN_FLIGHT))
@@ -390,7 +413,7 @@ impl TensorlakeForm {
         let Some(operations) = session::current_operations(cx) else {
             return;
         };
-        let command = match probe_command(&name, &recipe) {
+        let command = match self.ui.probe_command(&name, &recipe) {
             Ok(command) => command,
             Err(error) => {
                 tracing::debug!(?error, "Tensorlake probe not built");
@@ -420,30 +443,31 @@ impl TensorlakeForm {
     fn planned(&mut self, settled: &Settled, window: AnyWindowHandle, cx: &mut Context<Self>) {
         self.name.input().set_read_only(false, cx);
         cx.notify();
-        let plan = match read_plan(&settled.outcome) {
+        let plan = match self.ui.read_plan(&settled.outcome) {
             Ok(plan) => plan,
             Err(problem) => {
                 self.problem = Some(problem.sentence(error_line()));
                 return;
             }
         };
-        let (Some(account), Some(recipe)) = (self.settings(), self.recipe.clone()) else {
+        let (Account::Ready { skip_at_open }, Some(recipe)) = (&self.account, self.recipe.clone())
+        else {
             return;
         };
         // A skip enabled while the form was open can't turn Continue into Create.
         // Keep Skipped distinct from Answered for admission (R-2BNDN).
-        let skips = account.create_without_asking && plan.skip_authorized;
+        let skips = *skip_at_open && plan.skip_authorized;
         let mark = self.probe_mark;
         let offer = setup::Offer {
             key: self.key.clone(),
             probe_id: plan.probe_id,
             confirmation: plan.confirmation,
             steps: plan.steps,
-            target: setup::Target::Sandbox(setup::Sandbox {
+            target: setup::Target::Environment(setup::Environment {
                 opener: self.opener.clone(),
                 name: self.name(),
                 recipe: recipe.to_string(),
-                account: account.clone(),
+                skip_at_open: *skip_at_open,
                 creation: plan.creation,
             }),
             // As an SSH plan's: the answer's own mark replaces it, and without asking the plan goes out on the strength
@@ -481,7 +505,7 @@ impl TensorlakeForm {
     }
 
     /// Add host prepares account resources itself. The pushed catalog only needs to establish base compatibility.
-    fn recipe_refusal(name: Option<&str>, cx: &App) -> Option<String> {
+    fn recipe_refusal(&self, name: Option<&str>, cx: &App) -> Option<String> {
         let Some(name) = name else {
             return Some("Choose a recipe".to_owned());
         };
@@ -490,14 +514,14 @@ impl TensorlakeForm {
             .as_ref()
             .and_then(|store| store.read(cx).collections().get::<RecipeView>(name))
         {
-            Some(recipe) => TENSORLAKE.creation_refusal(recipe),
+            Some(recipe) => ProviderUi(self.ui.provider()).creation_refusal(recipe),
             None => Some(MISSING_RECIPE.to_owned()),
         }
     }
 
     /// The draft may retain its recipe name while the catalog changes. Continue uses the current recipe.
     fn can_continue(&self, cx: &App) -> bool {
-        !self.name().is_empty() && Self::recipe_refusal(self.recipe.as_deref(), cx).is_none()
+        !self.name().is_empty() && self.recipe_refusal(self.recipe.as_deref(), cx).is_none()
     }
 
     /// Continue, for Add host's footer in the place of Add: "Checking…" and busy while the probe is out.
@@ -506,7 +530,7 @@ impl TensorlakeForm {
         Button::new(
             "add-tensorlake-continue",
             if busy { "Checking…" } else { "Continue" },
-            HoverHelp::tooltip(CONTINUE_HELP),
+            HoverHelp::tooltip(tensorlake_add::CONTINUE_HELP),
             Role::Button,
         )
         .tier(Tier::Primary)
@@ -547,7 +571,7 @@ impl TensorlakeForm {
         let mut recipe = Select::new(
             "add-tensorlake-recipe",
             "Recipe",
-            HoverHelp::tooltip("Software and machine size for the sandbox"),
+            HoverHelp::tooltip(tensorlake_add::RECIPE_TOOLTIP),
             Role::ComboBox,
         )
         .placeholder("Choose a recipe")
@@ -561,7 +585,7 @@ impl TensorlakeForm {
         .options(recipes.iter().map(|recipe| {
             // A recipe Tensorlake can run says what choosing it does; one it cannot names itself and shows the reason
             // beside its label, since "create the sandbox from" would promise something Continue then refuses.
-            match TENSORLAKE.creation_refusal(recipe) {
+            match ProviderUi(self.ui.provider()).creation_refusal(recipe) {
                 Some(reason) => SelectOption::new(
                     recipe.name.clone(),
                     recipe.name.clone(),
@@ -571,10 +595,7 @@ impl TensorlakeForm {
                 None => SelectOption::new(
                     recipe.name.clone(),
                     recipe.name.clone(),
-                    HoverHelp::tooltip(format!(
-                        "Create the sandbox from the recipe {}",
-                        recipe.name
-                    )),
+                    HoverHelp::tooltip(tensorlake_add::recipe_choice_help(&recipe.name)),
                 ),
             }
         }))
@@ -606,22 +627,14 @@ impl TensorlakeForm {
                     "add-tensorlake-name",
                     self.name.input(),
                     "Name",
-                    HoverHelp::tooltip(
-                        "How this sandbox is labeled in the navigation rail and session list",
-                    ),
+                    HoverHelp::tooltip(tensorlake_add::NAME_TOOLTIP),
                 )
                 .height(px(FIELD_HEIGHT)),
                 palette,
             ),
-            help(
-                "Shown in the navigation rail and session list. In Tensorlake, the sandbox is named farhelm-host-…",
-                palette,
-            ),
+            help(tensorlake_add::NAME_HELP, palette),
             field("Recipe", recipe, palette),
-            help(
-                "What the sandbox runs. New recipe… opens the editor here.",
-                palette,
-            ),
+            help(tensorlake_add::RECIPE_HELP, palette),
         ];
         // The summary quotes an image or snapshot name the recipe's author typed, so it is host text.
         fields.extend(summary.map(|summary| {
@@ -645,17 +658,14 @@ impl TensorlakeForm {
         let form = cx.weak_entity();
         let opener = self.open_settings.clone();
         vec![
-            help(
-                "Save a Tensorlake API key in Settings → Tensorlake before adding a sandbox.",
-                palette,
-            ),
+            help(tensorlake_add::NEED_API_KEY, palette),
             div()
                 .flex()
                 .child(
                     Button::new(
                         "add-tensorlake-open-settings",
-                        "Open Settings → Tensorlake",
-                        HoverHelp::tooltip("Open Tensorlake settings to add your API key"),
+                        tensorlake_add::OPEN_SETTINGS,
+                        HoverHelp::tooltip(tensorlake_add::SETTINGS_HELP),
                         Role::Button,
                     )
                     .tier(Tier::Primary)
@@ -674,16 +684,23 @@ impl TensorlakeForm {
     }
 }
 
-/// `POST /api/hosts/probe` for a new sandbox named `name` from the recipe `recipe`: the helm's free, local plan, kept
-/// under the one-use id it answers with.
-fn probe_command(name: &str, recipe: &str) -> Result<Command, PathError> {
-    Ok(Command::new(
-        Work::Probe,
-        Method::Post,
-        ApiPath::api(&["hosts", "probe"])?,
-        Some(json!({ "target": { "kind": "tensorlake", "name": name, "recipe": recipe } })),
-        "POST /api/hosts/probe",
-    ))
+impl StandaloneUi {
+    /// `POST /api/hosts/probe` for a new sandbox named `name` from the recipe `recipe`: the helm's free, local plan, kept
+    /// under the one-use id it answers with.
+    fn probe_command(self, name: &str, recipe: &str) -> Result<Command, PathError> {
+        let body = match self {
+            Self::Tensorlake => {
+                json!({ "target": { "kind": "tensorlake", "name": name, "recipe": recipe } })
+            }
+        };
+        Ok(Command::new(
+            Work::Probe,
+            Method::Post,
+            ApiPath::api(&["hosts", "probe"])?,
+            Some(body),
+            "POST /api/hosts/probe",
+        ))
+    }
 }
 
 /// A Tensorlake creation plan as the probe answered it: Continue's for a new sandbox, and a sandbox's rerun's
@@ -700,40 +717,50 @@ pub(in crate::hosts) struct Plan {
     pub(in crate::hosts) steps: PlanSteps,
 }
 
-/// Read a Tensorlake probe's reply: the plan, or why there is none to show. A reply of any other kind is the old app's
-/// "did not return a Tensorlake creation plan".
-pub(in crate::hosts) fn read_plan(outcome: &Outcome) -> Result<Plan, Problem> {
-    let body = match outcome {
-        Outcome::Refused(refusal) => return Err(Problem::Helm(refusal.words.clone())),
-        Outcome::Done(body) | Outcome::Accepted(body) => body.as_ref().unwrap_or(&Value::Null),
-    };
-    match ProbeReply::<IgnoredAny>::deserialize(body) {
-        Ok(ProbeReply::TensorlakeProvisionable {
-            probe_id,
-            resources,
-            scope,
-            skip_authorized,
-            confirmation,
-            steps,
-            ..
-        }) => Ok(Plan {
-            probe_id,
-            creation: setup::Creation {
-                resources,
-                disclosure: crate::environment_ui::creation_disclosure(&scope),
-            },
-            skip_authorized,
-            confirmation,
-            steps: *steps,
-        }),
-        Ok(ProbeReply::Discovered { .. })
-        | Ok(ProbeReply::OwnedElsewhere { .. })
-        | Ok(ProbeReply::Manual { .. })
-        | Ok(ProbeReply::Provisionable { .. }) => Err(Problem::App(
-            "The helm did not return a Tensorlake creation plan",
-        )),
-        // The decoder's words quote the reply, so they are host text.
-        Err(error) => Err(Problem::Unreadable(HostText::from_host(error.to_string()))),
+impl StandaloneUi {
+    /// Decode the offer before deciding whether to ask. A reply without a
+    /// usable creation scope cannot authorize a skip either.
+    pub(in crate::hosts) fn read_plan(self, outcome: &Outcome) -> Result<Plan, Problem> {
+        let body = match outcome {
+            Outcome::Refused(refusal) => return Err(Problem::Helm(refusal.words.clone())),
+            Outcome::Done(body) | Outcome::Accepted(body) => body.as_ref().unwrap_or(&Value::Null),
+        };
+        match (self, ProbeReply::<IgnoredAny>::deserialize(body)) {
+            (
+                Self::Tensorlake,
+                Ok(ProbeReply::TensorlakeProvisionable {
+                    probe_id,
+                    scope,
+                    skip_authorized,
+                    confirmation,
+                    steps,
+                    ..
+                }),
+            ) => Ok(Plan {
+                probe_id,
+                creation: setup::Creation {
+                    ui: self,
+                    summary: CreationSummary::new(&scope)
+                        .ok_or(Problem::App(tensorlake_add::EXPECTED_PLAN))?,
+                },
+                skip_authorized,
+                confirmation,
+                steps: *steps,
+            }),
+            (
+                Self::Tensorlake,
+                Ok(
+                    ProbeReply::Discovered { .. }
+                    | ProbeReply::OwnedElsewhere { .. }
+                    | ProbeReply::Manual { .. }
+                    | ProbeReply::Provisionable { .. },
+                ),
+            ) => Err(Problem::App(tensorlake_add::EXPECTED_PLAN)),
+            // The decoder's words quote the reply, so they are host text.
+            (Self::Tensorlake, Err(error)) => {
+                Err(Problem::Unreadable(HostText::from_host(error.to_string())))
+            }
+        }
     }
 }
 
@@ -741,7 +768,7 @@ impl Render for TensorlakeForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let parts = match &self.account {
-            Account::Reading => vec![help("Loading Tensorlake settings…", palette)],
+            Account::Reading => vec![help(tensorlake_add::LOADING_SETTINGS, palette)],
             Account::Failed(words) => {
                 let form = cx.weak_entity();
                 vec![
@@ -755,7 +782,7 @@ impl Render for TensorlakeForm {
                             Button::new(
                                 "add-tensorlake-account-retry",
                                 "Retry",
-                                HoverHelp::tooltip("Try loading Tensorlake settings again"),
+                                HoverHelp::tooltip(tensorlake_add::RETRY_SETTINGS),
                                 Role::Button,
                             )
                             .tier(Tier::Neutral)
@@ -766,8 +793,8 @@ impl Render for TensorlakeForm {
                         .into_any_element(),
                 ]
             }
-            Account::Read(account) if !account.api_key_set => self.no_key(cx),
-            Account::Read(_) => match self.editor.clone() {
+            Account::MissingKey => self.no_key(cx),
+            Account::Ready { .. } => match self.editor.clone() {
                 Some(editor) => vec![editor.into_any_element()],
                 None => self.fields(cx),
             },

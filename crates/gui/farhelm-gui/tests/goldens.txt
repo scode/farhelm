@@ -144,10 +144,10 @@ linux/host-add-tailscale-refusal--dark.png 751c96cacaf2ef6be9434ce4a7d6adbff9d8a
 linux/host-add-tailscale-refusal--light.png 2181b14455f41817946c98f1f8f1f7b6beaaf758
 linux/host-add-takeover--dark.png 503eb8240c8fa2cd62ff6d4f5b0a5e5b229b1d69
 linux/host-add-takeover--light.png d03abfc56c778403834793e5b3dc8e16d87232e0
-linux/host-add-tensorlake-creation--dark.png fdfb9c2f6bd38c3b894e2d633dc8870606736b64
-linux/host-add-tensorlake-creation--light.png e4ba640075826e135fb5df6a21e414966789697b
-linux/host-add-tensorlake-form--dark.png 03b52eed8a426d0a420d310e1b0a0e0f7b0fcda5
-linux/host-add-tensorlake-form--light.png 1b922b8f940c8c6e1024362b4da0f36ff78399ee
+linux/host-add-tensorlake-creation--dark.png 92692f4f74ef2317e75cf7882a66d3e6dfd645f1
+linux/host-add-tensorlake-creation--light.png 64f4ccde51813ede2d9822da176b6317c966bdd5
+linux/host-add-tensorlake-form--dark.png b4b95a500e9c303baa79bb894dcf1f11e80b92ec
+linux/host-add-tensorlake-form--light.png 0d1d5aadbef09d1aaf4c00bd71d6caf5d42391ac
 linux/host-add-tensorlake-recipe-editor--dark.png 5418d67c9d3995f64f9e61c1d515edd328c662f5
 linux/host-add-tensorlake-recipe-editor--light.png e863ed12c5de74229066a6f1355721cc5192ab7b
 linux/host-filter-empty--dark.png 8e10ac4c78c1be230f29f076ef516ad8044dc586

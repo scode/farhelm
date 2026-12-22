@@ -13,6 +13,7 @@ use super::super::{
 use super::*;
 use crate::environment::EnvironmentProvider as _;
 use crate::environment::recipes::Recipe as StoredRecipe;
+use crate::environment::tensorlake_creation::{PREPARATION_EXPLANATION, setup_disclosure};
 use crate::store::{NewHostEntry, NewTensorlakeHost};
 #[cfg(test)]
 use crate::tensorlake::api::{CreateSandbox, Resources};
@@ -51,22 +52,26 @@ struct CreationProgress<'a> {
     step_index: usize,
 }
 
+/// Setup and session launches share this progress id even when the provider
+/// prepares a container image. The visible wording comes from the provider.
+const PREPARATION_STEP: &str = "prepare-snapshot";
+
 /// Preparation can join a job without doing any work. Reveal its extra step
 /// only after the provider reports that renewal or a software build is needed.
 struct SessionPreparation<'a> {
     service: &'a ProvisioningService,
     host: HostId,
     visible: std::sync::atomic::AtomicBool,
-    /// The provider's name for the step ([`crate::environment::LaunchStepNames`]),
-    /// fixed when the launch was admitted like the run's other step names.
+    /// The provider's wording is fixed at admission, even though this
+    /// step can appear later than the others.
     name: String,
+    explanation: &'static str,
 }
 
 #[async_trait::async_trait]
 impl crate::environment::PreparationProgress for SessionPreparation<'_> {
     async fn needed(&self) {
         if !self.visible.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            let step = preparation_step();
             if let Some(run) = self.service.memory.lock().await.runs.get_mut(&self.host) {
                 // The pill shows the first running step. Publish the handoff as one progress update.
                 run.steps[0].status = StepStatus::Completed;
@@ -74,10 +79,10 @@ impl crate::environment::PreparationProgress for SessionPreparation<'_> {
                 run.steps.insert(
                     1,
                     StepView {
-                        step: step.id,
+                        step: PREPARATION_STEP.into(),
                         name: self.name.clone(),
-                        paths: step.paths,
-                        explanation: step.explanation,
+                        paths: vec![],
+                        explanation: Some(self.explanation.into()),
                         status: StepStatus::Running,
                         message: None,
                     },
@@ -242,11 +247,6 @@ fn steps(
     })
 }
 
-/// The policy is durable step text: phase progress must not replace the
-/// explanation while the user is waiting for the first preparation.
-const PREPARATION_EXPLANATION: &str =
-    "Only the first time, and then at most once every 24 hours or after Farhelm updates.";
-
 /// Describe the cold-clone path without promising an installation per host.
 /// Existing sandboxes retain the ordinary setup plan instead; recovery can
 /// select that plan once its ownership lookup establishes what already exists.
@@ -292,7 +292,7 @@ fn prepared_host_steps(
 /// expired after the free probe, without losing the completed build step.
 fn preparation_step() -> PlanStep {
     PlanStep {
-        id: "prepare-snapshot".into(),
+        id: PREPARATION_STEP.into(),
         name: "Prepare snapshot".into(),
         paths: vec![],
         explanation: Some(PREPARATION_EXPLANATION.into()),
@@ -654,7 +654,7 @@ impl ProvisioningService {
         recipe: &StoredRecipe,
         place: farhelm_proto::Place,
         binding: crate::environment::EnvironmentBinding,
-        preparing: String,
+        preparing: (String, &'static str),
         index: &mut usize,
     ) -> anyhow::Result<()> {
         // The new environment's own host row, which its binding was read from.
@@ -669,7 +669,8 @@ impl ProvisioningService {
             service: self,
             host,
             visible: false.into(),
-            name: preparing,
+            name: preparing.0,
+            explanation: preparing.1,
         };
         let selected = match provider
             .ensure_prepared(
@@ -938,27 +939,7 @@ impl ProvisioningService {
                 recorded_sandbox,
             )
         }?;
-        let (owner, work) =
-            crate::environment::tensorlake_creation::setup_disclosure(&scope, resources);
-        let confirmation = format!(
-            "{}\n{owner} · Recipe: {recipe_name}\n{}\n{work}\nThis sandbox bills while running. See https://www.tensorlake.ai/pricing. \
-             While Farhelm is connected, it suspends idle sandboxes after {} minutes by default. \
-             You can change the delay or turn auto-suspend off in Settings → Hosts. After Farhelm disconnects, \
-             Tensorlake suspends idle sandbox sessions after 30 minutes and idle Tensorlake hosts on Usage Credits \
-             after 24 hours. Snapshot storage still bills while suspended, and Farhelm never resumes a sandbox on \
-             its own.",
-            steps.lead,
-            steps
-                .steps
-                .iter()
-                .map(|s| match &s.explanation {
-                    Some(explanation) => format!("{}\n  {explanation}", s.name),
-                    None => s.name.clone(),
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-            farhelm_proto::DEFAULT_IDLE_AUTO_SUSPEND_MINUTES,
-        );
+        let confirmation = setup_disclosure(&scope, resources, &steps);
         let probe_id = uuid::Uuid::new_v4().to_string();
         let response = ProbeResponse::TensorlakeProvisionable {
             probe_id: probe_id.clone(),

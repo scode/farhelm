@@ -41,9 +41,10 @@
 //!   the user moved on ([`RERUN_MOVED_ON`]) show under the row, the operation store's record under the host's key, as
 //!   does a refused submission: the host already has a row, so nothing reopens. The refusal and the manual setup, and a
 //!   refused submission, also warn the host's rail avatar while Hosts is closed ([`super::status::failed`]). A
-//!   Tensorlake sandbox's rerun instead asks the helm to plan creating the sandbox the host names again
-//!   (`tensorlake-host`), and its plan opens the sandbox's creation question below, titled with the host's name and
-//!   drawn with its mark, without Back, since there is no form to go back to; whether it asks is Tensorlake's own
+//!   Tensorlake rerun asks the helm to recover the host by its registry ID. The helm decides whether it needs a new
+//!   sandbox and supplies the stored ownership in either case. Re-run discloses possible key generation in the menu
+//!   since even a skipped confirmation starts with that probe. The question has the row's name and mark and no Back.
+//!   The setting that controls it is Tensorlake's own
 //!   "Create Tensorlake sandboxes without asking". The account must allow skipping both at the press and when the
 //!   plan arrives. A failed account read requires the question.
 //! - **During a launch.** A submission and a rerun refuse to start while a session launch is in flight
@@ -54,10 +55,11 @@
 //!   leaves the preference off: it is saved only when no launch holds the setup back. The old app held all of this back
 //!   behind its one page-wide token for launches and host registry changes; here each side refuses its own action
 //!   (decided by the migration's orchestrator on 2026-11-14).
-//! - **A Tensorlake sandbox's creation confirmation** ([`Target::Sandbox`]) is the same kind of question, asked by Add
+//! - **A Tensorlake sandbox's creation confirmation** ([`Target::Environment`]) is the same kind of question, asked by Add
 //!   host's Tensorlake sandbox form when Continue's plan arrives ([`confirm`]): "Create Tensorlake sandbox · <name>",
-//!   the size it bills for, the helm's plan with Copy plan, and the billing callout with its link to Tensorlake's
-//!   pricing ([`SandboxPlanBody`]). Its answers are the old dialog's, in its order: Cancel, Back and Create sandbox,
+//!   the confirmed size and the helm's plan with Copy plan. [`CreationPlanBody`] uses the same [`CreationSummary`]
+//!   as New sandbox for the recipe, possible work, billing, suspension and deletion responsibility.
+//!   Its answers are Cancel, Back and Create sandbox,
 //!   where focus starts. Back reopens Add host on the Tensorlake sandbox kind with the name and recipe as they were and
 //!   focus in Name, and Continue then asks for a new plan: a plan is for the name and recipe it was made for. Create
 //!   sandbox is submitted as Set up is ([`submit_plan`]), under Add host's key: it refuses while a session launch is in
@@ -71,8 +73,6 @@ pub(crate) mod tests;
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
 use farhelm_proto::provisioning::{AddRequest, PlanSteps, SetupConsent};
-use farhelm_proto::recipes::RecipeSize;
-use farhelm_proto::tensorlake::Settings;
 use farhelm_proto::ui_channel::{HostView, PREFERENCES_KEY, Preferences};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, EntityId, FocusHandle,
@@ -89,6 +89,7 @@ use super::offers::{HostKind, SetupRerun};
 use super::setup_sign_in;
 use crate::assets;
 use crate::components::{Button, HoverHelp, Role, Tier, copy_button, with_hover_help};
+use crate::environment_ui::{CreationSummary, StandaloneUi};
 use crate::focus::{self, Mark};
 use crate::host_text::{self, HostSentence, HostText};
 use crate::layers;
@@ -179,7 +180,7 @@ pub(crate) enum Target {
     },
     /// A Tensorlake sandbox Add host is creating ([`confirm`]'s sandbox question): what Back and a refusal reopen Add
     /// host with.
-    Sandbox(Sandbox),
+    Environment(Environment),
 }
 
 impl Target {
@@ -188,22 +189,21 @@ impl Target {
     fn is_from_agent(&self) -> bool {
         match self {
             Target::New { from_agent, .. } => *from_agent,
-            Target::Registered { .. } | Target::Sandbox(_) => false,
+            Target::Registered { .. } | Target::Environment(_) => false,
         }
     }
 }
 
 /// A Tensorlake sandbox's creation, as its confirmation shows it and Back or a refusal reopens Add host with it.
 #[derive(Clone)]
-pub(crate) struct Sandbox {
+pub(crate) struct Environment {
     /// The control that opened Add host, which gets focus back.
     pub(crate) opener: FocusHandle,
     /// The host's name and the recipe's name, as Continue sent them.
     pub(crate) name: String,
     pub(crate) recipe: String,
-    /// The Tensorlake account as the form had read it: a reopened Add host shows Name and Recipe from it at once, with
-    /// focus in Name, rather than reading it again first.
-    pub(crate) account: Settings,
+    /// A reopened form must retain the skip decision from its first account read.
+    pub(crate) skip_at_open: bool,
     /// What this particular Add may bill for, even if the catalog changes.
     pub(crate) creation: Creation,
 }
@@ -212,38 +212,18 @@ pub(crate) struct Sandbox {
 /// The step list alone can't tell us what may be billed if a snapshot expires.
 #[derive(Clone)]
 pub(crate) struct Creation {
-    pub(crate) resources: RecipeSize,
-    pub(crate) disclosure: String,
+    pub(crate) ui: StandaloneUi,
+    pub(crate) summary: CreationSummary,
 }
 
-/// A sandbox creation question's title, "Create Tensorlake sandbox · <name>" with the name as host text, and its
-/// summary, the size `size` the plan bills for: Add host's new sandbox ([`Sandbox`]) and a sandbox's rerun alike.
-fn creation_heading(name: &HostText, size: &RecipeSize) -> (HostSentence, String) {
-    let title = HostSentence::new("sandbox-title")
-        .text("Create Tensorlake sandbox · ")
-        .host(name);
-    let summary = format!(
-        "{} CPUs · {} GB memory · {} GB disk",
-        size.cpus, size.memory_gb, size.disk_gb
-    );
-    (title, summary)
-}
-
-impl Sandbox {
-    /// The creation question's title and summary ([`creation_heading`]).
-    fn heading(&self) -> (HostSentence, String) {
-        creation_heading(
-            &HostText::from_host(self.name.as_str()),
-            &self.creation.resources,
-        )
-    }
-
+impl Environment {
     /// Add host's seed for this sandbox, with `problem` in its error line.
-    fn seed(&self, problem: Option<HostSentence>) -> add::SandboxSeed {
-        add::SandboxSeed {
+    fn seed(&self, problem: Option<HostSentence>) -> add::EnvironmentSeed {
+        add::EnvironmentSeed {
             name: self.name.clone(),
             recipe: self.recipe.clone(),
-            account: self.account.clone(),
+            ui: self.creation.ui,
+            skip_at_open: self.skip_at_open,
             problem,
         }
     }
@@ -264,19 +244,17 @@ pub(crate) fn asks_first(cx: &App) -> bool {
 }
 
 /// Ask the setup confirmation for `offer` over everything else in `window`, unless the user moved on since its mark: a
-/// Tensorlake sandbox's creation confirmation for [`Target::Sandbox`] and for a sandbox's rerun ([`confirm_sandbox`]),
+/// Tensorlake sandbox's creation confirmation for [`Target::Environment`] and for a sandbox's rerun ([`confirm_creation`]),
 /// the setup confirmation otherwise.
 pub(crate) fn confirm(offer: Offer, window: &mut Window, cx: &mut App) {
     let mark = offer.mark;
     let from_agent = offer.target.is_from_agent();
     let (name, (icon, color)) = match &offer.target {
-        Target::Sandbox(sandbox) => {
-            let heading = sandbox.heading();
-            let disclosure = sandbox.creation.disclosure.clone();
-            confirm_sandbox(
-                heading,
-                disclosure,
-                (HostIcon::Cloud, HostColor::Default),
+        Target::Environment(sandbox) => {
+            confirm_creation(
+                HostText::from_host(sandbox.name.as_str()),
+                sandbox.creation.clone(),
+                (sandbox.creation.ui.icon(), HostColor::Default),
                 offer,
                 window,
                 cx,
@@ -290,11 +268,10 @@ pub(crate) fn confirm(offer: Offer, window: &mut Window, cx: &mut App) {
             creates: Some(creation),
             ..
         } => {
-            let (heading, tile) = (creation_heading(name, &creation.resources), (*icon, *color));
-            confirm_sandbox(
-                heading,
-                creation.disclosure.clone(),
-                tile,
+            confirm_creation(
+                name.clone(),
+                creation.clone(),
+                (*icon, *color),
                 offer,
                 window,
                 cx,
@@ -383,48 +360,44 @@ pub(crate) fn confirm(offer: Offer, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// A Tensorlake sandbox's creation confirmation for `offer` (the module docs), under its `(title, summary)`
-/// ([`creation_heading`]) and with its `(icon, color)` in the tile: asked over everything else in `window` through the
-/// offer's mark, the mark of the Continue or the Re-run that asked for the plan. Back is offered only for Add host's
-/// new sandbox, which it goes back to; a rerun's question has no form to go back to, as the old one had none.
-fn confirm_sandbox(
-    (title, summary): (HostSentence, String),
-    disclosure: String,
+/// Add has closed by the time this centered prompt opens. Only Add can go
+/// Back. A rerun takes its title from the existing row and its billing and
+/// deletion rules from the helm's offer, including for a session-owned host.
+fn confirm_creation(
+    name: HostText,
+    Creation { ui, summary }: Creation,
     (icon, color): (HostIcon, HostColor),
     offer: Offer,
     window: &mut Window,
     cx: &mut App,
 ) {
     let mark = offer.mark;
-    let back = matches!(offer.target, Target::Sandbox(_));
+    let back = matches!(offer.target, Target::Environment(_));
+    let title = HostSentence::new("sandbox-title")
+        .text(ui.create_title())
+        .host(&name);
     let create = Answer::new(
-        "Create sandbox",
-        HoverHelp::tooltip("Create this sandbox using the plan above"),
+        ui.create_label(),
+        HoverHelp::tooltip(ui.create_help()),
         Tier::Primary,
     );
     let question = Question::new(title, create, offer)
-        .summary(summary)
+        .summary(summary.size.clone())
         .cancel_answer(Answer::new(
             "Cancel",
-            HoverHelp::tooltip("Close without creating a sandbox"),
+            HoverHelp::tooltip(ui.cancel_help()),
             Tier::Neutral,
         ));
     let question = if back {
         question.alternative(
-            Answer::new(
-                "Back",
-                HoverHelp::tooltip(
-                    "Go back to the host's name and recipe without creating a sandbox",
-                ),
-                Tier::Neutral,
-            ),
+            Answer::new("Back", HoverHelp::tooltip(ui.back_help()), Tier::Neutral),
             |offer, window, cx| {
                 // Back gives up the plan: Add host returns with the name and recipe, and Continue asks again.
-                let Target::Sandbox(sandbox) = &offer.target else {
+                let Target::Environment(sandbox) = &offer.target else {
                     return;
                 };
                 let mark = Mark::take(cx);
-                add::reopen_sandbox(&sandbox.opener, &mark, sandbox.seed(None), window, cx);
+                add::reopen_environment(&sandbox.opener, &mark, sandbox.seed(None), window, cx);
             },
         )
     } else {
@@ -434,7 +407,11 @@ fn confirm_sandbox(
         .body(move |offer: &Offer, _, cx| {
             let plan = PlanBody::new(&offer.confirmation, &offer.steps);
             let plan = cx.new(|_| plan);
-            cx.new(|_| SandboxPlanBody { plan, disclosure })
+            cx.new(|_| CreationPlanBody {
+                plan,
+                name,
+                summary,
+            })
         })
         .tile(move |_, cx| host_mark(icon, color, px(24.), theme::palette(cx)))
         .width(px(WIDTH))
@@ -461,57 +438,32 @@ fn confirm_sandbox(
     );
 }
 
-/// The billing callout's link (`.tensorlake-billing a`), the old callout's.
-const PRICING_URL: &str = "https://www.tensorlake.ai/pricing";
-
 /// `.tensorlake-billing`'s line height: 1.6 at its 13 pixels.
 const BILLING_LINE: f32 = 20.8;
 
-/// Keep this in sync with Copy plan in the helm's tensorlake_add.rs. A rerun can be for either kind of
-/// sandbox, and Settings changes only Farhelm's timer (R-AM9XZ).
-pub(crate) const USAGE_CREDITS_NOTE: &str = "While Farhelm is connected, it suspends idle sandboxes after 30 minutes \
-    by default. You can change the delay or turn auto-suspend off in Settings → Hosts. After Farhelm disconnects, \
-    Tensorlake suspends idle sandbox sessions after 30 minutes and idle Tensorlake hosts on Usage Credits after \
-    24 hours. Snapshot storage still bills while suspended, and Farhelm never resumes a sandbox on its own.";
-
-/// The Tensorlake sandbox's creation confirmation's body: the helm's plan with Copy plan, then the billing callout
-/// (`.tensorlake-billing`), the old `SetupPlanConfirmation`'s Tensorlake branch. Built once from the frozen plan.
-struct SandboxPlanBody {
-    disclosure: String,
+/// The numbered plan and the single billing callout share one frozen offer.
+/// Copy plan still copies the helm's original text, including its disclosures.
+struct CreationPlanBody {
+    name: HostText,
+    summary: CreationSummary,
     plan: Entity<PlanBody>,
 }
 
-impl Render for SandboxPlanBody {
+impl Render for CreationPlanBody {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
-        // GPUI has no inline flow for a control inside a paragraph, so the first sentence and the pricing link
-        // share a row that wraps the link when it needs a line of its own. The two timeouts share a paragraph
-        // below them, as wide as the callout.
-        // It must not be a third item of that row: a text item in a wrapping row is never narrower than its whole
-        // text, so a sentence longer than the callout ran off its right edge, led by the space that had separated it
-        // from the link.
-        let lead = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .child(gpui::text!(
-                id = "sandbox-billing-lead",
-                "This sandbox bills while running. "
-            ))
-            .child(
-                Button::new(
-                    "sandbox-pricing",
-                    "Tensorlake pricing",
-                    HoverHelp::tooltip("Open Tensorlake's pricing page in your browser"),
-                    Role::Link,
-                )
-                .tier(Tier::Link)
-                .on_click(|_, _, cx| cx.open_url(PRICING_URL)),
-            );
-        let usage_credits = div()
-            .w_full()
-            .min_w_0()
-            .child(gpui::text!(id = "sandbox-usage-note", USAGE_CREDITS_NOTE));
+        // Full-width paragraphs wrap even in a narrow window. A pricing link
+        // in the same flex row would force the warning to its unwrapped width.
+        let summary = &self.summary;
+        let url = summary.link_url;
+        let pricing = Button::new(
+            "sandbox-pricing",
+            summary.link_label,
+            HoverHelp::tooltip(summary.link_help),
+            Role::Link,
+        )
+        .tier(Tier::Link)
+        .on_click(move |_, _, cx| cx.open_url(url));
         let billing = div()
             .debug_selector(|| "sandbox-billing".to_owned())
             .flex()
@@ -525,16 +477,31 @@ impl Render for SandboxPlanBody {
             .text_size(metrics::TEXT_MD)
             .line_height(px(BILLING_LINE))
             .text_color(theme::color(palette.fg_0))
-            .child(lead)
+            .gap(px(4.))
+            .child(
+                HostSentence::new("sandbox-recipe")
+                    .text("Recipe: ")
+                    .host(&HostText::from_host(summary.recipe.as_str())),
+            )
             .child(div().w_full().min_w_0().child(gpui::text!(
                 id = "sandbox-creation-scope",
-                self.disclosure.clone()
+                summary.work.clone()
             )))
-            .child(usage_credits);
+            .child(div().w_full().min_w_0().child(gpui::text!(
+                id = "sandbox-usage-note",
+                summary.consequence.clone()
+            )))
+            .child(div().flex().child(pricing));
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
+            // The title may be cut short. The full name must stay reachable.
+            .child(
+                HostSentence::new("setup-name")
+                    .text("Host: ")
+                    .host(&self.name),
+            )
             .child(self.plan.clone())
             .child(billing)
     }
@@ -590,7 +557,7 @@ pub(super) fn submit_plan(
     };
     let key = offer.key.clone();
     let new = match offer.target {
-        Target::New { .. } | Target::Sandbox(_) => true,
+        Target::New { .. } | Target::Environment(_) => true,
         Target::Registered { .. } => false,
     };
     let adding_ssh_host = matches!(offer.target, Target::New { .. });
@@ -605,7 +572,7 @@ pub(super) fn submit_plan(
                 && !reopen_new(&offer, add::error_line().host(&refusal.words), window, cx)
             {
                 match &offer.target {
-                    Target::New { .. } | Target::Sandbox(_) => {
+                    Target::New { .. } | Target::Environment(_) => {
                         show(cx, |lines| lines.setup = Some(offer.key.clone()))
                     }
                     Target::Registered { host, .. } => {
@@ -658,10 +625,10 @@ fn reopen_new(offer: &Offer, problem: HostSentence, window: AnyWindowHandle, cx:
             })
             .unwrap_or(false),
         // A sandbox's Add host reopens on the Tensorlake sandbox kind, with its name and recipe.
-        Target::Sandbox(sandbox) => window
+        Target::Environment(sandbox) => window
             .update(cx, |_, window, cx| {
                 let seed = sandbox.seed(Some(problem));
-                add::reopen_sandbox(&sandbox.opener, &offer.mark, seed, window, cx).is_some()
+                add::reopen_environment(&sandbox.opener, &offer.mark, seed, window, cx).is_some()
             })
             .unwrap_or(false),
         Target::Registered { .. } => false,
@@ -680,7 +647,7 @@ fn reopen_new(offer: &Offer, problem: HostSentence, window: AnyWindowHandle, cx:
 /// without asking, is queued before this, so the reopened dialog is not closed with it.
 fn refuse_during_launch(offer: Offer, window: AnyWindowHandle, cx: &mut App) {
     let line = match &offer.target {
-        Target::New { .. } | Target::Sandbox(_) => {
+        Target::New { .. } | Target::Environment(_) => {
             not_started_line().text(format!("Add host: {}", super::LAUNCH_IN_FLIGHT))
         }
         Target::Registered { name, .. } => not_started_line()
@@ -751,7 +718,7 @@ pub(super) fn not_started(line: HostSentence, cx: &mut App) {
 }
 
 /// `POST /api/hosts/probe` for a registered host's setup rerun. SSH pins the entry and destination shown at the
-/// click across sign-in and replay. Tensorlake names the registry id so the helm plans to recreate that sandbox.
+/// click across sign-in and replay. Environment recovery uses the host's recorded binding.
 pub(crate) fn rerun_command(host: &HostView, how: SetupRerun) -> Result<Command, PathError> {
     let body = match how {
         SetupRerun::Ssh => json!({
@@ -759,9 +726,7 @@ pub(crate) fn rerun_command(host: &HostView, how: SetupRerun) -> Result<Command,
             "remote_farhelm": host.remote_farhelm,
             "remote_state_dir": host.remote_state_dir,
         }),
-        SetupRerun::Tensorlake => {
-            json!({ "target": { "kind": "tensorlake-host", "host": host.id } })
-        }
+        SetupRerun::Environment(ui) => ui.rerun_body(host.id),
     };
     Ok(Command::new(
         Work::Probe,
@@ -776,7 +741,7 @@ pub(crate) fn rerun_command(host: &HostView, how: SetupRerun) -> Result<Command,
 /// the host under its own key as its kind says ([`HostKind::setup_rerun`]), and go on from the plan as the module docs
 /// say. SSH asks if the choice in the pressed frame requires it or the user restores confirmation while the probe is
 /// out. Tensorlake uses its own creation question ("Create Tensorlake sandbox · <name>", with no Back) and requires
-/// an acknowledged skip preference both at the press and when the plan arrives ([`add::read_sandbox_skip`]). Sends
+/// an acknowledged skip preference both at the press and when the plan arrives ([`StandaloneUi::read_skip`]). Sends
 /// nothing for a kind with no rerun, an SSH host with no destination, or while work on the host is out. While a session
 /// launch is in flight ([`super::launch_in_flight`]) it sends nothing either, and says so on the Hosts panel's line:
 /// "Re-run <host>: not started, …" ([`not_started`]).
@@ -816,11 +781,11 @@ pub(crate) fn rerun(
     let skips_at_press = Rc::new(Cell::new(false));
     match how {
         SetupRerun::Ssh => {}
-        SetupRerun::Tensorlake => {
+        SetupRerun::Environment(ui) => {
             // Both commands use the ordered lane. Keep the choice at the press even if the user
             // changes the setting before the probe or the second account read.
             let skips_at_press = Rc::clone(&skips_at_press);
-            add::read_sandbox_skip(cx, move |skips, _| skips_at_press.set(skips));
+            ui.read_skip(cx, move |skips, _| skips_at_press.set(skips));
         }
     }
     let started = setup_sign_in::plan(key, command, mark, handle, cx, move |result, mark, cx| {
@@ -862,12 +827,12 @@ pub(crate) fn rerun(
                     asks_before_setup || asks_first(cx),
                 )),
             },
-            SetupRerun::Tensorlake => match add::read_plan(&settled.outcome) {
+            SetupRerun::Environment(ui) => match ui.read_plan(&settled.outcome) {
                 Ok(plan) => {
                     let creates = Some(plan.creation);
                     let offer = offer(plan.probe_id, plan.confirmation, plan.steps, creates);
-                    add::read_sandbox_skip(cx, move |skips_now, cx| {
-                        settle_sandbox_rerun(
+                    ui.read_skip(cx, move |skips_now, cx| {
+                        settle_creation_rerun(
                             offer,
                             skips_at_press.get() && plan.skip_authorized && skips_now,
                             handle,
@@ -924,7 +889,7 @@ fn note_rerun(probed: &OpKey, problem: HostText, cx: &mut App) {
 }
 
 /// The creation question still belongs to the Re-run press. If the user has moved on, the host row tells them to rerun.
-fn settle_sandbox_rerun(offer: Offer, skips: bool, window: AnyWindowHandle, cx: &mut App) {
+fn settle_creation_rerun(offer: Offer, skips: bool, window: AnyWindowHandle, cx: &mut App) {
     if skips {
         submit_plan(offer, Some(SetupConsent::Skipped), window, cx);
         return;

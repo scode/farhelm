@@ -89,7 +89,7 @@ fn choose_tensorlake(cx: &mut VisualTestContext, helm: &mut FakeHelm) -> u64 {
 fn sandbox_form(cx: &App) -> gpui::Entity<super::TensorlakeForm> {
     let dialog = crate::layers::last_opened::<super::AddHostDialog>(cx).expect("a dialog is open");
     match &dialog.read(cx).body {
-        super::Body::Tensorlake(form) => form.clone(),
+        super::Body::Environment(form) => form.clone(),
         super::Body::Ssh => panic!("the sandbox kind is shown"),
     }
 }
@@ -784,8 +784,8 @@ fn sandbox_fields_open(cx: &mut VisualTestContext) -> bool {
 ///
 /// Specified: Continue is unavailable until Name and Recipe are both set; it then sends one `POST /api/hosts/probe`
 /// for the Tensorlake target with the name and recipe, reading "Checking…" meanwhile. The plan closes Add host and
-/// opens "Create Tensorlake sandbox · gpubox" with the size it bills for ("2 CPUs · 4 GB memory · 20 GB disk"), the
-/// helm's steps, Copy plan and the billing callout with its pricing link; the answers read Cancel, Back and Create
+/// opens "Create Tensorlake sandbox · gpubox" with the recipe, size, helm's steps, Copy plan and the billing
+/// callout with its pricing link. The answers read Cancel, Back and Create
 /// sandbox in that order, focus is on Create sandbox, and nothing else is sent.
 #[gpui::test]
 fn continue_asks_for_the_plan_and_the_question_shows_its_size_steps_and_billing(
@@ -812,6 +812,7 @@ fn continue_asks_for_the_plan_and_the_question_shows_its_size_steps_and_billing(
     click(cx, "add-tensorlake-recipe-option-rust-dev");
     assert_eq!(pressable(cx, "add-tensorlake-continue"), Some(true));
 
+    assert_key_note(cx);
     let (probe, body) = continue_to_probe(cx, &mut helm);
     assert_eq!(
         body,
@@ -830,14 +831,17 @@ fn continue_asks_for_the_plan_and_the_question_shows_its_size_steps_and_billing(
     assert!(!drawn(cx, "add-tensorlake-name"), "Add host closed");
     for words in [
         "2 CPUs · 4 GB memory · 20 GB disk",
-        "Recipe rust-dev for a Tensorlake host",
+        "Recipe:",
+        "rust-dev",
         "build a missing snapshot",
         "prepare a snapshot",
         "up to 20 GB disk",
         "Create a Tensorlake sandbox",
         "Create the sandbox",
         "Copy plan",
-        "This sandbox bills while running.",
+        "bills while running",
+        "24 hours without a Farhelm connection",
+        "This sandbox stays until you delete it in Hosts",
         "Tensorlake pricing",
         "Farhelm never resumes a sandbox on its own.",
     ] {
@@ -955,19 +959,24 @@ fn the_usage_credits_sentence_wraps_inside_the_billing_callout() {
         let (mut helm, cx) = filled_form(cx, false, Vec::new());
         confirm_plan(cx, &mut helm, "probe-1");
         let billing = crate::test_support::bounds(cx, "sandbox-billing");
-        let note = crate::hosts::setup::USAGE_CREDITS_NOTE;
+        let nodes = frame(cx);
+        let note = nodes
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some("sandbox-usage-note"))
+            .and_then(|node| node.value.as_deref())
+            .expect("the full billing note is accessible");
         let default = farhelm_proto::DEFAULT_IDLE_AUTO_SUSPEND_MINUTES;
         assert!(
             note.contains(&format!("{default} minutes by default"))
                 && note.contains("Settings → Hosts")
         );
-        assert!(note.contains(
-            "After Farhelm disconnects, Tensorlake suspends idle sandbox sessions after 30 minutes"
-        ));
-        assert!(note.contains("idle Tensorlake hosts on Usage Credits after 24 hours"));
-        assert!(note.contains("Snapshot storage still bills while suspended"));
+        assert!(note.contains("Usage Credits"));
+        assert!(note.contains("24 hours without a Farhelm connection"));
+        assert!(!note.contains("30 minutes without a Farhelm connection"));
+        assert!(note.contains("storage bills while suspended"));
+        assert!(note.contains("This sandbox stays until you delete it in Hosts"));
+        assert!(note.contains("bills while running"));
         assert!(note.contains("Farhelm never resumes a sandbox on its own."));
-        let nodes = frame(cx);
         // Even a plan with only a Create step can require billed snapshot work later.
         let scope = nodes
             .iter()
@@ -975,30 +984,16 @@ fn the_usage_credits_sentence_wraps_inside_the_billing_callout() {
             .and_then(|node| node.value.as_deref())
             .expect("the billing disclosure is accessible");
         for words in [
-            "Recipe rust-dev for a Tensorlake host",
+            "billed temporary sandboxes",
             "build a missing snapshot",
             "prepare a snapshot",
             "up to 20 GB disk",
         ] {
             assert!(scope.contains(words), "{words:?} missing from {scope:?}");
         }
-        // GPUI exposes a text element's words as its accessible value. Bare strings paint identically.
-        for (id, words) in [
-            ("sandbox-billing-lead", "This sandbox bills while running."),
-            ("sandbox-usage-note", note),
-        ] {
-            let text = nodes
-                .iter()
-                .find(|node| node.element_id.as_deref() == Some(id));
-            assert_eq!(
-                text.and_then(|node| node.value.as_deref()).map(str::trim),
-                Some(words),
-                "{id}"
-            );
-        }
-        let painted: Vec<gpui::DriverText> = nodes
-            .into_iter()
-            .flat_map(|node| node.texts)
+        let painted: Vec<_> = nodes
+            .iter()
+            .flat_map(|node| &node.texts)
             .filter(|text| text.text.contains("Usage Credits"))
             .collect();
         let [sentence] = painted.as_slice() else {
@@ -1024,13 +1019,65 @@ fn the_usage_credits_sentence_wraps_inside_the_billing_callout() {
     });
 }
 
+/// The summary and numbered steps can outgrow a short window. Check that the answers stay on screen
+/// and Tab reaches Copy plan. Copy must preserve the helm's text, including its trailing newline,
+/// without answering the billing question.
+#[test]
+fn the_smallest_window_keeps_copy_plan_and_the_answers_reachable() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx) = filled_form(cx, false, Vec::new());
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        assert_key_note(cx);
+        let note = frame(cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some("add-host-footer-note"))
+            .expect("key disclosure before Continue");
+        assert_eq!(
+            note.visible_bounds, note.bounds,
+            "the warning fits above or beside Continue"
+        );
+        let (probe, _) = continue_to_probe(cx, &mut helm);
+        let mut offer = plan("probe-copy");
+        let raw = "Recipe rust-dev\n\n1. Create the sandbox\n   Billed work may be needed.\n";
+        offer["confirmation"] = json!(raw);
+        helm.reply(probe, 200, Some(offer));
+        settle(cx);
+        let viewport = gpui::Bounds::new(
+            gpui::point(gpui::px(0.), gpui::px(0.)),
+            crate::bootstrap::MIN_WINDOW_SIZE,
+        );
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        for id in ["prompt-cancel", "prompt-alternative-0", "prompt-confirm"] {
+            let at = crate::test_support::bounds(cx, id);
+            assert!(at.is_contained_within(&viewport), "{id} at {at:?}");
+        }
+        for _ in 0..10 {
+            keys(cx, "tab");
+            if focus_in(cx, "setup-copy-plan") {
+                break;
+            }
+        }
+        assert!(focus_in(cx, "setup-copy-plan"));
+        keys(cx, "enter");
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(raw)
+        );
+        assert!(question_title(cx).is_some());
+        assert!(helm.commands().is_empty());
+    });
+}
+
 /// Why this matters: Back must return to what was typed, never lose it, and leave Name editable: a plan is for the
 /// name and recipe it was made for, so going back to change the name must lead to a plan for the new one (the old
 /// suite's Back test edited the name before Continue for exactly this).
 ///
 /// Specified: Back sends nothing and reopens Add host on the Tensorlake sandbox kind with `gpubox` and `rust-dev` kept
 /// and focus in Name, without reading the account again; typing there edits the name, and Continue's probe and the
-/// question that follows name `gpubox2`.
+/// question that follows name `gpubox2`. Enter must authorize only the second offer.
 #[gpui::test]
 fn back_reopens_add_host_with_the_fields_kept_and_continue_asks_for_the_edited_name(
     cx: &mut TestAppContext,
@@ -1054,6 +1101,13 @@ fn back_reopens_add_host_with_the_fields_kept_and_continue_asks_for_the_edited_n
     assert_eq!(
         question_title(cx).as_deref(),
         Some("Create Tensorlake sandbox · gpubox2")
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    keys(cx, "enter");
+    let (_, body) = one_command(&mut helm, Method::Post, "/api/hosts/provision");
+    assert_eq!(
+        body,
+        json!({ "probe_id": "probe-2", "consent": "answered" })
     );
 }
 
@@ -1302,14 +1356,23 @@ fn without_asking_the_plan_goes_out_after_the_user_moved_on(cx: &mut TestAppCont
     assert!(!any_open(cx), "Add host closed and no question opened");
 }
 
+/// Before Continue, the footer must show the same key disclosure a screen reader gets.
+fn assert_key_note(cx: &mut VisualTestContext) {
+    let note = label(cx, "add-host-footer-note").expect("accessible key warning beside Continue");
+    crate::hosts::tests::assert_key_disclosure(&note);
+    assert!(shows(cx, &note), "{note:?} missing from the form");
+}
+
 /// Why this matters: "Create Tensorlake sandboxes without asking" is the one setting that lets a plan bill without a
 /// question, and it is Tensorlake's own: the SSH setup preference must never stand in for it.
 ///
-/// Specified: with the account's `create_without_asking` on, the plan is sent as it arrives, with Add host closed and
-/// no question.
+/// With `create_without_asking` on and no SSH key, the only opportunity to disclose key generation
+/// is before Continue. The plan goes out immediately on receipt.
 #[gpui::test]
 fn only_the_tensorlake_setting_sends_the_plan_without_asking(cx: &mut TestAppContext) {
     let (mut helm, cx) = filled_form(cx, true, Vec::new());
+    assert_key_note(cx);
+    assert!(helm.commands().is_empty(), "no probe before Continue");
     confirm_plan(cx, &mut helm, "probe-1");
     let (_, body) = one_command(&mut helm, Method::Post, "/api/hosts/provision");
     assert_eq!(body, json!({ "probe_id": "probe-1", "consent": "skipped" }));

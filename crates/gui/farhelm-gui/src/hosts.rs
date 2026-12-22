@@ -986,7 +986,7 @@ impl HostsPanel {
             }
         };
         let chosen = input.chosen;
-        let lines: Vec<AnyElement> = if open {
+        let mut lines: Vec<AnyElement> = if open {
             phase::detail_lines(host, twin, input.zone)
                 .into_iter()
                 .map(|(kind, line)| detail_line(kind, line, palette))
@@ -1008,6 +1008,10 @@ impl HostsPanel {
         } else {
             Vec::new()
         };
+        // The expanded step already carries this explanation.
+        if !open && let Some(wait) = progress::folded_wait(id, input.progress) {
+            lines.push(detail_line(Kind::Evidence, wait, palette));
+        }
         // The run's steps under an open row, with Collapse while the row is open for the run alone and the user may
         // fold it (with Details on, the switch holds every row open, so there is nothing to fold).
         let run = progress::shown(input.progress).filter(|_| open).map(|run| {

@@ -39,13 +39,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Wave 2: unify standalone (`Add host`) and per-session (`New sandbox`) creation flows.** Order after creation consent
-  projection and the per-place recipe read model. Reconcile auto-build vs. refuse-if-unbuilt, disconnected timeouts,
-  rail presence, and creation-plan vs. inline confirmation while preserving intentional ownership differences (cleanup,
-  trust, agent access, last-session deletion), and decouple `AddHostDialog` and `hosts/setup.rs` from hardcoded
-  `SSH | Tensorlake`. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`. Plan:
-  `plans/queue/sandbox-create-flows.md`.
-
 - **Wave 2: handle unbuilt recipes and surface Prepare progress in the session launcher.** Stop disabling newly saved
   unbuilt recipes in the session launcher with no inline Build action or link to Recipes, and eliminate or surface the
   two-stage Build plus hidden ~1-minute Prepare stall (on first launch, after >24 h, or after a Farhelm update) while

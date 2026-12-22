@@ -41,7 +41,8 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 - R-1FQYB: Launching asks "Create a sandbox for this session?" with size, pricing, suspension, both idle timeouts and
   deletion warnings. Cancel creates nothing. The question discloses possible billed preparation even when currently
   unnecessary. Confirmation covers the named recipe, place, session ownership, size and disclosed work, excluding a
-  missing software build.
+  missing software build. Cancel has focus. The summary says deleting the last session deletes the sandbox and
+  identifies the disconnected timeout.
 - R-NHF77: Missing or mismatched confirmed scope, including size, refuses before registration or billing. The launcher
   keeps the draft and asks again with current facts on the next press.
 - R-H5QV0: On user launcher paths, only "Create Tensorlake sandboxes without asking" skips the sandbox question
@@ -295,12 +296,15 @@ test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::new_sandbox_uses_glo
 
 ### R-1FQYB: The creation question
 
-The question **Create a sandbox for this session?** names the recipe, CPU, memory and disk, links Tensorlake pricing,
-and explains suspension, both idle timeouts (R-NV79D) and irreversible file deletion. **Create and launch** confirms
+The inline question **Create a sandbox for this session?** names the recipe, CPU, memory and disk, links Tensorlake
+pricing, and explains suspension, both idle timeouts (R-NV79D) and irreversible file deletion. The summary shared with
+Add host (R-HW2HV) explains that storage still bills while suspended. The connected timeout defaults to 30 minutes,
+adjustable or off in Settings → Hosts. The disconnected timeout is fixed at 30 minutes. **Create and launch** confirms
 that scope as displayed.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_press_asks_before_creating_a_sandbox_with_cancel_focused,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_creation_question_scrolls_from_cancel_in_a_small_window,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::cancel_creates_nothing_and_keeps_the_draft,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::create_and_launch_sends_the_size_shown_before_a_catalog_edit
 
@@ -362,7 +366,7 @@ review
 
 Launch progress and errors reuse the existing operation surfaces. The progress names, in order:
 
-1. **Preparing <recipe> for sessions…**, when needed, with the first-launch, 24-hour or update explanation;
+1. **Preparing <recipe> for sessions…**, when needed, with the first-launch, rebuild, 24-hour or update explanation;
 2. **Creating a <recipe> sandbox…**;
 3. **Starting Farhelm in the sandbox…**;
 4. ordinary session launch.

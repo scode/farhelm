@@ -404,9 +404,9 @@ review
 
 ### R-778KG: Container launch progress
 
-Progress shows **Preparing <recipe> on <host>…** (when needed with its first-launch, 24-hour or update explanation),
-**Creating a <recipe> container on <host>…**, **Starting Farhelm in the container…**, and then the ordinary session
-launch progress.
+Progress shows **Preparing <recipe> on <host>…** (when needed with its first-launch, rebuild, 24-hour or update
+explanation), **Creating a <recipe> container on <host>…**, **Starting Farhelm in the container…**, and then the
+ordinary session launch progress.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::cold_container_launch_progress_names_its_steps_in_container_words

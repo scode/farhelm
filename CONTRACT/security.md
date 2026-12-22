@@ -49,9 +49,10 @@ agent settings files (R-H0FBP).
 
 - R-6DKB4: Provisioning rides the user's existing SSH access (keys, agent, config), with the Tensorlake identity policy
   as the exception.
-- R-XJC7V: Farhelm stores no SSH credentials except one ed25519 key pair for Tensorlake, generated when the user asks
-  for it in Settings, or by an explicit Tensorlake Add probe provided the UI says so, never replaced while it exists and
-  never offered to other hosts (accepted gap in detail).
+- R-XJC7V: Farhelm stores no SSH credentials except one ed25519 key pair for Tensorlake. Only Settings’ Create SSH key
+  or an explicit Tensorlake Add or setup rerun probe can generate a missing key. Before either probe, tell the user it
+  can create the key, even when creation confirmation is skipped. Never replace an existing key or offer it to other
+  hosts.
 - R-R70J7: SSH config governs reaching and authenticating to a host only; Farhelm's ssh connections always disable
   agent, X11 and port forwarding and override remote and local commands.
 - R-X13TX: A helm started within a minute of the old one stopping can reuse its shared SSH connection. Of the
@@ -239,14 +240,11 @@ this key to any other host.
 
 The key is generated only when the user asks for it. Settings' **Create SSH key** asks for it. An explicit Tensorlake
 setup probe (pressing **Continue** in **Add host**, or running setup again on a sandbox host; R-E9DEE) may also create a
-missing key, provided the UI tells the user that it does. Nothing else generates it: starting a sandbox session without
-the key is refused.
+missing key, provided the UI says before the user starts the probe that it can create a missing key, even if setup
+confirmation is skipped. Nothing else generates it: starting a sandbox session without the key is refused.
 
 Why: Tensorlake's SSH gateway admits only keys registered with the user's Tensorlake account, and only a user login, not
 an API key, can register one.
-
-Accepted gap: the **Add host** dialog creates a missing key without saying so; no change to the dialog is planned for
-this alone.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/tests.rs::the_ssh_key_is_created_only_on_request_with_private_permissions,

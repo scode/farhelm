@@ -464,9 +464,61 @@ fn retry_on_a_failed_deletion_deletes_again_and_a_late_answer_is_a_refusal(
 
 // ---- A sandbox's Re-run --------------------------------------------------------------------------------------------
 
-/// Start `gpubox`'s Re-run and answer the press-time account read while its setup probe is still out.
+/// MenuItem uses the same line for its painted and accessible descriptions. The driver exposes
+/// only the painted one. Look under Re-run so a warning elsewhere on the panel cannot satisfy this.
+fn rerun_note(nodes: &[gpui::DriverNode]) -> &gpui::DriverText {
+    let item = nodes
+        .iter()
+        .position(|node| node.element_id.as_deref() == Some("host-menu-rerun"))
+        .expect("the failed setup offers Re-run");
+    nodes
+        .iter()
+        .filter(|node| {
+            std::iter::successors(node.parent, |index| nodes[*index].parent)
+                .any(|index| index == item)
+        })
+        .flat_map(|node| &node.texts)
+        .find(|line| line.text.contains("SSH key"))
+        .expect("Re-run describes the SSH key before the probe")
+}
+
+/// The extra lines in the Re-run description must fit in the menu even at minimum window size.
+/// Opening the menu to read them cannot itself start the probe.
+#[test]
+fn the_smallest_window_shows_the_key_warning_inside_rerun() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx) = failed_setup(cx, Vec::new());
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        click(cx, "host-menu-toggle-4");
+        let nodes = frame(cx);
+        let note = rerun_note(&nodes);
+        crate::hosts::tests::assert_key_disclosure(&note.text);
+        assert_eq!(
+            note.visible_bounds, note.bounds,
+            "the key warning is not clipped"
+        );
+        let item = crate::test_support::bounds(cx, "host-menu-rerun");
+        assert!(
+            note.bounds.is_contained_within(&item),
+            "the warning fits inside Re-run: {:?} in {item:?}",
+            note.bounds
+        );
+        let viewport = gpui::Bounds::new(
+            gpui::point(px(0.), px(0.)),
+            crate::bootstrap::MIN_WINDOW_SIZE,
+        );
+        assert!(item.is_contained_within(&viewport), "Re-run at {item:?}");
+        assert!(helm.commands().is_empty());
+    });
+}
+
+/// Re-run can generate a key before a confirmation could warn about it. Check the menu before
+/// pressing Re-run, then answer the press-time account read while its setup probe is still out.
 fn rerun_probe(cx: &mut VisualTestContext, helm: &mut FakeHelm, skips_at_press: bool) -> u64 {
     click(cx, "host-menu-toggle-4");
+    crate::hosts::tests::assert_key_disclosure(&rerun_note(&frame(cx)).text);
+    assert!(helm.commands().is_empty(), "opening the menu never probes");
     click(cx, "host-menu-rerun");
     let sent = helm.commands();
     let [read, probe] = sent.as_slice() else {
@@ -510,7 +562,7 @@ fn failed_setup(
 ///
 /// Specified: with "Set up new hosts without asking" on, Re-run on `gpubox` probes `{"kind": "tensorlake-host", "host":
 /// 4}`. A skip enabled after Re-run cannot waive the billing question. The question shows "Create Tensorlake sandbox ·
-/// gpubox", "2 CPUs · 4 GB memory · 20 GB disk", the billing callout, and only Cancel and Create sandbox. Create
+/// gpubox", its size, the billing callout, and only Cancel and Create sandbox. Create
 /// sandbox sends `POST /api/hosts/provision` with the plan's id under the host's key.
 #[gpui::test]
 fn a_sandboxs_rerun_asks_its_creation_question_without_back(cx: &mut TestAppContext) {
@@ -531,18 +583,16 @@ fn a_sandboxs_rerun_asks_its_creation_question_without_back(cx: &mut TestAppCont
     );
     let text = painted(cx);
     for shown in [
-        "Recipe rust-dev",
+        "rust-dev",
         "2 CPUs · 4 GB memory · 20 GB disk",
-        "This sandbox bills while running.",
+        "bills while running",
+        "24 hours without a Farhelm connection",
+        "This sandbox stays until you delete it in Hosts",
     ] {
         assert!(text.contains(shown), "{shown:?} is drawn: {text}");
     }
-    // This offer names an existing machine. The missing-snapshot permissions of a new Add don't apply.
-    assert!(
-        text.contains(
-            "Farhelm will use the existing sandbox and won't build or prepare a snapshot."
-        )
-    );
+    // A recovery attempt can still fail to find the sandbox. The offer rules out both snapshot steps.
+    assert!(text.contains("Setup will not build or prepare a snapshot."));
     assert!(!text.contains("temporary sandbox"));
     assert_eq!(answers(cx), ["Cancel", "Create sandbox"]);
     assert!(helm.commands().is_empty(), "nothing before an answer");
@@ -551,6 +601,52 @@ fn a_sandboxs_rerun_asks_its_creation_question_without_back(cx: &mut TestAppCont
     assert_eq!(
         body,
         json!({ "probe_id": "probe-1", "consent": "answered" })
+    );
+    assert_eq!(work(cx, "4"), Some(Work::Setup));
+}
+
+/// A session host can need setup recovery even when no sessions are listed. Its recorded ownership
+/// still determines the idle limit. With no last session to delete, the user needs to know they
+/// can delete the sandbox in Hosts. The host menu has no Add form to go Back to.
+#[gpui::test]
+fn a_session_owned_rerun_discloses_the_sessions_lifetime(cx: &mut TestAppContext) {
+    let mut view = sandbox(connected());
+    view.is_session_owned = true;
+    let failed = run(4, ProvisioningOperation::Add, RunStatus::Failed);
+    let (mut helm, _, cx) = open_panel_in_column(cx, vec![hosts(&[view]), progress(&[failed])]);
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    settle(cx);
+    let probe = rerun_probe(cx, &mut helm, false);
+    let mut offer = plan("session-rerun");
+    offer["scope"]["ownership"] = json!("session");
+    helm.reply(probe, 200, Some(offer));
+    settle(cx);
+    let (read, _) = one_command(&mut helm, Method::Get, "/api/tensorlake");
+    helm.reply(read, 200, Some(account(false)));
+    settle(cx);
+
+    assert_eq!(answers(cx), ["Cancel", "Create sandbox"]);
+    let text = painted(cx);
+    assert!(
+        text.contains("30 minutes without a Farhelm connection"),
+        "{text}"
+    );
+    assert!(text.contains("Deleting its last session"), "{text}");
+    assert!(
+        text.contains("If the sandbox has no sessions, delete it in Hosts."),
+        "{text}"
+    );
+    assert!(
+        !text.contains("Usage Credits")
+            && !text.contains("This sandbox stays until you delete it in Hosts")
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert!(helm.commands().is_empty());
+    keys(cx, "enter");
+    let (_, body) = one_command(&mut helm, Method::Post, "/api/hosts/provision");
+    assert_eq!(
+        body,
+        json!({"probe_id": "session-rerun", "consent": "answered"})
     );
     assert_eq!(work(cx, "4"), Some(Work::Setup));
 }

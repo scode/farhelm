@@ -22,3 +22,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   Save refuses during a launch like a destination change. Source: `ssh-host-outbound-tunnels`, decisions 2 and 5.
 - 2026-12-21 (R-F21VA) The maintainer's decision in `environment-create-consent` keeps skip authorization with the
   provider. Add follows the acknowledged decision and the helm checks it again when consuming a skipped offer.
+- 2026-12-21 (R-J6JKN, R-A4B89) In `sandbox-create-flows`, the maintainer chose a centered setup confirmation in place
+  of Add host with initial focus on Create. The launcher shares the summary and keeps its inline question with Cancel
+  focused.

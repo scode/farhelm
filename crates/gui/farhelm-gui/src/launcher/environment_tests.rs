@@ -930,7 +930,7 @@ fn a_built_sandbox_recipe_needs_a_valid_size_before_consent() {
 /// R-H5QV0: launching a sandbox asks first, "Only "Create Tensorlake sandboxes without asking" skips the sandbox
 /// question", and a container, which bills nothing per create, is never asked about. Asking for an account the launcher
 /// could not read keeps a billed create from going out on a setting nobody saw. Specified: a Tensorlake recipe of 2
-/// CPUs, 4 GB memory and 20 GB disk is asked about, sized "2 CPU · 4 GB memory · 20 GB disk" and linking the pricing
+/// CPUs, 4 GB memory and 20 GB disk is asked about, sized "2 CPUs · 4 GB memory · 20 GB disk" and linking the pricing
 /// page, unless both the opening read and the current proposal authorize the skip. A container is never
 /// asked about, whatever the account says; and, with the setting off, exactly the providers whose shared
 /// `asks_before_creating` holds (the helm's own check, which refuses their unconfirmed creates) are asked about, so a
@@ -959,8 +959,12 @@ fn only_a_sandbox_asks_before_creating_unless_its_setting_skips_it() {
         .creation_question(&proposal, Some(&asking))
         .expect("the setting off asks");
     assert_eq!(question.title, "Create a sandbox for this session?");
-    assert_eq!(question.size, "2 CPU · 4 GB memory · 20 GB disk");
-    assert_eq!(question.link_url, "https://www.tensorlake.ai/pricing");
+    assert_eq!(question.summary.recipe, proposal.scope.recipe);
+    assert_eq!(question.summary.size, "2 CPUs · 4 GB memory · 20 GB disk");
+    assert_eq!(
+        question.summary.link_url,
+        "https://www.tensorlake.ai/pricing"
+    );
     assert_eq!(question.confirm_label, "Create and launch");
     assert_eq!(
         tensorlake.creation_question(&proposal, None),

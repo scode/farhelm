@@ -314,9 +314,9 @@ fn the_create(sent: &[FakeCommand]) -> (&FakeCommand, Value) {
 
 /// R-1FQYB and R-4PAGG. A sandbox bills from the moment it exists, so nothing may be sent before
 /// the user answers. Specified: a press in New sandbox on `ready` sends nothing and asks the question in the launcher,
-/// titled "Create a sandbox for this session?", naming "Recipe ready" and "2 CPU · 4 GB memory · 20 GB disk", with the
-/// billing terms and both idle timeouts. Its answers are Cancel and "Create and launch", focus on Cancel. The pricing
-/// link opens the pricing page, leaving the question up and nothing sent.
+/// titled "Create a sandbox for this session?", naming "Recipe ready" and "2 CPUs · 4 GB memory · 20 GB disk", with the
+/// billing terms, both idle timeouts and how to delete a sandbox left without sessions. Its answers are Cancel and
+/// "Create and launch", focus on Cancel. The pricing link opens the pricing page and leaves the question up.
 #[gpui::test]
 fn a_press_asks_before_creating_a_sandbox_with_cancel_focused(cx: &mut TestAppContext) {
     let (mut helm, cx) = opened(cx, &usable());
@@ -333,7 +333,7 @@ fn a_press_asks_before_creating_a_sandbox_with_cancel_focused(cx: &mut TestAppCo
     );
     assert_eq!(
         name_of(cx, "sandbox-question-size").as_deref(),
-        Some("2 CPU · 4 GB memory · 20 GB disk")
+        Some("2 CPUs · 4 GB memory · 20 GB disk")
     );
     assert_eq!(
         name_of(cx, "sandbox-question-work").as_deref(),
@@ -348,8 +348,9 @@ fn a_press_asks_before_creating_a_sandbox_with_cancel_focused(cx: &mut TestAppCo
             "The sandbox bills while running. Suspend preserves its processes and files, and only snapshot storage \
              bills while suspended. While Farhelm is connected, it suspends idle sandboxes after 30 minutes by \
              default (you can change the delay or turn auto-suspend off in Settings → Hosts). Tensorlake suspends \
-             the idle sandbox after 30 minutes without a Farhelm connection. Deleting its last session irreversibly \
-             removes the sandbox, every process, its files and snapshots."
+             the idle sandbox after 30 minutes without a Farhelm connection. Farhelm never resumes a sandbox on \
+             its own. Deleting its last session irreversibly removes the sandbox, every process, its files and snapshots. \
+             If the sandbox has no sessions, delete it in Hosts."
         )
     );
     assert_eq!(name_of(cx, "prompt-cancel").as_deref(), Some("Cancel"));
@@ -444,6 +445,117 @@ fn a_new_sandbox_launch_waits_for_the_saved_yolo_setting(cx: &mut TestAppContext
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
 }
 
+/// Cancel starts at the bottom of a question taller than the notices area.
+/// At the minimum window size, Home must reveal the recipe and End must
+/// return to the answers without sending a create or moving focus.
+#[test]
+fn the_creation_question_scrolls_from_cancel_in_a_small_window() {
+    use super::view_tests::{paints_words_whole, with_real_text_system};
+
+    with_real_text_system(|cx| {
+        let (mut helm, cx) = opened(cx, &usable());
+        pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+        assert_eq!(draft(cx).target, Some(sandbox("ready")));
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        test_support::click(cx, "launcher-launch");
+        assert!(environment_creates(&mut helm, cx, &usable()).is_empty());
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        assert!(paints_words_whole(cx, "prompt-cancel", "Cancel"));
+        assert!(!paints_words_whole(cx, "sandbox-question-recipe", "ready"));
+
+        test_support::keys(cx, "home");
+        assert!(paints_words_whole(cx, "sandbox-question-recipe", "ready"));
+        assert!(paints_words_whole(
+            cx,
+            "sandbox-question-size",
+            "20 GB disk"
+        ));
+        test_support::keys(cx, "end");
+        assert!(paints_words_whole(
+            cx,
+            "prompt-confirm",
+            "Create and launch"
+        ));
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        assert!(environment_creates(&mut helm, cx, &usable()).is_empty());
+    });
+}
+
+/// A user can leave focus on Create and launch and scroll back to read
+/// the terms. A fresh Enter must not authorize billing with the answer
+/// out of view, even though the question itself is still on screen.
+#[test]
+fn enter_cannot_confirm_a_sandbox_after_scrolling_the_answer_out_of_view() {
+    check_hidden_creation_answer("enter");
+}
+
+/// Space activates a focused button too. It must honor the same visible
+/// target as Enter, including after a scroll that doesn't move focus.
+#[test]
+fn space_cannot_confirm_a_sandbox_after_scrolling_the_answer_out_of_view() {
+    check_hidden_creation_answer("space");
+}
+
+/// Pin the clipping premise on the button itself. A clipped label alone
+/// doesn't establish that the control is entirely out of view. Then show
+/// that the first press reveals the answer and a fresh press can send
+/// a confirmed create.
+fn check_hidden_creation_answer(key: &str) {
+    use super::view_tests::{paints_words_whole, with_real_text_system};
+
+    with_real_text_system(|cx| {
+        let (mut helm, cx) = opened(cx, &usable());
+        pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+        assert_eq!(draft(cx).target, Some(sandbox("ready")));
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        test_support::click(cx, "launcher-launch");
+        assert!(environment_creates(&mut helm, cx, &usable()).is_empty());
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        test_support::keys(cx, "tab");
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        assert!(paints_words_whole(
+            cx,
+            "prompt-confirm",
+            "Create and launch"
+        ));
+
+        test_support::keys(cx, "home");
+        assert!(paints_words_whole(cx, "sandbox-question-recipe", "ready"));
+        let button = test_support::frame(cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some("prompt-confirm"))
+            .expect("the answer stays mounted");
+        assert!(!button.bounds.is_empty());
+        assert!(
+            button.visible_bounds.is_empty(),
+            "the answer is clipped: {:?}",
+            button.visible_bounds
+        );
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        assert!(environment_creates(&mut helm, cx, &usable()).is_empty());
+        test_support::keys(cx, key);
+        assert_eq!(
+            environment_creates(&mut helm, cx, &usable()),
+            [],
+            "{key} on a hidden answer"
+        );
+
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        assert!(paints_words_whole(
+            cx,
+            "prompt-confirm",
+            "Create and launch"
+        ));
+        test_support::keys(cx, key);
+        let sent = environment_creates(&mut helm, cx, &usable());
+        let (_, body) = the_create(&sent);
+        assert_eq!(body["confirmed"], json!(true));
+        assert_eq!(body["recipe"], json!("ready"));
+    });
+}
+
 /// R-1FQYB: "Cancel creates nothing"; the old Cancel's help, "create no sandbox and keep the
 /// launcher open", is the promise. Specified: Cancel sends nothing, takes the question away and leaves the launcher
 /// open on its draft, still New sandbox on `ready`, with no refusal shown.
@@ -470,7 +582,7 @@ fn cancel_creates_nothing_and_keeps_the_draft(cx: &mut TestAppContext) {
 fn create_and_launch_sends_the_size_shown_before_a_catalog_edit(cx: &mut TestAppContext) {
     let (mut helm, cx) = opened(cx, &usable());
     press_in_new_sandbox(&mut helm, cx, &usable());
-    let original_size = "2 CPU · 4 GB memory · 20 GB disk";
+    let original_size = "2 CPUs · 4 GB memory · 20 GB disk";
     assert_eq!(
         name_of(cx, "sandbox-question-size").as_deref(),
         Some(original_size)
@@ -539,7 +651,7 @@ fn create_and_launch_sends_the_size_shown_before_a_catalog_edit(cx: &mut TestApp
     );
     assert_eq!(
         name_of(cx, "sandbox-question-size").as_deref(),
-        Some("4 CPU · 4 GB memory · 20 GB disk")
+        Some("4 CPUs · 4 GB memory · 20 GB disk")
     );
 }
 
@@ -671,7 +783,7 @@ fn clone_asks_when_the_proposal_withdraws_the_opening_skip(cx: &mut TestAppConte
     assert!(environment_creates(&mut helm, cx, &skipping).is_empty());
     assert_eq!(
         name_of(cx, "sandbox-question-size").as_deref(),
-        Some("4 CPU · 4 GB memory · 20 GB disk")
+        Some("4 CPUs · 4 GB memory · 20 GB disk")
     );
 }
 
@@ -707,7 +819,7 @@ fn a_proposal_ahead_of_the_catalog_needs_a_fresh_press(cx: &mut TestAppContext) 
     assert!(environment_creates(&mut helm, cx, &usable()).is_empty());
     assert_eq!(
         name_of(cx, "sandbox-question-size").as_deref(),
-        Some("4 CPU · 4 GB memory · 20 GB disk")
+        Some("4 CPUs · 4 GB memory · 20 GB disk")
     );
 }
 

@@ -18,6 +18,7 @@
 //! provider lists from here too ([`skip_session_confirmations_help`] and [`IDLE_AUTO_SUSPEND`]).
 
 use farhelm_proto::environment::{CreationOwnership, CreationProposal, CreationScope};
+use farhelm_proto::host_appearance::HostIcon;
 use farhelm_proto::recipes::{RecipeBase, RecipeView};
 use farhelm_proto::tensorlake::{Settings, SshKeyStatus};
 use farhelm_proto::ui_channel::HostView;
@@ -89,57 +90,238 @@ fn tensorlake_refusal(account: &Settings) -> Option<String> {
     }
 }
 
-/// Setup discloses the same facts as Copy plan, even on a session host rerun.
-/// Copy plan retains the helm's wording (R-HW2HV).
-pub(crate) fn creation_disclosure(scope: &CreationScope) -> String {
-    let ownership = match scope.ownership {
-        CreationOwnership::Session => "a sandbox session",
-        CreationOwnership::Standalone => "a Tensorlake host",
-    };
-    format!(
-        "Recipe {} for {ownership}. {}",
-        scope.recipe,
-        creation_work(scope)
-    )
+// Add host. The kind picker describes all its choices together. The form
+// and setup answers below describe only the provider the user chose.
+pub(crate) const ADD_HOST_HELP: &str = "Add host: connect a machine or create a Tensorlake sandbox";
+pub(crate) const HOST_KIND_HELP: &str =
+    "Host kind: a machine you reach over SSH, or a new Tensorlake sandbox";
+
+/// The providers Add host can offer. A session-only provider has no form
+/// to open and no creation plan to offer on a setup rerun.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StandaloneUi {
+    Tensorlake,
+}
+
+impl StandaloneUi {
+    /// The same provider choice governs the kind picker and setup recovery.
+    pub(crate) fn for_provider(provider: ProviderKind) -> Option<Self> {
+        match provider {
+            ProviderKind::Tensorlake => Some(Self::Tensorlake),
+            ProviderKind::Podman => None,
+        }
+    }
+
+    pub(crate) fn provider(self) -> ProviderKind {
+        match self {
+            Self::Tensorlake => ProviderKind::Tensorlake,
+        }
+    }
+
+    /// Add uses this mark until a host exists. A rerun keeps the icon
+    /// the user chose for the registered host.
+    pub(crate) fn icon(self) -> HostIcon {
+        match self {
+            Self::Tensorlake => HostIcon::Cloud,
+        }
+    }
+
+    pub(crate) fn kind(self) -> &'static str {
+        match self {
+            Self::Tensorlake => "Tensorlake sandbox",
+        }
+    }
+
+    pub(crate) fn kind_help(self) -> &'static str {
+        match self {
+            Self::Tensorlake => "Create a Tensorlake sandbox from a saved recipe",
+        }
+    }
+
+    pub(crate) fn subtitle(self) -> &'static str {
+        match self {
+            Self::Tensorlake => "A Tensorlake sandbox created from a recipe",
+        }
+    }
+
+    /// Both Continue and Re-run setup can generate the key before there
+    /// is a plan to confirm, even when the account skips confirmation.
+    pub(crate) fn probe_note(self) -> &'static str {
+        match self {
+            Self::Tensorlake => {
+                "Farhelm may create its Tensorlake SSH key if missing, even if you cancel later. \
+                 You still need to register a new key with Tensorlake."
+            }
+        }
+    }
+
+    /// Prefix the separately escaped host name.
+    pub(crate) fn create_title(self) -> &'static str {
+        match self {
+            Self::Tensorlake => "Create Tensorlake sandbox · ",
+        }
+    }
+
+    pub(crate) fn create_label(self) -> &'static str {
+        match self {
+            Self::Tensorlake => "Create sandbox",
+        }
+    }
+
+    pub(crate) fn create_help(self) -> &'static str {
+        match self {
+            Self::Tensorlake => "Create this sandbox using the plan above",
+        }
+    }
+
+    pub(crate) fn cancel_help(self) -> &'static str {
+        match self {
+            Self::Tensorlake => "Close without creating a sandbox",
+        }
+    }
+
+    pub(crate) fn back_help(self) -> &'static str {
+        match self {
+            Self::Tensorlake => "Go back to the host's name and recipe without creating a sandbox",
+        }
+    }
+}
+
+/// Tensorlake's Add form can create a missing key, so its account
+/// remedies differ from the launcher's even for the same recipe.
+pub(crate) mod tensorlake_add {
+    use super::{HostSentence, HostText};
+
+    pub(crate) const ACCOUNT_NOT_SENT: &str =
+        "Not connected to the helm — couldn't load Tensorlake settings.";
+    pub(crate) const NAME_HELP: &str = "Shown in the navigation rail and session list. In Tensorlake, the sandbox is named farhelm-host-…";
+    pub(crate) const NAME_TOOLTIP: &str =
+        "How this sandbox is labeled in the navigation rail and session list";
+    pub(crate) const RECIPE_HELP: &str =
+        "What the sandbox runs. New recipe… opens the editor here.";
+    pub(crate) const RECIPE_TOOLTIP: &str = "Software and machine size for the sandbox";
+    pub(crate) const NEED_API_KEY: &str =
+        "Save a Tensorlake API key in Settings → Tensorlake before adding a sandbox.";
+    pub(crate) const OPEN_SETTINGS: &str = "Open Settings → Tensorlake";
+    pub(crate) const SETTINGS_HELP: &str = "Open Tensorlake settings to add your API key";
+    pub(crate) const EXPECTED_PLAN: &str = "The helm did not return a Tensorlake creation plan";
+    pub(crate) const UNEXPECTED_PLAN: &str = "The helm returned a Tensorlake plan for an SSH host";
+    pub(crate) const LOADING_SETTINGS: &str = "Loading Tensorlake settings…";
+    pub(crate) const RETRY_SETTINGS: &str = "Try loading Tensorlake settings again";
+    pub(crate) const CONTINUE_HELP: &str =
+        "Review the plan or, if confirmation is off, create the sandbox now";
+    pub(crate) const MOVED_ON: &str = "Press Continue again to see the sandbox's size and billing.";
+
+    /// Only enabled options can promise to create from the named recipe.
+    pub(crate) fn recipe_choice_help(recipe: &str) -> String {
+        HostSentence::new("add-recipe-choice")
+            .text("Create the sandbox from the recipe ")
+            .host(&HostText::from_host(recipe))
+            .accessible_name()
+            .to_string()
+    }
+}
+
+/// Add host and New sandbox explain the same scope in the same words.
+/// The launcher owns its inline answers and setup owns the numbered plan
+/// and Copy plan. Neither consults the live catalog to word a question.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CreationSummary {
+    /// Raw name from the offer. Render it as host text in either question.
+    pub(crate) recipe: String,
+    /// Allocation frozen with the offer, including the disk limit.
+    pub(crate) size: String,
+    /// All permitted billed work, even if a fresh snapshot makes it unlikely.
+    pub(crate) work: String,
+    /// Running and suspended costs, both idle timers and who deletes the sandbox.
+    pub(crate) consequence: String,
+    /// Visible name of the provider's pricing page.
+    pub(crate) link_label: &'static str,
+    /// Fixed provider URL, independent of recipe and host input.
+    pub(crate) link_url: &'static str,
+    /// Where the link opens, for keyboard and pointer users.
+    pub(crate) link_help: &'static str,
+}
+
+impl CreationSummary {
+    /// Only billed sandboxes have a creation question. A setup rerun can
+    /// belong to either lifetime, so the frozen ownership decides both the
+    /// disconnected timeout and what happens after the last session goes.
+    /// Keep these terms in sync with Copy plan in the helm's
+    /// environment::tensorlake_creation::setup_disclosure.
+    pub(crate) fn new(scope: &CreationScope) -> Option<Self> {
+        match scope.place.provider() {
+            ProviderKind::Podman => None,
+            ProviderKind::Tensorlake => {
+                let size = scope.size?;
+                let unit = if size.cpus == 1 { "CPU" } else { "CPUs" };
+                let minutes = farhelm_proto::DEFAULT_IDLE_AUTO_SUSPEND_MINUTES;
+                let (timeout, deletion) = match scope.ownership {
+                    // A setup retry can recover a session-owned host whose
+                    // launch failed before the first session was created.
+                    CreationOwnership::Session => (
+                        "Tensorlake suspends the idle sandbox after 30 minutes without a Farhelm connection.",
+                        "Deleting its last session irreversibly removes the sandbox, every process, its files and snapshots. \
+                         If the sandbox has no sessions, delete it in Hosts.",
+                    ),
+                    CreationOwnership::Standalone => (
+                        "On Usage Credits, Tensorlake suspends the idle sandbox after 24 hours without a Farhelm connection.",
+                        "This sandbox stays until you delete it in Hosts.",
+                    ),
+                };
+                Some(Self {
+                    recipe: scope.recipe.clone(),
+                    size: format!(
+                        "{} {unit} · {} GB memory · {} GB disk",
+                        size.cpus, size.memory_gb, size.disk_gb
+                    ),
+                    work: tensorlake_work(scope, size, unit),
+                    consequence: format!(
+                        "The sandbox bills while running. Suspend preserves its processes and files, and only snapshot \
+                         storage bills while suspended. While Farhelm is connected, it suspends idle sandboxes after \
+                         {minutes} minutes by default (you can change the delay or turn auto-suspend off in Settings → Hosts). \
+                         {timeout} Farhelm never resumes a sandbox on its own. {deletion}"
+                    ),
+                    link_label: "Tensorlake pricing",
+                    link_url: "https://www.tensorlake.ai/pricing",
+                    link_help: "Open Tensorlake's pricing page in your browser",
+                })
+            }
+        }
+    }
 }
 
 /// A fresh snapshot can make the current plan shorter without changing the
 /// work the provider may have to do by the time the user accepts.
-pub(crate) fn creation_work(scope: &CreationScope) -> String {
-    match scope.place.provider() {
-        ProviderKind::Podman => String::new(),
-        ProviderKind::Tensorlake => {
-            let limits = |prefix: &str| {
-                let Some(size) = scope.size else {
-                    return String::new();
-                };
-                let unit = if size.cpus == 1 { "CPU" } else { "CPUs" };
-                format!(
-                    "{prefix} {} {unit}, {} GB memory and up to {} GB disk",
-                    size.cpus, size.memory_gb, size.disk_gb
-                )
-            };
-            match (scope.allow_build, scope.allow_prepare) {
-                (true, true) => format!(
-                    "Farhelm may use billed temporary sandboxes to build a missing snapshot \
-                     and to prepare a snapshot if needed{}.",
-                    limits(". Each temporary sandbox can use")
-                ),
-                (true, false) => format!(
-                    "Farhelm may use a billed temporary sandbox to build a missing snapshot{}.",
-                    limits(". It can use")
-                ),
-                (false, true) => format!(
-                    "If Farhelm needs to prepare a snapshot, Tensorlake bills for a temporary sandbox{}. \
-                     Farhelm won't build a missing snapshot.",
-                    limits(" using")
-                ),
-                (false, false) => {
-                    "Farhelm will use the existing sandbox and won't build or prepare a snapshot."
-                        .to_owned()
-                }
-            }
-        }
+fn tensorlake_work(
+    scope: &CreationScope,
+    size: farhelm_proto::recipes::RecipeSize,
+    unit: &str,
+) -> String {
+    let limits = |prefix: &str| {
+        format!(
+            "{prefix} {} {unit}, {} GB memory and up to {} GB disk",
+            size.cpus, size.memory_gb, size.disk_gb
+        )
+    };
+    match (scope.allow_build, scope.allow_prepare) {
+        (true, true) => format!(
+            "Farhelm may use billed temporary sandboxes to build a missing snapshot \
+             and to prepare a snapshot if needed{}.",
+            limits(". Each temporary sandbox can use")
+        ),
+        (true, false) => format!(
+            "Farhelm may use a billed temporary sandbox to build a missing snapshot{}.",
+            limits(". It can use")
+        ),
+        (false, true) => format!(
+            "If Farhelm needs to prepare a snapshot, Tensorlake bills for a temporary sandbox{}. \
+             Farhelm won't build a missing snapshot.",
+            limits(" using")
+        ),
+        // The probe can offer recovery before it knows whether a pending
+        // create succeeded. Promise only what the plan rules out.
+        (false, false) => "Setup will not build or prepare a snapshot.".to_owned(),
     }
 }
 
@@ -747,23 +929,10 @@ impl ProviderUi {
                 {
                     return None;
                 }
-                let size = proposal.scope.size?;
                 Some(CreationQuestion {
                     title: "Create a sandbox for this session?",
                     scope: proposal.scope.clone(),
-                    size: format!(
-                        "{} CPU · {} GB memory · {} GB disk",
-                        size.cpus, size.memory_gb, size.disk_gb
-                    ),
-                    consequence: "The sandbox bills while running. Suspend preserves its processes and files, and only \
-                                  snapshot storage bills while suspended. While Farhelm is connected, it suspends idle \
-                                  sandboxes after 30 minutes by default (you can change the delay or turn auto-suspend \
-                                  off in Settings → Hosts). Tensorlake suspends the idle sandbox after 30 minutes \
-                                  without a Farhelm connection. Deleting its last session irreversibly removes the \
-                                  sandbox, every process, its files and snapshots.",
-                    link_label: "Tensorlake pricing",
-                    link_url: "https://www.tensorlake.ai/pricing",
-                    link_help: "Open Tensorlake's pricing page in your browser",
+                    summary: CreationSummary::new(&proposal.scope)?,
                     cancel_help: "Don't create a sandbox and stay in the launcher",
                     confirm_label: "Create and launch",
                     confirm_help: "Create a billed Tensorlake sandbox from this recipe and launch the session in it",
@@ -1458,14 +1627,8 @@ pub(crate) struct CreationQuestion {
     pub(crate) scope: CreationScope,
     /// The question's title and accessible name.
     pub(crate) title: &'static str,
-    /// The recipe's size, "2 CPU · 4 GB memory · 20 GB disk", as the recipe stood when the question was worded.
-    pub(crate) size: String,
-    /// What creating it means: billing, suspension, the idle timeout and what deleting removes.
-    pub(crate) consequence: &'static str,
-    /// The pricing link's label, the page it opens and its hover help.
-    pub(crate) link_label: &'static str,
-    pub(crate) link_url: &'static str,
-    pub(crate) link_help: &'static str,
+    /// The same offer a setup rerun would explain for this ownership.
+    pub(crate) summary: CreationSummary,
     /// Cancel's hover help, saying what Cancel keeps.
     pub(crate) cancel_help: &'static str,
     /// The confirming answer's label and hover help.

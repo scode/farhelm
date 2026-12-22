@@ -409,8 +409,9 @@ so Continue is free of billing.
 
 Beyond R-XJC7V (the key is generated only when the user asks for it): an explicit probe counts as asking, so it ensures
 Farhelm's SSH key exists, generating a missing one before any billed work, provided the UI tells the user that it does.
-That condition and its accepted gap are R-XJC7V's. Sandbox session preparation does not generate the key: it refuses
-first when the key is missing.
+Before Continue or a setup rerun, the UI explains that the probe can generate a missing key, even if the creation
+question will be skipped (R-XJC7V). Sandbox session preparation does not generate the key: it refuses first when the key
+is missing.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::setup_rechecks_the_key_before_registration,

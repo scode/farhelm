@@ -11,13 +11,12 @@
 //!   The opener gets focus back when the dialog closes, as Settings' gear does, because the dialog names it as its
 //!   return target. Focus starts in the destination field, or in a reopened sandbox's Name: the sandbox's creation
 //!   question reopens Add host on the Tensorlake sandbox kind for its Back and for a refused creation
-//!   ([`reopen_sandbox`]), with the name, the recipe and the account the form had.
-//! - **The host kind.** Above the fields, a strip of two choices, SSH and Tensorlake sandbox, picks what the dialog
-//!   adds. SSH, the fields below, is where it opens. Tensorlake sandbox swaps in the sandbox's own body
-//!   ([`tensorlake`]), its Continue in Add's place, its main action for Enter on the dialog itself, and the header's
-//!   summary in its words; choosing SSH again brings back the SSH fields as they were and drops the sandbox's form with
-//!   its draft, as the old dialog's remount did, so choosing the sandbox again starts it afresh and reads the account
-//!   again. The choice is not drawn for an add that began as an agent's request, which asks for an SSH destination,
+//!   ([`reopen_environment`]), with the name, recipe and original skip choice.
+//! - **The host kind.** SSH comes first. [`StandaloneUi::for_provider`] decides which providers also offer hosts
+//!   here. A provider's form owns Continue, including Enter on the dialog. Its key disclosure stays with the footer
+//!   because the probe itself can generate a key before the user sees any creation question.
+//!   Choosing SSH again restores the SSH fields and drops the provider draft. Choosing a provider again reads its
+//!   account afresh. The choice is not drawn for an add that began as an agent's request, which asks for an SSH destination,
 //!   nor while the sandbox's recipe editor is open. While Add's probe or answer is out a choice does nothing, as the
 //!   old dialog's other kind was unavailable then; the strip has no unavailable state, so its arrows still move focus
 //!   to the other tab there, which chooses nothing (recorded in `docs/gpui/parity/settings-and-hosts.md`,
@@ -103,6 +102,7 @@ use crate::components::{
     Tier,
 };
 use crate::drafts::DraftInput;
+use crate::environment_ui::{self, StandaloneUi};
 use crate::focus::{self, Mark, ReturnTo};
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity::{display_name, host_mark};
@@ -113,7 +113,6 @@ use crate::session;
 use crate::sign_in_form::{PrepareHandoff, SignInForm};
 use crate::theme::{self, metrics};
 use tensorlake::TensorlakeForm;
-pub(super) use tensorlake::{read_plan, read_sandbox_skip};
 
 /// `.host-add-dialog`'s width.
 const WIDTH: f32 = 560.;
@@ -138,32 +137,31 @@ const ALIAS_MAX_CHARS: usize = 64;
 
 /// The hover help of every control that opens this dialog (the host rail's Add host and the Hosts panel heading's add
 /// button), the old buttons' words. One copy, so the entry points cannot drift apart.
-pub(crate) const ADD_HOST_HELP: &str = "Add host: connect a machine or create a Tensorlake sandbox";
+pub(crate) use environment_ui::ADD_HOST_HELP;
 
 /// What the dialog adds, as its kind choice says (the module docs): the kind choice's values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     /// A machine reached over SSH: the destination and alias fields, and Add.
     Ssh,
-    /// A Tensorlake sandbox created from a recipe ([`tensorlake`]).
-    Tensorlake,
+    /// A provider that offers standalone hosts as well as sessions.
+    Environment(StandaloneUi),
 }
 
 /// What the dialog shows below its kind choice.
 enum Body {
     /// The SSH destination and alias. Their drafts live on the dialog itself, so they outlast a switch of kind.
     Ssh,
-    /// A Tensorlake sandbox's form: made each time the kind is chosen and dropped when SSH is chosen again, with its
-    /// draft, as the old dialog remounted its Tensorlake form on each switch.
-    Tensorlake(Entity<TensorlakeForm>),
+    /// Each selection starts a fresh draft and account read.
+    Environment(Entity<TensorlakeForm>),
 }
 
 impl Body {
     /// The kind this body is for, which the kind choice shows as chosen.
-    fn kind(&self) -> Kind {
+    fn kind(&self, cx: &App) -> Kind {
         match self {
             Body::Ssh => Kind::Ssh,
-            Body::Tensorlake(_) => Kind::Tensorlake,
+            Body::Environment(form) => Kind::Environment(form.read(cx).ui),
         }
     }
 }
@@ -203,13 +201,15 @@ pub(crate) struct Seed {
     pub(crate) from_agent: bool,
 }
 
-/// What a reopened dialog on the Tensorlake sandbox kind starts from ([`reopen_sandbox`]): the name and recipe its
-/// creation confirmation was for, the account as the form had read it (so Name and Recipe show at once, with focus in
-/// Name), and why it reopened, if it is a refusal rather than the confirmation's Back.
-pub(crate) struct SandboxSeed {
+/// Back and a refused submission both restore Name and Recipe at once.
+/// Neither may keep the old plan, even when the user leaves both fields alone.
+pub(crate) struct EnvironmentSeed {
     pub(crate) name: String,
     pub(crate) recipe: String,
-    pub(crate) account: farhelm_proto::tensorlake::Settings,
+    pub(crate) ui: StandaloneUi,
+    /// Only a form with a configured account can have reached confirmation.
+    /// Preserve its original skip choice across Back and refusals.
+    pub(crate) skip_at_open: bool,
     pub(crate) problem: Option<HostSentence>,
 }
 
@@ -283,8 +283,8 @@ enum Start {
     Seed(Seed),
     /// For an agent's request ([`open_for_agent`]).
     Agent(AgentRequest),
-    /// On the Tensorlake sandbox kind, as its creation confirmation left it ([`reopen_sandbox`]).
-    Sandbox(SandboxSeed),
+    /// On the Tensorlake sandbox kind, as its creation confirmation left it ([`reopen_environment`]).
+    Environment(EnvironmentSeed),
 }
 
 /// [`open`], with the fields and the error line taken from `seed` when there is one: how a setup the helm refused
@@ -312,14 +312,14 @@ pub(crate) fn reopen(
 /// Back or a refusal of the creation (`setup`'s module docs), with the name and recipe as they were, `seed`'s problem
 /// in the error line, and focus in Name. It names `opener`, the control that opened the first dialog, as [`reopen`]
 /// does. Nothing opens once the user has moved on since `mark`.
-pub(crate) fn reopen_sandbox(
+pub(crate) fn reopen_environment(
     opener: &FocusHandle,
     mark: &Mark,
-    seed: SandboxSeed,
+    seed: EnvironmentSeed,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<LayerId> {
-    open_with(opener, mark, Start::Sandbox(seed), window, cx)
+    open_with(opener, mark, Start::Environment(seed), window, cx)
 }
 
 /// Open the dialog as `start` says, unless the user moved on since `mark` or the window is inert. An agent's dialog
@@ -406,7 +406,7 @@ fn open_with(
 pub(crate) fn open_new_recipe_for_opened(window: &mut Window, cx: &mut App) {
     let form =
         layers::last_opened::<AddHostDialog>(cx).and_then(|dialog| match &dialog.read(cx).body {
-            Body::Tensorlake(form) => Some(form.clone()),
+            Body::Environment(form) => Some(form.clone()),
             Body::Ssh => None,
         });
     match form {
@@ -581,7 +581,7 @@ pub(super) fn read_reply(outcome: &Outcome) -> Reply {
         },
         // The old app's words for the same impossible reply to an SSH probe.
         Ok(ProbeReply::TensorlakeProvisionable { .. }) => Reply::Show(Problem::App(
-            "The helm returned a Tensorlake plan for an SSH host",
+            environment_ui::tensorlake_add::UNEXPECTED_PLAN,
         )),
         // The decoder's words quote the reply (an unknown variant's name, a string it did not expect), so they are host
         // text.
@@ -714,11 +714,11 @@ impl AddHostDialog {
     /// A dialog opened by `opener`, empty or as `seed` says. The drafts follow nothing: there is no pushed value behind
     /// a new host's fields.
     fn new(opener: FocusHandle, start: Start, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut sandbox = None;
+        let mut environment = None;
         let (destination, alias, tailscale, problem, from_agent, agent) = match start {
             Start::Empty => (String::new(), String::new(), false, None, false, None),
-            Start::Sandbox(seed) => {
-                sandbox = Some(seed);
+            Start::Environment(seed) => {
+                environment = Some(seed);
                 (String::new(), String::new(), false, None, false, None)
             }
             Start::Seed(seed) => (
@@ -775,13 +775,10 @@ impl AddHostDialog {
             Self::queue_question_refresh(handle, cx);
             cx.notify();
         });
-        let body = match sandbox {
-            Some(seed) => {
-                let (dialog, key, opener) = (cx.weak_entity(), key.clone(), opener.clone());
-                Body::Tensorlake(
-                    cx.new(|cx| TensorlakeForm::new(dialog, key, opener, Some(seed), window, cx)),
-                )
-            }
+        let body = match environment {
+            Some(seed) => seed
+                .ui
+                .form(key.clone(), opener.clone(), Some(seed), window, cx),
             None => Body::Ssh,
         };
         AddHostDialog {
@@ -804,21 +801,16 @@ impl AddHostDialog {
         }
     }
 
-    /// The kind choice picked `kind`: show its body, a new Tensorlake sandbox form (which reads the account) or the
-    /// SSH fields, dropping the sandbox's form. Ignored while Add's probe or answer is out, so the fields being checked
-    /// stay on screen.
+    /// Keep the fields on screen while the helm checks them. An agent's
+    /// request authorizes only the SSH form, even after a refused submission.
     fn choose_kind(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy(cx) || self.body.kind() == kind {
+        if self.from_agent || self.busy(cx) || self.body.kind(cx) == kind {
             return;
         }
         self.body = match kind {
             Kind::Ssh => Body::Ssh,
-            Kind::Tensorlake => {
-                let (dialog, key, opener) =
-                    (cx.weak_entity(), self.key.clone(), self.opener.clone());
-                Body::Tensorlake(
-                    cx.new(|cx| TensorlakeForm::new(dialog, key, opener, None, window, cx)),
-                )
+            Kind::Environment(ui) => {
+                ui.form(self.key.clone(), self.opener.clone(), None, window, cx)
             }
         };
         cx.notify();
@@ -840,14 +832,14 @@ impl AddHostDialog {
     fn start(&self, cx: &App) -> FocusHandle {
         match &self.body {
             Body::Ssh => self.destination.input().focus_handle(cx),
-            Body::Tensorlake(form) => form.read(cx).name_handle(cx),
+            Body::Environment(form) => form.read(cx).name_handle(cx),
         }
     }
 
     /// The Tensorlake sandbox's recipe editor, while it is open in the shown body.
     fn recipe_editor(&self, cx: &App) -> Option<Entity<crate::settings::RecipeEditor>> {
         match &self.body {
-            Body::Tensorlake(form) => form.read(cx).editor(),
+            Body::Environment(form) => form.read(cx).editor(),
             Body::Ssh => None,
         }
     }
@@ -928,7 +920,7 @@ impl AddHostDialog {
     /// its body shows, so Enter there never probes the SSH destination typed earlier and hidden now.
     fn main_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.body {
-            Body::Tensorlake(form) => form.clone().update(cx, |form, cx| form.proceed(window, cx)),
+            Body::Environment(form) => form.clone().update(cx, |form, cx| form.proceed(window, cx)),
             Body::Ssh => self.add(window, cx),
         }
     }
@@ -1517,30 +1509,34 @@ impl Render for AddHostDialog {
         let editor = self.recipe_editor(cx);
         let kinds = (!self.from_agent && editor.is_none()).then(|| {
             let chooser = weak.clone();
-            TabStrip::new(
+            let mut strip = TabStrip::new(
                 "add-host-kind",
                 "Host kind",
-                HoverHelp::tooltip(
-                    "Host kind: a machine you reach over SSH, or a new Tensorlake sandbox",
-                ),
+                HoverHelp::tooltip(environment_ui::HOST_KIND_HELP),
             )
             .tab(TabOption::new(
                 "SSH",
                 HoverHelp::tooltip("Connect to a remote machine over SSH"),
                 Kind::Ssh,
-            ))
-            .tab(TabOption::new(
-                "Tensorlake sandbox",
-                HoverHelp::tooltip("Create a Tensorlake sandbox from a saved recipe"),
-                Kind::Tensorlake,
-            ))
-            .chosen(self.body.kind())
-            .on_choose(move |kind, window, cx| {
-                let _ = chooser.update(cx, |dialog, cx| dialog.choose_kind(*kind, window, cx));
-            })
+            ));
+            for ui in environment_ui::RUNS_ON
+                .into_iter()
+                .filter_map(StandaloneUi::for_provider)
+            {
+                strip = strip.tab(TabOption::new(
+                    ui.kind(),
+                    HoverHelp::tooltip(ui.kind_help()),
+                    Kind::Environment(ui),
+                ));
+            }
+            strip
+                .chosen(self.body.kind(cx))
+                .on_choose(move |kind, window, cx| {
+                    let _ = chooser.update(cx, |dialog, cx| dialog.choose_kind(*kind, window, cx));
+                })
         });
         let shown: AnyElement = match &self.body {
-            Body::Tensorlake(form) => form.clone().into_any_element(),
+            Body::Environment(form) => form.clone().into_any_element(),
             Body::Ssh => self.ssh_fields(palette, busy, cx),
         };
         let body = div()
@@ -1564,10 +1560,11 @@ impl Render for AddHostDialog {
             .as_ref()
             .is_some_and(|sign_in| sign_in.form.is_some());
         let add_weak = weak.clone();
-        let (main, summary) = match &self.body {
-            Body::Tensorlake(form) => (
+        let (main, summary, icon) = match &self.body {
+            Body::Environment(form) => (
                 form.read(cx).continue_button(form.downgrade(), cx),
-                "A Tensorlake sandbox created from a recipe",
+                form.read(cx).ui.subtitle(),
+                form.read(cx).ui.icon(),
             ),
             Body::Ssh => (
                 Button::new(
@@ -1584,6 +1581,7 @@ impl Render for AddHostDialog {
                     let _ = add_weak.update(cx, |dialog, cx| dialog.add(window, cx));
                 }),
                 "Connect to a machine reachable over SSH",
+                HostIcon::Cloud,
             ),
         };
         // The recipe editor's answers take the footer while it is open, as the old dialog's did.
@@ -1591,16 +1589,21 @@ impl Render for AddHostDialog {
             Some(editor) => DialogFrame::new("add-host", "Add host", body, Vec::new())
                 .notices(crate::settings::RecipeEditor::actions(&editor, cx)),
             None if answering => DialogFrame::new("add-host", "Add host", body, Vec::new()),
-            None => DialogFrame::new("add-host", "Add host", body, vec![cancel, main]),
+            None => {
+                let frame = DialogFrame::new("add-host", "Add host", body, vec![cancel, main]);
+                // Continue can generate a key before there is a question to
+                // show. Pin the disclosure beside it, including on a skip.
+                match &self.body {
+                    Body::Environment(form) if form.read(cx).key_saved() => {
+                        frame.note(form.read(cx).ui.probe_note())
+                    }
+                    Body::Environment(_) | Body::Ssh => frame,
+                }
+            }
         };
         frame
             .summary(summary)
-            .tile(host_mark(
-                HostIcon::Cloud,
-                HostColor::Default,
-                px(TILE_MARK),
-                palette,
-            ))
+            .tile(host_mark(icon, HostColor::Default, px(TILE_MARK), palette))
             .width(px(WIDTH))
             .close(
                 if answering {

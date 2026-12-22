@@ -1065,7 +1065,8 @@ async fn recipe_session_progress_names_its_steps_in_sandbox_words() {
 }
 
 /// Once the provider starts preparation, the launcher must headline that
-/// step. Hold the preparer so the test reads progress before it can advance.
+/// step with the same snapshot explanation as setup. Hold the preparer so
+/// the test reads progress before it can advance.
 #[farhelm_testtrace::test]
 async fn recipe_session_progress_leaves_selection_when_preparation_begins() {
     let mut f = fixture(false).await;
@@ -1081,6 +1082,10 @@ async fn recipe_session_progress_leaves_selection_when_preparation_begins() {
         .find(|step| step.status == StepStatus::Running)
         .unwrap();
     assert_eq!(running.name, "Preparing test-recipe for sessions…");
+    assert_eq!(
+        running.explanation.as_deref(),
+        Some(PREPARATION_EXPLANATION)
+    );
 
     f.backend_config(serde_json::json!({"default": {"fail_action": "prepare-sandbox"}}));
     assert_eq!(f.launch_outcome(host, &run).await.status, RunStatus::Failed);
@@ -2039,12 +2044,15 @@ async fn setup_rechecks_the_key_before_registration() {
     }
 }
 
-/// A missing key and malformed outer request fail before API work or host
-/// registration. Continue itself is free, and Copy plan must explain what bills after confirmation
-/// even when the reader can't see the dialog's billing callout.
+/// A missing API key and malformed outer request fail before API work or
+/// host registration. Continue is free but can already create the SSH key,
+/// which is why Add discloses that before the probe. Copy plan must explain
+/// what bills and who deletes the host even without the dialog's callout.
 #[farhelm_testtrace::test]
 async fn tensorlake_probe_is_free_and_validates_outer_fields() {
     let f = fixture(false).await;
+    let key = f.host_key_path();
+    assert!(!key.exists(), "the fixture starts without a host key");
     let ProbeResponse::TensorlakeProvisionable {
         sandbox,
         confirmation,
@@ -2060,6 +2068,10 @@ async fn tensorlake_probe_is_free_and_validates_outer_fields() {
     else {
         panic!("expected plan")
     };
+    assert!(
+        key.is_file(),
+        "Continue creates the key before confirmation"
+    );
     assert!(sandbox.starts_with("farhelm-host-"));
     assert_eq!(scope.recipe, "test-recipe");
     assert_eq!(scope.ownership, CreationOwnership::Standalone);
@@ -2074,9 +2086,10 @@ async fn tensorlake_probe_is_free_and_validates_outer_fields() {
     ));
     assert!(confirmation.contains("turn auto-suspend off in Settings → Hosts"));
     assert!(confirmation.contains(
-        "After Farhelm disconnects, Tensorlake suspends idle sandbox sessions after 30 minutes \
-         and idle Tensorlake hosts on Usage Credits after 24 hours"
+        "On Usage Credits, Tensorlake suspends the idle sandbox after 24 hours without a Farhelm connection"
     ));
+    assert!(confirmation.contains("This sandbox stays until you delete it in Hosts"));
+    assert!(!confirmation.contains("last session"));
     assert!(confirmation.contains("Snapshot storage still bills while suspended"));
     assert!(confirmation.contains("Farhelm never resumes a sandbox on its own"));
     assert!(!f.root.path().join("api/events.jsonl").exists());
@@ -2298,9 +2311,9 @@ async fn an_unrequested_name_collision_refuses_setup_and_delete_leaves_it_alone(
 /// (R-NV79D), so a forgotten one stops billing for compute. A session-owned
 /// row can outlive its launch without a sandbox (the helm stopped before the
 /// create, or cleanup failed), and Hosts still offers the ordinary setup retry
-/// for it. That retry carries no session, so the timeout must follow the row's
-/// ownership rather than the launch; this pins it, alongside the ordinary
-/// host's zero timeout in the test below.
+/// for it. That retry carries no session, so both the copied plan and the
+/// actual create must get the timeout from the row's ownership. With no
+/// last session to delete, the plan must also explain how to clean up.
 #[farhelm_testtrace::test]
 async fn setup_retry_on_a_leftover_session_owned_row_keeps_the_idle_timeout() {
     let f = fixture(true).await;
@@ -2349,6 +2362,10 @@ async fn setup_retry_on_a_leftover_session_owned_row_keeps_the_idle_timeout() {
     assert!(scope.allow_build && scope.allow_prepare);
     assert!(confirmation.contains("Sandbox session · Recipe:"));
     assert!(confirmation.contains("build a missing snapshot"));
+    assert!(confirmation.contains("after 30 minutes without a Farhelm connection"));
+    assert!(confirmation.contains("Deleting its last session irreversibly removes the sandbox"));
+    assert!(confirmation.contains("If the sandbox has no sessions, delete it in Hosts."));
+    assert!(!confirmation.contains("Usage Credits"));
     let accepted = f.service.start_add(answered(probe_id)).await.unwrap();
     let view = f.finish(accepted.host_id).await;
     assert_eq!(view.status, RunStatus::Completed, "{:?}", view.message);
@@ -2494,8 +2511,8 @@ async fn lazy_preparation_explains_its_wait_and_fresh_cache_skips_installation()
     else {
         panic!("first Add plan")
     };
-    let explanation =
-        "Only the first time, and then at most once every 24 hours or after Farhelm updates.";
+    let explanation = "Farhelm prepares a snapshot on first use, after a rebuild or Farhelm update, \
+                       or when the prepared snapshot is more than 24 hours old.";
     let prepare = steps
         .steps
         .iter()

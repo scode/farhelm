@@ -352,7 +352,8 @@ notices region once given its stop, an anchored question's capped host-value lin
 region drawn through it.
 
 Exceptions: a control keeps a key it uses itself (a text field its Home and End, a multi-line box Page Up and Page Down
-too, a tab strip its Home and End), and notices without the stop (the launcher's) take none of the keys.
+too, a tab strip its Home and End), and notices without the stop take none of the keys. The launcher's sandbox creation
+question (R-1FQYB) opts in so the user can scroll the disclosure from Cancel.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::page_keys_scroll_a_dialog_body_from_a_button_inside_it,

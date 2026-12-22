@@ -685,13 +685,26 @@ impl Surface {
     }
 }
 
-/// The helm's id for the step that prepares a recipe's snapshot before a sandbox is made from it, the one step whose
-/// explanation the open row's step list draws: it says how often that wait comes back ("Only the first time, and then
-/// at most once every 24 hours or after Farhelm updates"), which R-B2292 keeps visible while the user waits. The old
-/// panel drew only this step's explanation (`progress_step_explanation` at reference commit `24bc0580`); every other
-/// step's explanation belongs to the setup's confirmation, and drawing those would add a line to every SSH setup,
-/// Update and Uninstall step list.
+/// Only this step explains a recurring wait. Ordinary step explanations
+/// belong in the confirmation and would clutter every SSH setup.
 const PREPARATION_STEP: &str = "prepare-snapshot";
+
+/// Collapse hides the list but must leave the reason for the current wait
+/// visible (R-B2292). Use the live step since the helm can insert preparation
+/// after confirmation if the snapshot expired in the meantime.
+pub(super) fn folded_wait(id: i64, run: Option<&ProvisioningView>) -> Option<HostSentence> {
+    let run = shown(run).filter(|run| run.status == RunStatus::Running)?;
+    let step = run
+        .steps
+        .iter()
+        .find(|step| step.step == PREPARATION_STEP && step.status == StepStatus::Running)?;
+    Some(
+        HostSentence::new(SharedString::from(format!(
+            "host-{id}-folded-prepare-explanation"
+        )))
+        .host(&HostText::from_host(step.explanation.as_deref()?)),
+    )
+}
 
 /// Step `n` of host `id`'s run (`.provisioning-step`) on `surface`: its marker on the rail that runs down to the next
 /// step unless it is the `last`, its name and its result word on one line, and the lines the surface shows under the
