@@ -42,13 +42,15 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - **Fold completed commands in direct agent sessions even when the exit status is unknown.** Show one line with the
   command and an explicit unknown exit status when the harness confirms completion but supplies no exit code. Keep
   failures, nonzero exits, refusals, cancellations and unfinished calls open. Manual folds win. Never infer success from
-  output. From plan `direct-agent-turn-layout`. Effort: `efforts/direct-agent-experience.md`.
+  output. From plan `direct-agent-turn-layout`. Effort: `efforts/direct-agent-experience.md`. Plan:
+  `plans/queue/direct-agent-command-folding.md`.
 
 - **Pin a spinner above the direct agent prompt editor.** Use option A in the
   [animated comparison](https://snippets.scode.org/s/turn-spinners/). Show it immediately on submission and keep it
   moving through quiet stretches, including after a thinking update. Show the current action and elapsed time once.
   Replace motion with a clear wait for input and stop it when the turn ends or the connection drops. From plan
-  `direct-agent-turn-layout`. Effort: `efforts/direct-agent-experience.md`.
+  `direct-agent-turn-layout`. Effort: `efforts/direct-agent-experience.md`. Plan:
+  `plans/queue/direct-agent-pinned-spinner.md`.
 
 - **Wave 2: reduce recipe maintenance friction.** Address immutable recipe names (display label or explicit retirement
   before changing keys referenced by hosts/templates/credentials), deletion blocked by referencing or suspended
