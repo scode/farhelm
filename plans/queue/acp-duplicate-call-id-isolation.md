@@ -249,56 +249,73 @@ checks.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-22 (claim b4cd2a).
+### 2026-12-22: answer to a blocked question
 
-### The question
+The question, as the executor put it:
 
-The fix for this plan is finished, but it is about 250 changed lines, and the plan says to stop and ask when it passes
-about 100. Is it all right to land it at that size?
+> Blocked on 2026-12-22 (claim b4cd2a).
+>
+> ### The question
+>
+> The fix for this plan is finished, but it is about 250 changed lines, and the plan says to stop and ask when it passes
+> about 100. Is it all right to land it at that size?
+>
+> The fix is in a draft PR ([#5958](https://github.com/scode/farhelm/pull/5958/changes)). All 305 tests of this part of
+> Farhelm pass with it, the two new tests fail without it, and both reviews the plan requires found nothing to fix.
+>
+> ### What the fix is for
+>
+> In an Antigravity (ACP) session, the agent asks for approval before it runs something, and Farhelm shows what it wants
+> to do beside **Allow**. When Farhelm doesn't know the details of what is being asked about, it must turn the request
+> down instead of showing it.
+>
+> There was a case where it showed the wrong details. A session could be left running by an early v0.47.0 prerelease and
+> picked up by a newer version. Farhelm gives each running command an internal name. If the agent in such a session had
+> already used that same name for one of its own commands, a request about that command showed the details of a
+> different, newer one. You could then allow something you never saw. It takes an unusual coincidence, or an agent doing
+> it on purpose. No stable release left sessions in that state.
+>
+> The same mistake let a tampered saved session go past the limit on how much detail Farhelm keeps for running commands,
+> which costs memory and has no other effect.
+>
+> Triage recorded this as a code fix without asking you, because the rules already say what should happen (R-2G0T3,
+> R-AE47K). Because you weren't asked, the plan has to check with you if the change grows past about 100 lines, in case
+> it turns out to be more than a small fix.
+>
+> ### What was built
+>
+> Farhelm now keeps track of each command by its own entry, not by a name two commands can share. Nothing else about
+> approvals changes, no rule changes its meaning, and sessions already running can still be picked up.
+>
+> The count is 153 lines added and 96 removed:
+>
+> - About 90 of the added lines are two new tests and the comments explaining them. The triage record asked for both.
+> - Most of the removed lines are the old lookups by name. The code itself ends up about 35 lines shorter.
+>
+> Nothing turned out more complicated than the plan expected, and it adds no new mechanism.
+>
+> ### Options
+>
+> 1. **Land it as it is (recommended).** The size comes from the tests and from deleting the old lookups, not from extra
+>    scope.
+> 2. **Shrink it.** Leaving some functions as they were and cutting the tests' comments would save some lines. It would
+>    still be over 100, and it would leave the shared name in places where the same mistake could come back.
+> 3. **Split it in two**, with the tests in a second PR. The first PR would still be about 160 changed lines, over the
+>    limit, and it would land without its tests. The total would be the same.
+>
+> If the answer is to land it, nothing is left to build. The next step is the delivery report.
 
-The fix is in a draft PR ([#5958](https://github.com/scode/farhelm/pull/5958/changes)). All 305 tests of this part of
-Farhelm pass with it, the two new tests fail without it, and both reviews the plan requires found nothing to fix.
+The maintainer's answer:
 
-### What the fix is for
+The landing monitor answered this on the maintainer's behalf (`plans/.agents/landing.md`, "Answering blocks").
 
-In an Antigravity (ACP) session, the agent asks for approval before it runs something, and Farhelm shows what it wants
-to do beside **Allow**. When Farhelm doesn't know the details of what is being asked about, it must turn the request
-down instead of showing it.
+Land the fix at its current size of about 250 changed lines (option 1). The limit of about 100 lines was there to catch
+a fix that turns out to be more than a small one, and this one isn't: it adds no mechanism, the code itself gets
+shorter, and most of the added lines are the two tests that triage asked for. Shrinking or splitting it would leave the
+same total or a weaker fix.
 
-There was a case where it showed the wrong details. A session could be left running by an early v0.47.0 prerelease and
-picked up by a newer version. Farhelm gives each running command an internal name. If the agent in such a session had
-already used that same name for one of its own commands, a request about that command showed the details of a different,
-newer one. You could then allow something you never saw. It takes an unusual coincidence, or an agent doing it on
-purpose. No stable release left sessions in that state.
+Nothing is left to build. Write the delivery report and deliver.
 
-The same mistake let a tampered saved session go past the limit on how much detail Farhelm keeps for running commands,
-which costs memory and has no other effect.
-
-Triage recorded this as a code fix without asking you, because the rules already say what should happen (R-2G0T3,
-R-AE47K). Because you weren't asked, the plan has to check with you if the change grows past about 100 lines, in case it
-turns out to be more than a small fix.
-
-### What was built
-
-Farhelm now keeps track of each command by its own entry, not by a name two commands can share. Nothing else about
-approvals changes, no rule changes its meaning, and sessions already running can still be picked up.
-
-The count is 153 lines added and 96 removed:
-
-- About 90 of the added lines are two new tests and the comments explaining them. The triage record asked for both.
-- Most of the removed lines are the old lookups by name. The code itself ends up about 35 lines shorter.
-
-Nothing turned out more complicated than the plan expected, and it adds no new mechanism.
-
-### Options
-
-1. **Land it as it is (recommended).** The size comes from the tests and from deleting the old lookups, not from extra
-   scope.
-2. **Shrink it.** Leaving some functions as they were and cutting the tests' comments would save some lines. It would
-   still be over 100, and it would leave the shared name in places where the same mistake could come back.
-3. **Split it in two**, with the tests in a second PR. The first PR would still be about 160 changed lines, over the
-   limit, and it would land without its tests. The total would be the same.
-
-If the answer is to land it, nothing is left to build. The next step is the delivery report.
+If the maintainer later sees this differently, that is a follow-up, not a reason to stop the plan.
