@@ -2412,6 +2412,7 @@ fn prompt_direct_agent(entry: &SessionEntry, prompt: &str) -> anyhow::Result<()>
         .input(farhelm_proto::direct_agent::DirectAgentInput::SendPrompt {
             text: prompt.to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .map_err(|reason| RequestError::new(ErrorKind::Conflict, reason).into())
 }

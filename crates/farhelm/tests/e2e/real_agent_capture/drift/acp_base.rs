@@ -378,6 +378,7 @@ pub(super) async fn prompt(viewer: &mut DirectViewer, text: &str) -> DriftResult
             &DirectAgentInput::SendPrompt {
                 text: text.into(),
                 attachments: vec![],
+                recordings: Vec::new(),
             },
             LOOKUP_LIMIT,
         )

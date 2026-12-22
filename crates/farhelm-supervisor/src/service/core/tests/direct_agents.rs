@@ -246,6 +246,7 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
         &DirectAgentInput::SendPrompt {
             text: "again".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
     )
     .await;
@@ -263,6 +264,7 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
         &DirectAgentInput::SendPrompt {
             text: "ask".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
     )
     .await;
@@ -1900,6 +1902,7 @@ fn a_restart_names_each_prompt_its_run_still_held() {
         id,
         text: text.to_string(),
         attachments: attachments.iter().map(|path| path.to_string()).collect(),
+        recordings: Vec::new(),
     };
     let run = |queued: Vec<QueuedPrompt>| CarriedRun {
         transcript: vec![before.clone()],
@@ -4225,6 +4228,7 @@ async fn a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer()
                     let result = runtime.input(DirectAgentInput::SendPrompt {
                         text: "hold".to_string(),
                         attachments: Vec::new(),
+                        recordings: Vec::new(),
                     });
                     *sent.lock().unwrap() = Some((result, runtime.status().session_status()));
                 }
@@ -4371,6 +4375,7 @@ async fn a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agen
                     let sent = runtime.input(DirectAgentInput::SendPrompt {
                         text: "hold".to_string(),
                         attachments: Vec::new(),
+                        recordings: Vec::new(),
                     });
                     *held.lock().unwrap() = Some(sent.is_ok() && runtime.clear_holds_prompts());
                     std::fs::write(&gate, b"").expect("open the clear's gate");
@@ -4548,6 +4553,7 @@ async fn a_restart_refuses_while_a_clear_holds_prompts_and_keeps_the_viewer() {
         .input(DirectAgentInput::SendPrompt {
             text: "after the clear".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .expect("send a prompt during the clear");
     assert!(
@@ -4672,6 +4678,7 @@ async fn a_restart_refuses_a_prompt_a_clear_holds_from_while_it_settles() {
                     let sent = runtime.input(DirectAgentInput::SendPrompt {
                         text: "after the clear".to_string(),
                         attachments: Vec::new(),
+                        recordings: Vec::new(),
                     });
                     *held.lock().unwrap() = Some(sent.is_ok() && runtime.clear_holds_prompts());
                 }
@@ -4987,6 +4994,7 @@ async fn a_closed_runtime_refuses_input() {
         .input(DirectAgentInput::SendPrompt {
             text: "late".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .expect_err("a closed runtime takes no input");
     assert!(refused.contains("has closed"), "{refused}");
@@ -5964,6 +5972,7 @@ async fn latched_unconfirmed_host(state: &StateDir, id: &str) -> PathBuf {
         .input(DirectAgentInput::SendPrompt {
             text: "again".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .expect("prompt");
     assert!(first.delivered(WAIT).await, "the latch reached the host");

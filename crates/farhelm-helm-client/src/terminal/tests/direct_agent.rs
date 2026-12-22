@@ -52,6 +52,7 @@ fn prompt(text: &str) -> DirectAgentInput {
     DirectAgentInput::SendPrompt {
         text: text.into(),
         attachments: Vec::new(),
+        recordings: Vec::new(),
     }
 }
 

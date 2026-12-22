@@ -381,6 +381,7 @@ fn send_prompt_with(text: &str, attachments: &[&str]) -> (DirectAgentInput, bool
         DirectAgentInput::SendPrompt {
             text: text.into(),
             attachments: attachments.iter().map(|path| (*path).into()).collect(),
+            recordings: Vec::new(),
         },
         true,
     )
@@ -399,6 +400,7 @@ fn user_prompt(text: &str) -> DirectAgentOutput {
     DirectAgentOutput::UserPrompt {
         text: text.into(),
         attachments: Vec::new(),
+        recordings: Vec::new(),
     }
 }
 
@@ -421,6 +423,7 @@ fn queue(texts: &[&str], first: u64) -> Vec<farhelm_proto::direct_agent::QueuedP
             id,
             text: (*text).into(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .collect()
 }
@@ -490,6 +493,7 @@ fn prompts_prose_and_diffs_are_drawn_escaped(cx: &mut TestAppContext) {
             DirectAgentOutput::UserPrompt {
                 text: "check \u{202e}gnp.exe".into(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
             DirectAgentOutput::AssistantTextDelta {
                 observed_at_ms: None,
@@ -1255,6 +1259,7 @@ fn enter_while_disconnected_is_refused_and_keeps_the_draft_and_chips(cx: &mut Te
             DirectAgentInput::SendPrompt {
                 text: "unsent".into(),
                 attachments: vec!["/srv/up/Cargo.toml".into()],
+                recordings: Vec::new(),
             },
             true
         )]
@@ -1413,10 +1418,10 @@ fn a_full_host_queue_refuses_the_prompt_and_keeps_the_draft(cx: &mut TestAppCont
     let mut h = harness(cx);
     let heavy = "\u{1}".repeat(21_800);
     let added = "y".repeat(300);
-    let held = queued_prompt_bytes(&heavy, &[]);
+    let held = queued_prompt_bytes(&heavy, &[], &[]);
     assert!(
         held < DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES
-            && held + queued_prompt_bytes(&added, &[]) > DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES,
+            && held + queued_prompt_bytes(&added, &[], &[]) > DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES,
         "the premise: the held prompt fits and the new one takes the total past the bound"
     );
     h.attach(holding(
@@ -1450,6 +1455,7 @@ fn a_retracted_prompt_returns_with_its_attachments(cx: &mut TestAppContext) {
             id: 1,
             text: "look at this".into(),
             attachments: files.clone(),
+            recordings: Vec::new(),
         }],
     ));
     h.choose();
@@ -1557,6 +1563,7 @@ fn holding_screenshots(snapshot: DirectAgentOutput) -> DirectAgentOutput {
                 "/srv/up/b.png".into(),
                 "/srv/up/c.png".into(),
             ],
+            recordings: Vec::new(),
         }],
     )
 }
@@ -2750,6 +2757,7 @@ fn a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent(
         vec![DirectAgentOutput::UserPrompt {
             text: "deploy it".into(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         }],
         None,
         Vec::new(),
@@ -3959,6 +3967,7 @@ fn an_attachment_only_prompt_cut_off_is_never_taken_for_an_earlier_one(cx: &mut 
     let earlier = DirectAgentOutput::UserPrompt {
         text: String::new(),
         attachments: vec!["/srv/up/Cargo.toml".into()],
+        recordings: Vec::new(),
     };
     let mut h = harness(cx);
     h.attach(snapshot(vec![earlier.clone()], None, Vec::new()));
@@ -3994,6 +4003,7 @@ fn an_attachment_only_prompt_cut_off_is_never_taken_for_an_earlier_one(cx: &mut 
             DirectAgentOutput::UserPrompt {
                 text: String::new(),
                 attachments: vec!["/srv/up/Cargo-2.toml".into()],
+                recordings: Vec::new(),
             },
         ],
         None,
@@ -4028,6 +4038,7 @@ fn an_attachment_only_prompt_cut_off_is_never_taken_for_a_held_one(cx: &mut Test
             id: 1,
             text: String::new(),
             attachments: vec!["/srv/up/Cargo.toml".into()],
+            recordings: Vec::new(),
         }],
     ));
 
@@ -4076,6 +4087,7 @@ fn a_restart_names_an_attachment_only_prompt_rather_than_taking_it_for_an_earlie
                 vec![DirectAgentOutput::UserPrompt {
                     text: String::new(),
                     attachments: vec!["/srv/up/Cargo.toml".into()],
+                    recordings: Vec::new(),
                 }],
                 None,
                 Vec::new(),
@@ -4739,6 +4751,7 @@ fn enter_sends_an_attachment_only_draft_rather_than_answering(cx: &mut TestAppCo
             DirectAgentInput::SendPrompt {
                 text: String::new(),
                 attachments: vec!["/srv/up/Cargo.toml".into()],
+                recordings: Vec::new(),
             },
             true
         )],
@@ -6492,6 +6505,7 @@ fn up_and_down_walk_the_prompt_history_back_to_the_draft(cx: &mut TestAppContext
     h.send(DirectAgentOutput::UserPrompt {
         text: "first".into(),
         attachments: Vec::new(),
+        recordings: Vec::new(),
     });
     h.cx.simulate_input("draft");
     settle(h.cx);
@@ -6979,6 +6993,7 @@ fn ctrl_c_over_an_empty_recalled_entry_keeps_the_walk(cx: &mut TestAppContext) {
             id: 1,
             text: String::new(),
             attachments: vec!["/srv/up/f.txt".into()],
+            recordings: Vec::new(),
         }],
     ));
     h.choose();
@@ -7161,6 +7176,7 @@ fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut T
             id: 1,
             text: String::new(),
             attachments: vec!["/srv/up/f.txt".into()],
+            recordings: Vec::new(),
         }],
     ));
     h.choose();
@@ -7804,6 +7820,7 @@ fn voice_preserves_the_draft_set_aside_during_a_walk(cx: &mut TestAppContext) {
         vec![DirectAgentOutput::UserPrompt {
             text: String::new(),
             attachments: vec!["/srv/previous".into()],
+            recordings: Vec::new(),
         }],
         None,
         Vec::new(),
@@ -7957,6 +7974,7 @@ fn a_dropped_file_rides_the_next_prompt_as_a_removable_chip(cx: &mut TestAppCont
             DirectAgentInput::SendPrompt {
                 text: "look at this".into(),
                 attachments: vec!["/srv/up/Cargo.toml".into()],
+                recordings: Vec::new(),
             },
             true
         )]
@@ -7965,6 +7983,7 @@ fn a_dropped_file_rides_the_next_prompt_as_a_removable_chip(cx: &mut TestAppCont
     h.send(DirectAgentOutput::UserPrompt {
         text: "look at this".into(),
         attachments: vec!["/srv/up/Cargo.toml".into()],
+        recordings: Vec::new(),
     });
     // Its turn runs and ends, as the supervisor relays every prompt's, so the next prompt may go.
     h.send(turn_one_started());
@@ -9890,7 +9909,8 @@ impl Harness<'_> {
             [(
                 DirectAgentInput::SendPrompt {
                     text: text.into(),
-                    attachments: paths
+                    attachments: paths,
+                    recordings: Vec::new(),
                 },
                 true
             )]
@@ -10431,6 +10451,7 @@ fn submitting_leaves_outstanding_uploads_for_the_next_draft(cx: &mut TestAppCont
     h.send(DirectAgentOutput::UserPrompt {
         text: "first".into(),
         attachments: paths,
+        recordings: Vec::new(),
     });
     h.send(turn_one_started());
     h.send(turn_one_done());
@@ -13846,6 +13867,7 @@ fn clear_leaves_the_count_to_the_host(cx: &mut TestAppContext) {
                 DirectAgentInput::SendPrompt {
                     text: "same".into(),
                     attachments: vec!["/srv/old".into()],
+                    recordings: Vec::new(),
                 },
                 true
             ),
@@ -13902,6 +13924,7 @@ fn clear_leaves_the_count_to_the_host(cx: &mut TestAppContext) {
             DirectAgentInput::SendPrompt {
                 text: "same".into(),
                 attachments: vec!["/srv/new".into()],
+                recordings: Vec::new(),
             },
             true
         )]
@@ -22587,6 +22610,7 @@ fn ctrl_c_leaves_no_pick_over_the_draft_it_empties(cx: &mut TestAppContext) {
             DirectAgentInput::SendPrompt {
                 text: String::new(),
                 attachments: vec!["/srv/keep".into()],
+                recordings: Vec::new(),
             },
             true
         )],
@@ -23735,11 +23759,13 @@ fn a_held_prompt_of_attachments_alone_is_named_by_its_files(cx: &mut TestAppCont
                 id: 1,
                 text: String::new(),
                 attachments: vec!["/srv/up/report.pdf".into()],
+                recordings: Vec::new(),
             },
             farhelm_proto::direct_agent::QueuedPrompt {
                 id: 2,
                 text: " \n".into(),
                 attachments: vec!["/srv/up/a.png".into(), "/srv/up/b.png".into()],
+                recordings: Vec::new(),
             },
         ],
     ));

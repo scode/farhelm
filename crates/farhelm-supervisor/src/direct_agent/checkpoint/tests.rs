@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use agent_host::protocol::{Info, InputOutcome, StdinState, Stream};
 use farhelm_proto::AgentKind;
 use farhelm_proto::direct_agent::{
-    DIRECT_AGENT_MAX_LIST, DirectAgentInput, DirectAgentOutput, NoticeKind, ToolBody,
+    DIRECT_AGENT_MAX_LIST, DirectAgentInput, DirectAgentOutput, NoticeKind, PromptRecording,
+    ToolBody,
 };
 use serde_json::json;
 
@@ -142,8 +143,16 @@ pub(crate) fn mid_turn_core() -> Core {
 
     core.on_input(
         DirectAgentInput::SendPrompt {
-            text: "add a test".to_string(),
-            attachments: vec!["/tmp/uploads/screenshot.png".to_string()],
+            text: "add a test\ntranscribe".to_string(),
+            attachments: vec![
+                "/tmp/uploads/screenshot.png".to_string(),
+                "/tmp/uploads/first.wav".to_string(),
+            ],
+            recordings: vec![PromptRecording {
+                attachment: 1,
+                duration_ms: 6_000,
+                instruction: Some(11..21),
+            }],
         },
         1_004,
     )
@@ -179,7 +188,12 @@ pub(crate) fn mid_turn_core() -> Core {
     core.on_input(
         DirectAgentInput::SendPrompt {
             text: "then run the tests".to_string(),
-            attachments: Vec::new(),
+            attachments: vec!["/tmp/uploads/second.wav".to_string()],
+            recordings: vec![PromptRecording {
+                attachment: 0,
+                duration_ms: 8_000,
+                instruction: Some(0..18),
+            }],
         },
         1_007,
     )
@@ -274,6 +288,7 @@ pub(crate) fn clearing_core(configuring: bool) -> Core {
             DirectAgentInput::SendPrompt {
                 text: "after the clear".to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
             1_012,
         )
@@ -319,6 +334,7 @@ fn base_fixtures() -> Vec<(&'static str, Vec<u8>)> {
                     DirectAgentOutput::UserPrompt {
                         text: "earlier prompt".to_string(),
                         attachments: Vec::new(),
+                        recordings: Vec::new(),
                     },
                     DirectAgentOutput::AssistantTextDelta {
                         observed_at_ms: None,
@@ -350,6 +366,7 @@ fn base_fixtures() -> Vec<(&'static str, Vec<u8>)> {
                 vec![DirectAgentOutput::UserPrompt {
                     text: "earlier prompt".to_string(),
                     attachments: Vec::new(),
+                    recordings: Vec::new(),
                 }],
                 crate::direct_agent::TEST_RUN_TAG,
             )
@@ -467,9 +484,9 @@ fn choice_fixture(point: ChoicePoint) -> Vec<u8> {
     encode(body)
 }
 
-/// The mid-turn fixture pins the pending request time, and the clear
-/// waiting for its answer still holds a completed turn.
-fn v5_fixtures() -> Vec<(&'static str, Vec<u8>)> {
+/// Keep an instruction range on both recordings. Only the waiting one
+/// pins the frozen driver encoding. The sent one uses the stream reader.
+fn v6_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut fixtures = base_fixtures();
     fixtures.extend(clear_fixtures());
     fixtures.push(("switched", switched_fixture()));
@@ -647,7 +664,7 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
 /// never written again.
 ///
 /// Despite its name, which R-AE47K cites, this test no longer compares
-/// what this build writes with the goldens (only format 5's test does):
+/// what this build writes with the goldens (only format 6's test does):
 /// it checks adoption alone.
 ///
 /// Specified: [`check_adopted`] for format 1's fixtures in `v1/`.
@@ -755,35 +772,31 @@ fn a_format_four_clear_finishes_its_pending_set_mode() {
     assert!(snapshot_of(&core).queued_prompts.is_empty());
 }
 
+/// A format 5 host still reports its permission and turn times after
+/// an upgrade, including across the switch to the new mode request.
+#[test]
+fn format_five_blobs_match_the_golden_fixtures() {
+    let mut names = V2_NAMES.to_vec();
+    names.extend(["switched", "pending", "fallback"]);
+    check_adopted(FORMAT_V5, &names);
+}
+
 /// A running host can return these bytes after any upgrade. Pin the
 /// format's own fields as written and check what each blob shows on
 /// adoption. Stream fields may change encoding independently (R-FTVTY).
 #[test]
-fn format_five_blobs_match_the_golden_fixtures() {
-    let written = v5_fixtures();
+fn format_six_blobs_match_the_golden_fixtures() {
+    let written = v6_fixtures();
     let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-    let goldens = check_adopted(FORMAT_V5, &names);
+    let goldens = check_adopted(FORMAT_V6, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
-        let (_, mut golden_body) = frozen_part(&golden);
+        let (_, golden_body) = frozen_part(&golden);
         assert_eq!(
             written_header,
-            header(FORMAT_V5),
-            "this build writes format 5"
+            header(FORMAT_V6),
+            "this build writes format 6"
         );
-        // The old host still needs its exact set_mode message. Today's
-        // writer uses the existing set_config variant. Change only the
-        // expected call and its wire message, keeping the delivery kind,
-        // position and remaining startup steps pinned to the golden.
-        if name == "clear-configuring" {
-            golden_body["driver"]["requests"][0]["call"] = json!({
-                "t": "set_config", "option_id": "mode", "value": "auto", "startup": true
-            });
-            golden_body["runtime"]["intents"][0]["bytes"] = json!({
-                "jsonrpc": "2.0", "id": 6, "method": "session/set_config_option",
-                "params": { "sessionId": "conv-2", "configId": "mode", "value": "auto" }
-            });
-        }
         assert_eq!(
             written_body, golden_body,
             "{name} changed the checkpoint format's own fields"
@@ -791,7 +804,7 @@ fn format_five_blobs_match_the_golden_fixtures() {
     }
 }
 
-/// Writes format 5's golden fixtures that do not exist yet. Run by hand
+/// Writes format 6's golden fixtures that do not exist yet. Run by hand
 /// when adding a fixture or a format; never to make a failing comparison
 /// pass. It only creates files: an existing fixture is the record of bytes
 /// that running hosts hold. It never writes an older format's directory:
@@ -801,9 +814,9 @@ fn format_five_blobs_match_the_golden_fixtures() {
 #[ignore = "writes tests/fixtures/direct-agent-checkpoint; run by hand only when adding fixtures"]
 fn write_golden_fixtures() {
     use std::io::Write as _;
-    let dir = golden_dir(FORMAT_V5);
+    let dir = golden_dir(FORMAT_V6);
     std::fs::create_dir_all(&dir).expect("fixture directory");
-    for (name, blob) in v5_fixtures() {
+    for (name, blob) in v6_fixtures() {
         let mut view = serde_json::to_vec_pretty(&restored_view(&blob)).expect("encodes");
         // dprint checks the views as JSON files, and it wants a final newline; the comparison parses them, so the
         // newline changes nothing there.
@@ -961,7 +974,7 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
 fn a_clear_in_flight_restores_to_the_same_checkpoint() {
     let mut core = clearing_core(true);
     let blob = encode(core.checkpoint_body());
-    assert_eq!(blob[..6], header(FORMAT_V5)[..], "written in format 5");
+    assert_eq!(blob[..6], header(FORMAT_V6)[..], "written in format 6");
     let restored = decode(&blob).expect("decodes");
     let (driver, protocol) = restore_driver(
         AgentKind::AntigravityAcp,
@@ -1121,7 +1134,7 @@ fn body_of(blob: &[u8]) -> serde_json::Value {
 
 /// `body` under the header of the format this build writes.
 fn blob_of(body: &serde_json::Value) -> Vec<u8> {
-    blob_in(FORMAT_V5, body)
+    blob_in(FORMAT_V6, body)
 }
 
 /// `body` under format `format`'s header, whatever the body holds.
@@ -1134,10 +1147,20 @@ fn blob_in(format: u16, body: &serde_json::Value) -> Vec<u8> {
 
 /// `body` (as this build writes it) with its ACP driver state in the shape
 /// formats 1 and 2 wrote: its running calls listed in `open_tools` by
-/// stream ID, and none of format 3's fields: no permission request carries
-/// its `details`. What is left is what an older header's own rules judge.
+/// stream ID, no permission details or times, and no recordings on
+/// waiting prompts. Leave transcript fields for the reader to judge.
 fn with_older_driver(mut body: serde_json::Value) -> serde_json::Value {
     let driver = body["driver"].as_object_mut().expect("a driver object");
+    for prompt in driver
+        .get_mut("queued")
+        .and_then(Value::as_array_mut)
+        .expect("a prompt queue")
+    {
+        prompt
+            .as_object_mut()
+            .expect("a prompt")
+            .remove("recordings");
+    }
     if let Some(permissions) = driver
         .get_mut("permissions")
         .and_then(serde_json::Value::as_array_mut)
@@ -1174,7 +1197,7 @@ type Break = Box<dyn Fn(&mut serde_json::Value)>;
 ///
 /// Specified: short, foreign, newer-format, non-object, unknown-field,
 /// over-bound, overlapping and non-base64 blobs are each `Unreadable`; only
-/// a format past 5 counts as a newer Farhelm's (format 0 is corruption).
+/// a format past 6 counts as a newer Farhelm's (format 0 is corruption).
 #[test]
 fn malformed_blobs_are_unreadable() {
     let good = encode(mid_turn_core().checkpoint_body());
@@ -1182,12 +1205,12 @@ fn malformed_blobs_are_unreadable() {
     assert!(matches!(decode(b"FHD"), Err(Unreadable::Short(3))));
     assert!(matches!(decode(b"FHTS\x00\x01{}"), Err(Unreadable::Magic)));
     let mut newer = good.clone();
-    newer[5] = 6;
+    newer[5] = 7;
     let Err(refusal) = decode(&newer) else {
-        panic!("format 6 is unknown");
+        panic!("format 7 is unknown");
     };
-    assert_eq!(refusal, Unreadable::Format(6));
-    assert!(refusal.is_newer_format(), "format 6 is a newer writer's");
+    assert_eq!(refusal, Unreadable::Format(7));
+    assert!(refusal.is_newer_format(), "format 7 is a newer writer's");
     let mut ancient = good.clone();
     ancient[5] = 0;
     let Err(refusal) = decode(&ancient) else {
@@ -1444,6 +1467,109 @@ fn permission_times_require_format_five() {
     assert_eq!(pending[0].requested_at_ms, Some(1006));
 }
 
+/// A waiting prompt can still go to the agent. Reject a list that
+/// couldn't have come from this writer, even if a serde default could
+/// make an older queue entry with the field look like one without it.
+#[test]
+fn waiting_recordings_require_format_six_and_valid_metadata() {
+    for format in FORMAT_V1..FORMAT_V6 {
+        let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
+        let queued = snapshot_of(&adopted(&golden)).queued_prompts;
+        assert_eq!(queued.len(), 1);
+        assert!(queued[0].recordings.is_empty());
+        for list in [
+            Value::Null,
+            json!([]),
+            json!([{"attachment":0,"duration_ms":10}]),
+        ] {
+            let mut body = body_of(&golden);
+            body["driver"]["queued"][0]["recordings"] = list.clone();
+            assert!(
+                matches!(decode(&blob_in(format, &body)), Err(Unreadable::Body(_))),
+                "format {format}: {list}"
+            );
+            // Serde accepts positional structs too.
+            body["driver"]["queued"][0] = json!(["then run the tests", [], list]);
+            assert!(
+                matches!(decode(&blob_in(format, &body)), Err(Unreadable::Body(_))),
+                "positional format {format}: {list}"
+            );
+        }
+    }
+
+    let mut body = body_of(&encode(mid_turn_core().checkpoint_body()));
+    assert_eq!(
+        body["driver"]["queued"][0]["recordings"],
+        json!([{"attachment":0,"duration_ms":8000,"instruction":{"start":0,"end":18}}])
+    );
+    let restore = |body: &Value| {
+        let restored = decode(&blob_of(body))?;
+        restore_driver(
+            AgentKind::AntigravityAcp,
+            &restored.protocol,
+            restored.driver,
+            QueuedPromptIds::starting_at_one(),
+        )
+    };
+    assert!(restore(&body).is_ok());
+    for list in [
+        Value::Null,
+        json!([{"attachment":0,"duration_ms":8000,"unknown":1}]),
+        json!([{"attachment":1,"duration_ms":8000}]),
+        json!([{"attachment":0,"duration_ms":8000,"instruction":{"start":0,"end":1000}}]),
+    ] {
+        body["driver"]["queued"][0]["recordings"] = list.clone();
+        assert!(restore(&body).is_err(), "accepted {list}");
+    }
+}
+
+/// Losing the evidence that some text was generated should leave that
+/// text visible. A failed session/load can bring back the set-aside
+/// history, so both copies must keep the prompt under the same rules.
+#[test]
+fn transcript_recordings_require_format_six_and_valid_metadata() {
+    let recording = PromptRecording {
+        attachment: 0,
+        duration_ms: 5_000,
+        instruction: Some(0..2),
+    };
+    let prompt = |recordings| DirectAgentOutput::UserPrompt {
+        text: "é test".into(),
+        attachments: vec!["/uploads/voice.wav".into()],
+        recordings,
+    };
+    for format in FORMAT_V1..=FORMAT_V6 {
+        let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
+        let mut body = body_of(&golden);
+        let mut check = |list: Value, expected| {
+            let mut event = json!(prompt(Vec::new()));
+            event["recordings"] = list;
+            body["runtime"]["transcript"] = json!([event]);
+            body["runtime"]["set_aside"] = json!([event]);
+            let restored = decode(&blob_in(format, &body)).expect("readable checkpoint");
+            let expected = [prompt(expected)];
+            assert_eq!(restored.transcript, expected, "format {format}");
+            assert_eq!(
+                restored.set_aside.expect("saved history"),
+                expected,
+                "format {format}"
+            );
+        };
+        let known = if format >= FORMAT_V6 {
+            vec![recording.clone()]
+        } else {
+            Vec::new()
+        };
+        check(json!([recording]), known);
+        check(json!("unreadable"), Vec::new());
+        check(json!([recording, recording]), Vec::new());
+        check(
+            json!([{"attachment":0,"duration_ms":10,"instruction":{"start":0,"end":1}}]),
+            Vec::new(),
+        );
+    }
+}
+
 /// Older supervisors could date a finish at reconnect. A failed load
 /// must restore the carried history with the same rules for finish
 /// times as the ordinary transcript, even after a supervisor restart.
@@ -1484,14 +1610,14 @@ fn a_failed_load_restores_only_known_finish_times() {
     // Give the two histories different turn IDs so the replacement
     // stays observable even when both timestamps disappear.
     body["runtime"]["transcript"] = json!([finish(2, Some(61))]);
-    for format in FORMAT_V1..=FORMAT_V5 {
+    for format in FORMAT_V1..=FORMAT_V6 {
         let blob = if format < FORMAT_V3 {
             blob_in(format, &with_older_driver(body.clone()))
         } else {
             blob_in(format, &body)
         };
         let mut restored = adopted(&blob);
-        let observed = format == FORMAT_V5;
+        let observed = format >= FORMAT_V5;
         assert_eq!(
             snapshot_of(&restored).transcript,
             [finish(2, observed.then_some(61))]
@@ -1554,7 +1680,7 @@ fn an_exact_fit_pair_survives_format_four_adoption() {
     let mut core = adopted(&blob_in(FORMAT_V4, &body));
     assert_eq!(snapshot_of(&core).pending_permissions, expected);
     let next = encode(core.checkpoint_body());
-    assert_eq!(next[..6], header(FORMAT_V5)[..]);
+    assert_eq!(next[..6], header(FORMAT_V6)[..]);
     assert_eq!(snapshot_of(&adopted(&next)).pending_permissions, expected);
 }
 
@@ -1806,7 +1932,7 @@ fn a_driver_state_must_fit_its_headers_format() {
 /// running and a permission request pending about it, restores with the
 /// request still naming `call-1`; the agent's update completing `call-1`
 /// then finishes it under `call-1`; and the checkpoint this build writes
-/// next is in format 5 and remembers `call-1` under its own ID, ended.
+/// next is in format 6 and remembers `call-1` under its own ID, ended.
 #[test]
 fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
     let golden = std::fs::read(golden_dir(FORMAT_V2).join("mid-turn.blob")).expect("golden");
@@ -1853,7 +1979,7 @@ fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
         )]
     );
     let written = encode(core.checkpoint_body());
-    assert_eq!(written[..6], header(FORMAT_V5)[..]);
+    assert_eq!(written[..6], header(FORMAT_V6)[..]);
     assert_eq!(
         body_of(&written)["driver"]["calls"],
         json!([{ "key": "call-1", "id": "call-1", "running": false }])
@@ -1884,7 +2010,7 @@ fn a_request_adopted_without_its_action_offers_only_a_refusal() {
         .expect("premise: this build keeps the action");
     for (what, blob) in [
         ("format 2's golden", v2),
-        ("format 5 without the action", blob_of(&current)),
+        ("format 6 without the action", blob_of(&current)),
     ] {
         let restored = decode(&blob).expect("decodes");
         let (driver, protocol) = restore_driver(
@@ -2058,6 +2184,7 @@ fn turn_core() -> Core {
         DirectAgentInput::SendPrompt {
             text: "go".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         4,
     )

@@ -211,5 +211,8 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   in extra shell tabs no longer block idle suspension. Protocol 111 removes `TabInfo.has_running_children`. The hello
   excludes peers that would read the missing field as evidence of an idle shell. The helm still reads cached listings
   with the field. This supersedes the shell check from December 20 and leaves recording activity alone.
+- 2026-12-21 (R-Q6JN1, R-6A50T, R-BHMV9): Protocol 112 carries a recording's attachment index, duration and optional
+  instruction range from submission through the queue and into the transcript. An older peer would ignore the list and
+  undercount a held prompt (R-7KWMV), so the hello refuses it. Checkpoints from format 5 onward retain known times.
 
 retired: R-DPFP7

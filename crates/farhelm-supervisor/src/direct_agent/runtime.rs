@@ -1550,7 +1550,8 @@ impl Core {
     /// hold: prompts accepted after the stored checkpoint was taken, which
     /// the core rebuilt from it will never send. Prompts are matched by
     /// text and attachments alone: a restored driver gives every prompt a
-    /// fresh id, so the same prompt never has the same id in both.
+    /// fresh id. Recording metadata affects only what the viewer folds,
+    /// so it can't distinguish two deliveries either.
     fn queued_prompts_missing_from(&self, restored: &Core) -> usize {
         let mut kept = restored.driver.queued_prompts();
         self.driver

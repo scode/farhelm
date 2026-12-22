@@ -2270,6 +2270,7 @@ mod tests {
         let prompt = DirectAgentInput::SendPrompt {
             text: "go on".into(),
             attachments: vec![],
+            recordings: Vec::new(),
         }
         .encode()
         .unwrap();

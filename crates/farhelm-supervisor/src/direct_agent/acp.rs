@@ -124,8 +124,9 @@ use farhelm_proto::direct_agent::{
     ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DIRECT_AGENT_MAX_ID_BYTES,
     DIRECT_AGENT_MAX_LIST, DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS,
     DirectAgentInput, DirectAgentOutput, ModeInfo, NoticeKind, PermissionOption,
-    PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, SessionMeta,
-    StopReason, ToolBody, ToolKind, ToolLocation, ToolOutcome, diff_as_drawn, queued_prompt_bytes,
+    PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus,
+    PromptRecording, SessionMeta, StopReason, ToolBody, ToolKind, ToolLocation, ToolOutcome,
+    diff_as_drawn, queued_prompt_bytes,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -133,7 +134,7 @@ use serde_json::{Value, json};
 
 use super::QueuedPromptIds;
 use super::antigravity::AcpAdapter;
-use super::checkpoint::{FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5};
+use super::checkpoint::{FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6};
 use super::driver::{
     DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OutboundKind, Rehydrate,
     StepBound, held_prompt_label, is_false,
@@ -362,13 +363,14 @@ const STEP_BOUND: StepBound = StepBound {
 // ---- State --------------------------------------------------------------------
 
 /// The ACP driver's checkpointed state. Part of checkpoint formats 1 to
-/// 5: frozen within a format, so a field is never changed or removed,
+/// 6: frozen within a format, so a field is never changed or removed,
 /// and a new variant of one of its enums, or a new field, is a new format
 /// (`super::checkpoint`; format 2 added [`Phase::Clearing`] and
 /// [`Call::NewConversation`]; format 3 replaced `open_tools` with
 /// `run_tag`, `next_call` and `calls`. Format 4 added saved settings and
 /// the pending choice and fallback flags. Format 5 added a pending
-/// request's observation time, see [`state_fits_format`]). Fields of
+/// request's observation time. Format 6 added a waiting prompt's
+/// recordings, see [`state_fits_format`]). Fields of
 /// the stream's own types (`meta`, `plan`) are read tolerantly: a later
 /// stream format that cannot read an older one costs the advertised choices
 /// until the agent advertises them again, never the session.
@@ -862,21 +864,59 @@ struct Turn {
     cancel_sent: bool,
 }
 
+/// Everything the driver needs to send a waiting prompt and echo it to
+/// viewers after a supervisor restart. Queue IDs are assigned afresh.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct QueuedPrompt {
     text: String,
     attachments: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    recordings: Vec<QueuedRecording>,
+}
+
+/// Format 6 freezes this shape even if the viewer protocol later changes
+/// `PromptRecording`. An older checkpoint has no record of dictation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueuedRecording {
+    attachment: usize,
+    duration_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instruction: Option<std::ops::Range<usize>>,
+}
+
+impl From<PromptRecording> for QueuedRecording {
+    fn from(recording: PromptRecording) -> Self {
+        Self {
+            attachment: recording.attachment,
+            duration_ms: recording.duration_ms,
+            instruction: recording.instruction,
+        }
+    }
 }
 
 impl QueuedPrompt {
+    /// Use the same projection for the viewer, the queue budget and
+    /// validation on restore. A recording never enters an ACP message.
+    fn stream_recordings(&self) -> Vec<PromptRecording> {
+        self.recordings
+            .iter()
+            .map(|recording| PromptRecording {
+                attachment: recording.attachment,
+                duration_ms: recording.duration_ms,
+                instruction: recording.instruction.clone(),
+            })
+            .collect()
+    }
+
     /// What it counts against [`MAX_QUEUED_PROMPT_BYTES`]: its encoded
     /// size, since escaping can multiply a prompt's length. The protocol
-    /// crate's measure writes the same two fields this entry's checkpoint
+    /// crate's measure writes the same fields this entry's checkpoint
     /// encoding does, so the desktop app's estimate agrees with this count
     /// (`a_queue_entry_measures_as_the_protocol_measures_it` pins that).
     fn bytes(&self) -> usize {
-        queued_prompt_bytes(&self.text, &self.attachments)
+        queued_prompt_bytes(&self.text, &self.attachments, &self.stream_recordings())
     }
 }
 
@@ -1392,8 +1432,8 @@ impl AcpDriver {
             ));
         }
         // Queued prompts are listed whole in every snapshot, so they are
-        // held to what `on_input` lets in: the byte budget, and attachments
-        // a viewer's decode accepts.
+        // held to the byte budget and the same attachment and recording
+        // checks a viewer applies to the echo.
         let queued_bytes = state
             .queued
             .iter()
@@ -1408,6 +1448,7 @@ impl AcpDriver {
             DirectAgentOutput::UserPrompt {
                 text: prompt.text.clone(),
                 attachments: prompt.attachments.clone(),
+                recordings: prompt.stream_recordings(),
             }
             .validate()
             .map_err(|error| format!("a queued prompt: {error}"))?;
@@ -1637,6 +1678,7 @@ impl AcpDriver {
                 id: *id,
                 text: prompt.text.clone(),
                 attachments: prompt.attachments.clone(),
+                recordings: prompt.stream_recordings(),
             })
             .collect()
     }
@@ -2202,7 +2244,7 @@ impl AcpDriver {
                     // session started follow it at once to an agent that takes a
                     // prompt mid-turn; to any other, when its turn ends.
                     self.setup_finished();
-                    self.send_prompt(text, Vec::new(), now_ms, out);
+                    self.send_prompt(text, Vec::new(), Vec::new(), now_ms, out);
                     self.send_queued(now_ms, out);
                 }
                 StartupStep::Carry {
@@ -3033,7 +3075,8 @@ impl AcpDriver {
 
     // ---- Turns ----------------------------------------------------------------
 
-    /// Send `text` as the next turn. A turn still open here is one the agent
+    /// Send the text and file links as the next turn. Only viewers get
+    /// the recording metadata. A turn still open here is one the agent
     /// takes a prompt in ([`Self::mid_turn_open`], the only way a prompt is
     /// sent during one): it ends as finished in this same step, before the
     /// new prompt's `UserPrompt` and `TurnStarted`, so the session goes from
@@ -3043,6 +3086,7 @@ impl AcpDriver {
         &mut self,
         text: String,
         attachments: Vec<String>,
+        recordings: Vec<PromptRecording>,
         now_ms: u64,
         out: &mut Effects,
     ) {
@@ -3063,7 +3107,11 @@ impl AcpDriver {
             &json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt",
                      "params": { "sessionId": self.session_id(), "prompt": blocks } }),
         );
-        out.event(DirectAgentOutput::UserPrompt { text, attachments });
+        out.event(DirectAgentOutput::UserPrompt {
+            text,
+            attachments,
+            recordings,
+        });
         out.event(DirectAgentOutput::TurnStarted {
             turn,
             started_at_ms: now_ms,
@@ -3132,7 +3180,8 @@ impl AcpDriver {
             && let Some(prompt) = self.dequeue()
         {
             self.queue_changed(None, out);
-            self.send_prompt(prompt.text, prompt.attachments, now_ms, out);
+            let recordings = prompt.stream_recordings();
+            self.send_prompt(prompt.text, prompt.attachments, recordings, now_ms, out);
         }
     }
 
@@ -3845,6 +3894,7 @@ impl AcpDriver {
                         out.event(DirectAgentOutput::UserPrompt {
                             text,
                             attachments: Vec::new(),
+                            recordings: Vec::new(),
                         })
                     }
                     ("user_message_chunk", Some(_)) => self.unhandled("user_message_chunk", out),
@@ -4414,7 +4464,11 @@ impl DirectAgentDriver for AcpDriver {
     ) -> Result<(), String> {
         self.omit_replay_time(out);
         match input {
-            DirectAgentInput::SendPrompt { text, attachments } => {
+            DirectAgentInput::SendPrompt {
+                text,
+                attachments,
+                recordings,
+            } => {
                 if let Phase::Failed { .. } = self.state.phase {
                     return Err("the agent's session is not open".to_string());
                 }
@@ -4422,7 +4476,11 @@ impl DirectAgentDriver for AcpDriver {
                 // A prompt that waits goes behind the ones already waiting,
                 // so the agent gets them in the order they came.
                 if !self.takes_prompt_now() || !self.state.queued.is_empty() {
-                    let prompt = QueuedPrompt { text, attachments };
+                    let prompt = QueuedPrompt {
+                        text,
+                        attachments,
+                        recordings: recordings.into_iter().map(QueuedRecording::from).collect(),
+                    };
                     let queued_bytes = self
                         .state
                         .queued
@@ -4445,7 +4503,7 @@ impl DirectAgentDriver for AcpDriver {
                     self.send_queued(now_ms, out);
                     return Ok(());
                 }
-                self.send_prompt(text, attachments, now_ms, out);
+                self.send_prompt(text, attachments, recordings, now_ms, out);
                 Ok(())
             }
             DirectAgentInput::CancelTurn => {
@@ -4936,14 +4994,23 @@ fn is_zero(position: &u64) -> bool {
 /// `open_tools` and never the others; `open_tools`, or a
 /// missing format 3 field, under format 3 or later; saved choices or their
 /// position before format 4, or a position without choices in any format;
-/// a permission request time before format 5, and under format 1 what
-/// only format 2 can hold ([`state_in_format_one`]). State that does not read at
-/// all is [`AcpDriver::restore`]'s to refuse.
+/// a permission request time before format 5, recordings before format 6,
+/// and under format 1 what only format 2 can hold ([`state_in_format_one`]).
+/// State that does not read at all is [`AcpDriver::restore`]'s to refuse.
 pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
     let has = |field: &str| saved.get(field).is_some();
     // Check presence before serde can turn an explicit null, zero or false
     // into the same state as an absent field. Serde accepts positional
-    // structs too. The timestamp is the seventh field of PermissionWait.
+    // structs too. Recordings are the third field of QueuedPrompt and the
+    // timestamp is the seventh field of PermissionWait.
+    if format < FORMAT_V6
+        && let Some(queue) = saved.get("queued").and_then(Value::as_array)
+        && queue
+            .iter()
+            .any(|entry| entry.get("recordings").is_some() || entry.get(2).is_some())
+    {
+        return Err("queued recordings require format 6".to_string());
+    }
     if format < FORMAT_V5
         && saved
             .get("permissions")
@@ -5673,7 +5740,7 @@ enum CarriedChoice {
 /// conversation under a turn.
 ///
 /// Each check is a property every build that writes checkpoints keeps
-/// (formats 1 to 5, R-AE47K), so no session a running host holds is
+/// (formats 1 to 6, R-AE47K), so no session a running host holds is
 /// refused by it:
 ///
 /// - A turn opens only in a ready session: the launch prompt moves the

@@ -232,6 +232,7 @@ fn a_replacement_learns_what_no_accepted_checkpoint_holds() {
     let prompt = |text: &str| DirectAgentInput::SendPrompt {
         text: text.to_string(),
         attachments: Vec::new(),
+        recordings: Vec::new(),
     };
     core.on_input(prompt("first"), 4).expect("prompt");
     core.recorded_through(before);
@@ -329,6 +330,7 @@ fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
     let prompt = |text: &str| DirectAgentInput::SendPrompt {
         text: text.to_string(),
         attachments: Vec::new(),
+        recordings: Vec::new(),
     };
     core.on_input(prompt("first"), 4).expect("first prompt");
     assert!(core.status().turn.is_some(), "the first prompt's turn runs");
@@ -443,6 +445,7 @@ fn a_request_past_the_event_bound_reaches_viewers_whole() {
         DirectAgentInput::SendPrompt {
             text: "go".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         4,
     )
@@ -554,6 +557,7 @@ fn input_is_refused_before_unwritten_messages_outgrow_a_checkpoint() {
         let prompt = DirectAgentInput::SendPrompt {
             text: "p".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         };
         match core.on_input(prompt, 4) {
             Ok(()) => taken += 1,
@@ -734,6 +738,7 @@ fn agent_output_waits_at_the_first_line_without_room_under_either_bound() {
         let prompt = DirectAgentInput::SendPrompt {
             text: "more".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         };
         assert_eq!(
             core.on_input(prompt, 5),
@@ -818,6 +823,7 @@ fn a_step_that_lets_every_held_prompt_go_waits_for_room_for_all_of_them() {
             DirectAgentInput::SendPrompt {
                 text: text.clone(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
             3,
         )
@@ -972,6 +978,7 @@ fn a_restored_conversation_past_the_id_bound_names_its_held_prompts_in_the_trans
             DirectAgentInput::SendPrompt {
                 text: "more".to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
             9,
         )
@@ -994,6 +1001,7 @@ fn a_prompt_held_while_starting_is_dropped_with_a_warning_when_the_session_fails
         DirectAgentInput::SendPrompt {
             text: "early".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         2,
     )
@@ -1257,6 +1265,7 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
         DirectAgentOutput::UserPrompt {
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         DirectAgentOutput::AssistantTextDelta {
             text: "earlier reply".to_string(),
@@ -1424,6 +1433,7 @@ fn a_load_cut_short_keeps_the_carried_transcript() {
     let carried = vec![DirectAgentOutput::UserPrompt {
         text: "earlier prompt".to_string(),
         attachments: Vec::new(),
+        recordings: Vec::new(),
     }];
     let loading = || {
         let (driver, protocol) = new_driver(
@@ -1510,6 +1520,7 @@ fn a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay() {
         DirectAgentOutput::UserPrompt {
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         DirectAgentOutput::Notice {
             kind: NoticeKind::Info,
@@ -1628,6 +1639,7 @@ fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
     let earlier = DirectAgentOutput::UserPrompt {
         text: "earlier prompt".to_string(),
         attachments: Vec::new(),
+        recordings: Vec::new(),
     };
     let warning = DirectAgentOutput::Notice {
         kind: NoticeKind::Warning,
@@ -1680,6 +1692,7 @@ fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
         DirectAgentInput::SendPrompt {
             text: "typed meanwhile".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         3,
     )
@@ -1707,6 +1720,7 @@ fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
     let typed = DirectAgentOutput::UserPrompt {
         text: "typed meanwhile".to_string(),
         attachments: Vec::new(),
+        recordings: Vec::new(),
     };
     let find = |wanted: &DirectAgentOutput| {
         events
@@ -1909,6 +1923,7 @@ fn a_checkout_notice_during_a_load_survives_the_load_failing() {
         DirectAgentOutput::UserPrompt {
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         DirectAgentOutput::Notice {
             kind: NoticeKind::Info,
@@ -2039,6 +2054,7 @@ fn a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready
         replayed.contains(&DirectAgentOutput::UserPrompt {
             text: "earlier".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         }),
         "{replayed:?}"
     );
@@ -2076,6 +2092,7 @@ fn a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready
                 == DirectAgentOutput::UserPrompt {
                     text: "go".to_string(),
                     attachments: Vec::new(),
+                    recordings: Vec::new(),
                 }
         })
         .unwrap_or_else(|| panic!("the initial prompt was not sent: {after:?}"));
@@ -2245,6 +2262,7 @@ fn status_follows_the_session_state() {
         DirectAgentInput::SendPrompt {
             text: "go".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         3,
     )
@@ -2348,6 +2366,7 @@ fn a_start_whose_input_breaks_fails_unless_the_agent_ends() {
             DirectAgentInput::SendPrompt {
                 text: "early".to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
             2,
         )
@@ -2428,6 +2447,7 @@ fn a_start_whose_input_breaks_fails_unless_the_agent_ends() {
             DirectAgentInput::SendPrompt {
                 text: "later".to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
             5,
         )
@@ -2689,6 +2709,7 @@ fn idle_with_history() -> Core {
         DirectAgentInput::SendPrompt {
             text: "first".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         3,
     )
@@ -2869,6 +2890,7 @@ fn snapshots_distinguish_a_trimmed_gap_from_trimming_alone() {
             DirectAgentInput::SendPrompt {
                 text: "go".into(),
                 attachments: vec![],
+                recordings: Vec::new(),
             },
             3,
         )
@@ -3116,6 +3138,7 @@ fn queue_behind_question(core: &mut Core) {
         DirectAgentInput::SendPrompt {
             text: "working".into(),
             attachments: vec![],
+            recordings: Vec::new(),
         },
         5,
     )
@@ -3125,6 +3148,7 @@ fn queue_behind_question(core: &mut Core) {
         DirectAgentInput::SendPrompt {
             text: "held".into(),
             attachments: vec!["/one".into(), "/two".into()],
+            recordings: Vec::new(),
         },
         7,
     )
@@ -3410,6 +3434,7 @@ fn a_retraction_is_taken_while_the_agent_is_not_reading_its_input() {
             DirectAgentInput::SendPrompt {
                 text: "more".into(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
             8,
         ),
@@ -3450,6 +3475,7 @@ fn a_retraction_is_taken_while_the_agent_closes_its_output() {
         DirectAgentInput::SendPrompt {
             text: "later".into(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         8,
     )
@@ -3470,6 +3496,7 @@ fn a_retraction_is_taken_while_the_agent_closes_its_output() {
             DirectAgentInput::SendPrompt {
                 text: "more".into(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
             10,
         ),
@@ -3601,6 +3628,7 @@ fn two_retractions_across_a_disconnect(delayed: bool) {
         DirectAgentInput::SendPrompt {
             text: "newer".into(),
             attachments: vec![],
+            recordings: Vec::new(),
         },
         8,
     )
@@ -3721,6 +3749,7 @@ fn a_prompt_and_its_turn_start_reach_a_viewer_in_one_batch() {
             DirectAgentInput::SendPrompt {
                 text: "next".to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
             10,
         )
@@ -3791,6 +3820,7 @@ fn a_fresh_transcript_keeps_only_the_openings_discard_counts() {
                     DirectAgentInput::SendPrompt {
                         text: "old prompt".into(),
                         attachments: vec!["/one".into(), "/two".into()],
+                        recordings: Vec::new(),
                     },
                     6,
                 )
@@ -3922,6 +3952,7 @@ fn huge_advertised_settings_after_a_clear_reach_viewers_and_keep_its_discard_cou
         DirectAgentInput::SendPrompt {
             text: "old prompt".into(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         6,
     )
@@ -4052,6 +4083,7 @@ fn a_clear_carries_a_model_the_live_cut_leaves_out() {
         DirectAgentInput::SendPrompt {
             text: "old prompt".into(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         7,
     )
@@ -4187,6 +4219,7 @@ fn a_replayed_opening_keeps_the_lost_discard_warning() {
             DirectAgentInput::SendPrompt {
                 text: "held".into(),
                 attachments: vec![],
+                recordings: Vec::new(),
             },
             6,
         )
@@ -4285,6 +4318,7 @@ fn a_replayed_opening_keeps_each_lost_prompt_warning() {
             DirectAgentInput::SendPrompt {
                 text: "later".into(),
                 attachments: vec![],
+                recordings: Vec::new(),
             },
             6,
         )
@@ -4533,6 +4567,7 @@ fn a_published_clear_survives_a_reconnect_whose_journal_lost_the_answer() {
             DirectAgentInput::SendPrompt {
                 text: "next".to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
             8,
         )
@@ -4858,6 +4893,7 @@ fn a_clear_that_does_not_happen_keeps_the_transcript_and_its_viewers() {
         DirectAgentInput::SendPrompt {
             text: "busy".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         5,
     )
@@ -4953,6 +4989,7 @@ fn a_clear_the_host_discards_ends_in_the_old_conversation() {
             DirectAgentInput::SendPrompt {
                 text: "after the clear".to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
             6,
         )
@@ -5215,6 +5252,7 @@ fn a_late_clear_reply_cannot_release_a_prompt_held_for_a_retry() {
         DirectAgentInput::SendPrompt {
             text: text.into(),
             attachments: vec![],
+            recordings: Vec::new(),
         },
         9,
     )
@@ -5406,6 +5444,7 @@ fn an_overlong_answer_to_a_clear_ends_the_clear() {
         DirectAgentInput::SendPrompt {
             text: "after the clear".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         6,
     )
@@ -5587,6 +5626,7 @@ fn an_overlong_update_mid_turn_keeps_the_waiting_question() {
         DirectAgentInput::SendPrompt {
             text: "go".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         3,
     )
@@ -6831,6 +6871,7 @@ async fn a_fresh_run_starts_its_protocol_and_serves_viewers() {
     assert!(transcript.contains(&DirectAgentOutput::UserPrompt {
         text: "hello".to_string(),
         attachments: Vec::new(),
+        recordings: Vec::new(),
     }));
     assert_eq!(
         said(&transcript),
@@ -6842,6 +6883,7 @@ async fn a_fresh_run_starts_its_protocol_and_serves_viewers() {
         .input(DirectAgentInput::SendPrompt {
             text: "again".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .expect("prompt");
     let events = events_until(&mut live, |event| {
@@ -7360,6 +7402,7 @@ async fn prompt_answered(
         .input(DirectAgentInput::SendPrompt {
             text: text.to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .expect("prompt");
     let events = events_until(live, |event| {
@@ -7370,6 +7413,7 @@ async fn prompt_answered(
         events.contains(&DirectAgentOutput::UserPrompt {
             text: text.to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         }),
         "the turn that ended is {text:?}'s: {events:?}"
     );
@@ -7394,6 +7438,7 @@ async fn adopts_golden_initial(blob: Vec<u8>) {
     assert!(transcript.contains(&DirectAgentOutput::UserPrompt {
         text: "fix the build".to_string(),
         attachments: Vec::new(),
+        recordings: Vec::new(),
     }));
     assert_eq!(
         handle
@@ -7445,6 +7490,7 @@ done"#,
         transcript.contains(&DirectAgentOutput::UserPrompt {
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         }),
         "{transcript:?}"
     );
@@ -7466,7 +7512,8 @@ done"#,
 /// Adopt a golden `mid-turn` blob under an agent that reads and never
 /// answers: the runtime takes over the turn with its pending permission
 /// request (Waiting) and the turn's transcript. From format 3 on the
-/// request and the call it names must share the minted stream ID.
+/// request and the call it names must share the minted stream ID. Format
+/// 6 also has a sent recording and another still waiting on the request.
 async fn adopts_golden_mid_turn(format: u16) {
     let blob = golden_blob(format, "mid-turn");
     let mid = host("exec cat >/dev/null", blob).await;
@@ -7484,6 +7531,27 @@ async fn adopts_golden_mid_turn(format: u16) {
         state.pending_permissions[0].requested_at_ms,
         (format >= 5).then_some(1_006)
     );
+    if format >= 6 {
+        use farhelm_proto::direct_agent::PromptRecording;
+        let sent = PromptRecording {
+            attachment: 1,
+            duration_ms: 6_000,
+            instruction: Some(11..21),
+        };
+        assert!(state.transcript.iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::UserPrompt { text, recordings, .. }
+                if text == "add a test\ntranscribe" && recordings.as_slice() == std::slice::from_ref(&sent)
+        )));
+        assert_eq!(
+            state.queued_prompts[0].recordings,
+            [PromptRecording {
+                attachment: 0,
+                duration_ms: 8_000,
+                instruction: Some(0..18),
+            }]
+        );
+    }
     assert!(state.transcript.iter().any(|event| matches!(
         event,
         DirectAgentOutput::AssistantTextDelta { observed_at_ms, text }
@@ -7538,6 +7606,7 @@ done"#,
         transcript_of(&snapshot).contains(&DirectAgentOutput::UserPrompt {
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
     );
     handle.close();
@@ -7647,6 +7716,7 @@ async fn adopts_golden_launches_and_clears(format: u16) {
         transcript.contains(&DirectAgentOutput::UserPrompt {
             text: "after the clear".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         }),
         "{transcript:?}"
     );
@@ -7718,6 +7788,14 @@ async fn format_four_golden_checkpoints_are_adopted() {
 async fn format_five_golden_checkpoints_are_adopted() {
     adopts_golden_launches_and_clears(5).await;
     adopts_golden_settings(5).await;
+}
+
+/// A newly attached viewer must recover both sent and waiting recordings
+/// from a format 6 host even if the agent produces no more output.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_six_golden_checkpoints_are_adopted() {
+    adopts_golden_launches_and_clears(6).await;
+    adopts_golden_settings(6).await;
 }
 
 /// Format 5's accepted switch names the journal position of the reply.
@@ -8244,6 +8322,7 @@ async fn the_yolo_latch_survives_a_lost_connection_and_a_supervisor_restart_clea
         .input(DirectAgentInput::SendPrompt {
             text: "again".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .expect("prompt");
     assert!(handle.delivered(WAIT).await);

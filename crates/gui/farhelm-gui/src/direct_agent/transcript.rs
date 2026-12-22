@@ -639,7 +639,9 @@ impl Transcript {
                 }
                 self.fold_rows += row_delta(shown, self.startup_rows());
             }
-            DirectAgentOutput::UserPrompt { text, attachments } => {
+            DirectAgentOutput::UserPrompt {
+                text, attachments, ..
+            } => {
                 // A starting agent's prompt may be a load's replay, which only the next event can tell
                 // ([`Transcript::settling`]). It never touches the held list: a held prompt that goes to the agent
                 // leaves it by the queue update before its echo.
@@ -2260,6 +2262,7 @@ mod tests {
         DirectAgentOutput::UserPrompt {
             text: text.into(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         }
     }
 
@@ -3826,6 +3829,7 @@ mod tests {
                     id: 1,
                     text: "a".into(),
                     attachments: Vec::new(),
+                    recordings: Vec::new(),
                 }],
                 ..match snapshot(Vec::new()) {
                     DirectAgentOutput::Snapshot(snapshot) => snapshot,
@@ -3858,6 +3862,7 @@ mod tests {
                 id,
                 text: (*text).into(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             })
             .collect()
     }
@@ -4169,6 +4174,7 @@ mod tests {
             DirectAgentOutput::UserPrompt {
                 text: "# not a heading".into(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
             DirectAgentOutput::AssistantTextDelta {
                 observed_at_ms: None,

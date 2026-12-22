@@ -429,6 +429,7 @@ fn launch_settings_apply_one_at_a_time_before_the_initial_prompt() {
     assert!(agent.events.contains(&DirectAgentOutput::UserPrompt {
         text: "fix the build".to_string(),
         attachments: Vec::new(),
+        recordings: Vec::new(),
     }));
 }
 
@@ -621,6 +622,7 @@ fn a_restart_whose_agent_cannot_continue_opens_no_conversation_and_fails() {
             .input(DirectAgentInput::SendPrompt {
                 text: "hello".to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             })
             .is_err()
     );
@@ -1214,6 +1216,7 @@ fn permission_answers_reach_the_request_with_the_option_shown() {
         .input(DirectAgentInput::SendPrompt {
             text: "go".to_string(),
             attachments: vec!["/tmp/up/a b.png".to_string()],
+            recordings: Vec::new(),
         })
         .expect("prompt");
     let prompt = agent.sent.last().cloned().expect("prompt");
@@ -1303,6 +1306,7 @@ fn cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_loca
         .input(DirectAgentInput::SendPrompt {
             text: "go".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .expect("prompt");
     let prompt_id = agent.expect_request("session/prompt");
@@ -1339,6 +1343,7 @@ fn cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_loca
         .input(DirectAgentInput::SendPrompt {
             text: "again".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .expect("prompt");
     agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"lost","status":"in_progress"}));
@@ -1490,6 +1495,7 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
         DirectAgentInput::SendPrompt {
             text: "go ahead".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         },
         DirectAgentInput::SetMode {
             mode_id: "yolo".to_string(),
@@ -1535,6 +1541,7 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
         .input(DirectAgentInput::SendPrompt {
             text: "and then this".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .expect("queued while starting");
     refused.line(permission_request(71));
@@ -2568,6 +2575,7 @@ fn prompts_queue_behind_the_running_turn() {
     let prompt = |text: &str| DirectAgentInput::SendPrompt {
         text: text.to_string(),
         attachments: Vec::new(),
+        recordings: Vec::new(),
     };
     agent.input(prompt("one")).expect("one");
     let first = agent.expect_request("session/prompt");
@@ -2596,6 +2604,7 @@ fn prompt(text: &str) -> DirectAgentInput {
     DirectAgentInput::SendPrompt {
         text: text.to_string(),
         attachments: Vec::new(),
+        recordings: Vec::new(),
     }
 }
 
@@ -2623,6 +2632,7 @@ fn listed(prompts: &[(u64, &str)]) -> Vec<farhelm_proto::direct_agent::QueuedPro
             id: *id,
             text: (*text).to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .collect()
 }
@@ -2935,6 +2945,7 @@ fn a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one() 
             DirectAgentOutput::UserPrompt {
                 text: "now check it".to_string(),
                 attachments: Vec::new(),
+                recordings: Vec::new(),
             },
             DirectAgentOutput::TurnStarted {
                 turn: 2,
@@ -3022,6 +3033,7 @@ fn a_cancel_with_no_turn_open_does_nothing_and_a_turn_is_cancelled_once() {
         .input(DirectAgentInput::SendPrompt {
             text: "go".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .expect("prompt");
     agent.expect_request("session/prompt");
@@ -4081,6 +4093,7 @@ fn the_prompt_queue_has_a_byte_budget() {
     let prompt = |text: String| DirectAgentInput::SendPrompt {
         text,
         attachments: Vec::new(),
+        recordings: Vec::new(),
     };
     agent.input(prompt("run".into())).expect("starts a turn");
     let large = "x".repeat(MAX_QUEUED_PROMPT_BYTES / 3);
@@ -4384,6 +4397,7 @@ fn the_agent_ending_resolves_everything_it_was_waiting_on() {
         .input(DirectAgentInput::SendPrompt {
             text: "go".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .expect("prompt");
     agent.line(
@@ -4394,6 +4408,7 @@ fn the_agent_ending_resolves_everything_it_was_waiting_on() {
         .input(DirectAgentInput::SendPrompt {
             text: "next".to_string(),
             attachments: Vec::new(),
+            recordings: Vec::new(),
         })
         .expect("held behind the permission request");
     let sent = agent.sent.len();
@@ -4951,6 +4966,7 @@ fn a_clear_discards_only_prompts_waiting_at_each_request() {
             .input(DirectAgentInput::SendPrompt {
                 text: "same".into(),
                 attachments: vec!["/after".into()],
+                recordings: Vec::new(),
             })
             .expect("held until the answer");
         assert_eq!(agent.driver.queued_prompts().len(), 1);
@@ -6674,6 +6690,7 @@ fn costly_held_prompt() -> DirectAgentInput {
     DirectAgentInput::SendPrompt {
         text: String::new(),
         attachments: vec![path; farhelm_proto::direct_agent::DIRECT_AGENT_MAX_ATTACHMENTS],
+        recordings: Vec::new(),
     }
 }
 
@@ -9441,23 +9458,91 @@ fn a_mode_listed_twice_is_kept_once() {
 /// the editor. If the checkpoint's queue entry ever encoded differently from that measure (a renamed field, a skipped
 /// empty list), the app's estimate would drift from the refusal it stands in for.
 ///
-/// Spec: a queue entry's measure equals the length of its own JSON encoding, with and without attachments and with
-/// text that escapes.
+/// Spec: the measure includes escaping and both forms of recording, and
+/// omits the recording list when no file came from dictation.
 #[test]
 fn a_queue_entry_measures_as_the_protocol_measures_it() {
-    for (text, attachments) in [
-        ("plain", Vec::new()),
+    for (text, attachments, recordings) in [
+        ("plain", Vec::new(), Vec::new()),
         (
             "\u{1}quoted \"text\"\n",
             vec!["/a".to_owned(), "/b c".to_owned()],
+            Vec::new(),
+        ),
+        (
+            "now\ntranscribe",
+            vec!["/a.wav".into(), "/b.wav".into()],
+            vec![
+                PromptRecording {
+                    attachment: 1,
+                    duration_ms: 600_000,
+                    instruction: Some(4..14),
+                },
+                PromptRecording {
+                    attachment: 0,
+                    duration_ms: 10,
+                    instruction: None,
+                },
+            ],
         ),
     ] {
+        let expected = queued_prompt_bytes(text, &attachments, &recordings);
         let entry = QueuedPrompt {
             text: text.to_owned(),
             attachments,
+            recordings: recordings.into_iter().map(QueuedRecording::from).collect(),
         };
         let encoded = serde_json::to_vec(&entry).expect("encodes");
-        assert_eq!(entry.bytes(), encoded.len(), "{text:?}");
+        assert_eq!(expected, encoded.len(), "{text:?}");
+        assert_eq!(entry.bytes(), expected);
+    }
+}
+
+/// A viewer needs the original instruction range both to take a prompt
+/// back and to fold its echo after delivery. The agent must get exactly
+/// the same request as for an ordinary attachment, even after queueing.
+#[test]
+fn recordings_reach_the_queue_and_echo_but_never_the_agent() {
+    let recordings = vec![PromptRecording {
+        attachment: 0,
+        duration_ms: 6_000,
+        instruction: Some(0..10),
+    }];
+    for wait in [false, true] {
+        let submit = |recordings: Vec<PromptRecording>| {
+            let mut agent = Agent::with_adapter(&BETWEEN_TURNS, plan());
+            agent.open(json!({}), json!({}));
+            if wait {
+                agent.input(prompt("first")).expect("first turn");
+            }
+            let text = "transcribe".to_owned();
+            let attachments = vec!["/file.wav".to_owned()];
+            agent
+                .input(DirectAgentInput::SendPrompt {
+                    text: text.clone(),
+                    attachments: attachments.clone(),
+                    recordings: recordings.clone(),
+                })
+                .expect("submit");
+            if wait {
+                let queue = agent.driver.queued_prompts();
+                assert_eq!(queue.len(), 1);
+                assert_eq!(queue[0].recordings, recordings);
+                assert!(agent.events.contains(&DirectAgentOutput::QueueUpdated {
+                    prompts: queue,
+                    retracted: None,
+                }));
+                agent.answer("session/prompt", json!({"stopReason":"end_turn"}));
+            }
+            assert!(agent.events.contains(&DirectAgentOutput::UserPrompt {
+                text,
+                attachments,
+                recordings
+            }));
+            agent.expect_request("session/prompt");
+            agent.sent.pop().expect("agent request")
+        };
+        assert_eq!(submit(recordings.clone()), submit(Vec::new()));
     }
 }
 

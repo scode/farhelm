@@ -681,6 +681,7 @@ mod tests {
             DirectAgentInput::SendPrompt {
                 text: "x".repeat(1024),
                 attachments: vec!["/tmp/upload/a.png".into()],
+                recordings: Vec::new(),
             },
             DirectAgentInput::RespondPermission {
                 request_id: "r".into(),
@@ -741,6 +742,7 @@ mod tests {
             DirectAgentInput::SendPrompt {
                 text: "y".into(),
                 attachments: vec![],
+                recordings: Vec::new(),
             },
             DirectAgentInput::CancelTurn,
             DirectAgentInput::RespondPermission {
