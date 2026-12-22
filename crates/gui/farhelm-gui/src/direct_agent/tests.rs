@@ -24212,6 +24212,184 @@ fn held_prompts_leave_the_pane_when_the_session_is_lost(cx: &mut TestAppContext)
     assert!(h.read(|view, _| view.transcript().held().is_empty()));
 }
 
+/// The title fits at both widths. Narrowing the pane cuts only the count but still
+/// disables the link. Opening the drawer shows the whole count again.
+#[test]
+fn a_cut_stat_disables_a_fully_visible_link() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut read = running_read("a");
+        let DirectAgentOutput::ToolCallStarted { title, body, .. } = &mut read else {
+            unreachable!()
+        };
+        *title = "https://x.io".into();
+        *body = vec![ToolBody::Text {
+            text: vec!["line"; 1000].join("\n"),
+        }];
+        h.attach(snapshot(vec![read], None, vec![]));
+        h.cx.update(|_, cx| {
+            h.view.update(cx, |view, cx| {
+                let drawer = view.transcript().rows()[0].drawer.clone().unwrap();
+                view.toggle_drawer(&drawer, cx);
+            })
+        });
+        h.present();
+        assert!(h.read(|view, _| view.links.link_point(0, 0)).is_some());
+        h.minimum_pane();
+        let lines = h.painted().0;
+        assert!(
+            lines
+                .iter()
+                .any(|s| s.contains("https://x.io") && !s.contains('…')),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|s| s.starts_with('…') && s.ends_with("running")),
+            "{lines:?}"
+        );
+        assert!(h.read(|view, _| view.links.link_point(0, 0)).is_none());
+        h.click_drawer(0);
+        assert!(
+            h.painted()
+                .0
+                .iter()
+                .any(|s| s.contains("1000 lines · running"))
+        );
+    });
+}
+
+/// The approval wait is longer than a tool clock. It must fit beside the answer even
+/// after the hour field appears and the terminal text reaches its maximum size.
+#[test]
+fn a_resolved_hour_long_wait_fits_at_maximum_zoom() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let request = PermissionRequest {
+            requested_at_ms: Some(1000),
+            ..three_way_ask("r1", None)
+        };
+        h.attach(snapshot(
+            vec![
+                DirectAgentOutput::PermissionRequested(request),
+                DirectAgentOutput::PermissionResolved {
+                    request_id: "r1".into(),
+                    outcome: PermissionOutcome::Selected {
+                        option_id: "o-no".into(),
+                    },
+                    resolved_at_ms: Some(3_601_000),
+                },
+            ],
+            None,
+            vec![],
+        ));
+        h.minimum_pane();
+        h.cx.update(|_, cx| text_size::step(14, cx));
+        settle(h.cx);
+        assert_eq!(
+            h.read(|view, _| view.text_size()).points(),
+            crate::terminal::TextSize::MAX
+        );
+        let frame = test_support::frame(h.cx);
+        let wait = frame
+            .iter()
+            .flat_map(|node| &node.texts)
+            .find(|text| text.text.contains("1:00:00"))
+            .expect("wait duration");
+        assert!(
+            wait.visible_bounds.size.width + px(0.5) >= wait.bounds.size.width,
+            "{:?}",
+            wait.bounds
+        );
+    });
+}
+
+/// A running call has both a stat and a clock. Even at maximum zoom the clock must fit
+/// and neither the title nor the count may grow a second line after a manual fold.
+#[test]
+fn folded_running_call_leaves_the_clock_visible_at_maximum_zoom() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let now = h.pin_timing();
+        h.attach(snapshot(vec![timed_read("a", now - 65_000)], None, vec![]));
+        // At full zoom the five output lines scroll the open title out of reach.
+        h.click_drawer(0);
+        assert!(h.rows()[0].drawer.as_ref().is_some_and(|d| !d.open));
+        h.minimum_pane();
+        h.cx.update(|_, cx| text_size::step(14, cx));
+        settle(h.cx);
+        let size = h.read(|view, _| view.text_size());
+        assert_eq!(size.points(), crate::terminal::TextSize::MAX);
+        let height = h.read(|_, cx| CellMetrics::measure(size, cx).unwrap().line_height());
+        let frame = test_support::frame(h.cx);
+        let time = frame
+            .iter()
+            .flat_map(|node| &node.texts)
+            .find(|text| text.text == "1:05")
+            .expect("running clock");
+        assert!(time.visible_bounds.size.width + px(0.5) >= time.bounds.size.width);
+        let row = frame
+            .iter()
+            .find(|node| {
+                node.element_id
+                    .as_ref()
+                    .is_some_and(|id| id.starts_with(super::view::SELECTION_ID))
+            })
+            .expect("folded row")
+            .bounds;
+        assert!(row.size.height < height * 2., "{row:?}");
+        assert!(h.rows()[0].drawer.as_ref().is_some_and(|d| !d.open));
+    });
+}
+
+/// A cut can hide the end of an address. Even the first, fully visible link must stay
+/// inert until the drawer opens. Selection and assistive technology still get the whole
+/// escaped title. Use real glyphs so the ellipsis and the wrap exercise the painted layout.
+#[test]
+fn a_cut_drawer_copies_its_whole_line_and_offers_no_links() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.cx.update(|_, cx| {
+            h.pane.update(cx, |pane, cx| {
+                pane.width = px(320.);
+                cx.notify();
+            });
+        });
+        let url = "https://example.com";
+        let escapes = "\u{202e}".repeat(12);
+        let title = format!("read {url} {} end", "<U+202E>".repeat(12));
+        let mut call = running_read("a");
+        if let DirectAgentOutput::ToolCallStarted { title, .. } = &mut call {
+            *title = format!("{url} {escapes} end");
+        }
+        h.attach(snapshot(
+            vec![call, read_finished("a"), long_reply(1)],
+            None,
+            vec![],
+        ));
+        assert_eq!(h.rows().len(), 2);
+        let folded = h.row_bounds(&title);
+        let drawn = h.painted().0;
+        let cut = drawn.iter().find(|line| line.contains(url)).unwrap();
+        assert!(cut.ends_with('…'), "{cut:?}");
+        assert!(!cut.replace("<U+202E>", "").contains('<'), "{cut:?}");
+        assert!(h.read(|view, _| view.links.link_point(0, 0)).is_none());
+        h.drag_rows(&title, "line 1");
+        assert_eq!(
+            h.cx.read_from_clipboard().and_then(|item| item.text()),
+            Some(format!("{title}  5 lines\nline 1"))
+        );
+        h.click_drawer(0);
+        assert!(h.row_bounds(&title).size.height > folded.size.height);
+        let on = h.link_point(0, 0);
+        h.rest_on(on);
+        assert!(h.points_at(0));
+        h.click_at(on);
+        assert_eq!(h.cx.opened_url().as_deref(), Some("https://example.com/"));
+    });
+}
+
 /// A collapsed exploration must copy only the summary. Disclosing it copies each visible drawer's title and
 /// stat, without the hidden output, and retires the old selection even when a copy key follows immediately.
 #[gpui::test]
@@ -24697,8 +24875,7 @@ fn a_trim_past_the_runs_turns_does_not_bring_the_ready_cue_back(cx: &mut TestApp
         !h.read(
             |view, _| view.transcript().items().iter().any(|item| matches!(
                 item,
-                super::transcript::Item::TurnStarted { .. }
-                    | super::transcript::Item::TurnFinished { .. }
+                super::transcript::Item::TurnStarted | super::transcript::Item::TurnFinished { .. }
             ))
         ),
         "the premise: the trim dropped both turn records"

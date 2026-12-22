@@ -613,6 +613,65 @@ impl HostSentence {
         self
     }
 
+    /// Fit a folded transcript title to the space left after the gutter, stats and clock. These
+    /// titles use the terminal face throughout, with at most one host value at the end. Keep
+    /// its isolate balanced and never show a partial escape, even when only the "<" would fit.
+    ///
+    /// Only an uncut title fills the frame's fresh link probe. The accessible name and the
+    /// caller's cached sentence for copying always cover the entire title.
+    pub(crate) fn folded_title(
+        self,
+        width: Pixels,
+        font_size: Pixels,
+        window: &Window,
+    ) -> gpui::AnyElement {
+        let text = self.drawn_with_links().0;
+        let shape = |value: SharedString| {
+            let run = gpui::TextStyle {
+                font_family: assets::TERMINAL_FONT.into(),
+                ..Default::default()
+            }
+            .to_run(value.len());
+            window
+                .text_system()
+                .shape_line(value, font_size, &[run], None)
+        };
+        let line = shape(text.clone());
+        if line.width <= width {
+            return self.into_any_element();
+        }
+        let room = width - shape("…".into()).width;
+        // With right-to-left text the glyph at this x can be near the end of a very
+        // long string. Back off geometrically if the prefix doesn't fit.
+        let mut end = text.floor_char_boundary(line.index_for_x(room).unwrap_or(0));
+        let shown = loop {
+            // Only the host-text escape table can introduce "<U+" in a host presentation.
+            if let Some(start) = text[..end].rfind('<')
+                && text[start..].starts_with("<U+")
+                && !text[start..end].contains('>')
+            {
+                end = start;
+            }
+            let mut prefix = text[..end].to_owned();
+            if prefix.contains(LRI) && !prefix.contains(PDI) {
+                prefix.push(PDI);
+            }
+            prefix.push('…');
+            let candidate = SharedString::from(prefix);
+            // Cutting through a run can change its shaping. Check the candidate itself.
+            if end == 0 || shape(candidate.clone()).width <= width {
+                break candidate;
+            }
+            end = text.floor_char_boundary(end - (end / 4).max(1));
+        };
+        div()
+            .id(self.id.clone())
+            .role(Role::Label)
+            .aria_label(self.accessible_name())
+            .child(StyledText::new(shown))
+            .into_any_element()
+    }
+
     /// Mark matches in drawn text. Launcher values use the search's ASCII fold by default, with Unicode
     /// lowercase for template names. Escaping and accessible names stay with the sentence.
     pub(crate) fn underline_matches(self, query: &str) -> Self {
