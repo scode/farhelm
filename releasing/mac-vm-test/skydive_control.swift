@@ -1,0 +1,182 @@
+// Guest-only panel. The Python owner runs every probe and holds the sequence
+// lock. The only output from here is a receipt for a displayed offer.
+import Foundation
+
+/// Require a distinct press after the label was drawn. A second click in
+/// a double-click can arrive after a fast probe has already returned.
+/// A delayed mouse-up from a busy or superseded offer must do nothing.
+struct Click {
+    private var armedAt = Double.infinity
+    private var down = false
+    private var distinctAfter = 0.0
+
+    mutating func arm(at time: Double) {
+        armedAt = time
+        down = false
+    }
+
+    mutating func press(at time: Double, count: Int, interval: Double) {
+        // Even two events delivered as separate single clicks mustn't
+        // advance two frames at double-click speed.
+        down = count == 1 && time > armedAt && time > distinctAfter
+        distinctAfter = max(distinctAfter, time + interval)
+    }
+
+    mutating func release(inside: Bool) -> Bool {
+        defer { down = false }
+        return down && inside
+    }
+}
+
+#if CHECK_INPUT
+// No application or window is created by this test.
+var click = Click()
+click.press(at: 1, count: 1, interval: 0.5)
+click.arm(at: 2)
+precondition(!click.release(inside: true)) // busy at mouse-down
+click.press(at: 1.5, count: 1, interval: 0.5)
+precondition(!click.release(inside: true)) // queued before the new label
+click.press(at: 3, count: 1, interval: 0.5)
+precondition(click.release(inside: true))
+precondition(!click.release(inside: true))
+click.arm(at: 3.1)
+click.press(at: 3.2, count: 1, interval: 0.5)
+precondition(!click.release(inside: true))
+click.press(at: 3.8, count: 2, interval: 0.5)
+precondition(!click.release(inside: true))
+click.press(at: 4.5, count: 1, interval: 0.5)
+click.arm(at: 5)
+precondition(!click.release(inside: true)) // stale press
+click.press(at: 6, count: 1, interval: 0.5)
+precondition(!click.release(inside: false))
+#else
+import AppKit
+
+/// The first request came from Terminal. All other offers wait on the operator.
+struct Offer: Decodable {
+    let task, status, label, token: String
+    let starting: Bool
+}
+
+/// Only handle mouse clicks inside our own buttons. In particular, Return
+/// while typing in Farhelm must never activate the pending operation.
+final class Button: NSButton {
+    var click = Click()
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var acceptsFirstResponder: Bool { false }
+    override var needsPanelToBecomeKey: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        let plain = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        click.press(at: event.timestamp, count: isEnabled && plain ? event.clickCount : 0,
+                    interval: NSEvent.doubleClickInterval)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if click.release(inside: bounds.contains(point)) && isEnabled {
+            sendAction(action, to: target)
+        }
+    }
+}
+
+/// Float above the guest windows even across Quit. Leave the title bars
+/// accessible at either zoom level. Move only the panel if it covers a field.
+final class Panel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    let binding = NSTextField(labelWithString: "")
+    let result = NSTextField(labelWithString: "")
+    let run = Button()
+    let terminal = Button()
+    let move = Button()
+    var pending: Offer?
+
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 310, height: 108),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        level = .floating
+        hidesOnDeactivate = false
+        isFloatingPanel = true
+        for (item, frame) in [
+            (binding, NSRect(x: 10, y: 80, width: 290, height: 20)),
+            (result, NSRect(x: 10, y: 58, width: 290, height: 20)),
+            (run, NSRect(x: 6, y: 30, width: 298, height: 28)),
+            (terminal, NSRect(x: 6, y: 3, width: 152, height: 26)),
+            (move, NSRect(x: 158, y: 3, width: 146, height: 26))
+        ] as [(NSView, NSRect)] {
+            item.frame = frame
+            contentView!.addSubview(item)
+        }
+        for button in [run, terminal, move] {
+            button.target = self
+            button.action = #selector(pressed(_:))
+            button.bezelStyle = .rounded
+        }
+        terminal.title = "Use Terminal"
+        move.title = "Move panel"
+        move.click.arm(at: ProcessInfo.processInfo.systemUptime)
+        changeCorner()
+    }
+
+    /// Stay within the visible screen even when the Dock is at the side.
+    func changeCorner() {
+        guard let area = NSScreen.main?.visibleFrame else { exit(1) }
+        let x = frame.midX < area.midX ? area.maxX - frame.width - 6 : area.minX + 6
+        setFrameOrigin(NSPoint(x: x, y: area.minY + 6))
+    }
+
+    /// The previous result stays visible alongside the next operation.
+    /// An empty token leaves only a final status until collection.
+    func show(_ offer: Offer) {
+        binding.stringValue = offer.task
+        result.stringValue = offer.status
+        pending = offer.token.isEmpty ? nil : offer
+        run.title = pending == nil ? "Stopped" : offer.label
+        if pending == nil && offer.status.hasPrefix("Complete") { run.title = "Complete" }
+        run.isEnabled = pending != nil
+        terminal.isEnabled = pending != nil
+        orderFrontRegardless()
+        if offer.starting {
+            submit(offer, terminalMode: false)
+        } else {
+            display()
+            let now = ProcessInfo.processInfo.systemUptime
+            run.click.arm(at: now)
+            terminal.click.arm(at: now)
+        }
+    }
+
+    @objc func pressed(_ button: Button) {
+        if button === move {
+            changeCorner()
+        } else if let offer = pending {
+            submit(offer, terminalMode: button === terminal)
+        }
+    }
+
+    /// Disarm both routes before sending anything, including the startup ack.
+    func submit(_ offer: Offer, terminalMode: Bool) {
+        pending = nil
+        run.isEnabled = false
+        terminal.isEnabled = false
+        run.title = terminalMode ? "Switching to Terminal" : "Busy · " + offer.label
+        display()
+        let prefix = terminalMode ? "terminal:" : ""
+        FileHandle.standardOutput.write(Data((prefix + offer.token + "\n").utf8))
+    }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let panel = Panel()
+DispatchQueue.global().async {
+    while let line = readLine() {
+        guard let offer = try? JSONDecoder().decode(Offer.self, from: Data(line.utf8)) else { exit(1) }
+        DispatchQueue.main.async { panel.show(offer) }
+    }
+    exit(0)
+}
+app.run()
+#endif

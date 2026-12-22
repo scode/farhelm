@@ -28,7 +28,7 @@ def shell_home(entry, side='local'):
     return shlex.quote(guest_home(entry, side))
 
 
-def p0_steps(run, pair, before_upgrade=()):
+def p0_steps(run, pair, before_upgrade=(), *, panel=False):
     """Keep the staged commands and branch labels identical in both operator flows.
 
     The installer can seed P1 between provisioning and the upgrade. A trial never
@@ -39,16 +39,21 @@ def p0_steps(run, pair, before_upgrade=()):
     old = entry['previous']
     initial = candidate if pair == FRESH else old
     local = shell_home(entry)
+    # Both start in Terminal. Only the formal run gets a panel for the
+    # following commands. Keep the branch and evidence instructions shared.
+    prefix = '' if panel else f'{local}/trial/'
+    where = 'on the panel' if panel else 'in Terminal'
+    target = 'on the panel' if panel else 'in guest Terminal'
     steps = [
         f'Run `{local}/trial/install`. It installs and launches {initial}. Require INSTALLED AND LAUNCHED '
-        f'in Terminal and {initial.removeprefix("v")} in Farhelm. Dismiss an older Welcome card with '
+        f'{where} and {initial.removeprefix("v")} in Farhelm. Dismiss an older Welcome card with '
         'Got it if present. Verify a usable empty session list and Local connected.',
     ]
     report = 'initial version, list and Local connection'
     if pair == UPDATER:
         steps.append(
-            f'Run `{local}/trial/upgrade`. On ORDINARY leave the app open. On QUIT FOR OVERRIDE quit Farhelm '
-            f'normally, then run `{local}/trial/override`. Require OVERRIDE ACTIVE and the old app back at the '
+            f'Run `{prefix}upgrade`. On ORDINARY leave the app open. On QUIT FOR OVERRIDE quit Farhelm '
+            f'normally, then run `{prefix}override`. Require OVERRIDE ACTIVE and the old app back at the '
             'same version. In either case choose Check for updates once in the old app. No manual install.')
         report += ', discovery path and check result'
     elif pair == INSTALLER:
@@ -58,7 +63,7 @@ def p0_steps(run, pair, before_upgrade=()):
             'blank. Press Return once in the verified destination field to submit. Verify the Linux '
             'destination and use plain Set up once if offered. Wait for that host to connect.',
             *before_upgrade,
-            f'Keep Farhelm running. Run `{local}/trial/upgrade` and require INSTALLED WHILE RUNNING.',
+            f'Keep Farhelm running. Run `{prefix}upgrade` and require INSTALLED WHILE RUNNING.',
         ])
         report += ', Linux setup and connection'
     elif pair != FRESH:
@@ -67,7 +72,7 @@ def p0_steps(run, pair, before_upgrade=()):
     if pair != FRESH:
         steps.extend([
             'Wait for the version badge to offer Restart to update. Before activating it, run '
-            f'`{local}/trial/pending` and require READY TO RESTART.',
+            f'`{prefix}pending` and require READY TO RESTART.',
             'Return to Farhelm and choose Restart to update once (Return on the highlighted item works). '
             f'Require automatic return at {candidate.removeprefix("v")} with a usable list. '
             'Never manually reopen Farhelm or stop a supervisor.',
@@ -78,7 +83,7 @@ def p0_steps(run, pair, before_upgrade=()):
         steps.append(
             'Only after an override, choose Check for updates again in the returned app. Read the exact '
             'latest release from the fresh readout or tooltip. Up to date alone is insufficient. '
-            f'On either path run `{local}/trial/check` and require RESTART VERIFIED. No supervisor actions.')
+            f'On either path run `{prefix}check` and require RESTART VERIFIED. No supervisor actions.')
         report += ', exact latest after override'
     elif pair == INSTALLER:
         model = run.profile.values['guest_tester']['settings']['model']
@@ -86,17 +91,17 @@ def p0_steps(run, pair, before_upgrade=()):
         steps.extend([
             f'Check Local (use local Update once if offered), then `{alias}` (automatic only, never '
             'use remote Update). Missing tooltip versions are OK. After confirmed automatic return run '
-            f'`{local}/trial/check` even if a host is still connecting. For this step only allow 4 minutes total '
+            f'`{prefix}check` even if a host is still connecting. For this step only allow 4 minutes total '
             'from starting the command for both command and connections. Require both '
             'Connected and READY FOR AGENT TESTS before creating either session.',
             f'For each launch below, start one new Codex session through Farhelm, model `{model}` '
             '(enter as custom if needed), accept ordinary launch or workspace trust confirmations if offered. Verify host, '
             'folder and model. Leave Initial prompt blank. Verify Codex and model in the visible terminal, '
             'send the question once, require a meaningful answer and the input prompt back. Leave it open.',
-            f'Local, folder `{guest_home(entry)}`. Ask “What is 6 times 7?” Then run `{local}/trial/local` '
-            'in guest Terminal and require READY FOR REMOTE AGENT before continuing.',
-            f'`{alias}`, folder `{remote_folder}`. Ask “What is 6 times 8?” Then run `{local}/trial/remote` '
-            'in guest Terminal and require AGENTS VERIFIED.',
+            f'Local, folder `{guest_home(entry)}`. Ask “What is 6 times 7?” Then run `{prefix}local` '
+            f'{target} and require READY FOR REMOTE AGENT before continuing.',
+            f'`{alias}`, folder `{remote_folder}`. Ask “What is 6 times 8?” Then run `{prefix}remote` '
+            f'{target} and require AGENTS VERIFIED.',
         ])
         report += ', both host connections and update actions, each agent host, model, answer, prompt return, '
         report += 'and whether each question was typed in the visible terminal after a blank Initial prompt'

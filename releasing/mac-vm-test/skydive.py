@@ -329,6 +329,9 @@ def collect(run, pair):
         prefix, interruption = trial.observed_prefix(run, pair, monitor, steps)
     completed, failures, problem = reconcile(run, pair, prefix)
     task['monitor'] = dict(healthy=monitor['healthy'], gaps=monitor['gaps'])
+    if 'control' in body:
+        task['monitor'].update(control=body['control'], panel_error=body.get('panel_error'))
+        task['timing']['panel_startup_seconds'] = body.get('panel_startup_seconds')
     if body.get('in_flight'):
         task['monitor']['interrupted_step'] = body['in_flight']
         problem = problem or 'unfinished guest action'

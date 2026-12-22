@@ -14,6 +14,7 @@ from control import Refused
 from fixture_probe import probe
 import skydive
 import skydive_commands
+import skydive_control
 from skydive_assignment import states
 import trial_commands
 from test_brick_test import FakeSource
@@ -125,6 +126,17 @@ class OperatorImport(unittest.TestCase):
                     with patch.object(run, 'budget', return_value=10**12), patch.object(run, 'note'):
                         run.create(release, scope=scope, runner='skydive')
                         self.exercise_plan(run, count + int(not suffix))
+        # Exercise the exact reduced RC matrix as well as the default.
+        # A planned but excluded fixture must cost no operator exchange.
+        release = plan('v0.25.0-rc.1', 'v0.24.0', FakeSource(), floor='v0.23.0')
+        release['sha256sums_sha256'] = 'a' * 64
+        run = Run(run.directory.parent / 'one-history', run.profile)
+        with patch.object(run, 'budget', return_value=10**12), patch.object(run, 'note'):
+            run.create(release, runner='skydive', history=['v0.24.0'])
+            self.exercise_plan(run, 5)
+            tasks = [task for entry in run.data['passes'].values() for task in entry['tasks']]
+            self.assertEqual(len(tasks), 6)
+            self.assertEqual([task['timing']['observed_control_clicks'] for task in tasks], [0, 13, 2, 3, 7, 23])
 
     def exercise_plan(self, run, count):
         """Only a separate, eligible installer follow-up may include the live feedback instructions."""
@@ -134,6 +146,7 @@ class OperatorImport(unittest.TestCase):
         if run.in_scope('bonus'):
             historical = [key for key in run.data['passes'] if key.startswith('upgrade-')]
             self.assertEqual(historical, ['upgrade-v0.24.0', 'upgrade-v0.23.0'])
+            historical = [key for key in historical if not run.history_excluded(key)]
             pairs.extend([*historical, 'fresh'])
             count += len(historical)
             (run.directory / 'addendum.md').write_text('Check the release-specific change.')
@@ -156,15 +169,9 @@ class OperatorImport(unittest.TestCase):
                     if pair == 'fresh':
                         self.assertEqual(task['checks'][-3:], ['extra-command', 'extra-dialog', 'window-drag'])
                     groups = skydive_commands.groups(pair, entry['update_path'], task['checks'])
-                    for command in groups:
-                        if command != 'stage':
-                            alias = 'frame' if command.startswith('frame') else command
-                            self.assertIn(('/home/local/p2/' if index else '/home/local/trial/') + alias + '`', message)
-                            state = json.loads((self.root / 'sequence.json').read_text())
-                            trial_commands.advance(self.root, state, alias)
-                            self.assertTrue(state['steps'][-1]['ok'], state['steps'][-1])
+                    steps = self.operate(task, groups, message)
                     if pair == 'fresh':
-                        self.check_window_import(run, state['steps'])
+                        self.check_window_import(run, steps)
                     rows = {}
                     for key in task['checks']:
                         visual = {field: f'{key} showed {field}' for field in states(pair, key)}
@@ -177,6 +184,10 @@ class OperatorImport(unittest.TestCase):
                                 rows[key]['latest'] = 'v0.24.0'
                     skydive.transition(run, Namespace(command='reply', pass_id=pair, id=task['id'],
                                                      text=json.dumps(dict(stopped=True, report='finished', checks=rows))))
+                    timing = entry['tasks'][-1]['timing']
+                    self.assertEqual(timing['observed_terminal_commands'], 1)
+                    self.assertEqual(timing['observed_control_clicks'], len(groups) - 2)
+                    self.assertEqual(timing['frame_markers'], 19 if pair == 'fresh' else 0)
                     self.assertEqual({k: v['detail'] for k, v in entry['results'].items() if v['status'] != 'pass'}, {})
                 entry['phase'] = 'deleted'
                 run.save()
@@ -186,6 +197,31 @@ class OperatorImport(unittest.TestCase):
             self.assertEqual(report['requested_verdict'], 'pass' if run.data['plan']['candidate'] == 'v0.25.0'
                              else 'could not run')
             self.assertTrue(run.p0_executable_complete())
+
+    def operate(self, task, groups, message):
+        """Each click must match the assigned step and leave its own receipt before the next offer."""
+        first = 'feed' if 'p2-announcements' in task['checks'] else 'install'
+        prefix = '/home/local/p2/' if first == 'feed' else '/home/local/trial/'
+        offered = []
+
+        def respond(offer):
+            """Substitute only the guest panel, leaving the controller and disk sequence intact."""
+            self.assertEqual(offer['task'], task['id'])
+            self.assertFalse(offer['status'].startswith('STOP'), offer)
+            if not offer['token']:
+                self.assertTrue(offer['status'].startswith('Complete'))
+                return None
+            command = offer['token'].split(':')[-1]
+            self.assertIn(prefix + command + '`', message)
+            offered.append(command)
+            return offer['token']
+
+        skydive_control.drive(self.root, task['id'], first, respond)
+        self.assertEqual(offered, list(groups)[1:])
+        steps = json.loads((self.root / 'sequence.json').read_text())['steps']
+        self.assertEqual([s['source'] for s in steps[1:] if s['source'] != 'automatic'],
+                         ['terminal'] + ['control'] * (len(offered) - 1))
+        return steps
 
     def check_window_import(self, run, steps):
         """F9 still matters if F10 and F19 both show exactly the expected restored window."""

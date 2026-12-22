@@ -27,6 +27,11 @@ class Assignment(unittest.TestCase):
         """Every handoff has to identify the exact guest and define a stopping point."""
         text = assignment(self.run, pair, 'current-id', keys)
         self.assertNotIn('~/', text)
+        routine = text.split('Fallback only')[0]
+        self.assertEqual(re.findall(r'/Users/first/(?:trial|p2)/(\w+)', routine),
+                         ['feed' if 'p2-feedback-send' in keys else 'install'])
+        self.assertIn('click the matching panel button', routine)
+        self.assertNotIn('in guest Terminal and require', routine)
         for token in ('current-id', 'test-window', 'Reply once', 'title and focus', 'authentication',
                       'Window menu', 'unrelated windows', 'Never grant permissions or sign in',
                       'Stop if the test requests OS permission or authentication',
@@ -81,7 +86,7 @@ class Assignment(unittest.TestCase):
             ('upgrade-v1.2.2', list(checks('upgrade-v1.2.2'))),
         ]:
             text = self.render(pair, keys)
-            self.assertLess(text.index('waiting for supervisor'), text.index('/trial/pending'))
+            self.assertLess(text.index('waiting for supervisor'), text.index('`pending`'))
             self.assertIn('closed before hello', text)
             self.assertIn('automatic reconnection within the existing time limit', text)
             self.assertIn('Report the message and recovery', text)
@@ -102,7 +107,7 @@ class Assignment(unittest.TestCase):
         self.assertIn('blank contact', text)
         self.assertIn('Farhelm brick test announcement', text)
         self.assertIn('action is gone', text)
-        self.assertLess(text.index('If no delivery'), text.index('/Users/first/p2/normal'))
+        self.assertLess(text.index('If no delivery'), text.index('`normal`'))
 
     def test_other_pairs(self):
         """Keep probes on the right side of the UI changes that destroy their evidence."""
@@ -110,7 +115,7 @@ class Assignment(unittest.TestCase):
             (FRESH, ['install']),
             (UPDATER, ['install', 'upgrade', 'override', 'pending', 'check']),
             (REMOTE_MAC_PASS, ['install', 'peer', 'end', 'gone']),
-            ('fresh', ['install', 'peer', 'local', 'terminal', 'extra', 'frame']),
+            ('fresh', ['install', 'peer', 'local', 'terminal', 'extra', *[f'frame{i}' for i in range(1, 20)]]),
             ('upgrade-v1.2.2', ['install', 'seed', 'upgrade', 'override', 'pending', 'check',
                                 'resume', 'reopen', 'done', 'extra']),
         ]:
@@ -128,10 +133,19 @@ class Assignment(unittest.TestCase):
                     self.assertIn('launchd job and plist', text)
                 if pair == 'fresh':
                     self.assertEqual(re.findall(r'F([0-9]+)', text), [str(i) for i in range(1, 20)])
+                    self.assertNotIn('in Terminal', text.split('Click F1')[1].split('Fallback only')[0])
                 for key, row in checks(pair).items():
                     if row['gui']:
                         self.assertTrue(states(pair, key), key)
                         self.assertIn(', '.join(states(pair, key)), text)
+
+    def test_addendum_without_extra_actions(self):
+        """The operator still reports coverage when the last adjacent helper records the addendum."""
+        for pair in ('fresh', 'upgrade-v1.2.2'):
+            text = self.render(pair, list(checks(pair)))
+            self.assertIn('Report coverage and gaps', text)
+            self.assertNotIn('Run `extra`', text)
+            self.assertNotIn('/trial/extra', text)
 
     def test_shell_paths(self):
         """Quote each guest's own home in commands. Keep folder fields and the addendum literal."""

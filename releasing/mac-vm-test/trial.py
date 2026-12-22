@@ -306,6 +306,8 @@ def timeline(run, pair, task, steps, monitor):
 
     Only measured commands have a known duration. Don't count the time the
     conversation sat idle as either guest work or a known human delay.
+    Formal steps also say how they started. Keep that separate from the
+    event source so the monitor and gate remain distinguishable.
     """
     events = list(monitor['events'])
     active = waiting = 0
@@ -314,7 +316,8 @@ def timeline(run, pair, task, steps, monitor):
         wait = min(elapsed, step.get('wait_seconds', 0))
         active += elapsed - wait
         waiting += wait
-        events.append(dict(at=step['at'], source='gate', **{key: step[key] for key in
+        trigger = {'trigger': step['source']} if 'source' in step else {}
+        events.append(dict(at=step['at'], source='gate', **trigger, **{key: step[key] for key in
                            ('action', 'ok', 'started', 'error') if key in step}))
     events.sort(key=lambda row: row['at'])
     total = max(0, task['received'] - task['started'])

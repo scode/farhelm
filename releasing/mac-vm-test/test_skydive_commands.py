@@ -111,7 +111,7 @@ class Commands(unittest.TestCase):
                 self.assertEqual(after['survival'], before['survival'])
 
     def test_frame_sequence(self):
-        """One repeatable short name collects bounded ordered measurements, then closes."""
+        """Only the next numbered fallback helper can take a measurement, even for stationary frames."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             task = dict(pass_id='fresh', context=dict(pass_directory=directory, skydive=['window-drag'],
@@ -121,12 +121,27 @@ class Commands(unittest.TestCase):
             state['steps'] = [dict(action=action, ok=True) for group in first[:-len(sky.FRAMES)] for action in group]
             with patch.object(sky, 'probe') as probe:
                 for i in range(1, 20):
-                    commands.advance(root, state, 'frame')
+                    commands.advance(root, state, f'frame{i}')
                     self.assertEqual(probe.call_args.args[2], f'frame{i}')
                     self.assertTrue(state['steps'][-1]['ok'])
                 with self.assertRaisesRegex(RuntimeError, 'out of sequence'):
-                    commands.advance(root, state, 'frame')
+                    commands.advance(root, state, 'frame19')
                 self.assertEqual(probe.call_count, 19)
+
+    def test_panel_relaunch_waits_only_for_exit(self):
+        """A fast click after Quit may observe the old process. Never retry the launch itself."""
+        ops = Mock()
+        ops.version.side_effect = [dict(desktop_running=value) for value in (True, True, False)]
+        facts = {}
+        pauses = []
+        sky.wait_for_quit(ops, facts, clock=iter([0, 1, 2, 3]).__next__, pause=pauses.append)
+        self.assertEqual(facts['wait_seconds'], 3)
+        self.assertEqual(len(pauses), 2)
+        ops.version.side_effect = None
+        ops.version.return_value = dict(desktop_running=True)
+        with self.assertRaisesRegex(RuntimeError, 'still running'):
+            sky.wait_for_quit(ops, facts, clock=iter([0, 10, 10]).__next__, pause=self.fail)
+        ops.perform.assert_not_called()
 
     def test_frame_driver_lifetime(self):
         """Two marker commands share one child. Stopping early must release it by EOF."""

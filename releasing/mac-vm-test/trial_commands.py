@@ -5,6 +5,7 @@ The independent sampler never writes the sequence or any managed receipt.
 An unfinished step stays failed even if a later sample looks OK.
 """
 
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -208,6 +209,7 @@ def gate(ops, state, action, facts):
 def failure(action, error):
     """Only forward fixed reasons. A command exception can contain arbitrary guest output."""
     safe = {
+        'desktop still running after Quit',
         'public default changed beyond this candidate; inspect and replan',
         'public latest response is malformed', 'missing override startup announcement',
         'public default changed since override selection', 'missing evidence of updater activity',
@@ -229,25 +231,48 @@ def failure(action, error):
     return f'{action} failed ({reason})'
 
 
-def advance(root, state, command):
-    """Persist intent first. Ctrl-C or a lost Terminal cannot enable a second installation."""
+def next_command(root, state):
+    """Offer only a whole group at the end of a successful prefix.
+
+    Selection can change the updater branch. Both interfaces consult the
+    current plan after each receipt, even if the old plan had no more work.
+    """
     task = state['task']
-    ctx = task['context']
-    plan = command_plan(task, ctx['update_path'])
+    plan = command_plan(task, task['context']['update_path'])
     ordered = [step for steps in plan.values() for step in steps]
     completed = [row['action'] for row in state['steps']]
-    if 'skydive' in ctx and command == 'frame':
-        command = f'frame{1 + sum(name.startswith("frame") for name in completed)}'
     if (state.get('in_flight') or (root / 'closed').exists() or any(not row['ok'] for row in state['steps'])
-            or command not in plan or completed != ordered[:len(completed)]
-            or len(completed) >= len(ordered)
-            or ordered[len(completed)] != plan[command][0]):
+            or completed != ordered[:len(completed)]):
         raise RuntimeError('command out of sequence or prior outcome uncertain')
-    for action in plan[command]:
+    if completed == ordered:
+        return None
+    expected = next(name for name, group in plan.items() if group[0] == ordered[len(completed)])
+    # Unavailable old sessions cost P1 only. Finish P0, but don't offer
+    # survival checks that require the missing identities.
+    if expected == 'before' and any(row['action'] == 'seed-old' and row['facts'].get('unavailable')
+                                    for row in state['steps']):
+        return None
+    return expected
+
+
+def advance(root, state, command, *, source='terminal'):
+    """Persist intent first. Losing either UI cannot enable a second installation.
+
+    Only the first receipt of a group counts as a human action for timing.
+    Stage and the adjacent automatic probes have their own durations.
+    """
+    task = state['task']
+    ctx = task['context']
+    expected = next_command(root, state)
+    if not expected or command != expected:
+        raise RuntimeError('command out of sequence or prior outcome uncertain')
+    for index, action in enumerate(command_plan(task, ctx['update_path'])[command]):
         state['in_flight'] = action
         write_json(root / 'sequence.json', state, replace=True)
         facts = {}
         step = dict(action=action, ok=False, started=time.time())
+        if 'skydive' in ctx:
+            step['source'] = 'automatic' if index or command == 'stage' else source
         try:
             ops = operations(task, action)
             if 'skydive' in ctx:
@@ -290,14 +315,13 @@ def wrappers(ops):
     """
     directory = ops.home / ('p2' if 'p2-announcements' in ops.context.get('skydive', ()) else 'trial')
     directory.mkdir(mode=0o700)
-    for command in command_plan(ops.task, 'override'):
-        if command == 'stage':
-            continue
-        if command.startswith('frame'):
-            if command != 'frame1':
-                continue
-            command = 'frame'
-        argv = [sys.executable, '-B', str(ops.pass_dir / 'trial_commands.py'), ops.task['task_id'], command]
+    commands = list(command_plan(ops.task, 'override'))[1:]
+    for command in commands:
+        # The first helper starts in the logged-in desktop session. Give
+        # fallback frames distinct paths so a duplicate can't advance one.
+        driver = ('skydive_control.py' if 'skydive' in ops.context and command == commands[0]
+                  else 'trial_commands.py')
+        argv = [sys.executable, '-B', str(ops.pass_dir / driver), ops.task['task_id'], command]
         path = directory / command
         path.write_text('#!/bin/sh\nexec ' + shlex.join(argv) + ' "$@"\n')
         path.chmod(0o700)
@@ -345,6 +369,9 @@ def transfer(task, action):
         if not result.exists():
             monitor = trial_monitor.finish(operations(saved, action))
             record.update(steps=state['steps'], monitor=monitor, in_flight=state.get('in_flight'))
+            if 'control' in state:
+                record.update(control=state['control'], panel_error=state.get('panel_error'),
+                              panel_startup_seconds=state.get('panel_startup_seconds'))
             write_json(result, record)
         return json.loads(result.read_text())
 
@@ -365,29 +392,50 @@ def message(command, task):
             'local': 'READY FOR REMOTE AGENT', 'remote': 'AGENTS VERIFIED'}.get(command, 'OK')
 
 
+def result(command, state):
+    """Give the panel and Terminal the same branch signals, including partial P1 setup."""
+    last = state['steps'][-1]
+    if not last['ok']:
+        return 'STOP - ' + last['error']
+    if last['facts'].get('unavailable'):
+        return 'OLD SESSIONS UNAVAILABLE'
+    reply = message(command, state['task'])
+    if command.startswith('frame'):
+        reply += ' ' + last['action'].removeprefix('frame')
+    return reply
+
+
+@contextmanager
+def sequence(root, identity):
+    """Read only under the export lock. Neither UI holds it while waiting for input."""
+    with (root / 'sequence.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        state = json.loads((root / 'sequence.json').read_text())
+        if identity != state['task']['task_id']:
+            raise RuntimeError('wrong assignment')
+        yield state
+
+
+def terminal(root, identity, command):
+    """Fallback is an explicit handover. Losing the panel cannot grant it."""
+    with sequence(root, identity) as state:
+        if command == 'stage':
+            raise RuntimeError('only the coordinator can stage an assignment')
+        if 'skydive' in state['task']['context'] and state.get('control') != 'terminal':
+            raise RuntimeError('no confirmed handover to Terminal')
+        advance(root, state, command)
+        return result(command, state)
+
+
 def main():
     """Terminal input selects one fixed group. Never accept extra arguments or echo raw failures."""
     os.umask(0o077)
     root = Path(__file__).resolve().parent
     try:
         _, identity, command = sys.argv
-        with (root / 'sequence.lock').open('a') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            state = json.loads((root / 'sequence.json').read_text())
-            if identity != state['task']['task_id'] or command == 'stage':
-                raise RuntimeError('wrong assignment')
-            advance(root, state, command)
-            last = state['steps'][-1]
-            if not last['ok']:
-                print('STOP -', last['error'])
-                return 1
-            reply = message(command, state['task'])
-            if command == 'frame':
-                reply += ' ' + last['action'].removeprefix('frame')
-            if last['facts'].get('unavailable'):
-                reply = 'OLD SESSIONS UNAVAILABLE'
-            print(reply)
-            return int(reply.startswith('STOP'))
+        reply = terminal(root, identity, command)
+        print(reply)
+        return int(reply.startswith('STOP'))
     except Exception:
         print('STOP - wrong order, busy helper or uncertain outcome. Do not retry.')
         return 1
