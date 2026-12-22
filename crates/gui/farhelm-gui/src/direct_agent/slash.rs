@@ -1298,8 +1298,9 @@ pub(crate) struct Slash {
     /// record, the menu is still open, the draft is still this text (R-51AQN) and the transcript still shows this
     /// connection's state (R-G9KB0). GPUI hands a release to the listeners of the frame last drawn and keeps a press pending
     /// across frames that draw the same row, so neither the row nor its frame can tell that the user edited the draft,
-    /// closed the menu or saw a reconnect while holding the button. Every user edit, open and close drops it; the text
-    /// comparison covers the view's own changes to the draft, which report no edit.
+    /// closed the menu or saw a reconnect while holding the button. Every user edit, open and close drops it, as does
+    /// the surface being hidden or going inert, which the menu outlives by a frame; the text comparison covers the
+    /// view's own changes to the draft, which report no edit.
     pub(crate) pressed: Option<DrawnIn>,
 }
 

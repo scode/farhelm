@@ -142,9 +142,6 @@ consequences.
   handler (`press_slash_menu`/`click_slash_entry`) accepts clicks on a dirty, unshown frame where `/clear` shifted under
   the pointer.
 
-- [`trailing-slash-menu-release-after-tab-inert-park.md`](trailing-slash-menu-release-after-tab-inert-park.md) — Slash
-  menu click release still fires after switching tabs, going inert, or parking the session before the next frame.
-
 - [`trailing-slash-pick-wiped-on-mouse-down-switch.md`](trailing-slash-pick-wiped-on-mouse-down-switch.md) — Clicking
   another session or shell tab wipes the kept slash pick before the switch occurs, letting Enter run Farhelm's `/clear`
   on return.

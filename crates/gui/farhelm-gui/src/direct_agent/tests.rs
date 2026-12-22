@@ -22878,8 +22878,9 @@ fn a_press_held_through_a_reattach_runs_nothing(cx: &mut TestAppContext) {
     let at = h.row_center("direct-agent-slash-clear");
     h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     settle(h.cx);
-    // Only a release reaching the row's click, an edit, or the menu opening or closing drops the press; the draft and
-    // menu checks below rule out the others, so this shows the click arrived and the connection check refused it.
+    // Only a release reaching the row's click, an edit, the menu opening or closing, or the surface being hidden or
+    // going inert drops the press. The draft and menu checks below rule out the edit and the menu, and nothing here
+    // hides the surface, so this shows the click arrived and the connection check refused it.
     assert!(
         !h.read(|view, _| view.slash_press_on_record()),
         "the release reached the row's click and used up the press"
@@ -22979,6 +22980,90 @@ fn a_row_that_replaced_the_pressed_one_is_not_run(cx: &mut TestAppContext) {
     h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     settle(h.cx);
     assert_eq!(h.sent(), [set_config("model", "d")]);
+}
+
+impl Harness<'_> {
+    /// Idle with a model to choose and `/` typed; returns where the shown menu draws the row with element id `row`.
+    fn slash_row_when_idle(&mut self, row: &str) -> gpui::Point<gpui::Pixels> {
+        let meta = SessionMeta {
+            config_options: vec![option("model", ConfigCategory::Model, "a", &[("a", "A")])],
+            ..SessionMeta::default()
+        };
+        self.attach(advertising(snapshot(Vec::new(), None, Vec::new()), meta));
+        self.choose();
+        self.type_in("/");
+        test_support::show_next_frame(self.cx);
+        self.row_center(row)
+    }
+}
+
+/// Why: the triage of `trailing-slash-menu-release-after-tab-inert-park`. The menu outlives the surface's leaving by a
+/// frame, so a press held across a tab-switch chord still ran its row on release: `/clear` discarded a conversation the
+/// user had left, and `/model` changed its draft. An inert surface runs no row by itself, but one live again before the
+/// next frame did (R-51AQN, R-CZFGC, R-WHJ9X).
+///
+/// Spec: with `/` typed, a press on the `/clear` or `/model` row, then the surface hidden behind a shell tab, parked
+/// from under the unavailable card (inert, hidden, then no longer inert, as `SessionPane::park` does), made inert, or
+/// made inert and live again, then the release with no frame drawn in between, sends nothing and leaves the draft `/`.
+/// With none of those, the same press and release runs the row: `/clear` asks for a new conversation and empties the
+/// editor, `/model` fills it with `/model `.
+#[gpui::test]
+fn a_press_held_as_the_surface_goes_away_runs_nothing(cx: &mut TestAppContext) {
+    type Leave = fn(&mut DirectAgentView, &mut gpui::Context<DirectAgentView>);
+    let leaves: [(&str, Option<Leave>); 5] = [
+        ("stayed", None),
+        ("tab", Some(DirectAgentView::tab_hidden)),
+        (
+            "parked from under the card",
+            Some(|view, cx| {
+                view.set_inert(true, cx);
+                view.tab_hidden(cx);
+                view.set_inert(false, cx);
+            }),
+        ),
+        ("inert", Some(|view, cx| view.set_inert(true, cx))),
+        (
+            "inert and back",
+            Some(|view, cx| {
+                view.set_inert(true, cx);
+                view.set_inert(false, cx);
+            }),
+        ),
+    ];
+    let clear = vec![(DirectAgentInput::NewConversation, true)];
+    for (row, sent, draft) in [
+        ("direct-agent-slash-clear", clear, ""),
+        ("direct-agent-slash-model", Vec::new(), "/model "),
+    ] {
+        for (name, leave) in leaves {
+            let mut app = cx.new_app();
+            let mut h = harness(&mut app);
+            let at = h.slash_row_when_idle(row);
+            h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            settle(h.cx);
+            assert!(
+                h.read(|view, _| view.slash_press_on_record()),
+                "the premise: {row} is pressed"
+            );
+            let view = h.view.clone();
+            h.release_right_after(at, |_, cx| {
+                if let Some(leave) = leave {
+                    view.update(cx, leave);
+                }
+            });
+            let ran = (h.sent(), h.read(|view, cx| view.draft(cx)));
+            let expected = match leave {
+                Some(_) => (Vec::new(), "/"),
+                None => (sent.clone(), draft),
+            };
+            assert_eq!(
+                ran,
+                (expected.0, Some(expected.1.to_owned())),
+                "{row}, {name}"
+            );
+            app.quit();
+        }
+    }
 }
 
 impl Harness<'_> {

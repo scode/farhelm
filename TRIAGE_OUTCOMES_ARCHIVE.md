@@ -60251,3 +60251,31 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `unlxtmmr`, bookmark
   `plan/terminal-tab-switch-link-press/01-terminal-tab-switch-press`,
   [#5954](https://github.com/scode/farhelm/pull/5954/changes).
+
+## trailing-slash-menu-release-after-tab-inert-park.md
+
+- Outcome: `fix code`
+- Assessment: Partly correct on `main` (`649b5362`). The `send_prompt` inert-guard sub-claim was already fixed in
+  `#5607` (`e763e7331`), which added `!self.inert` to `send_prompt`. The primary bug remains:
+  `DirectAgentView::tab_hidden` (`crates/gui/farhelm-gui/src/direct_agent/view.rs:1836-1843`, called on both shell-tab
+  switch and `SessionPane::park`) and `DirectAgentView::set_inert(true)` (`view.rs:1853-1878`) do not clear
+  `self.slash.pressed`, and `click_slash_entry` (`view.rs:4349`) / `run_slash` (`view.rs:4436-4453`) lack an early
+  `self.inert` guard. Releasing a held slash-menu press before the next frame draws still fires `/clear` on a
+  hidden/parked agent tab or mutates draft/refusal state on an inert surface. This contradicts
+  `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` (`R-51AQN`: "A click on a row ... runs that row only if the
+  same menu stays open ... from press through release" and "It closes when the editor goes (an inert, failed, lost or
+  ended surface, or one kept attached out of view while another session is shown, R-CZFGC)"),
+  `crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md` (`R-CZFGC`: "draws dimmed and sends nothing while inert" and "A
+  surface held out of view takes no keys and marks nothing read"), and `CONTRACT/session-view.md` (`R-WHJ9X`).
+- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
+  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-51AQN`, `R-CZFGC`, and `R-WHJ9X` state the
+  required behavior directly and clearing `self.slash.pressed` in `tab_hidden` and `set_inert(true)` plus guarding
+  `click_slash_entry` on `self.inert` follows directly with no design or spec choice.
+- Completion criteria: Clear `self.slash.pressed = None` in `DirectAgentView::tab_hidden` and
+  `DirectAgentView::set_inert(true)` (without altering `Slash::follow`'s lost-pick preservation), guard
+  `click_slash_entry` with `if self.inert { return; }`, and add GPUI regression tests covering release after tab switch,
+  park, and going inert. Size gate: block and return to the user if the diff (code, tests, and docs, excluding
+  `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
+- Execution: Fixed as decided. Change `vztuwxzv`, bookmark
+  `plan/slash-menu-tab-inert-release/01-slash-tab-inert-release`,
+  [#5956](https://github.com/scode/farhelm/pull/5956/changes).
