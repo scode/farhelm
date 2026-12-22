@@ -336,6 +336,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -1117,28 +1118,77 @@ impl RowSentence {
     }
 }
 
-/// The reader's first surviving row in the new layout, and its old distance from the top of the viewport.
+/// The reader's first surviving row in the new layout, and its top in the last one.
 struct ReaderAnchor {
     row: usize,
-    offset: Pixels,
-    layout: Rc<Cell<Option<gpui::LayoutId>>>,
+    top: Pixels,
 }
 
-/// Share just the anchor row's layout id with the scroller. The id exists after layout is requested, so the
-/// scroller can read this row's new position before prepaint applies the offset, even if rows above it wrap.
-struct AnchoredRow {
+/// Where the transcript's rows are, by index, measured from the top of the scrolled content.
+///
+/// The scroll handle knows this only for the scroller's own children, and a row can sit deeper than that. It is read
+/// between the layout and the scroller's own prepaint, which is the one moment when the new places are known and the
+/// scroll offset can still change for the same frame.
+#[derive(Clone, Default)]
+struct RowPlaces {
+    /// This frame's layout ids. They mean nothing once the frame is over.
+    ids: Rc<RefCell<Vec<gpui::LayoutId>>>,
+    places: Rc<RefCell<Vec<Range<Pixels>>>>,
+}
+
+impl RowPlaces {
+    /// Start a frame. GPUI can lay out a view that it then doesn't place, which would leave that frame's ids behind.
+    fn begin(&self) {
+        self.ids.borrow_mut().clear();
+    }
+
+    /// Draw `child` as the next row. A row's index is its turn in the layout, not in the calls to this, so every row
+    /// has to be laid out, in order and from top to bottom.
+    fn row(&self, child: AnyElement) -> PlacedRow {
+        PlacedRow {
+            child,
+            ids: self.ids.clone(),
+        }
+    }
+
+    /// Take the rows' places from the layout just computed, given where in the window the scrolled content would start
+    /// at offset zero.
+    fn read(&self, origin: Pixels, window: &mut Window) {
+        *self.places.borrow_mut() = self
+            .ids
+            .take()
+            .into_iter()
+            .map(|id| {
+                let bounds = window.layout_bounds(id);
+                bounds.top() - origin..bounds.bottom() - origin
+            })
+            .collect();
+    }
+
+    fn top(&self, row: usize) -> Option<Pixels> {
+        Some(self.places.borrow().get(row)?.start)
+    }
+
+    /// The first row that ends below `y`, or one past the last.
+    fn first_below(&self, y: Pixels) -> usize {
+        self.places.borrow().partition_point(|row| row.end <= y)
+    }
+}
+
+/// A row that reports its layout id to [`RowPlaces`].
+struct PlacedRow {
     child: AnyElement,
-    layout: Rc<Cell<Option<gpui::LayoutId>>>,
+    ids: Rc<RefCell<Vec<gpui::LayoutId>>>,
 }
 
-impl IntoElement for AnchoredRow {
+impl IntoElement for PlacedRow {
     type Element = Self;
     fn into_element(self) -> Self {
         self
     }
 }
 
-impl gpui::Element for AnchoredRow {
+impl gpui::Element for PlacedRow {
     type RequestLayoutState = ();
     type PrepaintState = ();
 
@@ -1156,7 +1206,7 @@ impl gpui::Element for AnchoredRow {
         cx: &mut App,
     ) -> (gpui::LayoutId, ()) {
         let id = self.child.request_layout(window, cx);
-        self.layout.set(Some(id));
+        self.ids.borrow_mut().push(id);
         (id, ())
     }
     fn prepaint(
@@ -1621,6 +1671,9 @@ pub struct DirectAgentView {
     uncertain_before_clear: Option<HostSentence>,
     /// The rows as last laid out, for the model's generation then.
     cache: Option<RowCache>,
+    /// Where the rows were in the last frame that placed them. [`Self::follow_tail`] looks up rows here by the indexes
+    /// of the positions [`Transcript::mark_drawn`] kept, so both have to be of the same frame.
+    places: RowPlaces,
     /// The editor's refusal of the last submission or command, drawn in its own row beside the editor as a host
     /// sentence, since a command's refusal can quote what the user typed (R-67S0N). Independent of
     /// [`Self::unsent`]: a refusal never takes the place of the note about a prompt that may not have gone, and both
@@ -1778,6 +1831,7 @@ impl DirectAgentView {
             clear_refusal: None,
             uncertain_before_clear: None,
             cache: None,
+            places: RowPlaces::default(),
             refusal: None,
             attachment_refusal: None,
             slash: Slash::default(),
@@ -7339,19 +7393,11 @@ impl DirectAgentView {
             if self.following {
                 return None;
             }
-            // GPUI may return the preceding child at an exact row boundary. Use the first row with visible ink.
-            let lead = usize::from(self.experimental);
-            let mut top = self.scroll.top_item();
-            let viewport = self.scroll.bounds().top() - self.scroll.offset().y;
-            if self.scroll.bounds_for_item(top)?.bottom() <= viewport {
-                top += 1;
-            }
-            let (old, row) = previous.survivor(&cache.positions, top.saturating_sub(lead))?;
-            let offset = self.scroll.bounds_for_item(old + lead)?.top() - viewport;
+            let top = self.places.first_below(-self.scroll.offset().y);
+            let (old, row) = previous.survivor(&cache.positions, top)?;
             Some(ReaderAnchor {
                 row,
-                offset,
-                layout: Rc::default(),
+                top: self.places.top(old)?,
             })
         });
         if self.following {
@@ -7535,6 +7581,7 @@ impl Render for DirectAgentView {
             .pt(px(6.))
             .text_size(self.secondary_size())
         });
+        self.places.begin();
         let (rows, row_links): (Vec<AnyElement>, Vec<RowLinks>) = match &self.cache {
             Some(cache) => cache
                 .rows
@@ -7565,20 +7612,7 @@ impl Render for DirectAgentView {
                         Some((width, time.label(row, text, zone, window, cx)))
                     });
                     let (child, links) = self.row(index, row, sentence, timing, window, cx);
-                    if let Some(anchor) = &anchor
-                        && index == anchor.row
-                    {
-                        (
-                            AnchoredRow {
-                                child,
-                                layout: anchor.layout.clone(),
-                            }
-                            .into_any_element(),
-                            links,
-                        )
-                    } else {
-                        (child, links)
-                    }
+                    (self.places.row(child).into_any_element(), links)
                 })
                 .unzip(),
             None => (Vec::new(), Vec::new()),
@@ -7721,13 +7755,18 @@ impl Render for DirectAgentView {
             .size_full()
             // This canvas must prepaint before the scroller. GPUI then clamps the corrected offset to this frame's
             // bounds and the offset recorder sees that final value, just as for a scroll to the bottom.
-            .children(anchor.map(|anchor| {
+            .child({
                 let scroll = self.scroll.clone();
+                let places = self.places.clone();
                 canvas(
                     move |bounds, window, _| {
-                        if let Some(layout) = anchor.layout.get() {
-                            let top = window.layout_bounds(layout).top() - bounds.top();
-                            scroll.set_offset(point(scroll.offset().x, anchor.offset - top));
+                        places.read(bounds.top(), window);
+                        if let Some(anchor) = anchor
+                            && let Some(top) = places.top(anchor.row)
+                        {
+                            // Move by the difference alone, so a row that stayed put can't creep by rounding.
+                            let offset = scroll.offset();
+                            scroll.set_offset(point(offset.x, offset.y - (top - anchor.top)));
                         }
                     },
                     |_, (), _, _| {},
@@ -7735,7 +7774,7 @@ impl Render for DirectAgentView {
                 .absolute()
                 .top_0()
                 .size_0()
-            }));
+            });
         let transcript = if self.inert {
             transcript.child(scroller)
         } else {
