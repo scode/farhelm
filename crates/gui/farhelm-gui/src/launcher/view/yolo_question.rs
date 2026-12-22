@@ -638,6 +638,9 @@ fn question(ask: &YoloAsk, guarded: Option<GuardedAction>, owner: Owner) -> Ques
             },
         )
         .starts_on_cancel()
+        // The helm's refusal opens this, possibly while the user is typing. The launcher also refreshes the question's
+        // value as it draws (`YoloState::show_launch`), which makes the answers wait too, but plain Replace does not.
+        .wait_until_shown()
         .loud()
 }
 

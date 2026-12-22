@@ -28,30 +28,6 @@
   changelog fragment) exceeds about 100 lines.
 - Execution: planned in `plans/queue/recipe-claude-legacy-credential-cleanup.md`
 
-## trailing-plain-replace-yolo-missing-presentation-wait.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on `main` (`649b5362`). `crates/gui/farhelm-gui/src/launcher/view/yolo_question.rs` (`question`)
-  omits `.wait_until_shown()`. In plain Replace (`session_list/replace_yolo.rs` -> `launcher/entry.rs`), the inline YOLO
-  confirmation opens asynchronously without calling `refresh_value`, leaving `wording == drawn_wording` so `Tab` +
-  `Enter`/`Space` before the first presented frame can permanently disable YOLO confirmations on the host and replace
-  the session. This contradicts `CONTRACT/helm-connection.md` (`R-XRNS6`: "destructive confirmations and launches that
-  retire a session act only on the action and consent already shown"; `R-G9KB0`: "a pointer or keyboard action uses the
-  target, consent and preconditions of the frame the user was shown, or is ignored when that frame has not been shown
-  yet"), `CONTRACT/destructive-consent.md` (`R-MSEN9`: "A destructive confirmation authorizes only what the prompt on
-  screen at the click said"), and `crates/gui/farhelm-gui/src/prompt/CONTRACT.md` (`R-TS3VJ`: "`prompt::when_shown`
-  admits an action snapshot only once its frame is shown, not merely drawn").
-- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
-  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-XRNS6`, `R-MSEN9`, `R-G9KB0`, and `R-TS3VJ`
-  state the required behavior directly and chaining `.wait_until_shown()` follows directly without design or spec
-  changes.
-- Completion criteria: Add `.wait_until_shown()` to `yolo_question::question` in
-  `crates/gui/farhelm-gui/src/launcher/view/yolo_question.rs` and add a GPUI regression test proving plain Replace's
-  inline YOLO confirmation ignores non-Cancel answers until a frame showing it has been presented. Size gate: block and
-  return to the user if the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`,
-  queue removal, and changelog fragment) exceeds about 100 lines.
-- Execution: planned in `plans/queue/plain-replace-yolo-presentation-wait.md`
-
 ## trailing-bulk-replace-direct-agent-split-lock.md
 
 - Outcome: `fix code`
