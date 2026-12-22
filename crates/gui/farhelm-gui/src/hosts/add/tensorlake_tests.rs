@@ -862,7 +862,7 @@ fn sandbox_fields_open(cx: &mut VisualTestContext) -> bool {
 /// for the Tensorlake target with the name and recipe, reading "Checking…" meanwhile. The plan closes Add host and
 /// opens "Create Tensorlake sandbox · gpubox" with the recipe, size, helm's steps, Copy plan and the billing
 /// callout with its pricing link. The answers read Cancel, Back and Create
-/// sandbox in that order, focus is on Create sandbox, and nothing else is sent.
+/// sandbox in that order, focus is on Cancel, and nothing else is sent.
 #[gpui::test]
 fn continue_asks_for_the_plan_and_the_question_shows_its_size_steps_and_billing(
     cx: &mut TestAppContext,
@@ -936,11 +936,28 @@ fn continue_asks_for_the_plan_and_the_question_shows_its_size_steps_and_billing(
         .filter_map(|node| node.label.map(|label| label.to_string()))
         .collect();
     assert_eq!(answers, ["Cancel", "Back", "Create sandbox"]);
-    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert!(
         helm.commands().is_empty(),
         "nothing is created before Create sandbox"
     );
+}
+
+/// Why this matters: the question opens when the helm's plan arrives, some time after Continue, so an Enter meant for
+/// something else can land on it. That Enter must not create a sandbox that bills (R-DJG9G, R-YNKQ8).
+///
+/// Specified: with the question on screen, one Enter closes it and sends nothing.
+#[gpui::test]
+fn enter_on_a_late_host_question_changes_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = filled_form(cx, false, Vec::new());
+    confirm_plan(cx, &mut helm, "probe-1");
+    assert!(
+        question_title(cx).is_some(),
+        "the premise: the question opened"
+    );
+    keys(cx, "enter");
+    assert_eq!(question_title(cx), None, "Enter closed the question");
+    assert!(helm.commands().is_empty(), "and created nothing");
 }
 
 /// Why this matters: the plan is for the name and recipe Continue sent, and Back or a refusal reopens Add host with the
@@ -1123,7 +1140,7 @@ fn the_smallest_window_keeps_copy_plan_and_the_answers_reachable() {
             gpui::point(gpui::px(0.), gpui::px(0.)),
             crate::bootstrap::MIN_WINDOW_SIZE,
         );
-        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
         for id in ["prompt-cancel", "prompt-alternative-0", "prompt-confirm"] {
             let at = crate::test_support::bounds(cx, id);
             assert!(at.is_contained_within(&viewport), "{id} at {at:?}");
@@ -1178,6 +1195,8 @@ fn back_reopens_add_host_with_the_fields_kept_and_continue_asks_for_the_edited_n
         question_title(cx).as_deref(),
         Some("Create Tensorlake sandbox · gpubox2")
     );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    keys(cx, "tab tab");
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
     keys(cx, "enter");
     let (_, body) = one_command(&mut helm, Method::Post, "/api/hosts/provision");

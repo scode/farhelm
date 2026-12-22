@@ -548,9 +548,9 @@ test:crates/gui/farhelm-gui/src/ticker_tests.rs::the_second_clock_and_the_age_cl
 
 A view holds one clock handle for all its rows. A view that draws an age or a count is drawn uncached; other views may
 be cached. No row or view runs its own timer: GPUI's `BackgroundExecutor::timer`, `request_animation_frame` and
-`on_next_frame` are banned in the GUI crates outside their owners (the ticker, and the prompt's old-answer guard
-`prompt::when_shown`, which asks for one frame per reword; the channel's watchdog and heartbeat run outside
-`crates/gui/` in `crates/farhelm-helm-client`).
+`on_next_frame` are banned in the GUI crates outside their owners (the ticker, and `prompt::when_shown`, the one-shot
+signal that a frame is on screen, R-TS3VJ, R-45WFZ; the channel's watchdog and heartbeat run outside `crates/gui/` in
+`crates/farhelm-helm-client`).
 
 Why: the cache wrapper cannot see the time.
 

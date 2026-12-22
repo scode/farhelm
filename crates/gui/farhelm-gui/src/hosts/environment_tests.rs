@@ -640,8 +640,10 @@ fn a_session_owned_rerun_discloses_the_sessions_lifetime(cx: &mut TestAppContext
         !text.contains("Usage Credits")
             && !text.contains("This sandbox stays until you delete it in Hosts")
     );
-    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert!(helm.commands().is_empty());
+    keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
     keys(cx, "enter");
     let (_, body) = one_command(&mut helm, Method::Post, "/api/hosts/provision");
     assert_eq!(

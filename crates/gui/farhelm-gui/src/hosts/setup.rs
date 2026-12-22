@@ -16,9 +16,9 @@
 //! - **The confirmation** is a question of the prompt ([`confirm`]), frozen on the [`Offer`] the probe returned:
 //!   "Set up host · <destination>", the helm's numbered plan as its body (each step's name, path chips and explanation
 //!   as host text, built once from the frozen steps), Copy plan, which copies the helm's own plan text, and the footer
-//!   note naming the gear as the way to undo the permanent answer. Three answers in the old order: Cancel, "Set up,
-//!   don't ask again" and Set up, where focus starts. "Set up, don't ask again" also turns the preference on, under the
-//!   preference row's key, beside its submission.
+//!   note naming the gear as the way to undo the permanent answer. Three answers in the old order: Cancel, where focus
+//!   starts because the plan arrives later than the press (R-DJG9G, R-YNKQ8), "Set up, don't ask again" and Set up.
+//!   "Set up, don't ask again" also turns the preference on, under the preference row's key, beside its submission.
 //! - **The submission** ([`submit_plan`]) is `POST /api/hosts/provision` with the plan's id, as the operation store's work
 //!   under the same host-add key the probe used. The helm answers 202 once it has registered the host and started the
 //!   run, and the run's progress and outcome arrive in the pushed host progress, which the Hosts panel shows; the
@@ -59,8 +59,8 @@
 //!   host's Tensorlake sandbox form when Continue's plan arrives ([`confirm`]): "Create Tensorlake sandbox · <name>",
 //!   the confirmed size and the helm's plan with Copy plan. [`CreationPlanBody`] uses the same [`CreationSummary`]
 //!   as New sandbox for the recipe, possible work, billing, suspension and deletion responsibility.
-//!   Its answers are Cancel, Back and Create sandbox,
-//!   where focus starts. Back reopens Add host on the Tensorlake sandbox kind with the name and recipe as they were and
+//!   Its answers are Cancel, where focus starts as in the setup confirmation, Back and Create sandbox. Back reopens Add
+//!   host on the Tensorlake sandbox kind with the name and recipe as they were and
 //!   focus in Name, and Continue then asks for a new plan: a plan is for the name and recipe it was made for. Create
 //!   sandbox is submitted as Set up is ([`submit_plan`]), under Add host's key: it refuses while a session launch is in
 //!   flight, and that refusal and the helm's reopen Add host with the name, the recipe and the words, or show on the
@@ -334,6 +334,7 @@ pub(crate) fn confirm(offer: Offer, window: &mut Window, cx: &mut App) {
         .tile(move |_, cx| host_mark(icon, color, px(24.), theme::palette(cx)))
         .note(UNDO_NOTE)
         .width(px(WIDTH))
+        .starts_on_cancel()
         // R-K8WN2: the dialogs that share the host and Settings installer keep focus on the
         // control in use when their empty space is clicked.
         .keeps_focus_on_empty_click();
@@ -415,6 +416,7 @@ fn confirm_creation(
         })
         .tile(move |_, cx| host_mark(icon, color, px(24.), theme::palette(cx)))
         .width(px(WIDTH))
+        .starts_on_cancel()
         // As the setup confirmation: the host dialogs keep focus on the control in use on an empty-space click.
         .keeps_focus_on_empty_click();
     prompt::ask(

@@ -13,10 +13,10 @@
 //!   helm answers within its host-wait bound with a one-use plan, or refuses.
 //! - **The confirmation** ([`confirm`]) is a question of the prompt frozen on the plan ([`Plan`]): "Uninstall Farhelm ·
 //!   <name>", the host's phase and build, the helm's numbered plan as its body with what stays (the data directory) in
-//!   its own amber note ([`super::setup::PlanBody`], the body the setup confirmation draws), and Cancel and Uninstall in
-//!   the danger tier, where focus starts (R-YNKQ8: host uninstall starts on the action asked for). It opens only
-//!   through the mark taken at the press: a plan that arrives after the user moved on opens nothing and says so under
-//!   the row ([`MOVED_ON`]). It closes by itself if the host goes meanwhile.
+//!   its own amber note ([`super::setup::PlanBody`], the body the setup confirmation draws), and Cancel, where focus
+//!   starts because the plan arrives later than the press (R-DJG9G, R-YNKQ8), and Uninstall in the danger tier. It
+//!   opens only through the mark taken at the press: a plan that arrives after the user moved on opens nothing and says
+//!   so under the row ([`MOVED_ON`]). It closes by itself if the host goes meanwhile.
 //! - **The run.** Uninstall sends the same route naming the plan, which the helm accepts (202) once the run has started;
 //!   its progress is the pushed host progress, which the row shows as it shows a setup's: the running row opens once,
 //!   the user may fold it, and a failure opens it on the failed step. Choosing Uninstall again continues a failed run
@@ -323,6 +323,7 @@ fn confirm(plan: Plan, mark: &Mark, window: &mut Window, cx: &mut App) -> Option
         })
         .tile(move |_, cx| host_mark(icon, color, px(24.), theme::palette(cx)))
         .width(px(WIDTH))
+        .starts_on_cancel()
         // R-K8WN2: the dialogs that share the host and Settings installer keep focus on the
         // control in use when their empty space is clicked.
         .keeps_focus_on_empty_click();

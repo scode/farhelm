@@ -649,8 +649,8 @@ pub(crate) fn lifecycle_refusal(host: i64, cx: &App) -> Option<&'static str> {
 /// saying what it keeps running (the old `Controls`' question).
 ///
 /// It always opens from a background reply ([`begin_shown`]'s activity read), so a key meant for whatever was on
-/// screen can arrive just as it opens. Focus therefore starts on Cancel (R-DJG9G), and the danger answer does nothing
-/// until the question has been on screen (R-MSEN9).
+/// screen can arrive just as it opens. Focus therefore starts on Cancel (R-DJG9G), besides the wait every question
+/// makes for the screen (R-45WFZ).
 pub(crate) fn question(asked: &Asked, ui: ProviderUi) -> Question<Asked> {
     let stop = asked.verb == Verb::StopAndSuspend;
     let host = asked.host;
@@ -675,7 +675,6 @@ pub(crate) fn question(asked: &Asked, ui: ProviderUi) -> Question<Asked> {
         Tier::Neutral,
     ))
     .starts_on_cancel()
-    .wait_until_shown()
     .keeps_focus_on_empty_click()
 }
 

@@ -28,3 +28,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-22 (R-F21VA): the maintainer chose to state that a skipped Add uses the size the probe found, rather than have
   the form compare the plan with the size it showed at Continue; source: triage outcome
   `trailing-add-host-skip-ignores-displayed-size.md` (Q10)
+- 2026-12-22 (R-A4B89): the maintainer's decision on R-YNKQ8 moved this question's initial focus from Create to Cancel,
+  replacing that part of the 2026-12-21 decision; source: the `act-on-shown-frame` plan.

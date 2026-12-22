@@ -103,7 +103,7 @@ the environments-sandbox-sessions part.
   Copy plan and a billing callout (contents in detail). The confirmation and Copy plan name the recipe and disclose
   permitted billed work, including any conditional build or preparation even if the current steps omit it. The summary
   names the recipe, who deletes the sandbox and which disconnected timeout applies, using recorded ownership on a rerun.
-  Create has initial focus for the requested plan. Only Add offers Back.
+  Cancel has initial focus (R-YNKQ8, R-DJG9G). Only Add offers Back.
 - R-AFB81: **Back** returns to Name and Recipe without creating anything; the next Continue obtains a fresh plan.
 - R-2BNDN: Only **Create Tensorlake sandboxes without asking** skips the sandbox confirmation (setup reruns too); the
   ordinary host-setup preference neither skips it nor is changed by it. On Add, enabling it authorizes creating from the

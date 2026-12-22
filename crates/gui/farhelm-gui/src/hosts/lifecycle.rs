@@ -209,7 +209,6 @@ fn ask(host: i64, mark: &Mark, window: &mut Window, cx: &mut App) -> Asked {
         Tier::Neutral,
     ))
     .starts_on_cancel()
-    .wait_until_shown()
     .keeps_focus_on_empty_click();
     let key = HostView::key(host);
     let subject = Subject::when(store, move |store, _| super::settings::gone(store, &key));

@@ -207,6 +207,27 @@ const NOTICE: &str = "Farhelm was removed from build-box. Its data is still in /
 
 // ---- The whole path --------------------------------------------------------------------------------------------------
 
+/// Why this matters: the question opens when the helm's plan arrives, seconds after the user chose Uninstall, so an
+/// Enter meant for something else can land on it. That Enter must not remove Farhelm from the host (R-DJG9G, R-YNKQ8).
+///
+/// Specified: with the question on screen, one Enter closes it and sends nothing, and the host keeps its row.
+#[gpui::test]
+fn enter_on_a_late_host_question_changes_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel(cx);
+    let plan = choose_uninstall(&mut helm, cx);
+    helm.reply(plan, 200, Some(plan_reply()));
+    settle(cx);
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Uninstall Farhelm · build-box"),
+        "the premise: the question opened"
+    );
+    keys(cx, "enter");
+    assert!(!any_open(cx), "Enter closed the question");
+    assert_eq!(helm.commands(), [], "and uninstalled nothing");
+    assert!(label(cx, "host-row-2").is_some(), "the host is still there");
+}
+
 /// R-D9RM5, R-ZCG2R and R-8E8F5: the helm plans the removal over SSH and shows it before touching the host, changing
 /// nothing until confirmed; planning shows in the folded row; "Confirming closes the dialog, and the running row
 /// expands once to show the helm's steps"; success removes the host from the list, and "The window that confirmed shows
@@ -214,7 +235,7 @@ const NOTICE: &str = "Farhelm was removed from build-box. Its data is still in /
 /// is the whole path, the old "uninstall-remote-host" and "uninstall-progress-inline" cases. Specified: `build-box`'s
 /// menu offers Uninstall ("Remove Farhelm from this host, keeping its data"); choosing it sends the plan request
 /// without a body under the host's key, the row reading "Uninstalling…" with no step list; the plan opens "Uninstall
-/// Farhelm · build-box" with its kept note and focus on Uninstall; Uninstall closes it and sends the plan's id; with
+/// Farhelm · build-box" with its kept note and focus on Cancel; Uninstall closes it and sends the plan's id; with
 /// the run pushed the row reads "Uninstalling: 1 of 6 steps done, now Remove the systemd user unit" and opens on
 /// "Uninstall provisioning Running"; once the registry drops the host the panel shows the notice, "Removed from
 /// build-box · data kept" on screen and the full sentence as its name, Copy puts the kept path on the clipboard, and ×
@@ -245,7 +266,7 @@ fn the_menus_uninstall_plans_asks_runs_and_leaves_a_notice(cx: &mut TestAppConte
         label(cx, "prompt").as_deref(),
         Some("Uninstall Farhelm · build-box")
     );
-    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert_eq!(
         label(cx, "plan-kept-text").as_deref(),
         reference_steps().kept.as_deref()

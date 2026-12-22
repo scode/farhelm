@@ -33,7 +33,7 @@ these rules add to.
   probe again.
 - R-HRGRZ: A creation confirmation is bound to the Continue that opened it, so a cancelled or replaced opening never
   authorizes a later billed creation.
-- R-A4B89: When the requested creation offer opens in the centered setup prompt after Add closes, focus moves to Create
+- R-A4B89: When the requested creation offer opens in the centered setup prompt after Add closes, focus moves to Cancel
   once; ordinary field and busy redraws do not repeat it.
 - R-4C4KA: Authority to create the sandbox stays with the helm's one-use plan, the user's mark and the operation claim,
   not with the rendered confirmation.
@@ -142,10 +142,10 @@ close, and an automatic submission consumes only the opening it just created.
 enforced_by: test:add/tensorlake_tests.rs::cancel_and_escape_on_the_question_create_nothing,
 test:add/tensorlake_tests.rs::a_plan_after_the_user_moved_on_opens_no_question, review
 
-### R-A4B89: Focus moves to Create once
+### R-A4B89: Focus moves to Cancel once
 
-If the user has moved on since Continue, the late offer opens no question and takes no focus (R-8E0C9). The initial
-focus on Create applies to the requested setup plan (R-YNKQ8). Unexpected questions still start on Cancel (R-4PAGG).
+If the user has moved on since Continue, the late offer opens no question and takes no focus (R-8E0C9). Otherwise it
+starts on Cancel, because it arrives later than the press that asked for it (R-YNKQ8, R-DJG9G).
 
 enforced_by: test:add/tensorlake_tests.rs::continue_asks_for_the_plan_and_the_question_shows_its_size_steps_and_billing,
 test:add/tensorlake_tests.rs::a_plan_after_the_user_moved_on_opens_no_question, review

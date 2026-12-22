@@ -33,9 +33,5 @@ R-53Q3V's detail says "the refusal leaves focus on the re-armed answer. A fresh 
 re-armed answer where a fresh Enter retries." `Prompt::settle` (`prompt.rs`) now counts a refusal as a new wording, and
 `Prompt::answer` ignores every answer but Cancel until that wording is shown.
 
-Related and less serious: R-S3PJN (`crates/gui/farhelm-gui/src/components/CONTRACT.md:541`) says `prompt::when_shown`
-"asks for one frame per reword". A refusal now asks for one too, and other callers already did before.
-
 Fix: in R-53Q3V's detail write "Once the refusal is on screen (R-VMEW7), a fresh Enter there retries the action ...",
-and in its summary "... where a fresh Enter retries once the refusal is shown (R-VMEW7)". Describe `when_shown` in
-R-S3PJN as a one-shot frame callback for actions and answers that must wait to be shown (R-TS3VJ).
+and in its summary "... where a fresh Enter retries once the refusal is shown (R-VMEW7)".

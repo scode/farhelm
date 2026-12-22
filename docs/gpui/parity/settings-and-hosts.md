@@ -668,11 +668,11 @@ Replacing tests for the setup, in `crates/gui/farhelm-gui/src/hosts/setup/tests.
 
 - "host-setup-layout ... keeps answers and exact plan text" and "real discovery offers one peer-safe concrete plan and
   mutates nothing before confirmation": `a_plan_opens_the_setup_confirmation_in_place_of_add_host` (the plan's text, the
-  answers' order, focus on Set up, nothing sent), with the golden `host-add-setup-plan` for the layout. The narrow
+  answers' order, focus on Cancel, nothing sent), with the golden `host-add-setup-plan` for the layout. The narrow
   window's stacked answers are not built: the window's minimum width is above the old 560-pixel breakpoint. Focus starts
-  on Set up because R-YNKQ8 lists host setup among the confirmations that start on their confirming button; R-DJG9G's
-  rule that questions arriving later start on their harmless answer does not apply, since this one opens only while the
-  user has not moved on since Add.
+  on Cancel, where the old dialog started on Set up: the maintainer decided on 2026-12-22 that host setup, creating a
+  sandbox in Add host and uninstalling Farhelm from a host start there, because they open only once Farhelm has checked
+  the host (R-YNKQ8, R-DJG9G).
 - Without asking, a refusal reopens Add host when the user stayed:
   `without_asking_a_refusal_reopens_add_host_when_the_user_stayed`.
 - Copy plan: `copy_plan_copies_the_helms_plan_text`.
@@ -947,11 +947,11 @@ tests, in `crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs` unless named oth
 - "uninstall-remote-host: the plan names the kept data, confirming removes the host" and "uninstall-progress-inline: a
   running uninstall shows its progress in the row": `the_menus_uninstall_plans_asks_runs_and_leaves_a_notice` (the plan
   request without a body under the host's key, "Uninstalling…" while it is out with the row folded, "Uninstall Farhelm ·
-  <name>" with the kept data note and focus on Uninstall, the confirmation naming its plan, the running row opened on
-  its steps with the count and current step inline, the notice's words and full sentence once the host is gone, Copy
-  putting the kept path on the clipboard, and × hiding it), `cancel_sends_nothing_and_owes_no_notice` (Cancel sends
-  nothing and returns focus to the row's toggle), and end to end, step 61 of `scripts/gui-e2e-smoke.py` over the
-  scripted backend. Folding the running row: `hosts/progress/tests.rs` `a_running_setup_opens_its_row_until_folded`.
+  <name>" with the kept data note and focus on Cancel, the confirmation naming its plan, the running row opened on its
+  steps with the count and current step inline, the notice's words and full sentence once the host is gone, Copy putting
+  the kept path on the clipboard, and × hiding it), `cancel_sends_nothing_and_owes_no_notice` (Cancel sends nothing and
+  returns focus to the row's toggle), and end to end, step 61 of `scripts/gui-e2e-smoke.py` over the scripted backend.
+  Folding the running row: `hosts/progress/tests.rs` `a_running_setup_opens_its_row_until_folded`.
 - "uninstall and Update planning refusals open framed dialogs" (its uninstall half), and the refusals the product spec
   lists (R-X4H7J; sessions or tabs on the host, not connected, a `farhelm helm setup` unit, a foreign supervisor path, a
   symlinked lib directory): `a_refused_plan_opens_the_refusal_dialog_with_remove_only_when_marked`. The helm words each
@@ -1905,10 +1905,10 @@ Where the port does not match the old app, and why. Each stays until the work na
   and footer for the plan, with Cancel, Back and Create sandbox in its footer. Here questions go through the prompt, as
   the SSH setup confirmation does, and a hand-drawn question with its own buttons inside Add host is the one-off the
   foundations exist to prevent (decided by the migration's orchestrator). So the plan closes Add host and opens the
-  question in its place, with the old answers in the old order and focus on Create sandbox; Back reopens Add host on the
-  Tensorlake sandbox kind with the name and recipe kept and focus in Name, keeping the form's first answer on skipping
-  confirmation, and Continue asks for a new plan. A plan that arrives after the user moved on opens nothing, as an SSH
-  plan's does, and Add host says to press Continue again.
+  question in its place, with the old answers in the old order and focus on Cancel (the old dialog had it on Create
+  sandbox); Back reopens Add host on the Tensorlake sandbox kind with the name and recipe kept and focus in Name,
+  keeping the form's first answer on skipping confirmation, and Continue asks for a new plan. A plan that arrives after
+  the user moved on opens nothing, as an SSH plan's does, and Add host says to press Continue again.
 - **The billing callout is several paragraphs with the pricing link last.** The old callout was one paragraph with the
   link inline after "This sandbox bills while running.". GPUI has no inline flow for a control inside a paragraph, so
   the recipe, the possible work and the billing terms are full-width paragraphs that wrap inside the callout, and the

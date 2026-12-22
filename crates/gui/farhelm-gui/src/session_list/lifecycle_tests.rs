@@ -394,6 +394,8 @@ fn an_answer_sends_the_preconditions_its_question_was_drawn_from(cx: &mut TestAp
     ] {
         choose(cx, button, item);
         assert!(any_layer(cx), "the premise: {key}'s question is open");
+        // Confirm waits for the question to be on screen (R-45WFZ), and the raw clicks below show no frame.
+        test_support::show_next_frame(cx);
         push(&mut fake, &["a", "b", "c", "d"], &[(ended(key), 0)], cx);
         assert!(any_layer(cx), "{key}: an ended session is not gone");
         let points = [
