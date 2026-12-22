@@ -84,3 +84,70 @@ Skipped:
   corrections to the narrowed review-queue finding, which were made and checked without a third review because they are
   queue text only.
 - The user-facing text review was skipped, because no wording in the app changed.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since it branched, main had gained three fixes: a question that comes back after a
+refusal waits until it is on screen (`refused-fallible-prompt-presentation-wait`, #5941), Restart with ignores a press
+until what it would do is on screen (`restart-with-presentation-guards`, #5942), and the help for "Skip session
+confirmations" says "a single session" again (`skip-confirmations-help-single`, #5943). The landing's reviews found no
+problem between those and this plan. The question that the tunnel switch asks also waits after a refusal now, separately
+from the switch itself.
+
+The rebase had conflicts in the triage records, the review queue's index, and the list that says which rules apply to
+the Settings code. That list keeps both the rule added by #5943 and the one added here. Nothing of main's was lost.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased change and was clean. A separate review read the code and looked for any way a
+switch could stop responding for good. It found none.
+
+#### Fixes the landing made
+
+This plan had shortened an older finding in the review queue, about rules missing from those lists. Two of the code
+references in the shortened text were wrong. One pointed to the wrong lines, and the other named something the code no
+longer uses. The landing corrected both and checked them locally, without another review, because only queue text
+changed.
+
+#### Left for later
+
+- **The switches in a host's own settings have the same bug.** This is the dialog for one host, which this plan did not
+  cover. For example, you turn on "Run farhelm commands without asking" and the helm refuses to save it. If you press
+  Space to turn it back off just as the switch returns to off, the press can grant the permission instead. The other
+  permission switches there and "Tailscale host" work the same way. This happened before this plan too. The landing
+  monitor left it because the plan names only the switches in the main Settings, and covering another dialog means
+  sharing the protection more widely. No TODO entry or queued review item mentions it. The landing monitor recommends
+  fixing it, since five of these six switches grant permissions, and "Tailscale host" changes how the host is reached
+  and reconnects it. The reviewer found it by reading the code, and the landing monitor confirmed in the code that these
+  switches have no such protection. Nobody has reproduced it in the app.
+
+The executor's report otherwise still stands.
+
+#### Checks
+
+Checks run now, on Linux, on the rebased change (commit 900fcfed). The landing's own fix came after them and changed
+only text in one review queue file (commit 860ec4dc). `dprint fmt` on that file, `python3 -B scripts/spec-for check` and
+`python3 scripts/check-agents-md.py` ran again and passed.
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4841 passed and 4 were skipped
+  (run 036d16be-591b-4f20-aa91-b7f455367e7c). The skipped tests are ignored by design.
+- `python3 scripts/check-gui-goldens.py` for every Settings scene: all still match their pictures (run
+  04ae112a-cd5c-486f-aaa6-2c4dde6b6079).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py` and `python3 -B scripts/test-gui-agent.py`
+  passed.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's records are not edited, so they were left alone. This plan's entry is clean.
+
+Skipped:
+
+- The other pictures, because this plan changes nothing that is drawn.
+- The helm, supervisor and end-to-end tests, because only the desktop app changed.
+- A macOS run, because the landing's checks run on Linux only.
+- On-demand CI. Landing does not require it.
