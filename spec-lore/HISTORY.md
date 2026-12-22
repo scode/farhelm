@@ -1599,6 +1599,9 @@ retired: R-EPPK8
 - 2026-12-21 (R-Z6HX9): in `direct-agent-turn-layout` the maintainer chose one exception to copying only what the
   surface shows. A folded row cut at the edge copies its whole escaped line. None of its links work until the row opens
   or the line fits.
+- 2026-12-21 (R-Z6HX9): in `direct-agent-readable-replies` the maintainer confirmed that clicking a Markdown label that
+  differs from its target only reveals the full line. The user can then click the displayed address or path under the
+  same rules as before. This keeps the destination visible before a click can open it or download a file.
 - 2026-12-10 (R-QXX9C, R-T95MM, R-42X20): the new R-QXX9C states as a product rule that taking over this machine's local
   host removes the credential files another Farhelm delivered there (best effort), which until then only the credentials
   module's R-VFXDK said; R-T95MM's Take over text points to it. Rejected: dropping the removal, which would let another

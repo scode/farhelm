@@ -62,8 +62,10 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   that dictation has not consumed under R-6VHWT.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
-  web link choice; copying copies what the surface shows, except that a folded row cut at the pane's edge copies its
-  whole line. Its links do nothing while it is cut.
+  web link choice. A differing label only toggles the full line. Name its target to assistive technology even when
+  closed. A link moved under the pointer by either toggle waits for pointer movement (whole-target and fold rules in
+  detail). Copying gives what the surface shows, except that a folded row cut at the pane's edge copies its whole line.
+  Its links do nothing while it is cut.
 - R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ).
 - R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it.
   Transcript times, stats, quiet notices and the status line are one point smaller, down to the smallest terminal size.
@@ -370,23 +372,39 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::held_keys_still_copy_a_se
 
 ### R-Z6HX9: Markdown and copy
 
-Headings, emphasis and code blocks are styled within the monospace grid, and web links and file paths are clickable. A
-folded row copies its summary line whole, even where the pane's edge cuts it. An open row copies its content. The gutter
-is never copied. While a folded row is cut, its links do nothing. They work once the row is open.
+Headings, emphasis, quotes and code blocks are styled within the monospace grid, and web links and file paths are
+clickable. A folded row copies its summary line whole, even where the pane's edge cuts it. An open row copies its
+content. The gutter and a quote's rule are never copied. While a folded row is cut, its links do nothing. They work once
+the row is open.
+
+In a reply, `*word*` and `_word_` give italics at word boundaries. Inside square brackets that start no link, a lone `*`
+or `_` is text, since it is often part of an address or a subscript. Bold and code there still format. A quiet rule
+replaces the leading `>` markers of a block quote, including nested quotes. A simple Markdown link, `[label](target)`,
+shows just its label. If the label is the target itself, it works like the same text printed directly. Other link syntax
+and unfinished links show as written.
+
+When the label differs from the target, clicking it with or without modifiers reveals the line's full text. Each such
+target appears after its label. Clicking the line again anywhere but on a live link closes it. The line stays open
+through updates and reattachment. A growing line takes the fold of its new text, closed by default. A link that opening
+or closing a line brings under the pointer can't be clicked until the pointer moves. Assistive technology gets the
+target with the label even while the line is closed. A web address or path shown in full follows the rules below. A
+`file://` address never opens, and Farhelm never treats it as the same file as a path.
 
 Links are found by the terminal's own rules for printed web addresses and paths (`CONTRACT/terminal-links.md`,
 `CONTRACT/file-links.md`). A web address opens on this machine on a plain click with no confirmation, subject to hover
 disclosure (R-99F5K), whatever Settings' web link choice, which is about PTY terminals (R-VSRPH): there is no program
 here to pass a click to. In the Mac app, a Cmd-click on a remote session's loopback address opens it through a localhost
-tunnel instead, as in a terminal (R-EAST9), asking R-Z0J91's first-tunnel consent. A file path is checked on the
-session's host and disclosed, clicked, refused, saved and copied exactly as a printed path in a terminal is. Only text
-drawn as the agent wrote it links: an address or path that contains or touches a visible escape (R-TVR0D) stays plain
-text.
+tunnel instead, as in a terminal (R-EAST9), asking R-Z0J91's first-tunnel consent. A file path shown in full is checked
+on the session's host and disclosed, clicked, refused, saved and copied exactly as a printed path in a terminal is. Only
+text drawn as the agent wrote it links: an address or path that contains or touches a visible escape (R-TVR0D) stays
+plain text.
 
 A copy always holds escaped text (R-07RYQ), including the part of a folded row beyond the pane's edge.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::markdown_spans_are_drawn_without_markers_and_still_escaped,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::brackets_without_a_destination_keep_their_formatting,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_stray_marker_leaves_later_italics_alone,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drag_across_rows_copies_what_they_show,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_printed_web_address_opens_on_click,
@@ -396,7 +414,16 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_link_inside_escaped_tex
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cmd_press_dragged_off_the_rows_and_back_opens_nothing,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_replys_markdown_loses_its_markers_and_keeps_its_text,
-review
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::reply_quotes_emphasis_and_unfinished_links_keep_literal_text,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_link_line_stays_open_across_replay_until_it_grows,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::italics_leave_printed_addresses_and_paths_intact,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::styled_labels_compare_their_drawn_text_with_the_target,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::emphasis_skips_markers_inside_bold_code_and_links,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::leaving_a_quote_ends_its_code_block,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_printed_url_keeps_its_underscores_on_click,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_label_discloses_its_escaped_target_without_opening_it,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::opening_and_closing_a_line_hold_back_the_link_under_the_pointer,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::only_whole_disclosed_targets_link, review
 
 ### R-TVR0D: Escaping
 

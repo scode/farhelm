@@ -26,11 +26,10 @@
 //!
 //! ## Markdown
 //!
-//! A reply is the agent's markdown, and its rows carry the little of it the design draws ([`Block`], [`Span`]): a
-//! heading's line without its `#` markers, a fenced code block's lines without their fence lines, and `**strong**` and
-//! `` `code` `` spans without their markers. Everything else (lists, links, emphasis with one star) stays as the agent
-//! wrote it. The view escapes the remaining host text a whole line at a time, across style changes. Prompts, thoughts
-//! and tool output are the user's or a tool's text, where a `#` or a backtick means itself.
+//! Only replies interpret Markdown (R-Z6HX9). A quote uses the drawer body's rule, a heading loses its leading
+//! hashes, and a fenced block keeps its contents literally. Inline code and link destinations likewise keep
+//! their punctuation. Emphasis can surround either. A label differing from its destination carries both spellings
+//! until the view builds the escaped sentence. This keeps the fold independent of the arrival of later lines.
 //!
 //! ## Folding
 //!
@@ -146,6 +145,8 @@ pub(crate) enum FoldKey {
     Tool(String),
     /// Key by the published path (R-YWXPG) so two sends of the same file share a choice (R-W4Y0S).
     Recording(String),
+    /// Identical source lines disclose together, even across replay. Appending text changes the key.
+    Line(String),
     /// The heading belongs to this live occurrence of its first member. Replay restores choices separately.
     Group(u64),
     /// Full body vs. preview, independent of the drawer being open.
@@ -1300,8 +1301,18 @@ impl Transcript {
     /// for calls a supervisor from before checkpoint format 3 wrote, a finished read can sit folded above a later
     /// running call under the same `id`. Flipping another drawer's state would leave the clicked drawer as it was while
     /// opening or folding the other.
+    ///
+    /// Reply lines share a key when their source text is identical (R-Z6HX9). They open together
+    /// without adding rows, even when the revealed text wraps.
     pub(crate) fn toggle(&mut self, key: &FoldKey, drawn_open: bool) {
-        if let FoldKey::Group(first) = key {
+        if matches!(key, FoldKey::Line(_)) {
+            // Wrapping can change the height but never the row count or the grouping.
+            if drawn_open {
+                self.folds.remove(key);
+            } else {
+                self.folds.insert(key.clone(), true);
+            }
+        } else if let FoldKey::Group(first) = key {
             let Some(group) = self.group(*first) else {
                 return;
             };
@@ -1549,7 +1560,7 @@ impl Transcript {
                 observed_at_ms,
             } => {
                 let first = rows.len();
-                reply_into(rows, text);
+                reply_into(rows, text, &self.folds);
                 // The trailing reply can still grow while the turn is open. A subsequent item seals
                 // that block even if a background command keeps the turn alive. A fence alone draws
                 // no row, so there's nowhere to put an age in that case.
@@ -2056,14 +2067,27 @@ fn lines_into(rows: &mut Vec<Row>, lines: Vec<String>, mark: Mark, tone: Tone) {
 }
 
 /// A reply's rows, the first with the reply's mark: its markdown read as the module docs' "Markdown" says. A fence line
-/// (three backticks, after any indent) opens or closes a code block and is not drawn; an unclosed block runs to the end
-/// of the reply, as a renderer would draw it.
-fn reply_into(rows: &mut Vec<Row>, text: &str) {
-    let mut code = false;
+/// (three backticks, after any indent) opens or closes a code block and is not drawn. An unclosed block
+/// runs to the end of its enclosing quote or, outside a quote, the end of the reply.
+fn reply_into(rows: &mut Vec<Row>, text: &str, folds: &HashMap<FoldKey, bool>) {
+    let mut fence = None;
     let mut first = true;
-    for line in layout_lines(text) {
-        if line.trim_start().starts_with("```") {
-            code = !code;
+    for (source, line) in text.split('\n').zip(layout_lines(text)) {
+        // An ordinary fence owns even a leading '>'. In a quoted fence only the enclosing
+        // quote marks are layout, so a shell redirection inside it still reads literally.
+        let mut body = line.as_str();
+        let mut depth = 0;
+        while fence.is_none_or(|limit| depth < limit)
+            && let Some(after) = body.trim_start_matches(' ').strip_prefix('>')
+        {
+            body = after.strip_prefix(' ').unwrap_or(after);
+            depth += 1;
+        }
+        if fence.is_some_and(|limit| depth < limit) {
+            fence = None;
+        }
+        if body.trim_start().starts_with("```") {
+            fence = if fence.is_some() { None } else { Some(depth) };
             continue;
         }
         let mark = if std::mem::take(&mut first) {
@@ -2071,27 +2095,34 @@ fn reply_into(rows: &mut Vec<Row>, text: &str) {
         } else {
             Mark::None
         };
-        let row = if code {
-            Row::host(mark, Tone::Plain, &line)
-        } else if let Some(heading) = heading(&line) {
-            Row::with(mark, Tone::Heading, RowText::Markdown(spans(heading)))
-        } else {
-            let spans = spans(&line);
-            match spans.as_slice() {
-                [] | [Span::Plain(_)] => Row::host(mark, Tone::Plain, &line),
-                _ => Row::with(mark, Tone::Plain, RowText::Markdown(spans)),
+        let mut row = if fence.is_some() {
+            Row {
+                block: Block::Code,
+                ..Row::host(mark, Tone::Plain, body)
             }
-        };
-        rows.push(Row {
-            block: if code {
-                Block::Code
-            } else if row.tone == Tone::Heading {
-                Block::Heading
+        } else {
+            let heading = heading(body);
+            let spans = spans(heading.unwrap_or(body));
+            let mut row = if heading.is_some() {
+                Row {
+                    block: Block::Heading,
+                    ..Row::with(mark, Tone::Heading, RowText::Markdown(spans))
+                }
+            } else if spans.is_empty() || matches!(spans.as_slice(), [span] if span.text == body) {
+                Row::host(mark, Tone::Plain, body)
             } else {
-                Block::Text
-            },
-            ..row
-        });
+                Row::with(mark, Tone::Plain, RowText::Markdown(spans))
+            };
+            if matches!(&row.text, RowText::Markdown(runs) if runs.iter().any(|span| span.target.is_some()))
+            {
+                let key = FoldKey::Line(source.to_owned());
+                let open = folds.contains_key(&key);
+                row.line = Some((key, open));
+            }
+            row
+        };
+        row.indented = depth != 0;
+        rows.push(row);
     }
 }
 
@@ -2105,45 +2136,231 @@ fn heading(line: &str) -> Option<&str> {
     line[level..].strip_prefix(' ').map(str::trim)
 }
 
-/// `line` cut into its `**strong**` and `` `code` `` spans and the plain text between them, markers removed. A marker
-/// with no closing partner on the line is plain text, and inside a code span nothing is markup.
-pub(crate) fn spans(line: &str) -> Vec<Span> {
-    let mut spans = Vec::new();
-    let mut plain = String::new();
-    let mut rest = line;
-    while !rest.is_empty() {
-        let found = if let Some(after) = rest.strip_prefix('`') {
-            after
-                .find('`')
-                .filter(|&end| end > 0)
-                .map(|end| (Span::Code(after[..end].to_owned()), &after[end + 1..]))
-        } else if let Some(after) = rest.strip_prefix("**") {
-            after
-                .find("**")
-                .filter(|&end| end > 0)
-                .map(|end| (Span::Strong(after[..end].to_owned()), &after[end + 2..]))
-        } else {
-            None
-        };
-        match found {
-            Some((span, after)) => {
-                if !plain.is_empty() {
-                    spans.push(Span::Plain(std::mem::take(&mut plain)));
-                }
-                spans.push(span);
-                rest = after;
-            }
-            None => {
-                let next = rest.chars().next().map_or(1, char::len_utf8);
-                plain.push_str(&rest[..next]);
-                rest = &rest[next..];
-            }
+/// Interpret only closed markup on this line. In particular, an incomplete destination in a
+/// streaming reply mustn't be eaten by an emphasis marker or offered under its label.
+fn spans(line: &str) -> Vec<Span> {
+    let mut runs = Vec::new();
+    inline(line, false, false, &mut runs);
+    runs
+}
+
+/// Parentheses inside URLs belong to the destination, even if the closing one
+/// arrives in a later chunk. Until then the whole link stays literal.
+fn destination(after: &str) -> Option<(&str, &str)> {
+    let mut depth = 1;
+    let end = after.find(|c| {
+        if c == '(' {
+            depth += 1;
+        } else if c == ')' {
+            depth -= 1;
+        }
+        depth == 0
+    })?;
+    Some((&after[..end], &after[end + 1..]))
+}
+
+/// Pair brackets by their distance from the end. Both scans consume suffixes, and an
+/// unmatched opener (as in a half-open range) mustn't hide a later pair. Looking up
+/// the pairs also avoids rescanning the whole suffix for every unmatched opener.
+fn labels(line: &str) -> impl Fn(&str) -> Option<usize> {
+    let mut stack = Vec::new();
+    let mut lengths = HashMap::new();
+    for (at, bracket) in line.match_indices(['[', ']']) {
+        if bracket == "[" {
+            stack.push(at);
+        } else if let Some(open) = stack.pop() {
+            lengths.insert(line.len() - open, at - open - 1);
         }
     }
-    if !plain.is_empty() {
-        spans.push(Span::Plain(plain));
+    move |rest| lengths.get(&rest.len()).copied()
+}
+
+/// Whether a lone `*` or `_` between `prev` and `inner` can start italics. A slash or query
+/// separator before `_` is common in printed addresses, so only a few characters qualify.
+fn opens_italic(prev: Option<char>, inner: &str, marker: &str) -> bool {
+    prev.is_none_or(|c| c.is_whitespace() || "([{‘“'\"—".contains(c))
+        && !inner.is_empty()
+        && !inner.starts_with(char::is_whitespace)
+        && !inner.starts_with(marker)
+}
+
+/// A marker inside code or a link belongs to that span. Looking for it in the raw
+/// destination could cut a path in two, changing the text offered to the link recognizer.
+/// For the same reason a stray `*` or `_`, as in `*.rs files *only*`, must not take the
+/// closing marker of a later word.
+///
+/// An error means the opener is text. It holds the offset where the search gave up: another
+/// opener, which any later closing marker belongs to, or the end of `inner`.
+fn emphasis_end(
+    inner: &str,
+    marker: &str,
+    label_len: &impl Fn(&str) -> Option<usize>,
+) -> Result<usize, usize> {
+    let mut rest = inner;
+    while let Some(at) = rest.find(['`', '[', '*', '_']) {
+        rest = &rest[at..];
+        let after = &rest[1..];
+        if rest.starts_with('`')
+            && let Some((_, tail)) = after.split_once('`')
+        {
+            rest = tail;
+        } else if rest.starts_with('[')
+            && let Some(len) = label_len(rest)
+        {
+            let tail = &after[len + 1..];
+            rest = match tail.strip_prefix('(') {
+                Some(dest) => destination(dest).ok_or(inner.len())?.1,
+                // As in `inline`, bold sees into brackets that start no link and italics don't.
+                None if marker == "**" => after,
+                None => tail,
+            };
+        } else if marker == "*" && rest.starts_with("**") {
+            rest = &rest[2..];
+        } else if let Some(tail) = rest.strip_prefix(marker) {
+            let end = inner.len() - rest.len();
+            let boundary = tail
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || ")]}’”'\"!?,:;—".contains(c))
+                || tail
+                    .strip_prefix('.')
+                    .is_some_and(|s| s.is_empty() || s.starts_with(char::is_whitespace));
+            if end > 0
+                && (marker == "**" || (boundary && !inner[..end].ends_with(char::is_whitespace)))
+            {
+                return Ok(end);
+            }
+            if marker != "**" && opens_italic(inner[..end].chars().next_back(), tail, marker) {
+                return Err(end);
+            }
+            rest = tail;
+        } else {
+            rest = after;
+        }
     }
-    spans
+    Err(inner.len())
+}
+
+/// At most one level of each weight and slant. This bounds recursion independently of agent text.
+/// Backticks and link syntax consume their contents as a unit, punctuation and all.
+fn inline(line: &str, strong: bool, italic: bool, runs: &mut Vec<Span>) {
+    let mut rest = line;
+    let plain = |s: &str| Span {
+        text: s.into(),
+        strong,
+        italic,
+        ..Default::default()
+    };
+    let mut start = 0;
+    let label_len = labels(line);
+    // A lone `*` or `_` in a subscript such as `a[_]` is text, often part of an address, so
+    // italics never start before this offset, the end of the last bracket that starts no link.
+    let mut bracket_end = 0;
+    // A search that fails covers every opener of the same kind up to where it stopped, so none
+    // before these offsets is tried. Otherwise a crafted line could be rescanned for each star.
+    let (mut skip_bold, mut skip_star, mut skip_underscore) = (0, 0, 0);
+    while let Some(ch) = rest.chars().next() {
+        let at = line.len() - rest.len();
+        let after = &rest[ch.len_utf8()..];
+        let prev = line[..at].chars().next_back();
+        let mut emit = |span: Span| {
+            if start < at {
+                runs.push(plain(&line[start..at]));
+            }
+            runs.push(span);
+        };
+        if ch == '`'
+            && let Some(end) = after.find('`').filter(|&n| n > 0)
+        {
+            emit(Span {
+                code: true,
+                ..plain(&after[..end])
+            });
+            rest = &after[end + 1..];
+        } else if ch == '['
+            && let Some(len) = label_len(rest)
+        {
+            let label = &after[..len];
+            // Only a destination makes this a link. Agents also bracket severities and lists of
+            // code, whose own bold and code still count, so step past the bracket alone.
+            let Some(dest) = after[len + 1..].strip_prefix('(') else {
+                bracket_end = bracket_end.max(at + 1 + len);
+                rest = after;
+                continue;
+            };
+            let Some((target, tail)) = destination(dest) else {
+                break;
+            };
+            rest = tail;
+            if prev == Some('!')
+                || label.trim().is_empty()
+                || label.contains('[')
+                || target.is_empty()
+                || target.contains(char::is_whitespace)
+                || target.contains(['<', '>'])
+            {
+                continue;
+            }
+            // Compare what the label shows. A backtick-quoted file name often already
+            // spells out the entire target, so there is nothing for a click to reveal.
+            let mut span = plain(label);
+            for marker in ["`", "**", "*", "_"] {
+                if let Some(text) = label
+                    .strip_prefix(marker)
+                    .and_then(|s| s.strip_suffix(marker))
+                    && !text.trim().is_empty()
+                    && !text.contains(marker)
+                {
+                    span.text = text.into();
+                    span.code = marker == "`";
+                    span.strong |= marker == "**";
+                    span.italic |= matches!(marker, "*" | "_");
+                    break;
+                }
+            }
+            span.target = (span.text != target).then(|| target.into());
+            emit(span);
+        } else if matches!(ch, '*' | '_') {
+            let bold = rest.starts_with("**");
+            let (marker, skip_to) = if bold {
+                ("**", &mut skip_bold)
+            } else if ch == '*' {
+                ("*", &mut skip_star)
+            } else {
+                ("_", &mut skip_underscore)
+            };
+            let inner = &rest[marker.len()..];
+            let can_open = if bold {
+                !strong
+            } else {
+                !italic && at >= bracket_end && opens_italic(prev, inner, marker)
+            };
+            if !can_open || at < *skip_to || inner.starts_with(marker) {
+                rest = inner;
+                continue;
+            }
+            let end = match emphasis_end(inner, marker, &label_len) {
+                Ok(end) => end,
+                Err(stopped) => {
+                    *skip_to = at + marker.len() + stopped;
+                    rest = inner;
+                    continue;
+                }
+            };
+            if start < at {
+                runs.push(plain(&line[start..at]));
+            }
+            inline(&inner[..end], strong || bold, italic || !bold, runs);
+            rest = &inner[end + marker.len()..];
+        } else {
+            rest = after;
+            continue;
+        }
+        start = line.len() - rest.len();
+    }
+    if start < line.len() {
+        runs.push(plain(&line[start..]));
+    }
 }
 
 /// The lines of agent text as a row shows them: the stream's own layout ([`layout_lines`]), shared with the
@@ -2244,12 +2461,16 @@ pub(crate) enum Block {
     Code,
 }
 
-/// A run of a Markdown line with its markers removed. Its emphasis applies within the line's one escaped host value.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Span {
-    Plain(String),
-    Strong(String),
-    Code(String),
+/// A run of a Markdown line with its markers removed. Only app punctuation
+/// separating a label from its destination can split the escaped host value (R-Z6HX9).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Span {
+    pub(super) text: String,
+    pub(super) strong: bool,
+    pub(super) italic: bool,
+    pub(super) code: bool,
+    /// Only a differing destination needs a disclosure. An address naming itself is ordinary printed text.
+    pub(super) target: Option<String>,
 }
 
 /// A real subsecond span can read 0:00. An absent or backwards measurement must stay distinguishable.
@@ -2288,7 +2509,9 @@ pub(crate) struct Row {
     pub(super) timing: Option<Timing>,
     /// The drawer this row heads, which a press on it folds or opens.
     pub(crate) drawer: Option<DrawerHead>,
-    /// Drawn one gutter further in, as a drawer's body.
+    /// A disclosure changes this line in place. It keeps its item and line identity for scroll anchoring.
+    pub(crate) line: Option<(FoldKey, bool)>,
+    /// Drawn one gutter further in for drawer bodies and reply quotes.
     pub(crate) indented: bool,
     /// The block the row is part of.
     pub(crate) block: Block,
@@ -2344,6 +2567,7 @@ impl Row {
             stat: None,
             timing: None,
             drawer: None,
+            line: None,
             indented: false,
             block: Block::Text,
         }
@@ -3242,12 +3466,7 @@ mod tests {
             .map(|row| match &row.text {
                 RowText::App(text) | RowText::Host(text) => format!("{}{text}", row.prefix),
                 RowText::Recording { path, .. } => path.clone(),
-                RowText::Markdown(spans) => spans
-                    .iter()
-                    .map(|span| match span {
-                        Span::Plain(text) | Span::Strong(text) | Span::Code(text) => text.as_str(),
-                    })
-                    .collect(),
+                RowText::Markdown(spans) => spans.iter().map(|span| span.text.as_str()).collect(),
             })
             .collect()
     }
@@ -4469,15 +4688,29 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 (
-                    RowText::Markdown(vec![Span::Plain("Plan".into())]),
+                    RowText::Markdown(vec![Span {
+                        text: "Plan".into(),
+                        ..Default::default()
+                    }]),
                     Block::Heading,
                     Mark::Reply
                 ),
                 (
                     RowText::Markdown(vec![
-                        Span::Strong("do".into()),
-                        Span::Plain(" it with ".into()),
-                        Span::Code("make".into()),
+                        Span {
+                            text: "do".into(),
+                            strong: true,
+                            ..Default::default()
+                        },
+                        Span {
+                            text: " it with ".into(),
+                            ..Default::default()
+                        },
+                        Span {
+                            text: "make".into(),
+                            code: true,
+                            ..Default::default()
+                        },
                     ]),
                     Block::Text,
                     Mark::None
@@ -4485,6 +4718,193 @@ mod tests {
                 (RowText::Host("2 ** 3".into()), Block::Text, Mark::None),
                 (RowText::Host("make all".into()), Block::Code, Mark::None),
             ]
+        );
+    }
+
+    /// A voice reply often quotes an interpretation before explaining it. Strip the quote
+    /// markers and emphasis, but preserve literal arithmetic, identifiers, unfinished syntax,
+    /// unsupported links and the contents of code blocks.
+    #[test]
+    fn reply_quotes_emphasis_and_unfinished_links_keep_literal_text() {
+        let mut rows = Vec::new();
+        reply_into(
+            &mut rows,
+            "> > *one* and _two_ **[link](notes/a.md)**\nsnake_case and 2 * 3 * 4\n[title](a \"b\") ![image](a) [a [b](c)](d)\n[open](https://one.example/*x*\n```\n> *quoted* [label](dest)\n```",
+            &HashMap::new(),
+        );
+        assert_eq!(
+            texts(&rows),
+            [
+                "one and two link",
+                "snake_case and 2 * 3 * 4",
+                "[title](a \"b\") ![image](a) [a [b](c)](d)",
+                "[open](https://one.example/*x*",
+                "> *quoted* [label](dest)"
+            ]
+        );
+        assert!(rows[0].indented && !rows[4].indented);
+        assert_eq!(rows[4].block, Block::Code);
+        let RowText::Markdown(runs) = &rows[0].text else {
+            panic!("expected formatted quote")
+        };
+        assert!(runs[0].italic && runs[2].italic && runs[4].strong);
+        assert_eq!(runs[4].target.as_deref(), Some("notes/a.md"));
+        assert!(rows[1..].iter().all(|row| row.line.is_none()));
+    }
+
+    /// Link detection uses the drawn text. Losing a marker inside an address or a glob
+    /// would send a click to a different destination.
+    #[test]
+    fn italics_leave_printed_addresses_and_paths_intact() {
+        for text in [
+            "https://example.org/_next_/a.js",
+            "https://x.org/?_a=1&b_=2",
+            "/srv/_build_/out.txt",
+            "src/*/foo/*.rs",
+            "_generated_.rs",
+            "https://x.org/?a[_]=1&b[_]=2",
+            "?sort[_id]=1&x[b_]=2",
+            "matrix[*][*]",
+        ] {
+            assert_eq!(
+                spans(text),
+                [Span {
+                    text: text.into(),
+                    ..Default::default()
+                }]
+            );
+        }
+    }
+
+    /// A stray `*` or `_` must not take a later word's closing marker. That would drop a
+    /// character from a glob or a path and leave the emphasized word with a bare marker.
+    #[test]
+    fn a_stray_marker_leaves_later_italics_alone() {
+        for (text, before, word) in [
+            ("Run *.rs files *only* here", "Run *.rs files ", "only"),
+            (
+                "f(*args), which is *important*",
+                "f(*args), which is ",
+                "important",
+            ),
+            (
+                "see _build/out.txt and _then_ go",
+                "see _build/out.txt and ",
+                "then",
+            ),
+            ("*a *b *c*", "*a *b ", "c"),
+        ] {
+            let runs = spans(text);
+            let shown: String = runs
+                .iter()
+                .take_while(|s| !s.italic)
+                .map(|s| &*s.text)
+                .collect();
+            assert_eq!(shown, before, "{text}");
+            let italic: Vec<_> = runs.iter().filter(|s| s.italic).map(|s| &*s.text).collect();
+            assert_eq!(italic, [word], "{text}");
+        }
+    }
+
+    /// A code label naming its own file must still take an ordinary file click.
+    /// Only labels with a different displayed spelling need a disclosure.
+    #[test]
+    fn styled_labels_compare_their_drawn_text_with_the_target() {
+        let runs =
+            spans("[`src/main.rs`](src/main.rs) [`main`](src/main.rs) [**bold**](x) [_note_](y)");
+        assert!(runs[0].code && runs[0].target.is_none());
+        assert_eq!(runs[0].text, "src/main.rs");
+        assert!(runs[2].code);
+        assert_eq!(runs[2].text, "main");
+        assert_eq!(runs[2].target.as_deref(), Some("src/main.rs"));
+        assert!(runs[4].strong && runs[4].text == "bold");
+        assert!(runs[6].italic && runs[6].text == "note");
+    }
+
+    /// Punctuation in a nested span must survive outer emphasis, even when it spells
+    /// the closing marker. In particular, never split the link's destination.
+    #[test]
+    fn emphasis_skips_markers_inside_bold_code_and_links() {
+        let runs = spans("*Note: this is **important** stuff.*");
+        assert!(runs[1].strong && runs[1].italic && runs[1].text == "important");
+        assert!(runs[2].italic && runs[2].text == " stuff.");
+        let runs = spans("*the `*` operator*");
+        assert!(runs[1].code && runs[1].text == "*");
+        assert!(runs[2].italic && runs[2].text == " operator");
+        let runs = spans("_see [notes](docs/_index_.md) first_");
+        assert_eq!(runs[1].target.as_deref(), Some("docs/_index_.md"));
+        assert!(runs[1].italic && runs[2].italic && runs[2].text == " first");
+    }
+
+    /// Agents often bracket a severity or a list of code. Brackets that start no link must
+    /// leave the bold and code inside them alone, also when emphasis surrounds the brackets.
+    #[test]
+    fn brackets_without_a_destination_keep_their_formatting() {
+        let runs = spans("[**High**] use [`Foo`]");
+        assert!(runs[1].strong && runs[1].text == "High");
+        assert!(runs[3].code && runs[3].text == "Foo");
+        assert!(runs.iter().all(|span| span.target.is_none()));
+        let runs = spans("*see [the `*` rule] first*");
+        assert!(runs[1].code && runs[1].italic && runs[1].text == "*");
+        assert!(runs[2].italic && runs[2].text == " rule] first");
+    }
+
+    /// Neither a quoted example missing its closing fence nor the opening bracket of
+    /// a half-open range should suppress formatting in the explanation that follows.
+    #[test]
+    fn leaving_a_quote_ends_its_code_block() {
+        let mut rows = Vec::new();
+        reply_into(
+            &mut rows,
+            "> ```\n> **code**\nThe range [0, 10) is **half-open**, see `len`",
+            &HashMap::new(),
+        );
+        assert_eq!(
+            texts(&rows),
+            ["**code**", "The range [0, 10) is half-open, see len"]
+        );
+        assert!(rows[0].indented && rows[0].block == Block::Code);
+        assert!(!rows[1].indented && rows[1].block == Block::Text);
+        let RowText::Markdown(runs) = &rows[1].text else {
+            panic!("expected formatted explanation")
+        };
+        assert!(runs[1].strong && runs[3].code);
+        let runs = spans("*range [0, 10) see [notes](a*) here*");
+        assert_eq!(runs[0].text, "range [0, 10) see ");
+        assert!(runs[1].italic && runs[1].text == "notes");
+        assert_eq!(runs[1].target.as_deref(), Some("a*"));
+        assert!(runs[2].italic && runs[2].text == " here");
+    }
+
+    /// Identical lines disclose together through replay. Appending text must collapse just
+    /// the new spelling and must never count disclosure as output.
+    #[test]
+    fn a_link_line_stays_open_across_replay_until_it_grows() {
+        let mut transcript = Transcript::default();
+        let reply = |text: &str| DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: text.into(),
+        };
+        let initial = || snapshot(vec![reply("[a](b)\n[a](b)")]);
+        transcript.apply(initial());
+        let (key, open) = transcript.rows()[0].line.clone().unwrap();
+        assert!(!open);
+        let before = transcript.fold_rows;
+        transcript.toggle(&key, open);
+        assert_eq!(transcript.fold_rows, before);
+        transcript.apply(initial());
+        assert!(
+            transcript
+                .rows()
+                .iter()
+                .all(|row| row.line == Some((key.clone(), true)))
+        );
+        transcript.apply(reply(" more"));
+        let rows = transcript.rows();
+        assert_eq!(rows[0].line, Some((key, true)));
+        assert_eq!(
+            rows[1].line,
+            Some((FoldKey::Line("[a](b) more".into()), false))
         );
     }
 

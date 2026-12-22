@@ -184,7 +184,10 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
                 cx,
             );
         }),
-        Frame::VoiceExpanded => open_tool(&view, "wav", cx),
+        Frame::VoiceExpanded => {
+            open_tool(&view, "wav", cx);
+            open_line(&view, &recording_line(), cx);
+        }
         Frame::VoiceOpen => open_recording(&view, WAV, cx),
         Frame::Reconnected | Frame::VoiceReconnected => {
             if frame == Frame::Reconnected {
@@ -206,6 +209,11 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
 }
 
 const WAV: &str = "/workspace/.local/share/farhelm/supervisor/sessions/63e7bce0-32a6-47ee-9543-a81718f25d2a/attachments/recordings/voice-1.wav";
+
+/// The expanded scene needs the same source line for its fold key, including the Markdown markers.
+fn recording_line() -> String {
+    format!("I heard this in [voice-1.wav](file://{WAV}):")
+}
 
 /// Use host times relative to the renderer's frozen clock so the running counts and the reply ages are reproducible.
 fn conversation(frame: Frame, cx: &App) -> Event {
@@ -347,9 +355,23 @@ fn testing(frame: Frame, now: u64) -> Event {
             return snapshot(events, Some(turn), vec![]);
         }
         events.extend([
-            start("wav", ToolKind::Read, WAV, now - 6_000, vec![ToolBody::Text { text: "WAV · mono · 16 kHz · 6 seconds".into() }]),
+            start(
+                "wav",
+                ToolKind::Read,
+                WAV,
+                now - 6_000,
+                vec![ToolBody::Text {
+                    text: "WAV · mono · 16 kHz · 6 seconds".into(),
+                }],
+            ),
             finish("wav", now - 2_000, ToolOutcome::Completed, None),
-            reply(&format!("I heard this in [voice-1.wav](file://{WAV}):\n\n> Can you hear me now?\n\nYes, loud and clear."), now),
+            reply(
+                &format!(
+                    "{}\n\n> Can you hear me now?\n\nYes, *loud and clear*.",
+                    recording_line()
+                ),
+                now,
+            ),
             done(2, now),
         ]);
     }

@@ -8842,6 +8842,159 @@ fn reply_with_links() -> DirectAgentOutput {
     }
 }
 
+/// The accessible line names both escaped values while copying follows the visible label.
+/// A drag from a label must still select, and even a modified click only discloses the target.
+#[gpui::test]
+fn a_label_discloses_its_escaped_target_without_opening_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: "> **[notes/\u{202e}file](https://example.org/\u{202e}x)**".into(),
+        }],
+        None,
+        vec![],
+    ));
+    let name = "notes/<U+202E>file (https://example.org/<U+202E>x)";
+    let (painted, labels) = h.painted();
+    assert!(labels.iter().any(|label| label == name), "{labels:?}");
+    assert!(!painted.iter().any(|text| text.contains("example.org")));
+    let at = h.link_point(0, 0);
+    h.rest_on(at);
+    let end = at + gpui::point(px(40.), px(0.));
+    h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    h.cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
+    h.cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(h.clipboard_text().as_deref(), Some("notes/<U+202E>file"));
+    h.rest_on(at);
+    h.click_with(at, cmd());
+    assert!(
+        h.painted()
+            .0
+            .iter()
+            .any(|text| text.contains("https://example.org/<U+202E>x"))
+    );
+    assert!(h.read(|view, _| view.links.link_point(0, 1)).is_none());
+    assert_eq!(h.cx.opened_url(), None);
+    assert!(h.transfers.take().is_empty());
+}
+
+/// A pair of underscores in a path segment belongs to the address. The printed link
+/// opens without a disclosure, so both the painted text and the browser must get it intact.
+#[gpui::test]
+fn a_printed_url_keeps_its_underscores_on_click(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let url = "https://example.org/_next_/a.js";
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: url.into(),
+        }],
+        None,
+        vec![],
+    ));
+    let (_, labels) = h.painted();
+    assert!(labels.iter().any(|label| label == url), "{labels:?}");
+    let on = h.link_point(0, 0);
+    h.rest_on(on);
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(url));
+}
+
+/// A revealed file may omit its line number when checked. A column, scheme, partial match or
+/// visible escape must not donate a smaller link, nor may the text touching a folded label.
+#[gpui::test]
+fn only_whole_disclosed_targets_link(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: concat!(
+                "[a](notes/a.md:12) [b](notes/b.md:12:3) [c](file:///notes/c.md) [d](notes/d.md,)\n",
+                "[https://one.example](https://one.example)\n",
+                "notes/a.md[link](notes/b.md)",
+            ).into(),
+        }],
+        None,
+        vec![],
+    ));
+    assert!(h.read(|view, _| view.links.link_point(2, 1)).is_none());
+    let label = h.link_point(0, 0);
+    h.rest_on(label);
+    advance(h.cx, crate::layers::HOVER_DELAY);
+    assert!(h.tooltip_shown());
+    h.click_at(label);
+    assert!(h.rows()[0].line.as_ref().unwrap().1);
+    let path = h.link_point(0, 1);
+    h.rest_on(path);
+    let (printed, answer) = h.file_check();
+    assert_eq!(printed, "notes/a.md");
+    answer.answer(Ok(ready_file("/notes/a.md")));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    advance(h.cx, crate::layers::HOVER_DELAY);
+    assert!(test_support::drawn(h.cx, FILE_DISCLOSURE));
+    assert!(!h.tooltip_shown());
+    assert!(h.read(|view, _| view.links.link_point(0, 4)).is_some());
+    assert!(h.read(|view, _| view.links.link_point(0, 5)).is_none());
+    let ordinary = h.link_point(1, 0);
+    h.rest_on(ordinary);
+    h.click_at(ordinary);
+    assert_eq!(h.cx.opened_url().as_deref(), Some("https://one.example/"));
+}
+
+/// Opening inserts the first destination under the second label. Closing moves the last
+/// web address under it. Check the painted probes in both directions so a missed link can't
+/// masquerade as a held click. Movement must restore ordinary activation.
+#[test]
+fn opening_and_closing_a_line_hold_back_the_link_under_the_pointer() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(
+            vec![DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
+                text: "[one](https://one.example)   [second label](x) https://last.example".into(),
+            }],
+            None,
+            vec![],
+        ));
+        for (label, open) in [(1, true), (2, false)] {
+            let at = h.link_point(0, label);
+            h.rest_on(at);
+            assert_eq!(h.hovered_link(), Some(label));
+            h.click_at(at);
+            assert_eq!(h.rows()[0].line.as_ref().unwrap().1, open);
+            assert!(
+                h.read(|view, _| view.links.on_link(0, at) && !view.links.toggles_line(0, at, true)),
+                "a live link moved under the pointer"
+            );
+            assert_eq!(h.hovered_link(), None);
+            h.click_with(at, cmd());
+            assert_eq!(h.cx.opened_url(), None);
+            assert_eq!(h.hovered_link(), None);
+            assert_eq!(h.rows()[0].line.as_ref().unwrap().1, open);
+        }
+        // A stream update can replace the held address under a stationary pointer.
+        // The new address must regain its hover without waiting for movement.
+        h.send(DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: "/more".into(),
+        });
+        test_support::redraw(h.cx);
+        test_support::show_next_frame(h.cx);
+        assert_eq!(h.hovered_link(), Some(2));
+        let live = h.link_point(0, 2);
+        h.rest_on(live);
+        assert_eq!(h.hovered_link(), Some(2));
+        h.click_at(live);
+        assert_eq!(
+            h.cx.opened_url().as_deref(),
+            Some("https://last.example/more")
+        );
+    });
+}
+
 /// Why: R-Z6HX9 makes the transcript's web links clickable, and a printed address is what it opens (R-2VP7A), so the
 /// click is the whole gesture: no destination display stands between the user and the page, and the Terminal settings'
 /// link-click choice, which decides between Farhelm and a terminal program, has no program to defer to here.
@@ -26151,6 +26304,21 @@ fn waiting_recordings_name_the_users_text_first(cx: &mut TestAppContext) {
             "{labels:?}"
         );
     }
+}
+
+/// Stage a disclosed line by source so the screenshot exercises the same fold state
+/// at both widths. Fail if the scene no longer contains the intended control.
+pub(crate) fn open_line(view: &Entity<DirectAgentView>, source: &str, cx: &mut gpui::App) {
+    view.update(cx, |view, cx| {
+        let key = super::transcript::FoldKey::Line(source.into());
+        assert!(
+            view.transcript()
+                .rows()
+                .iter()
+                .any(|row| row.line == Some((key.clone(), false)))
+        );
+        view.toggle_line(&key, false, gpui::point(px(0.), px(0.)), cx);
+    });
 }
 
 /// Stage an expanded call without depending on where the pane wraps its title.

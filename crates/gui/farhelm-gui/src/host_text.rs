@@ -375,38 +375,31 @@ fn abbreviated_identity_spelling(raw: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Part {
     /// The app's own words.
-    App(SharedString),
+    App(SharedString, Option<Emphasis>),
     /// A host's value, in the surrounding face.
     Host(HostText),
     /// A host's value in the monospace face: a [`Part::Host`] in every respect but the face it is drawn in.
     Mono(HostText),
-    /// One host value with changes of weight or color inside its escaped presentation.
+    /// One host value with changes of weight, slant or color inside its escaped presentation.
     Emphasized(HostText, EmphasizedRanges),
 }
 
-/// How an emphasized host part ([`HostSentence::emphasized`]) differs from the sentence's own text: only its drawn
-/// weight or color, never its escaping, isolation or name. For formatting the host itself asked for (a directly
-/// integrated agent's markdown: `**bold**`, `` `code` ``), applied to its already escaped presentation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Emphasis {
-    /// Bold.
-    Strong,
-    /// Drawn in this color.
-    Tinted(crate::theme::Token),
+/// Changes to a run's appearance leave its escaping, direction and name alone. A Markdown label may
+/// also be bold or italic, so the three properties are independent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Emphasis {
+    pub(crate) strong: bool,
+    pub(crate) italic: bool,
+    pub(crate) tint: Option<crate::theme::Token>,
 }
 
 impl Emphasis {
-    /// The highlight this emphasis lays over the sentence's own style.
     fn highlight(self) -> HighlightStyle {
-        match self {
-            Emphasis::Strong => HighlightStyle {
-                font_weight: Some(gpui::FontWeight::BOLD),
-                ..Default::default()
-            },
-            Emphasis::Tinted(token) => HighlightStyle {
-                color: Some(crate::theme::color(token)),
-                ..Default::default()
-            },
+        HighlightStyle {
+            font_weight: self.strong.then_some(gpui::FontWeight::BOLD),
+            font_style: self.italic.then_some(gpui::FontStyle::Italic),
+            color: self.tint.map(crate::theme::color),
+            ..Default::default()
         }
     }
 }
@@ -439,9 +432,20 @@ pub struct HostSentence {
     links: Option<Box<SentenceLinks>>,
 }
 
+/// One value's location in the displayed sentence. Disclosure punctuation separates host
+/// values, but the terminal's link recognizer still needs to see the line as a whole.
+pub(crate) struct HostPart<'a> {
+    pub index: usize,
+    pub offset: usize,
+    pub value: &'a HostText,
+    pub styles: &'a [(Range<usize>, Emphasis)],
+}
+
 /// A [`HostSentence`]'s links ([`HostSentence::link`]) and how they are drawn and probed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct SentenceLinks {
+    /// A folded Markdown line still names each target, through the expanded sentence's escaped name.
+    expanded_name: Option<SharedString>,
     /// In the order added: each the index of its host part and a byte range of that part's presentation.
     ranges: Vec<(usize, Range<usize>)>,
     /// Which of `ranges` is drawn underlined, the owner's hovered one.
@@ -499,13 +503,31 @@ impl HostSentence {
 
     /// Append the app's own words.
     pub fn text(mut self, words: impl Into<SharedString>) -> Self {
-        self.parts.push(Part::App(words.into()));
+        self.parts.push(Part::App(words.into(), None));
+        self
+    }
+
+    /// Distinguish a disclosure's delimiters from the host text on either side.
+    pub(crate) fn tinted_text(mut self, words: &'static str, tint: crate::theme::Token) -> Self {
+        self.parts.push(Part::App(
+            words.into(),
+            Some(Emphasis {
+                tint: Some(tint),
+                ..Default::default()
+            }),
+        ));
+        self
+    }
+
+    /// A collapsed reply names the same escaped destinations as its expanded form (R-Z6HX9).
+    pub(crate) fn named_by_expansion(mut self, expanded: &Self) -> Self {
+        self.links.get_or_insert_default().expanded_name = Some(expanded.accessible_name());
         self
     }
 
     /// Add the enclosing alert's introduction while retaining the body’s host-text parts and their isolation.
     pub(crate) fn prepend_text(mut self, words: impl Into<SharedString>) -> Self {
-        self.parts.insert(0, Part::App(words.into()));
+        self.parts.insert(0, Part::App(words.into(), None));
         self
     }
 
@@ -535,7 +557,7 @@ impl HostSentence {
         let mut text = String::new();
         for part in &self.parts {
             match part {
-                Part::App(words) => text.push_str(words),
+                Part::App(words, _) => text.push_str(words),
                 Part::Host(value) | Part::Mono(value) | Part::Emphasized(value, _) => {
                     text.push_str(&value.presentation())
                 }
@@ -573,17 +595,37 @@ impl HostSentence {
         self
     }
 
-    /// Make the byte range `range` of the last host part's presentation a link, numbered by the order links are added.
-    /// The range comes from [`HostText::plain_stretches`] on that same value, which is what keeps a link off an
-    /// escape; nothing else about the part changes (its escaping, isolate, face and name stay a host part's). A
-    /// sentence whose last part is the app's own words, or a range that is not on that presentation's character
-    /// boundaries, gets no link: a link is only ever host text, drawn as the host wrote it.
-    pub(crate) fn link(mut self, range: Range<usize>) -> Self {
-        let Some(index) = self.parts.len().checked_sub(1) else {
-            return self;
-        };
+    /// Iterate in copy order. The offsets omit the isolates added only when drawing.
+    pub(crate) fn host_parts(&self) -> impl Iterator<Item = HostPart<'_>> {
+        let mut offset = 0;
+        self.parts
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, part)| {
+                let start = offset;
+                let (value, styles) = match part {
+                    Part::App(words, _) => {
+                        offset += words.len();
+                        return None;
+                    }
+                    Part::Host(value) | Part::Mono(value) => (value, &[][..]),
+                    Part::Emphasized(value, ranges) => (value, ranges.as_slice()),
+                };
+                offset += value.presentation.len();
+                Some(HostPart {
+                    index,
+                    offset: start,
+                    value,
+                    styles,
+                })
+            })
+    }
+
+    /// Register a hit region on a host part. The caller checks actionable links with
+    /// `plain_stretches`. A disclosure control can include escaped bytes because it opens nothing.
+    pub(crate) fn link(mut self, index: usize, range: Range<usize>) -> Self {
         let fits = match &self.parts[index] {
-            Part::App(_) => false,
+            Part::App(..) => false,
             Part::Host(value) | Part::Mono(value) | Part::Emphasized(value, _) => {
                 range.start < range.end && value.presentation.get(range.clone()).is_some()
             }
@@ -699,12 +741,20 @@ impl HostSentence {
     /// The sentence as assistive technology reads it: the app's words as they are and each host value escaped, so an
     /// accessible name shows a hidden character exactly as the screen does (R-07RYQ: "accessible names included").
     /// A host value is named by its accessible spelling, which is what is drawn except for an abbreviated identity,
-    /// named in full ([`HostText::identity_abbreviated`]).
+    /// named in full ([`HostText::identity_abbreviated`]). A folded reply line takes its
+    /// name from the expanded sentence, so each label includes its destination (R-Z6HX9).
     pub fn accessible_name(&self) -> SharedString {
+        if let Some(name) = self
+            .links
+            .as_ref()
+            .and_then(|links| links.expanded_name.as_ref())
+        {
+            return name.clone();
+        }
         let mut name = String::new();
         for part in &self.parts {
             match part {
-                Part::App(words) => name.push_str(words),
+                Part::App(words, _) => name.push_str(words),
                 Part::Host(text) | Part::Mono(text) | Part::Emphasized(text, _) => {
                     name.push_str(&text.accessible())
                 }
@@ -754,8 +804,12 @@ impl HostSentence {
         let mut starts = vec![0; self.parts.len()];
         for (index, part) in self.parts.iter().enumerate() {
             let value = match part {
-                Part::App(words) => {
+                Part::App(words, style) => {
+                    let start = text.len();
                     text.push_str(words);
+                    if let Some(style) = style {
+                        emphasized.push((start..text.len(), *style));
+                    }
                     continue;
                 }
                 Part::Host(value) | Part::Mono(value) | Part::Emphasized(value, _) => value,
@@ -772,7 +826,7 @@ impl HostSentence {
                         .iter()
                         .map(|(range, style)| (start + range.start..start + range.end, *style)),
                 ),
-                Part::App(_) | Part::Host(_) => {}
+                Part::App(..) | Part::Host(_) => {}
             }
         }
         let links = self
@@ -1217,6 +1271,10 @@ pub(crate) mod tests {
     /// the style of the `<` and a link crossing a style change has one range.
     #[test]
     fn emphasis_and_links_share_one_escaped_isolated_value() {
+        let strong = Emphasis {
+            strong: true,
+            ..Default::default()
+        };
         let value = HostText::from_host("אב<U+202E> notes/plan.md");
         let prefix = "אב<U+003C>U+202E> ";
         let path = "notes/plan.md";
@@ -1226,12 +1284,12 @@ pub(crate) mod tests {
             .emphasized(
                 &value,
                 vec![
-                    ("אב<".chars().count(), Some(Emphasis::Strong)),
+                    ("אב<".chars().count(), Some(strong)),
                     ("U+202E> notes/".chars().count(), None),
-                    ("plan.md".chars().count(), Some(Emphasis::Strong)),
+                    ("plan.md".chars().count(), Some(strong)),
                 ],
             )
-            .link(prefix.len()..shown.len())
+            .link(1, prefix.len()..shown.len())
             .text(" after");
         let (drawn, _, emphasis, links) = sentence.drawn_with_links();
         assert_eq!(drawn.as_ref(), format!("before{LRI} {shown}{PDI} after"));
@@ -1241,13 +1299,7 @@ pub(crate) mod tests {
             .into_iter()
             .map(|(range, style)| (&drawn[range], style))
             .collect::<Vec<_>>();
-        assert_eq!(
-            styled,
-            [
-                ("אב<U+003C>", Emphasis::Strong),
-                ("plan.md", Emphasis::Strong)
-            ]
-        );
+        assert_eq!(styled, [("אב<U+003C>", strong), ("plan.md", strong)]);
         assert_eq!(links.len(), 1);
         assert_eq!(&drawn[links[0].clone()], path);
     }
