@@ -119,15 +119,20 @@ directory, `<slug>` a plan, `<claim>` the id `claim` prints.
 
 From a plain git clone of your own (never an executor's or the monitor's checkout), on a fresh `origin/main`:
 
-- `landing.py --checkout <clone> review-page --out <dir>/page.html --monitor-status '<status line>' --total <n> <summaries.json>...`
+- `landing.py --checkout <clone> review-page --out <dir>/page.html --monitor-status '<status line>' --total <n> [--efforts <efforts.json>] <summaries.json>...`
   builds the review page's body fragment for the `interactive-artifact` skill from the readers' summaries (JSON arrays
-  of `{slug, prs, summary, done, leftovers: [{text, decision_needed}]}`) and the reports in the clone. For a plan with a
-  `## Effort` section include a `recommendation` string in its object. Say what this plan taught us and recommend how
-  far ahead to plan next (concrete TODO(s) or existing queued work) or why to stop. The page looks up each brief via
+  of `{slug, prs, summary, done, leftovers: [{text, decision_needed}]}`) and the reports in the clone. Multi-plan pages
+  open with an "At a glance" summary table (plan jump links, effort, Clean/FYI/decision badges, and summary); inside
+  each plan, `decision_needed` items render in a warning callout separate from FYI leftovers and clean plans omit
+  leftover filler. When any plan on the page belongs to an effort, pass `--efforts <efforts.json>` mapping each effort
+  slug to `{recommendation, status?, proposed_todos?}` (per-plan `recommendation` fields are refused): `status` is an
+  optional queue-state summary shown under the effort heading (e.g., in-flight plans and unplanned TODOs),
+  `recommendation` is the consolidated synthesis and next-step call for the effort, and `proposed_todos` is an optional
+  list of concrete TODOs proposed for `Continue`. The page looks up each brief via
   `python3 -B scripts/todo-picker.py efforts --review <slug>...`, groups effort-linked plans up front under an effort
-  heading (with the title and brief link before the plan(s), preserving oldest-first order within each effort and
-  ordering effort groups and standalone plans by their oldest plan), and places the effort decision section
-  (`effort:<plan-slug>` picker(s)) after the effort's plan(s).
+  heading (preserving oldest-first order within each effort and ordering effort groups and standalone plans by their
+  oldest plan), and places one consolidated effort decision block (`effort:<effort-slug>` picker) after the effort's
+  plan(s).
 - `landing.py --checkout <clone> approve <slug>...` runs `queue approve` for each, from a fresh `origin/main` each time,
   and stops at the first failure. For linked plans first land the brief update per `plans/.agents/reviewing.md`. The
   command checks for the `## Review of <plan-slug>` heading. Check the contents against the current report yourself.
