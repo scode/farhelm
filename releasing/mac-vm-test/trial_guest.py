@@ -1,7 +1,7 @@
 """Stage one operator assignment and collect its independently observed evidence.
 
-The host owns guest identity and transfer. Only a staged Terminal command
-can run an installer. Each run keeps its own acceptance and retention rules.
+The host owns guest identity and transfer. Only the staged sequence can
+run an installer. Each run keeps its own acceptance and retention rules.
 """
 
 import hashlib
@@ -17,7 +17,8 @@ ACTIONS = ('stage', 'inspect', 'export')
 STAGED_FILES = ('trial_guest.py', 'guest_operations.py', 'guest_ui.py', 'checkpoint_contract.py',
                 'window_geometry.py', 'fixture_probe.py', 'verify_release.py',
                 'trial_commands.py', 'trial_monitor.py', 'update_path.py')
-FORMAL_FILES = STAGED_FILES + ('skydive_commands.py', 'continuity.py', 'window_geometry.swift')
+FORMAL_FILES = STAGED_FILES + ('skydive_commands.py', 'skydive_control.py', 'skydive_control.swift',
+                               'continuity.py', 'window_geometry.swift')
 FRESH = 'p0-fresh'
 FRESH_PAIRS = (FRESH, 'fresh', 'p1-remote-mac')
 INSTALLER = 'p0-installer-upgrade'

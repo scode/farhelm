@@ -1410,7 +1410,10 @@ systemd or SSH substrate ran.
   geometry helper needs separate SDK type-check and read-only runtime validation in an owned disposable guest; the
   portable suite does not exercise that OS API. It also checks retained permission blocks and failure claims, release of
   fixtures with intact scoped evidence, a seeded Linux menu-test baseline, and Skydive reconnect guidance during
-  automatic Linux updates.
+  automatic Linux updates. Formal panel tests cover assignment binding, explicit fallback, interruption and trigger
+  counts. On macOS type-check each guest Swift file separately with `swiftc -typecheck` and run
+  `/usr/bin/swift -D CHECK_INPUT releasing/mac-vm-test/skydive_control.swift` through the recorder. The latter exercises
+  click ordering without opening a window. Only a supervised guest run can verify focus behavior.
 - `python3 releasing/check-changelog.py format` and `python3 releasing/check-changelog.py --self-test` — the changelog
   layout lint the release gate runs on every tag, and the checker's own fixtures (format variants, including v0.40.0's
   one-time notes policy section, the optional `General release commentary` category at the top of modern sections, the

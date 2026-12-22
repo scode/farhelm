@@ -125,6 +125,10 @@ def groups(pair, path, checks):
                       reopen=['launch-again'], done=['reopen'], extra=['extra'])
     else:
         raise ValueError('unknown operator scenario')
+    # Without hands-on extras, the addendum only needs its digest bound
+    # to this assignment. Keep its own receipt even on the same click.
+    if 'extra' in result and not any(key.startswith('extra-') for key in checks):
+        result['terminal' if pair == 'fresh' else 'done'] += result.pop('extra')
     return result
 
 
@@ -367,12 +371,30 @@ COMMON = {'stage', 'installed', 'launch', 'old-remote', 'select-update', 'upgrad
           'restarted', 'local', 'remote', 'local-agent', 'remote-agent'}
 
 
+def wait_for_quit(ops, facts, *, clock=time.monotonic, pause=time.sleep):
+    """A panel click can arrive while the app is still handling Quit.
+
+    Only sample the desktop. The existing launch operation must still
+    observe the stopped app itself and runs at most once.
+    """
+    start = clock()
+    try:
+        while ops.version()['desktop_running']:
+            if clock() - start >= 10:
+                raise RuntimeError('desktop still running after Quit')
+            pause(0.25)
+    finally:
+        facts['wait_seconds'] = clock() - start
+
+
 def probe(ops, state, action, facts):
     """Run one observation under the sequence lock, sharing the trial's update and launch checks."""
     ctx = ops.context
     checks = ctx['skydive']
     pair = ops.task['pass_id']
     proof = facts['proof'] = {}
+    if action in ('override', 'bell', 'normal', 'launch-again'):
+        wait_for_quit(ops, facts)
     if action in COMMON and 'p2-announcements' not in checks:
         # Historical updates select their branch inside this very command.
         # Only the manual branch may invoke the installer.
