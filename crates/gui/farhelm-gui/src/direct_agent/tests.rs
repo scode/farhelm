@@ -9816,6 +9816,57 @@ fn a_call_folding_as_it_finishes_leaves_the_pill_counting_what_arrives(cx: &mut 
     assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
 }
 
+/// Command `id`, running, with `lines` numbered lines of output so far.
+fn running_command(id: &str, title: &str, lines: usize) -> DirectAgentOutput {
+    DirectAgentOutput::ToolCallStarted {
+        started_at_ms: None,
+        id: id.into(),
+        kind: ToolKind::Execute,
+        title: title.into(),
+        locations: Vec::new(),
+        body: vec![ToolBody::Text {
+            text: (1..=lines)
+                .map(|line| format!("out {line}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        }],
+    }
+}
+
+/// Why: R-Q76YA and R-F20D9: a command folds when it completes, often while the user has scrolled up to read an
+/// earlier answer. The rows it takes away are above their eyes, so losing them would drag the text they are reading up
+/// the pane, and counting them would hide the output that arrives next.
+///
+/// Spec: with a running command of 20 output lines above a 100-line reply, scrolled up so the command is out of view
+/// above, the command completing folds it to one row. The reply line at the top of the pane stays at the same height
+/// and no pill appears. A three-line notice after it reads `↓ 3 new lines`.
+#[gpui::test]
+fn a_command_folding_above_a_scrolled_up_reader_moves_and_counts_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![running_command("c1", "make", 20), long_reply(100)],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    keys(h.cx, "shift-pageup");
+    let (up, max) = h.scroll();
+    assert!(up > -max, "the premise: scrolled up");
+    let (line, top) = h.first_line_seen();
+    assert!(!h.paints("out 12"), "the premise: the command is above");
+    let open = h.rows().len();
+    h.send(read_finished("c1"));
+    assert_eq!(
+        h.rows().len(),
+        open - 13,
+        "the premise: the preview and its toggle folded"
+    );
+    assert_eq!(h.first_line_seen(), (line, top));
+    assert_eq!(h.pill(), None);
+    h.send(three_line_notice());
+    assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
+}
+
 /// Why: R-Q76YA: a trim leaves the view's model at three quarters of its bound while the supervisor keeps up to the
 /// whole bound, so a reattach's snapshot brings back rows the trim dropped, which the trimmed count already holds.
 /// Counted again, a reader scrolled up across a dropped connection (a laptop waking, say) saw the pill jump by rows
@@ -25026,6 +25077,143 @@ fn a_cut_stat_disables_a_fully_visible_link() {
     });
 }
 
+/// Why: R-F20D9: the words `exit unknown` are all that keeps a folded command from passing for a success, and a long
+/// command in a narrow pane is where they would be cut. The real text system measures them (R-VE9DD).
+///
+/// Spec: in a 720×560 window at the default text size, a completed command with a title far wider than the pane, 1000
+/// lines of output and a duration folds to one line. At the pane's 320 px floor the line count is cut, with
+/// `exit unknown` and the duration drawn whole. With the window's full width the whole stat is drawn. This holds for a
+/// command that ran for a minute and for ones that ran for over an hour and over ten hours, whose wider durations make
+/// the stat's usual share of the row too small for `exit unknown`.
+#[test]
+fn a_narrow_folded_command_cuts_its_line_count_before_its_status() {
+    for (seconds, duration) in [(65, "1:05"), (3_922, "1:05:22"), (36_322, "10:05:22")] {
+        narrow_folded_command(seconds, duration);
+    }
+}
+
+/// One duration of [`a_narrow_folded_command_cuts_its_line_count_before_its_status`], in an app of its own.
+fn narrow_folded_command(seconds: u64, duration: &str) {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let title = "npm test -- --reporter=verbose ".repeat(8);
+        let mut command = running_command("c1", title.trim_end(), 1000);
+        let mut done = read_finished("c1");
+        if let DirectAgentOutput::ToolCallStarted { started_at_ms, .. } = &mut command {
+            *started_at_ms = Some(1_000);
+        }
+        if let DirectAgentOutput::ToolCallFinished { finished_at_ms, .. } = &mut done {
+            *finished_at_ms = Some(1_000 + seconds * 1_000);
+        }
+        h.attach(snapshot(vec![command, done], None, vec![]));
+        h.minimum_pane();
+        assert_eq!(
+            h.read(|view, _| view.text_size()),
+            crate::terminal::TextSize::DEFAULT
+        );
+        let height = h.read(|view, cx| {
+            CellMetrics::measure(view.text_size(), cx)
+                .unwrap()
+                .line_height()
+        });
+        for (width, whole) in [(320., false), (720., true)] {
+            h.cx.update(|_, cx| {
+                h.pane.update(cx, |pane, cx| {
+                    pane.width = px(width);
+                    cx.notify();
+                });
+            });
+            h.present();
+            let frame = test_support::frame(h.cx);
+            let texts: Vec<_> = frame.iter().flat_map(|node| &node.texts).collect();
+            let shown = |what: &dyn Fn(&str) -> bool| {
+                let text = texts
+                    .iter()
+                    .find(|text| what(&text.text))
+                    .unwrap_or_else(|| panic!("{duration} at {width}: {texts:?}"));
+                assert!(
+                    text.visible_bounds.size.width + px(0.5) >= text.bounds.size.width,
+                    "{duration} at {width}: {text:?}"
+                );
+                text.text.to_string()
+            };
+            let stat = shown(&|text| text.ends_with("exit unknown"));
+            assert_eq!(stat == "1000 lines · exit unknown", whole, "{stat:?}");
+            assert!(whole || stat.starts_with('…'), "{stat:?}");
+            shown(&|text| text == duration);
+            let row = frame
+                .iter()
+                .find(|node| {
+                    node.element_id
+                        .as_ref()
+                        .is_some_and(|id| id.starts_with(super::view::SELECTION_ID))
+                })
+                .expect("the folded row")
+                .bounds;
+            assert!(row.size.height < height * 2., "{row:?}");
+        }
+    });
+}
+
+/// Why: R-R6TZG: how a command ended is status text. The folded row paints it in a canvas and the open row draws it
+/// beside the title, so neither reaches a screen reader through the title's own name.
+///
+/// Spec: a completed, a running and a failed command each expose their whole stat as a label of its own, both folded
+/// and open.
+#[gpui::test]
+fn a_commands_status_is_named_folded_and_open(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let failed = DirectAgentOutput::ToolCallFinished {
+        finished_at_ms: None,
+        id: "failed".into(),
+        outcome: ToolOutcome::Failed,
+        body: None,
+    };
+    h.attach(snapshot(
+        vec![
+            running_command("done", "make", 2),
+            read_finished("done"),
+            running_command("failed", "make check", 3),
+            failed,
+            running_command("running", "make install", 4),
+        ],
+        None,
+        Vec::new(),
+    ));
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let rows = h.rows();
+        seen.push(
+            rows.iter()
+                .filter_map(|row| row.drawer.as_ref().map(|head| head.open))
+                .collect::<Vec<_>>(),
+        );
+        let nodes = test_support::frame(h.cx);
+        for name in [
+            "2 lines · exit unknown",
+            "3 lines · failed",
+            "4 lines · running",
+        ] {
+            assert_eq!(
+                nodes
+                    .iter()
+                    .filter(|node| node.label.as_deref() == Some(name))
+                    .map(|node| node.role)
+                    .collect::<Vec<_>>(),
+                [Some(gpui::Role::Label)],
+                "{name}"
+            );
+        }
+        // Flip all three from the bottom up, so a drawer's row is still where it was when its turn comes.
+        for (index, row) in rows.iter().enumerate().rev() {
+            if row.drawer.is_some() {
+                h.click_drawer(index);
+            }
+        }
+    }
+    assert_eq!(seen, [[false, true, true], [true, false, false]]);
+}
+
 /// The approval wait is longer than a tool clock. It must fit beside the answer even
 /// after the hour field appears and the terminal text reaches its maximum size.
 #[test]
@@ -25281,6 +25469,7 @@ fn collapsing_a_body_keeps_the_following_reply_in_place(cx: &mut TestAppContext)
     ));
     h.wheel(100_000.);
     settle(h.cx);
+    h.click_drawer(0);
     assert!(h.paints("… 4 more lines"));
     h.click_drawer(13);
     let top = test_support::bounds(h.cx, super::view::TRANSCRIPT_ID).top();
@@ -25311,6 +25500,7 @@ fn a_command_copies_only_the_visible_body(cx: &mut TestAppContext) {
         }],
     };
     h.attach(snapshot(vec![command, read_finished("x")], None, vec![]));
+    h.click_drawer(0);
     assert_eq!(h.rows().len(), 14);
     h.drag_rows("last", "… 1 more line");
     assert_eq!(
@@ -25344,7 +25534,7 @@ fn a_command_copies_only_the_visible_body(cx: &mut TestAppContext) {
         h.cx.read_from_clipboard()
             .and_then(|item| item.text())
             .as_deref(),
-        Some("run command  13 lines\nline 1")
+        Some("run command  13 lines · exit unknown\nline 1")
     );
 }
 
@@ -25377,6 +25567,12 @@ fn a_ready_frame_expansion_preserves_the_reader_and_count(cx: &mut TestAppContex
             vec![],
         ),
     ));
+    let build = h
+        .rows()
+        .iter()
+        .position(|row| row.prefix == "run ")
+        .expect("the command's row");
+    h.click_drawer(build);
     h.wheel(400.);
     settle(h.cx);
     let (offset, max) = h.scroll();

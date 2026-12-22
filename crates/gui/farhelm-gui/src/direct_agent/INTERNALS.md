@@ -210,6 +210,7 @@ test:transcript.rs::a_reused_id_does_not_toggle_another_group,
 test:transcript.rs::appended_members_remember_their_group_across_a_snapshot_cut,
 test:transcript.rs::a_full_thought_stays_full_across_growth_and_replay,
 test:tests.rs::distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one,
+test:transcript.rs::a_manual_choice_outlasts_a_commands_completion_and_a_reattach,
 test:transcript.rs::a_snapshot_rebuilds_the_transcript_and_keeps_the_users_folds,
 test:transcript.rs::a_thought_cut_from_its_turn_never_takes_a_real_turns_key,
 test:transcript.rs::a_thought_fold_survives_a_rebuild_after_a_restart_reuses_its_turn_number,
@@ -260,6 +261,8 @@ test:tests.rs::a_trim_keeps_a_scrolled_up_readers_rows_and_counts_only_new_ones,
 test:tests.rs::an_upward_wheel_over_a_short_transcript_keeps_following,
 test:tests.rs::opening_a_drawer_above_a_scrolled_up_reader_is_not_new_output,
 test:tests.rs::a_call_folding_as_it_finishes_leaves_the_pill_counting_what_arrives,
+test:tests.rs::a_command_folding_above_a_scrolled_up_reader_moves_and_counts_nothing,
+test:transcript.rs::a_late_refusal_opens_a_folded_command_without_new_output,
 test:tests.rs::a_reattach_after_a_trim_keeps_the_pill_count,
 test:tests.rs::a_fold_at_the_bottom_while_following_keeps_following,
 test:tests.rs::a_clamp_to_the_exact_bottom_resumes_following,
@@ -303,7 +306,8 @@ restart the bar's guard (R-K1HWE). Nor does a drawer from before a Restart's sep
 the bar shows the request's own paths and body, never an earlier run's, and the earlier run's drawer keeps its own. The
 request's resolution releases the model's copy, the record kept to name its answer and the bar's drawing of it as the
 resolution is applied, whether or not the surface is drawn then, so nothing of the request outlives its resolution but
-its one record line among the bounded items.
+its one record line among the bounded items and, after a rejection, the fact that its call was refused (R-F20D9), which
+goes once neither the call nor that line is retained.
 
 Laying out rows, building their host sentences and finding their links is the costly part of a frame. The model counts a
 generation that every change to the model's rows bumps (an applied event, a fold toggled, a trim), and the view lays its
@@ -326,7 +330,8 @@ test:tests.rs::a_waiting_request_keeps_its_whole_action_past_the_byte_bound,
 test:transcript.rs::a_resolution_releases_its_requests_record,
 test:transcript.rs::a_new_runs_request_shows_none_of_an_earlier_runs_call_under_its_id,
 test:tests.rs::a_resolution_in_the_background_releases_the_bars_drawing,
-test:transcript.rs::a_trim_forgets_the_thought_counts_of_the_turns_it_drops, review
+test:transcript.rs::a_trim_forgets_the_thought_counts_of_the_turns_it_drops,
+test:transcript.rs::a_trim_forgets_a_refusal_once_nothing_holds_it, review
 
 ### R-40VYY: Focus goes on to the editor
 

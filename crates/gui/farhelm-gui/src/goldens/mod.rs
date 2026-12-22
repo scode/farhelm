@@ -31,7 +31,7 @@
 //! pictures; only the scene's ground around it differs.)
 //!
 //! The direct-agent pane shows typed and voice prompts, listening, upload and a turn from thinking through approval,
-//! failure, edit, reply and reattachment, at normal and minimum sizes.
+//! failure, edit, reply and reattachment, and a turn of long commands with one failure, at normal and minimum sizes.
 //!
 //! The agent approval card has its own two scenes, wide and narrow, and the Add host dialog as an agent's host add
 //! request opens it one more, in both appearances. A dialog's notices made a stop of their own have one too, focused
@@ -840,6 +840,18 @@ static SCENES: &[Scene] = &[
         size: direct_agent::COMPACT,
         draw: direct_agent::draw,
         setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Aged, cx),
+    },
+    Scene {
+        name: "direct-agent-commands",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Commands, cx),
+    },
+    Scene {
+        name: "direct-agent-commands-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Commands, cx),
     },
     Scene {
         name: "buttons",
