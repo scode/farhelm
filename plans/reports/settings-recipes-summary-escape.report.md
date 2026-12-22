@@ -83,3 +83,68 @@ Skipped:
   that the change follows every rule it touches and asked for the second list entry described above. A second, fresh
   review of that addition found nothing to fix.
 - The user-facing text review was skipped, because no wording in the app changed.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since it branched, main had gained four fixes: the help for "Skip session
+confirmations" (`skip-confirmations-help-single`, #5943), Settings switches that act only on the value on screen
+(`settings-consent-switches-presentation`, #5944), which failed agent a **Replace with** question covers
+(`replace-with-failed-run-pin`, #5945), and the folder-trust help in Settings (`agent-trust-scope-disclosure`, #5946).
+None of them touches the recipe list.
+
+The rebase had conflicts in two places. The triage records conflicted, and every plan's entry was kept. The review
+queue's finding about rules missing from the Settings lists conflicted too, as the executor's report expected. The
+landing combined its two versions by hand: it keeps #5944's advice for the main Settings and ntfy lists, and this plan's
+update for the recipe list.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased change and was clean. The same reviewer read the code and found no bugs. It
+confirmed that the summary's words and order are unchanged, that only recipes based on a container image could be
+affected, and that the new test would fail without the fix.
+
+The landing made one fix: a sentence in that review queue finding still said that no Tensorlake host rule reaches the
+recipe settings, which this plan had just changed. It was checked locally, without another review, because only queue
+text changed.
+
+#### Left for later
+
+- **The recipe editor still shows such text as it is.** If you import a recipe whose container image or login user holds
+  these characters and press **Edit**, the field shows the raw text, so it can still read as a different image. An edit
+  field has to hold the real text, but Farhelm's Rename dialog adds a line with the hidden characters spelled out in the
+  same case, and the recipe editor has no such line. This was so before this plan. The landing monitor left it because
+  the plan covers only the list, and a new line in the editor is a change to how it looks. No TODO entry or queued
+  review item mentions it.
+- The follow-up in the executor's report, about the form that adds a Tensorlake host, is still open. The executor left
+  it because the plan put that form out of scope.
+
+The executor's report otherwise still stands.
+
+#### Checks
+
+Checks run now, on Linux, on the rebased change (commit dd3affc6). The landing's own fix came after them and changed
+only text in one review queue file. `dprint check` on that file, `python3 -B scripts/spec-for check` and
+`python3 scripts/check-agents-md.py` ran again and passed.
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4856 passed and 4 were skipped
+  (run 74b59770-74d4-4b7b-ad80-721efe05ac6e). The skipped tests are ignored by design.
+- `python3 scripts/check-gui-goldens.py` for every Settings scene: all still match their pictures (run
+  cad80181-bc46-4614-a5a6-4fe870a217f6).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py` and `python3 -B scripts/test-gui-agent.py`
+  passed.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's records are not edited, so they were left alone. This plan's entry is clean.
+
+Skipped:
+
+- The pictures outside Settings, because this plan changes only how the recipe list in Settings is drawn.
+- The helm, supervisor and end-to-end tests, because only the desktop app changed.
+- A macOS run, because the landing's checks run on Linux only.
+- On-demand CI. Landing does not require it.
