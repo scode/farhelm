@@ -189,11 +189,6 @@ consequences.
   `Intent::Send` drains, so terminal typing, pastes, or dialogs during the drain window still receive auto-Enter (`\r`)
   on upload completion (`R-D30DP`; borderline `highest`/`high`).
 
-- [`trailing-settings-recipes-summary-unescaped.md`](trailing-settings-recipes-summary-unescaped.md) — Settings →
-  Recipes renders `summary(view)` raw via `.child(summary(view))` (`settings/recipes.rs:766`) without `HostText`
-  escaping, letting Unicode BiDi overrides or control characters in an imported `ContainerImage` recipe's reference or
-  login user display unescaped (`R-07RYQ`; borderline `highest`/`other`).
-
 - [`trailing-agent-launch-env-card-omits-size-and-prepare.md`](trailing-agent-launch-env-card-omits-size-and-prepare.md)
   — `ApprovalAction::LaunchEnvironment` (`agent_requests.rs:4844-4905`, `approvals/model.rs:502-543`) omits the bound
   sandbox CPU/memory/disk size and conditional billed snapshot preparation that `Allow` authorizes (`R-623VR`,

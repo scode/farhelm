@@ -28,7 +28,7 @@ modules (verified on `settings/ntfy.rs`, `settings/choices.rs`, `settings/creden
 TLDR: Splitting `settings/` into child spec modules dropped required product-part and sibling-module edges: editing ntfy
 settings no longer routes `R-NBT3T` in `CONTRACT/security.md`, editing Settings' announcements/What's new switches no
 longer routes their rules there (`R-1E8H3`, `R-8YYQY`, `R-VYXY7`), editing Credentials no longer routes
-`settings/tensorlake`, and editing Credentials or Recipes no longer routes `CONTRACT/tensorlake-hosts.md`. Details: In
+`settings/tensorlake` or `CONTRACT/tensorlake-hosts.md`, and editing Recipes routes only `R-QRKZW` there. Details: In
 commit `9341d19e04200aec635069311525e008c6272875`, four manifests in `crates/gui/farhelm-gui/src/settings/`
 under-declare parts or dependencies that their owned source files implement:
 
@@ -49,14 +49,16 @@ under-declare parts or dependencies that their owned source files implement:
    `crates/farhelm-helm/src/tensorlake` from `wire_depends`, and `tensorlake-hosts` from `implements`.
 4. `crates/gui/farhelm-gui/src/settings/recipes/CONTRACT.md:3-5`: `settings/recipes.rs:93,135,567,594` directly imports
    `super::tensorlake_key::TensorlakeAccount` (and `wire_depends` already lists `crates/farhelm-helm/src/tensorlake`),
-   and `settings/recipes/draft.rs` / `editor.rs` configure recipe tunnels (`CONTRACT/security.md` `R-DP4DG`) and render
-   `HostText` (`R-07RYQ`), yet `settings/recipes/CONTRACT.md` omits `tensorlake-hosts` and those two `security` rules.
-   (It has since gained `settings/tensorlake` in `depends`.) Verification: Run `python3 -B scripts/spec-for` on
-   `settings/ntfy.rs`, `settings/choices.rs`, `settings/credentials.rs`, and `settings/recipes.rs`. Fix: Pin `R-1E8H3`,
-   `R-8YYQY` and `R-VYXY7` in `settings/CONTRACT.md` (or restore `security` and drop its pins there), pin `R-NBT3T` in
-   `settings/ntfy/CONTRACT.md`, pin `R-DP4DG` and `R-07RYQ` and add `tensorlake-hosts` in
-   `settings/recipes/CONTRACT.md`, and add `crates/gui/farhelm-gui/src/settings/tensorlake`, `tensorlake-hosts` and the
-   `wire_depends` entry to `settings/credentials/CONTRACT.md`.
+   and `settings/recipes/draft.rs` / `editor.rs` configure recipe tunnels (`CONTRACT/security.md` `R-DP4DG`), yet
+   `settings/recipes/CONTRACT.md` omits `tensorlake-hosts` and `R-DP4DG`. (It has since gained `settings/tensorlake` in
+   `depends`, and plan `settings-recipes-summary-escape` pinned `R-07RYQ`, host text escaping, and `R-QRKZW`, the recipe
+   summary Add host shows, which is the only `tensorlake-hosts` rule routed there.) Verification: Run
+   `python3 -B scripts/spec-for` on `settings/ntfy.rs`, `settings/choices.rs`, `settings/credentials.rs`, and
+   `settings/recipes.rs`. Fix: Pin `R-1E8H3`, `R-8YYQY` and `R-VYXY7` in `settings/CONTRACT.md` (or restore `security`
+   and drop its pins there), pin `R-NBT3T` in `settings/ntfy/CONTRACT.md`, pin `R-DP4DG` and add `tensorlake-hosts` (in
+   place of its `R-QRKZW` pin) in `settings/recipes/CONTRACT.md`, and add
+   `crates/gui/farhelm-gui/src/settings/tensorlake`, `tensorlake-hosts` and the `wire_depends` entry to
+   `settings/credentials/CONTRACT.md`.
 
 ### Provenance
 

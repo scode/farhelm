@@ -24,7 +24,7 @@ use super::tests::{
     available, drawn, fill, label_of, open_rail, open_rail_with, open_settings, painted,
     section_button, sent,
 };
-use crate::host_text::tests::painted_words;
+use crate::host_text::tests::{painted_words, paints_isolated};
 use crate::local_time::{self, Zone};
 use crate::operations::{OpKey, Work};
 use crate::session;
@@ -678,6 +678,44 @@ fn recipes_draws_the_pushed_catalog_and_reads_only_the_account_when_shown(cx: &m
     click(cx, section_button(Section::Sessions));
     click(cx, section_button(Section::Recipes));
     assert_eq!(sent(&mut helm), [], "the account is read once per opening");
+}
+
+/// An imported configuration can bring a recipe whose image or login user holds a direction override or a control
+/// character, and a summary that drew it as is would name another image than the one that runs (R-07RYQ). Specified, over
+/// the pushed catalog: a container recipe's row paints and names both values with those characters spelled out; an
+/// ordinary right-to-left value stays as written; and each value is painted inside its own isolate, so it cannot reorder
+/// the app's words around it.
+#[gpui::test]
+fn a_summarys_base_values_are_drawn_escaped_and_isolated(cx: &mut TestAppContext) {
+    let container = |name: &str, reference: &str, user: &str| {
+        let mut recipe = entry(name, idle(), Value::Null);
+        recipe["base"] = json!({ "kind": "container_image", "reference": reference, "user": user });
+        recipe
+    };
+    let (_helm, cx) = open_with(
+        cx,
+        vec![
+            container("hostile", "evil\u{202e}moc.elpmaxe", "de\u{1b}v"),
+            container("rtl", "כלים", "מפתח"),
+        ],
+    );
+    open_settings(cx);
+    click(cx, section_button(Section::Recipes));
+    let painted = painted(cx);
+    for (name, reference, user) in [
+        ("hostile", "evil<U+202E>moc.elpmaxe", "de<U+001B>v"),
+        ("rtl", "כלים", "מפתח"),
+    ] {
+        assert_eq!(
+            label_of(cx, &format!("recipe-{name}-summary")),
+            Some(format!(
+                "Base: container image {reference} as {user} (Podman only) · 1 package · 0 tunnels"
+            ))
+        );
+        for value in [reference, user] {
+            assert!(paints_isolated(&painted, value), "{value}: {painted}");
+        }
+    }
 }
 
 /// Why this matters: a row's build status and its preparation are two status regions, each named for its recipe, so

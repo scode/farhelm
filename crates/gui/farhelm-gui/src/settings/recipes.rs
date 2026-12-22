@@ -26,8 +26,9 @@
 //!   built snapshot: when it was built and with which agents, warnings when the base, the packages or a smaller disk
 //!   have moved on since, a running build's step ("step 5 of 9") with the running pulse, a failed build's step and
 //!   reason, an interrupted build, cleanup still pending, and a base the snapshot's provider cannot run
-//!   ([`snapshot_status`]). The agents' versions and a failure's reason come from the build sandbox, so they are drawn
-//!   as host text; the rest is the user's own recipe or the app's words. Those lines and the prepared line report the
+//!   ([`snapshot_status`]). The agents' versions and a failure's reason come from the build sandbox, and the base's
+//!   image, snapshot ID and login user can come from an imported configuration, so all of them are drawn as host text
+//!   inside a [`HostSentence`] (R-07RYQ, R-BHA03, R-N9C6S). The snapshot's lines and the prepared line report the
 //!   Tensorlake account, so each block starts with that place's name ([`at_snapshot_place`]), as a container place's
 //!   line starts with its host's.
 //! - **Builds are accepted work, shared with the launcher.** [`build`] holds the button, status, request and refusal,
@@ -122,10 +123,18 @@ fn snapshot_place_runs(view: &RecipeView) -> bool {
 
 // ---- What a row says -----------------------------------------------------------------------------------------------
 
-/// Settings and Add host describe the same recipe. A saved size only appears if it could
-/// apply to a new sandbox. In particular, Add host can still have a recipe selected after
-/// its base has changed to a container image.
+/// [`summary_line`] as plain text, its host values unescaped, for Add host, which describes the same recipe and escapes
+/// the whole text as one host value. Never draw it as it is.
 pub(crate) fn summary(view: &RecipeView) -> String {
+    summary_line(view).text()
+}
+
+/// A recipe's one-line summary. The base's image, snapshot ID and login user are host text even though they are the
+/// recipe's own settings: an imported configuration can bring them, and a hidden character could make one image pass for
+/// another. Only a container base's values can hold such characters today; the others are escaped too, so that this does
+/// not depend on what a save accepts. A saved size only appears if it could apply to a new sandbox. In particular, Add
+/// host can still have a recipe selected after its base has changed to a container image.
+fn summary_line(view: &RecipeView) -> Line {
     let plural = |count: usize, one: &str, many: &str| {
         format!("{count} {}", if count == 1 { one } else { many })
     };
@@ -137,21 +146,32 @@ pub(crate) fn summary(view: &RecipeView) -> String {
             format!("{} GB disk", size.disk_gb),
         ]);
     }
-    let base: String = match &view.base {
-        RecipeBase::ManagedUbuntu => "Base: Managed Ubuntu".into(),
-        RecipeBase::TensorlakeImage { image } => format!("Base: your image {image}"),
+    parts.push("Base: ".into());
+    let mut line = Line::app("summary", Tone::Plain, parts.join(" · "));
+    let app = |text: &str| Words::App(text.into());
+    let host = |value: &String| Words::Host(HostText::from_host(value.as_str()));
+    line.words.extend(match &view.base {
+        RecipeBase::ManagedUbuntu => vec![app("Managed Ubuntu")],
+        RecipeBase::TensorlakeImage { image } => vec![app("your image "), host(image)],
         RecipeBase::TensorlakeSnapshot { snapshot_id } => {
-            format!("Base: your snapshot {snapshot_id}")
+            vec![app("your snapshot "), host(snapshot_id)]
         }
         RecipeBase::ContainerImage { reference, user } => {
-            format!("Base: container image {reference} as {user}")
+            vec![
+                app("container image "),
+                host(reference),
+                app(" as "),
+                host(user),
+            ]
         }
-    };
+    });
     let providers = crate::environment_ui::recipe_providers(&view.base);
-    parts.push(format!("{base} ({providers})"));
-    parts.push(plural(view.packages.len(), "package", "packages"));
-    parts.push(plural(view.tunnels.len(), "tunnel", "tunnels"));
-    parts.join(" · ")
+    let packages = plural(view.packages.len(), "package", "packages");
+    let tunnels = plural(view.tunnels.len(), "tunnel", "tunnels");
+    line.words.push(Words::App(format!(
+        " ({providers}) · {packages} · {tunnels}"
+    )));
+    line
 }
 
 /// A status line's tone, the old `.recipe-row-status-*` classes: what color its words take.
@@ -182,16 +202,16 @@ impl Tone {
     }
 }
 
-/// One piece of a status line's words: the app's own, or text that came from a build sandbox (an agent's version, a
-/// failure's reason), which reaches the screen only escaped.
+/// One piece of a line's words: the app's own, or text that came from a build sandbox (an agent's version, a failure's
+/// reason) or from the recipe's base, which reaches the screen only escaped.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Words {
     App(String),
     Host(HostText),
 }
 
-/// One line of a row's snapshot status: its tone and its words, in order, and whether it is a running build's line,
-/// which carries the running pulse's dot before its words.
+/// One line of a row's snapshot status, or its [`summary_line`]: its tone and its words, in order, and whether it is a
+/// running build's line, which carries the running pulse's dot before its words.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Line {
     /// A warning can appear or disappear independently of its neighbors.
@@ -213,8 +233,8 @@ impl Line {
         }
     }
 
-    /// The line's text as written, host text unescaped: what tests compare.
-    #[cfg(test)]
+    /// The line's text as written, host text unescaped: what tests compare, and what [`summary`] hands Add host. Not for
+    /// drawing; that is [`Line::sentence`]'s.
     pub(super) fn text(&self) -> String {
         self.words
             .iter()
@@ -687,7 +707,7 @@ impl Recipes {
                         div()
                             .text_size(metrics::TEXT_SM)
                             .text_color(theme::color(palette.fg_1))
-                            .child(summary(view)),
+                            .child(summary_line(view).sentence(format!("recipe-{name}-summary"))),
                     )
                     .children(self.place_lines(
                         view,
