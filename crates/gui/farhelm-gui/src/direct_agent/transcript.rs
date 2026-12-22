@@ -2125,28 +2125,68 @@ fn lines_into(rows: &mut Vec<Row>, lines: Vec<String>, mark: Mark, tone: Tone) {
     }
 }
 
-/// A reply's rows, the first with the reply's mark: its markdown read as the module docs' "Markdown" says. A fence line
-/// (three backticks, after any indent) opens or closes a code block and is not drawn. An unclosed block
-/// runs to the end of its enclosing quote or, outside a quote, the end of the reply.
-fn reply_into(rows: &mut Vec<Row>, text: &str, folds: &HashMap<FoldKey, bool>) {
-    let mut fence = None;
-    let mut first = true;
-    for (source, line) in text.split('\n').zip(layout_lines(text)) {
+/// What the fences around a reply line make of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Place {
+    /// A line opening or closing a code block, which is not drawn.
+    Fence,
+    /// Inside a code block, so nothing in it is markup.
+    Code,
+    Text,
+}
+
+/// Which quote and code block each line of a reply is in, read in order from its first line.
+///
+/// One owner for both readers: the rows take a line with its tabs expanded, while the table scan
+/// ([`super::table::find`]) needs it as written. If they disagreed about where a block ends, a table could swallow
+/// lines the rows draw as code. A tab before a quote mark is layout here exactly because expansion turns it into spaces.
+#[derive(Default)]
+pub(super) struct ReplyBlocks {
+    /// The quote depth of the open code block.
+    fence: Option<usize>,
+}
+
+impl ReplyBlocks {
+    /// The next line's quote depth, its text without the quote marks, and its place.
+    pub(super) fn read<'a>(&mut self, line: &'a str) -> (usize, &'a str, Place) {
         // An ordinary fence owns even a leading '>'. In a quoted fence only the enclosing
         // quote marks are layout, so a shell redirection inside it still reads literally.
-        let mut body = line.as_str();
+        let mut body = line;
         let mut depth = 0;
-        while fence.is_none_or(|limit| depth < limit)
-            && let Some(after) = body.trim_start_matches(' ').strip_prefix('>')
+        while self.fence.is_none_or(|limit| depth < limit)
+            && let Some(after) = body.trim_start_matches([' ', '\t']).strip_prefix('>')
         {
             body = after.strip_prefix(' ').unwrap_or(after);
             depth += 1;
         }
-        if fence.is_some_and(|limit| depth < limit) {
-            fence = None;
+        if self.fence.is_some_and(|limit| depth < limit) {
+            self.fence = None;
         }
-        if body.trim_start().starts_with("```") {
-            fence = if fence.is_some() { None } else { Some(depth) };
+        let place = if body.trim_start().starts_with("```") {
+            self.fence = if self.fence.is_some() {
+                None
+            } else {
+                Some(depth)
+            };
+            Place::Fence
+        } else if self.fence.is_some() {
+            Place::Code
+        } else {
+            Place::Text
+        };
+        (depth, body, place)
+    }
+}
+
+/// A reply's rows, the first with the reply's mark: its markdown read as the module docs' "Markdown" says. A fence line
+/// (three backticks, after any indent) opens or closes a code block and is not drawn. An unclosed block
+/// runs to the end of its enclosing quote or, outside a quote, the end of the reply.
+fn reply_into(rows: &mut Vec<Row>, text: &str, folds: &HashMap<FoldKey, bool>) {
+    let mut blocks = ReplyBlocks::default();
+    let mut first = true;
+    for (source, line) in text.split('\n').zip(layout_lines(text)) {
+        let (depth, body, place) = blocks.read(&line);
+        if place == Place::Fence {
             continue;
         }
         let mark = if std::mem::take(&mut first) {
@@ -2154,7 +2194,7 @@ fn reply_into(rows: &mut Vec<Row>, text: &str, folds: &HashMap<FoldKey, bool>) {
         } else {
             Mark::None
         };
-        let mut row = if fence.is_some() {
+        let mut row = if place == Place::Code {
             Row {
                 block: Block::Code,
                 ..Row::host(mark, Tone::Plain, body)
@@ -2183,13 +2223,14 @@ fn reply_into(rows: &mut Vec<Row>, text: &str, folds: &HashMap<FoldKey, bool>) {
 }
 
 /// A markdown heading's text without its markers: one to six `#`, a space, then the text. `None` for any other line,
-/// `#hashtag` and a seven-`#` line included, as markdown reads them.
-fn heading(line: &str) -> Option<&str> {
+/// `#hashtag` and a seven-`#` line included, as markdown reads them. The space may be a tab, which only a line read
+/// before its tabs are expanded still has.
+pub(super) fn heading(line: &str) -> Option<&str> {
     let level = line.bytes().take_while(|&byte| byte == b'#').count();
     if !(1..=6).contains(&level) {
         return None;
     }
-    line[level..].strip_prefix(' ').map(str::trim)
+    line[level..].strip_prefix([' ', '\t']).map(str::trim)
 }
 
 /// Interpret only closed markup on this line. In particular, an incomplete destination in a
