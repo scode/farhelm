@@ -56,8 +56,8 @@ everything Farhelm appends after it. For a wrapped session to behave normally:
 Two agent-specific details are worth knowing if you wrap [Codex](/docs/agents/codex/) or OpenCode:
 
 - When a Codex launch uses Farhelm's [per-session profile](/docs/agents/codex/#the-profile-farhelm-writes) (such as
-  Guarded mode, effort, workspace trust, or hooks), Farhelm runs your wrapper once before the session starts to ask
-  Codex where its config folder lives. Your wrapper therefore runs twice for that launch and must pass through Codex
+  Guarded mode, effort, folder trust, or hooks), Farhelm runs your wrapper once before the session starts to ask Codex
+  where its config folder lives. Your wrapper therefore runs twice for that launch and must pass through Codex
   subcommands like `app-server`, not only interactive launches.
 - When you pick an explicit OpenCode model in the launcher, Farhelm sets `OPENCODE_CONFIG_CONTENT` after your wrapper
   runs and refuses to start if your wrapper (or login shell) already set that variable. Leave **Model** blank if your

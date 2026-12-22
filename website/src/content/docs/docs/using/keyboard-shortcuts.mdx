@@ -5,7 +5,7 @@ sidebar:
   order: 10
 ---
 
-Press `Cmd+/` (or open **?** → **Keyboard shortcuts** at the bottom of the navigation rail) to see these shortcuts inside Farhelm at any time. The in-app dialog also shows whichever template is currently marked for quick launch and every template you have bound to a number key.
+Press `Cmd+/` (or open **?** → **Keyboard shortcuts** at the bottom of the navigation rail) to see these shortcuts inside Farhelm at any time. The in-app dialog also shows your current voice dictation shortcut, whichever template is marked for quick launch, and every template you have bound to a number key.
 
 App-wide shortcuts work even while a session's terminal has focus — Farhelm intercepts them before they reach the agent or shell.
 
@@ -14,6 +14,7 @@ App-wide shortcuts work even while a session's terminal has focus — Farhelm in
 | Shortcut | Action |
 | --- | --- |
 | `Cmd+N` | Open the [session launcher](/docs/using/start-a-session/) to start a new session |
+| `Right Option` *(customizable)* | [Dictate a prompt](/docs/using/work-in-a-session/#dictate-a-prompt): hold to record and release to send, or tap for hands-free recording; press another key while holding to cancel without typing or triggering its shortcut (change under [Settings → General → Voice](/docs/using/settings/#voice)) |
 | `Cmd+K` | Open the quick switcher to jump to any session across all hosts by title, host, or folder (type `tl:` to search [launch templates](/docs/using/launch-templates/)) |
 | `Cmd+L` | Rename the open session, even if the sidebar filter hides its row |
 | `Cmd+W` | [Delete](/docs/using/stop-restart-resume/) the open session (asks for confirmation unless skipped in [Settings](/docs/using/settings/)); when a shell tab is shown, closes that tab instead |
@@ -25,7 +26,7 @@ App-wide shortcuts work even while a session's terminal has focus — Farhelm in
 
 Farhelm omits **Close Window** from the Window menu so `Cmd+W` belongs to sessions and shell tabs. Use `Cmd+Q` or the window's close button to quit Farhelm; your sessions keep running in the background.
 
-When `Escape` closes the last open dialog over a terminal, a second `Escape` within half a second is ignored so a quick double-tap does not interrupt the running agent.
+When `Escape` closes the last open dialog over a terminal — or cancels active voice dictation — a second `Escape` within half a second is ignored so a quick double-tap does not interrupt the running agent.
 
 ## Launching
 

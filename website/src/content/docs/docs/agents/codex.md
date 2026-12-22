@@ -43,7 +43,7 @@ Codex offers three [permission modes](/docs/agents/#permission-modes):
 You can [supply the first message](/docs/using/start-a-session/#supply-the-first-message) from the launcher, or enter a
 conversation ID to [continue a conversation you know](/docs/using/start-a-session/#continue-a-conversation-you-know).
 
-## Workspace trust
+## Folder trust
 
 On your Mac and remote SSH hosts, **Settings** → **Agents** → **Codex** → **Answer Codex's folder-trust question** is
 off by default. While Codex's folder-trust prompt is on screen and that switch is off, Farhelm shows a hint above the
@@ -51,8 +51,8 @@ terminal.
 
 Turning the switch on sends folder trust through Farhelm's temporary per-session profile rather than editing your
 `config.toml`. As when you approve it yourself, trusting a folder lets the repository's hooks, settings, and commands
-run. In a sandbox session or container session, workspace trust is granted automatically. See
-[Workspace trust](/docs/using/start-a-session/#workspace-trust) for details.
+run. In a sandbox session or container session, folder trust is granted automatically. See
+[Folder trust](/docs/using/start-a-session/#folder-trust) for details.
 
 ## The profile Farhelm writes
 
@@ -61,11 +61,12 @@ a Farhelm-configured API endpoint — travel to Codex in a temporary per-session
 configuration folder. Your own `config.toml` is never edited, no API token is written to the file, and if a launch has
 none of those settings to pass, no profile file is written at all.
 
-Right before launching Codex, Farhelm briefly asks Codex for its configuration folder so the profile lands in the right
-place even if `CODEX_HOME` is customized or set by an [agent wrapper](/docs/agents/agent-wrappers/). That check adds
-about a second to startup and runs any wrapper prefix twice (once for the check, once for the session). If Codex or your
-wrapper cannot answer, or the folder is not writable, the launch fails with an error instead of starting silently
-without your settings.
+Right before launching Codex from the **Agent** tab, Farhelm briefly asks Codex for its configuration folder so the
+profile lands in the right place even if `CODEX_HOME` is customized or set by an
+[agent wrapper](/docs/agents/agent-wrappers/). That check adds about a second to startup and runs any wrapper prefix
+twice (once for the check, once for the session). If Codex or your wrapper cannot answer, or the folder is not writable,
+the launch fails with an error instead of starting silently without your settings. (Custom commands declaring Codex skip
+this check and use the login shell's `CODEX_HOME` directly — see below.)
 
 Farhelm deletes the temporary profile file when the session restarts, is deleted, or fails to start.
 
@@ -104,9 +105,11 @@ Before resuming, Farhelm verifies that the recorded transcript still exists and 
   other untrusted hooks in the same Codex configuration folder — and hooks in a trusted project's `.codex/` folder —
   also run without Codex's per-hook prompt.
 - **Custom commands with `CODEX_HOME`:** For a [custom command](/docs/agents/custom-commands/) declaring Codex, Farhelm
-  asks plain `codex` on the session's `PATH` for its configuration folder without parsing your command line. If your
-  command sets `CODEX_HOME=...` inline, the profile check will not see it; use an
-  [agent wrapper](/docs/agents/agent-wrappers/) instead.
+  does not probe Codex for its configuration folder; it writes the per-session profile into the login shell's
+  `CODEX_HOME` (or `~/.codex` when unset). If your custom command, a `codex` wrapper script on your `PATH`, or another
+  runner points Codex at a different folder, the session runs silently without Farhelm's conversation hooks or custom
+  API endpoint. Use an **Agent**-tab launch with an [agent wrapper](/docs/agents/agent-wrappers/) instead when you need
+  Farhelm to follow a custom `CODEX_HOME`.
 - **Conversations started via MCP or unknown sources:** Farhelm follows conversations started from Codex's terminal UI,
   `codex exec`, or an app server. A conversation started through an MCP tool or an unrecognized source is not adopted
   for **Restart**.

@@ -19,21 +19,25 @@ what happens to the session, its terminal contents, and the agent's conversation
 those guarantees; other pages link here rather than restating them. Getting a stopped agent back is in
 [Stop, restart, and resume](/docs/using/stop-restart-resume/). It will also cover
 [container session lifecycle](/docs/agents/containerized-sessions/#stopping-and-deleting). Suspend preserves processes
-and memory. A host reboot stops the container and keeps its files. Farhelm attempts to start it again when its host is
-connected. The interrupted agent waits for you to choose Restart. It will also cover another Farhelm
-[taking over a host](/docs/using/manage-hosts/#take-over-a-host-from-another-farhelm): its sessions keep running, and
-this Farhelm loses access to them until it takes the host back. And the exceptions to quitting Farhelm: once Farhelm's
-connection to a [sandbox session](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox) ends,
-Tensorlake's 30-minute idle timeout freezes its processes until the sandbox is resumed; and on Tensorlake's Usage
-Credits plan, a [sandbox host](/docs/using/tensorlake-sandboxes/#suspend-and-resume) suspends after 24 hours without a
-connection. It will also cover [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) sessions: the agent runs
-on its host in a small Farhelm process of its own, so a turn keeps going, and an approval request keeps waiting, while
-the host's supervisor restarts or updates, while Farhelm is closed, and, for a session on a remote host, while your Mac
-sleeps or loses its connection to that host. The prompts waiting in its
-[queue](/docs/using/work-in-a-session/#send-prompts) are kept there too, so they survive switching sessions, closing or
-updating Farhelm, a lost connection and a supervisor restart, and go out in order once the agent can take them. They do
-not survive the agent's run: **Restart** starts with nothing queued and names each prompt the earlier run still held in
-a warning, and an agent that ends or stops talking to Farhelm drops them with a warning each. That process keeps the
-transcript in memory, up to a limit: a gap notice marks output it could not keep while nothing read it, an approval
-request lost in such a gap is withdrawn with a notice, and a host reboot loses the transcript and any queued prompts,
-without naming them, while **Restart** can still continue the conversation.
+and memory, and Farhelm never auto-suspends idle containers. A host reboot stops the container and keeps its files.
+Farhelm attempts to start it again when its host is connected. The interrupted agent waits for you to choose Restart. It
+will also cover another Farhelm [taking over a host](/docs/using/manage-hosts/#take-over-a-host-from-another-farhelm):
+its sessions keep running, and this Farhelm loses access to them until it takes the host back. And Tensorlake sandbox
+idle suspension: while connected, Farhelm automatically suspends idle Tensorlake sandboxes after a configurable timeout
+(default 30 minutes in **Settings → Hosts**; typing and open voice recordings reset or hold off the timer, while jobs in
+extra shell tabs do not); once Farhelm's connection to a
+[sandbox session](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox) ends, Tensorlake's 30-minute idle
+timeout freezes its processes until the sandbox is resumed; and on Tensorlake's Usage Credits plan, a
+[sandbox host](/docs/using/tensorlake-sandboxes/#suspend-and-resume) suspends after 24 hours without a connection. It
+will also cover [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) sessions: the agent runs on its host in a
+small Farhelm process of its own, so a turn keeps going, and an approval request keeps waiting, while the host's
+supervisor restarts or updates, while Farhelm is closed, and, for a session on a remote host, while your Mac sleeps or
+loses its connection to that host. The prompts waiting in its [queue](/docs/using/work-in-a-session/#send-prompts) are
+kept there too, so they survive switching sessions, closing or updating Farhelm, a lost connection and a supervisor
+restart, and go out in order once the agent can take them. They do not survive the agent's run: **Restart** starts with
+nothing queued and names each prompt the earlier run still held in a warning, and an agent that ends or stops talking to
+Farhelm drops them with a warning each. That process keeps the transcript in memory, up to a limit: a gap notice marks
+output it could not keep while nothing read it, an approval request lost in such a gap is withdrawn with a notice, and a
+host reboot loses the transcript and any queued prompts, without naming them, while **Restart** can still continue the
+conversation and keeps accepted `/model` and `/effort` choices across `/clear` and plain **Restart** (even after a
+reboot; **Restart with…** resets them on submit).

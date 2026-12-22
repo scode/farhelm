@@ -90,7 +90,7 @@ To change this setting for a host at any time, open **Hosts** in the [navigation
   alt="A host's menu in the Hosts panel with a callout pointing to Settings."
 />
 
-Toggle **Start YOLO sessions without asking** under Permissions.
+Select **Permissions** in the left sidebar and toggle **Start YOLO sessions without asking**.
 
 <Screenshot
   name="start-a-session/host-yolo-setting"
@@ -165,23 +165,23 @@ There are a few practical tradeoffs to keep in mind:
 
 If you prefer a completely fresh clone every time or want to save disk space, turn **Keep a checkout ready for faster launches** off in [Settings](/docs/using/settings/).
 
-## Workspace trust
+## Folder trust
 
 Claude, Codex, Muse, Pi, and standard Antigravity ask whether you trust a folder (or its project settings and extensions) before running hooks or commands from it.
 
-On your Mac and remote hosts, automatic workspace trust is **off by default** — you answer the agent's prompt yourself in the terminal, and Farhelm never types into it on your behalf. While an agent's trust question is visible and its switch is off, Farhelm shows a small notice above the terminal linking straight to that agent's setting, with a **Don't show again** option if you prefer answering manually.
+On your Mac and remote hosts, automatic folder trust is **off by default** — you answer the agent's prompt yourself in the terminal, and Farhelm never types into it on your behalf. While an agent's trust question is visible and its switch is off, Farhelm shows a small notice above the terminal linking straight to that agent's setting, with a **Don't show again** option if you prefer answering manually.
 
 To grant trust automatically on new launches for an agent, turn on its switch under **Settings → Agents** (see [Settings](/docs/using/settings/)). That setting applies to **New**, **Clone**, **Restart with**, **Replace with**, and agent-requested launches; plain **Restart** and **Replace** keep the session's original trust choice.
 
-NOTE: Claude has no launch flag for workspace trust, so enabling Claude's switch has Farhelm edit Claude's own settings file on that host before launching. On an existing folder, that trust entry remains after the session ends; on a new managed checkout, Farhelm tries to remove the entry when the checkout moves to the trash. Because this modifies Claude's config file directly, it is best effort and off by default.
+NOTE: Claude has no launch flag for folder trust, so enabling Claude's switch has Farhelm edit Claude's own settings file on that host before launching. On an existing folder, that trust entry remains after the session ends; on a new managed checkout, Farhelm tries to remove the entry when the checkout moves to the trash. Because this modifies Claude's config file directly, it is best effort and off by default.
 
-In a [sandbox session](/docs/using/tensorlake-sandboxes/) or [container session](/docs/agents/containerized-sessions/), Farhelm grants workspace trust automatically for supported agents because the environment belongs only to that session.
+In a [sandbox session](/docs/using/tensorlake-sandboxes/) or [container session](/docs/agents/containerized-sessions/), Farhelm grants folder trust automatically for supported agents because the environment belongs only to that session.
 
 ## When a launch fails
 
 A launch can fail either before a session is created or after the host starts it:
 
-- **Refused before creation.** If the folder does not exist, the choices are invalid, the host is unreachable, or a suspended host does not wake within 60 seconds, no session is created. If you were waiting, the session launcher reopens with your draft intact and a **Not launched.** warning beside **Launch** (folder errors also highlight the **Folder** field). If you had already switched to another session, a notice lets you reopen that draft with its error — pressing `Cmd+N` or **+** also brings that waiting draft back instead of discarding it.
+- **Refused before creation.** If the folder does not exist, the choices are invalid, the host is unreachable, a Tensorlake sandbox is still suspending, or a suspended host does not wake within 60 seconds, no session is created. If you were waiting, the session launcher reopens with your draft intact and a **Not launched.** warning beside **Launch** (folder errors also highlight the **Folder** field). If you had already switched to another session, a notice lets you reopen that draft with its error — pressing `Cmd+N` or **+** also brings that waiting draft back instead of discarding it.
 - **Failed after creation.** Once the host accepts the launch, the session appears in the sidebar. Its status shows **Error** if the program could not be started (for example, an agent that is not installed on that host or a failed [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) connection), or **Exited** with the exit code if the process started and then quit (including a command launch or wrapper whose shell could not find a program).
 
 If a managed checkout fails during cloning or the post-clone command, the session remains in the sidebar with its partial output so you can inspect the error and delete it when done.

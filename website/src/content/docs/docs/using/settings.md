@@ -17,11 +17,13 @@ is **Install updates automatically** under **App**.
 - **Search**: Use the **Search** box at the top of the section list, or press `Cmd+F` anywhere in Settings, to filter by
   section name, label, or help text. Click a result or press `Enter` to jump directly to that control. Press `Escape`
   once to clear your query before closing Settings.
-- **Switches and choices**: Toggle switches and radio choices save immediately when you change them.
-- **Forms**: Pages with text fields or editors (**Terminal** file types, **Notifications** ntfy alerts, **Credentials**,
-  **Checkouts**, **Recipes**, and **Custom agents**) mark edited fields and sections with a dot and show **Save** and
-  **Discard** in the footer. Switching sections keeps your unsaved drafts in place; if you close Settings with unsaved
-  forms, Farhelm asks once whether to **Save**, **Discard**, or **Keep editing**.
+- **Switches and choices**: Toggle switches, radio choices, and pickers (including the **Voice** shortcut and microphone
+  and the **Hosts** idle auto-suspend delay) save immediately when you change them.
+- **Forms**: Pages with text fields or editors (**Terminal** file types, **Voice** preamble, **Notifications** blocked
+  agents and ntfy alerts, **Credentials**, **Checkouts**, **Recipes**, and **Custom agents**) mark edited fields and
+  sections with a dot and show **Save** and **Discard** in the footer. Switching sections keeps your unsaved drafts in
+  place; if you close Settings with unsaved forms, Farhelm asks once whether to **Save**, **Discard**, or **Keep
+  editing**.
 
 ## General
 
@@ -32,8 +34,9 @@ Controls how session actions, quick launches, and terminal frames behave:
 - **Skip session confirmations** (off by default): Stop, delete, replace, restart, and close terminal tabs on the first
   click. Deleting a session that still has open terminal tabs, or deleting any
   [sandbox session](/docs/using/tensorlake-sandboxes/) or [container session](/docs/agents/containerized-sessions/),
-  still asks first. YOLO launches, host actions, trash, and configuration imports follow their own confirmation rules.
-  See [Stop, restart, and resume](/docs/using/stop-restart-resume/#stop-or-delete).
+  still asks first. For **Suspend** and **Stop and suspend**, this switch skips only the open-tabs check — host activity
+  and mixed-selection warnings still ask. YOLO launches, host actions, trash, and configuration imports follow their own
+  confirmation rules. See [Stop, restart, and resume](/docs/using/stop-restart-resume/#stop-or-delete).
 - **Name sessions on quick launch** (on by default): Prompts you to name a quick-launched session while its agent
   starts. Press `Enter` to keep the default name. See [Quick launch](/docs/using/launch-templates/#quick-launch).
 - **Color terminal frames by host** (off by default): Tints the thin frame around each session's terminal to match its
@@ -46,8 +49,8 @@ keep their dark palette.
 
 ### Terminal
 
-- **Terminal web links**: Choose what happens when you click a web link in a terminal — **Open in Farhelm, don't pass
-  the click on** (default), **Open in Farhelm and also pass the click on**, or **Pass the click on only**. See
+- **Terminal web links**: Choose what happens when you click a web link in a terminal — **Open in Farhelm only**
+  (default), **Open in Farhelm and pass click to program**, or **Pass click to program only**. See
   [Terminal links](/docs/using/session-list/#terminal-links).
 - **Allow tunnels from remote sessions** (off by default): Lets Farhelm open `localhost` links from remote sessions
   through your Mac. Turning it on shows a security warning first; turning it off closes every open tunnel immediately.
@@ -56,6 +59,22 @@ keep their dark palette.
   after downloading. Save an empty field if you want downloads to save without opening automatically. HTML and
   extensions outside Farhelm's recognized set show a standing warning beside the field.
 
+### Voice
+
+Configures [voice dictation](/docs/using/work-in-a-session/#dictate-a-prompt) on your Mac (Farhelm sends audio directly
+to the agent as a WAV attachment without external transcription):
+
+- **Voice shortcut** (default **Right Option**; saves immediately): Hold to talk and release to send, or tap for
+  hands-free recording. Click to capture a side-specific modifier (`Left`/`Right` Option, Command, Control, or Shift), a
+  modifier chord, or `F5`–`F12`; press `Escape` to cancel rebinding without closing Settings. Included in configuration
+  exports.
+- **Microphone** (**System Default** or a specific macOS input; saves immediately): Shared with the recording pill and
+  the microphone picker in the session details bar, and switches live during recording. Stays local to this Mac and is
+  never included in configuration exports.
+- **Voice preamble** (saves via **Save** / **Discard** in the footer): Single-line ASCII text (up to 2,000 characters)
+  sent alongside `voice-<n>.wav` telling the model to interpret the recording directly. Can be reset to the default text
+  at any time and is included in configuration exports.
+
 ### Notifications
 
 - **Sounds**: Four switches, each with a play button to preview the sound — **Session waiting**, **Approval request**,
@@ -63,11 +82,17 @@ keep their dark palette.
   active window stays quiet. See
   [Sounds when an agent needs you](/docs/using/session-list/#sounds-when-an-agent-needs-you).
 - **Check for announcements** (on by default): Checks for Farhelm announcements at startup and every 12 hours.
+- **Blocked agents**: Turn on **Ask agents to notify when blocked** to instruct supported agents to run
+  `farhelm agent notify` when they get stuck, and optionally customize what counts as blocked. Telling an agent in
+  conversation not to notify always overrides this instruction.
 - **ntfy alerts**: Optional push alerts when a session waits for you or when an agent reports itself blocked. Turn on
-  **Enable ntfy alerts**, choose which alerts to send (**Agent is blocked** starts off), and configure the server URL
-  (`https://ntfy.sh` by default), topic, optional access token, priority, **Grace period** (default 10 seconds), and
-  optional **Quiet hours** (in your helm machine's local time). Click **Save**, then use **Send test** to verify the
-  saved configuration even while alerts are turned off. See [ntfy alerts](/docs/using/session-list/#ntfy-alerts).
+  **Enable ntfy alerts**, choose which alerts to send (**Agent is waiting for an answer** covers questions and approvals
+  in Claude Code, Codex, Muse Code, and Antigravity (ACP) plus folder-trust prompts in Antigravity, while **Agent is
+  blocked** starts off and handles blocked reports from any agent), and configure the server URL (`https://ntfy.sh` by
+  default), topic, optional access token, priority, **Grace period** (default 10 seconds), and optional **Quiet hours**
+  (in your helm machine's local time). Click **Save**, then use **Send test** to verify the saved configuration even
+  while alerts are turned off — connection errors and server rejections appear inline. See
+  [ntfy alerts](/docs/using/session-list/#ntfy-alerts).
 
 ### Credentials
 
@@ -84,31 +109,31 @@ you cannot delete a credential while a recipe or SSH host still references it. S
 
 Move your Farhelm configuration to another machine without re-entering hosts, templates, recipes, and agents by hand.
 
-**Export configuration…** writes a `.tar.gz` bundle containing your shared preferences, remote SSH hosts, launch
-templates, checkout settings, custom agents, recipes, alert settings, and recent GitHub repositories. It leaves out this
-machine's identity, running sessions, launch and folder history, notices and announcements, and per-app settings such as
-automatic updates and window layout.
+**Export configuration…** writes a `.tar.gz` bundle containing your shared preferences (including your voice shortcut
+and preamble), remote SSH hosts, launch templates, checkout settings, custom agents, recipes, alert settings, and recent
+GitHub repositories. It leaves out this machine's identity, running sessions, launch and folder history, notices and
+announcements, your pinned microphone choice, and per-app settings such as automatic updates and window layout.
 
-Saved secrets are left out unless you check **Include credentials (unencrypted)**, which resets to unchecked every time
-Settings opens:
+Two opt-in checkboxes reset to unchecked every time Settings opens:
 
-- **Unchecked (default)**: Named credentials, your Tensorlake API key, and your ntfy token and topic stay behind. Alerts
-  arrive turned off on the destination machine, and recipes and SSH hosts keep their API endpoint base URLs without
-  token names.
-- **Checked**: The exported file includes your named credentials, Tensorlake API key, and ntfy token and topic in plain
-  text. Delete the file once you finish moving it.
+- **Include credentials (unencrypted)**: Unchecked by default, leaving named credentials, your Tensorlake API key, and
+  your ntfy token and topic behind (alerts arrive turned off on the destination machine, and recipes and SSH hosts keep
+  their API endpoint base URLs without token names). When checked, those secrets are written in plain text; delete the
+  file once you finish moving it.
+- **Include SSH host outbound tunnels**: Unchecked by default, leaving SSH host outbound tunnels out of the bundle. When
+  checked, imported SSH hosts keep their outbound tunnels and can reach those local services on the new machine once
+  connected; importing a bundle without tunnels clears any existing SSH host outbound tunnels on this helm.
 
 :::caution[Same-version guarantee]
 
 Importing is currently guaranteed to work only between installations running the exact same Farhelm version. If you pick
-a file exported by an older version, Farhelm shows a warning and asks you to choose **Try to import it anyway**
-(migrating a temporary copy forward). Files from a newer database schema are refused.
+a file exported by an older version, Farhelm shows a warning and asks you to choose **Import anyway** (migrating a
+temporary copy forward). Files from a newer database schema are refused.
 
 :::
 
 **Import configuration…** inspects the file you choose and lists what it holds before changing anything. Confirming
-**Replace configuration** (or **Try to import it anyway**) replaces your active configuration completely rather than
-merging:
+**Replace configuration** (or **Import anyway**) replaces your active configuration completely rather than merging:
 
 - Your Mac's local host and any sessions running locally stay intact.
 - Remote SSH hosts are replaced with the ones in the file, and open remote-session tunnels close.
@@ -138,9 +163,12 @@ Helm-wide defaults for host lifecycle actions:
   without showing the plan first. Does not apply to Tensorlake sandboxes.
 - **Remove hosts without asking** (off by default): Forgets an SSH host as soon as you choose **Remove** (its sessions
   keep running). Deleting a Tensorlake sandbox still asks.
+- **Auto-suspend idle Tensorlake sandboxes** (**30 minutes** by default): Automatically suspends idle Tensorlake
+  sandboxes while connected (**Off**, **15 minutes**, **30 minutes**, **1 hour**, **2 hours**, or **4 hours**). Waiting
+  agents count as idle, typing resets the timer, and commands in extra shell tabs do not keep a sandbox awake.
 
-Settings for an individual host — such as its checkout folder or SSH credentials — live in **Hosts**. See
-[Host settings](/docs/using/manage-hosts/#host-settings).
+Settings for an individual host — such as its checkout folder, SSH credentials, or outbound tunnels — live in **Hosts**.
+See [Host settings](/docs/using/manage-hosts/#host-settings).
 
 ### Checkouts
 
@@ -167,8 +195,9 @@ that you can delete explicitly.
 
 The helm-wide catalog of environment recipes used by [container sessions](/docs/agents/containerized-sessions/) and
 [Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/#make-a-recipe): base image, Ubuntu packages, outbound tunnels,
-GitHub token, agent API endpoints, and (for Tensorlake) CPU, memory, and disk size. Each row shows build status per host
-or snapshot with **Build snapshot** and **Rebuild** actions.
+GitHub token, agent API endpoints, and (for Tensorlake-capable bases) CPU, memory, and disk size. Each recipe lists
+readiness separately for your **Tensorlake** account and each eligible container host, with **Build snapshot** and
+**Rebuild** actions.
 
 ### Tensorlake
 
@@ -182,15 +211,16 @@ asking** (off by default), and inspect or delete unowned sandboxes under **Sandb
 Every built-in agent has its own page here (shells like Bash and Zsh do not). Agents with no configurable options still
 have a page saying so.
 
-- **Workspace trust**: [Claude](/docs/agents/claude/), [Codex](/docs/agents/codex/), [Muse](/docs/agents/muse/),
+- **Folder trust**: [Claude](/docs/agents/claude/), [Codex](/docs/agents/codex/), [Muse](/docs/agents/muse/),
   [Pi](/docs/agents/pi/), and [Antigravity](/docs/agents/antigravity/) each have an off-by-default switch to trust
-  folders automatically when starting sessions on local and SSH hosts, plus (except Pi) a switch to show or hide the
-  trust hint above the terminal. See [Workspace trust](/docs/using/start-a-session/#workspace-trust).
+  folders (or, for Pi, project settings and extensions) automatically when starting sessions on local and SSH hosts,
+  plus (except Pi) a switch to show or hide the trust hint above the terminal. See
+  [Folder trust](/docs/using/start-a-session/#folder-trust).
 - **Conversation hooks**: [Grok](/docs/agents/grok/) and [Antigravity](/docs/agents/antigravity/) have an opt-in switch
   to install persistent conversation hooks in the agent's configuration across all hosts so **Restart** can resume
   conversations, plus a switch for the hook setup prompt and hint.
 - **[Antigravity (ACP)](/docs/using/work-in-a-session/#antigravity-acp-sessions)**: Explains that the experimental
-  protocol integration needs no hook or workspace-trust setup.
+  protocol integration needs no hook or folder-trust setup.
 
 See [Agents](/docs/agents/) for per-agent behavior and setup details.
 

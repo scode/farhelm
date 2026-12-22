@@ -47,16 +47,19 @@ Ubuntu packages, agent credentials, optional GitHub token, and outbound tunnels:
 - **Base image:** choose **Managed Ubuntu** (which works for both Tensorlake sandboxes and containers) or a custom
   **container image** with a login user (containers only). A custom base must run systemd as init, allow passwordless
   `sudo`, be Ubuntu or Debian with `apt`, and include `bash`, `curl`, and `git`. Tensorlake image and snapshot bases
-  cannot run in containers, and a recipe's size setting applies only to Tensorlake.
+  cannot run in containers, and container-only recipes do not ask for a sandbox size.
 - **Credentials and tunnels:** any [named credentials](/docs/using/tensorlake-sandboxes/#save-named-credentials) and
   [outbound tunnels](/docs/using/tensorlake-sandboxes/#tunnels-to-your-side) selected in the recipe are delivered when
   each container connects, never baked into the built image.
 
 Farhelm keeps built images per recipe and container host. Unlike Tensorlake (where you build a snapshot manually first),
 launching a container session for a recipe builds any missing image on that container host automatically during the
-first launch. Cached container images refresh automatically after 24 hours, after a Farhelm version change, or when you
-trigger **Rebuild** for that host under **Settings → Recipes**. If a rebuild fails, the previous working image stays in
-use. Superseded images Farhelm built are cleaned up once no container uses them; your own base images are never deleted.
+first launch. **Settings → Recipes** lists your Tensorlake account and each eligible container host separately under
+each recipe so you can see where the recipe is ready, what is blocking it, and where cleanup is pending. Cached
+container images refresh automatically after 24 hours, after a Farhelm version change, or when you trigger **Rebuild**
+for that host under **Settings → Recipes**. If a Podman check or build fails, Farhelm shows the command's error output
+and exit status, and the previous working image stays in use. Superseded images Farhelm built are cleaned up once no
+container uses them; your own base images are never deleted.
 
 ## Starting a container session
 
@@ -79,8 +82,9 @@ status tracking all talk to the supervisor inside the container. Opening a
 container itself, not to the container host.
 
 In the session list, container sessions show `<recipe> container on <host>` with a container icon. The container also
-appears in **Hosts** for updates, diagnostics, and host-level controls, without taking a permanent icon on the
-navigation rail.
+appears in **Hosts** and the sidebar attention list as `<recipe> container on <host> · <suffix>` unless you set an alias
+(**Details** shows the full resource name), without taking a permanent icon on the navigation rail. While a container is
+**Stopped** or **Suspended**, **Hosts** hides **Update** and setup/update retries until the container starts again.
 
 Session actions follow the container's lifecycle:
 
@@ -101,14 +105,17 @@ Because a container has its own running processes and filesystem, stopping, susp
 - **Suspend** freezes the whole container with rootless Podman pause. Its processes stop using CPU while staying in
   memory on the container host. **Stop and suspend** stops the agent cleanly first and then freezes the container.
   **Resume** unpauses it and picks up right where those processes left off. Both actions apply to the whole container,
-  including any other sessions inside it.
+  including any other sessions inside it; **Hosts** and suspended sessions show when and why a container was suspended
+  when known. Unlike Tensorlake sandboxes, Farhelm never auto-suspends idle Podman containers. Marking several sessions
+  in the [session list](/docs/using/session-list/#mark-several-sessions) also lets you **Stop**, **Stop and suspend**,
+  **Suspend**, or **Resume** containers together.
 - **Container host reboots and unexpected stops:** if the container host reboots, or something stops or out-of-memory
   kills the container outside Farhelm, the container keeps its files and shows as **Stopped** (not **Suspended**). When
   your [helm](/docs/how-it-works/the-pieces/) reconnects to the container host, it tries once to start the container
   automatically; you can also start it manually with **Resume** or by launching on it. After it comes back, sessions
-  that were running are marked interrupted, and you can use **Restart** to resume their conversations. Agents never
-  restart on their own. See [What survives what](/docs/how-it-works/what-survives-what/) for what else survives restarts
-  and reboots.
+  that were running come back **exited** (if the container stopped on the same boot) or **interrupted** (if the
+  container host rebooted), and you can use **Restart** to resume their conversations. Agents never restart on their
+  own. See [What survives what](/docs/how-it-works/what-survives-what/) for what else survives restarts and reboots.
 - **Delete:** deleting a container session always asks for confirmation, even if you turned on skipping session
   confirmations. If other sessions remain in the container, only the chosen session is removed and the container stays.
   If it is the container's last session, Farhelm deletes the whole container along with all its checkouts, files, and
@@ -117,8 +124,9 @@ Because a container has its own running processes and filesystem, stopping, susp
   also remove the whole container directly from **Hosts** with **Delete container**.
 
 If a container launch is interrupted or a cleanup fails, Farhelm leaves the container discoverable rather than deleting
-anything silently. Open **Settings → Containers** and check **Containers not on this helm** (or **Hosts**) to delete
-leftovers explicitly.
+anything silently. Failed deletions show **Delete failed** with the reason and **Details** in the sidebar attention
+list, and you can open **Settings → Containers** (**Containers not on this helm**) or **Hosts** to delete leftovers
+explicitly.
 
 ## Proxies and containment
 

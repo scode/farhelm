@@ -15,7 +15,7 @@ The dialog shows everything that will be sent before you click **Send**:
 
 - **Message** (required): whatever you type.
 - **How to reach you (optional)**: an email address or other contact if you want a reply. While this field is not blank,
-  **Re-use for future feedback** appears checked by default so later feedback dialogs start with the same contact.
+  **Reuse for future feedback** appears checked by default so later feedback dialogs start with the same contact.
   Uncheck it or clear the field before sending if you do not want it remembered.
 - **Version, App, and Operating system**: your Farhelm version, that you are using the desktop app, and your OS, shown
   under **Sent with it, and nothing else**.
