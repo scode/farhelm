@@ -195,11 +195,6 @@ consequences.
   pause, and jumps focus onto the unconfirmed permanent Delete button with no presentation guard (`trash/dialog.rs:274`;
   borderline `highest`/`high`).
 
-- [`trailing-skip-confirmations-help-drops-single.md`](trailing-skip-confirmations-help-drops-single.md) —
-  `environment_ui::skip_session_confirmations_help()` (`environment_ui.rs:1013`) dropped "single", falsely stating that
-  deleting any session with open terminal tabs still confirms (violating `R-0CP42`; bulk Delete skips confirmations per
-  `R-PAD9D`; borderline `highest`/`high`).
-
 - [`trailing-agent-trust-scope-disclosure-inaccurate.md`](trailing-agent-trust-scope-disclosure-inaccurate.md) —
   `TRUST_LAUNCHES` in `settings/agent_trust.rs:60-62` misstates `Restart with` as keeping original trust (`R-ZTZX0` vs
   `R-JRBR8`), misstates persistent Tensorlake sandbox hosts as trusting by default (`R-DAWVX` vs `R-WCNA4`), and drops

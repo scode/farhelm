@@ -1712,10 +1712,10 @@ pub(crate) fn skip_session_confirmations_help() -> &'static str {
     // The scrutinee only gives the match a value; what matters is the arm's pattern, which must name every provider.
     match ProviderKind::Tensorlake {
         ProviderKind::Tensorlake | ProviderKind::Podman => {
-            "Stop, delete, replace, restart, and close terminal tabs on the first click. Deleting a session with \
-             open terminal tabs, or any sandbox or container session, still asks to confirm. Stop and suspend skips \
-             only the warning about open tabs. Farhelm still asks before suspending if work may be active or sessions will be skipped. \
-             Other prompts (YOLO mode, hosts, trash, and config imports) aren't affected."
+            "Stop, delete, replace, restart, and close terminal tabs on the first click. Deleting a single session \
+             with open terminal tabs, or any sandbox or container session, still asks to confirm. Stop and suspend \
+             skips only the warning about open tabs. Farhelm still asks before suspending if work may be active or \
+             sessions will be skipped. Other prompts (YOLO mode, hosts, trash, and config imports) aren't affected."
         }
     }
 }
