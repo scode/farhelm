@@ -1,6 +1,6 @@
 ---
 title: Muse
-description: Running Muse Code in Farhelm — launch options, workspace trust, Restart, status detection, and quirks.
+description: Running Muse Code in Farhelm — launch options, folder trust, Restart, status detection, and quirks.
 sidebar:
   order: 10
 ---
@@ -11,9 +11,10 @@ conversation tracking and **Restart**, use Muse 1.4.14 or newer.
 
 ## Launch choices
 
-In the [session launcher](/docs/using/start-a-session/), pick **Muse Code** (or choose a Muse model such as `spark`).
-**Model** and **Effort** (`low`, `medium`, `high`, `xhigh`) are optional — leave them blank to use Muse's defaults, or
-type a custom model ID.
+In the [session launcher](/docs/using/start-a-session/), pick **Muse Code** (or choose a suggested Muse model:
+`muse-wonder-1.0`, `muse-ember-1.1`, or `muse-spark-1.3`). **Model** and **Effort** (`minimal`, `low`, `medium`, `high`,
+and `xhigh` on all three, plus `max` on `muse-ember-1.1`, custom model IDs, or when no model is chosen) are optional —
+leave them blank to use Muse's defaults, or type a custom model ID.
 
 Muse offers three [permission modes](/docs/agents/#permission-modes):
 
@@ -27,7 +28,7 @@ You can [supply the first message](/docs/using/start-a-session/#supply-the-first
 session. Muse's `resume` subcommand does not take a message argument, so the first-message field is not available when
 you start on a named conversation.
 
-## Workspace trust
+## Folder trust
 
 On your Mac and remote SSH hosts, **Settings** → **Agents** → **Muse Code** → **Answer Muse's workspace-trust question**
 is off by default. While Muse's trust prompt is on screen and that switch is off, Farhelm shows a hint above the
@@ -35,8 +36,8 @@ terminal.
 
 Turning the switch on adds `--trust-workspace` to each Muse launch without changing Muse's saved configuration. As when
 you answer Yes yourself, the repository's hooks, settings, and commands can then run. YOLO launches and sandbox or
-container sessions trust the folder automatically. See [Workspace trust](/docs/using/start-a-session/#workspace-trust)
-for details.
+container sessions trust the folder automatically. See [Folder trust](/docs/using/start-a-session/#folder-trust) for
+details.
 
 ## Restarting a conversation
 
@@ -59,10 +60,11 @@ Two caveats to know about:
 
 ## Status detection and quirks
 
-Muse's screen reader recognizes Muse's Working and Thinking indicators, its input prompt at rest, and its
-workspace-trust question (which shows as **waiting** in the [session list](/docs/using/session-list/)). Other
-in-conversation questions and approval dialogs are not currently recognized as **waiting** and fall back to generic
-activity status (**running** while output changes, **idle** when quiet).
+Muse's screen reader recognizes Muse's Working, Thinking, and Calling tools indicators, its input prompt at rest, and
+shows **waiting** (firing Waiting sounds and ntfy alerts) for folder-trust prompts, question forms, and shell command
+approvals. The trust hint bar above the terminal applies only to the folder-trust prompt, and opening `/model` leaves
+the previous status in place. Unrecognized prompt layouts can still read **idle** or fall back to generic activity
+status (**running** while output changes, **idle** when quiet).
 
 Farhelm does not probe Muse's version. An older `muse` without per-launch hook support still launches, and **Restart**
 will explain why it cannot resume. Resident [agent wrappers](/docs/agents/agent-wrappers/) above `muse` work with

@@ -1,6 +1,6 @@
 ---
 title: Work in a session
-description: Use the session terminal, open shell tabs beside the agent, transfer files, open remote localhost links, and work in Antigravity (ACP) sessions.
+description: Use the session terminal, open shell tabs beside the agent, dictate voice prompts, transfer files, open remote localhost links, and work in Antigravity (ACP) sessions.
 sidebar:
   order: 4
 ---
@@ -23,7 +23,7 @@ The row above the terminal puts your terminal tabs on the left (along with the t
   alt="The slim details bar beneath the session terminal showing the session's status, name, host, age, working folder, and launch command, with a callout pointing to the click-to-copy folder and command fields."
 />
 
-Below the terminal sits a slim details bar showing the session's status, name, host, age, working folder, and launch command. Sessions started from a [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout) also show a branch mark naming the repository. Click the folder or command to copy it to your clipboard.
+Below the terminal sits a slim details bar showing the session's status, name, host, age, working folder, launch command, and a microphone picker on the right for voice dictation. Sessions started from a [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout) also show a branch mark naming the repository. Click the folder or command to copy it to your clipboard.
 
 A few day-to-day behaviors worth knowing:
 
@@ -36,12 +36,12 @@ A few day-to-day behaviors worth knowing:
 
 <Screenshot
   name="work-in-a-session/tabs"
-  alt="The terminal tab strip above the session terminal showing the Agent tab on the left and the + button on the right to open a new shell tab in the session's folder."
+  alt="The terminal tab strip above the session terminal showing the Agent tab with the + button beside it to open a new shell tab in the session's folder."
 />
 
 Click **+** or press `Cmd+T` to open a plain shell tab in the session's working folder. Use it to run tests, inspect `git diff`, or check logs without interrupting the agent. (If the session itself runs a plain shell rather than an agent, the main tab is labeled **Shell** instead of **Agent**.)
 
-Switch tabs by clicking them or pressing `Cmd+Shift+[` and `Cmd+Shift+]`. Farhelm remembers which tab you had active in each session as you move around the session list. When you open more tabs than fit in the strip, scroll buttons and an all-tabs menu appear beside **+** while the main tab and **+** stay pinned at the ends.
+Switch tabs by clicking them or pressing `Cmd+Shift+[` and `Cmd+Shift+]`. Farhelm remembers which tab you had active in each session as you move around the session list. While tabs fit, **+** sits beside the last tab (a newly opened tab's close button ignores clicks until you move the pointer off it once, so a second click in the same spot cannot close it). When tabs overflow the strip, scroll buttons and an all-tabs menu appear beside **+** while the main tab and **+** stay pinned at the ends.
 
 Close a shell tab by clicking its close button on hover or pressing `Cmd+W` while it is shown. Closing a tab terminates its shell and any background processes that tab started. Typing `exit` in a shell tab closes it cleanly right away without leaving an exited tab behind.
 
@@ -90,7 +90,7 @@ From a hovered file path, you have three gestures:
 
 ### Click web links
 
-Printed `http://` and `https://` URLs and hyperlinks emitted by terminal programs open in your browser on click. Dragging across a link selects text instead of opening it.
+Printed `http://` and `https://` URLs and hyperlinks emitted by terminal programs open in your browser on click. Hovering a wrapped web link underlines every visible row of the link, and printed URLs stop at table borders. Dragging across a link selects text instead of opening it.
 
 Because a program-emitted hyperlink can show text that does not match where it actually points, hovering one reveals the full target URL with its host highlighted. If the visible label mentions a different site, uses look-alike or invisible characters, hides login details before the host, or contains hard-to-see text, the hover warns you before you click. As with file paths, the hover must be fully visible and uncovered before a click is accepted.
 
@@ -116,19 +116,47 @@ Localhost tunnels open links you explicitly click or approve; they do not automa
 
 :::
 
+## Dictate a prompt
+
+On your Mac, you can dictate a prompt straight into a live agent session. Farhelm records from your microphone, encodes the audio in memory as `voice-<n>.wav`, uploads it to the session's host as an attachment, and passes a short preamble with the file so a model that understands audio can interpret it directly in the context of the session. Farhelm does no transcription and makes no new external network connection for dictation — if your model cannot listen to audio, use macOS dictation instead.
+
+With focus in a live agent terminal or an [Antigravity (ACP)](#antigravity-acp-sessions) prompt editor:
+
+- **Hold to talk**: Hold `Right Option` (for about a third of a second or longer), speak, and release to stop and send.
+- **Tap for hands-free**: Tap `Right Option` quickly to keep recording without holding the key, then tap it again or click **Send** when finished.
+- **Wait for the green ready state**: Farhelm shows amber **Opening microphone…** until audio actually starts arriving, then switches to green **Listening — speak now**. Wait for green before speaking.
+
+Dictation is not offered in plain shell tabs, where auto-submitting could run an unintended shell command.
+
+To **cancel** a recording without uploading anything:
+
+- While holding a single modifier key to record, press any other key to discard the recording immediately. Farhelm consumes that key so it does not type into the session or trigger a Farhelm shortcut (though macOS or an input method may still act on it).
+- At any time, click **Cancel** or press `Escape`. Switching tabs or sessions, losing focus during a hold, or quitting Farhelm also discards the recording.
+
+**Switching microphones and limits:** You can switch between **System Default** and any connected microphone live while recording from the recording pill, the microphone picker at the right end of the session details bar, or [Settings → General → Voice](/docs/using/settings/#voice). If a pinned microphone disconnects, Farhelm reports it in the pill and lets you choose another input rather than silently switching behind your back. Recordings send automatically after 10 minutes of audio; if opening a microphone or waiting for a replacement input stalls for 10 minutes, Farhelm discards the recording and shows a notice.
+
+**How the prompt is submitted:**
+
+- **Terminal sessions**: Farhelm pastes the preamble and host path into the terminal and presses `Enter` only when the session's status is known and not **Waiting**, and you did not type or open a dialog while uploading. If the agent reads **Waiting**, Farhelm shows the uploaded path without typing anything; if status is unknown, it pastes the prompt and leaves `Enter` to you. Because terminal status detection is best effort, a missed permission question can still receive `Enter`.
+- **Antigravity (ACP)**: The recording attaches as a removable chip above the prompt editor and submits automatically only when the editor is empty and no permission request or other upload is active; otherwise it stays in your draft.
+
+An open recording keeps a [Tensorlake sandbox](/docs/using/tensorlake-sandboxes/) from idle auto-suspending until you send, cancel, or disconnect. If the sandbox is suspended manually or externally while you are recording, Farhelm discards the recording and tells you why.
+
+Customize the shortcut, default microphone, and preamble in [Settings → General → Voice](/docs/using/settings/#voice).
+
 ## Antigravity (ACP) sessions
 
-[Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) is an experimental way to run Antigravity where Farhelm draws the session itself instead of showing a terminal UI. The main **Agent** tab shows a monospace transcript with collapsible tool and reasoning rows, a sticky turn header showing status (`connecting…`, `starting…`, `ready`) and plan progress, and a prompt editor at the bottom.
+[Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) is an experimental way to run Antigravity where Farhelm draws the session itself instead of showing a terminal UI. The main **Agent** tab shows a monospace transcript with collapsible tool and reasoning rows (adjacent reads and searches fold into a group, and long tool output, diffs, and thoughts open with an expandable preview), reply ages with exact local times on hover, elapsed durations for turns and tool calls, a sticky turn header showing the current operation and plan progress, and a prompt editor at the bottom.
 
 Rendering, scrolling, selecting text, folding tool rows, and editing prompts all happen locally in Farhelm, while the agent itself runs on the session's host — so turns keep going across disconnects and Farhelm restarts. Terminal text size (`Cmd+Shift++` / `Cmd+Shift+-`) scales the transcript and editor together, clickable web links and printed file paths work the same as in a terminal (including downloads, `Cmd`-click opening, `Shift+Cmd`-click copying, and remote `Cmd`-click localhost tunnels), and any extra shell tabs you open beside the agent (`Cmd+T`) are ordinary terminal shells in the session's folder.
 
-When Antigravity asks for permission to run a command or edit a file, a permission bar pins above the prompt editor showing the full command, path, or diff along with the options. With an empty editor, press the shown number key or use arrow keys to answer; if you already have a draft or attachment in the editor, press `Option+1`, `Option+2`, `Option+3`, and so on (after a brief guard against accidental keypresses). When the agent stops or exits, the transcript stays viewable in place of the prompt editor.
+When Antigravity asks for permission to run a command or edit a file, a permission bar pins above the prompt editor — keeping your draft visible alongside it — showing the full command, path, or diff along with the options. With an empty editor, press the shown number key or use arrow keys to answer; if you already have a draft or attachment in the editor, press `Option+1`, `Option+2`, `Option+3`, and so on (after a brief guard against accidental keypresses). If an option is partly out of view, the first press scrolls to it and a second press sends your answer. When the agent stops or exits, the transcript stays viewable in place of the prompt editor.
 
 ### Send prompts
 
-Type in the prompt editor and press `Enter` to send (`Shift+Enter` inserts a new line). Use `Up` and `Down` to walk through your prompt history.
+Type in the prompt editor and press `Enter` to send (`Shift+Enter` inserts a new line). Use `Up` and `Down` to walk through your prompt history; if you leave a history walk without stepping back to your draft (for example, by sending or editing a recalled prompt), Farhelm saves your unsent draft in prompt history so `Up` can bring it back.
 
-You can paste or drop files and images into the session, or press `Cmd+Shift+V` to attach clipboard text as a file. Instead of typing a host path into a terminal, each uploaded file appears as a removable chip above the editor and rides along with the next prompt, up to 32 attachments per prompt.
+You can paste or drop files and images into the session, or press `Cmd+Shift+V` to attach clipboard text as a file (pasting prefers a copied file or image over accompanying text). Instead of typing a host path into a terminal, each uploaded file appears as a removable chip above the editor and rides along with the next prompt, up to 32 attachments per prompt. Upload progress and errors appear in their own scrollable row between the transcript and the editor rather than covering recent output.
 
 Sent prompts go straight to a queue on the session's host (up to 16 waiting prompts or 128 KiB), so queued prompts survive switching sessions, disconnects, and Farhelm restarts. While the agent is starting or waiting on a permission prompt, new prompts wait in order in that queue. With Antigravity (ACP), sending a prompt while a turn is already running delivers it right away, ending the open turn there while any commands the agent left running carry into the new turn.
 
@@ -143,7 +171,7 @@ The menu lists **Farhelm**'s built-in commands first (with Farhelm's mark) and c
 Farhelm's built-in commands:
 
 - **`/clear`**: Immediately discards every prompt waiting in the host's queue (without confirmation) and, when the agent is idle and ready, starts a fresh conversation and clears the transcript. Files you already uploaded stay on the host and any chips still in your editor stay put. If a turn or permission prompt is active, `/clear` still discards queued prompts without interrupting the running work, and leaves the current conversation open.
-- **`/model`** and **`/effort`**: Switch between the models and effort levels the agent advertises. The active model and effort show on the status line under the editor. Changes apply for the rest of the current run and carry over across `/clear` when the new conversation supports them; **Restart** returns to the session's launch settings.
+- **`/model`** and **`/effort`**: Switch between the models and effort levels the agent advertises. The active model and effort show on the status line under the editor. Accepted choices carry over across `/clear` and plain **Restart** (even after a host reboot) while the new or restarted conversation still offers them; **Restart with…** opens on the launch settings and clears saved mid-session choices when submitted.
 
 ## Where to go next
 

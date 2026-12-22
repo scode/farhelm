@@ -34,10 +34,10 @@ A few marks on a row carry details worth knowing:
 Unselected live rows show a colored dot beside the title; the currently open row uses shapes instead so the status stays legible over the selection highlight:
 
 - **Running** *(pulsing green dot / circle)* — the agent is actively working. The pulse pauses while the Farhelm window is unfocused to save power.
-- **Waiting** *(red dot / triangle)* — the agent is asking a question or waiting for approval in its terminal, or it reported itself blocked with `farhelm agent notify`. Claude, Codex, and [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) report questions and approvals automatically; Muse and terminal Antigravity report only the folder-trust prompt. Other agents show **Idle** while waiting unless they run `farhelm agent notify`. A blocked mark clears as soon as you switch to the session or type into it.
+- **Waiting** *(red dot / triangle)* — the agent is asking a question or waiting for approval in its terminal, or it reported itself blocked with `farhelm agent notify`. Claude, Codex, Muse, and [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) report questions and approvals automatically; terminal Antigravity reports only the folder-trust prompt. Other agents show **Idle** while waiting unless they run `farhelm agent notify`. A blocked mark clears as soon as you switch to the session or type into it.
 - **Idle** *(blue dot / diamond when unread, grey dot / ring when read)* — the agent is alive and at rest. Opening a session marks it read automatically; new work turns it unread again.
 - **Exited** — the agent process ended, showing its exit code when known or `stopped by user` if you stopped it. Its terminal stays readable.
-- **Interrupted** — the host rebooted, or an update ended the old terminal while the session was running.
+- **Interrupted** — the host rebooted while the session was running.
 - **Error** — the agent could not start, or an [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) session could not open or stay connected.
 
 In **Compact** view, ended rows replace the status dot with a distinct icon for stopped, exited, interrupted, or error; hover it for the full wording.
@@ -103,7 +103,7 @@ Marking rows is separate from the session you have open:
 - `Shift+drag` sweeps a range across displayed rows.
 - `Escape` in the list, a plain click on any row, or **Clear** clears all marks.
 
-While rows are marked, a bulk bar replaces the list header with **Stop**, **Restart/Replace**, **Delete**, a metadata menu (pin, group, mark read/unread, mute), and **Clear**. **Restart/Replace** appears when every marked session has ended — useful after a host reboot — and restarts sessions that can resume while replacing those that cannot. (It skips any session whose Replace would close something still running, such as an open shell tab, unless you turned on **Skip session confirmations** in [Settings](/docs/using/settings/).)
+While rows are marked, a bulk bar replaces the list header with **Stop**, **Stop and suspend**, **Suspend**, **Resume** (when eligible sandbox or container sessions are marked), **Restart/Replace**, **Delete**, a metadata menu (pin, group, mark read/unread, mute), and **Clear**. Plain bulk **Stop** skips sandbox sessions and sessions whose host details Farhelm cannot verify, leaving them marked; it is hidden when only retired or sandbox sessions are marked, and disabled while the host list is unavailable. **Restart/Replace** appears when every marked session has ended — useful after a host reboot — and restarts sessions that can resume while replacing those that cannot. (It skips any session whose Replace would close something still running, such as an open shell tab, unless you turned on **Skip session confirmations** in [Settings](/docs/using/settings/).)
 
 When two or more rows are marked, right-clicking any marked row opens the combined bulk menu, and dragging a marked row moves all displayed marked rows into or out of a group together. A row's `⋯` button always acts on that single row. Only currently visible marked rows are counted and acted on; marks hidden by a filter stay untouched, and shortcuts such as `Cmd+L` or `Cmd+W` still act on the open session rather than the marked rows.
 
@@ -130,8 +130,8 @@ When you step away from your screen, Farhelm can push alerts through [ntfy](http
 
 Under **Enable ntfy alerts**, two switches control what sends:
 
-- **Agent is waiting for an answer** *(on by default)* — sends one alert per waiting spell once a session has waited for 3 seconds. This covers the same agents whose waits Farhelm detects: Claude, Codex, and [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) for questions and approvals, and Muse and terminal Antigravity for folder trust.
-- **Agent is blocked** *(off by default)* — sends an alert whenever an agent runs `farhelm agent notify`. In the **Blocked agents** section right above, **Ask agents to notify when blocked** instructs supported agents (Claude, Codex, Goose, Pi, OMP, Muse, and Antigravity (ACP)) to run that command when they get stuck, and lets you customize what counts as blocked. Even with ntfy turned off, a blocked report still marks the session as waiting in the sidebar.
+- **Agent is waiting for an answer** *(on by default)* — sends one alert per waiting spell once a session has waited for 3 seconds. This covers the same agents whose waits Farhelm detects: Claude, Codex, Muse, and [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) for questions and approvals, and terminal Antigravity for folder trust.
+- **Agent is blocked** *(off by default)* — sends an alert whenever an agent runs `farhelm agent notify`. In the **Blocked agents** section right above, **Ask agents to notify when blocked** instructs supported agents (Claude, Codex, Goose, Pi, OMP, Muse, and Antigravity (ACP)) to run that command when they get stuck, and lets you customize what counts as blocked. Telling an agent in conversation not to notify overrides that instruction. Even with ntfy turned off, a blocked report still marks the session as waiting in the sidebar.
 
 **Grace period** (default 10 seconds; **Off** sends immediately) holds each alert briefly before sending. Switching to the session, typing, clicking, or scrolling inside it, or the session stopping its wait cancels the alert. Leaving the Farhelm window open or focused on its own does not cancel it.
 
@@ -151,20 +151,20 @@ In the desktop app, the [helm](/docs/how-it-works/the-pieces/) runs only while t
 
 <Screenshot
   name="session-list/trash-button"
-  alt="The session list header with a callout pointing to the trash button showing an open lid and a count of archived managed checkouts"
+  alt="The session list header with a callout pointing to the trash button showing an open lid and a count of trashed managed checkouts"
 />
 
 When you delete the last session using a [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout) on your Mac or a remote host, Farhelm does not erase the files immediately. It moves the folder into `.farhelm-trash` under that host's checkout root and counts it on the trash button at the top of the session list. As long as any session — including a stopped or exited one — still uses that folder or a subfolder inside it, the checkout stays in place.
 
 <Screenshot
   name="session-list/trash-dialog"
-  alt="The managed checkout trash dialog listing archived checkouts grouped by host, with a callout pointing to the folder path on disk"
+  alt="The managed checkout trash dialog listing trashed checkouts grouped by host, with a callout pointing to the folder path on disk"
 />
 
-Click the trash button to review archived checkouts grouped by host, newest first, with repository name, archive time, disk usage, and the folder path on that host. There is no restore action and no automatic cleanup: if you need uncommitted or unpushed work back, copy it out of that folder before deleting.
+Click the trash button to review trashed checkouts grouped by host, newest first, with repository name, trashed time, disk usage, and the folder path on that host. There is no restore action and no automatic cleanup: if you need uncommitted or unpushed work back, copy it out of that folder before deleting.
 
-- **Per-checkout delete button** — permanently deletes that one archived checkout right away, without a confirmation prompt.
-- **Delete all** *(per host or in the dialog footer)* — asks once in place, listing the affected hosts, checkout count, and disk space before permanently deleting those archives (unreachable hosts are skipped).
+- **Per-checkout delete button** — permanently deletes that one trashed checkout right away, without a confirmation prompt.
+- **Delete all** *(per host or in the dialog footer)* — asks once in place, listing the affected hosts, checkout count, and disk space before permanently deleting those trashed checkouts (unreachable hosts are skipped).
 
 Deleting moves the folder aside and frees disk space in the background so your sessions stay responsive; the trash can turns upside down and bobs while any host is still freeing space. If background removal fails (for example, due to file permissions), the folder stays listed with the reason and a **Retry** button, and raises a notice in the navigation rail bell.
 
@@ -177,9 +177,12 @@ Notices that appear here include:
 - **Trash cleanup failures**, with **Retry now** and **Open Trash** actions.
 - **Announcements** from Farhelm, with **Open Announcements**.
 - **Session limit warnings**, if a host or your merged fleet passes the 500-session display cap, with **Send feedback**.
-- **Login shell PATH warnings**, if the desktop app could not read your interactive login shell's `PATH` at startup (typically when shell startup takes longer than five seconds).
 
-Host setup, update, and connection issues appear directly under [Manage hosts](/docs/using/manage-hosts/) rather than in this bell.
+Host setup, update, connection, tunnel, and failed sandbox or container deletion issues appear in the sidebar attention list and under [Manage hosts](/docs/using/manage-hosts/) rather than in this bell.
+
+### Running sandbox count
+
+Between the bell and **Hosts** at the foot of the navigation rail, Farhelm shows a **Metered hosts** count whenever any registered [Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/#track-running-sandboxes-in-the-sidebar) are running or may still be billing (hidden at zero). It turns amber when a sandbox's state is uncertain, a deletion failed, or a connected sandbox has no sessions. Hover it for a breakdown and click it to jump to the first counted host in **Hosts** without changing your session filter.
 
 ## Terminal links
 
@@ -189,9 +192,9 @@ When a program emits a hyperlink whose underlined text can differ from its desti
 
 To change how clicks on web links interact with programs running inside the terminal, open [Settings](/docs/using/settings/) → **Terminal** → **Web links** (the choice applies immediately across open terminals and does not affect file downloads or agent-initiated URL forwarding):
 
-- **Open in Farhelm, don't pass the click on** *(default)* — Farhelm opens the link once and withholds the click from the program.
-- **Open in Farhelm and also pass the click on** — use this when the program inside the terminal also needs the click; a program that opens links itself may open a second browser tab.
-- **Pass the click on only** — Farhelm does not open links and lets the program handle them; if the program does not enable mouse reporting, clicking a link does nothing.
+- **Open in Farhelm only** *(default)* — Farhelm opens the link once and withholds the click from the program.
+- **Open in Farhelm and pass click to program** — use this when the program inside the terminal also needs the click; a program that opens links itself may open a second browser tab.
+- **Pass click to program only** — Farhelm does not open links and lets the program handle them; if the program does not enable mouse reporting, clicking a link does nothing.
 
 ## Next steps
 

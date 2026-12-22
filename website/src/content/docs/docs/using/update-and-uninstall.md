@@ -48,6 +48,24 @@ You can also update by hand in a terminal by re-running the [install script](/do
 `FARHELM_VERSION` if you want a specific release or prerelease). Updating while Farhelm is running is safe: the app
 notices the newly installed version within about a minute and shows the red update pill so you can restart when ready.
 
+### Upgrading from older releases
+
+Updating requires Farhelm **v0.39.0** or later on both your Mac and your remote hosts; updating an installation older
+than `v0.39.0` is refused before anything changes.
+
+- **From v0.23.0 through v0.38.x**: Step through `v0.39.0` first:
+
+  ```bash
+  curl -fsSL https://get.farhelm.io/install.sh | FARHELM_VERSION=0.39.0 sh
+  ```
+
+  Open Farhelm on `v0.39.0`, update any remote hosts older than `v0.39.0` from there, and then update normally to the
+  latest release.
+- **From releases older than v0.23.0** (or if you prefer not to step through `v0.39.0`): Stop your local sessions, quit
+  Farhelm, run `farhelm uninstall` (your data stays on disk), and reinstall with the
+  [install script](/docs/get-started/install/). Remove any remote host older than `v0.39.0` from **Hosts** and add it
+  again.
+
 ## Turn automatic updates off
 
 Open [Settings](/docs/using/settings/) → **App** and turn off **Install updates automatically**.

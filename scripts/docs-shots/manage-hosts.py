@@ -19,11 +19,11 @@ def host_menu(bridge):
 
 
 def host_settings(bridge):
-    """Open build-box's settings from its menu, as it opens: scrolled to the top. At the scenario's height the whole
-    dialog shows except the last switch's help line, under the pinned footer, so one shot holds every callout."""
+    """Open build-box's settings from its menu on its default Connection section, with the section sidebar beside it."""
     host_menu(bridge)
     bridge.click("id:host-menu-settings")
-    bridge.wait("id:host-settings")
+    bridge.wait("id:host-settings-sections")
+    bridge.wait("id:host-settings-edit-destination")
 
 
 def remove_dialog(bridge):
@@ -66,7 +66,7 @@ SHOTS = [
             # Retry and Update explain themselves in the menu's own descriptions. Two boxes stack down the right, each
             # level with its item, and Remove's sits in the empty host list left of the menu.
             Callout("id:host-menu-settings",
-                    "SSH destination, display name, icon, checkout folder, and permissions.", side="right"),
+                    "Connection, appearance, checkout folder, permissions, credentials, and tunnels.", side="right"),
             Callout("id:host-menu-uninstall",
                     "Previews what will be removed first; requires sessions on this host to be stopped.",
                     side="right", dy=20),
@@ -79,29 +79,20 @@ SHOTS = [
         "host-settings",
         host_settings,
         ["id:host-settings"],
-        park="id:host-settings-status",
+        park="id:host-settings-heading",
         annotations=[
-            # All down the right of the dialog, where the arrows stay short and cross no text: the edit buttons and
-            # the switches sit at the dialog's right edge, and the icon grid ends short of it.
+            # The sidebar callout sits above the dialog so the picture stays compact, and the Connection callouts sit
+            # down the right margin level with their controls.
+            Callout("id:host-settings-sections",
+                    "Switch sections: Connection, Appearance, Checkouts, Permissions, Credentials, and Tunnels.",
+                    side="top", dx=-40, dy=-80),
             Callout("id:host-settings-edit-destination", "Change the SSH destination for this host.",
-                    side="right", dy=-40),
-            Callout("id:host-settings-edit-alias", "Display name shown across Farhelm.", side="right", dy=30),
-            Callout("id:host-appearance-icons",
-                    "Icon and color shown on the navigation rail, session rows, and host picker.", side="right"),
-            Callout("id:host-yolo-without-asking", "On: skip the YOLO confirmation prompt on this host.", side="right",
-                    dy=-10),
-            Callout("id:host-own-sessions-without-asking",
-                    "On: agents here can manage sessions on this same host without an approval dialog.",
-                    side="right"),
-            Callout("id:host-commands-without-asking",
-                    "On: agents here can manage sessions on any host and edit templates without asking.",
-                    side="right", dy=30),
-            Callout("id:host-links-without-asking",
-                    "On: agents here can open public links in your browser without asking.", side="right", dy=60),
-            Callout("id:host-local-links-without-asking",
-                    "Separate switch for links to your Mac or private network.", side="right", dy=120),
+                    side="right", dy=-30),
+            Callout("id:host-settings-edit-alias", "Display name shown across Farhelm.", side="right", dy=20),
+            Callout("id:host-settings-tailscale",
+                    "Resolve Tailscale names and verify the SSH key through Tailscale.", side="right", dy=70),
         ],
-        max_width=930,
+        max_width=980,
     ),
     Shot(
         "remove-dialog",
@@ -127,11 +118,12 @@ SHOTS = [
             # than the docs' text column, and the dialog leaves room above it at the scenario's height.
             # Aimed at the Hosts button itself rather than the whole section list, whose top is now the Search field;
             # dy keeps the box where it sat above the list, so the arrow runs down past Search to Hosts.
-            Callout("id:settings-section-hosts", "Open Settings → Hosts for host confirmation and update defaults.",
-                    side="top", dx=-80, dy=-257),
+            Callout("id:settings-section-hosts",
+                    "Open Settings → Hosts for host update, confirmation, and auto-suspend defaults.",
+                    side="top", dx=-80, dy=-385),
             Callout("id:settings-skip-host-setup",
                     "Toggle confirmation prompts for setting up or removing hosts.", side="top", dx=-90,
-                    dy=-180),
+                    dy=-225),
         ],
         max_width=930,
     ),

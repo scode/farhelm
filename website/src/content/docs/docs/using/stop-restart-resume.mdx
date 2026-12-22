@@ -37,9 +37,11 @@ launching. **Delete** sits at the far right of the header. **Clone**, **Replace*
 **Restart with…** live in the open session's header.
 
 For a **sandbox session** (a session running in a [Tensorlake sandbox](/docs/using/tensorlake-sandboxes/) of its own,
-created from a recipe when it starts) or a **container session**
-([Container sessions](/docs/agents/containerized-sessions/)), the header adds **Suspend** and **Resume** beside **Stop**
-so you can freeze or continue the environment without deleting it.
+created from a recipe when it starts), **Stop and suspend** replaces plain **Stop** in both the header and the row menu
+beside **Suspend** and **Resume**, so stopping an agent does not leave its sandbox running and billing. For a
+**container session** ([Container sessions](/docs/agents/containerized-sessions/)), the header adds **Suspend** and
+**Resume** alongside **Stop** (and the row menu offers **Stop and suspend** too). While a host is offline, **Stop**
+and **Stop and suspend** are disabled in both the header and the row menu.
 
 ## Restart and resume
 
@@ -134,12 +136,15 @@ disconnect error.
 - **Existing folders**: deleting a session never deletes a folder you pointed Farhelm at.
 - **Managed checkouts on your Mac or a remote host**: deleting the last session using a managed checkout moves that
   folder to [trash](/docs/using/session-list/#managed-checkout-trash) so you can clean it up from the session list. If
-  archiving fails for any reason, Delete still removes the session and tells you where the folder was left behind. When
-  a Delete finishes after timing out—or was requested by an agent—that notice lands in the navigation rail's bell.
+  moving it to trash fails for any reason, Delete still removes the session and tells you where the folder was left
+  behind. When a Delete finishes after timing out—or was requested by an agent—that notice lands in the navigation
+  rail's bell.
 - **Sandbox and container sessions**: deleting the last session in a
   [Tensorlake sandbox](/docs/using/tensorlake-sandboxes/) or [container session](/docs/agents/containerized-sessions/)
-  removes the sandbox or container along with all of its files. Note that **Stop** alone ends the agent inside a sandbox
-  without stopping the sandbox itself, so billing continues until you suspend or delete it.
+  removes the sandbox or container along with all of its files. On a sandbox session, **Stop and suspend** replaces
+  plain **Stop** so stopping the agent suspends the sandbox too (freezing any other sessions there until you
+  **Resume**; if Stop fails, the sandbox stays up). On a standalone Tensorlake sandbox host or a container session,
+  plain **Stop** still ends only the agent and leaves the sandbox or container running.
 
 ### Confirmations and skipping them
 
@@ -152,15 +157,21 @@ It skips routine confirmations for **Stop**, **Delete**, **Replace**, **Restart*
 the switch on, Farhelm still asks before:
 
 - deleting a single session that has open terminal tabs,
-- deleting a sandbox or container session, and
+- deleting a sandbox or container session,
+- host-wide activity or mixed-selection checks on **Suspend** and **Stop and suspend** (the switch skips only the
+  open-tabs trigger there), and
 - confirming a [YOLO launch](/docs/using/start-a-session/#confirm-a-yolo-launch).
 
 ### Acting on several sessions at once
 
 You can [mark several sessions](/docs/using/session-list/#mark-several-sessions) in the session list to **Stop**,
-**Delete**, or **Restart/Replace** them together. **Restart/Replace** appears once every marked session has ended or
-been interrupted: it restarts each session Farhelm can resume and replaces the ones it cannot, skipping any session
-whose replacement would end something still running unless confirmations are skipped.
+**Stop and suspend**, **Suspend**, **Resume**, **Delete**, or **Restart/Replace** them together. Plain bulk **Stop**
+skips sandbox sessions (leaving them marked) and sessions whose host details cannot be verified, and is unavailable
+while the host list cannot be read. Bulk **Stop and suspend** stops the marked sessions before suspending each sandbox
+or container, freezing any unmarked sessions on that host (keeping the host up if a Stop fails); **Resume** runs without
+asking and starts stopped containers without restoring their processes. **Restart/Replace** appears once every marked
+session has ended or been interrupted: it restarts each session Farhelm can resume and replaces the ones it cannot,
+skipping any session whose replacement would end something still running unless confirmations are skipped.
 
 ## After a reboot
 
@@ -193,11 +204,12 @@ editor instead of running inside a terminal, so a few lifecycle details work dif
   prompt editor. Shell tabs still close on **Stop** and stay open across **Restart**, just like any other session.
 - **Conversation tracking**: Antigravity (ACP) reports and resumes its conversation natively over its protocol—no hooks
   are involved.
-- **What Restart keeps and resets**: **Restart** relaunches with the session's saved launch settings, so any `/model` or
-  `/effort` change you made during the run resets to what you launched with (use **Restart with…** if you want to
-  change them for the restarted run). Your previous transcript stays visible above a separator line—with any unfinished
-  tool calls marked cancelled—or is replaced by the agent's own replay of the conversation if it reloads rather than
-  resuming in place.
+- **What Restart keeps and resets**: plain **Restart** keeps any `/model` or `/effort` choice you made during the run
+  (even after a host reboot) as long as the restarted conversation still offers it; otherwise Farhelm warns and keeps
+  the agent's own setting. **Restart with…** opens on the session's original launch settings and clears any saved
+  mid-session `/model` or `/effort` choices when you submit it (the session row and details bar still show the original
+  launch settings). Your previous transcript stays visible above a separator line—with any unfinished tool calls marked
+  cancelled—or is replaced by the agent's own replay of the conversation if it reloads rather than resuming in place.
 - **Queued prompts**: prompts still waiting in the host's prompt queue when you **Restart** are not carried into the new
   run. Farhelm clears the queue and lists those dropped prompts in a warning so nothing runs unexpectedly (prompts lost
   to a host reboot cannot be named).

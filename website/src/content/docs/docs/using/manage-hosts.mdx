@@ -13,7 +13,7 @@ To connect a new machine, start with [Add a remote host](/docs/get-started/add-a
 
 ## The navigation rail and the Hosts panel
 
-Down the left edge of the sidebar sits the **navigation rail**: **All** at the top, each host's mark in order, **Add host**, and at the foot the bell (**Notifications**), **Hosts**, the gear for **Settings**, **?**, and **»** (**Expand navigation rail**). Clicking **»** widens the rail so every host shows its full name (with its SSH destination underneath when you set an alias) and every foot control shows its label; your expanded or collapsed choice is shared across windows.
+Down the left edge of the sidebar sits the **navigation rail**: **All** at the top, each host's mark in order, **Add host**, and at the foot the bell (**Notifications**), a **Metered hosts** count whenever any Tensorlake sandboxes are running or may still be billing, **Hosts**, the gear for **Settings**, **?**, and **»** (**Expand navigation rail**). Clicking **»** widens the rail so every host shows its full name (with its SSH destination underneath when you set an alias) and every foot control shows its label; your expanded or collapsed choice is shared across windows.
 
 Click any host's mark on the rail to filter the [session list](/docs/using/session-list/) to that host, or click **All** to see every host's sessions again. Each host's mark shows its current state at a glance: a colored dot for connection state, an update badge when a remote host is behind your version, a ring while setup, update, or uninstall is running, an amber key when SSH sign-in is waiting or needed, and a warning mark if a setup or update failed while **Hosts** was closed. Hovering a mark shows the host's full name, destination, and state.
 
@@ -24,9 +24,9 @@ Click **Hosts** at the foot of the rail to swap the session list for host manage
   alt="The Hosts panel with a remote host's actions menu open, showing Settings, Retry, Update, Uninstall, and Remove."
 />
 
-When a host needs attention while you are looking at sessions, a compact attention list appears above the session list and stays pinned while you scroll. It surfaces SSH sign-in prompts, connection or credential problems, in-progress setup, updates, or uninstalls, and available updates, each with a direct action (**Answer**, **Sign in**, **Update**, or **Details** to jump straight to that host in **Hosts**). The attention list is also where problems appear for [sandbox sessions](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox) — sessions that run in a Tensorlake sandbox of their own, created from a recipe when the session starts — and [container sessions](/docs/agents/containerized-sessions/), which do not have icons on the navigation rail. You can dismiss optional update reminders with `×`; problems, running work, and required updates stay visible until resolved.
+When a host needs attention while you are looking at sessions, a compact attention list appears above the session list and stays pinned while you scroll. It surfaces SSH sign-in prompts, connection, credential, or tunnel problems, failed sandbox or container deletions (with the failure reason), in-progress setup, updates, or uninstalls, and available updates, each with a direct action (**Answer**, **Sign in**, **Update**, or **Details** to jump straight to that host in **Hosts**). Clicking **Details** on a connection failure opens **Hosts** with that host's last connection error already expanded — even while the global **Details** switch is off — and keeps it visible through retries with a **Copy** button. The attention list is also where problems appear for [sandbox sessions](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox) — sessions that run in a Tensorlake sandbox of their own, created from a recipe when the session starts — and [container sessions](/docs/agents/containerized-sessions/), which do not have icons on the navigation rail. You can dismiss optional update reminders with `×`; problems, running work, and required updates stay visible until resolved.
 
-In **Hosts**, toggle **Details** in the header to expand every host row and inspect its Farhelm version, session count, real destination behind an alias, and any error diagnostics or remedies.
+In **Hosts**, toggle **Details** in the header to expand every host row and inspect its Farhelm version, session count, real destination behind an alias, live outbound tunnel status, and any connection or credential-delivery diagnostics (with **Copy** on connection failures).
 
 <Screenshot
   name="manage-hosts/details"
@@ -39,23 +39,24 @@ Open **Settings** from any host's `⋯` menu — including your local host — t
 
 <Screenshot
   name="manage-hosts/host-settings"
-  alt="The Host settings dialog for a remote SSH host, showing the Connection, Appearance, Checkouts, and Permissions sections."
+  alt="The Host settings dialog for a remote SSH host, showing the left section sidebar and the Connection section."
 />
 
-Most changes save as soon as you make them. Two sections require clicking their own save button: **Checkouts** and (on SSH hosts) **Credentials**.
+Host settings opens one section at a time from its left sidebar: **Connection**, **Appearance**, **Checkouts**, and **Permissions**, plus **Credentials** and **Tunnels** on SSH hosts. Most switches save as soon as you change them. **Checkouts** — and on SSH hosts, **Credentials** and **Tunnels** — mark unsaved edits with a dot in the sidebar and save with **Discard** and **Save** in the dialog footer. Switching sections keeps unsaved drafts in place, and closing Host settings with unsaved changes (including an unsaved destination or alias in **Connection**) asks before discarding them.
 
 - **Connection**: On an SSH host, you can edit the SSH destination if a hostname or user changes without losing the host's sessions or settings, and toggle **Tailscale host** to resolve Tailscale node names and verify the host's SSH key through Tailscale instead of `~/.ssh/known_hosts`. (Tensorlake sandboxes cannot have their destination edited.) Every host, including your Mac, can be given an alias that replaces its destination everywhere except **Hosts** details.
 - **Appearance**: Pick from sixteen icons and seven identity colors (or the default foreground). The color tints the host's mark — and, if you enable **Color terminal frames by host** in [Settings](/docs/using/settings/), its terminal frames — and carries no status meaning.
 - **Checkouts**: Set a host-specific folder for new managed checkouts, overriding the default in **Settings → Checkouts**. Leave the field empty or click **Use default** to fall back to the global default. Changing this folder affects only new checkouts; existing checkouts stay where they are.
 - **Permissions**: All five switches start off, except **Start YOLO sessions without asking**, which starts on for new Tensorlake sandboxes and container hosts. Even with **Run farhelm commands without asking** enabled, agent requests to add, edit, or remove hosts still open an [approval dialog](/docs/using/approve-agent-requests/).
+- **Tunnels** *(SSH hosts)*: Forward ports on the SSH host's `127.0.0.1` to services reachable from your Mac (such as a local API proxy). While the host is connected, anyone on that machine can reach those ports.
 
-If an SSH destination answers as a different Farhelm installation than the one you registered — for instance, after wiping and reinstalling the machine or recycling an IP address — Farhelm stops and asks whether to adopt the new host or fix the destination rather than merging them silently. Adopting a new host resets all five permissions to asking and clears any SSH host credentials you assigned, because you have not approved that installation yet.
+If an SSH destination answers as a different Farhelm installation than the one you registered — for instance, after wiping and reinstalling the machine or recycling an IP address — Farhelm stops and asks whether to adopt the new host or fix the destination rather than merging them silently. Adopting a new host resets all five permissions to asking and clears any SSH host credentials and outbound tunnels you assigned, because you have not approved that installation yet.
 
 ### Choose credentials for an SSH host
 
-Below **Permissions**, an SSH host's settings dialog includes a **Credentials** section. You can assign a named GitHub token and choose **None** or **API endpoint** (a base URL plus an optional named endpoint token) for Claude Code and Codex, picking from the catalog you maintain in [Settings → Credentials](/docs/using/settings/).
+In the **Credentials** section of an SSH host's settings dialog, you can assign a named GitHub token and choose **None** or **API endpoint** (a base URL plus an optional named endpoint token) for Claude Code and Codex, picking from the catalog you maintain in [Settings → Credentials](/docs/using/settings/). If your endpoint does not require a token, leave the token set to **None**: Codex omits the `Authorization` header, while Claude Code sends `Authorization: Bearer farhelm-tokenless`, which the endpoint must ignore (if your gateway rejects that header, leave Claude Code set to **None**).
 
-Click **Save credentials** to save the whole section. If the host is connected, Farhelm pushes the updated credentials right away; if it is offline, Farhelm delivers them the next time it connects. Changes apply only to new sessions, restarts, and terminal tabs started afterwards — running processes keep the environment they started with.
+Click **Save** in the dialog footer to save the whole section. If the host is connected, Farhelm pushes the updated credentials right away; if it is offline, Farhelm delivers them the next time it connects. Changes apply only to new sessions, restarts, and terminal tabs started afterwards — running processes keep the environment they started with.
 
 Farhelm writes delivered values into private files inside the host's Farhelm state folder and reads them when starting processes. On an SSH host, Farhelm never edits your Git configuration or runs `gh auth setup-git` (so private HTTPS clones use `GH_TOKEN` when your host's Git is already configured to use `gh`), and it never stores or ships agent vendor OAuth logins. If a delivery fails, the host stays connected and shows **Credentials not delivered** in the attention list and **Hosts** details.
 
@@ -65,13 +66,37 @@ Removing a credential from Farhelm is best effort: if a host is offline or remov
 
 :::
 
+### Outbound tunnels for an SSH host
+
+In the **Tunnels** section of an SSH host's settings dialog (after **Credentials**), you can let programs on that SSH host connect to services reachable from your Mac — such as a local API proxy or internal tool.
+
+Click **Add tunnel** and fill in:
+
+- **Remote port**: the port listening on `127.0.0.1` on the SSH host.
+- **Host** and **Port**: the destination address and port as reached from your Mac.
+
+Click **Save** in the dialog footer to replace the host's tunnel list (saving an empty list removes all mappings). If the host is connected, saving a change reconnects it immediately without stopping running sessions; if it is offline, the new tunnels take effect the next time it connects. Because saving only stores the list, check **Hosts** details to see live tunnel status and active mappings — any binding that fails appears there and raises **Tunnels failed** in the attention list.
+
+:::caution[Shared host exposure]
+
+While the SSH host is connected, any program running on that machine — including programs run by other local accounts on a shared host — can connect to those `127.0.0.1` ports and reach the configured services on your Mac or local network. Binding to loopback restricts connections to that host, not to Farhelm sessions.
+
+:::
+
+These tunnels carry traffic from the SSH host back to your side, which makes them separate from two other features:
+
+- **[Remote localhost links](/docs/using/work-in-a-session/#open-a-remote-localhost-link)** go the other direction, opening a web server running on a remote host in your Mac's browser.
+- **[Recipe tunnels](/docs/using/tensorlake-sandboxes/#tunnels-to-your-side)** belong to sandboxes and containers. On a Linux SSH host that also runs [container sessions](/docs/agents/containerized-sessions/), SSH host tunnels apply only to the SSH host itself; each container still uses its own recipe's tunnels.
+
+Configuration exports in [Settings → Export & import](/docs/using/settings/#export--import) leave SSH host outbound tunnels out unless you explicitly check **Include SSH host outbound tunnels**.
+
 ## Update a host
 
-By default, **Update remote hosts automatically** is on in **Settings → Hosts** (alongside the switches for skipping host setup and removal confirmations). While Farhelm is open, the [helm](/docs/how-it-works/the-pieces/) updates remote hosts in the background as soon as they fall behind your version, one host at a time.
+By default, **Update remote hosts automatically** is on in **Settings → Hosts** (alongside the switches for skipping host setup and removal confirmations and the idle auto-suspend timer for Tensorlake sandboxes). While Farhelm is open, the [helm](/docs/how-it-works/the-pieces/) updates remote hosts in the background as soon as they fall behind your version, one host at a time.
 
 <Screenshot
   name="manage-hosts/app-settings"
-  alt="The Hosts section of app Settings, showing switches for automatic remote host updates, setting up new hosts without asking, and removing hosts without asking."
+  alt="The Hosts section of app Settings, showing switches for automatic remote host updates, setting up new hosts without asking, removing hosts without asking, and the idle auto-suspend timer for Tensorlake sandboxes."
 />
 
 If you turn automatic updates off, remote hosts stay where they are until you update them manually:
@@ -89,7 +114,7 @@ Update never downgrades a host. A remote host running a newer Farhelm version th
 
 When an SSH host asks for a password, key passphrase, verification code, unknown host-key confirmation, or a hardware security-key touch, Farhelm marks the host's rail icon with an amber key, plays a chime (configurable under **Settings → Notifications → SSH sign-in**), and puts a **Waiting for sign-in** row with **Answer** in the attention list.
 
-Click **Answer** — in the attention list, in **Hosts**, or on an unavailable session — to open the sign-in popover. Type your response (masked until you click **Show**) and press **Send** or Enter. Farhelm hands your answer directly to OpenSSH without storing or logging it. For a hardware security key, the popover shows the touch prompt and closes automatically once SSH receives the touch.
+Click **Answer** — in the attention list, in **Hosts**, or on an unavailable session — to open the sign-in popover. Type your response (masked until you click **Show**) and press **Send** or Enter. Farhelm hands your answer directly to OpenSSH without storing or logging it (if SSH itself prints your answer in an error message, that message can still appear locally in **Hosts**, so check before sharing copied errors). For a hardware security key, the popover shows the touch prompt and closes automatically once SSH receives the touch.
 
 If you cancel a sign-in prompt, let it expire (after two minutes), or enter the wrong credentials, Farhelm stops retrying on its own so it does not keep interrupting you — including after you restart Farhelm. The host shows **Sign-in needed** until you click **Sign in** or edit its connection settings. Ordinary network drops where no sign-in prompt was shown still reconnect automatically.
 

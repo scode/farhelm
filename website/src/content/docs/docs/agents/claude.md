@@ -1,6 +1,6 @@
 ---
 title: Claude
-description: Running Claude Code in Farhelm — sign-in, models, permissions, workspace trust, Restart, and quirks.
+description: Running Claude Code in Farhelm — sign-in, models, permissions, folder trust, Restart, and quirks.
 sidebar:
   order: 10
 ---
@@ -14,15 +14,18 @@ Install Claude Code (`claude`) on each host where you want to run it, and sign i
 If you use a Claude consumer subscription, Farhelm leaves your sign-in alone and does not modify or proxy it.
 
 If you configure an API endpoint for Claude on a remote host or sandbox in Farhelm, Farhelm passes that endpoint to the
-session. Otherwise Claude uses whatever login or configuration already lives on that host. Keep `claude` reasonably
-current; Farhelm does not install or manage Claude versions.
+session. If you configure an endpoint without a token (token set to **None**), Farhelm sends
+`Authorization: Bearer farhelm-tokenless`, which the endpoint must ignore (if your gateway rejects that header, leave
+Claude set to **None** in Farhelm and configure it on the host instead). Otherwise Claude uses whatever login or
+configuration already lives on that host. Keep `claude` reasonably current; Farhelm does not install or manage Claude
+versions.
 
 ## Models, effort, and permissions
 
 In the [session launcher](/docs/using/start-a-session/), pick **Claude Code** (or type a Claude model or family name
-such as `fable` into the model field). **Model** and **Effort** (`low`, `medium`, `high`, `xhigh`, `max`) are both
-optional — leave either blank to use Claude's own default, or type a custom model ID if a newer model is not in the list
-yet.
+such as `opus`, `sonnet`, or `fable` — the launcher suggests Claude Opus 5.6, Sonnet 5.6, and Fable 5.2, with Fable 5
+under **Older models**). **Model** and **Effort** (`low`, `medium`, `high`, `xhigh`, `max`) are both optional — leave
+either blank to use Claude's own default, or type a custom model ID if a newer model is not in the list yet.
 
 Claude offers three [permission modes](/docs/agents/#permission-modes):
 
@@ -37,12 +40,12 @@ You can also [supply the first message](/docs/using/start-a-session/#supply-the-
 enter a conversation ID to
 [continue a conversation you know](/docs/using/start-a-session/#continue-a-conversation-you-know).
 
-## Workspace trust
+## Folder trust
 
 On your Mac and remote SSH hosts, Claude asks whether you trust a folder the first time it opens there. While that
 question is on screen and Farhelm's trust switch is off, Farhelm shows a hint above the terminal pointing to
-**Settings** → **Agents** → **Claude Code**. See [Workspace trust](/docs/using/start-a-session/#workspace-trust) for how
-trust behaves across hosts and sandboxes.
+**Settings** → **Agents** → **Claude Code**. See [Folder trust](/docs/using/start-a-session/#folder-trust) for how trust
+behaves across hosts and sandboxes.
 
 The **Answer Claude's "trust this folder?"** switch is off by default for two reasons:
 
@@ -61,8 +64,8 @@ to stop working or collide with Claude's own writes.
 :::
 
 When Farhelm adds trust on the first launch in a new managed checkout, it tries to remove that trust entry when the
-checkout is archived. In a folder you picked yourself, the trust entry stays after the session ends. In a sandbox
-session or container session, workspace trust is set up automatically.
+checkout is trashed. In a folder you picked yourself, the trust entry stays after the session ends. In a sandbox session
+or container session, folder trust is set up automatically.
 
 If an [agent wrapper](/docs/agents/agent-wrappers/) points Claude at a different config file, Farhelm's edit may not
 reach that file and Claude may still ask.

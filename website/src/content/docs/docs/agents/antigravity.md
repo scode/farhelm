@@ -1,6 +1,6 @@
 ---
 title: Antigravity
-description: Run the Antigravity CLI in Farhelm, set up workspace trust and Restart hooks, or try experimental Antigravity (ACP).
+description: Run the Antigravity CLI in Farhelm, set up folder trust and Restart hooks, or try experimental Antigravity (ACP).
 sidebar:
   order: 10
 ---
@@ -33,7 +33,7 @@ For [permission modes](/docs/agents/#permission-modes), Antigravity offers three
 Initial prompts work for both fresh starts and named conversations (passed via `--prompt-interactive`), and you can
 prefix any launch with an [agent wrapper](/docs/agents/agent-wrappers/).
 
-## Workspace trust
+## Folder trust
 
 When Antigravity opens a folder it has not seen before, it asks whether to trust it. While that prompt is on screen,
 Farhelm marks the session **waiting** in the [session list](/docs/using/session-list/) and shows a hint bar above the
@@ -94,7 +94,7 @@ first, and `--limit 0` shows all of them.
 
 ## Gotchas and quirks
 
-- **Approval prompts do not trigger Waiting**: Aside from Antigravity's workspace trust question, Farhelm only tells
+- **Approval prompts do not trigger Waiting**: Aside from Antigravity's folder-trust question, Farhelm only tells
   **running** from **idle** by watching terminal output. Antigravity's own tool-approval prompts show as **running** or
   **idle**, never **waiting**, so waiting notifications will not fire for them. If you need accurate **waiting**
   detection on approvals, try [Antigravity (ACP)](#antigravity-acp) below.
@@ -126,10 +126,12 @@ follows your shared terminal text size.
 Here is what works differently from standard Antigravity:
 
 - **Exact waiting status and inline approvals**: When Antigravity asks permission to run a command or edit a file,
-  Farhelm pins the permission prompt directly above the editor showing the full command, path, or diff, and marks the
-  session **waiting** until you answer. You can click an option, use arrow keys and `Enter` when the editor is empty, or
-  press `Option+1`, `Option+2`, and so on even while you have a draft typed.
-- **No hook or workspace-trust setup**: Conversation tracking, **Restart**, and Farhelm's agent instructions (including
+  Farhelm pins the permission prompt directly above the editor — keeping your draft visible alongside it — showing the
+  full command, path, or diff, and marks the session **waiting** until you answer. You can click an option, use arrow
+  keys and `Enter` when the editor has no text or attachments, or press `Option+1`, `Option+2`, and so on even while you
+  have a draft typed. If an option is partly out of view, the first press scrolls to it and a second press sends your
+  answer.
+- **No hook or folder-trust setup**: Conversation tracking, **Restart**, and Farhelm's agent instructions (including
   blocked-agent notifications when enabled in Settings) all travel over the protocol. Nothing is written to
   `~/.gemini/config/plugins/farhelm/`, and **Settings → Agents → Antigravity (ACP)** needs no setup switches.
 - **Collapsible transcript, links, and attachments**: Replies render as styled monospace markdown, and tool calls and
@@ -137,11 +139,14 @@ Here is what works differently from standard Antigravity:
   just like in a terminal, including `Cmd-click` localhost tunneling on remote hosts (see
   [Work in a session](/docs/using/work-in-a-session/)). Pasting or dropping files and screenshots — or pressing
   `Cmd+Shift+V` to upload clipboard text as a file — attaches them as removable chips on your next prompt.
-- **Slash commands**: Type `/` at the start of a single-line prompt to open the command menu. Farhelm's built-in
+- **Slash commands**: Type `/` at the start of a single-line prompt to open the command menu. **Farhelm**'s built-in
   commands appear first — `/clear` (starts a fresh conversation when the agent is idle and ready, discarding any queued
-  prompts), `/model`, and `/effort` — followed by commands advertised by Antigravity, each labeled by origin. Changes
-  made with `/model` or `/effort` last until the agent stops and carry across `/clear`, while **Restart** returns to the
-  launch's model and effort. Any unrecognized `/command` is sent as a normal prompt.
+  prompts), `/model`, and `/effort` — followed by commands advertised by **Antigravity (ACP)**, each with its mark and
+  origin label (if both define the same name such as `/clear`, typing it and pressing `Enter` runs Farhelm's unless you
+  pick or `Tab`-complete the agent's row). Accepted `/model` and `/effort` choices persist across `/clear` and plain
+  **Restart** (even after a host reboot) while the new or restarted conversation still offers them; **Restart with…**
+  opens on the launch settings and clears saved mid-session choices on submit, while the session row and details bar
+  continue showing the original launch settings. Any unrecognized `/command` is sent as a normal prompt.
 - **Mid-turn prompts and host-side prompt queue**: Press `Enter` to send a prompt (`Shift+Enter` adds a new line). If
   you send a prompt while Antigravity is mid-turn, Farhelm hands it straight to Antigravity and ends the open turn as
   finished — any commands the agent left running keep going into the new turn, and cancelling with `Esc` or `Ctrl+C`
@@ -158,6 +163,25 @@ transcript in memory up to a fixed limit — very long sessions can trim older o
 dropped, and the transcript does not survive a host reboot. When the agent exits or is stopped, the transcript stays
 viewable and a status line replaces the prompt editor.
 
+### Transcript layout and timing
+
+- **Current operation header**: While a turn runs, the sticky header at the top of the transcript shows what is
+  happening on one line — `waiting for your answer` for a pending permission request, the latest unfinished tool call
+  (with `(+N more)` when several are open), `thinking`, or `working` — alongside elapsed turn time and plan progress.
+- **Grouped reads and expandable previews**: Two or more adjacent completed reads and searches in the same turn collapse
+  into a single grouped row; click to open the individual drawers. Open tool, edit, and thought drawers show a 12-line
+  preview with a `… N more lines` toggle to expand or fold the full retained body. Running, failed, and cancelled
+  commands stay open by default, while completed reads, searches, and commands with confirmed success fold to their
+  summary line.
+- **Reply ages and elapsed durations**: Completed replies show how long ago they arrived (hover for the exact local
+  time), and turns, individual tool calls (including inside expanded groups), and permission waits show live and frozen
+  elapsed durations (`m:ss` or `h:mm:ss`). Times are left blank when Farhelm lacks live observations, such as replies
+  loaded from earlier conversations or across output gaps.
+- **Prompt history and uploads**: Walking prompt history with `Up` and `Down` saves an unsent draft in history if you
+  leave the walk another way (such as sending or editing a recalled prompt), pasting prefers copied files or images over
+  accompanying text, and upload progress or errors appear in their own scrollable row between the transcript and the
+  prompt editor rather than covering recent replies.
+
 ### Start an Antigravity (ACP) session
 
 In the [session launcher](/docs/using/start-a-session/), pick **Antigravity (ACP)** (marked with an **Experimental**
@@ -165,8 +189,9 @@ badge). Typing a Gemini model name such as `neon` without picking an agent still
 select **Antigravity (ACP)** explicitly when you want ACP mode.
 
 Antigravity (ACP) shares the same Gemini models and reasoning efforts as standard Antigravity, applied over the protocol
-rather than as command-line flags. Permission modes are **Guarded** (default, applied over the protocol) and **YOLO**
-(`--dangerously-skip-permissions`). There is no **Custom** permission-flags mode, though
+rather than as command-line flags. Permission modes are **Guarded** (default, applied over the protocol — Antigravity
+must confirm an asking mode through its ACP configuration options on launch and `/clear`, or the session stops before
+sending prompts) and **YOLO** (`--dangerously-skip-permissions`). There is no **Custom** permission-flags mode, though
 [agent wrappers](/docs/agents/agent-wrappers/) are supported.
 
 Initial prompts become the session's first protocol turn, and pasting a [conversation ID](#find-a-conversation-id) opens

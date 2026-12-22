@@ -26,8 +26,8 @@ Open the [session launcher](/docs/using/start-a-session/#choose-the-agent-and-ho
 ## Approving project resources
 
 Pi's **YOLO** label covers tool actions, not project-level settings and extensions in the folder you open. Those are
-controlled separately by the **Approve Pi project resources** switch in **Settings → Pi** (see
-[Workspace trust](/docs/using/start-a-session/#workspace-trust)).
+controlled separately by the **Approve Pi project resources** switch in **Settings → Agents → Pi** (see
+[Folder trust](/docs/using/start-a-session/#folder-trust)).
 
 On local and remote hosts, the switch is off by default (`--no-approve`). Turning it on passes `--approve` on new
 launches so Pi loads the folder's project settings and extensions without prompting, while leaving Pi's own saved

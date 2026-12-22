@@ -100,11 +100,12 @@ def host_menu(bridge):
 
 
 def host_settings(bridge):
-    """Open the remote host's settings from its menu and scroll its Permissions section into view."""
+    """Open the remote host's settings from its menu and switch to its Permissions section."""
     host_menu(bridge)
     bridge.click("id:host-menu-settings")
+    bridge.wait("id:host-settings-section-permissions")
+    bridge.click("id:host-settings-section-permissions")
     bridge.wait("id:host-yolo-without-asking")
-    bridge.scroll_into_view("id:host-settings-permissions")
 
 
 # --- Shots, in page order --------------------------------------------------------------------------------------------
@@ -215,7 +216,7 @@ SHOTS = [
                     side="left", dy=75),
         ],
         max_width=900,
-        max_height=425,
+        max_height=520,
     ),
     Shot(
         "search-name",
@@ -272,10 +273,9 @@ SHOTS = [
     Shot(
         "host-yolo-setting",
         host_settings,
-        ["id:host-settings-permissions"],
-        # The capture's own search finds no spot clear of hover reactions in the settings dialog. The section's middle
-        # falls among its switches' explanations, which have none.
-        park="id:host-settings-permissions",
+        ["id:host-settings-sections", "id:host-settings-permissions"],
+        # Rest on the section heading so the pointer stays clear of hover reactions across the switches and sidebar.
+        park="id:host-settings-heading",
         annotations=[
             Highlight("id:host-yolo-without-asking", pad=4),
             # Right of the switch, which sits at the dialog's right edge, so the setting's own words stay readable.

@@ -32,9 +32,9 @@ oldest stays expanded and the rest sit as clickable headers underneath with a co
 
 Every approval dialog shows who asked (the host, session title, and session ID), the action, and what it targets: the
 destination host, folder or [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout), agent or
-command, permissions and [workspace trust](/docs/using/start-a-session/#workspace-trust) chips, any initial prompt, or
-the full launch template being written. Values the agent supplied — titles, paths, commands, prompts, URLs — are shown
-as labelled data rather than woven into Farhelm's own sentences, so an agent cannot disguise its input as Farhelm's
+command, permissions and [folder trust](/docs/using/start-a-session/#folder-trust) chips, any initial prompt, or the
+full launch template being written. Values the agent supplied — titles, paths, commands, prompts, URLs — are shown as
+labelled data rather than woven into Farhelm's own sentences, so an agent cannot disguise its input as Farhelm's
 wording.
 
 While a request waits:

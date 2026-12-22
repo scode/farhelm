@@ -20,8 +20,8 @@ share a folder, or when you run `/clear` or `/new` inside an agent.
 Instead of guessing, Farhelm hooks into the agent so the agent reports its own conversation back to the supervisor
 whenever it starts or switches conversations. On supported agents, the start hook also gives the agent a one-line
 pointer saying that `$farhelm <request>` means to use the `farhelm agent` CLI (plus the blocked-agent instruction if you
-turned on **Ask agents to notify when blocked** in Settings). Full CLI instructions are only printed when an agent
-actually runs `farhelm agent instructions`.
+turned on **Ask agents to notify when blocked** in Settings, which yields if you ask the agent in conversation not to
+notify you). Full CLI instructions are only printed when an agent actually runs `farhelm agent instructions`.
 
 ## How each agent is wired up
 

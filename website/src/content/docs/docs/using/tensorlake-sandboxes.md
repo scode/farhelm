@@ -68,11 +68,13 @@ compatible bases, [container sessions](/docs/agents/containerized-sessions/) on 
 
 A recipe name uses lowercase letters, digits, and hyphens (up to 32 characters, starting with a letter and not ending
 with a hyphen) and cannot be renamed later; to rename one, create a new recipe. You cannot delete a recipe while a host
-still uses it.
+still uses it; if deleting a recipe leaves cleanup unfinished, the recipe stays listed naming the providers that still
+need cleanup.
 
 Each recipe holds:
 
-- **Size (Tensorlake sandboxes only):** whole-number CPUs, memory (GB), and disk (GB). Changing size affects only
+- **Size (Tensorlake-capable bases only):** whole-number CPUs, memory (GB), and disk (GB). Container-only recipes do not
+  ask for a size; switching back to a Tensorlake-capable base restores any saved size. Changing size affects only
   sandboxes created afterwards.
 - **Software:** a base plus optional Ubuntu `apt` packages (one per line). When Farhelm builds a snapshot, it installs
   your listed packages along with Claude Code, Codex (using their official installers), and the `gh` CLI.
@@ -96,10 +98,12 @@ subscription with Claude Code or Codex, leave that agent set to **None** and sig
 carry your own setup in a custom base).
 
 If you route Claude Code or Codex through an API endpoint or gateway, switch the agent to **API endpoint**, enter the
-base URL, and optionally choose a saved API endpoint token from **Settings → Credentials** (leave the token set to
-**None** if your gateway does not require one). Farhelm passes the endpoint settings to sessions it launches and
-restarts — and for Claude Code, to terminal tabs as well (for Codex, commands you type manually in a terminal tab use
-your shell's own Codex configuration).
+base URL, and optionally choose a saved API endpoint token from **Settings → Credentials**. If your gateway does not
+require a token, leave the token set to **None**: Codex omits the `Authorization` header, while Claude Code sends
+`Authorization: Bearer farhelm-tokenless`, which the endpoint must ignore (if your gateway rejects that header, leave
+Claude Code set to **None** and configure it in your base image). Farhelm passes the endpoint settings to sessions it
+launches and restarts — and for Claude Code, to terminal tabs as well (for Codex, commands you type manually in a
+terminal tab use your shell's own Codex configuration).
 
 Avoid mixing Farhelm-managed endpoint credentials with credentials already baked into a custom base for the same agent;
 Farhelm does not reconcile the two. If your gateway requires extra HTTP headers beyond a bearer token, leave the agent
@@ -130,16 +134,17 @@ session in your browser, Cmd-click its localhost link in the session terminal or
 Saving a recipe never starts a snapshot build automatically, because builds spin up a temporary Tensorlake sandbox
 (`farhelm-build-...`) and bill while they run.
 
-In **Settings → Recipes**, click **Build snapshot** on a Tensorlake-compatible recipe (or **Rebuild snapshot** once it
-has one, or **Retry** after a failed or interrupted build). Farhelm boots a builder sandbox from your base, verifies the
-base requirements, installs your Ubuntu packages, Claude Code, Codex, and `gh`, takes a filesystem snapshot, and
-terminates the builder.
+In **Settings → Recipes**, each recipe lists your **Tensorlake** account and each eligible container host separately so
+you can see where the recipe is ready, what is blocking it elsewhere, and where cleanup is pending. Click **Build
+snapshot** on a Tensorlake-compatible recipe (or **Rebuild snapshot** once it has one, or **Retry** after a failed or
+interrupted build). Farhelm boots a builder sandbox from your base, verifies the base requirements, installs your Ubuntu
+packages, Claude Code, Codex, and `gh`, takes a filesystem snapshot, and terminates the builder.
 
-Editing a recipe's base or packages does not rebuild on its own — the recipe row warns when the snapshot is out of date,
-or when the recipe's disk size is now smaller than the built snapshot (which prevents new sandboxes from starting).
-Rebuilding replaces the recorded snapshot only after the new build completes, then deletes the old snapshot; sandboxes
-already running from the old snapshot keep running. If a build fails, the previous snapshot stays in use and Farhelm
-cleans up the builder.
+Editing a recipe's base or packages does not rebuild on its own — the recipe's **Tensorlake** row warns when the
+snapshot is out of date, or when the recipe's disk size is now smaller than the built snapshot (which prevents new
+sandboxes from starting). Rebuilding replaces the recorded snapshot only after the new build completes, then deletes the
+old snapshot; sandboxes already running from the old snapshot keep running. If a build fails, the previous snapshot
+stays in use and Farhelm cleans up the builder.
 
 **First-use preparation:** The first time you create a host or launch a sandbox session from a built snapshot, Farhelm
 runs a short **Prepare snapshot** step that installs the [supervisor](/docs/how-it-works/the-pieces/) so new sandboxes
@@ -180,19 +185,20 @@ delete that newly created sandbox and its snapshots automatically (see
 A few things work differently for sandbox sessions than for other hosts:
 
 - **Out of the navigation rail:** A sandbox session's host gets no permanent icon in the navigation rail. Its sessions
-  appear under **All**, labeled `<recipe> sandbox`, and you can inspect diagnostics or run updates from **Hosts**.
+  appear under **All**, labeled `<recipe> sandbox`, and in **Hosts** and the sidebar attention list it appears as
+  `<recipe> sandbox · <suffix>` unless you set an alias (**Details** still shows the full resource name).
 - **Home folder by default:** Unless you use a managed checkout, the session starts in the sandbox's home folder; you
   cannot browse or pick another folder before the sandbox exists.
-- **30-minute idle timeout:** Sandbox sessions always use a fixed 30-minute Tensorlake idle timeout. An active
-  connection from your helm counts as activity, so the timer runs once the helm disconnects (such as when your Mac
-  sleeps or Farhelm quits).
+- **Idle suspension:** While connected, Farhelm automatically suspends idle Tensorlake sandboxes after 30 minutes by
+  default (adjustable or off in **Settings → Hosts**). Once your helm disconnects (such as when your Mac sleeps or
+  Farhelm quits), Tensorlake's fixed 30-minute idle timeout still suspends the sandbox even if Farhelm's timer is off.
 - **Session actions:** **Restart** and **Replace** stay inside the existing sandbox and keep its files. **Clone**,
   pressing **+** (New session) while viewing a sandbox session, recent setups, and
   [launch templates](/docs/using/launch-templates/) targeting a recipe all create a fresh sandbox from the recipe rather
   than copying the old sandbox's disk.
-- **YOLO and workspace trust:** New sandbox hosts allow YOLO launches without asking (see
-  [Confirm a YOLO launch](/docs/using/start-a-session/#confirm-a-yolo-launch)), and setup seeds Claude Code's workspace
-  trust for the sandbox home folder (see [Workspace trust](/docs/using/start-a-session/#workspace-trust)).
+- **YOLO and folder trust:** New sandbox hosts allow YOLO launches without asking (see
+  [Confirm a YOLO launch](/docs/using/start-a-session/#confirm-a-yolo-launch)), and setup seeds Claude Code's folder
+  trust for the sandbox home folder (see [Folder trust](/docs/using/start-a-session/#folder-trust)).
 - **Agent confinement:** An agent inside a sandbox session can use `farhelm agent` commands only within its own sandbox
   — it cannot list or target other hosts, change templates or hosts, or create another sandbox. An agent on another host
   can request a new sandbox session with `farhelm agent create --recipe <name>`, which always prompts you with an
@@ -215,32 +221,73 @@ discards that session's checkout unless another session still shares it.
 Suspending a Tensorlake sandbox freezes its running processes and preserves its files so CPU and memory billing stops
 while you are away. Snapshot storage still bills while the sandbox is suspended.
 
-Farhelm never suspends a sandbox automatically and never resumes one on its own — if Tensorlake's idle timeout suspends
-a sandbox while your Mac is asleep, Farhelm shows it as **Suspended** when you come back and waits for you to resume it.
+While connected, Farhelm automatically suspends idle Tensorlake sandboxes (both Tensorlake sandbox hosts and sandbox
+sessions) after **30 minutes** by default; you can adjust the delay or turn it off under **Auto-suspend idle Tensorlake
+sandboxes** in **Settings → Hosts**. Waiting agents count as idle, typing in any terminal (including extra shell tabs)
+resets the timer, and background or foreground commands in extra shell tabs do not keep the sandbox awake (they pause
+until you **Resume**). Once Farhelm disconnects, Tensorlake's own idle timeout still applies even if Farhelm's timer is
+off. Farhelm never resumes a sandbox on its own — if a sandbox suspends while you are away, Farhelm shows it as
+**Suspended** (with the time and reason when known) and waits for you to resume it.
 
 To suspend a sandbox:
 
 - For a Tensorlake sandbox host, open **Hosts** and choose **Suspend**.
-- For a sandbox session, click **Suspend** in the session toolbar (left of **Stop**) or choose **Suspend** from the
-  session row menu.
+- For a sandbox session, click **Suspend** in the session toolbar (left of **Stop and suspend**) or choose **Suspend**
+  from the session row menu.
 
 If any session on the sandbox is working, or Farhelm cannot verify that every session there is idle, it asks for
-confirmation before suspending.
+confirmation before suspending. While suspension is in progress, **Hosts** shows **Suspending…** until Tensorlake
+confirms the sandbox is suspended, and Farhelm will not launch a new session into it until suspension finishes.
 
-:::note[Stop does not stop billing]
+:::note[Stop and suspend on sandbox sessions]
 
-Plain **Stop** ends the agent and its terminal tabs, but leaves the sandbox running and billing. In a sandbox session,
-**Stop**'s confirmation offers **Stop and suspend**, and the session row menu always offers **Stop and suspend** (even
-when ordinary session confirmations are skipped). It waits for the session to stop cleanly before suspending the
-sandbox.
+For a sandbox session, **Stop and suspend** replaces plain **Stop** in both the session toolbar and the session row menu
+so stopping an agent does not leave its sandbox running and billing. It stops the session cleanly before suspending the
+sandbox, freezing any other sessions in that sandbox until you **Resume** (if Stop fails, the sandbox stays up). On a
+standalone Tensorlake sandbox host, plain **Stop** still ends only the agent and leaves the sandbox running and billing.
 
 :::
 
 To resume a suspended sandbox, click **Resume** in **Hosts**, on the suspended session view, or in the session row menu.
 For a Tensorlake sandbox host, starting or restarting a session on it from the session launcher also resumes the sandbox
-and waits for it to reconnect before launching. While a sandbox is suspended, **Stop**, **Restart**, and **Replace** are
-disabled, while **Clone** (which starts a fresh sandbox) and **Delete** remain available. See
-[What survives what](/docs/how-it-works/what-survives-what/) for how sessions behave across disconnects and restarts.
+and waits for it to reconnect before launching. While a sandbox is suspended, **Stop** (or **Stop and suspend**),
+**Restart**, and **Replace** are disabled, while **Clone** (which starts a fresh sandbox) and **Delete** remain
+available. See [What survives what](/docs/how-it-works/what-survives-what/) for how sessions behave across disconnects
+and restarts.
+
+### Track running sandboxes in the sidebar
+
+Whenever one or more Tensorlake sandboxes in your Hosts list are running — or may still be billing because Farhelm
+cannot confirm they are suspended — a **Metered hosts** counter appears near the foot of the navigation rail (between
+**Notifications** and **Hosts**). It hides itself when the count is zero.
+
+The counter includes both standalone Tensorlake sandbox hosts and sandbox sessions, even when a host has disconnected (a
+dropped connection never proves billing stopped). It turns amber when any counted sandbox has an uncertain state, has a
+failed deletion, or is connected with zero sessions. Hover the button for a breakdown (including why it is amber, or if
+the host list failed to refresh), and click it to jump straight to the first counted sandbox in **Hosts** without
+changing your session filter.
+
+This count tracks only sandboxes registered on this helm. It does not include unowned sandboxes in your Tensorlake
+account (check [Sandboxes not on this helm](#sandboxes-not-on-this-helm) below) or snapshot storage charges on suspended
+sandboxes.
+
+### Suspend, stop, or resume several sessions at once
+
+You can [mark several sessions](/docs/using/session-list/#mark-several-sessions) in the session list to act on their
+sandboxes together from the bulk bar or combined context menu, grouped per sandbox:
+
+- **Stop and suspend** stops the marked sessions on each sandbox first and then suspends that sandbox, freezing any
+  unmarked sessions on the same sandbox (even without asking when the host is quiet). If a Stop fails or leaves cleanup
+  unfinished, that sandbox stays running while other sandboxes proceed.
+- **Suspend** freezes the marked sessions' sandboxes without stopping their agents.
+- **Resume** wakes suspended sandboxes without asking.
+- Plain bulk **Stop** skips sandbox sessions (leaving them marked) and sessions whose host details cannot be verified,
+  while still stopping sessions on standalone Tensorlake sandbox hosts without suspending them. Marking only sandbox or
+  retired sessions hides plain **Stop** altogether, and while the host list cannot be read, bulk **Stop** is disabled
+  for all hosts.
+
+See [Acting on several sessions at once](/docs/using/stop-restart-resume/#acting-on-several-sessions-at-once) for how
+bulk actions interact with other session types.
 
 ## Delete a sandbox
 
@@ -270,8 +317,8 @@ sessions remain:
 If the sandbox is suspended or unreachable when you delete the session, Farhelm cannot ask its supervisor whether other
 sessions exist there. It offers **Delete session and sandbox**, with a warning that it destroys everything in the
 sandbox immediately, or you can resume the sandbox first so Farhelm can delete only that session. If sandbox cleanup
-fails partway through, the sandbox stays visible in **Hosts** and the sidebar attention area with the error and
-**Retry**.
+fails partway through, the sandbox stays visible in **Hosts** with the error and **Retry**, and in the sidebar attention
+list under **Delete failed** with the failure reason and **Details** (which opens **Hosts**).
 
 ## Sandboxes not on this helm
 

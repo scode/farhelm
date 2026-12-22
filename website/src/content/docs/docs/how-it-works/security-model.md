@@ -16,24 +16,24 @@ This page is planned but not written yet. The text below says what it will cover
 
 What Farhelm exposes and trusts: SSH for reaching hosts; the app's window, which reaches the helm built into it over
 loopback only, with a credential made fresh at each launch; a helm that refuses any request a page in your browser
-sends; and no Farhelm relay or account. Adding an ordinary SSH host needs no root;
+sends; and no Farhelm relay or account. Adding an SSH host needs no root;
 [Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/) use passwordless sudo to prepare user services and need a
 Tensorlake account. Also how much the helm is trusted with on each host, since it can run commands there, and what an
 agent on one host can do to sessions on others through Farhelm, with your approval or a host's **Run farhelm commands
 without asking**. The narrower **Manage sessions on this host without asking** covers session actions only on that same
 host, including a copy's source; it grants no authority over other hosts or templates. Both choices still need Farhelm
-to be open, because the helm, the program that shows your hosts' sessions and serves the UI, runs inside the app
-([The pieces](/docs/how-it-works/the-pieces/)). Host changes (adding, editing or removing a host) always need your
-approval ([Approve what agents do](/docs/using/approve-agent-requests/)). The SSH prerequisite for adding a host is in
-[Add a remote host](/docs/get-started/add-a-remote-host/). It will also cover
+to be open, because the [helm](/docs/how-it-works/the-pieces/) runs inside the app. Host changes (adding, editing or
+removing a host) always need your approval ([Approve what agents do](/docs/using/approve-agent-requests/)). The SSH
+prerequisite for adding a host is in [Add a remote host](/docs/get-started/add-a-remote-host/). It will also cover
 [SSH sign-in](/docs/using/manage-hosts/#sign-in-to-a-host): answers you type go straight to SSH and are never stored or
-logged. That a host's memory of which Farhelm manages it guards against connecting two Farhelms by accident, not against
-your own programs on that machine. And that Farhelm trusts your own configuration, such as your `PATH`, your SSH
-destinations and the flags in your custom commands. It will also cover the connections that leave your machines: setting
-up or updating a host, including the automatic remote host updates that are on by default, downloads Farhelm's release
-files from get.farhelm.io, which hands them over from GitHub, feedback you choose to send goes over HTTPS to a feedback
-service the project runs ([Send feedback](/docs/using/send-feedback/)), and the Farhelm app on your Mac checks
-get.farhelm.io for new releases and downloads them, checking each one's signature, by itself unless you turn that off
+logged (though if SSH itself prints an answer in its error text, that message can appear locally in **Hosts**). That a
+host's memory of which Farhelm manages it guards against connecting two Farhelms by accident, not against your own
+programs on that machine. And that Farhelm trusts your own configuration, such as your `PATH`, your SSH destinations and
+the flags in your custom commands. It will also cover the connections that leave your machines: setting up or updating a
+host, including the automatic remote host updates that are on by default, downloads Farhelm's release files from
+get.farhelm.io, which hands them over from GitHub, feedback you choose to send goes over HTTPS to a feedback service the
+project runs ([Send feedback](/docs/using/send-feedback/)), and the Farhelm app on your Mac checks get.farhelm.io for
+new releases and downloads them, checking each one's signature, by itself unless you turn that off
 ([Update or uninstall Farhelm](/docs/using/update-and-uninstall/)). The app also checks get.farhelm.io for announcements
 from the Farhelm project when it starts and every 12 hours, shows only ones signed by the project, and sends no account,
 version or machine details with the request; **Check for announcements** in
@@ -42,16 +42,16 @@ version or machine details with the request; **Check for announcements** in
 the ntfy server you chose, where anyone who knows the topic can read them. An alert that an agent is blocked also
 carries the reason the agent gave, in its own words, which may include file paths, commands or anything else it wrote.
 And downloading a file from a session's terminal: the helm can read any file the session's account can read on that
-host. Cmd-click (Ctrl-click on Linux) also opens the saved copy in its default app for Markdown, text and JSON files and
-common image types by default. [**File types to open with Cmd-click**](/docs/using/session-list/#terminal-links)
-(Ctrl-click on Linux) in Settings → Terminal can allow any file type you add, including one that may run code in its
-default app, and warns beside each type Farhelm does not recognize as safe. An opened HTML-like page can run browser
-scripts and send requests to services on your computer, including localhost on other ports. Plain clicks only download;
-check the disclosed host and path first ([Work in a session](/docs/using/work-in-a-session/#copy-paste-and-links)). And
-opening links: with your approval, or a host's link permission, an agent on that host can make your browser open a web
-address, and the local-network permission lets it reach addresses on your own machine and network without asking. The
-Mac app's optional localhost tunnels also let you open a remote development server as a local page, after accepting a
-separate warning about cookies, local-network access and other programs using the tunnel
+host. `Cmd`-click also opens the saved copy in its default app for Markdown, text and JSON files and common image types
+by default. [**File types to open with Cmd-click**](/docs/using/session-list/#terminal-links) in Settings → Terminal can
+allow any file type you add, including one that may run code in its default app, and warns beside each type Farhelm does
+not recognize as safe. An opened HTML-like page can run browser scripts and send requests to services on your computer,
+including localhost on other ports. Plain clicks only download; check the disclosed host and path first
+([Work in a session](/docs/using/work-in-a-session/#copy-paste-and-links)). And opening links: with your approval, or a
+host's link permission, an agent on that host can make your browser open a web address, and the local-network permission
+lets it reach addresses on your own machine and network without asking. Farhelm's optional localhost tunnels also let
+you open a remote development server as a local page, after accepting a separate warning about cookies, local-network
+access and other programs using the tunnel
 ([Open a remote localhost link](/docs/using/work-in-a-session/#open-a-remote-localhost-link)). It will also cover
 [container session containment](/docs/agents/containerized-sessions/#proxies-and-containment). The checkout and selected
 credentials live inside, with the host's home and checkout kept outside. Rootless Podman supplies containment. Farhelm
@@ -64,12 +64,17 @@ agent's replies and changes as well as in its approval requests; a copy holds wh
 agent no terminal and no file reading or writing through the protocol: the agent runs commands and edits files with its
 own tools under your account on the host, as it would in a terminal, and Farhelm adds no access of its own.
 
-It will also cover Tensorlake's API, which the helm calls over HTTPS with your saved API key, Farhelm's own SSH key for
-those sandboxes, and the API key, GitHub tokens and agent endpoint tokens stored unencrypted on the helm's machine. It
-will also cover the [configuration export](/docs/using/settings/#export--import), which leaves those secrets out unless
-you check **Include credentials (unencrypted)** and then holds them in plain text, so such a file needs the same care as
-the secrets themselves and should be deleted once imported. Farhelm never stores Claude Code or Codex subscription
-logins or sends them to your hosts; the only agent credentials it supplies are API endpoints. A recipe's
-[tunnels to your side](/docs/using/tensorlake-sandboxes/#tunnels-to-your-side) let anything in the sandbox or container
-reach the configured services through the helm's machine. These tunnels use the host's existing connection, including
-your SSH configuration and **ProxyJump**.
+It will also cover Tensorlake's API, which the helm calls over HTTPS with your saved API key (including automatic status
+checks and idle auto-suspension for registered sandboxes), Farhelm's own SSH key for those sandboxes, and the API key,
+GitHub tokens and agent endpoint tokens stored unencrypted on the helm's machine. It will also cover the
+[configuration export](/docs/using/settings/#export--import), which leaves secrets out unless you check **Include
+credentials (unencrypted)** (in which case it holds them in plain text and should be deleted once imported), leaves SSH
+host outbound tunnels out unless you check **Include SSH host outbound tunnels**, and leaves your pinned microphone
+choice local. Farhelm never stores Claude Code or Codex subscription logins or sends them to your hosts; the only agent
+credentials it supplies are API endpoints. A recipe's
+[tunnels to your side](/docs/using/tensorlake-sandboxes/#tunnels-to-your-side) — and SSH host outbound tunnels
+configured in Host settings → **Tunnels** — bind `127.0.0.1` ports on the remote host while connected and let anything
+running there (including other users on a shared SSH host) reach the configured services through the helm's machine.
+These tunnels use the host's existing connection, including your SSH configuration and **ProxyJump**. Voice dictation
+uses macOS microphone permission, does no transcription, and makes no external network call: audio is encoded locally as
+a WAV and uploaded directly to the session's host over the existing host connection.

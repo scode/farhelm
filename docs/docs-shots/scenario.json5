@@ -16,8 +16,6 @@
   // its own width, leaves margins beside it for callouts to sit in rather
   // than covering its controls, and tall enough for the launcher's longer
   // forms and the YOLO question to show whole with callouts below them.
-  // The last two permission switches in SSH host settings also need to
-  // clear the fixed footer now that credentials share that dialog.
   viewport: { width: 1600, height: 1830, scale: 2 },
 
   // The remote hosts' destinations are invented host names, which the run's
