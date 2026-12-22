@@ -814,24 +814,6 @@
   (`### R-PQBQ7: The launch card` and its summary as needed) and run `python3 -B scripts/spec-for check`.
 - Execution: planned in `plans/queue/restore-launch-card-spec-requirements.md`
 
-## trailing-agent-trust-scope-disclosure-inaccurate.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on `main` (`649b5362`) by source and git history inspection (`#5669` / `6add9ae0`).
-  `TRUST_LAUNCHES` (`crates/gui/farhelm-gui/src/settings/agent_trust.rs:60-62`) misstates `Restart with` (and
-  `Replace with`) as keeping original trust ("restarting a session keeps its original trust setting"), misstates
-  persistent Tensorlake sandbox hosts created via Add host as trusting by default, omits the Command-launch exclusion,
-  and softened the warning about auto-approved agents choosing arbitrary folders.
-- Decision: Maintainer chose "Fix both (and pin folder-trust disclosures in spec)" on Q14 (`fix spec+code` for this
-  item): rewrite `TRUST_LAUNCHES` in accurate plain language and pin the required scope disclosures in the
-  launch-agent-options spec.
-- Completion criteria: Rewrite `TRUST_LAUNCHES` in `crates/gui/farhelm-gui/src/settings/agent_trust.rs` in concise plain
-  language distinguishing plain Restart from Restart with / Replace with, persistent sandbox hosts from a session's own
-  sandbox/container, agent launches from Command launches, and warning about auto-approved agent-chosen folders; pin
-  those required disclosure points in `CONTRACT/launch-agent-options.md`; add a unit test; and run the user-facing text
-  review per `AGENTS.md`.
-- Execution: planned in `plans/queue/agent-trust-scope-disclosure.md`
-
 ## trailing-sentinel-error-misclassifies-retained-failure.md
 
 - Outcome: `fix code`

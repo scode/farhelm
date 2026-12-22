@@ -57,9 +57,15 @@ const CLAUDE_TRUST_RISK: &str = "Just like answering Yes yourself, this lets the
      tries to remove the entry when the checkout moves to trash.";
 const FLAG_TRUST_RISK: &str = "This lets the repository's hooks, settings, and commands run just as if you approved them yourself. \
      That's why it's off by default.";
-const TRUST_LAUNCHES: &str = "Applies to sessions started through Farhelm on local and remote hosts, including sessions an agent asks \
-     to start. Sandbox and container sessions trust their folder by default, and restarting a session keeps \
-     its original trust setting.";
+/// What every trust switch covers, which R-ZASES pins. The user consents to a repository's code running unasked on the
+/// strength of these words, so shortening them must not blur which launches follow the switch: Restart with does and
+/// plain Restart does not, and a sandbox added as a host does while a session's own sandbox does not.
+const TRUST_LAUNCHES: &str = "Applies to agent launches, not Command launches, on local hosts, SSH hosts, and sandboxes you created \
+     with Add host. That includes New session, Clone, Restart with, Replace with, Replace as guarded \
+     instead, and sessions an agent asks to start. An agent whose requests are approved automatically can choose \
+     any folder, and this switch applies there without asking you. A session in its own sandbox or container trusts \
+     its folder automatically, even with this switch off. Plain Restart and a Replace that reuses the saved command \
+     keep the session's saved trust choice.";
 pub(super) const CAUTION: [&str; 3] = [
     "Claude has no supported way to pass folder trust at launch, so Farhelm edits Claude's settings file \
      directly (usually ~/.claude.json on the host), updating only that folder's trust entry. That file also \
@@ -214,8 +220,9 @@ impl TrustAgent {
         }
     }
 
-    /// Keep the warning with the focused switch. The longer paragraphs also remain readable on the page.
-    fn switch_description(self) -> String {
+    /// Keep what the switch covers and its warning with the focused switch, so a screen-reader user hears both before
+    /// pressing it. The longer paragraphs also remain readable on the page.
+    pub(super) fn switch_description(self) -> String {
         let risk = if self.has_caution() {
             CLAUDE_TRUST_RISK
         } else {
@@ -223,7 +230,7 @@ impl TrustAgent {
         };
         [
             Some(self.tooltip()),
-            (!self.has_caution()).then_some(TRUST_LAUNCHES),
+            Some(TRUST_LAUNCHES),
             Some(risk),
             self.caveat(),
         ]
@@ -258,19 +265,17 @@ impl TrustAgent {
         }
     }
 
-    /// The paragraphs under the switch: Claude's help alone (its risks are in the caution box), and for the others
-    /// their mechanism with which launches use it, then the risk (R-C8CGS: the help explains that the repository's
-    /// hooks, settings and commands may run as if the user had approved them).
-    pub(super) fn help(self) -> Vec<String> {
-        let launch_help = format!("{} {TRUST_LAUNCHES}", self.mechanism());
-        match self {
-            TrustAgent::Claude => vec![launch_help],
-            TrustAgent::Codex | TrustAgent::Muse | TrustAgent::Pi | TrustAgent::Antigravity => {
-                let mut paragraphs = vec![launch_help, FLAG_TRUST_RISK.to_owned()];
-                paragraphs.extend(self.caveat().map(str::to_owned));
-                paragraphs
-            }
+    /// The paragraphs under the switch: the agent's mechanism, then which launches the switch covers, which stands
+    /// alone so that it is not lost at the end of the mechanism. Claude's risks are in the caution box; the others'
+    /// follow here (R-C8CGS: the help explains that the repository's hooks, settings and commands may run as if the
+    /// user had approved them).
+    pub(super) fn help(self) -> Vec<&'static str> {
+        let mut paragraphs = vec![self.mechanism(), TRUST_LAUNCHES];
+        if !self.has_caution() {
+            paragraphs.push(FLAG_TRUST_RISK);
         }
+        paragraphs.extend(self.caveat());
+        paragraphs
     }
 
     /// A last help paragraph for an agent whose option has a consequence the mechanism sentence does not cover:

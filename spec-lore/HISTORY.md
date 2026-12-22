@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-22 (R-ZASES): the maintainer chose to correct the folder-trust help in Settings and to pin what it must
+  disclose. A plain-language rewrite had shortened it to say that restarting a session keeps its trust choice and that
+  sandbox sessions trust their folder. Restart with and sandboxes created with Add host follow the switch, so both were
+  wrong. The rewrite had also dropped the Command exclusion and the warning that an automatically approved agent can
+  choose any folder; source: triage outcome `trailing-agent-trust-scope-disclosure-inaccurate.md`
 - 2026-12-21 (R-AM9XZ, R-0AT2H, R-655AB, R-QC2AG): In the `sandbox-idle-shells` plan the maintainer superseded only the
   extra shell tab check from December 20. While connected, the helm may use the saved Tensorlake API key to auto-suspend
   either kind of billed sandbox after the configured idle interval even when a command is running in an extra shell tab

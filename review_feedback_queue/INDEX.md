@@ -184,11 +184,6 @@ consequences.
   pause, and jumps focus onto the unconfirmed permanent Delete button with no presentation guard (`trash/dialog.rs:274`;
   borderline `highest`/`high`).
 
-- [`trailing-agent-trust-scope-disclosure-inaccurate.md`](trailing-agent-trust-scope-disclosure-inaccurate.md) —
-  `TRUST_LAUNCHES` in `settings/agent_trust.rs:60-62` misstates `Restart with` as keeping original trust (`R-ZTZX0` vs
-  `R-JRBR8`), misstates persistent Tensorlake sandbox hosts as trusting by default (`R-DAWVX` vs `R-WCNA4`), and drops
-  the auto-approved agent folder warning and Command-launch exclusion (borderline `highest`/`high`/`other`).
-
 - [`trailing-terminal-voice-guard-after-drain.md`](trailing-terminal-voice-guard-after-drain.md) —
   `AttachedTerminal::voice_attach` (`terminal/attached.rs:1743-1801`) snapshots `VoiceGuard` only after async CoreAudio
   `Intent::Send` drains, so terminal typing, pastes, or dialogs during the drain window still receive auto-Enter (`\r`)

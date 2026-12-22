@@ -153,6 +153,11 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   per-launch trust override (Antigravity (TUI)'s CLI flag, the per-session profile for Codex; known gap in detail).
 - R-JRBR8: Plain Restart and Replace answers that reuse the saved command keep the stored trust choice; Replace as
   guarded instead uses Replace with's policy.
+- R-ZASES: Each agent's Settings folder-trust help states that the switch applies to agent launches (not Command
+  launches) on local hosts, SSH hosts and persistent Add-host sandboxes—covering New, Clone, Restart with, Replace with,
+  Replace as guarded instead and agent-requested launches, with a warning that auto-approved agents can choose any
+  folder—while a session's own sandbox or container trusts its folder automatically and plain Restart or reused-command
+  Replace keeps its saved trust choice.
 - R-Q301Y: An accepted fresh-checkout retry keeps its original trust choice; an ordinary keyed retry whose resolved
   launch changes may refuse the reused key (accepted gap in detail).
 - R-84Y3C: Without an override, Codex, Muse and Claude may still ask for directory trust. Farhelm sends no answers to
@@ -677,6 +682,22 @@ They do not re-resolve trust from current settings.
 
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::plain_replace_retains_stored_workspace_trust_and_historical_words
+
+### R-ZASES: Settings folder-trust scope disclosure
+
+The switch lets a repository's hooks, settings and commands run without a question, so its help has to say where that
+consent reaches. The help may be shortened or reworded, but it keeps all four points:
+
+- The switch covers agent launches on local hosts, SSH hosts and persistent sandboxes created with Add host (R-DAWVX).
+  It does not cover Command launches.
+- It covers New, Clone, Restart with, Replace with and launches an agent requests (R-ZTZX0), and Replace as guarded
+  instead (R-JRBR8), with a warning that an agent whose requests are approved automatically can choose any folder.
+- A session's own sandbox or container trusts its folder automatically whatever the switch says (R-WCNA4), unlike a
+  persistent sandbox created with Add host.
+- Plain Restart and a Replace that reuses the saved command keep the saved trust choice (R-JRBR8), unlike Restart with
+  and Replace with.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::every_trust_switch_says_which_launches_it_covers
 
 ### R-Q301Y: Retries and trust
 

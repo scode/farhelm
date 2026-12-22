@@ -470,7 +470,7 @@ fn catalog(platform: Platform) -> Vec<Entry> {
                         section.clone(),
                         agent.id(),
                         agent.label(),
-                        std::iter::once(agent.tooltip().to_owned()).chain(agent.help()),
+                        std::iter::once(agent.tooltip()).chain(agent.help()),
                         Target::Trust(agent),
                     ));
                     if agent.has_caution() {
