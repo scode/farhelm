@@ -199,14 +199,22 @@
 //! R-K1HWE). The supervisor can reuse IDs for a different question or reordered answers after recovery. A change
 //! in content resets the pick to the first option and starts a new guard. A new connection always starts a new
 //! guard, but keeps the pick if the content still matches. Losing the request timestamp alone must never move
-//! a highlighted Reject back to an Allow listed first. An unchanged redraw keeps the record and its guard. The
-//! record goes as soon as an applied event leaves its request no longer waiting first, drawn or not, so a request
+//! a highlighted Reject back to an Allow listed first. An unchanged uncovered redraw keeps the record and its guard.
+//! The record goes as soon as an applied event leaves its request no longer waiting first, drawn or not, so a request
 //! resolved and then asked again identically under the same ID is a new record with a new guard, even within one
 //! delivery, and an answer given to the first no longer holds the second busy (R-K1HWE, R-9AFFA). A press from a
 //! replaced drawing, or one naming an ID two waiting requests or two answers share, does nothing, since the
-//! supervisor would take the first match, which need not be the one chosen. One scrolling box holds the complete title
-//! and, when the request is about a tool call, that call's locations and body. When even the answers need to
-//! scroll, a press can reveal a clipped answer, but only another press after presentation can send it.
+//! supervisor would take the first match, which need not be the one chosen.
+//!
+//! The guard is time to read, so it runs only while the user can see the bar and act on it: attached live, not inert,
+//! under no dialog or menu, in an active window, on the tab and session shown (R-N40W8, R-K1HWE). A guard that ran out
+//! behind a dialog would let the key after the one that closed it approve something unread. Losing any of these disarms
+//! the record ([`RenderedAsk::disarm`]), and the next uncovered frame to be shown starts over. The pick stays, since
+//! the question is still the same one.
+//!
+//! One scrolling box holds the complete title and, when the request is about a tool call, that call's locations and
+//! body. When even the answers need to scroll, a press can reveal a clipped answer, but only another press after
+//! presentation can send it.
 //!
 //! ## Attachments
 //!
@@ -1372,15 +1380,31 @@ struct RenderedAsk {
     /// The primary press that began on a fully shown, eligible button of this drawing. GPUI can
     /// retain its pending click while scrolling, including from a partly clipped button.
     pressed: Option<(usize, Point<Pixels>)>,
-    /// When this drawing was first presented, on the executor's clock, which the tests advance: the guard's start.
-    /// `None` until the frame that drew it has been shown (`prompt::when_shown`), since a drawn frame alone does not
-    /// mean the user saw it (R-TS3VJ).
+    /// When this drawing was first presented uncovered, on the executor's clock, which the tests advance: the guard's
+    /// start. `None` until a frame that drew it uncovered has been shown (`prompt::when_shown`), since a drawn frame
+    /// alone does not mean the user saw it (R-TS3VJ), and again after [`Self::disarm`]. The pending callback holds the
+    /// cell it is to fill, so replacing the cell is what cancels it.
     shown_at: Rc<Cell<Option<Instant>>>,
     /// The option Up and Down picked, which Enter in an empty editor answers.
     pick: usize,
 }
 
 impl RenderedAsk {
+    /// The user can no longer see the bar or act on it, or is only now getting it back. Forget everything that says
+    /// they have seen it: the guard's start, each option's presentation and a press under way. A callback still waiting
+    /// for an earlier frame keeps the old cells, so it can't arm the bar later. The next uncovered draw starts over
+    /// ([`DirectAgentView::ask_bar`]).
+    ///
+    /// The pick and the scroll positions stay. It is the same question, and moving a highlighted Reject back to the
+    /// Allow listed first would be worse than any guard (R-N40W8, R-K1HWE).
+    fn disarm(&mut self) {
+        self.shown_at = Rc::new(Cell::new(None));
+        for frame in self.visible.borrow_mut().iter_mut() {
+            frame.clear();
+        }
+        self.pressed = None;
+    }
+
     /// Each direct child is one button. GPUI reports unscrolled child bounds, including for a partly clipped row.
     /// Check the live offset too at activation, since a wheel or focus move can precede the redraw.
     fn whole(scroll: &ScrollHandle, index: usize, window: &Window) -> bool {
@@ -1402,14 +1426,16 @@ impl RenderedAsk {
 
     /// Returning to the same offset after a frame clipped a button still requires a new presentation.
     /// The scroll handle holds the final, clamped layout by the time GPUI finishes prepainting the children.
+    /// In a frame drawn covered (`uncovered` false) no option counts as seen, however well it fits the viewport.
     fn record_options(
         &self,
+        uncovered: bool,
     ) -> impl Fn(Vec<gpui::Bounds<Pixels>>, &mut Window, &mut App) + 'static {
         let visible = self.visible.clone();
         let scroll = self.options.clone();
         move |_, window, _| {
             for (index, frame) in visible.borrow_mut().iter_mut().enumerate() {
-                frame.capture(Self::whole(&scroll, index, window), (), window);
+                frame.capture(uncovered && Self::whole(&scroll, index, window), (), window);
             }
         }
     }
@@ -1777,6 +1803,9 @@ pub struct DirectAgentView {
     transcript_stop: FocusHandle,
     /// Forwards focus from the view's handle to the editor, or to the transcript's stop once no editor is drawn.
     focus_in: Option<Subscription>,
+    /// Disarms the ask bar when the window goes inactive and redraws it when the window is back. Made at the first
+    /// draw, as `focus_in` is, because the constructor has no window.
+    activation: Option<Subscription>,
     inert: bool,
     /// The reconnect card's animation, held while the card is drawn in an active window.
     spinner: Option<Spinner>,
@@ -1915,6 +1944,7 @@ impl DirectAgentView {
             focus: cx.focus_handle(),
             transcript_stop: cx.focus_handle().tab_stop(true),
             focus_in: None,
+            activation: None,
             inert: false,
             spinner: None,
             dots: None,
@@ -1983,7 +2013,11 @@ impl DirectAgentView {
     ///
     /// Drop the clock and animations here, since only a draw settles what this view subscribes to and a hidden view isn't
     /// drawn. They would tick for as long as it stayed hidden. The next draw takes back whichever it needs.
+    ///
+    /// Disarm the ask bar for the same reason: nothing draws it while hidden, so no draw could notice it is gone, and
+    /// its guard would run out off screen (R-K1HWE).
     pub(crate) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
+        self.disarm_ask();
         self.cancel_voice(cx);
         self.cancel_gesture(cx);
         self.tables.dragged = None;
@@ -2011,6 +2045,9 @@ impl DirectAgentView {
             return;
         }
         self.inert = inert;
+        // Both ways: the veil ends a press under way before the next draw, and lifting it must not leave a guard that
+        // ran out underneath, or the first key would answer before the uncovered bar is shown (R-K1HWE).
+        self.disarm_ask();
         if inert {
             self.cancel_voice(cx);
             self.cancel_on_start = false;
@@ -3031,6 +3068,9 @@ impl DirectAgentView {
     /// The attachment is live: the reconnect card goes, and a restart's fault count is forgotten once it stays live.
     fn went_live(&mut self, cx: &mut Context<Self>) {
         self.live = true;
+        // The catch-up can draw this connection's request behind the reconnect card. Its guard starts once the card is
+        // off it (R-K1HWE).
+        self.disarm_ask();
         self.bind_run();
         self.settle_stale();
         self.recovery = None;
@@ -3346,7 +3386,7 @@ impl DirectAgentView {
         };
         let state = composer.state.clone();
         let text = state.text(cx).to_string();
-        if !self.has_draft(cx) && !state.is_composing(window, cx) && self.ask_ready(cx) {
+        if !self.has_draft(cx) && !state.is_composing(window, cx) && self.ask_ready(window, cx) {
             if let Some(pick) = self.rendered_ask.as_ref().map(|ask| ask.pick) {
                 self.answer_rendered(pick, window, cx);
             }
@@ -3766,7 +3806,7 @@ impl DirectAgentView {
         window: &Window,
         cx: &App,
     ) {
-        let ready = self.ask_ready(cx);
+        let ready = self.ask_ready(window, cx);
         if let Some(ask) = &mut self.rendered_ask {
             ask.pressed = (ready
                 && ask.drawing == drawing
@@ -3813,7 +3853,7 @@ impl DirectAgentView {
     /// may be answered now ([`Self::ask_ready`]). An option whose ID another option of the request shares is ambiguous:
     /// the supervisor would take the first with that ID, which may not be the one chosen, so it answers nothing.
     fn answer_rendered(&mut self, index: usize, window: &Window, cx: &mut Context<Self>) {
-        if !self.ask_ready(cx) {
+        if !self.ask_ready(window, cx) {
             return;
         }
         let Some(ask) = &self.rendered_ask else {
@@ -3864,10 +3904,12 @@ impl DirectAgentView {
 
     /// Keys and clicks can answer only the waiting request (R-N40W8, R-K1HWE). The drawing must show the
     /// same action and ordered choices on the current connection. The request ID must be unique since the supervisor
-    /// takes the first matching request. The surface must be able to send, have no answer in flight, and have waited
-    /// out [`ASK_GUARD`] since presentation. A changed request must be drawn and presented again. Whether the editor
-    /// holds a draft ([`Self::has_draft`]) is the caller's to ask, since Alt with a digit and clicks answer past one.
-    fn ask_ready(&self, cx: &App) -> bool {
+    /// takes the first matching request. The bar must be uncovered now ([`Self::ask_uncovered`]), not only when it was
+    /// last drawn, since a click can arrive before the draw that notices a dialog. No answer may be in flight, and
+    /// [`ASK_GUARD`] must have passed since presentation. A changed request must be drawn and presented again. Whether
+    /// the editor holds a draft ([`Self::has_draft`]) is the caller's to ask, since Alt with a digit and clicks answer
+    /// past one.
+    fn ask_ready(&self, window: &Window, cx: &App) -> bool {
         let Some(ask) = &self.rendered_ask else {
             return false;
         };
@@ -3880,14 +3922,35 @@ impl DirectAgentView {
                 .ask()
                 .is_some_and(|pending| ask.request.same_ask_content(pending))
             && self.transcript.ask_unique()
-            && self.is_live()
-            && !self.inert
+            && self.ask_uncovered(window, cx)
             && self.answering.is_none()
             && cx
                 .background_executor()
                 .now()
                 .saturating_duration_since(shown_at)
                 >= ASK_GUARD
+    }
+
+    /// Whether the user can see the ask bar and act on it now: the surface is live (so no reconnect card is over it)
+    /// and not inert, no layer that takes focus is open, and the window is active. The one test for arming the guard
+    /// and for accepting an answer (R-N40W8, R-K1HWE). A surface behind another tab or session isn't drawn at all,
+    /// which [`Self::tab_hidden`] handles.
+    ///
+    /// The slash menu doesn't count. It never takes focus, and it draws clear of the bar or not at all (R-RWZ0K,
+    /// R-51AQN). Ask the ticker rather than the window about activity, since headless Mutter calls every window
+    /// inactive (R-ARD2Y, R-SF45Q).
+    fn ask_uncovered(&self, window: &Window, cx: &App) -> bool {
+        self.is_live()
+            && !self.inert
+            && !crate::layers::focus_layer_open(window, cx)
+            && ticker::is_active(window, cx)
+    }
+
+    /// Make the waiting request, if one is drawn, wait for a new presentation and guard ([`RenderedAsk::disarm`]).
+    fn disarm_ask(&mut self) {
+        if let Some(ask) = &mut self.rendered_ask {
+            ask.disarm();
+        }
     }
 
     /// Which drawn option `keystroke` answers with, if it answers at all: Alt with a digit at any time, the plain
@@ -3900,7 +3963,7 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<usize> {
-        if !self.ask_ready(cx) {
+        if !self.ask_ready(window, cx) {
             return None;
         }
         let options = &self.rendered_ask.as_ref()?.request.options;
@@ -4083,7 +4146,7 @@ impl DirectAgentView {
         if !self.has_draft(cx)
             && self.history.is_none()
             && !state.is_composing(window, cx)
-            && self.ask_ready(cx)
+            && self.ask_ready(window, cx)
             && let Some(ask) = &mut self.rendered_ask
         {
             // Taken either way, so a held arrow cannot fall through to the history walk or the caret either. Kit's
@@ -7282,6 +7345,10 @@ impl DirectAgentView {
     ///
     /// A new connection or changed request needs a fresh drawing and guard from presentation. Keep the pick
     /// across a reconnect only for the same request. Ordinary redraws keep both pick and guard (R-N40W8, R-K1HWE).
+    ///
+    /// Only an uncovered draw starts the guard, and a covered one ends it ([`Self::ask_uncovered`]). A dialog or menu
+    /// opening tells this view nothing, but it always redraws the window, and the view with it since no view here is
+    /// cached, so this is where that cover is noticed.
     fn ask_bar(
         &mut self,
         wait: Option<String>,
@@ -7298,11 +7365,6 @@ impl DirectAgentView {
             .filter(|rendered| rendered.request.same_ask_content(&ask));
         if same_request.is_none_or(|rendered| rendered.connection != self.connection) {
             let pick = same_request.map_or(0, |rendered| rendered.pick);
-            let shown_at = Rc::new(Cell::new(None));
-            let shown = shown_at.clone();
-            crate::prompt::when_shown(window, move |cx| {
-                shown.set(Some(cx.background_executor().now()));
-            });
             self.rendered_ask = Some(RenderedAsk {
                 connection: self.connection,
                 request: ask.clone(),
@@ -7313,12 +7375,23 @@ impl DirectAgentView {
                 visible: Rc::new(RefCell::new(
                     ask.options.iter().map(|_| ActionFrame::default()).collect(),
                 )),
-                shown_at,
+                shown_at: Rc::new(Cell::new(None)),
                 pick,
             });
             self.next_ask_drawing += 1;
         }
+        let uncovered = self.ask_uncovered(window, cx);
+        if !uncovered {
+            self.disarm_ask();
+        }
         let rendered = self.rendered_ask.as_ref()?;
+        // A redraw before the first frame is shown asks again for that same frame, which changes nothing.
+        if uncovered && rendered.shown_at.get().is_none() {
+            let shown = rendered.shown_at.clone();
+            crate::prompt::when_shown(window, move |cx| {
+                shown.set(Some(cx.background_executor().now()));
+            });
+        }
         let (pick, drawing) = (rendered.pick, rendered.drawing);
         // Text or a chip in the editor turns the plain keys into typing, so the hints and the keys beside the
         // options name Alt with a digit and no option stands out as Enter's pick.
@@ -7486,7 +7559,7 @@ impl DirectAgentView {
                 .child(button)
         });
         let list = div()
-            .on_children_prepainted(rendered.record_options())
+            .on_children_prepainted(rendered.record_options(uncovered))
             .id(ASK_OPTIONS_ID)
             .debug_selector(|| ASK_OPTIONS_ID.into())
             // The list gets all remaining room after the details shrink to one line. A minimum
@@ -8272,6 +8345,16 @@ impl Render for DirectAgentView {
                     view.uploaded(uploaded, window, cx);
                 },
             ));
+        }
+        if self.activation.is_none() {
+            // Going inactive must disarm the ask bar at once rather than at the next draw. A window behind others may
+            // draw nothing until it is back, and that draw would find the bar uncovered and its old guard spent.
+            self.activation = Some(cx.observe_window_activation(window, |view, window, cx| {
+                if !ticker::is_active(window, cx) {
+                    view.disarm_ask();
+                }
+                cx.notify();
+            }));
         }
         // A retired view never draws current state again, so give it no clock at all. Even reply ages would go stale
         // with nothing left to refresh them. A view whose stream merely stopped keeps its clock for those ages and

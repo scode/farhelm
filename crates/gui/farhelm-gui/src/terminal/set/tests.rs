@@ -5967,6 +5967,59 @@ fn a_prompt_on_its_way_settles_while_another_session_is_open(cx: &mut TestAppCon
     );
 }
 
+/// Why: a parked surface stays attached with its waiting request, so nothing about the request changes while the user
+/// looks at another session. Its guard used to run out there, and an Enter on return could approve a request before the
+/// bar was back on screen (R-N40W8, R-K1HWE).
+///
+/// Spec: a request waits on a past the guard, beside a prompt on its way that keeps a's surface parked. After a switch to
+/// b and back, Enter answers nothing before the returned frame is shown, nor within the guard after it, and then answers
+/// with the first option.
+#[gpui::test]
+fn a_parked_surfaces_waiting_request_gets_a_new_guard_on_return(cx: &mut TestAppContext) {
+    use crate::direct_agent::{tests::three_way_ask, view::ASK_GUARD};
+    use farhelm_proto::direct_agent::{DirectAgentInput, DirectAgentOutput};
+
+    let (mut window, agents, view) = sent_while_starting(cx);
+    let request = DirectAgentOutput::PermissionRequested(three_way_ask("r1", None));
+    agent_says(&mut window, &agents, 0, vec![request]);
+    test_support::show_next_frame(window.cx);
+    let drawn = view.upgrade().expect("a's surface is open");
+    assert!(
+        window
+            .cx
+            .update(|_, cx| drawn.read(cx).rendered_request().is_some()),
+        "the premise: the request is drawn before the switch"
+    );
+    drop(drawn);
+    test_support::advance(window.cx, ASK_GUARD);
+
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert!(
+        still_holds(&mut window, &view),
+        "the premise: b is open and a's surface is parked"
+    );
+    test_support::advance(window.cx, ASK_GUARD * 2);
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    let enter = |window: &mut Window<'_>| {
+        window.cx.simulate_keystrokes("enter");
+        settle(window.cx);
+        sent_inputs(&agents, 0)
+    };
+    assert_eq!(enter(&mut window), [], "drawn again but not shown yet");
+    test_support::show_next_frame(window.cx);
+    assert_eq!(enter(&mut window), [], "shown only now");
+    test_support::advance(window.cx, ASK_GUARD);
+    assert_eq!(
+        enter(&mut window),
+        [DirectAgentInput::RespondPermission {
+            request_id: "r1".into(),
+            option_id: "o-once".into(),
+        }]
+    );
+}
+
 /// R-CZFGC: reopening reuses the owner, on the same attachment. A pane that made a new surface on return would have
 /// lost the prompt on its way, and a second attach would displace the first. The settle watch the first switch set up
 /// must also stay quiet once the surface is back in view: a late call into the pane would drop the set it now shows.

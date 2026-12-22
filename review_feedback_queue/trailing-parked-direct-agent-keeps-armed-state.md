@@ -1,18 +1,18 @@
-# Parked direct-agent views keep escape_frame and rendered_ask armed on return
+# Parked direct-agent views keep escape_frame armed on return
 
 Reviewed commit: 930ba5d5143570a97a3b431d0746759f27aba642
 
 ## TLDR
 
-Switching away from a direct-agent session and coming back leaves Escape's presentation guard and the permission bar's
-timer armed from before you left, so Escape or a key can act before the returned-to view has been drawn (borderline
-`highest`/`high`; overlaps `trailing-ask-bar-guard-arms-while-covered.md` on `rendered_ask`).
+Switching away from a direct-agent session and coming back leaves Escape's presentation guard armed from before you
+left, so Escape can act before the returned-to view has been drawn (borderline `highest`/`high`).
 
 ## Details
 
 Narrowed when `voice-dictated-prompts` landed: `SessionPane::park` now calls `view.tab_hidden(cx)` on every park, which
-cancels a selection drag and clears link hover and press state, so sub-part 3 below no longer holds. Sub-parts 1 and 2
-remain, and a fix that extends `tab_hidden` to clear `rendered_ask` and `escape_frame` now covers park as well.
+cancels a selection drag and clears link hover and press state, so sub-part 3 below no longer holds. Narrowed again when
+`ask-bar-covered-guard` landed: `tab_hidden` now disarms `rendered_ask`, so sub-part 1 no longer holds either. Sub-part
+2 remains, and a fix that extends `tab_hidden` to clear `escape_frame` covers park as well.
 
 Bucket: `highest`. From the trailing review of
 `fca597bcf592c2bdb32b49cc7ac4c7c090312381..ed4d8a9e425a8ac22f1a643d9286606d8dddab8b` (run
@@ -22,8 +22,8 @@ Bucket: `highest`. From the trailing review of
 Bucket uncertainty (`highest`/`high`): placed in `highest` under the unattended bucketing rule because `rendered_ask`
 off-screen guard expiry and preserved link-press state across session switches can cross the consent/link-preview
 boundary (compare `trailing-terminal-tab-switch-preserves-link-press.md`); `escape_frame` and selection-drag
-preservation alone sit in `high`. Partial overlap: the `rendered_ask` sub-part overlaps
-`trailing-ask-bar-guard-arms-while-covered.md` (`perm-ui-input/l1`), while `escape_frame.clear()` and
+preservation alone sit in `high`. Partial overlap: the `rendered_ask` sub-part overlapped
+`trailing-ask-bar-guard-arms-while-covered.md` (`perm-ui-input/l1`, since fixed), while `escape_frame.clear()` and
 `SessionPane::park` omitting `view.tab_hidden(cx)` are distinct.
 
 ### SessionPane::park and tab_hidden leave rendered_ask, escape_frame, and gesture/link state armed across off-screen parking and return

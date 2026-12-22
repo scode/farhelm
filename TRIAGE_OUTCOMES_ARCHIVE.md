@@ -60350,3 +60350,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `twtupvor`, bookmark
   `plan/osc8-file-disclosure-presentation-wait/01-osc8-file-presentation-wait`,
   [#5965](https://github.com/scode/farhelm/pull/5965/changes).
+
+## trailing-ask-bar-guard-arms-while-covered.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on `main` (`649b5362`) by source inspection across all five scenarios and the `#5849`
+  option-visibility gate. `DirectAgentView::ask_bar` (`crates/gui/farhelm-gui/src/direct_agent/view.rs:6402-6437, 6607`)
+  constructs `RenderedAsk`, starts its 400 ms `ASK_GUARD`, and satisfies per-option `visible` `ActionFrame<bool>` while
+  covered by `reconnect_card`, `inert_scrim`, a modal/popover layer, an inactive OS window, or another tab/parked
+  session, and never resets on `went_live()`, `set_inert(false)`, or returning to view.
+- Decision: Maintainer chose "Fix all 5" on Q1 (`fix spec+code` for this item): hold back arming and require fresh
+  presentation / guard timing across covers, inactivity, and tab/session hides while preserving the selected option for
+  the same request, and state the covered/hidden guard rules explicitly in `CONTRACT/direct-agents.md` (`R-N40W8`) and
+  `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` (`R-K1HWE`).
+- Completion criteria: Update `CONTRACT/direct-agents.md` (`R-N40W8`) and
+  `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` (`R-K1HWE`) to specify that the 400 ms guard and per-option
+  presentation gate do not arm while the ask bar is covered (`reconnect_card`, `inert_scrim`, modal/focus layer),
+  inactive, or hidden/parked, and reset on returning to an uncovered active view while preserving `pick`. Implement the
+  matching checks and resets in `DirectAgentView` (covering `went_live`, `set_inert(false)`, `tab_hidden`, layer cover,
+  and window activation) with GPUI tests for each transition.
+- Execution: Fixed as decided. Change `uqtsztox`, bookmark `plan/ask-bar-covered-guard/01-ask-bar-covered-guard`,
+  [#5961](https://github.com/scode/farhelm/pull/5961/changes).

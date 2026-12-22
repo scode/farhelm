@@ -82,15 +82,9 @@ consequences.
   permission requests ignore `rawInput` and `_meta` (`direct_agent/acp.rs:3970`), hiding arguments sent only there
   before Allow; retained after `DR3` `DISAGREE` because `R-2G0T3` states what is ignored without stating why.
 
-- [`trailing-ask-bar-guard-arms-while-covered.md`](trailing-ask-bar-guard-arms-while-covered.md) —
-  `DirectAgentView::ask_bar` (`direct_agent/view.rs:3261,5433`) arms `RenderedAsk`, spends its 400 ms `ASK_GUARD`, and
-  satisfies `#5849`'s per-option `visible` `ActionFrame<bool>` gate (`R-K1HWE`) while covered by `reconnect_card` (not
-  reset by `went_live()`), `inert_scrim` (not reset by `set_inert(false)`), a modal/popover layer, an inactive window,
-  or another tab/parked session.
-
 - [`trailing-parked-direct-agent-keeps-armed-state.md`](trailing-parked-direct-agent-keeps-armed-state.md) —
-  `SessionPane::park` and `tab_hidden` never clear `escape_frame` or `rendered_ask`, letting Escape cancel/pop
-  unpresented state across session switches (borderline `highest`/`high`).
+  `SessionPane::park` and `tab_hidden` never clear `escape_frame`, letting Escape cancel/pop unpresented state across
+  session switches (borderline `highest`/`high`).
 
 - [`trailing-refused-direct-agent-closed-flips-ended.md`](trailing-refused-direct-agent-closed-flips-ended.md) —
   `DirectStatus::agent_running()` (`direct_agent/runtime.rs:1931`) matches
