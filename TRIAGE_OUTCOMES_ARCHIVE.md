@@ -59991,3 +59991,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mptnwrxl`, bookmark
   `plan/async-bulk-env-presentation-wait/01-async-bulk-env-guard`,
   [#5937](https://github.com/scode/farhelm/pull/5937/changes).
+
+## trailing-async-stop-suspend-prompt-unpresented-confirm.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on `main` (`649b5362`). `session_list::environment::question`
+  (`crates/gui/farhelm-gui/src/session_list/environment.rs:647-670`), invoked solely from an async host-activity read
+  callback, omits both `.starts_on_cancel()` and `.wait_until_shown()`, so the delayed prompt focuses the destructive
+  Stop and suspend / Suspend button immediately and accepts Enter/Space before its first frame reaches the screen. The
+  sibling async Suspend prompt in `crates/gui/farhelm-gui/src/hosts/lifecycle.rs:196-215` also omits
+  `.wait_until_shown()`. This contradicts `CONTRACT/keyboard-focus.md` (`R-DJG9G`: "If the user has not moved on, a
+  result may take focus and lands somewhere safe: a new session's terminal, or a question's harmless answer (Cancel),
+  never the risky one." / "Questions that arrive later always start on their harmless answer."),
+  `CONTRACT/helm-connection.md` (`R-XRNS6`, `R-G9KB0`), and `CONTRACT/destructive-consent.md` (`R-MSEN9`).
+- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
+  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-DJG9G`, `R-XRNS6`, `R-MSEN9`, and `R-G9KB0`
+  state the required behavior directly and chaining `.starts_on_cancel().wait_until_shown()` follows directly with no
+  design or spec choice.
+- Completion criteria: Chain `.starts_on_cancel().wait_until_shown()` on `environment::question`
+  (`crates/gui/farhelm-gui/src/session_list/environment.rs`) and `.wait_until_shown()` on the sibling async prompt in
+  `crates/gui/farhelm-gui/src/hosts/lifecycle.rs`, and add GPUI regression tests confirming focus starts on Cancel and
+  non-Cancel answers are ignored until a frame showing the prompt has been presented. Size gate: block and return to the
+  user if the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal,
+  and changelog fragment) exceeds about 100 lines.
+- Execution: Fixed as decided. Change `ouxylyzs`, bookmark
+  `plan/async-stop-suspend-presentation-wait/01-async-stop-suspend-guard`,
+  [#5938](https://github.com/scode/farhelm/pull/5938/changes).

@@ -19,7 +19,9 @@
 //!   activity read (`crate::session_list::environment::read_activity`, whose contract this keeps), and goes at once
 //!   only when every session there is known to be idle or waiting. Otherwise it asks "Suspend <name>?" on the prompt,
 //!   saying an agent there is working or could not be checked, with Cancel, where focus starts, and Suspend, as the old
-//!   question did. Nothing is sent before Suspend is pressed; Cancel and Escape send nothing.
+//!   question did. Nothing is sent before Suspend is pressed; Cancel and Escape send nothing. The read's reply can open
+//!   the question at any moment, and a key or click can be handled before its first frame is on screen, so Suspend does
+//!   nothing until then (R-G9KB0).
 //! - **The question follows its host.** It closes when the registry drops the host, as the other host questions do,
 //!   and neither opens nor sends once the host no longer offers Suspend (another viewer suspended it, its change runs,
 //!   or its deletion started while the read or the question was out): the row shows the new phase. A read that answers
@@ -207,6 +209,7 @@ fn ask(host: i64, mark: &Mark, window: &mut Window, cx: &mut App) -> Asked {
         Tier::Neutral,
     ))
     .starts_on_cancel()
+    .wait_until_shown()
     .keeps_focus_on_empty_click();
     let key = HostView::key(host);
     let subject = Subject::when(store, move |store, _| super::settings::gone(store, &key));

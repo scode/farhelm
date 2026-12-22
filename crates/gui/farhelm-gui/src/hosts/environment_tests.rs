@@ -31,7 +31,7 @@ use crate::session_list::environment_tests::{bash_session, idle, listing};
 use crate::session_list::host_rail::tests::hover_help;
 use crate::session_list::tests::{Fixture, session};
 use crate::test_support::{
-    any_open, click, focused_id, frame, keys, label, meta, one_command, settle,
+    any_open, center, click, focused_id, frame, keys, label, meta, one_command, settle,
 };
 
 // ---- Fixtures ------------------------------------------------------------------------------------------------------
@@ -1219,6 +1219,33 @@ fn suspend_asks_when_a_session_works_or_its_activity_is_unknown(cx: &mut TestApp
     let (_, body) = one_command(&mut helm, Method::Post, "/api/hosts/4/suspend");
     assert_eq!(body, Value::Null);
     assert_eq!(work(cx, "4"), Some(Work::Suspend));
+}
+
+/// Why this matters: the activity read's reply opens the question whenever it lands, so input already on its way could
+/// freeze the machine before the user saw it asked (R-G9KB0).
+///
+/// Specified: with a running session on `gpubox`, until a frame showing the question is presented, Tab then Enter, and
+/// a click, on Suspend send nothing and leave it open, and Escape closes it. Asked again and presented, Enter on
+/// Suspend sends `POST /api/hosts/4/suspend`. The raw events matter: `click` and `keys` present a frame first.
+#[gpui::test]
+fn an_unpresented_host_suspend_question_takes_only_cancel(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel(cx, connected(), Vec::new());
+    let running = || listing(&on_gpubox([session("a")]), false);
+    suspend_read(cx, &mut helm, 200, running());
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    cx.simulate_keystrokes("enter");
+    assert!(helm.commands().is_empty(), "Enter on an unseen question");
+    let confirm = center(cx, "prompt-confirm");
+    cx.simulate_click(confirm, gpui::Modifiers::none());
+    assert!(helm.commands().is_empty(), "a click on an unseen question");
+    assert_eq!(label(cx, "prompt").as_deref(), Some("Suspend gpubox?"));
+    cx.simulate_keystrokes("escape");
+    assert!(!any_open(cx), "Escape needs no presented frame");
+
+    suspend_read(cx, &mut helm, 200, running());
+    keys(cx, "tab enter");
+    one_command(&mut helm, Method::Post, "/api/hosts/4/suspend");
 }
 
 /// Why this matters: the helm can refuse a Suspend (the provider refused it, the host is busy); the old app showed

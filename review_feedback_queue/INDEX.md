@@ -215,11 +215,6 @@ consequences.
   `R-JRBR8`), misstates persistent Tensorlake sandbox hosts as trusting by default (`R-DAWVX` vs `R-WCNA4`), and drops
   the auto-approved agent folder warning and Command-launch exclusion (borderline `highest`/`high`/`other`).
 
-- [`trailing-async-stop-suspend-prompt-unpresented-confirm.md`](trailing-async-stop-suspend-prompt-unpresented-confirm.md)
-  — Async-opened single-session Stop and suspend / Suspend prompt (`session_list/environment.rs:647-670`) omits
-  `.starts_on_cancel()` and `.wait_until_shown()`, letting an unpresented Enter/Space immediately stop agents and close
-  terminal tabs (`R-DJG9G`, `R-XRNS6`, `R-MSEN9`).
-
 - [`trailing-terminal-voice-guard-after-drain.md`](trailing-terminal-voice-guard-after-drain.md) —
   `AttachedTerminal::voice_attach` (`terminal/attached.rs:1743-1801`) snapshots `VoiceGuard` only after async CoreAudio
   `Intent::Send` drains, so terminal typing, pastes, or dialogs during the drain window still receive auto-Enter (`\r`)
