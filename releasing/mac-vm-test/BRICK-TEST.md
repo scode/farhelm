@@ -127,7 +127,11 @@ actual values for VERSION, DIR, PAIR and ID. The coordinator never launches Skyd
    Verify the configured agent and permissions on each required destination. For full or through-P2 scope verify
    separate live feedback approval up front. Run `brick init VERSION` with any requested stop flag. Save the private run
    directory as DIR. An explicit native run starts with `brick init VERSION --runner guest-native` and uses `test` below
-   instead of this loop.
+   instead of this loop. If the maintainer requests specific historical upgrades, pass `--history TAG` at full-scope
+   Skydive initialization, once per requested tag. Choose from the planned bonus upgrades. With no selection all planned
+   upgrades run. The pool skips excluded pairs and direct activation refuses them. Keep those pairs in the addendum and
+   progress table as intentional skips by request. The report lists their IDs in `excluded_history`. They leave full
+   coverage incomplete even if every selected check passes.
 2. Start `brick pool DIR` once in a supervised foreground session and retain its handle across assignments. Start the
    first `serve` immediately in another session. Don't wait for the pool to finish. Read `brick status DIR`. While
    fixtures are starting, prepare the private addendum and declare the extra checks before starting bonus work. The
@@ -156,10 +160,10 @@ actual values for VERSION, DIR, PAIR and ID. The coordinator never launches Skyd
 
 For example, `brick init v1.2.3-rc.1` starts with `p0-fresh` then `p0-installer-upgrade`. `brick init v1.2.3` inserts
 `p0-updater-upgrade` between them. The installer assignment includes old session setup and Linux P1 when in scope. After
-eligible P2 and installer cleanup comes `p1-remote-mac` when in scope. Full runs continue with each planned
+eligible P2 and installer cleanup comes `p1-remote-mac` when in scope. Full runs continue with each selected
 `upgrade-v<previous>` and finally `fresh`. One assignment and reply per pair, plus that P2 exchange, gives 2/3 exchanges
-for RC/stable P0, 3/4 through P1, 4/5 through P2, and 5/6 plus the number of historical upgrades for full coverage. Dev
-follows RC. Explain any extra exchanges.
+for RC/stable P0, 3/4 through P1, 4/5 through P2, and 5/6 plus the number of selected historical upgrades. Dev follows
+RC. Explain any extra exchanges.
 
 ### Preparing ahead
 
