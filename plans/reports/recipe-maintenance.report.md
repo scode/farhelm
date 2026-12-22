@@ -148,3 +148,91 @@ Skipped:
 - **Wording review.** Gemini 4 Neon at high effort suggested three fixes, all applied: a refusal over a single host no
   longer says "hosts", the note that the host list can lag is plainer, and the disk refusal also names the free way out,
   a larger disk.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since it branched, main had gained the folding of finished commands (#5915) and a
+simpler header (#5916) and a moving activity line (#5918, #5919), all in the direct session pane, plus two planning
+changes. None of it touches recipes, hosts or the launcher, and the landing found no interaction with this plan. The
+rebase had one conflict, in the index of the review feedback queue, where both sides had removed entries. All the
+removals stay.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased stack, split between three reviewers. Two were clean. The third found one
+missing entry in a module's list of the rules it carries out, fixed below. After the two fixes below, a fresh reviewer
+checked them, and that review was clean. A separate review read the code against the plan and against what main had
+gained. It found no bug that should hold the landing. The landing monitor also looked at the three new scenes and the
+Delete question.
+
+#### Fixes the landing made
+
+- The two lists of hosts in the recipe editor, the one shown before Delete and the one shown after a refusal, are now
+  announced as lists, so a screen reader can say how many hosts there are. The tests check this. Nothing looks
+  different.
+- The Settings module now declares the rule about the recipe row's readiness line, because the words for a disk that is
+  too small live in one of its files. This only affects which rules a later reviewer is told to read.
+
+#### Left for later
+
+- **The advice for a disk that is too small can name a button that isn't there.** Add host, the session launcher and the
+  recipe editor say to choose `Rebuild snapshot`. After a failed or interrupted rebuild that button reads `Retry`, and
+  while a rebuild runs there is no button. The advice is still right about what to do. The landing monitor left it
+  because new wording in the app needs its own wording review.
+- **The session launcher tells you to go to Settings → Recipes for this problem but often has no button that takes you
+  there.** The button appears only when the launcher is offering to build a snapshot for some recipe that has none yet.
+  The spec asks for it only when a snapshot is missing, so offering it here too is a product choice, which is why the
+  landing monitor left it.
+- **A recipe whose disk is too small says so twice in its row.** One warning belongs to the snapshot and the next to
+  readiness, and both name the same two sizes. The spec asks for both lines, so merging them is a product choice, and
+  the landing monitor left it.
+- **Add host can still register a host that then fails its setup in one rare case.** It happens if you make the disk
+  smaller while a build for the larger disk is running, and then add a host before that build finishes. The new check
+  compares the disk only with a snapshot that is already finished. If there is none yet, or the old one is small enough,
+  it lets the host through, and setup then waits for the running build and fails because its snapshot is too large. To
+  repair the host, keep the recipe at the smaller disk, rebuild its snapshot and run setup again. Making the recipe's
+  disk larger does not help that host, because it keeps the size it was added with. The landing monitor left it because
+  closing it means deciding what Add host should do while a build is running.
+- **The screenshot comparison tool's own test still fails.** The executor counted 51 pictures missing from its list. It
+  is 55 now, because the direct session work that landed since then added scenes. None of the 55 come from this plan.
+  The landing monitor left them because the entries belong to earlier work.
+
+The rest of the executor's report still stands.
+
+#### Checks
+
+Checks run now, on Linux. The first group ran on the plan's rebased code (commit 0c1bbfde), before the two small fixes
+above.
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4825 passed and 4 were skipped
+  (run 599ae99f-008c-4dc9-9225-0144586226ab).
+- The whole protocol, helm client and helm library suites,
+  `cargo nextest run --locked -p farhelm-proto -p farhelm-helm-client -p farhelm-helm --lib`: 2828 passed and 3 were
+  skipped (run 69d82ea1-0068-4c76-91a4-489df308c82e). The skipped tests in both suites are ignored by design.
+- `python3 scripts/check-gui-goldens.py` drew every scene of the app, and all matched the plan's pictures (run
+  0a4ca0d0-5ea6-4221-966d-358edbf15654).
+
+The second group ran on the code that landed (commit 34d62c8e).
+
+- The Settings and Hosts tests of the desktop app: `cargo nextest run --locked -p farhelm-gui --lib`, filtered to those
+  two areas: 723 passed (run 85ccb78b-2a6b-4836-a526-752a8d169cf4).
+- `python3 scripts/check-gui-goldens.py --scene 'settings-recipe*'`: all the recipe scenes still match (run
+  0c752ab8-4bca-4f02-a45f-effb7164a395).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py` and
+  `dprint check` on the changed Markdown files passed.
+
+`python3 -B scripts/test-gui-screenshot-batch.py` fails, as the report says and for the same reason. See "Left for
+later".
+
+Skipped:
+
+- The supervisor and end-to-end tests. The plan does not change the supervisor or its protocol.
+- A real Tensorlake sandbox, because it costs money and the plan excludes it.
+- A macOS run, because the landing's checks run on Linux only. Nobody has looked at the new recipe rows on a Mac yet.
+- On-demand CI. Landing does not require it.
