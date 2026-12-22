@@ -25,7 +25,9 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-SJ36M: Farhelm builds on every supported base, adding packages, Claude Code and Codex before saving the snapshot or
   image used for hosts or sessions.
 - R-M101V: Recipe names are lowercase letters, digits and hyphens (start with a letter, no trailing hyphen, ≤32 chars)
-  and never change; duplicates and deleting in-use recipes are refused.
+  and never change; duplicates and deleting in-use recipes are refused. Before Delete, show known referencing hosts and
+  how to find them in Hosts. This preview is advisory. Any host reference blocks deletion, including suspended and
+  session-owned hosts. On an in-use refusal show every blocking host from that check.
 - R-3PHWN: A recipe can have an editable display label, shown beside its name in the editor, the recipe list and every
   recipe choice (Add host, New sandbox, New container and the template editor). Labels may repeat and a blank one clears
   it. Only the name identifies a recipe, including in references and approvals. Labels travel with configuration
@@ -245,11 +247,23 @@ A recipe's name is lowercase letters, digits and hyphens, starts with a letter, 
 32 characters, and never changes; renaming means creating a new recipe. Creating a recipe under a name that exists is
 refused rather than overwriting it, and deleting a recipe a host uses is refused.
 
-Why: hosts refer to their recipe by name.
+A saved recipe's editor lists the hosts the app knows use it, and Delete's question says how many there are. That list
+can lag, so it never takes Delete away or stands in for the helm's check. A refusal lists the hosts that check found,
+including any the editor had not shown. If the editor closed before the refusal came, the recipe's row in the list names
+them instead. All of these name a host as its row in Hosts does, because the user deletes the hosts there. A host the
+app has not heard of yet goes by the name the helm sent. After the 20-second reply bound a refusal reaches only the
+helm's log (R-KF51V), and deleting again shows why. The recipe editor never deletes a host or detaches it from the
+recipe.
+
+Why: hosts refer to their recipe by name, and a suspended host needs the recipe again when it resumes.
 
 enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::recipe_names_follow_the_sandbox_name_grammar,
 test:crates/farhelm-helm/src/environment/recipes_tests.rs::create_refuses_an_existing_name_and_invalid_input,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recipe_in_use_cannot_be_deleted,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::the_editor_lists_the_hosts_using_its_recipe_before_delete,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::a_delete_refused_over_hosts_lists_every_one_of_them,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::a_delete_refused_over_hosts_after_the_editor_closed_names_them_on_the_row,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::a_long_list_of_hosts_scrolls_above_the_answers,
 test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::a_saved_recipes_name_is_fixed
 
 ### R-3PHWN: Recipe labels

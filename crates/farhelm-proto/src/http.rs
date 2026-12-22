@@ -97,6 +97,12 @@ pub const ENVIRONMENT_UNASKED: &str = "nothing-decided";
 pub const RECIPE_CAPTURE_CONFIRMATION_HEADER: &str = "x-farhelm-recipe-capture-confirmation";
 /// The recipe Delete may forget that capture only with explicit consent.
 pub const RECIPE_CAPTURE_CONFIRMATION_REQUIRED: &str = "confirmation-required";
+/// Marks a recipe Delete refused because hosts use the recipe. The body is a
+/// [`crate::recipes::RecipeInUse`] that lists all of them. The marker tells
+/// this 409 apart from the route's others, whose bodies are prose (R-S8BCN).
+pub const RECIPE_IN_USE_HEADER: &str = "x-farhelm-recipe-in-use";
+/// The one value of [`RECIPE_IN_USE_HEADER`].
+pub const RECIPE_IN_USE: &str = "hosts-listed";
 /// Identifies the 504 from Stop and suspend's helm reply deadline. The work
 /// may still finish after this reply, so clients can show a notice and let
 /// the pushed host state settle it.

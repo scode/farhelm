@@ -324,7 +324,7 @@ impl Launcher {
                     .child(build.region(BuildSurface::Launcher, pulse, cx))
                     .children(build.hint(BuildSurface::Launcher, cx))
                     .children(refusal.map(|reason| {
-                        settings::recipe_refusal_line(BuildSurface::Launcher, name, &reason, cx)
+                        settings::recipe_refusal_line(BuildSurface::Launcher, name, reason, cx)
                     })),
             )
             .children(button.map(|button| div().flex_none().child(button)))

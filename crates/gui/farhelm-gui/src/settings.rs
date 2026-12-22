@@ -551,20 +551,43 @@ pub(crate) fn open_saved_recipe_for_opened(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let saved = recipe_tests::entry("rust-dev", recipe_tests::idle(), serde_json::Value::Null);
-    let saved = serde_json::from_value(saved).expect("the saved recipe fixture decodes");
-    let recipes = layers::last_opened::<SettingsDialog>(cx)
-        .and_then(|dialog| dialog.read(cx).recipes.clone())
-        .expect("Settings is open at Recipes for its golden");
-    let editor = recipes.update(cx, |recipes, cx| {
-        recipes.open_editor(Some(&saved), window, cx);
-        recipes.editor().expect("the saved recipe editor is open")
-    });
+    let editor = open_saved_recipe(window, cx);
     if let Some(question) = question {
         editor.update(cx, |editor, cx| {
             editor.ask_delete_for_golden(question, window, cx)
         });
     }
+}
+
+/// Stage the real saved-recipe editor as a Delete refused over three hosts leaves it: hosts 4 and 5, which the scene's
+/// host list may hold, and host 6, which it does not.
+#[cfg(test)]
+pub(crate) fn open_refused_recipe_for_opened(window: &mut Window, cx: &mut App) {
+    let editor = open_saved_recipe(window, cx);
+    editor.update(cx, |editor, cx| {
+        editor.refuse_delete_for_golden(
+            &[
+                (4, "gpubox"),
+                (5, "parser-rewrite"),
+                (6, "farhelm-host-k7q2"),
+            ],
+            cx,
+        )
+    });
+}
+
+/// The editor of the fixture recipe `rust-dev`, opened in the Settings dialog on screen.
+#[cfg(test)]
+fn open_saved_recipe(window: &mut Window, cx: &mut App) -> gpui::Entity<recipes::Editor> {
+    let saved = recipe_tests::entry("rust-dev", recipe_tests::idle(), serde_json::Value::Null);
+    let saved = serde_json::from_value(saved).expect("the saved recipe fixture decodes");
+    let recipes = layers::last_opened::<SettingsDialog>(cx)
+        .and_then(|dialog| dialog.read(cx).recipes.clone())
+        .expect("Settings is open at Recipes for its golden");
+    recipes.update(cx, |recipes, cx| {
+        recipes.open_editor(Some(&saved), window, cx);
+        recipes.editor().expect("the saved recipe editor is open")
+    })
 }
 
 /// Open the in-place editor of a new API endpoint token on a staged Credentials page.

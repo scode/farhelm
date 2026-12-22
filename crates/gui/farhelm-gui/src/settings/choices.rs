@@ -773,6 +773,17 @@ pub(super) fn failure_outcome(
 ) -> Stateful<Div> {
     let id: SharedString = id.into();
     let sentence = HostSentence::new(ElementId::Name(id.clone())).host(reason);
+    failure_sentence(id, sentence, cx)
+}
+
+/// [`failure_outcome`] for a failure that names several host values, each a part of `sentence`.
+pub(super) fn failure_sentence(
+    id: impl Into<SharedString>,
+    sentence: HostSentence,
+    cx: &App,
+) -> Stateful<Div> {
+    let id: SharedString = id.into();
+    let sentence = sentence.with_id(ElementId::Name(id.clone()));
     outcome_line(id, Role::Alert, theme::color(theme::palette(cx).danger))
         .aria_label(sentence.accessible_name())
         .child(sentence)

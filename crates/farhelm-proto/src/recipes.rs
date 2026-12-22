@@ -624,6 +624,29 @@ pub fn check_recipe_name(name: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The body of a recipe Delete refused because hosts use the recipe (409,
+/// marked with [`crate::http::RECIPE_IN_USE_HEADER`]).
+///
+/// It lists every host the refusing check found, however many, because the
+/// user has to delete each of them first and a count alone sends them looking
+/// (R-S8BCN).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct RecipeInUse {
+    pub hosts: Vec<RecipeHost>,
+}
+
+/// One host that keeps a recipe from being deleted.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct RecipeHost {
+    /// The host's id in the hosts list. A client may not have that host yet:
+    /// it could have been registered moments before the refusal.
+    pub id: i64,
+    /// The host's name as the helm shows it elsewhere, for a client that does
+    /// not know the id. Untrusted text, like every host name: escape it where
+    /// it is shown.
+    pub name: String,
+}
+
 /// The label a save stores for `text`: without surrounding blanks, and none at
 /// all when nothing else is left. That is how clearing the editor's field
 /// removes a label. [`check_recipe_label`] judges the text as typed, so this

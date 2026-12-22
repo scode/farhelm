@@ -106,6 +106,29 @@ pub(crate) fn aliased(mut host: HostView, alias: &str, destination: &str) -> Hos
     host
 }
 
+/// Connected sandbox host `id`, called `name`, made from `recipe` in the Tensorlake account; `session_owned` for one a
+/// session launch created.
+pub(crate) fn made_from(id: i64, name: &str, recipe: &str, session_owned: bool) -> HostView {
+    let mut view = aliased(
+        host(id, "tensorlake", connected()),
+        name,
+        "root@sandbox.invalid",
+    );
+    view.is_session_owned = session_owned;
+    view.environment = Some(farhelm_proto::EnvironmentHostView {
+        name: format!("farhelm-host-{id}"),
+        place_name: None,
+        target: farhelm_proto::LaunchTarget::Environment {
+            recipe: recipe.into(),
+            place: farhelm_proto::Place::TensorlakeAccount,
+        },
+        running_state: running_state(&view.state),
+        size: None,
+        tunnels: None,
+    });
+    view
+}
+
 /// A connected host at this fixture's build, `0.16.0`, as current as the helm, with identity `id-1` and three sessions.
 pub(crate) fn connected() -> HostStateView {
     connected_with("0.16.0", "id-1", 3)

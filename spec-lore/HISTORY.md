@@ -301,6 +301,9 @@ where a later entry describes one of those decisions at more length, it repeats 
 - 2026-12-21 (R-3PHWN, R-MGEX3, R-X40DV, R-QRKZW) In the `recipe-maintenance` plan's “Maintainer decisions” the
   maintainer chose editable labels beside fixed names. The request's alternative was to retire a name explicitly before
   changing the key, which hosts, launch templates and recent setups refer to.
+- 2026-12-21 (R-M101V, R-S8BCN) In the `recipe-maintenance` plan's “Maintainer decisions” the maintainer chose to show
+  the known hosts before Delete and every host that uses the recipe when Delete is refused, accepting that the list
+  shown beforehand can lag.
 
 ## Durability and upgrades
 

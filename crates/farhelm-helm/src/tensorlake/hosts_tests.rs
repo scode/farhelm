@@ -1405,39 +1405,86 @@ async fn the_store_refuses_to_lose_a_sandbox() {
         .expect("an ssh host is merely forgotten");
 }
 
-/// Why: a recipe a host was made from must not disappear under it (P9);
-/// the recipes change left the count for this change to fill in.
+/// Why: a recipe a host was made from must not disappear under it (P9), and
+/// the user has to delete every such host first, so each check names them all.
+/// A host can start using the recipe between the two checks, while the delete
+/// is already cancelling builds and cleaning up.
 ///
-/// Spec: deleting a recipe a Tensorlake host uses is refused with the
-/// count of such hosts; once the host is removed, the delete succeeds.
+/// Spec: with no host, the early check lets a delete proceed. Once hosts use
+/// the recipe, both the early check and the deleting transaction refuse with
+/// the same list, in registry order, whatever state each host is in: one whose
+/// setup never finished, one suspended, and one a session owns. A host's name
+/// is its alias, or its sandbox's name without one, and a host made from
+/// another recipe is not listed. As hosts are removed the list shrinks, and
+/// with none left the delete succeeds.
 #[farhelm_testtrace::test]
 async fn a_recipe_in_use_cannot_be_deleted() {
+    use crate::environment::recipes::Refusal;
     let api = FakeApi::default();
     let (_dir, store, tensorlake) = service(&api).await;
-    crate::environment::recipes::tests_support::create(&store, "gpu-dev").await;
-    let first = plant(&store, "one", "farhelm-host-k7q2-one-aaaa", "gpu-dev", None).await;
-    let second = plant(&store, "two", "farhelm-host-k7q2-two-bbbb", "gpu-dev", None).await;
-    assert!(matches!(
-        store
-            .delete_tensorlake_recipe("gpu-dev".into())
-            .await
-            .unwrap(),
-        Err(crate::environment::recipes::Refusal::InUse(2))
-    ));
-    for host in [first, second] {
+    crate::environment::recipes::tests_support::create(&store, "dev").await;
+    let early = async || store.recipe_delete_refusal("dev".into()).await.unwrap();
+    assert_eq!(early().await, None, "premise: nothing uses the recipe yet");
+
+    let unfinished = plant(&store, "one", "farhelm-host-k7q2-one-aaaa", "dev", None).await;
+    let suspended = plant(
+        &store,
+        "two",
+        "farhelm-host-k7q2-two-bbbb",
+        "dev",
+        Some("sbx-2"),
+    )
+    .await;
+    assert!(store.update_alias(suspended, None).await.unwrap());
+    store
+        .set_environment_suspension(
+            suspended,
+            Some(EnvironmentSuspension {
+                at: 1_700_000_000,
+                cause: SuspendCause::User,
+            }),
+        )
+        .await
+        .unwrap();
+    plant(
+        &store,
+        "other",
+        "farhelm-host-k7q2-oth-cccc",
+        "gpu-dev",
+        None,
+    )
+    .await;
+    let owned = register_owned_sandbox(&store).await;
+
+    let mut users = vec![
+        (unfinished, "one"),
+        (suspended, "farhelm-host-k7q2-two-bbbb"),
+        (owned, "Owned sandbox"),
+    ];
+    while !users.is_empty() {
+        let listed = users
+            .iter()
+            .map(|(id, name)| farhelm_proto::recipes::RecipeHost {
+                id: *id,
+                name: (*name).to_owned(),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(early().await, Some(Refusal::InUse(listed.clone())));
+        assert_eq!(
+            store.delete_tensorlake_recipe("dev".into()).await.unwrap(),
+            Err(Refusal::InUse(listed))
+        );
+        let (host, _) = users.remove(0);
         let proof = tensorlake
             .delete_sandbox(&row(&store, host).await)
             .await
             .unwrap();
         store.remove_host_row(host, Some(&proof)).await.unwrap();
     }
-    assert!(matches!(
-        store
-            .delete_tensorlake_recipe("gpu-dev".into())
-            .await
-            .unwrap(),
+    assert_eq!(
+        store.delete_tensorlake_recipe("dev".into()).await.unwrap(),
         Ok(())
-    ));
+    );
 }
 
 // ---------------------------------------------------------------------------

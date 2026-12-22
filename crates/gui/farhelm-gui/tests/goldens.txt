@@ -548,6 +548,8 @@ linux/settings-recipe-editor-delete-anyway--dark.png fa835344a498752908e37d9f68f
 linux/settings-recipe-editor-delete-anyway--light.png 65a48d0b9386b9190ba7cd5b8255c66e0c983da6
 linux/settings-recipe-editor-end--dark.png c6e0c2a220cbfbc20781f2b1d39a26c2a3c213ba
 linux/settings-recipe-editor-end--light.png 9d24d5a614c412c1840fe3301e16343b4bb72f70
+linux/settings-recipe-editor-in-use--dark.png 8314e69c750190f7229dec48be56e290588adf4b
+linux/settings-recipe-editor-in-use--light.png 4982d01a0f4799fb9d97feffcaab6c58f905044a
 linux/settings-recipe-editor-middle--dark.png 20f7c1b609f950e13ba8b6efb0111c2b507674c9
 linux/settings-recipe-editor-middle--light.png a4f4274668b41edbafbca41d57724bad351bd0e3
 linux/settings-recipes--dark.png 4f5cd1eacd08d3000a268c544fe587ae24ce3442

@@ -259,6 +259,9 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   label never enters a host row, launch, approval, credential delivery or build, and changing one makes nothing stale.
 - R-5ZPB9: A recipe `DELETE` checks, inside its own transaction, that no host row names the recipe, and refuses if one
   does.
+- R-S8BCN: When hosts use a recipe, either of Delete's in-use checks that answers in time refuses with HTTP 409, a
+  marker header and every host that check read. Past the 20-second reply bound the recipe stays and only the helm's log
+  says why (R-4PAYJ, R-KF51V). A retry checks again.
 - R-469ZQ: The recipe Delete route refuses an unknown or used recipe from local state before admission and answers
   within the host reply bound while its cleanup carries on.
 - R-ST7V9: A recipe whose Tensorlake state needs no cleanup can be deleted without a Tensorlake API key.
@@ -1065,10 +1068,25 @@ enforced_by: test:crates/farhelm-helm/src/environment/recipes_tests.rs::labels_c
 
 ### R-5ZPB9: A used recipe cannot be deleted
 
-Beyond R-M101V (deleting a recipe a host uses is refused): the check counts the hosts rows whose `tensorlake_recipe`
-names the recipe.
+Beyond R-M101V (deleting a recipe a host uses is refused): a host uses the recipe when its row's `tensorlake_recipe`
+names it, whatever state the host is in and whoever owns it. The route's early check (R-469ZQ) asks the same question.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recipe_in_use_cannot_be_deleted
+
+### R-S8BCN: The in-use refusal
+
+The body is `RecipeInUse` in `farhelm-proto`: each host's id and display name, in registry order. It is never cut short,
+since the user has to delete every one. The marker (`HelmMarker::RecipeInUse`) tells it apart from the route's other
+409s: a capture to confirm, cleanup that failed, a Delete already running, a configuration import in progress. The early
+check refuses before anything is cancelled or cleaned up (R-469ZQ). A refusal at the final check can follow finished
+cleanup.
+
+enforced_by: test:crates/farhelm-helm/src/environment/recipes_tests.rs::refusals_map_to_statuses,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::recipe_delete_waits_for_registration_before_checking_for_users,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recipe_in_use_cannot_be_deleted,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_host_that_appears_during_cleanup_refuses_the_delete_with_the_list,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::an_in_use_refusal_after_the_reply_bound_keeps_the_recipe_and_logs_why,
+test:crates/farhelm-helm/src/http_contract_tests.rs::the_recipe_in_use_refusal_serializes_to_the_shared_fixture
 
 ### R-469ZQ: The recipe Delete route
 

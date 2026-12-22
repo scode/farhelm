@@ -630,7 +630,7 @@ impl Recipes {
         // The refusal of the last build or rebuild of this recipe, until its next one starts or the pushed state shows
         // it start building ([`settle_refusals`]); also a refusal of its save or delete that the editor did not show
         // itself, such as a delete whose cleanup carries on past the helm's bound (the editor's `leaving` module).
-        let refused = refusal.map(|reason| refusal_line(Surface::Settings, &name, &reason, cx));
+        let refused = refusal.map(|reason| refusal_line(Surface::Settings, &name, reason, cx));
         let edit = {
             let weak = cx.weak_entity();
             let editing = view.clone();

@@ -975,6 +975,9 @@ fn create_body(name: &str, recipe: RecipeSave) -> String {
 /// Delete must check for users after the registration already in progress
 /// commits. The final DELETE transaction also checks for users, but by then
 /// cleanup could have removed the new host's snapshots.
+///
+/// Spec: the refusal is a 409 carrying the recipe-in-use marker, and its body
+/// lists the host whose registration was still running when Delete arrived.
 #[farhelm_testtrace::test]
 async fn recipe_delete_waits_for_registration_before_checking_for_users() {
     let harness = helm().await;
@@ -997,7 +1000,7 @@ async fn recipe_delete_waits_for_registration_before_checking_for_users() {
         },
     ));
     assert!(futures_util::poll!(delete.as_mut()).is_pending());
-    crate::environment::ProviderHandle::register_session(
+    let host = crate::environment::ProviderHandle::register_session(
         &harness.store,
         "farhelm-sess-test-race".into(),
         name.into(),
@@ -1016,12 +1019,14 @@ async fn recipe_delete_waits_for_registration_before_checking_for_users() {
     assert!(futures_util::poll!(next.as_mut()).is_pending());
     let response = delete.await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
-    let body = axum::body::to_bytes(response.into_body(), 4096)
-        .await
-        .unwrap();
     assert_eq!(
-        body.as_ref(),
-        b"a host uses recipe race; delete that host first"
+        in_use(response).await,
+        RecipeInUse {
+            hosts: vec![RecipeHost {
+                id: host,
+                name: "farhelm-sess-test-race".into(),
+            }]
+        }
     );
     assert!(
         harness
@@ -1304,32 +1309,52 @@ async fn recipe_writes_report_the_json_error() {
     }
 }
 
-/// Spec: a delete refused because hosts use the recipe answers 409 with a
-/// message naming the recipe and the count, and the other refusals map to
-/// their statuses.
+/// The hosts an in-use refusal lists, after checking the marker that tells a
+/// client the body is that list and not prose.
+async fn in_use(response: Response) -> RecipeInUse {
+    assert_eq!(
+        response
+            .headers()
+            .get(farhelm_proto::http::RECIPE_IN_USE_HEADER)
+            .map(|value| value.as_bytes()),
+        Some(farhelm_proto::http::RECIPE_IN_USE.as_bytes())
+    );
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+/// Spec: each refusal maps to its status. A delete refused because hosts use
+/// the recipe answers 409 with the recipe-in-use marker and every host in the
+/// body, 200 of them included; no other refusal carries the marker.
 ///
-/// Why: the route answers what the store refuses, and the in-use refusal
-/// must name how many hosts block the delete (the store's own count is
-/// pinned in `tensorlake::hosts::tests::a_recipe_in_use_cannot_be_deleted`).
+/// Why: the user has to delete each host first, so a list cut short would
+/// send them back for another refusal. The desktop app reads the body as that
+/// list only because of the marker; the route's other 409s are prose.
 #[farhelm_testtrace::test]
 async fn refusals_map_to_statuses() {
     for (refusal, status) in [
         (Refusal::Exists, StatusCode::CONFLICT),
         (Refusal::Missing, StatusCode::NOT_FOUND),
         (Refusal::Invalid("x".into()), StatusCode::BAD_REQUEST),
-        (Refusal::InUse(1), StatusCode::CONFLICT),
-        (Refusal::InUse(3), StatusCode::CONFLICT),
+        (Refusal::Cleanup(Vec::new()), StatusCode::CONFLICT),
     ] {
-        assert_eq!(refusal_response("rust-dev", refusal).status(), status);
+        let response = refusal_response("rust-dev", refusal);
+        assert_eq!(response.status(), status);
+        assert!(
+            !response
+                .headers()
+                .contains_key(farhelm_proto::http::RECIPE_IN_USE_HEADER)
+        );
     }
-    for (hosts, expected) in [
-        (1, "a host uses recipe rust-dev; delete that host first"),
-        (3, "3 hosts use recipe rust-dev; delete those hosts first"),
-    ] {
-        let response = refusal_response("rust-dev", Refusal::InUse(hosts));
-        let bytes = axum::body::to_bytes(response.into_body(), 4096)
-            .await
-            .unwrap();
-        assert_eq!(String::from_utf8(bytes.to_vec()).unwrap(), expected);
-    }
+    let hosts: Vec<_> = (1..=200)
+        .map(|id| RecipeHost {
+            id,
+            name: format!("sandbox-{id}"),
+        })
+        .collect();
+    let response = refusal_response("rust-dev", Refusal::InUse(hosts.clone()));
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(in_use(response).await, RecipeInUse { hosts });
 }

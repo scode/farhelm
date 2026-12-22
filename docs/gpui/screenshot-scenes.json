@@ -3686,6 +3686,11 @@
       "reference": null
     },
     {
+      "golden": "settings-recipe-editor-in-use",
+      "title": "A recipe hosts use: the hosts known beforehand, and every host a refused Delete named",
+      "reference": null
+    },
+    {
       "golden": "launcher-new-sandbox-checkout",
       "title": "New sandbox with Managed checkout, asking for a repository before it promises a clone",
       "reference": null

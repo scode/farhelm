@@ -2105,6 +2105,12 @@ static SCENES: &[Scene] = &[
         setup: settings_recipe_editor_delete_anyway_setup,
     },
     Scene {
+        name: "settings-recipe-editor-in-use",
+        size: (800., 830.),
+        draw: empty,
+        setup: settings_recipe_editor_in_use_setup,
+    },
+    Scene {
         name: "settings-recipes-rows",
         size: (800., 900.),
         draw: empty,

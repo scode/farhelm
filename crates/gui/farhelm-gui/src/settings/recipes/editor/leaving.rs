@@ -37,6 +37,9 @@
 //!   2026-11-15, recorded in `docs/gpui/parity/settings-and-hosts.md`, "Deviations"). The status alone tells the two
 //!   apart: the helm answers any cleanup failure of the timeout kind with a 504 too, so such a failure inside the
 //!   bound also closes the editor, and the row then shows the helm's own words for it while the recipe stays listed.
+//!   A recipe that hosts use is refused with the list of them, which the editor shows in place of words. The question
+//!   already says how many hosts the app knows of, but leaves Delete available: that count can lag, and the helm's own
+//!   check decides ([`super::users`]). If the editor closed before that answer came, the recipe's row names the hosts.
 //!   An absent image from an unanswered capture has its own refusal marker. The editor asks again in the footer before
 //!   letting the helm forget the capture, because the image may still appear afterwards.
 //! - **The words outlive the recipe on its key, harmlessly.** Once the recipe leaves the list its key keeps the 504's
@@ -48,9 +51,10 @@
 use farhelm_helm_client::Method;
 use gpui::{App, AppContext as _, Context, Window};
 
-use super::{Editor, path};
+use super::{Editor, Problem, path, users};
 use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
+use crate::host_text::HostText;
 use crate::layers::Dismissal;
 use crate::operations::{Command, HelmMarker, NotStarted, OpKey, Outcome, Work};
 use crate::prompt::{self, Answer, Question};
@@ -232,8 +236,9 @@ impl Editor {
         } else {
             (
                 format!(
-                    "Delete recipe {name}? Any running builds will be cancelled, and snapshots and images built for \
-                     this recipe will be deleted. If a container is still using an image, delete that container first."
+                    "Delete recipe {name}? {}Any running builds will be cancelled, and snapshots and images built for \
+                     this recipe will be deleted. If a container is still using an image, delete that container first.",
+                    users::warning(&name, cx).map_or_else(String::new, |hosts| format!("{hosts} ")),
                 ),
                 answer("Delete", "Delete this recipe", Tier::Danger),
             )
@@ -283,7 +288,8 @@ impl Editor {
         let shown = format!("DELETE {}", path.as_str());
         let command = Command::new(Work::Save, Method::Delete, path, None, shown);
         let key = OpKey::recipe(&name);
-        let forgetting = key.clone();
+        let settling = key.clone();
+        let recipe = name.clone();
         let mark = Mark::take(cx);
         let editor = cx.weak_entity();
         let window = self.window;
@@ -318,15 +324,25 @@ impl Editor {
                         .update(cx, |editor, cx| {
                             editor.set_deleting(false, cx);
                             let draft = editor.draft(cx);
-                            editor.error = Some((refusal.words.clone(), draft));
+                            editor.error = Some((Problem::of(refusal), draft));
                             cx.notify();
                         })
                         .is_ok()
                 };
-                // Shown here, so it leaves the key the row's build shares, as a refused save does.
-                if shown && let Some(operations) = session::current_operations(cx) {
-                    operations.update(cx, |operations, cx| operations.forget(&forgetting, cx));
-                }
+                let Some(operations) = session::current_operations(cx) else {
+                    return;
+                };
+                operations.update(cx, |operations, cx| {
+                    if shown {
+                        // Shown here, so it leaves the key the row's build shares, as a refused save does.
+                        operations.forget(&settling, cx);
+                    } else if let Some(hosts) = users::InUse::of(refusal) {
+                        // The editor closed while the delete was out, so the row shows the refusal instead. The key
+                        // holds the reply's body, which is data here rather than words.
+                        let words = HostText::from_host(hosts.reason(&recipe));
+                        operations.note_recipe_users(&settling, words, hosts.into_hosts(), cx);
+                    }
+                });
             })
         });
         match started {
