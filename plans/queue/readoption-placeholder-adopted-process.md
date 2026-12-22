@@ -409,3 +409,66 @@ checks.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-22 (claim ae41c6).
+
+### The question
+
+The fix for this plan is finished, but it is larger than the plan allows without asking. The plan says to stop at about
+100 lines, leaving out the parts you approved on 2026-12-22. What does count comes to about 300 added lines, most of
+them tests. Is it all right to land it at that size?
+
+The fix is in a draft PR ([#5983](https://github.com/scode/farhelm/pull/5983/changes)). The tests and reviews the plan
+requires are done, and every finding is fixed.
+
+### What the fix is for
+
+Sometimes the process that holds a session's terminal hangs. Farhelm retries the connection after about a second. Once
+that retry had failed, Delete had two problems:
+
+- It forgot which process Farhelm had been connected to and went by whatever answered at the terminal's address by then.
+  If another process had taken that address over, Delete could refuse because of it. Or it could end that other process
+  and leave the original one running after the session was gone.
+- For a session with no open shell tabs, every Delete and Replace from the desktop app refused for as long as the
+  terminal hung.
+
+Triage recorded the first as a code fix without asking you, because the rules already say what should happen. Because
+you weren't asked, triage set the 100-line limit, in case the fix turned out to be more than a small one. You decided
+the second during planning: Delete and Replace go ahead and end the process Farhelm originally connected to. The plan
+exempts the lines for that part from the limit.
+
+### What was built
+
+After a failed reconnect, Farhelm still knows the process it was connected to. Delete and Replace end that process and
+leave whatever else answers there alone. The plan also covers Restart, which used to leave such a process running and
+now ends it too. If the session shows open shell tabs, Delete still asks about them first, as before.
+
+About 300 of the added lines count towards the limit:
+
+- About 230 are tests. The one triage asked for is about 160 of them, because it needs a real terminal process and a
+  second one that takes over its address. The rest cover shell tabs.
+- 42 are code. That is the whole fix. Both parts share that code, so I counted all of it.
+- About 40 are comments and rule text that the plan didn't exempt.
+
+About 300 more don't count. They are the changes to the written product rules that you approved, the record of why those
+changed, corrections to comments the fix made wrong, and an end-to-end test for the second part. About 100 old lines are
+removed.
+
+About 80 of the lines that count, most of them tests, are for a case the plan got wrong. Farhelm can lose its connection
+to a shell tab and hide it while the shell still runs. The plan expected Delete to go ahead in that case, because the
+session shows no open tabs. The rules already say Delete refuses when Farhelm can't be sure that no tabs are open, so I
+kept that refusal. It is normally over in seconds: Farhelm checks for such tabs every two seconds and ends them on its
+own, whether or not the session's terminal hangs.
+
+### Options
+
+1. **Land it as it is (recommended).** The code is small, and most of the size is tests. This also accepts that Delete
+   still refuses, normally for a few seconds, over a shell tab Farhelm has hidden while its shell still runs.
+2. **Shrink it.** Leaving out the shell tab tests and trimming comments would save perhaps 100 lines. That still leaves
+   about 200, since the one test triage required is about 160 lines by itself, and the refusal over a hidden tab would
+   no longer be tested.
+3. **Drop it.** Both problems above stay, and Restart keeps leaving the hung process running.
+
+With option 1, nothing is left to build and the next step is to deliver.
