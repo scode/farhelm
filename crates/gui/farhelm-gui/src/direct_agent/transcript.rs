@@ -1145,7 +1145,7 @@ impl Transcript {
         }
     }
 
-    /// The plan's progress as `(completed, total)`, or `None` without a plan: the turn header's `plan n/m`.
+    /// The plan's progress as `(completed, total)`, or `None` without a plan: the activity line's `plan n/m`.
     pub(crate) fn plan_progress(&self) -> Option<(usize, usize)> {
         (!self.plan.is_empty()).then(|| {
             let done = self
@@ -3666,7 +3666,7 @@ mod tests {
         assert_eq!(texts(&t.rows())[13], "… 3 more lines");
     }
 
-    /// An in-place finish leaves the preceding thought last on screen. The header must forget that thought,
+    /// An in-place finish leaves the preceding thought last on screen. The activity line must forget that thought,
     /// even when a snapshot cut away the drawer that would have received the finish. Refreshing the plan or
     /// posting a notice between thought chunks must leave the indication alone.
     #[test]
@@ -3710,7 +3710,7 @@ mod tests {
     /// activity outranks a call whose drawer is farther down. An earlier copy of the same start never counts twice.
     #[test]
     fn the_latest_unfinished_call_needs_evidence_after_a_gap() {
-        // The snapshot's own turn wins over replayed events. Keep it open as the header expects.
+        // The snapshot's own turn wins over replayed events. Keep it open as the activity line expects.
         let running = |events| {
             let DirectAgentOutput::Snapshot(mut state) = snapshot(events) else {
                 unreachable!()
@@ -4502,7 +4502,7 @@ mod tests {
         assert_eq!(transcript.fold_rows(), 0);
     }
 
-    /// Why: the turn header shows the plan's progress (`plan n/m`), and the composer queues prompts only while a turn
+    /// Why: the activity line shows the plan's progress (`plan n/m`), and the composer queues prompts only while a turn
     /// runs, so the model must know exactly when one is running.
     ///
     /// Spec: a plan with one of three steps completed reads (1, 3); a turn is running between its start and finish and

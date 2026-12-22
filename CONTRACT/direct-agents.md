@@ -28,10 +28,11 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 
 - R-P2FZ3: The surface is local and terminal-styled: flat monospace rows in the terminal palette, a 2-cell status
   gutter, each sent prompt on a full-width tinted band, collapsible tool, thought and recording rows (R-MQKCY) that take
-  one line while folded, and a sticky turn header with the current operation on one line, plan progress (`plan n/m`) and
-  elapsed time. Consecutive successful reads and searches in a turn fold together. Manual folds stay put for retained
-  thoughts, calls, groups and recordings, even after a group loses its first members. A turn starts without a divider. A
-  normal end shows its duration when known. Other endings and a lost connection say what happened.
+  one line while folded, and one activity line pinned above the prompt editor with the agent's state or current
+  operation, plan progress (`plan n/m`) and elapsed time. Consecutive successful reads and searches in a turn fold
+  together. Manual folds stay put for retained thoughts, calls, groups and recordings, even after a group loses its
+  first members. A turn starts without a divider. A normal end shows its duration when known. Other endings and a lost
+  connection say what happened.
 - R-MQKCY: A recording dictated into a prompt shows in the transcript as one line,
   `Voice prompt · <file name> · <m:ss>`. Opening it shows the instruction Farhelm inserted and the file's full path.
   Fold only an instruction Farhelm recorded inserting and the user left unedited. Everything else in the prompt stays
@@ -144,15 +145,17 @@ its edge and wraps in full once the row is open. No row marks where a turn start
 quiet row with its duration, or no row when the duration is unknown (R-3WY57). A cancelled, refused, limited or failed
 turn and a lost connection each say so in their own words.
 
-For a ready agent the header shows a pending permission request first, whether or not a turn is open. With an open turn
-it then shows what the harness reports: the latest known unfinished tool action, then thinking if that is the current
-activity, and otherwise `working`. Farhelm generates no summaries and carries no claim of current activity across
-missing output (R-F20D9).
+The activity line sits outside the transcript, directly above the recording status, permission request, warnings and
+editor, and stays in place between turns. The pane has no other status header or turn clock. For a ready agent a pending
+permission request comes first, whether or not a turn is open. With an open turn the line then shows what the harness
+reports: the latest known unfinished tool action, then thinking if that is the current activity, and otherwise
+`Working`. Farhelm generates no summaries and carries no claim of current activity across missing output (R-F20D9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::recordings_keep_their_folds_and_scroll_anchors,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_turn_header_reserves_room_for_the_count_clock_and_plan,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_reserves_room_for_the_count_clock_and_plan,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_stays_directly_above_the_prompt_controls,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_stat_disables_a_fully_visible_link,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_resolved_hour_long_wait_fits_at_maximum_zoom,
@@ -160,8 +163,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::folded_running_call_leave
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::turn_boundaries_only_draw_a_duration_or_an_exceptional_end,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::exploration_stops_at_every_non_member,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::appended_members_remember_their_group_across_a_snapshot_cut,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_turn_header_names_the_latest_action_across_prompts,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_waiting_between_turns_shows_in_the_header,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_names_the_latest_action_across_prompts,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_waiting_between_turns_shows_on_the_activity_line,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_latest_unfinished_call_needs_evidence_after_a_gap,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_prompt_caret_and_text_start_two_cells_after_the_mark, review
 
@@ -229,27 +232,27 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::only_disclosed_reads_show
 ### R-0STE1: Startup and readiness
 
 An agent takes a while to start: a managed checkout may be cloned or updated first, and the agent itself has to set up
-its protocol session. The turn header says where that stands. It reads `connecting…` until the desktop app has the
-session's transcript, `not connected` once the connection has stopped and only the user can restart it, if anyone can
-(an ended, failed or lost agent keeps its own words), `◐ starting…` in amber while the agent sets up, `● Ready` in green
+its protocol session. The activity line says where that stands. It reads `Connecting…` until the desktop app has the
+session's transcript, `Not connected` once the connection has stopped and only the user can restart it, if anyone can
+(an ended, failed or lost agent keeps its own words), `◐ Starting…` in amber while the agent sets up, `● Ready` in green
 whenever it takes prompts, no turn is running and no permission request waits, before and after turns alike, and a red
 line when its setup failed. The prompt editor's `›` stays dim until the agent is ready. The move from starting to ready
-is the visible transition: the header turns green and the `›` lights up. When a launch prompt's turn already runs at
-that move, the header shows that turn instead. After a Restart the new run starts again from `◐ starting…`.
+is the visible transition: the activity line turns green and the `›` lights up. When a launch prompt's turn already runs
+at that move, the activity line shows that turn instead. After a Restart the new run starts again from `◐ Starting…`.
 
 A `/clear` that opens a fresh conversation (R-BWGME) but fails the run during setup (R-3CZP5) reads as failed in the
 same words, which say that the setup failed rather than naming startup. A failed agent keeps its transcript and takes no
 prompts (R-0HQSX). An agent whose protocol stream ends while its process still runs reads as having lost its connection,
-in red, and is not a failed start. Once the agent exits, the header reads `ended` whatever its startup did.
+in red, and is not a failed start. Once the agent exits, the activity line reads `Ended` whatever its startup did.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_header_and_gutter_show_the_agent_starting_then_ready,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_header_reads_ready_before_and_after_a_turn,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_waiting_between_turns_shows_in_the_header,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_and_gutter_show_the_agent_starting_then_ready,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_reads_ready_before_and_after_a_turn,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_waiting_between_turns_shows_on_the_activity_line,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_stopped_stream_reads_not_connected_until_the_user_reconnects,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_closed_agent_keeps_its_own_words_after_the_stream_stops,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_restart_starts_again_without_the_earlier_runs_startup_notices,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_loads_replay_leaves_the_header_ready,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_loads_replay_leaves_the_activity_line_ready,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_launch_turn_before_ready_is_a_turn_of_this_run,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_phase_follows_the_stream_and_a_restart_starts_over,
@@ -441,11 +444,11 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::only_whole_disclosed_targ
 ### R-TVR0D: Escaping
 
 This covers permission prompts and their options, tool headers, slash commands, plan entries, notices and accessible
-names, and the transcript's prose and diffs. The sticky header's current operation and its accessible name use the same
+names, and the transcript's prose and diffs. The activity line's current operation and its accessible name use the same
 escaped host sentence, taking only the first layout line of a tool title (R-67S0N).
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_turn_header_names_the_latest_action_across_prompts,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_names_the_latest_action_across_prompts,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::markdown_spans_are_drawn_without_markers_and_still_escaped,
 review
 

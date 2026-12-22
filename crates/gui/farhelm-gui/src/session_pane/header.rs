@@ -153,7 +153,7 @@ mod fit;
 pub(crate) const TABS_SLOT: &str = "session-header-tabs";
 
 /// `.session-topbar`'s `min-height`.
-const ROW_MIN_HEIGHT: f32 = 30.;
+pub(crate) const ROW_MIN_HEIGHT: f32 = 30.;
 /// `.session-topbar`'s horizontal padding.
 const ROW_PAD_X: f32 = 10.;
 /// `.session-topbar`'s gap between the left region and the actions, and inside the left region between the strip and

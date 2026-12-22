@@ -501,5 +501,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   more on whether the conversation has had a turn, as the 2026-12-21 entry on the running header said.
 - 2026-12-22 (R-F20D9): Counts of running work stop with the stream. They used to go on until the view was replaced,
   long after the work could have ended. Reply ages go on because a finished reply only gets older.
+- 2026-12-22 (R-F20D9, R-67S0N, R-51AQN): The maintainer moved the pinned header above the editor as one activity line,
+  which stays there between turns (R-P2FZ3, R-0STE1). It is inside the slash menu's anchor, so the menu opens above it.
+  Its own words now start with a capital. A tool's action keeps the word its drawer uses.
 
 retired: R-89Q4W

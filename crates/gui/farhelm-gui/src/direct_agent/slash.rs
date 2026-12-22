@@ -66,9 +66,10 @@
 //!
 //! The menu is the layer manager's never-focus popover (`layers::Popover::floating`, R-RWZ0K) of the component layer's
 //! option rows (`OptionRow::in_popover().compact()`), so the editor keeps focus and every key. Its anchor is one element
-//! around the ask bar and the editor, opened on [`Anchor::capped_to_room_above`] with [`MENU_MIN_ROOM`] as the least
-//! room: the layer manager lays the menu out at prepaint against the anchor's bounds in the frame being drawn, no taller
-//! than the room above it, and draws it not at all where one row does not fit (R-JARBF). The view only asks
+//! from the activity line down to the editor, the ask bar between them included, opened on
+//! [`Anchor::capped_to_room_above`] with [`MENU_MIN_ROOM`] as the least room: the layer manager lays the menu out at
+//! prepaint against the anchor's bounds in the frame being drawn, no taller than the room above it, and draws it not at
+//! all where one row does not fit (R-JARBF). The view only asks
 //! ([`Slash::lacks_room`]) when a key arrives. The view opens it from the editor's `TextInputEvent::Changed`, the one
 //! event a user's edit sends and `set_text` does not, and catches Tab as `actions::FocusNext` on its way down.
 //!
@@ -115,8 +116,8 @@ use crate::theme::{self, Palette, Token, metrics};
 /// The open menu's surface, which tests find it by.
 pub(crate) const MENU_ID: &str = "direct-agent-slash";
 
-/// The element the menu is anchored above: the ask bar and the prompt editor together, so the menu never covers a
-/// waiting request (R-N40W8).
+/// The element the menu is anchored above: the activity line, the ask bar and the prompt editor together, so the menu
+/// never covers a waiting request (R-N40W8) or what the agent is doing.
 pub(crate) const ANCHOR_ID: &str = "direct-agent-slash-anchor";
 
 /// The anchor's keyed state, which must differ from the element's own id (GPUI keys element state by path and type).
@@ -1231,7 +1232,7 @@ pub(crate) struct Slash {
     /// The open menu's layer, as last opened. The layer manager closes it on its own (Escape, a press outside, its
     /// anchor no longer drawn) without telling the view, so [`Slash::is_open`] asks it rather than trusting this.
     layer: Option<LayerId>,
-    /// The ask bar and editor's container, refreshed every frame the editor is drawn.
+    /// The prompt area, from the activity line down to the editor, refreshed every frame the editor is drawn.
     anchor: Option<Anchor>,
     /// The open menu's latest shown frame ([`Frame`]), written by the menu's view once that frame is on screen. A new
     /// cell for every menu opened, so a frame of a menu since closed never writes into this one.
@@ -1396,8 +1397,8 @@ impl Slash {
     }
 
     /// Whether the layer manager drew the menu not at all in the last frame, for want of [`MENU_MIN_ROOM`] above the
-    /// ask bar and editor ([`Anchor::lacks_room_above`]). A hidden menu takes no keys except Escape, but a hidden
-    /// pick still rules out falling back to Farhelm's `/clear` (R-51AQN). `false` before the anchor has been drawn.
+    /// prompt area ([`Anchor::lacks_room_above`]). A hidden menu takes no keys except Escape, but a hidden pick still
+    /// rules out falling back to Farhelm's `/clear` (R-51AQN). `false` before the anchor has been drawn.
     pub(crate) fn lacks_room(&self, window: &Window) -> bool {
         self.anchor
             .as_ref()
