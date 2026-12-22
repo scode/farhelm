@@ -6653,6 +6653,58 @@ fn switching_to_a_shell_tab_cancels_a_transcript_link_press(cx: &mut TestAppCont
     assert_eq!(window.cx.opened_url().as_deref(), Some(REPLY_URL));
 }
 
+/// A hidden terminal misses a drag made on the tab shown in its place, so a link press must not outlive the switch,
+/// whether the main terminal or a shell tab is hidden (R-Y6G4A). The unfinished selection goes with it. A finished one
+/// survives the switch, and a late press on the old frame too.
+#[gpui::test]
+fn a_tab_switch_cancels_a_terminal_link_press(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, point, px};
+
+    let mut window = open(cx, snapshot(&["t1"]));
+    for tab in [None, Some("t1")] {
+        window.go_live(window.stream_of(tab), REPLY_URL);
+    }
+    let on = window.node("terminal-grid").unwrap().bounds.origin + point(px(24.), px(14.));
+    let away = on + point(px(40.), px(0.));
+    let (set, plain, cx) = (window.set(), Modifiers::none(), window.cx);
+    let choose = |tab: Option<&str>, window: &mut gpui::Window, cx: &mut gpui::App| {
+        let (id, mark) = (tab.map(Into::into), Mark::take(cx));
+        set.update(cx, |set, cx| set.choose(id, &mark, window, cx));
+        set.read(cx).shown().expect("a live terminal").clone()
+    };
+    for (tab, other) in [(None, Some("t1")), (Some("t1"), None)] {
+        let terminal = cx.update(|window, cx| choose(tab, window, cx));
+        settle(cx);
+        cx.simulate_mouse_down(on, Left, plain);
+        cx.simulate_mouse_move(away, Some(Left), plain);
+        cx.simulate_mouse_up(away, Left, plain);
+        cx.update(|window, cx| {
+            choose(other, window, cx);
+            let [late, _] = test_support::click_at(on);
+            window.dispatch_event(late, cx);
+            assert_eq!(terminal.read(cx).gestures(cx), (false, false, true));
+            choose(tab, window, cx);
+        });
+        settle(cx);
+        cx.simulate_mouse_move(on, None, plain);
+        cx.simulate_mouse_down(on, Left, plain);
+        cx.update(|window, cx| {
+            assert_eq!(terminal.read(cx).gestures(cx), (true, true, true));
+            choose(other, window, cx);
+            assert_eq!(terminal.read(cx).gestures(cx), (false, false, false));
+        });
+        settle(cx);
+        cx.simulate_mouse_move(away, Some(Left), plain);
+        cx.simulate_mouse_move(on, Some(Left), plain);
+        cx.update(|window, cx| choose(tab, window, cx));
+        settle(cx);
+        cx.simulate_mouse_up(on, Left, plain);
+        assert_eq!(cx.opened_url(), None);
+    }
+    cx.simulate_click(on, plain);
+    assert_eq!(cx.opened_url().as_deref(), Some(REPLY_URL));
+}
+
 /// A press can reach the transcript's old listeners after the choice but before the shell paints.
 /// It must neither start a gesture nor clear the rows the user already selected for Copy.
 #[gpui::test]

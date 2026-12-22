@@ -457,6 +457,8 @@ pub struct AttachedTerminal {
     select: Option<SelectGesture>,
     /// A primary press on a link, until its release decides whether it was a click.
     link_press: Option<LinkPress>,
+    /// The set chose another tab and this terminal hasn't been drawn since ([`AttachedTerminal::tab_hidden`]).
+    hidden: bool,
     /// Where the pointer last rested over the grid (window coordinates), by which a destination display is anchored.
     hover_point: Option<Point<Pixels>>,
     /// The destination display of the program hyperlink the pointer rests on, and the anchor it is drawn by.
@@ -688,6 +690,7 @@ impl AttachedTerminal {
             scrollbar_hold: None,
             select: None,
             link_press: None,
+            hidden: false,
             hover_point: None,
             disclosure: None,
             disclosure_anchor: None,
@@ -1731,6 +1734,45 @@ impl AttachedTerminal {
         Ok(())
     }
 
+    /// The set is about to draw another tab. This one keeps its stream but loses its mouse listeners, so it could miss
+    /// the drag or release of a press held across the switch, and a later release here would open the link. The frame
+    /// still on screen can deliver one more press, which [`AttachedTerminal::press`] ignores for the same reason.
+    pub(super) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
+        self.hidden = true;
+        self.cancel_gesture(cx);
+        // The frame its links were painted in is going (R-ESYF1).
+        if let Some(view) = &self.committed {
+            view.read(cx).painted_grid.set(None);
+        }
+        self.leave_voice_target(cx);
+    }
+
+    /// Forget a primary press that hasn't been released: its link click, its selection and the drag-copy notice it may
+    /// raise. The unfinished highlight goes too, since nothing copied it. Unlike [`AttachedTerminal::set_inert`], this
+    /// keeps a pending paste and a notice already up. A press the program took through mouse reporting stays its own.
+    fn cancel_gesture(&mut self, cx: &mut Context<Self>) {
+        self.link_press = None;
+        self.press_visibility = None;
+        self.drag_notice.pressed = None;
+        if self.select.take().is_some()
+            && let Some(view) = &self.committed
+        {
+            view.update(cx, |view, cx| view.set_selection(None, cx));
+        }
+        cx.notify();
+    }
+
+    /// Whether a link press and a selection drag are pending, and whether anything is selected, for tests.
+    #[cfg(test)]
+    pub(super) fn gestures(&self, cx: &App) -> (bool, bool, bool) {
+        let selected = self.committed.as_ref().unwrap().read(cx).selection();
+        (
+            self.link_press.is_some(),
+            self.select.is_some(),
+            selected.is_some(),
+        )
+    }
+
     /// A tab switch, outage or lost session ends capture and permanently disqualifies uploads already in
     /// progress. Those still go through the ordinary landed-path or interruption notice.
     pub(super) fn leave_voice_target(&mut self, cx: &mut Context<Self>) {
@@ -2177,6 +2219,7 @@ impl AttachedTerminal {
 impl Render for AttachedTerminal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         render_count::record("attached-terminal", cx);
+        self.hidden = false;
         // Output can replace a held-back path without moving the pointer. The new hover starts its own check. This
         // holds for every held-back file panel, a file over the download limit's included: refusability only decides
         // what a click on the old path says, and must not keep the new path from being checked.
@@ -4021,6 +4064,9 @@ impl AttachedTerminal {
     /// MIT, notices in `farhelm-input-mapping`'s LICENSE-PORTED). Under mouse reporting a press without the forcing
     /// modifier, of any button, is the running program's ([`AttachedTerminal::report_press`]) and selects nothing.
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hidden {
+            return;
+        }
         // Option can force a local selection on macOS. Only grid presses
         // count here so the recording pill still gets its own clicks.
         actions::cancel_modifier_combo(window, cx);

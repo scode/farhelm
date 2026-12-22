@@ -265,7 +265,8 @@ enforced_by: review
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_drag_across_a_program_hyperlink_copies_and_opens_nothing,
-test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_printed_web_address_hovers_and_opens_on_a_click, review
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_printed_web_address_hovers_and_opens_on_a_click,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tab_switch_cancels_a_terminal_link_press, review
 
 ### R-D1QPV: A click uses the last drawn grid
 
