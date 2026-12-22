@@ -64,7 +64,7 @@ def require_pool(run, entry):
 def available(run):
     """Keep scope and scheduling separate. Only future, untouched pairs qualify."""
     return [key for key, entry in run.data['passes'].items()
-            if entry['phase'] == 'pending' and run.in_scope(entry['priority'])]
+            if entry['phase'] == 'pending' and run.in_scope(entry['priority']) and not run.history_excluded(key)]
 
 
 def park_next(run):

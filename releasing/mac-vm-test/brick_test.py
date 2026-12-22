@@ -584,7 +584,7 @@ consume space too, so growth is conservative, and no continuous quota is claimed
             raise Refused('observed run disk growth exceeds the configured budget')
         return free
 
-    def create(self, release_plan=None, inputs=None, smoke=False, scope='full', *, runner=None):
+    def create(self, release_plan=None, inputs=None, smoke=False, scope='full', *, runner=None, history=None):
         """Bind scope and evidence obligations before any clone can be claimed.
 
 Limited scope retains the bonus plan for honest coverage reporting, while
@@ -609,6 +609,16 @@ that never declared the independent P0 installation paths.
             # assignment and could discard its guests under the operator.
             if runner == 'skydive':
                 self.data['format'] = 2
+        if history is not None:
+            if runner != 'skydive' or scope != 'full':
+                raise Refused('--history requires a full-scope Skydive run')
+            eligible = {spec['previous']: spec['id'] for spec in release_plan['passes']
+                        if spec['id'].startswith('upgrade-')}
+            if not history or len(set(history)) != len(history) or set(history) - eligible.keys():
+                raise Refused('choose distinct planned historical tags from: ' + ', '.join(eligible))
+            # Keep the complete matrix for verdicts. Omitting a pair from
+            # scheduling cannot turn an abbreviated run into full coverage.
+            self.data['excluded_history'] = [key for tag, key in eligible.items() if tag not in history]
         self.data['initial_free_bytes'] = self.budget()
         specifications = [{'id': 'smoke', 'previous': None, 'update_path': None}] if smoke else release_plan['passes']
         for spec in specifications:
@@ -1508,6 +1518,8 @@ discovery observation takes precedence over the selected path.
     def add_check(self, pass_id, check_id, gui=False):
         """Keep release-specific obligations out of the tiered fixtures."""
         entry = self.selected(pass_id)
+        if self.history_excluded(pass_id):
+            raise Refused('cannot add checks to an excluded historical pair')
         if self.skydive and (entry.get('pending_task') or entry['tasks']):
             raise Refused('declare addendum checks before issuing the assignment')
         if entry.get('priority') == 'P0':
@@ -1777,6 +1789,10 @@ P0 verdict still counts discovery as unavailable.
                 'The in-app updater only discovers stable releases, so this run planned no updater pair. '
                 f'The public update channel pointed to {self.data["plan"]["latest_at_plan"]} when it was planned.')
 
+    def history_excluded(self, pass_id):
+        """Pool and direct activation honor the same selection, even after a stop and resume."""
+        return pass_id in self.data.get('excluded_history', ())
+
     def require_priority(self, pass_id):
         """Check tier and pair ordering before activating a fixture.
 
@@ -1791,6 +1807,8 @@ explicit P0 plan keep their original
 obligations; their observations are never retroactively relabeled as P0.
 """
         entry = self.selected(pass_id)
+        if self.history_excluded(pass_id):
+            raise Refused('excluded historical pair')
         self.require_no_failure()
         sequence = self.data['plan']['p0_sequence']
         if entry.get('priority') == 'P0':
@@ -1972,6 +1990,7 @@ projections.
         output['verdict'] = outcome if self.data['kind'] == 'release' else 'fixture smoke: ' + outcome
         if self.skydive:
             output['host_timing'] = brick_timing.report(self)
+            output['excluded_history'] = self.data.get('excluded_history', [])
             output['pool'] = self.data.get('pool', 'unused')
             output['prefetch'] = self.data.get('prefetch', {})
             output['visual_evidence'] = ('Skydive operator observations without independent pixel review. '
@@ -2184,6 +2203,8 @@ def main():
         child = sub.add_parser(name)
         child.add_argument('candidate')
         if name == 'init':
+            child.add_argument('--history', action='append', metavar='TAG',
+                               help='only run these planned bonus upgrades (repeat for multiple tags)')
             child.add_argument('--runner', choices=('skydive', 'guest-native'), default='skydive',
                                help='supervised Skydive (default) or the independent guest-native tester')
             scope = child.add_mutually_exclusive_group()
@@ -2251,7 +2272,7 @@ def main():
         run = Run(root / ('brick-' + str(uuid.uuid4())), profile)
         run.create(release if args.action == 'init' else None,
                    inputs if args.action == 'init' else None, smoke=args.action == 'smoke', scope=scope,
-                   runner=getattr(args, 'runner', None))
+                   runner=getattr(args, 'runner', None), history=getattr(args, 'history', None))
         if args.action == 'smoke':
             smoke(run)
         else:
