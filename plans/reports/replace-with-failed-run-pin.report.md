@@ -88,3 +88,66 @@ Skipped:
   **Launch** beside an open YOLO question counts as a new submission. The reviewers judged that your triage decision
   covers the rule changes, including the **Launch** case above.
 - User-facing text review: skipped, because no text shown in the app changed.
+
+### Landing
+
+#### What else landed
+
+One other plan landed in the same round, right after this one: `agent-trust-scope-disclosure` (#5946), which corrects
+help text in Settings. The two don't affect each other.
+
+Since this plan branched, main had gained seven fixes about presses that arrive before a question or a warning is on
+screen, or about help text. One of them, `restart-with-presentation-guards` (#5942), changed the same part of the
+launcher: **Launch** in Replace with and Restart with now ignores a press until the warning it would act on is on
+screen. The landing's reviews checked the two together and found no conflict. That fix only follows the session as it is
+now, and the failed agent this plan holds is used only by the answers to the YOLO and Restart setup questions.
+
+The rebase had conflicts in the triage records, in a comment in the launcher's code, and in the history of the rules
+about questions. Both sides were kept.
+
+#### The landing's reviews
+
+The spec review ran again on the rebased change and was clean. A separate code review followed every way an answer can
+reach the request that deletes the old session, and found none that still uses a newer failed agent. It also confirmed
+that Farhelm refuses an answer that names an outdated one before anything is stopped or deleted.
+
+The landing's only fix was to wrap one long line in this plan's archived triage entry.
+
+#### One case where Farhelm refuses although nothing failed again
+
+If the Restart setup question opens while Farhelm is still reconnecting to the failed agent, Farhelm may not know yet
+which run it is. The session already shows as failed then, so this isn't the report's case of a failed agent that first
+appears while the question is open, which the answer does cover. If Farhelm finds out which run it is while the question
+is open, your answer is refused, even though it is the same failed agent. Nothing is stopped or deleted, and pressing
+**Launch** again works. This comes from the plan's design. The landing monitor left it, because accepting whichever run
+turns up first could accept a newer one you were never told about.
+
+The executor's report otherwise still stands.
+
+#### Checks
+
+Checks run now, on Linux, on both plans of the round together (commit 88c6148d). The landing's own fixes came after them
+and changed only text: the wrapping of one line in the triage archive, and one rule's summary (commit f10f9394).
+`dprint check` on the rule's file, `python3 -B scripts/spec-for check` and `python3 scripts/check-agents-md.py` ran
+again and passed.
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`: 4855 passed and 4 were skipped
+  (run 1fd48fcf-c568-4a74-9cf6-2cfa53564175). The skipped tests are ignored by design.
+- `python3 scripts/check-gui-goldens.py` for the Settings, YOLO, Replace with, Restart with and Restart setup scenes:
+  all match their pictures (run 8199556e-fc33-472d-a549-dac65a9e4b27).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 scripts/check-agents-md.py` and `python3 -B scripts/test-gui-agent.py`
+  passed.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's records are not edited, so they were left alone. This round's entries are clean.
+
+Skipped:
+
+- The other pictures, because neither plan changes what they draw.
+- The helm, supervisor and end-to-end tests, because only the desktop app changed.
+- A macOS run, because the landing's checks run on Linux only.
+- On-demand CI. Landing does not require it.
