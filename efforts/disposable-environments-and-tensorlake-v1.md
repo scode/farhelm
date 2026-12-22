@@ -441,3 +441,17 @@ if the recipe editor layout is already clear).
   readable SSH key, and snapshot preparation is surfaced before and during launch with elapsed time and reason.
 - **Decision (2026-12-22):** **Approval alone** (`Status: open`, no new TODOs added yet while `recipe-place-readiness`
   remains open for review and `recipe-maintenance` lands).
+
+## Review of recipe-place-readiness
+
+- **Landed PRs:** [#5878](https://github.com/scode/farhelm/pull/5878/changes),
+  [#5880](https://github.com/scode/farhelm/pull/5880/changes),
+  [#5881](https://github.com/scode/farhelm/pull/5881/changes).
+- **What was learned:** Tracking recipe readiness per `(recipe, Place)` cleanly handles both the Tensorlake account and
+  eligible container hosts under Settings → Recipes, names each provider still holding resources after a partial
+  deletion, and hides sandbox Size for container-only recipes while preserving dormant allocations. Moving the shared
+  job registry (`RecipeBuilds`) to `environment/build.rs` keeps deletion and config-import admission barriers
+  provider-agnostic; keeping it there with the landing monitor's rule-ID comments for spec routing is acceptable without
+  splitting the Tensorlake handles back out.
+- **Decision (2026-12-22):** **Continue** (`Status: open`) with no new TODOs now. Wait until `recipe-maintenance`
+  finishes landing before capturing and planning Wave 3.
