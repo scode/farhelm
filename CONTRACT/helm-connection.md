@@ -316,7 +316,9 @@ result is trivially undone (R-NX2GG). The accepted gaps R-5NHH8 and R-MJERP allo
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_delete_shortcut_refuses_a_newly_drawn_unshown_session,
-test:crates/gui/farhelm-gui/src/settings/tests.rs::a_footer_drawn_but_not_yet_shown_takes_no_press, review
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_footer_drawn_but_not_yet_shown_takes_no_press,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::an_entrys_button_ignores_presses_until_it_was_presented_available,
+review
 
 ### R-5NHH8: Sub-second early input
 

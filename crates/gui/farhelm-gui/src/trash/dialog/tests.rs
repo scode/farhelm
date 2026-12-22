@@ -668,7 +668,7 @@ fn notices_go_only_when_a_readable_registry_drops_their_host(cx: &mut TestAppCon
 /// R-A06TZ: "A scrollable region whose content holds nothing focusable gets its own tab stop with an accessible name",
 /// and the old app's "trash list stays keyboard-scrollable while every list action is disabled". While a host's
 /// measured read is out every entry's Delete is unavailable, so nothing in the list can take focus. The list provides a
-/// stop named "Archived checkouts" for keyboard scrolling. Once the reads make Delete available again, the stop
+/// stop named "Trashed checkouts" for keyboard scrolling. Once the reads make Delete available again, the stop
 /// disappears, and someone using it must be able to keep tabbing inside Trash.
 #[gpui::test]
 fn the_archive_list_has_its_own_stop_while_every_action_is_unavailable(cx: &mut TestAppContext) {
@@ -894,6 +894,39 @@ fn a_host_question_releases_trash_when_its_targets_are_gone(cx: &mut TestAppCont
             test_support::click(cx, "trash-close");
         }
         assert!(!test_support::any_open(cx), "one action closes Trash");
+    }
+}
+
+/// Why this matters: a host's question can go away by itself, when another client empties that host's trash or removes
+/// the host. Focus then moves to another control without the user asking, and an entry's Delete asks nothing, so an
+/// Enter meant for the question must not find focus there (R-1AA63). Specified, under the macOS click rule with focus
+/// on the Delete of the entry just above build-box's card: when build-box's question vanishes either way, focus stays
+/// in the dialog but is not on that Delete, neither at once nor after the settle pause.
+#[gpui::test]
+fn a_question_that_vanishes_does_not_leave_focus_on_an_entrys_delete(cx: &mut TestAppContext) {
+    for remove_host in [false, true] {
+        let entry = "trash-entry-delete-1-b";
+        let (mut helm, cx) = opened_on(cx, archives, entry);
+        test_support::click(cx, "trash-host-delete-2");
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        if remove_host {
+            drop_host(&mut helm, &[local(), down()], 2);
+        } else {
+            push_hosts(&mut helm, &[local(), epoch(remote(), 1), down()]);
+            test_support::settle(cx);
+            answer_reads(&mut helm, |_| listing(&[], false));
+        }
+        test_support::settle(cx);
+        assert!(!test_support::drawn(cx, "prompt-confirm"), "the premise");
+        for when in ["at once", "after the pause"] {
+            let focused = focused_id(cx);
+            assert!(
+                focused.as_deref().is_some_and(|id| id != entry),
+                "{when}, host removed {remove_host}: focus is on {focused:?}"
+            );
+            test_support::advance(cx, SETTLE);
+        }
+        assert!(deletes(&take(&mut helm)).is_empty());
     }
 }
 
@@ -1464,6 +1497,238 @@ fn cancelling_returns_focus_to_delete_all_while_it_is_unavailable(cx: &mut TestA
     test_support::advance(cx, SETTLE);
     assert!(pressable(&frame(cx), "trash-delete-all"));
     assert_eq!(focused_id(cx).as_deref(), Some("trash-delete-all"));
+}
+
+/// The local host with one checkout whose removal failed, so its button reads Retry, and `build-box`'s one.
+fn one_stuck(host: i64) -> Value {
+    if host != 1 {
+        return archives(host);
+    }
+    let mut stuck = checkout("a", Some(4096));
+    stuck["stuck"] = json!({ "reason": "Permission denied", "at": 1_794_591_715_i64 });
+    listing(&[stuck], false)
+}
+
+/// [`opened`] with `listings` for the hosts, under the macOS click rule, and focus moved by Tab from the footer's Close
+/// to `control` in the archive list. The question tests below start with focus on a Trash button that is not the one
+/// they click, which only that click rule leaves in place.
+fn opened_on<'a>(
+    cx: &'a mut TestAppContext,
+    listings: fn(i64) -> Value,
+    control: &'static str,
+) -> (FakeHelm, &'a mut VisualTestContext) {
+    let (mut helm, _, cx) = open_button(
+        cx,
+        vec![crate::hosts::tests::hosts(&[local(), remote(), down()])],
+    );
+    answer_reads(&mut helm, listings);
+    test_support::settle(cx);
+    test_support::click(cx, BUTTON_ID);
+    answer_reads(&mut helm, listings);
+    test_support::advance(cx, SETTLE);
+    cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    tab_to(cx, control);
+    (helm, cx)
+}
+
+/// Press Tab until `control` has focus; fails when a full round of the dialog does not reach it.
+fn tab_to(cx: &mut VisualTestContext, control: &str) {
+    for _ in 0..12 {
+        if focused_id(cx).as_deref() == Some(control) {
+            return;
+        }
+        test_support::keys(cx, "tab");
+    }
+    panic!("Tab did not reach {control}");
+}
+
+/// Why this matters: an entry's Delete is unavailable while a question is open and for the settle pause after it
+/// closes. When it was the control in use before the question, focus used to land elsewhere on closing and then jump
+/// onto it as the pause ended, so an Enter meant for the other control deleted a folder for good (R-SD38R, R-DK175).
+/// Specified, under the macOS click rule, for an entry's Delete and for a failed one's Retry: with focus on it, a
+/// question (Delete all's, or another host's) closed by Escape, by a click on Cancel, or by Escape after Tab took focus
+/// to the footer's Close returns focus to the entry's button at once, which ignores Enter until the pause ends; the end
+/// of the pause moves nothing, and nothing was deleted.
+#[gpui::test]
+fn closing_a_question_returns_focus_at_once_to_an_entrys_paused_button(cx: &mut TestAppContext) {
+    for (listings, words) in [
+        (
+            archives as fn(i64) -> Value,
+            "Delete a-20261113T174055Z permanently",
+        ),
+        (one_stuck, "Retry cleanup of a-20261113T174055Z"),
+    ] {
+        let entry = "trash-entry-delete-1-a";
+        let (mut helm, cx) = opened_on(cx, listings, entry);
+        assert_eq!(label(&frame(cx), entry), words, "the premise");
+        for asking in ["trash-delete-all", "trash-host-delete-2"] {
+            for close in ["escape", "cancel", "tab escape"] {
+                let case = format!("{words}, {asking}, {close}");
+                test_support::click(cx, asking);
+                assert_eq!(
+                    focused_id(cx).as_deref(),
+                    Some("prompt-confirm"),
+                    "the premise: {case}"
+                );
+                match close {
+                    "cancel" => test_support::click(cx, "prompt-cancel"),
+                    "tab escape" => {
+                        tab_to(cx, "trash-close");
+                        test_support::keys(cx, "escape");
+                    }
+                    _ => test_support::keys(cx, "escape"),
+                }
+                assert!(!test_support::drawn(cx, "prompt-confirm"), "{case}");
+                assert_eq!(focused_id(cx).as_deref(), Some(entry), "{case}");
+                assert!(!pressable(&frame(cx), entry), "{case}: paused");
+                test_support::keys(cx, "enter");
+                test_support::advance(cx, SETTLE);
+                assert_eq!(focused_id(cx).as_deref(), Some(entry), "{case}");
+                assert!(pressable(&frame(cx), entry), "{case}: the pause ended");
+            }
+        }
+        assert!(take(&mut helm).is_empty(), "{words}: nothing was deleted");
+    }
+}
+
+/// Why this matters: the settle pause ends by itself, possibly just as the user presses a key, and an entry's Delete
+/// asks nothing. A press may act only on a button its user was shown (R-G9KB0), also now that the button can hold focus
+/// through the pause. Specified, for Delete and for Retry: with focus back on the entry's button after a cancelled
+/// question, Enter and a click sent after the pause ended but before a frame showing the button available was presented
+/// delete nothing, then or once it is presented; a click after that sends the one delete.
+#[gpui::test]
+fn an_entrys_button_ignores_presses_until_it_was_presented_available(cx: &mut TestAppContext) {
+    let entry = "trash-entry-delete-1-a";
+    for listings in [archives as fn(i64) -> Value, one_stuck] {
+        let (mut helm, cx) = opened_on(cx, listings, entry);
+        test_support::click(cx, "trash-delete-all");
+        test_support::keys(cx, "escape");
+        test_support::advance(cx, SETTLE);
+        assert!(
+            pressable(&frame(cx), entry) && focused_id(cx).as_deref() == Some(entry),
+            "the premise: the button is drawn available and has focus"
+        );
+        // Raw input: the shared helpers would present the frame first.
+        cx.simulate_keystrokes("enter");
+        let at = test_support::center(cx, entry);
+        cx.simulate_click(at, gpui::Modifiers::none());
+        assert!(
+            take(&mut helm).is_empty(),
+            "the button was not presented yet"
+        );
+        test_support::show_next_frame(cx);
+        assert!(take(&mut helm).is_empty(), "the early presses are dropped");
+        test_support::click(cx, entry);
+        let (_, body) = one_delete(&mut helm);
+        assert_eq!(body["ids"], json!(["a"]));
+    }
+}
+
+/// Why this matters: a host's "Delete all on" that did not ask can also be where focus was, and a re-read under the
+/// question makes it unavailable. Closing the question must still return focus there at once (R-SD38R, R-DK175), and
+/// must not lose it again when the settle pause ends before the read does. Specified, under the macOS click rule with
+/// focus on the local host's button: Delete all's question, and build-box's, closed by Escape while the local host is
+/// being read again returns focus to that button, which cannot be pressed; it keeps focus past the settle pause, and is
+/// available, still focused, once the read is answered.
+#[gpui::test]
+fn closing_a_question_returns_focus_to_a_host_button_that_did_not_ask(cx: &mut TestAppContext) {
+    let button = "trash-host-delete-1";
+    let (mut helm, cx) = opened_on(cx, archives, button);
+    for (at, asking) in ["trash-delete-all", "trash-host-delete-2"]
+        .into_iter()
+        .enumerate()
+    {
+        test_support::click(cx, asking);
+        push_hosts(
+            &mut helm,
+            &[epoch(local(), at as u64 + 1), remote(), down()],
+        );
+        test_support::settle(cx);
+        assert!(
+            !pressable(&frame(cx), button),
+            "the premise: the re-read makes the button unavailable"
+        );
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        test_support::keys(cx, "escape");
+        assert_eq!(focused_id(cx).as_deref(), Some(button), "{asking}");
+        test_support::advance(cx, SETTLE);
+        assert!(!pressable(&frame(cx), button), "{asking}: still being read");
+        assert_eq!(focused_id(cx).as_deref(), Some(button), "{asking}");
+        answer_reads(&mut helm, archives);
+        test_support::advance(cx, SETTLE);
+        assert!(pressable(&frame(cx), button), "{asking}");
+        assert_eq!(focused_id(cx).as_deref(), Some(button), "{asking}");
+    }
+}
+
+/// Why this matters: the checkout whose button got focus back can turn out to be gone, and focus must then stay in the
+/// dialog rather than drop out of it with the button (R-KR9GC). Specified: with a question cancelled while the local
+/// host is being read, focus back on `a`'s button and the pause over, a listing without `a` takes the row away and
+/// focus is on another control of the dialog, with nothing deleted.
+#[gpui::test]
+fn focus_stays_in_trash_when_the_entry_it_returned_to_goes(cx: &mut TestAppContext) {
+    let entry = "trash-entry-delete-1-a";
+    let (mut helm, cx) = opened_on(cx, archives, entry);
+    test_support::click(cx, "trash-delete-all");
+    push_hosts(&mut helm, &[epoch(local(), 1), remote(), down()]);
+    test_support::settle(cx);
+    test_support::keys(cx, "escape");
+    test_support::advance(cx, SETTLE);
+    assert!(
+        focused_id(cx).as_deref() == Some(entry) && !pressable(&frame(cx), entry),
+        "the premise: the unavailable button holds focus"
+    );
+    let reread = take(&mut helm);
+    assert!(deletes(&reread).is_empty());
+    answer(
+        &mut helm,
+        &reread,
+        |_| (200, listing(&[checkout("b", None)], false)),
+        |_| (500, Value::Null),
+    );
+    test_support::settle(cx);
+    assert!(node(&frame(cx), entry).is_none(), "the row is gone");
+    let focused = focused_id(cx);
+    assert!(
+        focused.as_deref().is_some_and(|id| id != entry),
+        "focus is on a control still in the dialog, not {focused:?}"
+    );
+    test_support::advance(cx, SETTLE);
+    assert!(take(&mut helm).is_empty(), "nothing was deleted");
+}
+
+/// Why this matters: the button kept able to take focus back must not stay that way for good, or the archive list would
+/// keep a tab stop that does nothing in place of its own (R-A06TZ). Specified: with a question cancelled while the
+/// local host is being read, focus back on that host's button and the pause over, Tab away from it leaves the button
+/// out of the Tab order, and with the other host unavailable too the list has its own stop again.
+#[gpui::test]
+fn the_archive_list_gets_its_own_stop_back_once_focus_leaves_a_button_held_for_a_question(
+    cx: &mut TestAppContext,
+) {
+    let button = "trash-host-delete-1";
+    let (mut helm, cx) = opened_on(cx, archives, button);
+    test_support::click(cx, "trash-delete-all");
+    push_hosts(&mut helm, &[epoch(local(), 1), epoch(remote(), 1), down()]);
+    test_support::settle(cx);
+    test_support::keys(cx, "escape");
+    test_support::advance(cx, SETTLE);
+    assert!(
+        focused_id(cx).as_deref() == Some(button) && !pressable(&frame(cx), button),
+        "the premise: the unavailable button holds focus"
+    );
+    assert_eq!(
+        test_support::label(cx, "checkout-trash-dialog-body-stop"),
+        None,
+        "the held button is the list's stop"
+    );
+    test_support::keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("trash-close"));
+    test_support::settle(cx);
+    assert!(!enabled(&frame(cx), button), "let go");
+    assert_eq!(
+        test_support::label(cx, "checkout-trash-dialog-body-stop").as_deref(),
+        Some("Trashed checkouts")
+    );
 }
 
 /// The top edge of what was drawn under element id `id` in a fresh frame; fails when nothing was.

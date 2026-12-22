@@ -19,7 +19,8 @@
 //! - **Rows moving under the pointer pause the deletes.** An entry's Delete has no question, so a click aimed at one
 //!   row must not delete the row a re-read moved under the pointer. Whenever what decides where rows are drawn changes,
 //!   every entry's Delete is unavailable for [`SETTLE`] (the old app's `SETTLE_MS`, matching the approval cards'
-//!   answer pause).
+//!   answer pause). The end of the pause is not enough on its own: a Delete acts only once a frame showing it available
+//!   has been presented ([`entry`]).
 //! - **Each host's "Delete all on" and the footer's Delete all ask once, in place.** Both are inline questions of the
 //!   prompt ([`prompt::ask_inline_returning_to`]), frozen as they open: each host's IDs and connection
 //!   ([`listing::Batch`]), and the counts, size and host names they name. The question is drawn in the prompt's plain
@@ -31,22 +32,22 @@
 //!   bounded keyboard-scrollable region above the footer"). Focus starts on Delete permanently (R-YNKQ8: permanent
 //!   trash deletion starts on its confirming answer), scrolled into view by the focus coordinator; Cancel or Escape on
 //!   the question returns focus to where it was before the question opened (R-DK175, R-SD38R), read from before the
-//!   press for a click that focused nothing ([`TrashDialog::ask`]). The asking button is drawn busy rather than
-//!   disabled while it is unavailable (a re-read under the question, say), so it can still take focus back when it was
-//!   that control. Delete all waits until every reachable host's listing is settled and skips unreachable hosts
-//!   ([`Snapshot::global_batches`]). Confirming closes the dialog at once and sends one request per host with its
-//!   frozen IDs ([`TrashButton::delete_batches`]). A confirmation the guards refuse when pressed (another trash delete
-//!   of this window's running, a host reconnected or busy, the registry unreadable) sends nothing, leaves the dialog
-//!   open and says why above the footer's actions ([`super::Refused`]), until another question opens or an entry's own
-//!   Delete goes out (R-0GZCQ: a failed operation surfaces its error). The settle pause does not hold these buttons: a
-//!   question stands between them and a delete.
+//!   press for a click that focused nothing ([`TrashDialog::ask`]). Whichever Trash button that was, asking or not, is
+//!   drawn busy rather than disabled while it is unavailable, so it takes focus back at once
+//!   ([`TrashDialog::return_focus`]). Delete all waits until every reachable host's listing is settled and skips
+//!   unreachable hosts ([`Snapshot::global_batches`]). Confirming closes the dialog at once and sends one request per
+//!   host with its frozen IDs ([`TrashButton::delete_batches`]). A confirmation the guards refuse when pressed (another
+//!   trash delete of this window's running, a host reconnected or busy, the registry unreadable) sends nothing, leaves
+//!   the dialog open and says why above the footer's actions ([`super::Refused`]), until another question opens or an
+//!   entry's own Delete goes out (R-0GZCQ: a failed operation surfaces its error). The settle pause does not hold these
+//!   buttons: a question stands between them and a delete.
 //! - **An open question holds the rest of the dialog,** as the old band did: the entries' own Deletes are unavailable,
 //!   and Close, the header's close and Escape dismiss the question first, returning focus to where it was before the
 //!   question opened, rather than closing the dialog ([`TrashDialog::dismissed`]). The other Delete all buttons stay
 //!   available, as in the old dialog: one asks its own question in place of the open one. A host's question opening or
 //!   closing moves the rows under it, so either restarts the settle pause.
 //! - **Focus.** It starts on the footer's Close, and Tab goes header close, the archive list's controls (or, while none
-//!   of them is available, the list's own stop, "Archived checkouts"), then the footer's Close and Delete all
+//!   of them can take focus, the list's own stop, "Trashed checkouts"), then the footer's Close and Delete all
 //!   (R-D9SQ8). Close, the header's close and Escape are never unavailable, and closing never cancels a delete the helm
 //!   took.
 //!
@@ -67,10 +68,10 @@ use std::time::Duration;
 
 use farhelm_proto::ArchivedCheckout;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, WeakEntity, WeakFocusHandle, Window, div,
-    prelude::FluentBuilder as _, px, svg,
+    AnyElement, App, Context, ElementId, Entity, FocusHandle, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, WeakFocusHandle,
+    Window, div, prelude::FluentBuilder as _, px, svg,
 };
 
 use super::listing::{self, Batch, HostSnapshot, Notice, Snapshot, Target};
@@ -81,7 +82,7 @@ use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::layers::{self, DismissHook, Dismissal, LayerId};
 use crate::local_time::{self, Zone};
-use crate::prompt::{self, Answer, Inline, Question};
+use crate::prompt::{self, ActionFrame, Answer, Inline, Question, ShownAction};
 use crate::theme::{self, Palette, metrics};
 use crate::ticker;
 
@@ -111,13 +112,21 @@ pub(crate) struct TrashDialog {
     delete_all: FocusHandle,
     /// Each host's "Delete all on" button, by registry id, kept while the host's card is drawn.
     host_deletes: HashMap<i64, FocusHandle>,
+    /// Each entry's Delete, Retry or Removing… button, by registry id and checkout id, kept while the entry is drawn.
+    /// Held here rather than by the button itself so drawing can tell which entry [`TrashDialog::return_focus`] names.
+    entry_deletes: HashMap<(i64, String), FocusHandle>,
     /// The question asked last while it is open. Dropped as the dialog draws once the question has closed, its host has
     /// left, or a settled listing proves its trash empty. A newer question replaces it.
     asked: Option<Asked>,
-    /// The button that asked the latest question (a host's id, or `None` for Delete all), kept after the question
-    /// closes: when that button was where focus was before the question opened, closing the question returns focus to
-    /// it, so it stays able to take focus while unavailable (drawn busy rather than disabled).
-    asked_by: Option<Option<i64>>,
+    /// The control the latest question returns focus to. If it is an entry's Delete or a host's "Delete all on", it is
+    /// drawn busy rather than disabled while unavailable, because a disabled button cannot take focus: the move would
+    /// wait for the button to become available, and then pull focus from wherever the user is onto a Delete that asks
+    /// nothing (R-SD38R, R-DK175, R-1AA63).
+    ///
+    /// It outlives the question, since closing one starts the settle pause that keeps every entry's Delete
+    /// unavailable. [`TrashDialog::release_return_focus`] lets it go, so that at any other time a list with no
+    /// available action has no tab stop left in it and gets its own (R-A06TZ).
+    return_focus: Option<WeakFocusHandle>,
     /// Why the last confirmation sent nothing ([`TrashButton::delete_batches`]), shown in the frame's notices region
     /// above the footer's actions, which the frame keeps in view whatever the body's scroll. The old band said nothing
     /// in this case; R-0GZCQ does not allow a silent refusal. Cleared when the next question opens or an entry's own
@@ -157,8 +166,9 @@ impl TrashDialog {
             close: cx.focus_handle().tab_stop(true),
             delete_all: cx.focus_handle().tab_stop(true),
             host_deletes: HashMap::new(),
+            entry_deletes: HashMap::new(),
             asked: None,
-            asked_by: None,
+            return_focus: None,
             refused: None,
             layer: None,
             drawn: None,
@@ -235,12 +245,13 @@ impl TrashDialog {
             window,
             cx,
         );
+        let prior = prior.as_ref().map(FocusHandle::downgrade);
+        self.return_focus = prior.clone();
         self.asked = Some(Asked {
             host,
             question: inline,
-            prior: prior.as_ref().map(FocusHandle::downgrade),
+            prior,
         });
-        self.asked_by = Some(host);
         self.refused = None;
         cx.notify();
         true
@@ -317,6 +328,33 @@ impl TrashDialog {
         })
     }
 
+    /// Let go of [`TrashDialog::return_focus`] once the question has closed and the settle pause after it has ended.
+    ///
+    /// A control that has focus and is still unavailable is kept longer. A host's re-read can outlast the pause, and
+    /// disabling the button in the middle of one would move focus somewhere else by itself. The hold ends once the
+    /// control is available again or focus leaves it. Until then the control is itself the archive list's tab stop.
+    fn release_return_focus(&mut self, snapshot: &Snapshot, allowed: Allowed, window: &Window) {
+        if self.asked.is_some() || !self.settled {
+            return;
+        }
+        let held = self
+            .return_focus
+            .as_ref()
+            .and_then(WeakFocusHandle::upgrade)
+            .filter(|target| target.is_focused(window));
+        let shown = |id: i64| snapshot.hosts.iter().find(|host| host.id == id);
+        let waiting = held.is_some_and(|held| {
+            self.host_deletes.iter().any(|(id, focus)| {
+                *focus == held && shown(*id).is_some_and(|host| !allowed.bulk(host))
+            }) || self.entry_deletes.iter().any(|((id, checkout), focus)| {
+                *focus == held && shown(*id).is_some_and(|host| !allowed.entry(host, checkout))
+            })
+        });
+        if !waiting {
+            self.return_focus = None;
+        }
+    }
+
     /// Draw every entry's Delete as if the rows had always been settled: the screenshot goldens' clock never moves, so
     /// a pause would never end in their pictures.
     #[cfg(test)]
@@ -390,6 +428,27 @@ fn layout(snapshot: &Snapshot, question: Option<Option<i64>>) -> u64 {
     hasher.finish()
 }
 
+/// Which deletes the dialog as a whole allows in this frame. A host's own guards come on top.
+#[derive(Clone, Copy)]
+struct Allowed {
+    /// The entries' own Deletes, which ask nothing: they wait for the settle pause and for any open question.
+    entries: bool,
+    /// The Delete all buttons. They ask first, so neither the settle pause nor an open question holds them.
+    asks: bool,
+}
+
+impl Allowed {
+    /// Whether the Delete or Retry of `host`'s checkout `id` may act.
+    fn entry(self, host: &HostSnapshot, id: &str) -> bool {
+        self.entries && host.entry_target(id).is_some()
+    }
+
+    /// Whether `host`'s "Delete all on" may ask.
+    fn bulk(self, host: &HostSnapshot) -> bool {
+        self.asks && host.batch().is_some()
+    }
+}
+
 /// What the dialog's controls need to act, cloned into each handler.
 #[derive(Clone)]
 struct Handles {
@@ -420,15 +479,18 @@ impl Handles {
         }
     }
 
-    /// Delete `id` on `host` at once, unless the rows have moved since the frame this press was aimed at or a question
-    /// is open (the press may come before the frame that draws the Delete unavailable).
+    /// Delete the checkout `target` names (its host, then its id) at once, unless its Delete has not been presented
+    /// yet as this frame offers it ([`entry`]), the rows have moved since the frame this press was aimed at, or a
+    /// question is open (the press may come before the frame that draws the Delete unavailable).
     fn delete(
         &self,
-        host: i64,
-        id: String,
+        target: ShownAction<(i64, String)>,
     ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
         let Handles { button, dialog } = self.clone();
         move |_, _, cx| {
+            let Some((host, id)) = target.shown() else {
+                return;
+            };
             // Kept as defense: a held Delete is drawn unavailable, so no test reaches the open-question half, but a
             // press delivered before the frame that draws it so would otherwise get through.
             let held = dialog.upgrade().is_none_or(|dialog| {
@@ -443,7 +505,33 @@ impl Handles {
                     cx.notify();
                 }
             });
-            let _ = button.update(cx, |button, cx| button.delete(host, &id, cx));
+            let _ = button.update(cx, |button, cx| button.delete(*host, id, cx));
+        }
+    }
+}
+
+/// What every host's card and entry reads while one frame of the dialog is drawn.
+struct Drawing<'a> {
+    snapshot: &'a Snapshot,
+    allowed: Allowed,
+    /// The control [`TrashDialog::return_focus`] names, while it is still there.
+    return_target: Option<FocusHandle>,
+    handles: Handles,
+    /// The viewer's time zone, which archive and failure times are shown in.
+    zone: Zone,
+    palette: &'a Palette,
+}
+
+impl Drawing<'_> {
+    /// Give `button` its `focus` and its availability. An unavailable button is disabled, so a list with nothing
+    /// available keeps its own tab stop (R-A06TZ), unless it is the one a question returns focus to: that one is busy,
+    /// which ignores presses just the same but can take focus ([`TrashDialog::return_focus`]).
+    fn offered(&self, button: Button, focus: &FocusHandle, available: bool) -> Button {
+        let button = button.focus(focus);
+        if self.return_target.as_ref() == Some(focus) {
+            button.busy(!available)
+        } else {
+            button.disabled(!available)
         }
     }
 }
@@ -460,17 +548,23 @@ impl Render for TrashDialog {
             .filter(|host| shows_host_section(host, &snapshot))
             .collect();
         let is_shown = |id| shown.iter().any(|host| host.id == id);
-        let subject_gone = self.asked_by.flatten().is_some_and(|id| {
-            shown
-                .iter()
-                .find(|host| host.id == id)
-                .is_none_or(|host| snapshot.hosts_known && has_settled_empty_listing(host))
-        });
+        let subject_gone = self
+            .asked
+            .as_ref()
+            .and_then(|asked| asked.host)
+            .is_some_and(|id| {
+                shown
+                    .iter()
+                    .find(|host| host.id == id)
+                    .is_none_or(|host| snapshot.hosts_known && has_settled_empty_listing(host))
+            });
         // A card can stay visible to show a notice after the last cleanup target is gone. Its old question still
         // has to release other Deletes and stop consuming Close.
         if subject_gone {
             self.asked = None;
-            self.asked_by = None;
+            // The user closed nothing here, so nothing returns. Focus moves off the vanished question by itself, and a
+            // Delete still able to take focus could get it, with an Enter meant for the question (R-1AA63).
+            self.return_focus = None;
         }
         self.host_deletes.retain(|id, _| is_shown(*id));
         // A question answered since the last frame goes, and with it its band and the hold on the rest of the dialog.
@@ -484,13 +578,24 @@ impl Render for TrashDialog {
             button: self.button.clone(),
             dialog: cx.weak_entity(),
         };
-        // While a question is open the entries' own Deletes wait, as the old band held them.
-        let deletes_allowed = self.settled
-            && snapshot.hosts_known
-            && !snapshot.delete_in_flight
-            && self.asked.is_none();
-        // The bulk deletes ask first, so the settle pause that guards an entry's immediate Delete does not hold them.
-        let asks_allowed = snapshot.hosts_known && !snapshot.delete_in_flight;
+        let asks = snapshot.hosts_known && !snapshot.delete_in_flight;
+        let allowed = Allowed {
+            // While a question is open the entries' own Deletes wait, as the old band held them.
+            entries: asks && self.settled && self.asked.is_none(),
+            asks,
+        };
+        self.release_return_focus(&snapshot, allowed, window);
+        let drawing = Drawing {
+            snapshot: &snapshot,
+            allowed,
+            return_target: self
+                .return_focus
+                .as_ref()
+                .and_then(WeakFocusHandle::upgrade),
+            handles: handles.clone(),
+            zone,
+            palette,
+        };
         let (count, _) = snapshot.count();
         let (bytes, partial) = snapshot.total();
 
@@ -539,12 +644,26 @@ impl Render for TrashDialog {
             }) => Some(question.clone()),
             _ => None,
         };
+        // Moved over as each entry is drawn, so the ones no longer listed drop out without a search per entry.
+        let mut earlier = std::mem::take(&mut self.entry_deletes);
         for host in shown {
-            let focus = self
+            let delete = self
                 .host_deletes
                 .entry(host.id)
                 .or_insert_with(|| cx.focus_handle().tab_stop(true))
                 .clone();
+            let entries = host
+                .listed()
+                .into_iter()
+                .flat_map(|listing| &listing.checkouts)
+                .map(|checkout| {
+                    let key = (host.id, checkout.id.clone());
+                    let focus = earlier
+                        .remove(&key)
+                        .unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+                    self.entry_deletes.entry(key).or_insert(focus).clone()
+                })
+                .collect();
             let asked = match &self.asked {
                 Some(Asked {
                     host: Some(id),
@@ -553,21 +672,12 @@ impl Render for TrashDialog {
                 }) if *id == host.id => Some(question.clone()),
                 _ => None,
             };
-            let ask = HostAsk {
-                allowed: asks_allowed,
-                asker: self.asked_by == Some(Some(host.id)),
-                focus: &focus,
+            let controls = HostControls {
+                delete,
+                entries,
                 asked,
             };
-            body = body.child(host_section(
-                host,
-                &snapshot,
-                deletes_allowed,
-                ask,
-                &handles,
-                zone,
-                palette,
-            ));
+            body = body.child(host_section(host, controls, &drawing, window, cx));
         }
 
         let ink = theme::color(palette.fg_0);
@@ -605,7 +715,7 @@ impl Render for TrashDialog {
         // Busy rather than disabled: a closed question returns focus to where it was before it opened, which may be
         // this button (keyboard activation, or a click that focused it), and it must still be able to take focus when a
         // re-read made it unavailable meanwhile. It sits in the footer, so the list's own stop is unaffected.
-        .busy(!asks_allowed || snapshot.global_batches().is_none())
+        .busy(!asks || snapshot.global_batches().is_none())
         .on_click(handles.ask(None));
         let mut frame = DialogFrame::new(
             "checkout-trash-dialog",
@@ -674,21 +784,20 @@ fn shows_host_section(host: &HostSnapshot, snapshot: &Snapshot) -> bool {
         || host.notice_error.is_some()
 }
 
-/// One visible host's card (`.checkout-trash-host`). Its times are in `zone`, the viewer's.
+/// One visible host's card (`.checkout-trash-host`).
 fn host_section(
     host: &HostSnapshot,
-    snapshot: &Snapshot,
-    deletes_allowed: bool,
-    ask: HostAsk,
-    handles: &Handles,
-    zone: Zone,
-    palette: &Palette,
+    controls: HostControls,
+    drawing: &Drawing,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
+    let palette = drawing.palette;
     let listing = host.listed();
     let id = host.id;
     let totals = listing.map(listing::totals);
     let count = totals.map_or_else(|| "Count unknown".to_owned(), |totals| totals.count_label());
-    let size = if host.connected && snapshot.hosts_known && host.pending {
+    let size = if host.connected && drawing.snapshot.hosts_known && host.pending {
         "Measuring…".to_owned()
     } else {
         totals.map_or_else(
@@ -729,17 +838,8 @@ fn host_section(
     .tier(Tier::DangerOutline)
     .accessible_name(delete_label.accessible_name())
     .content(delete_label)
-    .focus(ask.focus)
-    .on_click(handles.ask(Some(id)));
-    // While unavailable, the host that asked last stays able to take focus back from its question when it held focus
-    // before the question opened, as Delete all does; any other is disabled, so a list whose actions are all
-    // unavailable keeps its own stop.
-    let unavailable = !ask.allowed || host.batch().is_none();
-    let delete = if ask.asker {
-        delete.busy(unavailable)
-    } else {
-        delete.disabled(unavailable)
-    };
+    .on_click(drawing.handles.ask(Some(id)));
+    let delete = drawing.offered(delete, &controls.delete, drawing.allowed.bulk(host));
     // `.checkout-trash-host-header`: the name and totals, then the host's own Delete all, spread apart and wrapping.
     let header = div()
         .flex()
@@ -767,7 +867,7 @@ fn host_section(
         .when(!host.connected, |card| card.opacity(UNREACHABLE))
         .child(header)
         // The old band sat right under the header: a host's question stays inside its own card.
-        .children(ask.asked.map(|inline| {
+        .children(controls.asked.map(|inline| {
             band(palette)
                 .debug_selector(move || format!("trash-host-confirmation-{id}"))
                 .child(inline)
@@ -803,9 +903,8 @@ fn host_section(
                 "This host has more than 10,000 items in Trash, so bulk deletion isn't available here.",
             ));
         }
-        for checkout in &listing.checkouts {
-            let enabled = deletes_allowed && host.entry_target(&checkout.id).is_some();
-            card = card.child(entry(host, checkout, enabled, handles, zone, palette));
+        for (checkout, focus) in listing.checkouts.iter().zip(&controls.entries) {
+            card = card.child(entry(host, checkout, focus, drawing, window, cx));
         }
         for (at, issue) in listing.issues.iter().enumerate() {
             card = card.child(issue_block(
@@ -844,13 +943,13 @@ fn host_section(
     card.into_any_element()
 }
 
-/// What a host's card needs for its "Delete all on": whether asking is allowed at all, whether it asked last, the
-/// button's focus handle, and the host's question while one is asked.
-struct HostAsk<'a> {
-    allowed: bool,
-    /// Whether this host's button asked the dialog's latest question, which may return focus to it when closed.
-    asker: bool,
-    focus: &'a FocusHandle,
+/// The dialog's own state for one host's card.
+struct HostControls {
+    /// The focus of its "Delete all on".
+    delete: FocusHandle,
+    /// The focus of each listed checkout's button, in the listing's order.
+    entries: Vec<FocusHandle>,
+    /// The host's question while it is open.
     asked: Option<Inline<Vec<Target>>>,
 }
 
@@ -900,15 +999,21 @@ fn confirmation(batches: &[Batch]) -> Question<Vec<Target>> {
 
 /// One archived checkout (`.checkout-trash-entry`): its name, measured size and own Delete, Retry or Removing… on the
 /// first line; the repository and archive time under it; then whether removal runs or why it failed. The archive and
-/// failure times are to the minute in `zone`, the viewer's local time.
+/// failure times are to the minute in the viewer's local time.
+///
+/// Its button deletes without asking, so a press counts only once the button has been presented available (R-G9KB0).
+/// The settle pause can end while the button has focus, and GPUI draws the newly available button in order to dispatch
+/// the very key that would press it, before anyone has seen it change. The offer passed to [`ActionFrame::capture`] is
+/// the availability, so each time the button becomes available it has to be presented again.
 fn entry(
     host: &HostSnapshot,
     checkout: &ArchivedCheckout,
-    enabled: bool,
-    handles: &Handles,
-    zone: Zone,
-    palette: &Palette,
+    focus: &FocusHandle,
+    drawing: &Drawing,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
+    let Drawing { zone, palette, .. } = *drawing;
     let key = format!("{}-{}", host.id, checkout.id);
     let name = HostText::from_host(checkout.name.as_str());
     let named = |words: &str, after: &str| {
@@ -938,16 +1043,25 @@ fn entry(
              be lost.",
         )
     };
+    let id = SharedString::from(format!("trash-entry-delete-{key}"));
+    let available = drawing.allowed.entry(host, &checkout.id);
+    let frame =
+        window.use_keyed_state((ElementId::from(id.clone()), "trash-delete"), cx, |_, _| {
+            ActionFrame::default()
+        });
+    let target = frame.update(cx, |frame, _| {
+        frame.capture((host.id, checkout.id.clone()), available, window)
+    });
     let action = Button::new(
-        format!("trash-entry-delete-{key}"),
+        id,
         label,
         HoverHelp::tooltip(help).beside_list(false),
         Role::Button,
     )
     .tier(Tier::DangerOutline)
     .accessible_name(accessible)
-    .disabled(!enabled || checkout.removing)
-    .on_click(handles.delete(host.id, checkout.id.clone()));
+    .on_click(drawing.handles.delete(target));
+    let action = drawing.offered(action, focus, available);
     let heading = div()
         .flex()
         .flex_row()

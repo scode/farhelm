@@ -719,26 +719,6 @@
   grid-model/terminal/direct-agent tests.
 - Execution: planned in `plans/queue/non-strict-loopback-mac-refusal.md`
 
-## trailing-trash-delete-all-cancel-delayed-focus-jump.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on `main` (`649b5362`) by source inspection. On macOS, cancelling or dismissing Trash Delete all
-  when prior focus was on an individual checkout's Delete/Retry button (or another host's unavailable "Delete all on"
-  button) hits `InLayer::Wait` because those buttons use `.disabled(true)` during the 400 ms settle pause / refresh;
-  focus rests visibly elsewhere for 400 ms and then jumps onto the unconfirmed permanent Delete button with no
-  presentation guard (`crates/gui/farhelm-gui/src/trash/dialog.rs:274, 424-446, 943-953`).
-- Decision: Maintainer chose "Fix code: keep the prior button focusable-while-busy + guard entry Delete" on Q12
-  (`fix code`): generalize `asked_by` so whichever prior Trash button held focus stays `.busy(unavailable)` and receives
-  focus immediately on cancel/dismiss (eliminating the 400 ms jump while preserving `R-SD38R`), and guard entry Delete
-  with `ActionFrame` when settling ends.
-- Completion criteria: Generalize `asked_by` in `crates/gui/farhelm-gui/src/trash/dialog.rs` so whichever prior Trash
-  button held focus (entry Delete/Retry, global Delete all, or any host's Delete all on) stays focusable via
-  `.busy(unavailable)` and receives focus immediately on cancel/dismiss with no delayed `Pending` jump; gate individual
-  entry Delete (`Handles::delete`) with an `ActionFrame` presentation guard so clearing `.busy` after the 400 ms settle
-  pause waits for presentation; and add GPUI tests for both entry Delete/Retry and non-asking host Delete-all-on cancel
-  flows.
-- Execution: planned in `plans/queue/trash-delete-focus-guard.md`
-
 ## trailing-r-pqbq7-dropped-launch-card-requirements.md
 
 - Outcome: `fix spec`
