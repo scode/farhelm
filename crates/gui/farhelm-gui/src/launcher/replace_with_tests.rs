@@ -387,6 +387,19 @@ fn with_marked_template(
     source: Fixture,
     fields: TemplateFields,
 ) -> (FakeHelm, &mut VisualTestContext) {
+    let (helm, cx) = window_with_marked_template(cx, source, fields);
+    assert!(replace_with(cx, "a"));
+    assert!(name_of(cx, "launcher-source-warning").is_some());
+    (helm, cx)
+}
+
+/// The main view with `source` as its one session and a template of `fields` on the quick-launch chord. The caller
+/// opens the launcher it tests, so Replace with and Restart with can start from the same window.
+pub(super) fn window_with_marked_template(
+    cx: &mut TestAppContext,
+    source: Fixture,
+    fields: TemplateFields,
+) -> (FakeHelm, &mut VisualTestContext) {
     let mut sessions = listing(&["a"], &[source.host(9)]);
     sessions.entries[0].value["host_identity"] = json!("identity9");
     let template = LaunchTemplate {
@@ -412,8 +425,6 @@ fn with_marked_template(
             },
         ],
     );
-    assert!(replace_with(main.cx, "a"));
-    assert!(name_of(main.cx, "launcher-source-warning").is_some());
     (main.helm, main.cx)
 }
 
@@ -491,7 +502,7 @@ fn replace_ignores_a_click_on_codex_after_a_template_selected_bash(cx: &mut Test
 }
 
 /// Give the chip focus without choosing it. A click would change the draft before the Enter under test.
-fn tab_to_chip(cx: &mut VisualTestContext, id: &str) {
+pub(super) fn tab_to_chip(cx: &mut VisualTestContext, id: &str) {
     for _ in 0..50 {
         if focused_id(cx).as_deref() == Some(id) {
             break;

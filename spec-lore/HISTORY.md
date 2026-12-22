@@ -716,6 +716,9 @@ retired: R-976QA
   paste would put the whole text at every cursor rather than one line at each); source: the landing monitor's answer of
   2026-12-15 on the maintainer's behalf, under the maintainer's standing instruction of 2026-10-28, to the block of the
   `direct-agent-surface-and-composer` plan (PR #5647).
+- 2026-12-22 (R-XRNS6): the maintainer decided that Restart with, like Replace with, ignores a press aimed at an action
+  the user has not been shown; source: `lore/2026-12-22-structural-improvement-assessment.md`, "Maintainer decisions,
+  2026-12-22"
 
 ## Helm and topology
 

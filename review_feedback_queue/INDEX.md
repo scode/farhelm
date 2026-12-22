@@ -23,11 +23,6 @@ consequences.
   Checkouts spare switch, and Allow tunnels) wire `Checkbox::on_toggle` without an `ActionFrame` guard, so Space before
   presentation can invert the visible switch state.
 
-- [`trailing-restart-with-skips-presentation-guards.md`](trailing-restart-with-skips-presentation-guards.md) —
-  `Launcher::apply_now`, `Launcher::render`, and `Launcher::shown_consent` gate `replace_available` and
-  `template_revision` checks on `source.delete.is_some()`, skipping them for `Restart with`
-  (`stop_working: true, delete: None`) and letting unseen template changes or availability flips stop a working agent.
-
 - [`trailing-bulk-replace-direct-agent-split-lock.md`](trailing-bulk-replace-direct-agent-split-lock.md) —
   `check_bulk_replace` reads `direct.carried_run()`, `direct.status()`, and `entry_info(entry)` across separate locks,
   so host adoption or a live conversation update arriving between reads can let bulk Replace delete a resumable

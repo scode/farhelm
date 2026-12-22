@@ -346,22 +346,6 @@
   before presentation does not invert an in-flight or concurrently updated switch state.
 - Execution: planned in `plans/queue/settings-consent-switches-presentation.md`
 
-## trailing-restart-with-skips-presentation-guards.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on `main` (`649b5362`) by source inspection. `Launcher::apply_now`, `Launcher::render`, and
-  `Launcher::shown_consent` (`crates/gui/farhelm-gui/src/launcher/view.rs`) gate `replace_template_revision`,
-  `replace_available`, and `hook_question` withdrawal on `source.delete.is_some()`, skipping them for
-  `Mode::RestartWith` (`stop_working: true, delete: None`) and allowing unseen template applications or
-  refused-to-available flips to stop a working agent before presentation.
-- Decision: Maintainer chose "Fix all 5" on Q1 (`fix code` for this item): extend the launcher's presentation guards for
-  button availability, template application, and hook-question withdrawal to `Restart with`.
-- Completion criteria: Extend `SourceAction`'s availability and `template_revision` presentation guards (and
-  `hook_question` withdrawal on template apply) in `crates/gui/farhelm-gui/src/launcher/view.rs` to cover
-  `Mode::RestartWith` (not just `source.delete.is_some()`), and add GPUI tests proving an unpresented template
-  application or availability transition in `Restart with` cannot stop a working agent before presentation.
-- Execution: planned in `plans/queue/restart-with-presentation-guards.md`
-
 ## trailing-ask-bar-guard-arms-while-covered.md
 
 - Outcome: `fix spec+code`
