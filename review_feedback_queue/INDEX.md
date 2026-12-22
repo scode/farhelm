@@ -52,10 +52,6 @@ consequences.
   leaves pre-gap running `CallRef` entries and `CallAction` details intact in `AcpState::calls` and ignores calls
   started inside the gap, letting post-gap permission requests reuse stale actions or empty details before Allow.
 
-- [`trailing-acp-diff-coerces-malformed-text.md`](trailing-acp-diff-coerces-malformed-text.md) — `body_part`
-  (`direct_agent/acp.rs:3944`) silently coerces missing or non-string `newText` to `""` and non-string `oldText` to
-  `None` instead of marking the diff unshowable, letting permission requests approve malformed edits.
-
 - [`trailing-acp-malformed-tool-call-dropped.md`](trailing-acp-malformed-tool-call-dropped.md) — Malformed `tool_call`
   or `tool_call_update` payloads drop silently via `parse()` (`direct_agent/acp.rs:2846`), letting a follow-up
   `session/request_permission` approve stale or empty tool details instead of cancelling.
