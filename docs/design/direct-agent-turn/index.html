@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A turn in Farhelm</title>
+<link rel="stylesheet" href="pack.css">
+<link rel="stylesheet" href="turn.css">
+</head>
+<body>
+<main>
+<p class="eyebrow">Farhelm &nbsp; / &nbsp; Direct agents &nbsp; / &nbsp; UX proposal</p>
+<h1>A turn in Farhelm</h1>
+<p class="intro">Try a voice prompt, then follow two subagents through a fix. The audio, uploads and approvals are simulated. This page never accesses your microphone.</p>
+<div class="controls">
+<button id="play">Play</button><button id="reset" aria-label="Replay from start">↺</button>
+<input id="seek" type="range" min="-10" max="80" step=".25" value="0" aria-label="Replay position">
+<output id="position"></output>
+<select id="speed" aria-label="Playback speed"><option>1×</option><option selected>2×</option><option>4×</option></select>
+</div>
+<div class="chapters" aria-label="Scenes">
+<button data-jump="-9">Opening</button><button data-jump="-4">Listening</button><button data-jump="2">Upload</button><button data-jump="4">Prompt</button><button data-jump="8">Thinking</button><button data-jump="19">Parallel work</button><button data-jump="29">Approval</button><button id="overlap">Voice + approval</button><button data-jump="49">Failure</button><button data-jump="58">Edit</button><button data-jump="80">Reply</button><button data-jump="260">3 min later</button>
+</div>
+<div id="screen">
+<div class="bar"><strong id="state"></strong><span id="plan"></span><span class="right" id="elapsed"></span></div>
+<div id="log" tabindex="0" aria-label="Conversation">
+<div class="prior">
+<div class="row user"><time data-at="-195"></time>What does a missing quota mean?</div>
+<div class="row reply"><time data-at="-180"></time>It means unlimited. A quota of zero should block all uploads.</div>
+</div>
+<div class="row user" data-start="4"><time data-at="4"></time><span id="typed">Zero still allows uploads. Fix it and add a regression test.</span><details id="audio"><summary>Voice prompt · voice-1.wav · <span id="length"></span></summary><div class="body" id="preamble">Here is my next prompt. Please consume it multimodally, without external transcription, if possible. Echo back your interpretation of what was said, and then act upon it:</div></details></div>
+<div class="row reply" data-start="10"><time data-at="10"></time><span id="echo" data-stream="10,14">You want zero to block uploads, with a regression test. </span><span data-stream="14,19">I’ll split the investigation. One agent will trace the quota and another will try to reproduce the bug.</span></div>
+<details data-start="15" id="reads">
+<summary><span class="age" data-span="15,23"></span><span id="readTitle"></span></summary>
+<div class="body">Search  rg -n 'canUpload' src
+<span class="blue">src/upload.ts:18</span>   if (!canUpload(quota)) return deny()
+<span class="blue">src/quota.ts:7</span>     export function canUpload(quota) {</div>
+<div class="body" data-start="19">Read    src/upload.ts · 24 lines</div>
+<div class="body" data-start="21">Read    src/quota.ts · 11 lines</div>
+</details>
+<div id="inline"></div>
+<div class="row reply" data-start="24"><time data-at="24"></time><span data-stream="24,29">The check uses !quota. Both zero and undefined take the unlimited path.</span></div>
+<div class="row note" data-start="35">Allowed once · Tests · npm test -- quota</div>
+<details id="fail" data-start="45" open>
+<summary><span class="age">10s</span><span class="err">× Failed</span> · Tests · npm test -- quota</summary>
+<div class="body error">FAIL  quota.test.ts:16  zero blocks uploads
+Expected false, received true
+<span class="dim">1 failed · 5 passed · exit 1</span></div>
+</details>
+<div class="row reply" data-start="48"><time data-at="48"></time><span data-stream="48,53">Reproduced. I’ll check for a missing value explicitly and keep the positive quota check.</span></div>
+<details id="edit" data-start="54" open>
+<summary><span class="age" data-span="54,60"></span><span id="editTitle"></span> <span class="blue">src/quota.ts</span> <span class="ok">+1</span> <span class="err">−1</span></summary>
+<div class="body diff">  7  export function canUpload(quota) {
+<span class="minus">− 8    return !quota || quota &gt; 0</span>
+<span class="plus">+ 8    return quota === undefined || quota &gt; 0</span>
+  9  }</div>
+</details>
+<details id="run" data-start="61" open>
+<summary><span class="age" data-span="61,72"></span><span id="runTitle"></span> npm test -- quota</summary>
+<div class="body">RUN   quota.test.ts<div data-start="65">✓ missing quota allows uploads</div><div data-start="68">✓ zero blocks uploads</div><div data-start="72">✓ 6 passed · exit 0</div></div>
+</details>
+<div class="row reply final" data-start="73"><time data-at="80"></time><strong data-stream="73,75">Zero now blocks uploads.</strong> <span data-stream="75,80">A missing quota still allows them. I added a regression test and all six quota tests pass.</span></div>
+<div class="note row" data-start="80">2 files changed · <span class="ok">+4</span> <span class="err">−1</span> · 1m 16s total</div>
+<div id="live" class="row"></div>
+</div>
+<div id="dock">
+<div id="agents" data-start="14">
+<div class="legend">Subagents <span id="count"></span></div>
+<details id="trace">
+<summary><span class="age" data-span="14,32"></span><b>Trace</b> <span id="traceState"></span></summary>
+<div class="body">Find the quota check and verify the missing-value case.
+<span class="dim">14:06:14</span>  rg 'quota' src/
+<div data-start="20"><span class="dim">14:06:20</span>  Read src/config.ts · 38 lines</div><div data-start="27"><span class="dim">14:06:27</span>  Read src/quota.ts · 11 lines</div><div data-start="32">Only undefined means unlimited. Zero is a valid limit.</div></div>
+</details>
+<details id="tests">
+<summary><span class="age" data-span="14,46"></span><b>Tests</b> <span id="testState"></span></summary>
+<div class="body">Add a failing test for a zero quota and run the quota suite.
+<span class="dim">14:06:14</span>  Read quota.test.ts<div data-start="20"><span class="dim">14:06:20</span>  Edit quota.test.ts
+<span class="ok">+ test('zero blocks uploads', () =&gt; {
++   expect(canUpload(0)).toBe(false)
++ })</span></div><div data-start="26"><span class="dim">14:06:26</span>  Requested permission</div><div data-start="35"><span class="dim">14:06:35</span>  $ npm test -- quota</div><div data-start="45"><span class="dim">14:06:45</span>  Exit 1 · Reproduced the bug.</div></div>
+</details>
+</div>
+</div>
+<div id="ask" data-start="26" data-end="35"><span class="age">waiting <span data-span="26,35"></span></span><b>Tests needs permission</b> · Run in ./example
+<div>$ npm test -- quota</div><button id="allow">Allow once</button> <button id="deny">Deny</button></div>
+<div id="denied" hidden>Demo stopped · Tests could not run the suite. The new test is still on disk.</div>
+<div id="voice" hidden><div id="micStatus" role="status"></div><div id="level" aria-hidden="true"></div><span id="elapsedMic"></span><select id="device" aria-label="Recording input"></select><span id="holdHint">Release to send · Esc cancel</span><button id="sendVoice">Send</button><button id="cancelVoice">Cancel</button></div>
+<div id="upload" role="status" hidden></div>
+<div id="saved" hidden><button id="chip" aria-label="Remove voice attachment">voice-2.wav ×</button><span id="draftStatus"></span></div>
+<div class="prompt"><span id="draft"></span><i></i></div>
+<div class="foot"><span>Antigravity (ACP) · exp</span><span id="hint"></span></div>
+<div id="session"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg><select id="restMic" aria-label="Microphone input"></select><span>./example</span><span class="right">Right Option · voice</span></div>
+</div>
+<div class="choices">
+<label>Prompt <select id="mode"><option>Tap to talk</option><option>Hold to talk</option><option>Typed</option></select></label>
+<label>Subagents <select id="where"><option>Pinned</option><option>In transcript</option></select></label>
+<label>Tool output <select id="density"><option>Compact</option><option>Expanded</option></select></label>
+<label>Replies <select id="clock"><option>Age</option><option>Local time</option></select></label>
+<button id="defaults">Restore defaults</button>
+</div>
+<p class="small">Scene buttons pause the replay. Try <b>Voice + approval</b> to add a recording to a draft while Tests waits. Use the microphone menu to simulate a disconnected device. Replay resets the scene.</p>
+<h2>What I’d ship</h2>
+<p>Keep the terminal layout. Give the conversation most of the space, the current operation one line, and each active subagent one row above the prompt. The important question when I come back is whether anybody needs me.</p>
+<h3>When can I start talking?</h3>
+<p>On macOS, tap Right Option for hands-free recording or hold it and release to send. Amber means wait. The frame turns green when the microphone actually delivers audio, even if the room is silent. The meter tells you whether it can hear you. The recording clock starts then. The replay stretches the opening delay so you can see it.</p>
+<p>In a direct session the controls sit above the prompt. They leave a pending approval visible and keep the session’s input picker in sync. The moment recording stops, the green frame disappears. Uploading is a separate step. Cancel or Escape during recording discards the audio.</p>
+<p>The agent gets the audio and a short instruction. I’d fold that instruction under the file name and let the agent’s interpretation be the first readable account of what I said. If I’m already typing or there’s a pending approval, keep the attachment and instruction in my draft for review. Never answer an approval with a recording.</p>
+<h3>Keep the work visible</h3>
+<p>Try <b>Approval</b>. Tests needs a decision. Trace is still reading. The request names the agent and shows the exact command where I’m already typing. It leaves my draft alone. In actual use it waits for me indefinitely. Only the replay answers automatically.</p>
+<p>Open Tests to see its assignment, patch and command history. Its output stays out of the main conversation until something matters there. A failing command deserves its own line even when the agent succeeded at reproducing a bug. Once both agents finish, their rows return to the point of delegation. Anything I opened stays open.</p>
+<p>With more than three agents I’d show waiting and failed agents first, then the most recently active ones, with a count that opens the full list. Keep the row under the pointer still. For work that outlives the parent’s answer, keep the active rows pinned and say how many are still running.</p>
+<h3>Spend lines on surprises</h3>
+<p>Group consecutive reads and searches. Show the current file while they run. Keep a command’s latest output visible while it runs, then fold a success to its result. Leave failures open. Show small edits as diffs and give big ones a file, counts and a way to expand. Scrolling back should stop following output until I return to the bottom.</p>
+<p>Use “Thinking” only when the agent reports it. Otherwise say “Working”. If there’s been no activity for a minute, show the age of the last update. If the connection drops, replace the activity indicator with “Reconnecting” and mark the last known state. Don’t guess at subagents, progress or time spent.</p>
+<h3>Three choices worth trying</h3>
+<p><b>Subagents.</b> At Parallel work, switch to In transcript. It keeps delegation next to the message that explains it. I’d pin active work because a long command can push a waiting agent out of sight.</p>
+<p><b>Tool output.</b> At Reply, switch to Expanded. It’s easier to audit, especially if you tend to read every command. I’d default to Compact so the failure, fix and answer fit together. A manual fold wins over either default.</p>
+<p><b>Time.</b> Jump ahead three minutes. I’d show the age of each reply and reveal its local timestamp on hover. Local time is better for correlating events with another log. Elapsed times freeze on completion. The total includes permission waits and counts overlapping work once.</p>
+<h2>Where the ideas came from</h2>
+<p>I’d keep the short working line and end-of-turn timing from Codex, the way Claude Code nests command output under a readable action, and the separate view of each agent’s work in Antigravity. The difference I care about is seeing who’s waiting without leaving the prompt.</p>
+<p class="small">Further reading on parallel work in <a href="https://developers.openai.com/codex/subagents/">Codex</a>, <a href="https://code.claude.com/docs/en/sub-agents">Claude Code</a> and <a href="https://antigravity.google/docs/cli/commands/agents/">Antigravity CLI</a>.</p>
+</main>
+<script src="turn.js"></script>
+</body></html>
