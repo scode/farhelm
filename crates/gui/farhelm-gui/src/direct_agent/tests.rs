@@ -56,6 +56,7 @@ use crate::test_support::{self, advance, click, keys, settle};
 use crate::{focus, root};
 
 mod tables;
+pub(crate) mod work;
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
@@ -30172,18 +30173,29 @@ pub(crate) fn open_line(view: &Entity<DirectAgentView>, source: &str, cx: &mut g
 
 /// Stage an expanded call without depending on where the pane wraps its title.
 pub(crate) fn open_tool(view: &Entity<DirectAgentView>, id: &str, cx: &mut gpui::App) {
-    open_drawer(view, super::transcript::FoldKey::Tool(id.into()), cx);
+    let tool = super::transcript::FoldKey::Tool(id.into());
+    open_drawer(view, |key| *key == tool, cx);
+}
+
+/// Stage the first expanded group of reads and searches. A screenshot has no other name for it.
+pub(crate) fn open_first_group(view: &Entity<DirectAgentView>, cx: &mut gpui::App) {
+    open_drawer(
+        view,
+        |key| matches!(key, super::transcript::FoldKey::Group(_)),
+        cx,
+    );
 }
 
 /// The screenshot must expand the recording itself even if a tool mentions the same file.
 pub(crate) fn open_recording(view: &Entity<DirectAgentView>, path: &str, cx: &mut gpui::App) {
-    open_drawer(view, super::transcript::FoldKey::Recording(path.into()), cx);
+    let recording = super::transcript::FoldKey::Recording(path.into());
+    open_drawer(view, |key| *key == recording, cx);
 }
 
-/// Missing the drawer or changing its default would invalidate the screenshot comparison.
+/// Open the first drawer whose key is `wanted`. Missing it or changing its default would invalidate the screenshot comparison.
 fn open_drawer(
     view: &Entity<DirectAgentView>,
-    key: super::transcript::FoldKey,
+    wanted: impl Fn(&super::transcript::FoldKey) -> bool,
     cx: &mut gpui::App,
 ) {
     view.update(cx, |view, cx| {
@@ -30192,7 +30204,7 @@ fn open_drawer(
             .rows()
             .into_iter()
             .filter_map(|row| row.drawer)
-            .find(|drawer| drawer.key == key)
+            .find(|drawer| wanted(&drawer.key))
             .expect("the snapshot includes the folded drawer");
         assert!(!drawer.open);
         view.toggle_drawer(&drawer, cx);

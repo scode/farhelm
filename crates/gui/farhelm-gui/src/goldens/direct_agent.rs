@@ -3,8 +3,15 @@
 //! the surface supports. In particular a completed command still has an unknown exit status. A third turn runs several
 //! long commands that don't say how they exited and one that failed (R-F20D9). A fourth is answered with a table, which
 //! fits the wide pane by wrapping and needs its scrollbar and its pinned heading in the narrow one (R-PW8TS, R-ZXHK1).
+//!
+//! The `Work` scenes pause the compact work group design's own example at the moments its interactive reference links
+//! to, on the same clock, so a scene can be held beside the paused reference. Its `Submit` and `Thinking` frames are
+//! the ordinary [`Frame::Sending`] and [`Frame::Thinking`]. Its `Subagents` frame has no scene, since Antigravity
+//! reports no children to show. [`Frame::WorkSplit`] isn't in the reference: it is what a message and an approval do to
+//! the same turn. The events come from [`Trace`], which says where Antigravity differs from the reference.
 
 use super::{SceneState, once_ui_session};
+use crate::direct_agent::tests::work::Trace;
 use crate::direct_agent::{DirectAgentTarget, DirectAgentView, tests::*};
 use crate::terminal::{CellMetrics, text_size};
 use crate::voice::{self, controller};
@@ -58,6 +65,43 @@ pub(super) enum Frame {
     Aged,
     Commands,
     Plans,
+    /// Eight seconds into the work: the fourth of nine reads is running.
+    WorkLive,
+    /// One command has failed and its retry is running.
+    WorkRetry,
+    /// The answer is in and the turn is over.
+    WorkDone,
+    /// The finished turn with the first reads opened. In the narrow pane they are above what the scene shows, since
+    /// the pane follows the newest rows.
+    WorkOpen,
+    /// A message and an answered permission request divide the work.
+    WorkSplit,
+    /// The turn failed during the retry.
+    WorkFailure,
+    /// The same answer without a failure.
+    WorkClean,
+    /// An answer that took no work.
+    WorkChat,
+}
+
+impl Frame {
+    /// The example a `Work` scene pauses, and where on its clock, in milliseconds. `None` for every other scene.
+    fn work(self, now: u64) -> Option<(Trace, u64)> {
+        // The end of the example, four seconds after the turn's, as in the reference.
+        const OVER: u64 = 55_000;
+        let failing = |origin| Trace::answer(origin, false);
+        let (at, trace): (u64, fn(u64) -> Trace) = match self {
+            Self::WorkLive => (11_000, failing),
+            Self::WorkRetry => (23_000, failing),
+            Self::WorkFailure => (24_000, Trace::failure),
+            Self::WorkDone | Self::WorkOpen => (OVER, failing),
+            Self::WorkSplit => (OVER, Trace::split),
+            Self::WorkClean => (OVER, |origin| Trace::answer(origin, true)),
+            Self::WorkChat => (OVER, Trace::chat),
+            _ => return None,
+        };
+        Some((trace(now - at), at))
+    }
 }
 
 /// Keep the stream and the view alive together. Only the view slot has to be shared with the connection observer.
@@ -195,6 +239,7 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
             open_line(&view, &recording_line(), cx);
         }
         Frame::VoiceOpen => open_recording(&view, WAV, cx),
+        Frame::WorkOpen => open_first_group(&view, cx),
         Frame::Sending => {
             editor.set_text_at_end(QUESTION, window, cx);
             view.update(cx, |agent, cx| agent.submit(window, cx));
@@ -234,6 +279,9 @@ fn conversation(frame: Frame, cx: &App) -> Event {
             .as_millis(),
     )
     .unwrap();
+    if let Some((trace, at)) = frame.work(now) {
+        return trace.snapshot(at);
+    }
     match frame {
         Frame::Idle => snapshot(vec![], None, vec![]),
         Frame::Listening | Frame::Upload | Frame::Sending => {
