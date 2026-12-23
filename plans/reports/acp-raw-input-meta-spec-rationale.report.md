@@ -51,3 +51,36 @@ Skipped:
   about not cancelling, which I took. It also noted that the PR number was still to be filled in, which is done.
 - The spec-compliance review: reviewed clean. Only the PR number in the triage archive was filled in afterwards.
 - The user-facing text review was skipped because no text in the app changed.
+
+### Landing
+
+#### What else landed
+
+This plan landed alone, and no other change reached main after the version it was built on. The rebase left it exactly
+as the executor delivered it.
+
+#### The landing's review
+
+I skipped the landing's own spec review. The executor's review of the same change was clean, and since then main gained
+only the plan queue's own records. I read the change myself and confirmed in the code that Farhelm neither shows the two
+fields nor cancels a request because of them, as the rule now says. The landing fixed nothing, and no text in the app
+changed.
+
+#### Leftover
+
+None. The executor's report stands.
+
+#### Checks
+
+Checks run now, on Linux, on commit fe438d06, which is the rebased plan: `python3 -B scripts/spec-for check`,
+`python3 scripts/check-agents-md.py`, `python3 -B scripts/todo-picker.py check`,
+`python3 releasing/check-changelog.py format`, and `dprint check` (Markdown formatting) on the changed documents other
+than the triage archive. All passed.
+
+Reused: the executor's spec review, as explained above.
+
+Skipped:
+
+- `dprint check` on the triage archive. It complains about older entries there, and archived records are not
+  reformatted.
+- Every test of the app, helm, supervisor and installer, and on-demand CI, because only documents changed.
