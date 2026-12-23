@@ -10,7 +10,7 @@ and prompt history without mentioning or counting them.
 
 ## Details
 
-Bucket: `other`. From the trailing review of
+Bucket: `highest` (raised from `other` 2026-12-23; see the last section). From the trailing review of
 `eb65f30ac97ace103892d916d4adaabb1ef9858b..fd420b4433d26e7b688db05d842c1979532731c4` (run
 `eb3a347b-f6e7-4660-8130-28db9ff8cef3`, Antigravity CLI `agy -p`, `gemini-4-neon` at high effort under
 `persistent-review`). Source and contract analysis only.
@@ -58,3 +58,21 @@ Trailing code review of `eb65f30ac97ace103892d916d4adaabb1ef9858b..fd420b4433d26
 `persistent-review`.
 
 - `gui-direct-agent-tests/f2` (finding), group `gui-direct-agent-tests`, findings log line 2
+
+### Extended by the trailing review through e734645f
+
+From the trailing review of `02a74e952997cc98d1e886eb6f45f1ea7fd79321..e734645f07093eba5de0e895f525f62ace42e65b` (run
+`49f55b64-44ef-47fe-afb9-c8dfd78b50e8`, Claude Code `claude -p`, `claude-opus-5-6` at medium effort under
+`persistent-review`). Source and contract analysis only; line numbers are at `e734645f07093eba5de0e895f525f62ace42e65b`.
+
+Reviewer record `gui-prompts/l6`: still present in `settle_cut_off` (`direct_agent/view.rs:3009-3021`), with nothing
+pushed to `cleared`. `bind_run` keeps `before_clear` prompts for the same path (`view.rs:3058-3065`), so a replacement
+run behaves alike. The dropped prompts' files are not counted either. The module docs added by c7807bec1 (#6028) say a
+closed run's note is the only case where a returned prompt goes uncounted (`view.rs:99-101`), which this contradicts.
+`R-A70GF` names one such send, in the singular, and accepts no gap for several.
+
+Fix: push every `before_clear` prompt's text to `cleared`, and count the others and their files in the uncertainty note.
+
+Moved from `other` to `highest`. The bucket rests on a submitted prompt's text being lost with no copy. If the exemption
+for something the user can recreate in a moment covers prompts, it is `high`. It loses several prompts silently, like
+`trailing-closed-run-discards-later-in-flight-prompts.md`, and the two should share a bucket.

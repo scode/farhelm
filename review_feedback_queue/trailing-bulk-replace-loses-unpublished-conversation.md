@@ -55,3 +55,27 @@ installation, or similar lasting damage is never accepted'); losing one session 
 maintainer should judge.
 
 proposed_drop: none, because the acceptance text does not name this outcome.
+
+### Extended by the trailing review through e734645f
+
+From the trailing review of `02a74e952997cc98d1e886eb6f45f1ea7fd79321..e734645f07093eba5de0e895f525f62ace42e65b` (run
+`49f55b64-44ef-47fe-afb9-c8dfd78b50e8`, Claude Code `claude -p`, `claude-opus-5-6` at medium effort under
+`persistent-review`). Source and contract analysis only; line numbers are at `e734645f07093eba5de0e895f525f62ace42e65b`.
+
+Reviewer record `direct-restart/f2` adds a second trigger, with no supervisor restart. The agent's current conversation
+could not be stored, and the user deletes the session. The Delete ends the host and then fails, so the session comes
+back. `finish_teardown` reopens the runtime with `core` None, and `KnownRun` (`direct_agent/runtime.rs:2800`, from
+b58fa9fd1) deliberately leaves out a conversation the session had not recorded. `reading().conversation` is then None
+and `agent_running()` is `Some(false)`, so `check_bulk_replace` (`service/core.rs:14601`) passes, where the closed
+runtime would have been refused (`bulk_replace_refuses_an_ended_run_whose_conversation_was_never_recorded`). A plain
+Restart is affected too: it resumes an older conversation or is refused.
+
+The two failures can share one cause, a store that rejects writes for a while, so `R-XJFA6`'s independent faults need
+not apply. That premise is likely, not confirmed. The approved plan `direct-agent-host-loss` accepted leaving the
+conversation out of `KnownRun`, which triage should weigh.
+
+Fix for this trigger: hand on the closed runtime's reported conversation (never an unsaved cleared one) and offer it
+through `status()` or `reading()` until adoption.
+
+The reviewer suggested `other`, because the user had just asked to delete this session and the agent's own files are not
+shown to be lost. The item keeps `highest` for the reasons above.
