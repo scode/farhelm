@@ -437,6 +437,15 @@ intact earlier evidence and retained events proving that no product action or un
 failed claim and its hashes in `readiness_retries`; the next checkpoint gets a fresh attempt. It never retries feedback
 or clears a real product failure. If it refuses, inspect why and use a clean run where necessary, not a state-file edit.
 
+Older guest-native executors could reject a completed Finder preflight because Codex logged startup reconnects
+as errors. Check the retained events for workspace routing discovery timeouts 2/5 through 5/5, the WebSockets to
+HTTPS fallback warning, successful Finder and prerequisite calls and a completed turn. Inspect both screenshots
+and confirm that only Finder Search received input. For that exact failure on the remote Mac pair, run
+`brick_test.py retry-preflight "$test_run" p1-remote-mac`, then `test` on that pair. The command requires stopped
+acknowledgment and both guests running. It retains the failure and hashes in `readiness_retries` and permits one
+fresh preflight. It grants no passing evidence and never repeats earlier pairs. New executors recognize this
+startup sequence directly and still require the usual completed turn and native evidence.
+
 For a diagnosed fixture prerequisite recorded as `could-not-run`, repair it and inspect the native event sequence for
 uncertain or already-completed actions. When repeating the checkpoint is safe, use
 `brick_test.py retry-unavailable "$test_run" <pass> --reason '<verified repair and replay-safety evidence>'`, then

@@ -16,13 +16,13 @@ import unittest
 import zlib
 from unittest import mock
 
-from brick_test import Run, pass_roles, rate_limited_without_actions, smoke
+from brick_test import Run, finder_preflight_images, pass_roles, rate_limited_without_actions, smoke
 from checkpoint_contract import REMOTE_MAC_PASS
 from control import Refused
 from guest_workflow import CleanupPending
 import test_brick_test as fixtures
 from test_brick_test import FakeSource, PNG
-from test_guest_tester import events, result, task
+from test_guest_tester import events, fallback_prefix, result, task
 from test_fixture_probe import Commands
 from fixture_probe import probe, ProbeError
 
@@ -38,6 +38,27 @@ linkage and distinguish two retained observations, never a real dialog outcome.
         return struct.pack('>I', len(value)) + kind + value + struct.pack('>I', zlib.crc32(kind + value))
     return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 6, 0, 0, 0))
             + chunk(b'IDAT', zlib.compress(b'\x00' + pixel)) + chunk(b'IEND', b''))
+
+
+def finder_trace(captures):
+    """Model the Finder-only turn, including both ends of every native call and its CLI wrapper."""
+    rows = fallback_prefix()
+    initial = {'id': 'item_1', 'type': 'tool_call', 'tool': 'exec'}
+    rows.extend([{'type': 'item.started', 'item': initial}, {'type': 'item.completed', 'item': initial}])
+    for index, method in enumerate(('bind', 'prerequisites', 'getAXState', 'getScreenshot', 'getAXState',
+                                    'click', 'getAXState', 'paste', 'getAXState', 'getScreenshot')):
+        wrapper = {'id': f'item_{2 + 2 * index}', 'type': 'tool_call', 'tool': 'exec'}
+        call = {'id': f'item_{3 + 2 * index}', 'type': 'mcp_tool_call', 'server': 'cua_repl',
+                'tool': 'brick_ui', 'arguments': {'target': 'finder', 'method': method}}
+        if method == 'prerequisites':
+            call.update(tool='brick_action', arguments={'operation': method})
+        response = events(next(captures))[0]['item']['result'] if method == 'getScreenshot' else {'content': []}
+        rows.extend([{'type': 'item.started', 'item': wrapper},
+                     {'type': 'item.started', 'item': dict(call, status='in_progress')},
+                     {'type': 'item.completed', 'item': dict(call, status='completed', result=response)},
+                     {'type': 'item.completed', 'item': wrapper}])
+    return rows + [{'type': 'item.completed', 'item': {'id': 'item_22', 'type': 'agent_message'}},
+                   {'type': 'turn.completed'}]
 
 
 def provider_refusal():
@@ -501,6 +522,87 @@ follow every P0 turn. The long-turn floors apply to the agent conversations.
             del entry['preparation_error']
             self.run.data['scope'] = 'p1-only'
             self.run.cleanup(REMOTE_MAC_PASS)
+
+    def test_reconnect_refuses_unsettled_or_product_actions(self):
+        """A successful turn and two screenshots alone cannot make a product action safe to repeat."""
+        rows = finder_trace(iter([PNG, after_capture()]))
+        self.assertEqual(len(finder_preflight_images(rows)), 2)
+        for damaged in (rows[:-3] + rows[-2:], rows[:7] + rows[9:], rows[:9] + rows[7:],
+                        rows[:9] + rows[10:12] + rows[9:10] + rows[12:]):
+            with self.assertRaises(Refused):
+                finder_preflight_images(damaged)
+        rows[10]['item']['arguments']['target'] = 'farhelm'
+        with self.assertRaises(Refused):
+            finder_preflight_images(rows)
+
+    def test_reconnect_retry_retains_failure_and_requires_fresh_preflight(self):
+        """Keep the failed claim and its bytes. Only a new preflight can release the Mac pair's checks."""
+        self.fixture.enable_p0(scope='p1-only', remote_mac=True)
+        self.run = self.fixture.run
+        self.finish_preceding_pairs()
+        self.drive_pair('p0-installer-upgrade')
+        with self.run.locked():
+            self.run.cleanup('p0-installer-upgrade')
+        self.seen.clear()
+
+        def failed_preflight(controller, envelope, files):
+            """Keep the original executor's failure with the otherwise successful unverified observation."""
+            self.seen.append(envelope)
+            captures = {'native-capture-001.jpg': PNG, 'native-capture-002.jpg': after_capture()}
+            rows = finder_trace(iter(captures.values()))
+            receipt = 'managed-001-prerequisites.json'
+            observation = dict(result(envelope), evidence=[receipt, *captures])
+            summary = {'format': 1, 'status': 'automation-failure', 'unverified_result': observation,
+                       'error': 'model turn failed; inspect retained private event log', 'cleanup_error': None,
+                       'exit_code': 0}
+            operations = {'completed': ['prerequisites'], 'receipts': [receipt]}
+            records = {'task.json': envelope, 'execution.json': summary, 'result.json': observation,
+                       'managed-operations.json': operations, receipt: {'virtualized_mac': {'stdout': '1'}}}
+            contents = {name: json.dumps(value).encode() for name, value in records.items()}
+            contents.update(captures)
+            contents['events.jsonl'] = '\n'.join(map(json.dumps, rows)).encode()
+            label = 'tester-' + envelope['attempt']
+            with tarfile.open(controller.directory / (label + '.tar'), 'w') as archive:
+                for name, content in contents.items():
+                    member = tarfile.TarInfo('./' + name)
+                    member.size = len(content)
+                    archive.addfile(member, io.BytesIO(content))
+            return label
+
+        with self.assertRaisesRegex(Refused, 'model turn failed'):
+            self.drive_pair(REMOTE_MAC_PASS, failed_preflight)
+        with self.run.locked():
+            entry = self.run.selected(REMOTE_MAC_PASS)
+            self.assertEqual(entry['results'], {})
+            claim = entry['tester']
+            self.assertTrue(claim['termination_observed'])
+            claim['termination_observed'] = False
+            self.run.save()
+        with self.assertRaises(Refused):
+            self.run.retry_preflight(REMOTE_MAC_PASS)
+        with self.run.locked():
+            claim = self.run.selected(REMOTE_MAC_PASS)['tester']
+            claim['termination_observed'] = True
+            self.run.save()
+        self.run.retry_preflight(REMOTE_MAC_PASS)
+        with self.run.locked():
+            entry = self.run.selected(REMOTE_MAC_PASS)
+            self.assertNotIn('native_preflight', entry)
+            retry, = entry['readiness_retries']
+            self.assertEqual(retry['tester'], claim)
+            self.assertTrue(self.run.result_evidence_retained(retry))
+        with self.assertRaises(Refused):
+            self.run.retry_preflight(REMOTE_MAC_PASS)
+        self.run.tester = self.execute_fixture
+        self.run.test(REMOTE_MAC_PASS, source=self.source)
+        self.assertEqual([e['check_id'] for e in self.seen[:3]],
+                         ['native-preflight', 'native-preflight', 'artifact-verification'])
+        self.assertNotEqual(self.seen[0]['attempt'], self.seen[1]['attempt'])
+        with self.run.locked():
+            entry = self.run.selected(REMOTE_MAC_PASS)
+            self.assertEqual(self.run.verdict(entry), 'pass')
+            (self.run.directory / retry['native']['events'].split('::')[0]).write_bytes(b'lost original attempt')
+            self.assertEqual(self.run.verdict(entry), 'could not run')
 
     def test_stop_after_p0_cleans_prepared_untested_remote_mac_pair(self):
         """A scope change before the first test should release both prepared guests without a preflight receipt."""

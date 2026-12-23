@@ -41,6 +41,15 @@ def events(image=b'fixture-native-image', tool='js'):
                 {'type': 'image', 'data': base64.b64encode(image).decode()}]}}}, {'type': 'turn.completed'}]
 
 
+def fallback_prefix():
+    """Reproduce the startup diagnostics from a turn that went on to use HTTPS."""
+    return [{'type': 'thread.started'}, {'type': 'turn.started'},
+            *({'type': 'error', 'message': f'Reconnecting... {n}/5 (workspace routing discovery timed out)'}
+              for n in range(2, 6)),
+            {'type': 'item.completed', 'item': {'id': 'item_0', 'type': 'error', 'severity': 'warning',
+                'message': 'Falling back from WebSockets to HTTPS transport. workspace routing discovery timed out'}}]
+
+
 def result(value, status='pass'):
     """Use task identity and a separate observation; a process exit alone cannot pass."""
     return {'identity': {key: value[key] for key in ('attempt', 'run_id', 'pass_id', 'check_id')},
@@ -64,6 +73,32 @@ class GuestTesterTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+
+    def test_reconnect_requires_the_whole_fallback_and_normal_native_evidence(self):
+        """A transport warning can precede a valid pass. It cannot excuse a failed tool or a missing capture."""
+        value = task()
+        prefix = fallback_prefix()
+
+        def turn_with_capture(data):
+            """Give the native call a matching start so the recovered turn has no outstanding input."""
+            finish, done = events(data, tool='brick_ui')
+            finish['item']['id'] = 'item_1'
+            start = dict(finish['item'], status='in_progress', result=None)
+            return [{'type': 'item.started', 'item': start}, finish, done]
+
+        turn = turn_with_capture(b'fixture-native-image')
+        (self.root / 'native.jpg').write_bytes(b'fixture-native-image')
+        self.assertEqual(validate_result(value, result(value), self.root, prefix + turn)['status'], 'pass')
+        failed = dict(turn[1], item=dict(turn[1]['item'], status='failed'))
+        unknown = [{'type': phase, 'item': {'id': 'extra', 'type': 'unknown'}}
+                   for phase in ('item.started', 'item.completed')]
+        for rows in (prefix[:-1] + turn, prefix[:2] + prefix[3:] + turn, prefix + turn[:-1],
+                     prefix + unknown + turn,
+                     prefix + [turn[0], failed, turn[-1]], prefix + [{'type': 'turn.failed'}] + turn,
+                     prefix + turn[:2] + [turn[0], turn[-1]], prefix + turn + [prefix[2]],
+                     prefix + [turn[-1]], prefix + turn_with_capture(b'unrelated')):
+            with self.subTest(rows=rows), self.assertRaises(TesterError):
+                validate_result(value, result(value), self.root, rows)
 
     def test_planned_stable_upgrade_names_cross_the_guest_envelope_boundary(self):
         """Public planner names must reach the tester without weakening path ownership.

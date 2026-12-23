@@ -35,7 +35,8 @@ from machine_profile import Profile, discover, filesystem_id, require_shared_sto
 from network import connect
 from fixture_probe import require_clean_pair
 from verify_release import require_comment
-from guest_tester import execution_calls, native_events, native_image_digests, request as tester_request, RESULT_STATES
+from guest_tester import (execution_calls, native_events, native_image_digests, request as tester_request,
+                          RESULT_STATES, routing_fallback)
 from guest_workflow import (copy_credentials, execute as execute_guest, cancel as cancel_guest, require_setup,
                             source_url, task_for, Unavailable, CheckStopped, CleanupPending)
 from checkpoint_contract import (REMOTE_MAC_PASS, prerequisite_checks, reopen_quit_call, reopen_transition_ref,
@@ -457,6 +458,53 @@ GUI results separately bind the retained bytes to the actual native tool stream.
             return size >= 8 and all(struct.unpack('>HH', value[offset + 5:offset + 9]))
         offset += size + 2
     return False
+
+
+def finder_preflight_images(rows):
+    """Prove that the failed turn only exercised Finder and the fixture prerequisite.
+
+The exec items wrap the structured MCP calls. Require both ends of each
+wrapper and call, and the specific sequence in the affected preflight.
+Anything else needs separate investigation before repeating input.
+"""
+    if not routing_fallback(rows):
+        raise Refused('missing the recovered startup transport diagnostic')
+    images = native_image_digests(rows)
+    actions = ('bind', 'prerequisites', 'getAXState', 'getScreenshot', 'getAXState',
+               'click', 'getAXState', 'paste', 'getAXState', 'getScreenshot')
+    # The old CLI emitted one empty exec before the first native call. No
+    # other empty or overlapping exec belongs to this recorded failure.
+    trace = rows[7:-1]
+    if len(trace) != 2 + 4 * len(actions) + 1:
+        raise Refused('incomplete or unexpected Finder preflight')
+
+    def require_exec(number, start, end):
+        """Match the complete wrapper so another tool cannot stand in for exec."""
+        wrapper = {'id': f'item_{number}', 'type': 'tool_call', 'tool': 'exec'}
+        if start != {'type': 'item.started', 'item': wrapper} or end != {'type': 'item.completed', 'item': wrapper}:
+            raise Refused('unexpected preflight wrapper')
+
+    require_exec(1, trace[0], trace[1])
+    for index, action in enumerate(actions):
+        offset = 2 + 4 * index
+        first, start, end, last = trace[offset:offset + 4]
+        require_exec(2 + 2 * index, first, last)
+        tool = 'brick_action' if action == 'prerequisites' else 'brick_ui'
+        args = start['item']['arguments']
+        if ((tool == 'brick_action' and args != {'operation': 'prerequisites'})
+                or (tool == 'brick_ui' and (args.get('target') != 'finder' or args.get('method') != action))):
+            raise Refused('preflight retry refuses non-Finder actions')
+        for event, phase, status in ((start, 'item.started', 'in_progress'), (end, 'item.completed', 'completed')):
+            item = event['item']
+            if (event['type'] != phase or item['type'] != 'mcp_tool_call' or item['id'] != f'item_{3 + 2 * index}'
+                    or item['server'] != 'cua_repl' or item['tool'] != tool or item['arguments'] != args
+                    or item['status'] != status or item.get('error')):
+                raise Refused('unmatched or unsuccessful preflight call')
+    final = trace[-1]
+    if (final['type'] != 'item.completed' or final['item']['type'] != 'agent_message'
+            or final['item']['id'] != f'item_{2 + 2 * len(actions)}'):
+        raise Refused('missing final preflight observation')
+    return images
 
 
 def progress(root, before, after, contents=None):
@@ -1334,6 +1382,76 @@ Earlier slots have already passed. A later legacy skip may conceal a different c
             entry['tester'] = {'phase': 'retry-ready', 'check_id': check}
             self.save()
             self.note('decision', f'Retained unavailable `{pass_id}/{check}` before a repaired-fixture retry: {reason}')
+
+    def retry_preflight(self, pass_id):
+        """Retain a misclassified Finder preflight and allow one new attempt.
+
+The old executor rejected the routing retries despite the completed turn.
+Its observation remains unverified. Only the next test can establish native
+readiness, and no product checkpoint on this pair may have run yet.
+"""
+        with self.tester_owner(), self.locked():
+            entry = self.selected(pass_id)
+            claim = entry.get('tester', {})
+            failure = entry.get('automation_failure', {})
+            check = 'native-preflight'
+            if (self.data.get('gui_backend') != 'guest-native' or pass_id != REMOTE_MAC_PASS
+                    or 'P1' not in self.scope_tiers() or entry.get('preparation_error')
+                    or entry['phase'] != 'ready' or entry['results'] or 'native_preflight' in entry
+                    or entry.get('readiness_retries') or entry.get('checkpoint_retries')
+                    or claim.get('phase') != 'failed' or claim.get('termination_observed') is not True
+                    or claim.get('check_id') != check or claim.get('guest_status') != 'automation-failure'
+                    or failure.get('check_id') != check or failure.get('kind') != 'harness-failure'
+                    or not self.retry_evidence_retained(entry, [])):
+                raise Refused('retry requires a stopped remote Mac preflight without product checks')
+            identity = {'run_id': self.data['run_id'], 'pass_id': pass_id,
+                        'attempt': claim['attempt'], 'check_id': check}
+            prefix = pass_id + '/tester-' + claim['attempt'] + '.tar::./'
+            refs = {key: prefix + name for key, name in (
+                ('task', 'task.json'), ('execution', 'execution.json'), ('events', 'events.jsonl'),
+                ('result', 'result.json'), ('operations', 'managed-operations.json'),
+                ('prerequisites', 'managed-001-prerequisites.json'))}
+            raw = {key: artifact(self.directory, ref, limit=(96 if key == 'events' else 16) * 1024 * 1024)
+                   for key, ref in refs.items()}
+            task = tester_request(json.loads(raw['task']))
+            execution = json.loads(raw['execution'])
+            result = json.loads(raw['result'])
+            operations = json.loads(raw['operations'])
+            receipt = 'managed-001-prerequisites.json'
+            if (any(task[key] != value for key, value in identity.items()) or not task['gui']
+                    or task['settings'] != self.profile.values['guest_tester']['settings']
+                    or task['context'].get('managed_operations') is not True or task['context']['prior_results']
+                    or execution != {'format': 1, 'status': 'automation-failure', 'exit_code': 0,
+                                     'error': 'model turn failed; inspect retained private event log',
+                                     'cleanup_error': None, 'unverified_result': result}
+                    or result != claim.get('observation') or result['identity'] != identity
+                    or result['status'] != 'pass' or result['continuity'] is not None
+                    or operations['completed'] != ['prerequisites'] or operations['receipts'] != [receipt]
+                    or json.loads(raw['prerequisites'])['virtualized_mac']['stdout'].strip() != '1'
+                    or result['evidence'] != [receipt, 'native-capture-001.jpg', 'native-capture-002.jpg']):
+                raise Refused('missing evidence for the recovered Finder preflight')
+            images = finder_preflight_images([json.loads(line) for line in raw['events'].splitlines()])
+            if len(images) != 2:
+                raise Refused('expected two distinct Finder images')
+            for name in result['evidence'][1:]:
+                refs[name] = prefix + name
+                raw[name] = artifact(self.directory, refs[name])
+                digest = hashlib.sha256(raw[name]).hexdigest()
+                if not is_image(raw[name]) or digest not in images:
+                    raise Refused('missing native preflight image')
+                images.remove(digest)
+            c = self.pair(pass_id)
+            with c.locked():
+                if any(c.state(role)['State'] != 'running' for role in pass_roles(pass_id)):
+                    raise Refused('retry requires both unchanged owned guests running')
+            entry['readiness_retries'] = [{
+                'tester': claim, 'failure': failure, 'native': refs,
+                'sha256': {ref: hashlib.sha256(raw[key]).hexdigest() for key, ref in refs.items()}}]
+            del entry['automation_failure']
+            entry['tester'] = {'phase': 'retry-ready', 'check_id': check}
+            self.save()
+            self.note('decision', f'Retained failed Finder preflight for `{pass_id}` after HTTPS fallback. '
+                      'A fresh native preflight is required.')
 
     def retry_readiness(self, pass_id):
         """Release only a proven pre-action early-agent-sample failure for a fresh attempt.
@@ -2248,7 +2366,7 @@ def main():
         sub.add_parser(name).add_argument('run_dir', type=Path)
     operator_commands = ('ask', 'reply', 'inspect', 'collect')
     scope_commands = ('stop-after-p0', 'stop-after-p1', 'stop-after-p2')
-    for name in ('serve', 'brief', 'advance', 'test', 'retry-readiness', 'retry-unavailable',
+    for name in ('serve', 'brief', 'advance', 'test', 'retry-preflight', 'retry-readiness', 'retry-unavailable',
                  'reconcile-tester', 'status', 'select-update',
                  'record', 'add-check', 'cleanup', *scope_commands, 'continue-full', *operator_commands):
         child = sub.add_parser(name)
@@ -2347,11 +2465,13 @@ def main():
                 result = brick_transition.brief(run, args.pass_id)
             print(result if isinstance(result, str) else json.dumps(result, indent=2))
             return
-        if run.skydive and args.action in ('test', 'retry-readiness', 'retry-unavailable', 'reconcile-tester',
-                                           'select-update', 'record'):
+        if run.skydive and args.action in ('test', 'retry-preflight', 'retry-readiness', 'retry-unavailable',
+                                           'reconcile-tester', 'select-update', 'record'):
             raise Refused('use ask and reply for a supervised Skydive run')
-    if args.action in ('retry-readiness', 'retry-unavailable'):
-        if args.action == 'retry-readiness':
+    if args.action in ('retry-preflight', 'retry-readiness', 'retry-unavailable'):
+        if args.action == 'retry-preflight':
+            run.retry_preflight(args.pass_id)
+        elif args.action == 'retry-readiness':
             run.retry_readiness(args.pass_id)
         else:
             run.retry_unavailable(args.pass_id, args.reason)
