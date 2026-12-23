@@ -40,8 +40,8 @@ connection for dictation.
 - R-D30DP: Type nothing for a reported Waiting status at delivery or after a switch, detach or inert state. Show the
   uploaded path or report the interruption. Otherwise paste the preamble and shell-safe path into the original live
   terminal. Skip Enter for unknown status, or if from when Send stops capture (or automatic send hands off) through
-  upload any terminal input arrives, a focus-taking layer is open at any point, or marked text is present at either end.
-  A missed permission prompt can still receive Enter.
+  upload any terminal input arrives, a focus-taking layer is open at any point, or marked text is present at either end
+  or when the audio is handed over for upload. A missed permission prompt can still receive Enter.
 - R-27FD6: For a directly integrated agent, check the attachment limit before recording. Preserve drafts and IME
   composition. Attach the WAV as a removable chip. Insert the preamble literally even for a later Enter, except during
   composition (explain the omission). Auto-send only into an otherwise empty draft on the same visible live surface with
@@ -207,8 +207,9 @@ Otherwise paste the preamble, a space, the shell-safe host path and a trailing s
 bracketed when enabled. If the status is unknown, stop there. Follow the paste with Enter (`\r`) only if the status is
 known, and from when Send stops capture (including draining the final audio buffer, or from handoff on the ten-minute
 automatic send) through upload completion, no terminal input arrived, no focus-taking layer was open or opened and no
-marked text was present at either end. If the microphone fails after Send and the user resumes the saved recording
-(R-PPJJJ), only the next Send counts, or the handoff if it reaches the ten-minute limit.
+marked text was present at either end or when the audio was handed over for upload. If the microphone fails after Send
+and the user resumes the saved recording (R-PPJJJ), only the next Send counts, or the handoff if it reaches the
+ten-minute limit.
 
 Status detection is heuristic (R-4MQ7F). After a supervisor restart the helm keeps the last known status, if any, while
 the supervisor reports unknown (R-PR742). An agent last seen idle can still get Enter during that interval. If Farhelm
@@ -223,6 +224,7 @@ test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_dialog_opened_a
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_typing_while_the_last_audio_drains_suppresses_enter,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_dialog_while_the_last_audio_drains_suppresses_enter,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_composition_at_send_suppresses_enter,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_composition_at_the_handover_suppresses_enter,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cap_watches_for_input_from_the_handoff,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_retry_after_a_failed_send_watches_from_the_new_send,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_never_types_through_a_reconnect,

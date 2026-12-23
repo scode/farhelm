@@ -38,6 +38,9 @@ where a later entry describes one of those decisions at more length, it repeats 
   sandbox sessions trust their folder. Restart with and sandboxes created with Add host follow the switch, so both were
   wrong. The rewrite had also dropped the Command exclusion and the warning that an automatically approved agent can
   choose any folder; source: triage outcome `trailing-agent-trust-scope-disclosure-inaccurate.md`
+- 2026-12-22 (R-D30DP): on the second planning page of the `terminal-dictation-and-links` plan the maintainer chose that
+  composed text at the handover also leaves Enter to the user, since abandoning it sends no input that a later check
+  could see.
 - 2026-12-22 (R-D30DP): Triaging the trailing review, the maintainer chose to start the terminal voice prompt's Enter
   checks when Send stops the recording. They used to start with the upload, after the recorder delivered its last
   buffer. By then the recording pill was already gone, and Enter could submit whatever the user had typed in between.
