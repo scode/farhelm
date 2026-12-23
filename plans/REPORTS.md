@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`tunnel-hint-covered-presentation-wait`](reports/tunnel-hint-covered-presentation-wait.report.md) landed 2026-12-23 in #5996: Clear awaiting_presentation in disclosure::witnessed only after a presented frame where the panel fit and was uncovered, re-arming whenever clipped or covered.
 - [`slash-click-reconnect-presentation`](reports/slash-click-reconnect-presentation.report.md) landed 2026-12-23 in #5999: Track connection identity on Slash::presented in SlashMenu::recorder so post-reconnect slash clicks wait for presentation, removing the drawn-only R-5NHH8 caveat.
 - [`slash-moved-default-pre-refusal-frame`](reports/slash-moved-default-pre-refusal-frame.report.md) landed 2026-12-23 in #5998: Check frame.refusals via Slash::shown_again in moved_default_held and in_view so a moved-default refusal never retires on a pre-refusal frame, and update R-51AQN and R-P8XKC.
 - [`terminal-dictation-and-links`](reports/terminal-dictation-and-links.report.md) landed 2026-12-23 in #5997: Keep Enter back for text the user is composing when dictation audio is handed over for upload.
