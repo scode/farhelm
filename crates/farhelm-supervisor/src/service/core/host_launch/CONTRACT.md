@@ -493,7 +493,10 @@ gone or never adopted, the new agent host starts with no carried transcript and 
 prompt a runtime here still held when the host went (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR).
 Prompts held only by a host this supervisor never adopted (after a reboot, say) go with that host, unnamed.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_reader_woken_by_a_gone_host_never_finds_its_run,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,
+review
 
 ### R-J75PP: The viewer across Restart
 

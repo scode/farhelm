@@ -1255,9 +1255,10 @@ impl SessionAgentHosts {
     /// session and its launch records for a retry.
     ///
     /// `unguarded` is whether the Delete is unconditional. Only then is the
-    /// runtime's own host, when the runtime never adopted it and it no
-    /// longer answers, ended with the verified signal to the process found
-    /// serving its socket ([`Supervisor::end_agent_host_adopted`]).
+    /// runtime's own host, when the runtime knows no adopted process for it
+    /// and it no longer answers, ended with the verified signal to the
+    /// process found serving its socket
+    /// ([`Supervisor::end_agent_host_adopted`]).
     pub(crate) async fn end(
         self,
         sup: &Supervisor,

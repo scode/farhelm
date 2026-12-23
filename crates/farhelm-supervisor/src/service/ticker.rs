@@ -2456,6 +2456,7 @@ mod tests {
                 yolo_latched: false,
                 ended_before_opening: false,
             }),
+            refused_before: false,
         }
     }
 

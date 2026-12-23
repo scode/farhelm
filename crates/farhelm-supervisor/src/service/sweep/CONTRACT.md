@@ -318,14 +318,16 @@ answer usefully before teardown is ended by the verified signal to its known pro
 (R-JTD92). The host the session's runtime drives is not contacted before teardown: the runtime's status speaks for it,
 and its runtime tracks the process it adopted. Once the runtime has closed Delete connects to that host, checks that its
 tag names this session, and ends it over that connection as above; if it no longer answers usefully, the verified signal
-goes to the adopted process, or, when the runtime never adopted one, on an unconditional Delete to the process found
-serving its socket (R-JTD92); otherwise the session is kept for a retry. A host whose tag names another session or
-cannot be read is neither shut down nor signalled: found before teardown, it makes Delete refuse with the session whole;
-found by the runtime (which then stops trying it), it makes every Delete refuse before teardown; found only at that last
-connection, the session is kept for a retry.
+goes to the adopted process (for a runtime reopened after a failed Restart or Delete, the one the closed runtime had
+adopted, until it adopts the host itself), or, with neither, on an unconditional Delete to the process found serving its
+socket (R-JTD92); otherwise the session is kept for a retry. A host whose tag names another session or cannot be read is
+neither shut down nor signalled: found before teardown, it makes Delete refuse with the session whole; found by the
+runtime (which then stops trying it), it makes every Delete refuse before teardown; found only at that last connection,
+the session is kept for a retry.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_after_a_failed_readoption_ends_the_adopted_host_and_no_replacement,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_delete_after_a_failed_one_ends_a_host_that_stopped_answering,
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_the_adopted_host_and_never_one_that_replaced_it,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_stopped_earlier_agent_host_is_guarded_and_then_signalled,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unconditional_delete_signals_its_runtimes_stopped_agent_host,

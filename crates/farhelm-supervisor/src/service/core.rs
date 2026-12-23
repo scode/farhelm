@@ -893,7 +893,8 @@ fault_hooks! {
     /// host's tag, in place of asking that host to shut down when it
     /// returns an error. The error stands for a host that did not confirm
     /// its shutdown, so a test can show what a Restart's settle says about
-    /// a host of this session it could not end; the host is left running.
+    /// a host of this session it could not end, or what a failed Restart
+    /// does with its new host's agent then; the host is left running.
     /// `None` in production.
     agent_host_shutdown_fault: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
     /// Called by a direct agent's failed Restart where its unwind starts the

@@ -236,6 +236,7 @@ stops: a switch between a directly integrated agent and a terminal agent, and a 
 agent runs. One still connecting or reconnecting, which includes catching up with the host's output after its checkpoint
 (R-K32D7), is refused with "try again shortly", as Stop refuses it. A runtime whose host is gone carries no transcript
 (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-KTME5), only the prompts its dropped core still
+held, or, when it was reopened after a failed Delete or Restart and never adopted the host, those the closed runtime
 held, which the Restart names (`CONTRACT.md`, R-ACCKR), and Restart goes ahead from the captured or named conversation.
 A runtime whose agent named a cleared conversation that no checkpoint the host accepted holds yet when its host went
 carries no transcript and no conversation: nothing will save that switch, so the clear ended with the host
@@ -339,6 +340,9 @@ exists; its launch record stays for the next Restart or Delete (R-SQ6T4). The se
 and load are R-TK73X's.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_sweeps_the_agent_of_a_new_host_it_cannot_end,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_whose_new_host_died_sweeps_its_agent_and_restores_the_previous_run,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refused_over_another_runs_host_says_delete_is_blocked_too,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_whose_sweep_fails_keeps_the_replacement_and_says_why,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_resumes_with_session_resume_keeping_the_carried_transcript,
@@ -448,10 +452,12 @@ claim (R-A6JEC). Restart does so before taking the session snapshot, even for Re
 restore a choice just made. The ticker skips this write while the lifecycle claim is held (R-BQ832). Only a published
 core with the driver in `Phase::Ready` and no unsaved conversation opening can supply a new pair. A switch accepted
 before a clear remains available through setup and failure, even if the last tick missed it. The pair a published core
-could supply when its host went, or was refused for good, stays available too. If saving the pair fails, Restart returns
-the error before stopping the agent so the next attempt can retry. If the runtime reports none, the stored value stays
-put. The pair stays out of the listing, so its changes alone send no `SessionsChanged` (R-MQYER). An OS crash or power
-loss can lose the newest choice just as it can lose a conversation (R-0DVA3, R-GC9N8).
+could supply when its host went, or was refused for good, stays available too. A runtime reopened on the same host after
+a failed Delete, or after a Restart that did not complete, also offers the closed runtime's pair until it adopts the
+host. A new launch's runtime never gets it. If saving the pair fails, Restart returns the error before stopping the
+agent so the next attempt can retry. If the runtime reports none, the stored value stays put. The pair stays out of the
+listing, so its changes alone send no `SessionsChanged` (R-MQYER). An OS crash or power loss can lose the newest choice
+just as it can lose a conversation (R-0DVA3, R-GC9N8).
 
 Even a caught-up core can hold an older pair. The ticker can save a switch before the next checkpoint and the host can
 then trim the reply. Replay retires the request (R-2G0T3), and even the next checkpoint can still hold the earlier pair.
@@ -464,6 +470,8 @@ that matches both. Retry on store errors. A later acceptance of the same choices
 seen a switch the runtime missed.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reopened_runtime_offers_the_closed_ones_choice_until_it_adopts_the_host,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retired_run_keeps_its_unsaved_model_choice,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_and_another_adoption_keep_the_original_switch_position,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_saved_switch_cannot_be_ahead_of_its_checkpoint,

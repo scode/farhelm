@@ -194,6 +194,7 @@ fn stderr_is_shown_while_starting_and_excerpted_on_failure() {
     let status = DirectStatus {
         link: Link::Connected,
         core: Some(core.status()),
+        refused_before: false,
     };
     match status.session_status() {
         SessionStatus::Error { detail, .. } => {
@@ -1040,6 +1041,7 @@ fn an_overlong_last_stderr_line_is_cut_into_the_excerpt() {
         let status = DirectStatus {
             link: Link::Connected,
             core: Some(core.status()),
+            refused_before: false,
         };
         match status.session_status() {
             SessionStatus::Error { detail, .. } => detail,
@@ -1326,6 +1328,7 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
         DirectStatus {
             link: Link::Connected,
             core: Some(status),
+            refused_before: false
         }
         .session_status(),
         SessionStatus::Error {
@@ -1382,6 +1385,7 @@ fn a_failed_restarts_error_outlives_its_agents_exit() {
             DirectStatus {
                 link: Link::Connected,
                 core: Some(core.status()),
+                refused_before: false,
             }
             .session_status()
         };
@@ -1487,6 +1491,7 @@ fn a_load_cut_short_keeps_the_carried_transcript() {
                 DirectStatus {
                     link: Link::Connected,
                     core: Some(core.status()),
+                    refused_before: false
                 }
                 .session_status(),
                 SessionStatus::Error { .. }
@@ -2237,8 +2242,14 @@ fn a_resumed_runs_request_under_an_earlier_tool_id_shows_only_its_own_action() {
 /// exit, with no error.
 #[test]
 fn status_follows_the_session_state() {
-    let status =
-        |link: Link, core: Option<CoreStatus>| DirectStatus { link, core }.session_status();
+    let status = |link: Link, core: Option<CoreStatus>| {
+        DirectStatus {
+            link,
+            core,
+            refused_before: false,
+        }
+        .session_status()
+    };
     assert_eq!(status(Link::Connecting, None), SessionStatus::Unknown);
     assert_eq!(
         status(Link::Gone, None),
@@ -2388,6 +2399,7 @@ fn a_start_whose_input_breaks_fails_unless_the_agent_ends() {
         DirectStatus {
             link: Link::Connected,
             core: Some(core.status()),
+            refused_before: false,
         }
         .session_status()
     };
@@ -2506,6 +2518,7 @@ fn a_core_reads_unknown_unless_its_host_is_connected() {
         DirectStatus {
             link,
             core: Some(core.status()),
+            refused_before: false,
         }
         .session_status()
     };
@@ -2579,6 +2592,7 @@ fn a_dropped_core_still_says_its_agent_continues_no_conversation() {
     let handle = DirectAgentHandle::reporting(DirectStatus {
         link: Link::Connected,
         core: None,
+        refused_before: false,
     });
     handle.shared.state.lock().expect("state").core = Some(core);
     assert!(
@@ -2607,6 +2621,7 @@ fn serving(core: Core) -> DirectAgentHandle {
     let handle = DirectAgentHandle::reporting(DirectStatus {
         link: Link::Connected,
         core: None,
+        refused_before: false,
     });
     handle.shared.state.lock().expect("state").core = Some(core);
     refresh(&handle.shared);
@@ -2701,6 +2716,7 @@ fn a_retired_run_keeps_its_last_error_output() {
         let empty = DirectAgentHandle::reporting(DirectStatus {
             link: Link::Connecting,
             core: None,
+            refused_before: false,
         });
         assert_eq!(empty.stderr_tail_text(), None);
         retire(&empty.shared, link);
@@ -2747,6 +2763,7 @@ fn retiring_a_run_publishes_its_final_status_with_the_link() {
     let expected = DirectStatus {
         link: Link::Gone,
         core: Some(last),
+        refused_before: false,
     };
     assert_eq!(*statuses.borrow_and_update(), expected);
 
@@ -2859,6 +2876,7 @@ fn a_publish_that_read_an_older_core_never_lands_after_a_newer_one() {
     let handle = DirectAgentHandle::reporting(DirectStatus {
         link: Link::Connected,
         core: None,
+        refused_before: false,
     });
     handle.shared.state.lock().expect("state").core = Some(opened_in("s1"));
     let probed = std::rc::Rc::new(std::cell::Cell::new(false));
@@ -2909,7 +2927,11 @@ fn a_publish_that_read_an_older_core_never_lands_after_a_newer_one() {
 #[test]
 fn an_attach_is_served_only_while_connected() {
     let with_link = |link: Link| {
-        let handle = DirectAgentHandle::reporting(DirectStatus { link, core: None });
+        let handle = DirectAgentHandle::reporting(DirectStatus {
+            link,
+            core: None,
+            refused_before: false,
+        });
         handle.shared.state.lock().expect("state").core = Some(idle_with_history());
         handle
     };
@@ -3366,6 +3388,7 @@ fn listed(core: &Core) -> SessionStatus {
     DirectStatus {
         link: Link::Connected,
         core: Some(core.status()),
+        refused_before: false,
     }
     .session_status()
 }
@@ -3526,6 +3549,7 @@ fn a_restart_carries_the_prompts_still_held() {
     let handle = DirectAgentHandle::reporting(DirectStatus {
         link: Link::Closed { refused: false },
         core: None,
+        refused_before: false,
     });
     handle.shared.state.lock().expect("state").core = Some(core);
     assert_eq!(held(handle.carried_run()), expected);
@@ -3564,6 +3588,7 @@ fn a_restart_carries_the_prompts_still_held() {
 /// refused, both before it is closed and in `close_if`'s reading and the
 /// published status afterwards. The runtime dropped its core with the
 /// refusal, so that reading takes the exit from the status the runtime kept.
+/// A runtime reopened on that host is told of the refusal.
 #[test]
 fn closing_a_runtime_that_refused_its_host_never_reports_its_agent_ended() {
     let cannot_tell = |status: &DirectStatus| {
@@ -3587,6 +3612,36 @@ fn closing_a_runtime_that_refused_its_host_never_reports_its_agent_ended() {
     // What the runtime's task publishes once it notices the close (`run`).
     set_closed(&handle.shared);
     cannot_tell(&handle.status());
+    assert!(handle.known_run().refused);
+}
+
+/// Why: a refusal handed to a reopened runtime outranks the exit in the
+/// session's record. One that outlived the runtime's own answer about the
+/// host would leave a working session, or one whose agent has ended, listed
+/// as Unknown for good (R-N0Z5E).
+///
+/// Specified: a runtime told that its host was refused before says so until
+/// it adopts the host or finds it gone, and no longer afterwards.
+#[test]
+fn a_carried_refusal_ends_when_the_host_is_adopted_or_gone() {
+    let told = || {
+        let handle = serving(idle_with_history());
+        handle.report(DirectStatus {
+            link: Link::Connecting,
+            core: None,
+            refused_before: true,
+        });
+        assert!(handle.status().refused_for_good(), "premise");
+        handle
+    };
+    let adopting = told();
+    publish_status(&adopting.shared, true);
+    assert_eq!(adopting.status().link, Link::Connected);
+    assert!(!adopting.status().refused_for_good());
+
+    let gone = told();
+    retire(&gone.shared, Link::Gone);
+    assert!(!gone.status().refused_for_good());
 }
 
 /// Why: when a reconnect finds a host it can't use at the session's
@@ -3702,6 +3757,7 @@ fn an_attach_waits_for_a_retraction_to_be_saved() {
     let handle = DirectAgentHandle::reporting(DirectStatus {
         link: Link::Connected,
         core: None,
+        refused_before: false,
     });
     let mut core = idle_with_history();
     queue_behind_question(&mut core);
@@ -4969,6 +5025,7 @@ fn restart_settings_wait_for_publication_and_a_saved_clear() {
     let handle = DirectAgentHandle::reporting(DirectStatus {
         link: Link::Connecting,
         core: None,
+        refused_before: false,
     });
     let core = switched_to_b();
     let selected = Some(DirectConfigOverrides {
@@ -5110,6 +5167,7 @@ fn an_attach_waits_for_the_cleared_conversation_to_be_saved() {
     let handle = DirectAgentHandle::reporting(DirectStatus {
         link: Link::Connected,
         core: None,
+        refused_before: false,
     });
     let mut core = idle_with_history();
     core.on_input(DirectAgentInput::NewConversation, 5)
@@ -6358,6 +6416,7 @@ fn the_phase_reaches_viewers_through_snapshots_and_live_changes_alone() {
     let handle = DirectAgentHandle::reporting(DirectStatus {
         link: Link::Connected,
         core: None,
+        refused_before: false,
     });
     handle
         .shared
@@ -6995,7 +7054,7 @@ pub(crate) async fn host(script: &str, checkpoint: Vec<u8>) -> Host {
             after_supervisor_start: false,
             checkpoint_interval: CHECKPOINT_INTERVAL,
             wire_tap: None,
-            pinned_child: None,
+            known: KnownRun::default(),
         },
     }
 }
@@ -8063,6 +8122,7 @@ fn a_refused_reconnect_must_identify_the_same_run_as_the_retained_error() {
                 run_id: Some(id),
             },
             core: Some(old.clone()),
+            refused_before: false,
         };
         assert_eq!(
             status.session_status(),
@@ -8810,8 +8870,8 @@ fn a_socket_directory_reason_tells_an_unreadable_directory_from_a_refused_one() 
 // ---- The pinned child --------------------------------------------------------------
 
 /// A runtime configuration for session-1's agent host of launch 1 at
-/// `socket`, carrying `pinned_child` over from an earlier runtime.
-fn config_at(socket: std::path::PathBuf, pinned_child: Option<ProcessRoot>) -> RuntimeConfig {
+/// `socket`, starting with what an earlier runtime knew of its run.
+pub(crate) fn config_at(socket: std::path::PathBuf, known: KnownRun) -> RuntimeConfig {
     RuntimeConfig {
         socket,
         tag: HostTag {
@@ -8824,21 +8884,25 @@ fn config_at(socket: std::path::PathBuf, pinned_child: Option<ProcessRoot>) -> R
         after_supervisor_start: false,
         checkpoint_interval: CHECKPOINT_INTERVAL,
         wire_tap: None,
-        pinned_child,
+        known,
     }
 }
 
 /// Why: a runtime reopened on its host after a Restart that did not
-/// complete or a failed Delete replaces one whose host may have died while the agent, having ignored
-/// the hangup, runs on. Such a runtime never adopts its host again, so the
-/// pin it carries over is the only root a later Stop or Restart has for
-/// that agent (R-KQHJK, R-SB991); and a pin can name a pid the kernel has
-/// since given to another process, which must never pass for the child.
+/// complete or a failed Delete replaces one whose host may have died while
+/// the agent, having ignored the hangup, runs on. Such a runtime never
+/// adopts its host again, so what it was started with is all a later Stop,
+/// Restart or Delete has: the pin is the only root for that agent (R-KQHJK,
+/// R-SB991), and the choice, the held prompt and what is known of the
+/// agent's conversations are otherwise lost (R-K32D7, R-ACCKR, R-3XDE5). A
+/// pin can name a pid the kernel has since given to another process, which
+/// must never pass for the child.
 ///
 /// Specified: a runtime started on a socket nothing serves (its link reads
-/// `Gone`), carrying a pinned child, keeps that pin as it was; it roots at
-/// it while the process table shows that pid with the pinned start
-/// identity, and gives no root once the identity at that pid differs.
+/// `Gone`), knowing all of an earlier run, keeps it all as it was, the host
+/// process included. It roots at the pinned child while the process table
+/// shows that pid with the pinned start identity, and gives no root once the
+/// identity at that pid differs.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_changes() {
     let dir = farhelm_teststate::tempdir().expect("state directory");
@@ -8858,19 +8922,47 @@ async fn a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_cha
         pid,
         start: start + 1,
     };
+    let host = HostProcess { pid, start };
+    let choice = DirectConfigOverrides {
+        model: Some("pro".to_string()),
+        effort: None,
+        accepted_at: 7,
+    };
+    let held = QueuedPrompt {
+        id: 1,
+        text: "still held".to_string(),
+        attachments: Vec::new(),
+        recordings: Vec::new(),
+    };
     for (carried, root) in [(pinned, Some(pinned)), (reused, None)] {
-        let handle = DirectAgentHandle::start(config_at(socket.clone(), Some(carried)));
+        let handle = DirectAgentHandle::start(config_at(
+            socket.clone(),
+            KnownRun {
+                pinned_child: Some(carried),
+                adopted_host: Some(host),
+                config_overrides: Some(choice.clone()),
+                queued: vec![held.clone()],
+                continues_none: true,
+                refused: false,
+            },
+        ));
         until(&handle, "the runtime to read its host as gone", |status| {
             status.link == Link::Gone
         })
         .await;
-        assert_eq!(handle.pinned_child(), Some(carried), "the pin is kept");
+        let kept = handle.known_run();
+        assert_eq!(kept.pinned_child, Some(carried), "the pin is kept");
         assert_eq!(
             handle.pinned_child_root(),
             Ok(root),
             "the root for a pin of start {}",
             carried.start
         );
+        assert_eq!(kept.adopted_host, Some(host));
+        assert_eq!(handle.adopted_process(), Some(host));
+        assert_eq!(handle.settled_config_overrides(), Some(choice.clone()));
+        assert_eq!(handle.carried_run().queued, std::slice::from_ref(&held));
+        assert!(handle.continues_no_conversation());
     }
 }
 
@@ -8900,47 +8992,65 @@ async fn read_client_frame(
     .expect("a frame from the client in time")
 }
 
-/// A stand-in agent host at a socket, tagged with a given tag, that says
-/// its child is pid 1 and still runs: a child no supervisor can pin (pid 1
-/// is never a host's child), as when the child's identity cannot be read.
-/// A real host cannot be made to report that, which is why the stand-in
-/// exists: it is how tests reach every path a refused pin takes.
-pub(crate) struct UnpinnableAgentHost {
+/// A stand-in agent host at a socket, tagged with a given tag, that says a
+/// child of the test's choosing still runs, and can be made to stop
+/// answering or go at a chosen moment. It reaches what a real host cannot be
+/// made to do: report a child no supervisor can pin ([`Self::unpinnable`]),
+/// or outlive the shutdown its own failed start asks for.
+pub(crate) struct StandInAgentHost {
     /// The accept loop; aborting it stops new connections being served.
     pub(crate) task: tokio::task::JoinHandle<()>,
     /// Set once a client asked the stand-in to shut down, which it confirms
     /// with `Goodbye`: the evidence that a caller ended the host without
     /// first needing its child pinned.
     pub(crate) shut_down: Arc<std::sync::atomic::AtomicBool>,
+    /// Set to stop answering: every request is read and left without a
+    /// reply from then on, as a suspended host leaves it.
+    pub(crate) mute: Arc<std::sync::atomic::AtomicBool>,
 }
 
-impl UnpinnableAgentHost {
+impl StandInAgentHost {
+    /// [`Self::serve`] with pid 1 for its child, which is never a host's
+    /// child and so is never pinned, as when the child's identity cannot be
+    /// read.
+    pub(crate) fn unpinnable(socket: &std::path::Path, tag: Vec<u8>) -> Self {
+        Self::serve(socket, tag, 1)
+    }
+
     /// Bind `socket` and serve every connection on it: `Hello` and every
-    /// `Info` are answered (with `tag` and child pid 1), `Shutdown` is
-    /// confirmed and recorded, and anything else ends the connection.
-    /// Requires a Tokio runtime, and `socket`'s directory to exist.
-    pub(crate) fn serve(socket: &std::path::Path, tag: Vec<u8>) -> Self {
+    /// `Info` are answered (with `tag` and `child_pid`), `Shutdown` is
+    /// confirmed and recorded, though the socket stays served, and anything
+    /// else ends the connection. Requires a Tokio runtime, and `socket`'s
+    /// directory to exist.
+    pub(crate) fn serve(socket: &std::path::Path, tag: Vec<u8>, child_pid: u32) -> Self {
         use agent_host::protocol::{ClientMessage, HostMessage, Info, StdinState, encode_host};
         use tokio::io::AsyncWriteExt as _;
 
         let listener = tokio::net::UnixListener::bind(socket).expect("bind the stand-in");
         let shut_down = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let seen = Arc::clone(&shut_down);
+        let mute = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let muted = Arc::clone(&mute);
         let task = tokio::spawn(async move {
             loop {
                 let (mut stream, _) = listener.accept().await.expect("accept");
                 let tag = tag.clone();
                 let seen = Arc::clone(&seen);
+                let muted = Arc::clone(&muted);
                 tokio::spawn(async move {
                     let mut buf = Vec::new();
                     loop {
-                        let reply = match read_client_frame(&mut stream, &mut buf).await {
+                        let message = read_client_frame(&mut stream, &mut buf).await;
+                        if message.is_some() && muted.load(std::sync::atomic::Ordering::SeqCst) {
+                            continue;
+                        }
+                        let reply = match message {
                             Some(ClientMessage::Hello { .. }) => {
                                 HostMessage::Welcome { version: 1 }
                             }
                             Some(ClientMessage::Info) => HostMessage::InfoReply(Info {
                                 host_pid: std::process::id(),
-                                child_pid: 1,
+                                child_pid,
                                 child_exit: None,
                                 checkpoint_seq: 1,
                                 checkpoint_offset: 0,
@@ -8965,7 +9075,11 @@ impl UnpinnableAgentHost {
                 });
             }
         });
-        Self { task, shut_down }
+        Self {
+            task,
+            shut_down,
+            mute,
+        }
     }
 }
 
@@ -8990,8 +9104,8 @@ async fn a_host_whose_running_child_cannot_be_pinned_is_not_adopted() {
             .expect("a host name")
             .to_string(),
     );
-    let config = config_at(socket.clone(), None);
-    let stand_in = UnpinnableAgentHost::serve(&socket, config.tag.encode().expect("a tag"));
+    let config = config_at(socket.clone(), KnownRun::default());
+    let stand_in = StandInAgentHost::unpinnable(&socket, config.tag.encode().expect("a tag"));
 
     let handle = DirectAgentHandle::start(config);
     until(
