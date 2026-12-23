@@ -1203,10 +1203,13 @@ def serve(task, output, native, incoming, emit, operations=None, observe=None):
     ui = NativeUI(operations)
     incoming = iter(incoming)
     pending = deque()
+    continuation = None
     while True:
         try:
             message = pending.popleft() if pending else json.loads(next(incoming))
         except StopIteration:
+            if continuation is not None:
+                operations.fail('client closed during native input request')
             break
         if observe is not None:
             observe('from-client', message)
@@ -1214,11 +1217,31 @@ def serve(task, output, native, incoming, emit, operations=None, observe=None):
         try:
             native_message = message
             ui_parameters = None
+            rebinding = False
             if method == 'tools/call':
                 if operations.failure is not None:
                     raise RuntimeError('test action gate is closed: ' + operations.failure)
                 parameters = message['params']
-                if parameters['name'] == 'brick_action':
+                if continuation is not None:
+                    # An input request suspends exactly one native call. Resume
+                    # its generated JS with the client's new RPC id and answers.
+                    # Re-running prepare could repeat a Restart click or reject
+                    # it as a second attempt while the first is still pending.
+                    original, generated, challenge, rebinding = continuation
+                    answers = parameters.get('inputResponses')
+                    if (parameters['name'] != 'brick_ui' or parameters.get('arguments') != original
+                            or not isinstance(answers, dict) or not answers
+                            or answers.keys() != challenge['inputRequests'].keys()
+                            or parameters.get('requestState') != challenge.get('requestState')):
+                        raise RuntimeError('expected a matching native input response')
+                    ui_parameters = original
+                    protocol = {key: parameters[key] for key in ('_meta', 'inputResponses', 'requestState')
+                                if key in parameters}
+                    native_message = dict(message, params=dict(protocol, name='js', arguments=generated))
+                    continuation = None
+                elif 'inputResponses' in parameters or 'requestState' in parameters:
+                    raise RuntimeError('unexpected native input response')
+                elif parameters['name'] == 'brick_action':
                     arguments = parameters.get('arguments', {})
                     if set(arguments) != {'operation'}:
                         raise RuntimeError('brick_action accepts only a named operation')
@@ -1226,10 +1249,11 @@ def serve(task, output, native, incoming, emit, operations=None, observe=None):
                     emit({'jsonrpc': '2.0', 'id': message['id'], 'result': {
                         'content': [{'type': 'text', 'text': json.dumps(value)}]}})
                     continue
-                if parameters['name'] != 'brick_ui':
+                elif parameters['name'] != 'brick_ui':
                     raise RuntimeError('only structured native UI and fixed operations are available')
-                ui_parameters = parameters['arguments']
-                native_message = ui.prepare(message)
+                else:
+                    ui_parameters = parameters['arguments']
+                    native_message = ui.prepare(message)
             response = forward(native, native_message, emit, incoming, pending, observe)
             if response is None:
                 continue
@@ -1247,16 +1271,22 @@ def serve(task, output, native, incoming, emit, operations=None, observe=None):
                 detail = response.get('error') or [block.get('text', '') for block in result.get('content', [])
                                                    if block.get('type') == 'text']
                 operations.fail('native operation failed: ' + json.dumps(detail))
-            elif ui_parameters is not None:
+            elif (ui_parameters is not None and not rebinding
+                  and response.get('result', {}).get('resultType') != 'input_required'):
                 ui.complete(ui_parameters, response)
                 if ui_parameters['method'] == 'restart':
                     # A native click and an AX read must not straddle process
                     # teardown in the same JS call. The process oracle owns
                     # this handoff before a second native request is allowed.
-                    rebind = ui.settle_restart(message)
-                    response = forward(native, rebind, emit, incoming, pending, observe)
+                    rebinding = True
+                    native_message = ui.settle_restart(message)
+                    response = forward(native, native_message, emit, incoming, pending, observe)
                     if response.get('error') or response.get('result', {}).get('isError'):
                         raise RuntimeError('native candidate rebind failed after process readiness')
+            # The click and the follow-up bind can each request client input.
+            # Return that request verbatim. Only the client supplies answers.
+            if ui_parameters is not None and response.get('result', {}).get('resultType') == 'input_required':
+                continuation = (ui_parameters, native_message['params']['arguments'], response['result'], rebinding)
             emit(response)
         except Exception as error:
             operations.fail(f'{type(error).__name__}: {error}')

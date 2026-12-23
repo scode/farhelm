@@ -82,6 +82,19 @@ acceptance screenshot. Tool/permission failures stop the attempt.''',
             'required': ['target', 'method', 'args'], 'additionalProperties': False}}
 
 
+def native_request(message, code, title):
+    """Keep the MCP client's request metadata on each call to the native provider.
+
+    The provider can require the protocol version and client capabilities
+    in params._meta even on the second call for a Restart. The bridge owns
+    the tool name and arguments on both calls.
+    """
+    params = {'name': 'js', 'arguments': {'code': code, 'title': title}}
+    if '_meta' in message['params']:
+        params['_meta'] = message['params']['_meta']
+    return dict(message, params=params)
+
+
 class NativeUI:
     """Own binding and the process handoff while leaving visual judgment to the tester."""
 
@@ -143,7 +156,7 @@ class NativeUI:
             if target == 'desktop' or target not in self.bound or bounds is None or not bounds[0] <= len(args) <= bounds[1]:
                 raise RuntimeError('native method needs a bound app and its documented arguments')
             code = f'await {variable}.{method}({", ".join(json.dumps(value) for value in args)});'
-        return dict(message, params={'name': 'js', 'arguments': {'code': code, 'title': f'{target}: {method}'}})
+        return native_request(message, code, f'{target}: {method}')
 
     def require_quit_ready(self):
         """Authorize Quit at the process boundary owned by the current checkpoint.
@@ -243,5 +256,4 @@ the acceptance requirement that the updater itself brought the app back.
                              previous_pids=self.before_restart['desktop_pids'], clock=self.clock, pause=self.pause,
                              supervisor=not relaunch_checks_app_only(self.operations.task))
         self.operations.receipt('restart-transition', {'before': self.before_restart, 'after': after})
-        return dict(message, params={'name': 'js', 'arguments': {
-            'code': self.bind_code('farhelm'), 'title': 'Bind the observed running candidate after Restart'}})
+        return native_request(message, self.bind_code('farhelm'), 'Bind the observed running candidate after Restart')
