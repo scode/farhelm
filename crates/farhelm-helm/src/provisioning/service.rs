@@ -3610,15 +3610,30 @@ impl ProvisioningService {
     /// Keep provisioning's independent connection out of stopped, suspended, changing and deleting environments.
     /// Check before the probe and again when admitting a confirmed run. A deletion seal remains authoritative even if
     /// the actor reconnects after a failed removal.
+    ///
+    /// This refuses only on a published state that says one of those four things, and allows every other state.
+    /// `OwnedElsewhere` is [`Self::known_owner_refusal`]'s to refuse, and Update's identity questions are
+    /// [`Self::require_update_trusted`]'s. `Retired` says that this helm's connection worker stopped, not that the
+    /// environment did (R-VHDXM). The states that only say the helm isn't connected, and a host with no worker and so
+    /// no published state, are allowed as before.
+    ///
+    /// The match names every state, so that one added later does not build until someone decides whether setup and
+    /// Update are refused in it.
+    #[warn(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants
+    )]
     fn lifecycle_refusal(&self, row: &HostRow) -> Option<&'static str> {
-        match self.manager.state(row.id) {
-            Some(HostState::Deleting { .. }) => {
+        // `None` means allowed here, for a host without a connection worker too.
+        let state = self.manager.state(row.id)?;
+        match state {
+            HostState::Deleting { .. } => {
                 Some("this host's environment is being deleted, so it cannot be set up or updated")
             }
-            Some(HostState::Stopped { .. }) => Some(
+            HostState::Stopped { .. } => Some(
                 "this host's environment is stopped; use Resume before setting it up or updating it",
             ),
-            Some(HostState::Suspended { .. }) => {
+            HostState::Suspended { .. } => {
                 // Keep refusing even if the registry row no longer carries
                 // the environment binding for the actor's published state.
                 Some(row.environment_binding().map_or(
@@ -3628,11 +3643,20 @@ impl ProvisioningService {
             }
             // A released hold can retain this label until the actor next
             // publishes. Do not let that gap authorize a setup SSH probe.
-            Some(HostState::EnvironmentChanging { .. }) => Some(
+            HostState::EnvironmentChanging { .. } => Some(
                 "this host's environment is changing its running state; wait for that \
                  operation to finish, then try again",
             ),
-            _ => None,
+            HostState::SignInNeeded
+            | HostState::Connecting { .. }
+            | HostState::Unreachable { .. }
+            | HostState::Connected { .. }
+            | HostState::VersionSkew { .. }
+            | HostState::IdentityMismatch { .. }
+            | HostState::OwnedElsewhere { .. }
+            | HostState::IdentityUnverified { .. }
+            | HostState::Duplicate { .. }
+            | HostState::Retired { .. } => None,
         }
     }
 
@@ -3646,10 +3670,34 @@ impl ProvisioningService {
 
     /// The known owner also protects Setup when the supervisor no longer
     /// answers a probe, including while a confirmed rerun is being admitted.
+    ///
+    /// Only `OwnedElsewhere` names another owner, so every other state is allowed here, as is a host with no
+    /// connection worker. Its callers ask [`Self::lifecycle_refusal`] about stopped, suspended, changing and
+    /// deleting environments.
+    ///
+    /// The match names every state for the reason [`Self::lifecycle_refusal`]'s does.
+    #[warn(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants
+    )]
     fn known_owner_refusal(&self, host: HostId) -> Option<String> {
-        match self.manager.state(host) {
-            Some(HostState::OwnedElsewhere { owner, .. }) => Some(owner_refusal(&owner)),
-            _ => None,
+        // `None` means allowed here, for a host without a connection worker too.
+        let state = self.manager.state(host)?;
+        match state {
+            HostState::OwnedElsewhere { owner, .. } => Some(owner_refusal(&owner)),
+            HostState::SignInNeeded
+            | HostState::Connecting { .. }
+            | HostState::Unreachable { .. }
+            | HostState::Connected { .. }
+            | HostState::VersionSkew { .. }
+            | HostState::IdentityMismatch { .. }
+            | HostState::IdentityUnverified { .. }
+            | HostState::Duplicate { .. }
+            | HostState::EnvironmentChanging { .. }
+            | HostState::Stopped { .. }
+            | HostState::Suspended { .. }
+            | HostState::Retired { .. }
+            | HostState::Deleting { .. } => None,
         }
     }
 
@@ -3657,25 +3705,52 @@ impl ProvisioningService {
     /// manager has deliberately frozen for the user. Refusing both while
     /// planning and immediately before mutation closes the confirmation
     /// window without treating a software update as implicit adoption.
+    ///
+    /// This asks only whether an identity or ownership decision is still open. `VersionSkew` is allowed because the
+    /// peer may be too old to report an identity, and that is the host Update exists for (R-DMXPN). `Retired`
+    /// describes this helm's worker rather than the host (R-VHDXM), and the callers ask
+    /// [`Self::lifecycle_refusal`] about stopped, suspended, changing and deleting environments.
+    /// `IdentityUnverified` leaves the user nothing to decide: Update probes the host itself, and refuses there if
+    /// the supervisor still doesn't confirm the recorded identity. The rest, a host with no connection worker
+    /// included, are allowed as before.
+    ///
+    /// The match names every state for the reason [`Self::lifecycle_refusal`]'s does.
+    #[warn(
+        clippy::wildcard_enum_match_arm,
+        clippy::match_wildcard_for_single_variants
+    )]
     fn require_update_trusted(&self, host: HostId) -> Result<(), BackendFailure> {
-        match self.manager.state(host) {
-            Some(HostState::IdentityMismatch { recorded, reported }) => Err(BackendFailure::new(
+        let Some(state) = self.manager.state(host) else {
+            return Ok(());
+        };
+        match state {
+            HostState::IdentityMismatch { recorded, reported } => Err(BackendFailure::new(
                 "UPDATE is refused while the host identity is frozen",
                 format!(
                     "recorded {recorded:?}, reported {reported:?}; adopt the identity or fix the destination first"
                 ),
             )),
-            Some(HostState::Duplicate { twin, identity }) => Err(BackendFailure::new(
+            HostState::Duplicate { twin, identity } => Err(BackendFailure::new(
                 "UPDATE is refused while the host duplicates another registry row",
                 format!(
                     "identity {identity:?} belongs to host {twin}; remove that entry or change this \
                      one's destination, then press Retry"
                 ),
             )),
-            Some(HostState::OwnedElsewhere { owner, .. }) => {
+            HostState::OwnedElsewhere { owner, .. } => {
                 Err(BackendFailure::new(owner_refusal(&owner), ""))
             }
-            _ => Ok(()),
+            HostState::SignInNeeded
+            | HostState::Connecting { .. }
+            | HostState::Unreachable { .. }
+            | HostState::Connected { .. }
+            | HostState::VersionSkew { .. }
+            | HostState::IdentityUnverified { .. }
+            | HostState::EnvironmentChanging { .. }
+            | HostState::Stopped { .. }
+            | HostState::Suspended { .. }
+            | HostState::Retired { .. }
+            | HostState::Deleting { .. } => Ok(()),
         }
     }
 
