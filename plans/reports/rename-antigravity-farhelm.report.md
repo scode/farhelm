@@ -123,3 +123,78 @@ Skipped:
 - The spec-compliance review covered the whole change in four parts: reviewed clean at the delivered revision.
 - The user-facing text review found that the texts this change edits read well. It suggested rewording five older
   sentence patterns, listed under possible follow-ups. No wording changed after it.
+
+### Landing
+
+#### What else landed
+
+This plan landed alone. Three others reached main after the version it was built on: the size limits on imported
+configuration files (`config-bundle-snapshot-cap-invariants`, #6007), the refusal of permission requests after an
+over-long agent message (`acp-overlong-tool-call-guard`, #6022), and the question before deleting marked sessions with
+open tabs (`bulk-delete-open-tabs-confirm`, #6027).
+
+The last one meets this plan on one page. It changed a help text on the Sessions page of Settings, and this plan makes
+the list beside every Settings page wider. So neither plan's reference pictures of that page were right any more. I
+redrew the pair, light and dark, from the combined code and published it. I looked at both: they show the new help text
+beside the wider list, and nothing is cut off. The other 712 reference pictures came out exactly as this plan had
+published them.
+
+The only other conflict was in `TODO.md`, where the entries of two finished plans stood next to each other. Both are
+gone.
+
+#### The landing's review
+
+Four reviewers, each with a part of the rules, checked the rebased change against the specs and for bugs. One of them
+also checked how it works together with the three plans above. None found anything to fix. Apart from the two redrawn
+pictures, the landing changed nothing in the plan. The landing changed no text in the app, so the wording review wasn't
+repeated.
+
+#### Leftover
+
+The executor's report stands, and so do the leftovers the executor listed. Five older sentence patterns read awkwardly
+with the new name. The executor recommends rewording them but left them for your decision, because the change would show
+up for every agent. Some places also keep the old name, for the reasons the report gives. Two details in the report are
+out of date:
+
+- The unreleased changelog notes that still use the old name are now 54, not 53, because #6022 added one.
+- It reuses a test run of the helm, the supervisor, the protocol code and the command line. #6007 and #6022 changed that
+  code since, so I ran those tests again on the rebased code, with the app's own suite. See Checks.
+
+#### Checks
+
+Checks run now, on Linux, on commit 1f3de252, which is the rebased plan before the two redrawn pictures were entered in
+its picture list. That entry is the only difference from what landed, and only the picture comparison reads the list.
+
+- `python3 scripts/check-gui-goldens.py --update`, which draws every scene of the app; of 714 pictures, 712 are the same
+  as the published ones, and the other two are the redrawn pair (run 112282ba-0e0e-4b2d-89b3-4cc0f942b2bc).
+- The whole desktop app library suite, `cargo nextest run -p farhelm-gui --lib`; 5019 passed, and the 4 others are
+  ignored by design (run 944443d6-89e6-45d7-a391-0447f4d13f73).
+- The unit tests of the helm, the shared protocol code, the client, the supervisor and the command line,
+  `cargo nextest run -p farhelm-helm -p farhelm-proto -p farhelm-helm-client -p farhelm-supervisor -p farhelm --lib --bins`;
+  5228 passed, and the 15 others are ignored by design (run 76fbadbc-083a-4871-b651-318c0121165b).
+- The end-to-end tests of launches and of agents that Farhelm draws itself,
+  `cargo nextest run -p farhelm --test e2e -E 'test(/^(structured_launches|direct_agents)::/)'`; 55 passed, one of which
+  skipped itself because this machine has no zsh, so starting a drawn agent under a zsh login shell went unchecked (run
+  e6c2f703-84bf-4672-a6d3-7b0f761f176b).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py` with the
+  isolated interpreter, `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py` and
+  `python3 -B scripts/test-gui-agent.py` passed.
+
+Not a clean pass: `dprint check` (Markdown formatting), run on the documents this plan changes, reports two files,
+`.agents/run-all-tests.md` and `.agents/validation.md`. They are among the six the report mentions, and main has the
+same two reports without this plan.
+
+Reused: none.
+
+Skipped:
+
+- The other end-to-end tests, and the smoke test that drives the real app. The plan changes a name, the words of one
+  notice and one hover help, and two widths, and nothing those tests check depends on any of them.
+- Tests with a real Antigravity. They cost paid turns, and the messages Farhelm exchanges with it did not change.
+- Tests on a Mac, which this machine cannot run. The wider Settings list and the wider agent label in the slash command
+  menu were measured on Linux only. The label has about 3 pixels to spare. If a Mac draws the name wider than either
+  allows, its last letters would be cut off.
+- On-demand CI. Landing does not require it.
