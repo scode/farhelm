@@ -3305,6 +3305,51 @@ fn a_restart_carries_the_prompts_still_held() {
     }
 }
 
+/// Why: Delete and an orderly stop close a runtime before its host is known
+/// to have ended. Closing one that had refused its host for good after
+/// witnessing an exit replaced the link that recorded the refusal and kept
+/// the exit, which then read as "the agent has ended": until the teardown
+/// was done the session listed `agent_ended`, so an Uninstall of its host
+/// could pass over an agent that may still run there (R-N0Z5E, R-CF6Z6).
+/// `close_if` reads a closed runtime the same way, and must not let a
+/// Restart go on to stop anything on that exit (R-BQ832).
+///
+/// Specified: with a witnessed exit in its core, a runtime that refused its
+/// host for good cannot tell whether its agent runs, neither before it is
+/// closed nor in `close_if`'s reading and the published status afterwards.
+#[test]
+fn closing_a_runtime_that_refused_its_host_never_reports_its_agent_ended() {
+    let cannot_tell = |status: &DirectStatus| {
+        let core = status.core.as_ref().expect("the premise: a core");
+        assert!(core.exit.is_some(), "the premise: it holds the exit");
+        assert_eq!(status.agent_running(), None, "{:?}", status.link);
+    };
+    let mut core = idle_with_history();
+    core.on_exited(ChildExit::Code(1), 10);
+    let handle = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Unavailable {
+            reason: "its checkpoint was refused".to_string(),
+            stopped: Some(Stopped::Unusable),
+            run_id: None,
+        },
+        core: Some(core.status()),
+    });
+    // The runtime drops this core just after it publishes the refusal; a
+    // close in between still finds it.
+    handle.shared.state.lock().expect("state").core = Some(core);
+    cannot_tell(&handle.status());
+
+    handle.close();
+    let reading = handle
+        .close_if(|reading| reading.status.agent_running() == Some(false))
+        .expect_err("a closed runtime's exit is not its agent's end");
+    assert_eq!(reading.status.link, Link::Closed);
+    cannot_tell(&reading.status);
+    // What the runtime's task publishes once it notices the close (`run`).
+    set_link(&handle.shared, Link::Closed);
+    cannot_tell(&handle.status());
+}
+
 /// The id the core's catch-up snapshot gives its oldest held prompt.
 fn oldest_held_id(core: &Core) -> u64 {
     match core.snapshot() {

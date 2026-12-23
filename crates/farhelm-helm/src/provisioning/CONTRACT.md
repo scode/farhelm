@@ -1,7 +1,7 @@
 +++
 summary = "Discovery-first convergence of a supervisor installation on a machine (frozen plans behind one-use confirmation, action vocabulary, command status records, systemd and LaunchAgent contracts, remote uninstall, automatic updates, snapshot preparation) and the release trust boundary (payload sources, verification chain with the version in the signed comment, asset inventory, verification with the release ring)."
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
-wire_depends = ["crates/farhelm","crates/farhelm-supervisor"]
+wire_depends = ["crates/farhelm","crates/farhelm-supervisor","crates/farhelm-supervisor/src/service/status"]
 implements = ["hosts-provisioning","hosts-supported-setup","hosts-connection","host-operation-waits","durability-and-upgrades","environments-recipes","environments-sandbox-sessions","environments-containers","destructive-consent","security","tensorlake-hosts","hosts-ui","environments-credentials"]
 mixed = ["crates/farhelm-helm/src/provisioning"]
 

@@ -353,13 +353,13 @@ pub(crate) fn session_status_now(entry: &SessionEntry) -> (SessionStatus, Option
 /// status module's rule (`status/CONTRACT.md`, R-CF6Z6).
 ///
 /// That evidence is the runtime's own answer
-/// ([`DirectStatus::agent_running`]: a gone host, or an exit it witnessed on
-/// a host it has not refused), or, with no runtime and no terminal, a
-/// launch the stored row proves failed before any host started
+/// ([`DirectStatus::agent_running`]: a gone host, or an exit an open runtime
+/// witnessed on a host it has not refused), or, with no runtime and no
+/// terminal, a launch the stored row proves failed before any host started
 /// ([`super::core::RunCells::failed_before_host`]). Everything else reads
 /// `false`: a running agent, an unreadable host or one refused for good
-/// (R-1PMHJ, R-BQ832), and a direct session with no runtime for any other
-/// reason, since a missing runtime proves nothing about its process. A
+/// (R-1PMHJ, R-BQ832), a closed runtime, and a direct session with no runtime
+/// for any other reason, since neither proves anything about its process. A
 /// terminal agent's `Error` is always `false`: its launch failure already
 /// means nothing ran, and `SessionStatus::has_ended` answers for it.
 ///
@@ -1675,13 +1675,13 @@ mod tests {
     ///
     /// Specified, for a directly integrated agent: the runtime's report says
     /// the agent ended only once the runtime witnessed its exit on a host it
-    /// still trusts, not while it runs and not when the host was refused for
-    /// good after the exit; a durable Error says so when the runtime finds
-    /// the host gone, not while the host is unread or refused for good (even
-    /// for a launch that failed before its host), and, with no runtime and no
-    /// terminal, only for a launch that failed before any host started; a
-    /// cached launch error follows the same no-runtime rule. A terminal
-    /// agent's Error never says so, whatever the evidence.
+    /// still trusts, not while it runs, not when the host was refused for
+    /// good after the exit or the runtime closed; a durable Error says so
+    /// when the runtime finds the host gone, not while the host is unread or
+    /// refused for good (even for a launch that failed before its host), and,
+    /// with no runtime and no terminal, only for a launch that failed before
+    /// any host started; a cached launch error follows the same no-runtime
+    /// rule. A terminal agent's Error never says so, whatever the evidence.
     #[farhelm_testtrace::test]
     async fn a_direct_errors_agent_ended_needs_authoritative_exit_evidence() {
         use crate::direct_agent::checkpoint::ExitV1;
@@ -1754,6 +1754,16 @@ mod tests {
         assert!(!ended(
             &exited_then_refused,
             "a witnessed exit on a host refused for good"
+        ));
+        let exited_then_closed = entry(
+            direct,
+            LastOutcome::Running,
+            Some((Link::Closed, Some(core(true, report)))),
+            false,
+        );
+        assert!(!ended(
+            &exited_then_closed,
+            "a witnessed exit left in a closed runtime"
         ));
 
         // The durable record, read through the runtime's answer.

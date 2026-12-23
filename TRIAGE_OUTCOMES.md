@@ -56,30 +56,6 @@
   queue removal, and changelog fragment) exceeds about 100 lines.
 - Execution: planned in `plans/queue/readoption-placeholder-adopted-process.md`
 
-## trailing-refused-direct-agent-closed-flips-ended.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on `main` (`649b5362`). In `DirectStatus::agent_running`
-  (`crates/farhelm-supervisor/src/direct_agent/runtime.rs:2494-2504`), the second match arm
-  `(_, Some(core)) if core.exit.is_some() && self.stopped_for_good().is_none() => Some(false)` shadows
-  `Link::Closed => None` because `stopped_for_good()` returns `None` on `Link::Closed`. When Delete or supervisor
-  shutdown closes a permanently refused runtime that had earlier witnessed an exit, `set_link(Link::Closed)` keeps
-  `status.core` and flips `agent_running()` from `None` to `Some(false)`, publishing `agent_ended: true` during teardown
-  (bypassing Uninstall's `require_no_running_sessions`) and breaking `close_if`'s refusal check. This contradicts
-  `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-N0Z5E`: "clear ... once the runtime refused the host for
-  good, even after an exit it witnessed"), `crates/farhelm-supervisor/src/service/status/CONTRACT.md` (`R-CF6Z6`), and
-  `crates/farhelm-supervisor/src/direct_agent/INTERNALS.md` (`R-1PMHJ`).
-- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
-  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-N0Z5E`, `R-CF6Z6`, and `R-1PMHJ` state the
-  required behavior directly and ordering `(Link::Closed, _) => None` before the `core.exit` arm fixes the shadowed
-  match with no design or spec choice.
-- Completion criteria: Update `DirectStatus::agent_running` in `crates/farhelm-supervisor/src/direct_agent/runtime.rs`
-  so `Link::Closed` (and `Link::Unavailable { stopped: Some(_), .. }`) always returns `None` even when
-  `core.exit.is_some()`, and add unit tests covering `Link::Closed` with a witnessed exit after permanent refusal
-  (including `close_if`). Size gate: block and return to the user if the diff (code, tests, and docs, excluding
-  `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
-- Execution: planned in `plans/queue/refused-direct-agent-closed-ended.md`
-
 ## trailing-parked-direct-agent-keeps-armed-state.md
 
 - Outcome: `fix code`

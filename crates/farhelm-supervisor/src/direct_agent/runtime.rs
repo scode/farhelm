@@ -2499,14 +2499,23 @@ impl DirectStatus {
     /// this answers `None`: the host it refused may be another run's, or this
     /// one's under a checkpoint it cannot read, so it may still be running
     /// (R-BQ832, R-1PMHJ).
+    ///
+    /// A closed runtime answers `None` too, whatever exit its core holds
+    /// (R-N0Z5E): its link no longer says whether it had refused its host.
     pub(crate) fn agent_running(&self) -> Option<bool> {
         match (&self.link, &self.core) {
             (Link::Gone, _) => Some(false),
-            (_, Some(core)) if core.exit.is_some() && self.stopped_for_good().is_none() => {
-                Some(false)
-            }
+            // Ahead of the exit, which both can still hold in their core.
+            (
+                Link::Closed
+                | Link::Unavailable {
+                    stopped: Some(_), ..
+                },
+                _,
+            ) => None,
+            (_, Some(core)) if core.exit.is_some() => Some(false),
             (Link::Connected, Some(_)) => Some(true),
-            (Link::Connecting | Link::Unavailable { .. } | Link::Closed, _)
+            (Link::Connecting | Link::Unavailable { stopped: None, .. }, _)
             | (Link::Connected, None) => None,
         }
     }
