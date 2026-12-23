@@ -795,6 +795,18 @@ static SCENES: &[Scene] = &[
         setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::VoiceApproval, cx),
     },
     Scene {
+        name: "direct-agent-running",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Running, cx),
+    },
+    Scene {
+        name: "direct-agent-running-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Running, cx),
+    },
+    Scene {
         name: "direct-agent-failure",
         size: direct_agent::NORMAL,
         draw: direct_agent::draw,

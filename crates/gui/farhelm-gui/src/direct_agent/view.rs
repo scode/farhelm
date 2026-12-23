@@ -303,10 +303,11 @@
 //! The scrolling transcript sits below any red stream banner. It starts with the experimental notice, then the
 //! model's rows, the prompts the supervisor holds and the prompts on their way.
 //!
-//! The prompt area below it starts with the activity line (R-P2FZ3), which shows the agent's state or its current
-//! operation and plan, with elapsed time on the right. The line is there in every state, so a turn that starts or ends
-//! moves nothing in the pane, and it is outside the transcript, so it stays in view while the user reads earlier
-//! output. Nothing else in the pane shows the turn's status or clock.
+//! The prompt area below it starts with the activity line (R-P2FZ3), which shows the agent's state with the open turn's
+//! elapsed time right beside it, then the current operation and plan. A tool call that has been open for a while shows
+//! its own time after its title. The line is there in every state, so a turn that starts or ends moves nothing in the
+//! pane, and it is outside the transcript, so it stays in view while the user reads earlier output. Nothing else in the
+//! pane shows the turn's status or clock.
 //!
 //! The upload strip has its own space above the activity line. The recording controls and ask bar (R-N40W8) have
 //! theirs below it, so none of them covers the newest rows. Once the agent takes no more prompts a calm line replaces
@@ -320,7 +321,7 @@
 //! anchor, so it opens above them all and closes when the editor goes.
 //!
 //! Each of these that is status text reaches assistive technology (R-R6TZG). The activity line is a label named by its
-//! words, without its glyph or the ticking elapsed time. Each timing label can be read on demand without announcing
+//! words, without its glyph or its ticking times. Each timing label can be read on demand without announcing
 //! every tick. The catch-up placeholder and the closed line are statuses, announced as they appear, so a screen reader
 //! hears why the editor went.
 //!
@@ -544,8 +545,39 @@ const STILL_MARK: &str = "●";
 pub(crate) const DOTS: [&str; ticker::PULSE_STEPS as usize] =
     ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
 
+/// What the activity line says about the agent, before any time or action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActivityStatus {
+    /// The words of an [`ActivityState`], which never has a time beside it.
+    State(&'static str),
+    Working,
+    /// A permission request is waiting, inside a turn or between turns (R-S4ME6).
+    Waiting,
+}
+
+impl ActivityStatus {
+    /// The status in full, which is also how assistive technology always hears it.
+    fn words(self) -> &'static str {
+        match self {
+            Self::State(words) => words,
+            Self::Working => "Working",
+            Self::Waiting => "Waiting for your answer",
+        }
+    }
+
+    /// What is left of the words beside a turn's time in a pane too narrow for all of them. The spinner and the time
+    /// say `Working` by themselves. Without the time they don't, so only a line that shows one is shortened.
+    fn short_words(self) -> &'static str {
+        match self {
+            Self::State(words) => words,
+            Self::Working => "",
+            Self::Waiting => "Waiting",
+        }
+    }
+}
+
 /// What the activity line shows now ([`DirectAgentView::activity_state`]), in the parts its drawing and its accessible
-/// name take differently: the glyph and the running turn's elapsed time are drawn but left out of the name
+/// name take differently: the glyph and the two live times are drawn but left out of the name
 /// ([`DirectAgentView::activity_line`]).
 struct ActivityLine {
     /// The still glyph. A line that [`moves`](Self::moves) draws it only under reduced motion.
@@ -554,12 +586,21 @@ struct ActivityLine {
     /// ([`DirectAgentView::moving_glyph`]). Never set while a request waits: the steady `◆` is what tells the user the
     /// agent needs them.
     moves: bool,
-    words: HostSentence,
-    /// The count goes outside the part a long title can truncate.
-    more: String,
+    status: ActivityStatus,
     /// The running turn keeps its number even when its start is unknown or a gap cost us the clock.
     /// Only the accessible name includes the number. `None` without a turn, a request waiting between turns included.
-    running: Option<(u64, Option<String>)>,
+    turn: Option<u64>,
+    /// How long the turn has been open. `None` when nothing dates it, and then the line shows no time for the turn.
+    turn_duration: Option<Duration>,
+    /// The current operation after `Working`. `None` when there is nothing more specific to say, and while waiting.
+    action: Option<HostSentence>,
+    /// How long the tool call named by [`action`](Self::action) has been open, also before the line shows it
+    /// ([`TOOL_TIME_AFTER_SECS`]): nothing else may be asking for the seconds that bring it there.
+    tool_duration: Option<Duration>,
+    /// The count goes outside the part a long title can truncate.
+    more: String,
+    /// The running turn's plan progress, with its separator. Empty without a turn or a plan.
+    plan: String,
     tone: Tone,
 }
 
@@ -569,11 +610,219 @@ impl ActivityLine {
         Self {
             glyph: state.glyph,
             moves: false,
-            words: HostSentence::new(ACTIVITY_WORDS_ID).text(state.words),
+            status: ActivityStatus::State(state.words),
+            turn: None,
+            turn_duration: None,
+            action: None,
+            tool_duration: None,
             more: String::new(),
-            running: None,
+            plan: String::new(),
             tone,
         }
+    }
+
+    /// Whether the line needs a frame every second. A tool call counts from its start, not from when its time shows:
+    /// with the turn's own time unknown and the call's drawer hidden, nothing else would draw the frame that shows it.
+    fn counts(&self) -> bool {
+        self.turn_duration.is_some() || self.tool_duration.is_some()
+    }
+}
+
+/// A tool call's time stays off the activity line until it exceeds this many whole seconds (R-3WY57). Beside a quick
+/// call a time would only flicker by.
+const TOOL_TIME_AFTER_SECS: u64 = 5;
+
+/// The columns of the current action a narrow pane keeps readable, its `…` included, before the line gives up anything
+/// else. `Thinking` fits whole.
+const ACTIVITY_ACTION_CHARS: f32 = 8.;
+
+/// One live time on the activity line, with the text that ties it to what it measures.
+#[derive(Clone, Copy)]
+struct PinnedTime {
+    before: &'static str,
+    span: Duration,
+    after: &'static str,
+}
+
+impl PinnedTime {
+    /// A turn's time beside `status`. Next to a request it needs its label, or it would read as how long the request
+    /// has waited, which the ask bar shows.
+    fn turn(status: ActivityStatus, span: Duration) -> Self {
+        match status {
+            ActivityStatus::Waiting => Self {
+                before: " · turn ",
+                span,
+                after: "",
+            },
+            ActivityStatus::Working | ActivityStatus::State(_) => Self::beside(span),
+        }
+    }
+
+    /// A time in parentheses after the words it measures.
+    fn beside(span: Duration) -> Self {
+        Self {
+            before: " (",
+            span,
+            after: ")",
+        }
+    }
+
+    fn with(&self, time: &str) -> String {
+        format!("{}{time}{}", self.before, self.after)
+    }
+
+    /// The width to plan for, with the widest reading in the current units. Using the reading itself would let the
+    /// line change its form back and forth as the digits tick.
+    fn width(&self, size: Pixels, window: &Window) -> Pixels {
+        let measure = |time: &str| {
+            terminal_width(
+                window,
+                self.with(time).into(),
+                size,
+                gpui::FontWeight::NORMAL,
+            )
+        };
+        measure(&pinned_elapsed(self.span)).max(measure(&pinned_budget_sample(self.span)))
+    }
+
+    /// The time as a label of its own, so it can be read on demand while the line's name stays put (R-R6TZG).
+    fn draw(&self, id: &'static str, measures: &'static str) -> AnyElement {
+        let time = pinned_elapsed(self.span);
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .flex_none()
+            .whitespace_nowrap()
+            .role(Role::Label)
+            .aria_label(format!("{measures} elapsed {time}"))
+            .child(self.with(&time))
+            .into_any_element()
+    }
+}
+
+/// The parts of one activity line in the order they are drawn, from the left edge without a gap.
+struct ActivityParts {
+    glyph: Option<&'static str>,
+    status: ActivityStatus,
+    turn: Option<PinnedTime>,
+    action: Option<HostSentence>,
+    tool: Option<PinnedTime>,
+    /// The other calls' count and the plan's progress. They stay whole at every width.
+    tail: String,
+    tone: Tone,
+}
+
+/// How much of the line's optional text a pane has room for ([`ActivityParts::fit`]).
+#[derive(Clone, Copy)]
+struct ActivityForm {
+    /// Draw [`ActivityStatus::short_words`].
+    short: bool,
+    /// Draw the tool call's time.
+    tool: bool,
+}
+
+impl ActivityParts {
+    fn status_text(&self, short: bool) -> String {
+        let words = if short {
+            self.status.short_words()
+        } else {
+            self.status.words()
+        };
+        match self.glyph {
+            Some(glyph) if words.is_empty() => glyph.to_owned(),
+            Some(glyph) => format!("{glyph} {words}"),
+            None => words.to_owned(),
+        }
+    }
+
+    /// The least width `form` needs at `size`: everything in it whole, except that a long action shrinks to its first
+    /// few letters. Measured the way it is drawn, since the status and action are bolder than the rest.
+    fn least_width(&self, form: ActivityForm, size: Pixels, window: &Window) -> Pixels {
+        let measure = |text: String, weight| terminal_width(window, text.into(), size, weight);
+        let strong = gpui::FontWeight::SEMIBOLD;
+        let quiet = gpui::FontWeight::NORMAL;
+        let mut width = measure(self.status_text(form.short), strong);
+        if let Some(time) = &self.turn {
+            width += time.width(size, window);
+        }
+        if let Some(action) = &self.action {
+            let readable = measure("m".to_owned(), strong) * ACTIVITY_ACTION_CHARS;
+            width += measure(ACTIVITY_DOT.to_owned(), quiet)
+                + measure(action.shown_text(), strong).min(readable);
+        }
+        if let Some(time) = self.tool.as_ref().filter(|_| form.tool) {
+            width += time.width(size, window);
+        }
+        if !self.tail.is_empty() {
+            width += measure(self.tail.clone(), quiet);
+        }
+        width
+    }
+
+    /// The fullest form that fits `room`, giving up the status words first and then the tool call's time. Only if even
+    /// that is too wide does the text get smaller, down to [`TextSize::MIN`].
+    ///
+    /// The status words stay when the turn's time is unknown: `⠹ · run …` would lead with a stray separator, and
+    /// the tool call's time would seem to be the turn's.
+    fn fit(&self, room: Pixels, size: Pixels, window: &Window) -> (ActivityForm, Pixels) {
+        let short = self.turn.is_some();
+        let forms = [(false, true), (short, true), (short, false)]
+            .map(|(short, tool)| ActivityForm { short, tool });
+        if let Some(form) = forms
+            .into_iter()
+            .find(|&form| self.least_width(form, size, window) <= room)
+        {
+            return (form, size);
+        }
+        let [_, _, form] = forms;
+        let least = px(f32::from(TextSize::MIN));
+        let scale = f32::from(room) / f32::from(self.least_width(form, size, window));
+        // Resizing through fractional sizes would keep a glyph atlas entry for each one (R-WNZFC).
+        let mut fitted = (size * scale).floor().max(least);
+        // Each part's width is rounded up, so the estimate can be a point too large.
+        while fitted > least && self.least_width(form, fitted, window) > room {
+            fitted -= px(1.);
+        }
+        (form, fitted)
+    }
+
+    fn draw(self, form: ActivityForm) -> gpui::Div {
+        let quiet = |text: SharedString| div().flex_none().whitespace_nowrap().child(text);
+        let strong = || {
+            div()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(tone_color(self.tone))
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .overflow_hidden()
+            .font_family(TERMINAL_FONT)
+            .text_color(tone_color(Tone::Dim))
+            .child(
+                strong()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(self.status_text(form.short)),
+            )
+            .children(self.turn.map(|time| time.draw(TURN_TIME_ID, "Turn")))
+            .when_some(self.action, |line, action| {
+                line.child(quiet(ACTIVITY_DOT.into())).child(
+                    strong()
+                        .min_w_0()
+                        .truncate()
+                        .child(action.named_by_parent()),
+                )
+            })
+            .children(
+                self.tool
+                    .filter(|_| form.tool)
+                    .map(|time| time.draw(TOOL_TIME_ID, "Current tool")),
+            )
+            .when(!self.tail.is_empty(), |line| {
+                line.child(quiet(self.tail.into()))
+            })
     }
 }
 
@@ -866,6 +1115,10 @@ pub(crate) const ROW_ID: &str = "direct-agent-row";
 pub(crate) const DRAWER_ID: &str = "direct-agent-drawer";
 pub(crate) const ACTIVITY_LINE_ID: &str = "direct-agent-activity";
 const ACTIVITY_WORDS_ID: &str = "direct-agent-activity-words";
+/// Between the status, with its time, and the current action.
+const ACTIVITY_DOT: &str = " · ";
+pub(crate) const TURN_TIME_ID: &str = "direct-agent-turn-time";
+pub(crate) const TOOL_TIME_ID: &str = "direct-agent-tool-time";
 pub(crate) const ASK_BAR_ID: &str = "direct-agent-ask";
 pub(crate) const ASK_TITLE_ID: &str = "direct-agent-ask-title";
 pub(crate) const ASK_OPTION_ID: &str = "direct-agent-ask-option";
@@ -5828,13 +6081,45 @@ fn agent_origin(session: &str, cx: &App) -> slash::AgentOrigin {
 /// the viewer catches up. A missing start or a viewer clock at or before the epoch gives no reading.
 /// A finished span has both endpoints on the host, so this skew allowance doesn't apply to it.
 pub(crate) fn elapsed(started_at_ms: u64, now: SystemTime) -> Option<String> {
+    elapsed_duration(started_at_ms, now).map(crate::components::elapsed_clock)
+}
+
+/// The span behind [`elapsed`], with its rules for clocks that disagree or say nothing. The pinned activity line spells
+/// the same span its own way ([`pinned_elapsed`]) and compares it with a threshold.
+fn elapsed_duration(started_at_ms: u64, now: SystemTime) -> Option<Duration> {
     let now = now.duration_since(UNIX_EPOCH).ok()?;
     if started_at_ms == 0 || now.is_zero() {
         return None;
     }
-    Some(crate::components::elapsed_clock(
-        now.saturating_sub(Duration::from_millis(started_at_ms)),
-    ))
+    Some(now.saturating_sub(Duration::from_millis(started_at_ms)))
+}
+
+/// A live time as the pinned activity line spells it, in whole seconds rounded down: `59s`, `1m 5s`, `1h 0m 5s`,
+/// `25h 0m 0s` (R-3WY57). Nothing is padded and the smaller units stay, so a reading never loses its seconds.
+///
+/// This is for that one line. Drawers and approval waits keep [`crate::components::elapsed_clock`], and settled work
+/// keeps its padded compact spans.
+fn pinned_elapsed(span: Duration) -> String {
+    let seconds = span.as_secs();
+    let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}h {minutes}m {rest}s")
+    } else if minutes > 0 {
+        format!("{minutes}m {rest}s")
+    } else {
+        format!("{rest}s")
+    }
+}
+
+/// The widest reading [`pinned_elapsed`] can reach before `span` gains a unit or another digit of hours. The activity
+/// line plans its width with this, so its form changes at most when that happens or when a tool call's time first shows.
+fn pinned_budget_sample(span: Duration) -> String {
+    let seconds = span.as_secs();
+    match seconds / 3600 {
+        0 if seconds < 60 => "59s".to_owned(),
+        0 => "59m 59s".to_owned(),
+        hours => format!("{}h 59m 59s", "9".repeat(hours.to_string().len())),
+    }
 }
 
 /// Seconds refresh the ages too while any one live count is on screen.
@@ -7454,92 +7739,59 @@ impl DirectAgentView {
             .children(stat)
     }
 
-    /// The activity line pinned above the prompt editor: where the agent stands, or the running turn and its elapsed
-    /// time, with the plan's progress (R-P2FZ3). The active tool's title is agent text (R-67S0N). Its state words take
-    /// their tone ([`DirectAgentView::activity_state`]), the plan's progress stays dim. Draw it in every state, and at
-    /// one height, so that nothing around it moves when a turn starts or ends. Every glyph, the spinner's dots
-    /// included, is one cell wide, so the words don't move either.
+    /// The activity line pinned above the prompt editor: where the agent stands, with the running turn's elapsed time
+    /// right beside it, then the current action and the plan's progress (R-P2FZ3). The active tool's title is agent
+    /// text (R-67S0N). The status and the action take the state's tone ([`DirectAgentView::activity_state`]), the times,
+    /// the counts and the plan stay dim. Draw it in every state, and at one height, so that nothing around it moves when
+    /// a turn starts or ends. Every glyph, the spinner's dots included, is one cell wide, so the words don't move either.
     ///
     /// A status would announce every turn and plan step over the transcript. Keep the line a label
-    /// with a stable accessible name across ticks. The clock has a separate label for
-    /// reading the current count on demand (R-R6TZG). The closed line announces the end of the run.
+    /// with a stable accessible name across ticks, with the full words however little a narrow pane draws of them. Each
+    /// time is a separate label for reading the current count on demand (R-R6TZG). The closed line announces the end of
+    /// the run.
     fn activity_line(&self, activity: ActivityLine, cx: &App) -> AnyElement {
         let ActivityLine {
             glyph,
             moves,
-            words,
+            status,
+            turn,
+            turn_duration,
+            action,
+            tool_duration,
             more,
-            running,
+            plan,
             tone,
         } = activity;
-        let plan = running
-            .as_ref()
-            .and_then(|_| self.transcript.plan_progress())
-            .map(|(done, total)| format!(" · plan {done}/{total}"))
+        let prefix = turn
+            .map(|turn| format!("Turn {turn} · "))
             .unwrap_or_default();
-        let prefix = running
-            .as_ref()
-            .map(|(turn, _)| format!("Turn {turn} · "))
-            .unwrap_or_default();
-        let name = words
+        let tail = format!("{more}{plan}");
+        let name = action
             .clone()
+            .unwrap_or_else(|| HostSentence::new(ACTIVITY_WORDS_ID).text(status.words()))
             .prepend_text(prefix)
-            .text(format!("{more}{plan}"))
+            .text(tail.clone())
             .accessible_name();
-        let glyph = moves.then(|| self.moving_glyph(cx)).flatten().or(glyph);
-        let shown = match glyph {
-            Some(glyph) => words.prepend_text(format!("{glyph} ")),
-            None => words,
+        let parts = ActivityParts {
+            glyph: moves.then(|| self.moving_glyph(cx)).flatten().or(glyph),
+            status,
+            turn: turn_duration.map(|span| PinnedTime::turn(status, span)),
+            action,
+            tool: tool_duration
+                .filter(|span| span.as_secs() > TOOL_TIME_AFTER_SECS)
+                .map(PinnedTime::beside),
+            tail,
+            tone,
         };
-        let suffix = format!("{more}{plan}");
-        let clock = running.and_then(|(_, clock)| clock);
         let metrics = self.metrics;
-        // Leave one cell between the plan and the clock even when the action fills its slot.
-        let cells = suffix.chars().count()
-            + "● wait…".chars().count()
-            + clock.as_ref().map_or(0, |clock| clock.len() + 1);
-        let content = div()
-            .size_full()
-            .flex()
-            .flex_row()
-            .font_family(TERMINAL_FONT)
-            .line_height(metrics.line_height())
-            .text_color(tone_color(Tone::Dim))
-            .text_size(metrics.font_size());
-        // The action gives up width first. Reduce the size only if even its first few letters would disappear.
-        // Use this frame's width so resizing never paints a clipped clock.
+        // Use this frame's width, or a resize would paint one frame with a clipped time.
         let fitted = canvas(
             move |bounds, window, cx| {
-                let needed = metrics.char_width() * cells as f32;
-                let mut line = content
-                    .when(needed > bounds.size.width, |line| {
-                        let scale = f32::from(bounds.size.width) / f32::from(needed);
-                        // Resizing through fractional sizes would keep a glyph atlas entry for each one (R-WNZFC).
-                        let points = (metrics.font_size() * scale).floor();
-                        line.text_size(points.max(px(f32::from(TextSize::MIN))))
-                    })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(tone_color(tone))
-                            .child(shown.named_by_parent()),
-                    )
-                    .when(!suffix.is_empty(), |line| {
-                        line.child(div().flex_none().whitespace_nowrap().child(suffix))
-                    })
-                    .when_some(clock, |line, clock| {
-                        line.child(div().flex_1()).child(
-                            div()
-                                .id("direct-agent-turn-time")
-                                .flex_none()
-                                .whitespace_nowrap()
-                                .role(Role::Label)
-                                .aria_label(format!("Turn elapsed {clock}"))
-                                .child(format!(" {clock}")),
-                        )
-                    })
+                let (form, points) = parts.fit(bounds.size.width, metrics.font_size(), window);
+                let mut line = parts
+                    .draw(form)
+                    .line_height(metrics.line_height())
+                    .text_size(points)
                     .into_any_element();
                 line.layout_as_root(
                     size(
@@ -7625,50 +7877,71 @@ impl DirectAgentView {
                 ActivityLine::state(ACTIVITY_READY, Tone::Added)
             };
         }
-        let operation = self.transcript.operation();
-        let waiting = matches!(operation, Operation::Waiting);
-        let words = HostSentence::new(ACTIVITY_WORDS_ID);
+        let words = || HostSentence::new(ACTIVITY_WORDS_ID);
+        let mut status = ActivityStatus::Working;
+        let mut tool_duration = None;
         let mut more = String::new();
-        let words = match operation {
-            Operation::Waiting => words.text("Waiting for your answer"),
+        let action = match self.transcript.operation() {
+            Operation::Waiting => {
+                status = ActivityStatus::Waiting;
+                None
+            }
             Operation::Tool { call, more: others } => {
                 if others > 0 {
                     more = format!(" (+{others} more)");
                 }
+                // The call named here and no other. One carried over from an earlier turn can be older than this turn,
+                // and that is what its time says.
+                tool_duration = call
+                    .started_at_ms()
+                    .and_then(|ms| self.running_duration(ms));
                 let title = layout_lines(&call.title)
                     .into_iter()
                     .next()
                     .unwrap_or_default();
                 let action = tool_word(call.kind);
-                if title.is_empty() {
-                    words.text(action.trim_end())
+                Some(if title.is_empty() {
+                    words().text(action.trim_end())
                 } else {
-                    words.text(action).host(&HostText::from_host(title))
-                }
+                    words().text(action).host(&HostText::from_host(title))
+                })
             }
-            Operation::Thinking => words.text("Thinking"),
-            Operation::Working => words.text("Working"),
+            Operation::Thinking => Some(words().text("Thinking")),
+            Operation::Working => None,
         };
+        let waiting = status == ActivityStatus::Waiting;
         ActivityLine {
             glyph: Some(if waiting { "◆" } else { STILL_MARK }),
             // A view retired mid-turn keeps the turn's words but will never hear how it ended.
             moves: !waiting && self.is_live(),
-            words,
+            status,
+            turn: turn.map(|turn| turn.turn),
+            turn_duration: turn
+                .filter(|turn| !turn.uncertain)
+                .and_then(|turn| self.running_duration(turn.started_at_ms)),
+            action,
+            tool_duration,
             more,
-            running: turn.map(|turn| {
-                let clock = (!turn.uncertain).then(|| self.running_for(turn.started_at_ms));
-                (turn.turn, clock.flatten())
-            }),
+            plan: turn
+                .and_then(|_| self.transcript.plan_progress())
+                .map(|(done, total)| format!(" · plan {done}/{total}"))
+                .unwrap_or_default(),
             tone: if waiting { Tone::Warning } else { Tone::Prompt },
         }
     }
 
     /// How long work still open has run at this frame, or `None` while the stream isn't live. The end of the work
     /// reaches us only through the stream, so without it the count could run on long after the work finished.
-    fn running_for(&self, started_at_ms: u64) -> Option<String> {
+    fn running_duration(&self, started_at_ms: u64) -> Option<Duration> {
         self.is_live()
-            .then(|| elapsed(started_at_ms, self.drawn_at))
+            .then(|| elapsed_duration(started_at_ms, self.drawn_at))
             .flatten()
+    }
+
+    /// [`DirectAgentView::running_duration`] as a drawer and the ask bar show it.
+    fn running_for(&self, started_at_ms: u64) -> Option<String> {
+        self.running_duration(started_at_ms)
+            .map(crate::components::elapsed_clock)
     }
 
     /// A row's time as this frame shows it, on screen and on the clipboard alike. A tool still open counts as
@@ -8817,8 +9090,7 @@ impl Render for DirectAgentView {
             .ask()
             .and_then(|ask| ask.requested_at_ms)
             .and_then(|ms| self.running_for(ms));
-        let mut cadence = (matches!(activity.running, Some((_, Some(_)))) || wait.is_some())
-            .then_some(Cadence::Seconds);
+        let mut cadence = (activity.counts() || wait.is_some()).then_some(Cadence::Seconds);
         // As `Transcript::counted_rows` counts them.
         let row_count = self
             .cache

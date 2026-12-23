@@ -237,6 +237,15 @@ pub(crate) struct ToolCall {
     refused: bool,
 }
 
+impl ToolCall {
+    /// When the host first reported this call as open, for the time beside its title on the activity line. `None` once
+    /// the call finished, when a loss of output cost us the start, and on an older drawer whose call was reported
+    /// again: the newest drawer holds the start then. An update that arrives after such a loss doesn't bring it back.
+    pub(super) fn started_at_ms(&self) -> Option<u64> {
+        self.started_at_ms
+    }
+}
+
 /// What the agent has reported about the work in progress. An announced call may still be pending.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Operation<'a> {
