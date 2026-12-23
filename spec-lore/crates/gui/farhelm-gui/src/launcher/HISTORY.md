@@ -31,3 +31,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-21 (R-G1BPM) In `environment-create-consent`, the maintainer chose the displayed resources as the limit on
   billed preparation. With a 40 GB offer, a 20 GB source can become 30 GB but cannot become 50 GB and still be used.
   This puts no limit on elapsed time or the bill.
+- 2026-12-22 (R-EPZTY): the maintainer chose to state that a launch under the sandbox skip setting uses the recipe's
+  current saved size, rather than have the launcher carry the size it last showed through the press and the hook-setup
+  question; source: triage outcome `trailing-launcher-creation-question-reads-live-state.md` (Q10)

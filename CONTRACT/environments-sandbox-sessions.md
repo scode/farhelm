@@ -54,8 +54,9 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   keeps the draft and asks again with current facts on the next press.
 - R-H5QV0: On user launcher paths, only "Create Tensorlake sandboxes without asking" skips the sandbox question
   (templates, quick launches and GUI Clone use the same path); agent new-environment launches use their approval card
-  instead (R-VC2HW). A launcher skip sends no confirmed size, applies to one attempt only, survives no reuse through
-  refresh and requires the provider's current authorization at admission.
+  instead (R-VC2HW). Enabling that setting authorizes a user's launch that skips the question to use the chosen recipe's
+  current saved size without pinning a pre-press preview (detail); a launcher skip sends no confirmed size, applies to
+  one attempt only, survives no reuse through refresh, and requires the provider's current authorization at admission.
 - R-708AY: Before any billed launch work (preparing a fresh snapshot or creating the sandbox) the helm records the
   session-owned host and a name starting `farhelm-sess-<helm tag>-`.
 - R-KGN2Y: The helm creates the sandbox from a fresh prepared snapshot with a 30-minute idle timeout and automatic
@@ -352,6 +353,13 @@ Tensorlake sandboxes without asking" skips the sandbox creation question. Agent-
 (`create --recipe`, recipe templates, and agent Clone of a sandbox session) instead use the new-environment Allow/Deny
 approval card as the creation confirmation (R-4DZPF, R-VC2HW).
 
+When "Create Tensorlake sandboxes without asking" is enabled, the user has opted out of the sandbox creation question
+for their own launches. A launch that skips the question is authorized at the chosen recipe's current saved size at
+admission, without pinning a pre-press preview snapshot, including when it continues from an inline hook-setup answer.
+Because no preview size is confirmed, a launcher skip sends no confirmed size. It applies to one attempt only, is never
+granted by a later refresh while the launcher stays open, and still requires the provider's current skip authorization
+at admission. A launch that still asks while the setting is on is bound to the size its question showed (R-NHF77).
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::only_a_sandbox_asks_before_creating_unless_its_setting_skips_it,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_setting_skips_the_question_with_an_unconfirmed_create,
@@ -359,7 +367,8 @@ test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_press_after_a_
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::clone_asks_when_the_proposal_withdraws_the_opening_skip,
 test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_second_account_read_never_grants_the_skip,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_rechecks_skip_before_registration,
-test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sandbox_template_on_a_number_key_comes_back_to_ask_before_creating
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sandbox_template_on_a_number_key_comes_back_to_ask_before_creating,
+review
 
 ### R-708AY: Ownership is recorded before billed work
 

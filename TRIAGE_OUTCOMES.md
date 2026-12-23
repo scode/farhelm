@@ -252,24 +252,6 @@
   `AGENTS.md`.
 - Execution: planned in `plans/queue/agent-launch-env-card-size-prepare.md`
 
-## trailing-launcher-creation-question-reads-live-state.md
-
-- Outcome: `fix spec`
-- Assessment: Confirmed on `main` (`649b5362`) by source inspection. When "Create Tensorlake sandboxes without asking"
-  is enabled, `Launcher::hold_for_creation_question`
-  (`crates/gui/farhelm-gui/src/launcher/view/sandbox_question.rs:60-152`) and `hook_question::continue_launch` read live
-  `Collection::Recipes` / `Collection::RecipePlaces` at press time rather than a shown-frame snapshot, while `R-H5QV0`
-  and `R-EPZTY` already state launcher skips send no confirmed size on the wire.
-- Decision: Maintainer chose "Show size & preparation on agent approval cards (#49); document current-recipe size for
-  skip switches (#50, #51)" on Q10 (`fix spec` for this item): clarify explicitly in spec that turning on "Create
-  Tensorlake sandboxes without asking" authorizes creating from the chosen recipe at its current saved size without
-  pinning the pre-press preview size.
-- Completion criteria: Update `CONTRACT/environments-sandbox-sessions.md` (`R-H5QV0`) and
-  `crates/gui/farhelm-gui/src/launcher/launch/CONTRACT.md` (`R-EPZTY`) to state explicitly (with rationale) that
-  enabling "Create Tensorlake sandboxes without asking" authorizes launching the chosen recipe at its current saved size
-  without pinning a pre-press preview snapshot (including across the inline hook-setup question).
-- Execution: planned in `plans/queue/launcher-sandbox-skip-live-state-spec.md`
-
 ## trailing-add-host-skip-ignores-displayed-size.md
 
 - Outcome: `fix spec`
