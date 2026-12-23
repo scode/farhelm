@@ -15,6 +15,7 @@ to repeat after the visual redesign.
 Apply the later [pinned timing decision](#elapsed-time-beside-the-spinner) to the activity line. Keep the combined Mac
 walkthrough before Codex. This step can proceed now.
 
+Use the [approved question design](#answer-questions-in-the-farhelm-interface) for structured questions before Codex.
 For the rest of the pane use [the animated turn](https://snippets.scode.org/s/agent-turn/) as the visual target. The
 decisions here take precedence over the demo. Keep pinned children deferred on Antigravity and omit child history. The
 recording, example agents and timings are illustrative.
@@ -241,6 +242,228 @@ above the bottom. Exercise cancellation, resize, two identical tables, replay an
 contents, keyboard reach, pointer hit testing and selection. Include wide characters, combining marks, misleading
 controls, malformed rows, shell pipelines and fenced examples. Verify large and sparse replies stay responsive and all
 retained values remain reachable. Record the comparisons and any deliberate differences in the report.
+
+### Answer questions in the Farhelm interface
+
+**Decision and authority, 2026-12-23.** Use
+[Answering a question mid-turn](https://snippets.scode.org/s/farhelm-questions/) for planning, execution and review. Pin
+`scode/snippets` at `45eab88350d1939a3827098eb32cd0930c849f14`, `snippets/farhelm-questions/{index.html,demo.js}`. Save
+the source and reference frames in planning evidence. Recover that revision if the site changes. Use the dark pane and
+“Reading the reference” with the three approved defaults **Open if idle**, **One at a time** and **Show the answers**.
+No settings for the alternatives. Match placement, text hierarchy, density, transitions, keyboard and pointer behavior.
+Exclude the player, scene controls, captions and scripted delays. Nobody gets an answer on a timer.
+
+This governs questions. Keep [compact work groups](#compact-work-groups) and
+[elapsed time](#elapsed-time-beside-the-spinner) for everything around them. The documented capabilities, safety rules
+and differences below override simulated data and browser shortcuts. Carry the frozen reference, these differences and
+the comparison tests into the executable goal and review instructions. No voice input, child history, new tool
+injection, prompt instructions, model summarization, terminal interface changes or new harness implementation.
+
+#### What Antigravity actually sends
+
+[Google](https://antigravity.google/docs/ide/extensions/acp/) documents form elicitation and chat fallback.
+[ACP v1](https://agentclientprotocol.com/protocol/v1/elicitation) defines the capability, schema, request and reply. Use
+those contracts under R-K9N6P. The following are fixture examples from fresh `agy acp --stdio` 1.6.3 sessions (protocol
+1, default mode, empty temporary workspace, no client filesystem or terminal). Repeat with the same synthetic choices
+only with opt-in. Keep raw sessions out of the repository.
+
+- Ask once for Coffee, Tea or Water, with a recommendation, short descriptions and custom input. Without elicitation the
+  tool showed pending, the agent printed numbered chat and returned `end_turn`. With
+  `clientCapabilities.elicitation.form: {}` it sent `elicitation/create`, mode `form`, the current session ID and a tool
+  call ID matching the pending call. Replying `{"action":"accept","content":{"q1":"2"}}` selected Tea. The call
+  completed and the original prompt finished with the answer. No second prompt.
+- The field was a string with `oneOf` entries like `{"const":"2","title":"Tea — Light, aromatic infusion"}`. The
+  recommendation and explanation were part of the title. Show the entire title verbatim with normal escaping. No
+  splitting, inferring a badge, preselection or guessing that option one is recommended. Only draw separate metadata
+  when documented as such. Keep labels separate from the exact values to send.
+- A second optional string field had title “Other” and a description identifying the question. Sending only
+  `{"q1_other":"Cocoa"}` worked. After a 12-second wait, sending both `{"q1":"2","q1_other":"Cocoa"}` returned both Tea
+  and Cocoa. This establishes neither an expiry time nor an override, note or pairing convention.
+- Asking together for a format, several colors and a report title yielded **one request with six properties**, no
+  `required` list, including three optional text fields. Even the title got choices. The color field was an array with
+  `items.anyOf` titled string constants. Returning `{"q1":"2","q2":["1","2"],"q3":"2"}` gave CSV, red and green and the
+  second title in the same turn. Preserve string values and arrays, including numeric-looking strings.
+- Both decline and cancel completed the tool and the agent reported a skip. One run was interrupted after tool
+  completion and the isolated cancel repeat finished normally. A separate `session/cancel` while withholding the answer
+  produced a failed tool update and a cancelled prompt. No separate withdrawal was necessary. Changing the advertised
+  `mode` to `plan` also produced a working form. No broader mode guarantee follows.
+- One native delegation produced no form. The parent reported that the child couldn't ask. Don't infer a general
+  limitation or invent child attribution. Route only by documented identity.
+
+#### Represent the form without reverse engineering it
+
+- Offer form mode only, on a newly initialized ACP connection once the entire path works. Leave existing connections on
+  their negotiated capabilities. The [plain chat](https://snippets.scode.org/s/farhelm-questions/#plain) scene stays
+  ordinary chat, even if a pending tool or a numbered list looks familiar. No Waiting, buttons or synthetic answer from
+  titles, output, thought, raw inputs or transcripts.
+- Parse the restricted ACP schema at the adapter. Carry ordered fields with stable opaque handles, titles, descriptions,
+  requiredness, constraints, choices and declared defaults. Show the requester and message. Support plain strings,
+  booleans, integer and number fields, single and multiple enums including named and untitled variants. Preserve native
+  types and exact keys. Validate locally and again against the original request at the supervisor, including required
+  fields, lengths, ranges, formats, cardinality and membership. Distinguish omitted, empty, false and zero. Reject
+  duplicate keys before lossy map decoding, ambiguous values and unsupported constraints. Keep defaults visible and
+  editable. Never auto-submit.
+- **Important difference from the mock.** ACP doesn't document a relationship between fields. Don't match `q1_other` by
+  suffix, order, label or prose. Render fields in received order, with full titles and descriptions.
+  - **Two-field coffee frame.** One choice field plus one optional plain text field fits on the
+    [single screen](https://snippets.scode.org/s/farhelm-questions/#single). Show the separate labeled input in place of
+    the synthetic replacement row. One Submit. Allow choice alone, text alone when the choice is optional, or both. Keep
+    both visible, editable and individually clearable. If both have values, explicitly show “Both answers will be sent”
+    before submission. No hidden pairing or automatic clearing. A single field also goes straight to Submit.
+  - **Six-field frame.** For larger forms and other batches, one property per step with stable numbers (e.g. “Other · 2
+    of 6”). Offer Skip on optional fields and Review now once all required fields are valid. Review shows skipped fields
+    and exactly what will be sent. Let the user clear a prior value and return to review. Never send an empty form by
+    accident. With nothing entered, offer Decline and Cancel question.
+  - Support a custom replacement row or attached note only where documented. Both frames must work with arbitrary
+    renamed keys and reordered fields.
+- No URL capability, credentials, secret entry, HTML, clickable form links, automatic fetches, command grants or generic
+  Allow button. Treat form contents as untrusted plain text (R-TVR0D), separate agent text from Farhelm controls, and
+  warn users against entering secrets. Reject recognized sensitive requests. Don't promise to recognize every secret
+  from prose. Return invalid params for unadvertised modes or malformed parameters, decline unsupported valid requests
+  in full with a local explanation. Never truncate a form into a different question or invent a fallback prompt.
+
+#### Interaction and acceptance frames
+
+1. [Single question](https://snippets.scode.org/s/farhelm-questions/#single). Pin the request in the editor area, never
+   a window modal. Replace Working with the steady question header and known total turn time beside it, including the
+   wait. Preserve plan progress. No duplicate status line or countdown. Keep the transcript independently usable,
+   anchoring the reader when the dock changes height. Only the field body scrolls when necessary. Keep requester,
+   navigation and actions reachable at 720×560 and maximum text size. Wrap labels and descriptions. Never steal focus
+   from another session, shell, selection, dialog or menu.
+2. [Mid-draft](https://snippets.scode.org/s/farhelm-questions/#draft). Open automatically only in the active, visible,
+   uncovered pane with an idle, empty editor. Treat attachments, composition, paste, an active key sequence and other
+   prompt interactions as busy. Otherwise show the pinned strip and a keyboard-reachable Answer action. Keep typing in
+   the original editor. Don't auto-open later when the draft empties. Save text, cursor, selection, attachments and
+   history position across the swap. For a pending blocking form (including when minimized), the maintainer chose an
+   explicit exception to R-ATSYP. Keep ordinary draft Enter local with an explanation. Permission-only waits keep
+   today's queue behavior. A race already accepted by the host follows the prompt queue. A form answer never enters
+   prompt history or consumes a held prompt. Protect existing prompt capture, transfer and pending auto-send as busy.
+   Even a minimized form keeps a finishing upload as a draft (extend R-27FD6). A consumed key stays consumed (R-6VHWT).
+   No new recording UI. Evaluate idle on first visible presentation, including switching to a previously hidden session.
+   Require 400 ms without editor activity before automatic opening. If typing races that opening, preserve it. Before
+   deliberate interaction with the form, route unbound printable text, paste or composition back to the draft, minimize
+   and keep subsequent keys there. During the guard, even digits belong to the draft. Never drop a prefix and treat the
+   remainder as shortcuts. After explicit focus in the form, keep typing there. Restore the saved editor on exit.
+3. [Batch](https://snippets.scode.org/s/farhelm-questions/#batch),
+   [multiple selection](https://snippets.scode.org/s/farhelm-questions/#multi),
+   [note](https://snippets.scode.org/s/farhelm-questions/#note) and
+   [review](https://snippets.scode.org/s/farhelm-questions/#review). One step at a time with progress, named tabs, Back
+   and Next. Keep all steps reachable with many or repeated titles. Arrows move, Space toggles, visible numbers and
+   clicks select without sending. Type in a supported text field, leaving digits as text there. Enter advances a valid
+   step or submits a single screen. Review the whole batch, Edit any field and return to review. Only explicit Submit
+   answers sends the batch. Show validation errors in place.
+4. [Minimized](https://snippets.scode.org/s/farhelm-questions/#mini). Escape leaves text editing, then minimizes.
+   Preserve form state including review, scroll and highlight. While minimized, Escape must not accidentally cancel the
+   turn. Keep an explicit stop action. Separate Decline, Cancel question and Stop turn. Only the first two send the
+   corresponding form response without stopping. Guard irreversible actions like approvals (R-N40W8, R-K1HWE): fresh key
+   or click against the same shown content after 400 ms uncovered and active, including after reconnect, review
+   transition, a covering approval card or changed request. No repeat, click-through, IME commit or stale press can
+   submit. Don't reset on ticks. Don't let question shortcuts act on permissions or vice versa.
+5. [Answered](https://snippets.scode.org/s/farhelm-questions/#done). Show the question and answer or compact batch
+   answers in one expandable row with age. Ellipsize the summary only. Expand to all original fields, options, skips and
+   submitted values. While sending, lock the controls. Show failure or uncertainty honestly, never claim the agent
+   accepted or acted on a local choice. Resume Working on the same open turn once no blocker remains. Keep the decision
+   outside routine work groups. Suppress a redundant empty tool row only with an unambiguous documented association.
+   Retain actual errors, output and later replies. Never suppress chat by matching text.
+6. [Withdrawn](https://snippets.scode.org/s/farhelm-questions/#lost). Remove controls and explain the outcome. A
+   declined, cancelled, lost or withdrawn question leaves a compact outcome without unsent values. Reopening old
+   transcript details never restores actions. [Optional](https://snippets.scode.org/s/farhelm-questions/#optional) is
+   for future nonblocking requests. Keep Working and the normal editor usable until explicitly opened.
+
+#### One implementation plan with ordered PRs
+
+Plan this Immediate item in one sitting. Order after compact work groups and the elapsed-time item if both are queued.
+Recheck overlapping prompt-ID, ask-bar guard, queue, clear, checkpoint and tool-loss changes on current main. Reuse
+landed behavior, coordinate overlapping writers and never depend on a nonexistent queue entry. Keep this feature
+unadvertised until the last PR. No research-only prerequisite.
+
+1. **Protocol and persistence.** Give `farhelm-proto`'s direct-agent stream a bounded pending-question snapshot, request
+   and resolution events, submitted decision history and a typed response command with a receipt. Carry them through
+   helm, supervisor and desktop. Keep the original schema and RPC IDs host-side. Bind an opaque local request identity
+   to run, live agent connection, session, conversation generation, turn, request ID and immutable content. Preserve the
+   JSON-RPC ID type. Use unique field and option handles within that identity. Optional `toolCallId` is correlation
+   only. Never identify by label, order, RPC ID alone or selected session. Bump the helm–supervisor protocol together
+   and update every sender, consumer and compatibility test. Leave the long-lived agent-host byte transport alone. Add a
+   new frozen checkpoint version with goldens. Read all predecessors as having no negotiated form support or pending
+   questions. Persist negotiation, local identity allocation, exact pending state and pending writes. Checkpoint before
+   writing and replay only bytes the host hasn't accepted (R-650Q4). Never retry an answer as a new request. No
+   automatic resend from the desktop.
+2. **Supervisor and ACP.** Handle `elicitation/create` separately from `session/request_permission`. Accept only live
+   negotiated forms in the current session on a known open turn. Reject setup, historical load, wrong-session,
+   request-scoped and ambiguous traffic without opening controls. For valid unsupported requests send decline. On submit
+   send one result on the originating request with `action: accept` and typed `content`. Send `decline` or `cancel`
+   without content for explicit refusal or dismissal. Keep approval options, Guarded and YOLO independent. Never infer
+   that a completed tool means a positive answer. Reject stale or competing commands atomically before any write. Fail
+   the protocol safely on unresolved duplicate RPC IDs rather than answering the wrong caller.
+   - Keep pending forms independent of history trimming. Budget at most eight forms, 32 fields per form, 64 choices per
+     field and 64 KiB total encoded pending forms as initial ceilings. Bound answers and the full expanded history event
+     together to fit a single retained event. Check escaped wire sizes (64 KiB input and 1 MiB output including
+     envelopes, R-7KWMV), field and ID limits, combined snapshot with maximal permissions and prompts, 16 MiB
+     checkpoint, worst single-step cancellation fan-out and reserved outbound space (R-PS4ZX). Tighten limits to the
+     proved fit. Refuse before presenting anything that can't fit. Enforce text capacity as the user edits. Keep values
+     and raw requests out of logs and diagnostic summaries.
+   - Restore pending requests on exact replay of the same living host, including viewer detach and supervisor adoption.
+     Freeze inputs and clocks on disconnect, reconcile against a fresh snapshot and rearm the visibility guard. Keep
+     unsent edits locally only for an unchanged live identity. No durable draft requirement across app exit. If no
+     longer pending, reconcile sent, uncertain or withdrawn from authoritative state. Never show an action based on
+     retained history. On output loss retire suspect forms with a warning, follow the existing gap guard for new
+     requests and don't transfer an answer across the gap. Resolve still-live requests safely or fail the session
+     visibly if ownership is uncertain. Honour protocol cancellation, turn end, stop, supersession, clear, exit and
+     replacement. Stop must reach the agent even with the form unanswered. Never wait for a separate form withdrawal
+     before retiring a finished turn.
+3. **Status and input routing.** Reconcile the permission-only Waiting rules (R-CGZ9J, R-E7RV8), R-7SXR6, R-ATSYP,
+   status and prompt dispatch in the same behavior change. Treat a live ACP form as blocking by Farhelm policy. While
+   any blocker remains show Waiting with the existing sound preference and transition deduplication. No alert replay on
+   minimize or redraw. Preserve error, disconnected and exit precedence. Keep confirmed concurrent work protected from
+   automatic suspension and unconfirmed Restart as in the Codex design. Don't infer background activity from the waiting
+   tool itself. Preserve normal Waiting policy absent evidence of concurrent work (R-AM9XZ, R-4ANQM). Keep held prompts
+   retractable, preserve refusal of agent delivery (R-6Z7RJ) and re-evaluate dispatch after the last blocker under
+   R-S4ME6. Append any released prompt behind the answer. Keep the cancel gate until turn end. A deliberate `/clear` on
+   a ready agent still discards held prompts and reports counts, leaves the form alone and refuses only the conversation
+   switch (R-QHC43, R-BWGME). Refuse settings changes that would strand a question. Show outstanding count. Give
+   permissions priority, then forms in arrival order. Preserve displaced drafts, protect against stale keys on every
+   switch and never let a minimized form hide a pending permission.
+4. **Desktop and activation.** Implement the frames above with real fixture traffic. Reconcile direct-agent, keyboard,
+   notification and module contracts, changelog and tests as each behavior lands. Enable negotiation for fresh launches
+   only once all layers can answer. No automatic restart or silent change to a running connection. Leave Codex and
+   Claude implementation to their own plans. Codex maps by question ID, respects `isBlocking` and `isOther` and has no
+   generic decline response. Keep connector consent separate. Claude maps by original question text with the original
+   input. Expose only controls each provider supports. Keep all ACP details out of shared UI.
+
+#### Which request gets a reply
+
+Apply these once per live RPC ID, in the supervisor's input order. Check attachment ownership through delivery
+(R-HCKBW). Scope local answer commands to the current attachment as well as the immutable request. A refusal must
+identify the attempted submission so the editor can unlock its own unchanged form, independent of warning order.
+
+| Event                                                                                                          | Result on the originating ACP connection                                                                                                                                                                                                                                |
+| -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Submit, Decline, Cancel question                                                                               | Send the selected response above exactly once. Minimize and viewer disconnect send nothing.                                                                                                                                                                             |
+| Stop turn                                                                                                      | Checkpoint one `session/cancel` followed by `cancel` for each outstanding form alongside permission cancellations. Cancel later arrivals on the stopping turn immediately. Don't reverse an already committed answer.                                                   |
+| Setup, replayed conversation load, clear in progress, wrong session, no open turn or unsupported request scope | Reply `cancel` to an otherwise valid form. No controls. Journal recovery of the same live connection is distinct from historical conversation load.                                                                                                                     |
+| Unsupported or over budget but identifiable valid form                                                         | Send `decline` with a local notice. Malformed params or unadvertised mode get `-32602`.                                                                                                                                                                                 |
+| Agent [cancels a request](https://agentclientprotocol.com/protocol/v1/cancellation)                            | Match `$/cancel_request` only to an outstanding incoming form on the same connection. Withdraw controls, checkpoint and reply `action: cancel` to the original request. Never answer the notification. Ignore unknown or already resolved IDs. A committed answer wins. |
+| Turn ends with outstanding requests                                                                            | Cancel still-open requests on a usable connection. Never answer an already settled request twice. Ignore late clicks.                                                                                                                                                   |
+| Gap, broken connection or failed run                                                                           | Invalidate actions immediately. Cancel only on an intact connection with unambiguous outstanding IDs. If loss prevents that guarantee, fail the affected run visibly. Never send on a replacement connection.                                                           |
+
+#### Evidence before delivery
+
+- Use a scripted ACP peer in normal tests. Replay the positive and negative cases above, reordered labels and
+  properties, omitted tool ID, unknown optional metadata, unsupported schema, oversized values, Unicode, control
+  characters, wrong scopes, changed or duplicate IDs, concurrent forms and permission waits. Assert exact outbound JSON
+  types, one answer, no extra prompt, no automatic default, correct turn and queue release. Exercise the old
+  capability-off path and unsupported URL mode. No vendor calls in CI.
+- Inject disconnection before submission, after checkpoint and after host acceptance. Race two answers, cancellation, a
+  queued prompt, a gap and Restart. Prove re-adoption with history trimmed, checkpoint upgrade, frame limits, no
+  duplicate delivery, no resurrected controls, correct notifications and no regression to approvals or suspension. Cover
+  a late form after Stop, busy `/clear` with held prompts, transfer finishing under the strip, and answer refusal. Race
+  Submit and agent withdrawal in both orders. Type `use 2` then Enter across automatic opening and past the guard.
+  Expect the intact local draft and no outbound answer or prompt. Check a hidden tab on first activation.
+- Drive real desktop input with fixtures for every applicable scene and both widths used for work groups. Compare the
+  actual pane side by side with the frozen reference, including maximum zoom, reduced motion, key repeat, text
+  composition, active draft and attachment, covered controls, reattachment and long forms. Include the six-property and
+  two-field examples separately. Record differences and correct them before delivery. Carry the combined Mac walkthrough
+  forward. The synthetic optional scene is a later Codex check. Real harness repeats remain opt-in.
 
 ### Compact work groups
 
@@ -744,8 +967,9 @@ events after restart, and requests needing user input? Which facts survive recon
 separate from authority to approve or control a session.
 
 Check that any hook documentation applies to the CLI running in ACP mode. R-C30Z4 rules out persistent hooks, workspace
-trust setup and a Settings switch. Keep the checkout untouched (R-GQKEJ). Only a protocol permission request puts the
-session in Waiting (R-CGZ9J). Raise any proposed exception with the maintainer before planning it.
+trust setup and a Settings switch. Keep the checkout untouched (R-GQKEJ). Alongside protocol permission requests
+(R-CGZ9J), the [question design](#answer-questions-in-the-farhelm-interface) approves Waiting for blocking forms. Raise
+other proposed exceptions with the maintainer before planning them.
 
 ## How far to plan
 
@@ -2171,8 +2395,8 @@ These are the audit's recommendations for the maintainer to consider before chan
 
 - How should Guarded handle unknown modes? Read and set the documented `mode` option by exact ID and stop sending
   prompts when approval behavior is unknown, even if that limits mode switching.
-- Should questions outside approvals get their own indicator? Consider elicitation separately and keep Waiting specific
-  to permissions.
+- Resolved by the [question design](#answer-questions-in-the-farhelm-interface). Extend Waiting to blocking forms when
+  implemented. Keep permission decisions separate.
 - Should prompts queue until the reply? Give up immediate steering until there's a documented way to track overlapping
   replies within one turn. Defer timing that depends on this boundary.
 - When should opening fail? Reject incompatible negotiation and conflicting reopen IDs to avoid misdirecting prompts.

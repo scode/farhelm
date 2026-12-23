@@ -65,6 +65,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Answer Antigravity questions in the Farhelm interface.** Implement the
+  [question plan](efforts/direct-agent-experience.md#answer-questions-in-the-farhelm-interface) using documented ACP
+  forms. Match the [approved mockup](https://snippets.scode.org/s/farhelm-questions/) with idle opening, one step at a
+  time, review and compact answers. Protect drafts, approvals and reconnects. Keep plain chat unchanged. Compare the
+  real pane to the frozen scenes and exercise the live probe shapes with fixtures. Effort:
+  `efforts/direct-agent-experience.md`.
+
 - **Fold routine work into one expandable row in the Farhelm interface.** Implement the
   [work group plan](efforts/direct-agent-experience.md#compact-work-groups) for Antigravity. Match the
   [approved interactive reference](https://snippets.scode.org/s/farhelm-work-groups/) through submission, retry,
