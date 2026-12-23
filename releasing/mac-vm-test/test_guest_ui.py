@@ -166,18 +166,28 @@ checkpoint. A second Quit in that checkpoint could dismiss the running updater.
         self.assertEqual(response['result']['content'][0]['text'], 'controlled menu AX state')
 
     def test_restart_waits_for_candidate_before_native_rebind(self):
-        """A queued UI read cannot reach the disappearing old process between Restart and candidate readiness."""
+        """Restart and its rebind share the client's MCP metadata and finish before a queued read.
+
+        A missing protocol version or capability map can make the provider
+        reject the rebind after the one allowed click already took effect.
+        """
         replies = [{'jsonrpc': '2.0', 'id': identifier, 'result': {'content': []}} for identifier in (1, 2, 2, 3)]
         native = types.SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO(
             ''.join(json.dumps(reply) + '\n' for reply in replies)))
         calls = [ui_call(1, 'farhelm', 'bind', []), ui_call(2, 'farhelm', 'restart', [[150, 80]]),
                  ui_call(3, 'farhelm', 'getAXState', [{'disableDiffing': True}])]
+        metadata = {'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+                    'io.modelcontextprotocol/clientCapabilities': {'roots': {}}}
+        calls[1]['params']['_meta'] = metadata
         responses = []
         observations = [version('0.29.0'), version('0.29.0'), version('0.30.0'), version('0.30.0')]
         with mock.patch.object(self.operations, 'version', side_effect=observations):
             serve(self.task, self.output, native, map(json.dumps, calls), responses.append, self.operations)
         self.assertFalse(any(row.get('result', {}).get('isError') for row in responses))
-        codes = [json.loads(line)['params']['arguments']['code'] for line in native.stdin.getvalue().splitlines()]
+        requests = [json.loads(line)['params'] for line in native.stdin.getvalue().splitlines()]
+        self.assertEqual([params.get('_meta') for params in requests], [None, metadata, metadata, None])
+        self.assertNotIn('_meta', requests[0])
+        codes = [params['arguments']['code'] for params in requests]
         self.assertEqual(len(codes), 4)
         self.assertIn('cua.getApp', codes[0])
         self.assertEqual(codes[1], 'await brickFarhelm.click([150, 80]);')
@@ -186,6 +196,69 @@ checkpoint. A second Quit in that checkpoint could dismiss the running updater.
         transition = json.loads(next((self.output / 'work').glob('*restart-transition.json')).read_text())
         self.assertEqual(transition['before']['running_versions'], ['0.29.0'])
         self.assertEqual(transition['after']['running_versions'], ['0.30.0'])
+
+    def test_restart_resumes_the_call_that_requested_input(self):
+        """Only the client's answer can complete a suspended click or rebind.
+
+        Restart uses one client request for two distinct native calls. An
+        answer to the rebind must never reach the earlier click. Conversely,
+        an answer to the click must not leak into the initial rebind.
+        """
+        def answer(identifier, state):
+            """The client repeats the public tool arguments even when the rebind needs input."""
+            call = ui_call(identifier, 'farhelm', 'restart', [[150, 80]])
+            call['params'].update(inputResponses={'ask': {'answer': state}}, requestState=state)
+            return call
+
+        calls = [ui_call(1, 'farhelm', 'bind', []), ui_call(2, 'farhelm', 'restart', [[150, 80]]),
+                 answer(3, 'click'), answer(4, 'bind')]
+        replies = [{'jsonrpc': '2.0', 'id': identifier, 'result': (
+            {'resultType': 'input_required', 'requestState': state, 'inputRequests': {'ask': {}}}
+            if state else {'content': []})}
+            for identifier, state in [(1, None), (2, 'click'), (3, None), (3, 'bind'), (4, None)]]
+        native = types.SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO(
+            ''.join(json.dumps(reply) + '\n' for reply in replies)))
+        responses = []
+        observations = [version('0.29.0'), version('0.29.0'), version('0.30.0'), version('0.30.0')]
+        with mock.patch.object(self.operations, 'version', side_effect=observations):
+            serve(self.task, self.output, native, map(json.dumps, calls), responses.append, self.operations)
+        self.assertIsNone(self.operations.failure)
+        self.assertEqual(responses, [replies[0], replies[1], replies[3], replies[4]])
+        requests = [json.loads(line) for line in native.stdin.getvalue().splitlines()]
+        self.assertEqual([row['id'] for row in requests], [1, 2, 3, 3, 4])
+        params = [row['params'] for row in requests]
+        self.assertEqual(params[1]['arguments'], params[2]['arguments'])
+        self.assertIn('.click(', params[2]['arguments']['code'])
+        self.assertEqual(params[3]['arguments'], params[4]['arguments'])
+        self.assertIn('cua.getApp', params[4]['arguments']['code'])
+        for field in ('requestState', 'inputResponses'):
+            self.assertEqual([p.get(field) for p in params],
+                             [None, None, calls[2]['params'][field], None, calls[3]['params'][field]])
+
+    def test_wrong_input_response_closes_the_gate(self):
+        """An unrelated answer cannot complete a pending bind or authorize another UI action."""
+        first = ui_call(1, 'finder', 'bind', [])
+        wrong = ui_call(2, 'finder', 'bind', [])
+        wrong['params'].update(inputResponses={'ask': {}}, requestState='different')
+        reply = {'jsonrpc': '2.0', 'id': 1, 'result': {'resultType': 'input_required', 'requestState': 'pending',
+                                                     'inputRequests': {'ask': {}}}}
+        native = types.SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO(json.dumps(reply) + '\n'))
+        responses = []
+        serve(self.task, self.output, native, map(json.dumps, [first, wrong]), responses.append, self.operations)
+        self.assertIn('matching native input response', self.operations.failure)
+        self.assertEqual(len(native.stdin.getvalue().splitlines()), 1)
+        self.assertTrue(responses[-1]['result']['isError'])
+
+    def test_stateless_input_response_must_answer_the_requested_key(self):
+        """Without a state token the input keys still distinguish unrelated answers."""
+        first = ui_call(1, 'finder', 'bind', [])
+        wrong = ui_call(2, 'finder', 'bind', [])
+        wrong['params']['inputResponses'] = {'other': {}}
+        reply = {'jsonrpc': '2.0', 'id': 1, 'result': {'resultType': 'input_required', 'inputRequests': {'ask': {}}}}
+        native = types.SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO(json.dumps(reply) + '\n'))
+        serve(self.task, self.output, native, map(json.dumps, [first, wrong]), lambda value: None, self.operations)
+        self.assertIn('matching native input response', self.operations.failure)
+        self.assertEqual(len(native.stdin.getvalue().splitlines()), 1)
 
     def test_missing_candidate_refuses_without_native_rebind_or_second_click(self):
         """A restart timeout retains the last process observation and never repairs itself by launching the app."""
