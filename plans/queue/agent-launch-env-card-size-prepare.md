@@ -335,3 +335,54 @@ checks.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-23 (claim 8b4151).
+
+### The problem being fixed
+
+When an agent asks Farhelm to start a session in a new Tensorlake sandbox, you get an approval card, and Allow on it is
+the only confirmation. The card says that the sandbox bills while it runs. It doesn't say how big the sandbox is, or
+that Farhelm may first pay for a temporary sandbox to prepare a snapshot. At triage and on the planning page you decided
+that the card should show both. Until this lands, Allow still covers that size and that possible charge without the card
+saying so.
+
+### Where it stands
+
+That is built, reviewed and pushed as a draft PR (#5993), and nothing about the behavior is open. The code review and
+the check against the product rules are done, and their findings are fixed. One required step is missing: the review of
+wording that users see. It may only run on Gemini 4 Neon through the Antigravity tool, and that tool is not signed in on
+the machine this executor runs on. The review's rules forbid using another model instead.
+
+The card for a new sandbox gains two rows. For a sandbox with 2 CPUs, they read:
+
+> **Machine size:** 2 CPUs · 4 GB memory · 20 GB disk
+>
+> **Preparation:** If Farhelm needs to prepare a snapshot, Tensorlake bills for a temporary sandbox using 2 CPUs, 4 GB
+> memory and up to 20 GB disk. Farhelm won't build a missing snapshot.
+
+The two sentences in the second row are about different steps. Building a snapshot installs the recipe's software, and
+an agent's request never starts that. Preparing makes an already built snapshot ready for sessions. Farhelm does that
+when there is no prepared snapshot yet or the last one is out of date, for example more than 24 hours old.
+
+Only the two labels are new words. The rest is what the session launcher already says when you create a sandbox
+yourself. The card for a new container reads as before.
+
+### The question
+
+How should this plan get past the missing wording review?
+
+- **Run the review where Antigravity is signed in (recommended).** The landing monitor did this for another plan that
+  stopped at the same point (`guarded-clear-gap-fail-closed`), so nothing has to be waived. It should cover all of #5993
+  at commit `687e7f05`. The answer then only needs to list the wording changes to make, if any. The cost is one review
+  run outside this executor.
+- **Accept the two rows as they are, or reword them here.** This needs no review run and no sign-in. The cost is an
+  exception to a required review, so it needs your own answer, and nobody checks the rows against the written wording
+  rules unless you do.
+- **Sign Antigravity in on this executor's machine first.** The next executor there then runs the review itself. This
+  also stops later plans from getting stuck here. The cost is that this fix waits for the sign-in, which needs your
+  account.
+
+Once the wording is settled, what remains is to make any wording changes and rerun the affected tests, then write the
+report and deliver the plan.
