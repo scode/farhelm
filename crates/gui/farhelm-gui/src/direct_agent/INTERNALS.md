@@ -49,10 +49,10 @@ links are found and followed.
   shown for the draft (else those drawn now) and pointer hover never moves, only shading a row for clicking (R-9GM3R).
   Escape closes the menu until the next edit. During dictation it cancels dictation and leaves the menu open. Built-ins
   never queue and `/clear` keeps chips (withdrawn, hidden, lost or unseen default pick refusals, an agent command whose
-  completion reads as a choice query, and a click cancelled before its release, or by a reconnect, in detail). A
-  recalled, put-back or retracted submitted prompt stays a prompt until its leading name is edited or what is typed
-  after it brings up Farhelm's `model` or `effort` choices. The same holds for a voice preamble inserted into an empty
-  draft (R-27FD6).
+  completion reads as a choice query, and click presentation, cancellation and reconnect guards, in detail). A recalled,
+  put-back or retracted submitted prompt stays a prompt until its leading name is edited or what is typed after it
+  brings up Farhelm's `model` or `effort` choices. The same holds for a voice preamble inserted into an empty draft
+  (R-27FD6).
 
 **Keys, attachments, drafts and copy**
 
@@ -441,19 +441,24 @@ menu open (R-7Q1B1, R-J71VR), and runs that row only if the same menu stays open
 and the draft unchanged, over the transcript of the same attachment (R-G9KB0), from press through release: closing the
 menu or editing the draft in between, Undo included, the surface going inert or out of view (behind a shell tab, or with
 another session shown) even if it is back before the menu closes, or another attachment's snapshot replacing the
-transcript the row was drawn over, cancels the press. It opens above one element holding the activity line, the ask bar
-and the editor, capped to the room above it (R-JARBF), so it never covers a waiting request's details or options
-(R-N40W8), not even in the frame where a request's arrival raises the ask bar. Where not one row fits it is not drawn.
-Enter, Tab and the arrows then treat it as closed, except that Enter refuses a hidden agent `/clear` pick and never runs
-Farhelm's `/clear` in place of another hidden pick (a recalled or put-back prompt's own name aside, which Enter sends as
-that prompt). Escape that reaches the editor closes it as it would a drawn menu. It closes when the editor goes (an
-inert, failed, lost or ended surface, or one kept attached out of view while another session is shown, R-CZFGC) or on an
-outside press (R-RWZ0K, such as clicking another session or shell tab). Neither automatic closure nor an outside press
-is a dismissal by the user; only explicit Escape dismisses the pick. If a pick was lost (the row the menu showed
-highlighted, the user's arrow pick or the default), require a fresh choice before acting on a conflicting command, the
-cases the refusal below covers for a hidden pick, and leave the draft and chips alone; a lost pick that is the command
-an intact completed agent command or recalled prompt sends is no conflict, and Enter sends it. An edit is that fresh
-choice. The lost pick is kept with the draft when the view is made again (R-F8PMQ), as a completed agent command is.
+transcript the row was drawn over, cancels the press. The frame pressed must also be on screen (R-TS3VJ, as far as that
+signal tells): the frame last shown and every one drawn since must have had the same rows in the same places for the
+same draft, scroll and the menu's own position included, and none may have hidden the menu for want of room. Otherwise
+the press cancels the click, so a row that moved, or a menu that was hidden, never runs before the screen shows it
+there, such as Farhelm's `/clear` moved under the pointer by a withdrawal. It opens above one element holding the
+activity line, the ask bar and the editor, capped to the room above it (R-JARBF), so it never covers a waiting request's
+details or options (R-N40W8), not even in the frame where a request's arrival raises the ask bar. Where not one row fits
+it is not drawn. Enter, Tab and the arrows then treat it as closed, except that Enter refuses a hidden agent `/clear`
+pick and never runs Farhelm's `/clear` in place of another hidden pick (a recalled or put-back prompt's own name aside,
+which Enter sends as that prompt). Escape that reaches the editor closes it as it would a drawn menu. It closes when the
+editor goes (an inert, failed, lost or ended surface, or one kept attached out of view while another session is shown,
+R-CZFGC) or on an outside press (R-RWZ0K, such as clicking another session or shell tab). Neither automatic closure nor
+an outside press is a dismissal by the user; only explicit Escape dismisses the pick. If a pick was lost (the row the
+menu showed highlighted, the user's arrow pick or the default), require a fresh choice before acting on a conflicting
+command, the cases the refusal below covers for a hidden pick, and leave the draft and chips alone; a lost pick that is
+the command an intact completed agent command or recalled prompt sends is no conflict, and Enter sends it. An edit is
+that fresh choice. The lost pick is kept with the draft when the view is made again (R-F8PMQ), as a completed agent
+command is.
 
 It opens only on the user's own edit that leaves a one-line draft starting with `/`, with that edit's mark (R-35JH4). A
 restored draft (R-F8PMQ), a prompt put back after a reattach or a retraction and a history walk are not edits and never
@@ -661,6 +666,11 @@ test:tests.rs::undo_between_press_and_release_cancels_the_click,
 test:tests.rs::escape_between_press_and_release_cancels_the_click,
 test:tests.rs::an_ordinary_press_and_release_on_a_row_runs_it,
 test:tests.rs::a_row_that_replaced_the_pressed_one_is_not_run,
+test:tests.rs::a_click_on_a_row_moved_in_an_unshown_frame_runs_nothing,
+test:tests.rs::a_click_on_a_row_scrolled_in_an_unshown_frame_runs_nothing,
+test:tests.rs::a_click_on_a_menu_raised_in_an_unshown_frame_runs_nothing,
+test:tests.rs::a_click_on_rows_moved_and_moved_back_in_unshown_frames_runs_nothing,
+test:tests.rs::a_click_on_a_menu_back_from_hidden_in_an_unshown_frame_runs_nothing,
 test:tests.rs::a_click_on_a_row_drawn_before_a_reattach_runs_nothing,
 test:tests.rs::a_click_on_a_row_drawn_before_the_new_snapshot_runs_nothing,
 test:tests.rs::a_press_held_through_a_reattach_runs_nothing,

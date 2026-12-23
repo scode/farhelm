@@ -518,5 +518,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-22 (R-51AQN): Tab on the slash-command menu's default highlight is held to what the screen shows, as Enter has
   been since 2026-12-14. Before, Tab completed the live default unseen, and an Enter in the same frame then ran it.
   Source: the maintainer's triage decision to fix all five slash-menu guards.
+- 2026-12-22 (R-51AQN): a press on a slash-menu row counts only when the frame on screen has the same rows in the same
+  places as the frame it hits. The maintainer chose this in triage of `trailing-slash-menu-click-on-unshown-frame.md`.
+  The menu grows up from the editor and the window can draw a dirty frame for a key before showing it, so a withdrawn
+  command could put `/clear` under a click aimed at another row, which discarded the queued prompts. Counting the menu's
+  position too, which a request raising the ask bar changes, and every frame drawn since the one shown, so that rows
+  moved and moved back or a menu hidden and back also wait, are executor decisions within that scope. Comparing only the
+  last shown frame with the last drawn one was rejected, because the frame held as shown can be older than the one on
+  screen.
 
 retired: R-89Q4W

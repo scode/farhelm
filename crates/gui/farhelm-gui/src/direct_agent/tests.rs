@@ -14653,7 +14653,10 @@ impl Harness<'_> {
     }
 
     /// Click the menu row with element id `id`, found in a fresh frame (a row's id is made from what it shows).
+    /// The menu's latest frame is shown first, as it is by the time a user aims at a row: a click on rows not on screen
+    /// yet runs nothing (R-51AQN).
     fn click_row(&mut self, id: &str) {
+        test_support::show_next_frame(self.cx);
         let at = test_support::frame(self.cx)
             .into_iter()
             .find(|node| node.element_id.as_deref() == Some(id))
@@ -23362,6 +23365,9 @@ impl Harness<'_> {
     /// in an update of their own, so a click dispatched after a reattach settles would land on a frame already drawn
     /// for the new attachment. An observer of the view runs inside the delivering update before that draw, while the
     /// window still holds the frame drawn before it, as a real display does until its next frame request.
+    ///
+    /// The rows drawn must be the ones on screen when the click lands: a press on rows still to be shown runs nothing
+    /// whatever they were drawn over, and would hide a broken connection check.
     fn click_once_live(
         &mut self,
         at: gpui::Point<gpui::Pixels>,
@@ -23376,6 +23382,10 @@ impl Harness<'_> {
             let clicked = clicked.clone();
             window.observe(&view, cx, move |view, window, cx| {
                 if view.read(cx).is_live() && !clicked.replace(true) {
+                    assert!(
+                        view.read(cx).slash_rows_shown(),
+                        "the premise: the menu clicked is the one on screen"
+                    );
                     test_support::click_before_redraw(at, window, cx);
                 }
             })
@@ -23396,7 +23406,6 @@ impl Harness<'_> {
             self.menu_open(),
             "the refused click leaves the menu as it was"
         );
-        test_support::show_next_frame(self.cx);
         self.click_row("direct-agent-slash-clear");
         assert_eq!(self.sent(), [(DirectAgentInput::NewConversation, true)]);
         assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
@@ -23564,6 +23573,153 @@ fn a_click_on_a_row_drawn_before_a_fault_restart_runs_nothing(cx: &mut TestAppCo
         "the premise: the restarted stream's first attachment has the stamp the menu was drawn over"
     );
     h.assert_refused_then_clear_runs();
+}
+
+impl Harness<'_> {
+    /// With the menu open over `draft` and its rows moved in a frame drawn but not shown, `at` is on Farhelm's `/clear`
+    /// as drawn, though the screen has something else there. A click there runs nothing and leaves the draft and the
+    /// menu alone. Once that frame is up the same click asks for a new conversation, so only an unshown row is refused.
+    fn assert_clear_waits_to_be_shown(&mut self, at: gpui::Point<gpui::Pixels>, draft: &str) {
+        let drawn = test_support::bounds(self.cx, "direct-agent-slash-clear");
+        assert!(
+            drawn.contains(&at),
+            "the premise: the frame drawn has `/clear` {drawn:?} at {at:?}"
+        );
+        self.cx.simulate_click(at, Modifiers::none());
+        settle(self.cx);
+        assert!(self.sent().is_empty(), "no new conversation");
+        assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some(draft));
+        assert!(self.menu_open(), "the refused click leaves the menu open");
+        test_support::show_next_frame(self.cx);
+        self.cx.simulate_click(at, Modifiers::none());
+        settle(self.cx);
+        assert_eq!(self.sent(), [(DirectAgentInput::NewConversation, true)]);
+    }
+}
+
+/// Why: the triage of `trailing-slash-menu-click-on-unshown-frame`. The menu grows up from the editor, so the agent
+/// withdrawing commands moves Farhelm's `/clear` down to where one of them was. GPUI draws that shorter menu to
+/// dispatch a key, before it is on screen, and hands the pointer to it, so a click aimed at the agent's command still
+/// on screen ran `/clear` and discarded the queue. A click acts only on rows the screen shows there (R-51AQN, R-TS3VJ).
+///
+/// Spec: with `keep` sent and `/cl` showing `/clear`, `clean` and `cleanup`, the agent withdraws both of its commands
+/// and the shorter menu is drawn, not shown, with `/clear` where `cleanup` was. A click there sends nothing and keeps
+/// `keep` on its way, the draft and the menu. Once that menu is shown, the same click asks for a new conversation.
+#[gpui::test]
+fn a_click_on_a_row_moved_in_an_unshown_frame_runs_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.clean_picked_over_three_shown_rows();
+    let at = h.row_center(&agent_row("cleanup"));
+    h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
+    assert_eq!(
+        h.read(|view, _| view.presented_rows("/cl")),
+        Some(3),
+        "the premise: the shorter menu was not shown"
+    );
+    h.assert_clear_waits_to_be_shown(at, "/cl");
+    assert_eq!(h.read(|view, _| view.in_flight()), ["keep"]);
+}
+
+/// Why: the wheel moves rows without changing them, so comparing the rows alone would let the click above through on a
+/// list scrolled in a frame not yet on screen (R-51AQN, R-TS3VJ).
+///
+/// Spec: with thirty agent commands under `/` and the list shown scrolled down, a wheel turn back to the top is drawn,
+/// not shown. A click where that frame has `/clear` sends nothing, and once the frame is shown asks for a new
+/// conversation.
+#[test]
+fn a_click_on_a_row_scrolled_in_an_unshown_frame_runs_nothing() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.thirty_commands_listed();
+        let at = h.row_center("direct-agent-slash-clear");
+        h.wheel_menu(-400.);
+        test_support::show_next_frame(h.cx);
+        h.wheel_menu(400.);
+        h.assert_clear_waits_to_be_shown(at, "/");
+    });
+}
+
+/// Why: the menu hangs above the ask bar and the editor, so a request arriving raises the whole menu with its rows and
+/// scroll unchanged, and `/clear` can come to stand where the screen still shows the transcript (R-51AQN, R-TS3VJ).
+///
+/// Spec: with `/` typed and the menu shown, a permission request raises the menu in a frame drawn, not shown. A click
+/// where that frame has `/clear` sends nothing, and once the frame is shown asks for a new conversation.
+#[gpui::test]
+fn a_click_on_a_menu_raised_in_an_unshown_frame_runs_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    h.type_in("/");
+    test_support::show_next_frame(h.cx);
+    let shown = h.row_center("direct-agent-slash-clear");
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r1", None,
+    )));
+    let at = h.row_center("direct-agent-slash-clear");
+    assert!(at.y < shown.y, "the premise: the ask bar raised the menu");
+    h.assert_clear_waits_to_be_shown(at, "/");
+}
+
+/// Why: the spec review of this change. A frame can go up and still not be admitted as shown, when the agent changes
+/// its rows again before the app learns of it. If that puts the rows back as the last admitted frame had them, the two
+/// match while the screen shows the rows in between, and a click aimed at one of those ran `/clear` (R-51AQN).
+///
+/// Spec: with `/cl` showing `/clear`, `clean` and `cleanup`, the agent adds a command, which raises `/clear` and leaves
+/// another row where it was, and then withdraws it, both drawn before the app learns that either was shown. A click
+/// where `/clear` stands again sends nothing, and once the menu is shown asks for a new conversation.
+#[gpui::test]
+fn a_click_on_rows_moved_and_moved_back_in_unshown_frames_runs_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.clean_picked_over_three_shown_rows();
+    let at = h.row_center("direct-agent-slash-clear");
+    let mut meta = settings();
+    for name in ["clean", "cleanup"] {
+        meta.commands.push(command(name, None));
+    }
+    let mut longer = meta.clone();
+    longer.commands.push(command("clip", None));
+    h.send(DirectAgentOutput::SessionMetaUpdated(longer));
+    assert!(
+        !test_support::bounds(h.cx, "direct-agent-slash-clear").contains(&at),
+        "the premise: the added command moved `/clear`"
+    );
+    h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+    h.assert_clear_waits_to_be_shown(at, "/cl");
+}
+
+/// Why: the gate review of this change. A frame with no room for the menu draws none and records nothing about it, so
+/// a menu that comes back exactly as it was looks the same as the one shown before, though the screen still has
+/// something else there: the ask bar that took its room, say, whose buttons a click may be aimed at (R-51AQN,
+/// R-TS3VJ).
+///
+/// Spec: with `/` typed and the menu shown, the pane shrinks until the menu is hidden, and that frame is shown. The
+/// pane grows back and the menu is drawn where it was, not shown. A click on its `/clear` sends nothing, and once the
+/// menu is shown again asks for a new conversation.
+#[test]
+fn a_click_on_a_menu_back_from_hidden_in_an_unshown_frame_runs_nothing() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        h.type_in("/");
+        test_support::show_next_frame(h.cx);
+        let at = h.row_center("direct-agent-slash-clear");
+        let anchor = test_support::bounds(h.cx, super::slash::ANCHOR_ID);
+        h.resize(PANE.1 - f32::from(anchor.top()) + 40.);
+        test_support::show_next_frame(h.cx);
+        assert!(
+            !test_support::drawn(h.cx, super::slash::MENU_ID),
+            "the premise: the menu is hidden for want of room"
+        );
+        assert!(h.menu_open(), "the premise: hidden, not closed");
+        h.resize(PANE.1);
+        assert_eq!(
+            h.row_center("direct-agent-slash-clear"),
+            at,
+            "the premise: the menu is back where it was"
+        );
+        h.assert_clear_waits_to_be_shown(at, "/");
+    });
 }
 
 /// Why: the triage decision binds a click to the row it was pressed on, not to the spot under the pointer. The agent can

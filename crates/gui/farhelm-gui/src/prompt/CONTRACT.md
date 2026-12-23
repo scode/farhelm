@@ -193,7 +193,8 @@ admits must therefore still hold for the redraw that goes up in that frame's pla
 kept with the frame's own handlers is replaced with them, a record keyed by what was drawn (the reword's wording
 version) counts only for that key, and other state kept across frames is admitted only when a draw at the callback would
 give the same (the slash menu's shown rows and scroll, R-51AQN, where a frame the list scrolled past since only narrows
-the rows counted in view).
+the rows counted in view, and where the menu's place in the window, which only a draw can tell, is checked when a row is
+pressed).
 
 The shell tab close chord is such a handler: a press aimed at a tab drawn but not yet shown is refused even while that
 tab's close button is enabled (R-M0DN7).

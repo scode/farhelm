@@ -2100,6 +2100,13 @@ impl DirectAgentView {
         self.slash.pressed.is_some()
     }
 
+    /// Whether the open menu's rows as last drawn are the ones on screen, for tests: with this true, a refused press
+    /// was refused for what the menu was drawn over, not for rows still to be shown ([`slash::Slash::press`]).
+    #[cfg(test)]
+    pub(super) fn slash_rows_shown(&self) -> bool {
+        self.slash.drawn_rows_shown()
+    }
+
     /// Whether the surface shows its live attachment's transcript and can send.
     pub fn is_live(&self) -> bool {
         self.live && self.fault.is_none() && !self.retired
@@ -4538,7 +4545,8 @@ impl DirectAgentView {
     }
 
     /// A press on the open menu's frame drawn for `drawn_in`: note the draft and the connection it was made over, so
-    /// that the release of a click on a row runs it only if neither changed in between ([`slash::Slash::press`]).
+    /// that the release of a click on a row runs it only if neither changed in between. A press on rows the screen does
+    /// not show there yet is not noted, so its click runs nothing ([`slash::Slash::press`]).
     pub(super) fn press_slash_menu(
         &mut self,
         drawn_in: &slash::DrawnIn,
@@ -4564,8 +4572,10 @@ impl DirectAgentView {
     /// in one update with no frame drawn, and a reattach leaves the menu open over the same draft, so the draft check
     /// does not notice it: a `/clear` clicked on the old frame then cleared the new connection's conversation before
     /// the user had seen it. Such a click does nothing and says nothing, as for any target no longer in view; once the
-    /// menu is drawn over the new transcript a click runs as usual. The check is per drawn frame, so a frame drawn for
-    /// a key event but not yet shown still counts, within the sub-second gap R-5NHH8 accepts.
+    /// menu is drawn over the new transcript a click runs as usual. The connection check is per drawn frame: a frame
+    /// drawn over the new transcript for a key event but not yet shown still counts if it leaves the menu's rows where
+    /// the screen has them, within the sub-second gap R-5NHH8 accepts. The rows themselves are checked against the
+    /// screen, at the press.
     ///
     /// A click that runs a row also brings focus back to the editor. The menu never takes focus (R-RWZ0K), but it stays
     /// open while Shift+Tab moves focus to the transcript (R-7Q1B1), so a click can arrive with focus elsewhere; without
@@ -8812,6 +8822,9 @@ impl Render for DirectAgentView {
             .map(|composer| composer.state.text(cx).to_string())
             .unwrap_or_default();
         self.slash.note_seen(&text);
+        // A frame that had no room for the menu recorded nothing about it. Note it before this frame draws the menu, so
+        // that a click on a menu now back waits until the screen shows it again (R-51AQN).
+        self.slash.note_undrawn();
         // The agent advertising again a command Tab completed, named like one of Farhelm's choice queries, makes Enter
         // send it once more while the menu (opened by an edit after the agent withdrew it) lists Farhelm's choices: close
         // the menu as an edit would have kept it closed ([`slash::Completed::keeps_menu_closed`]). No edit comes through
