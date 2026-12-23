@@ -119,3 +119,84 @@ turns.
   to "in a ready session". Messages over 4 MiB already work that way.
 - The user-facing text review (Gemini 4 Neon, high) covered the new warning and the two dim lines, and found nothing to
   change.
+
+### Landing
+
+#### What else landed
+
+This plan landed alone. These changes reached main after the version it was built on:
+
+- `direct-agent-prompt-ids` (#6026, #6028), which gives an ID to every prompt you send to an agent whose conversation
+  Farhelm draws itself, such as Antigravity (Farhelm). It changes the same parts of the supervisor, but not permission
+  requests. This plan's tests pass on top of it.
+- `acp-raw-input-meta-spec-rationale` (#6033), which explains in the rule on permission requests why Farhelm leaves out
+  an agent's private fields. This plan changes the summary of the same rule (R-2G0T3), so I kept both wordings.
+- A fix for stopping marked sessions and suspending their host (#5994), planning documents (#6034), and new follow-up
+  entries in `TODO.md` (#6036). None of them has anything to do with this plan.
+
+#### The landing's review
+
+One reviewer checked the rebased change against the specs, for bugs, and for how it works together with the changes
+above, except #6036, which came later and only adds entries to `TODO.md`. It found nothing to fix.
+
+The rebase had three text conflicts: the rule's summary, the history of the rules, where I kept both entries, and
+`TODO.md`. This plan's entry was the last one under a short introduction to a list of improvements, so I removed the
+introduction too. The landing changed no code and no text in the app, so no wording review was needed.
+
+Two things in the executor's report are out of date. The report says the plan about prompt IDs has not landed, and that
+its TODO entry still mentions two entries that are gone. That plan has landed since, and its TODO entry was removed. The
+report's test runs were made before the rebase, and it skipped the end-to-end tests. The suites under Checks ran on the
+rebased code, and include the end-to-end tests of this kind of agent. The executor's runs with the protection
+deliberately broken were not repeated.
+
+#### Leftover
+
+The executor left four points open in its report, and all four still stand. Only the first asks for a decision.
+
+- **The protection doesn't start while `/clear` is running.** If a damaged message about a tool arrives in that short
+  time, a later request can show an older command, or only a short title, and still offer Allow. A message over 4 MiB
+  and a tool Farhelm forgot because more than 256 were running have the same gap. I left it for the executor's reason:
+  the wording you approved for this plan says "in a ready session", which the rule already takes to exclude a running
+  `/clear`, and widening a rule about permissions is your decision. Covering it would cancel a few more requests right
+  after a `/clear`. The executor recommends covering all three in one small plan, and so do I. You have since approved
+  the reports about the other two (`acp-overlong-tool-call-guard` and `acp-max-open-tools-eviction-guard`) without
+  asking for that. If that means you accept the gap, this needs nothing.
+- **A damaged message while a session is starting doesn't count either.** You approved that for old messages replayed
+  when a conversation is reopened. The executor recommends keeping it that way for the rest of the start too, because
+  the agent would have to use a tool before you have asked it for anything. I agree.
+- **An update about a tool that Farhelm never saw start is still ignored.** A later request about that tool then shows
+  only what the request itself says. You approved this gap, and the rule now states it. It needs nothing further.
+- **A tool update that carries a request number is still ignored without any cancelling.** A later request could then
+  show old or missing details and still offer Allow. The executor left it because the plan excludes messages that can be
+  read but aren't in a usable form. The executor knows of no agent that sends such updates. I agree that it needs no
+  follow-up unless such an agent turns up.
+
+#### Checks
+
+Checks run now, on Linux, on commit 127a1c79, which is the rebased plan. Before landing I rebased it once more, onto new
+follow-up entries in `TODO.md` and your approvals of earlier plans. That left this plan's own change as it was, and I
+ran the checks that read `TODO.md` and the specs again.
+
+- The supervisor's whole library suite, `cargo nextest run -p farhelm-supervisor --lib`; 2230 passed, and the 12 others
+  are ignored by design (run 3ef7ba89-550f-4c57-909f-b1b74ba5abd6).
+- The end-to-end tests of agents that Farhelm draws itself,
+  `cargo nextest run -p farhelm --test e2e -E 'test(/^direct_agents::/)'`; 30 passed, one of which skipped itself
+  because this machine has no zsh, so starting such an agent under a zsh login shell went unchecked (run
+  91584bdd-5a52-4027-b76c-1a05ab2a571e).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py` with the
+  isolated interpreter, `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py`
+  and `dprint check` (Markdown formatting) on the documents this plan changes passed.
+
+Reused: none.
+
+Skipped:
+
+- The app and helm suites, the reference pictures and the smoke test. The change is inside the supervisor's handling of
+  one agent's messages and changes neither the format of what the supervisor sends the app nor any saved format. The new
+  wording reaches the app as ordinary notice text.
+- A test with the real Antigravity. It can't be made to send a damaged message on demand.
+- A Mac. The plan adds nothing that runs only there.
+- On-demand CI. Landing does not require it.
