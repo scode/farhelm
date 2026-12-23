@@ -14030,7 +14030,11 @@ async fn checkout_trash_routes_pass_host_results_and_fence_stale_deletion() {
 /// answers with the checkout accepted, the fleet feed is bumped and the host's
 /// Trash epoch advances (what makes the window's Trash read the host again);
 /// and a listing after that reaches the host, so the timed-out cleanup did not
-/// keep the gate. The paused clock makes the bound exact.
+/// keep the gate. The cleanup also counts as host activity from before the
+/// timeout reply until the host has answered, and no longer: a guard that
+/// ended with the reply would let an idle sandbox be suspended while the host
+/// is still working on the request (R-AM9XZ). The paused clock makes the bound
+/// exact.
 #[farhelm_testtrace::test(start_paused = true)]
 async fn a_trash_delete_on_a_slow_host_answers_at_the_bound_and_its_late_result_shows() {
     use farhelm_proto::ControlMsg;
@@ -14116,6 +14120,8 @@ async fn a_trash_delete_on_a_slow_host_answers_at_the_bound_and_its_late_result_
         }
     };
     assert_eq!(epoch(&harness).await, 0, "premise: no Trash change yet");
+    let in_flight = || harness.manager.activity().snapshot(local).in_flight;
+    assert_eq!(in_flight(), 0, "premise: nothing else keeps the host busy");
 
     let response = harness
         .router()
@@ -14135,6 +14141,11 @@ async fn a_trash_delete_on_a_slow_host_answers_at_the_bound_and_its_late_result_
         "the bounded reply says the cleanup goes on: {text}"
     );
     assert_eq!(epoch(&harness).await, 0, "nothing was accepted yet");
+    assert_eq!(
+        in_flight(),
+        1,
+        "the cleanup still counts as activity after its timeout reply"
+    );
 
     // The cleanup's task still holds the host's trash gate, so a listing waits for it until the bound and says so. The
     // outer timeout turns a listing that waits on the gate past the bound into a failure rather than a hung test.
@@ -14192,6 +14203,13 @@ async fn a_trash_delete_on_a_slow_host_answers_at_the_bound_and_its_late_result_
     let listing: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(listing["checkouts"][0]["id"], "recorded", "{listing}");
     assert_eq!(listing["checkouts"][0]["removing"], true, "{listing}");
+    // No wait is needed: this listing got the host's trash gate only once the cleanup's task had ended, and the task
+    // gives up the gate and its activity in one step.
+    assert_eq!(
+        in_flight(),
+        0,
+        "the cleanup stopped counting as activity once the host answered"
+    );
     peer.await.unwrap();
 }
 

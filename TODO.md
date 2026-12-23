@@ -81,11 +81,6 @@ The entries below come from the
 [2026-12-22 improvement assessment](lore/2026-12-22-structural-improvement-assessment.md), which holds the evidence, the
 constraints and the larger designs that were rejected. Item numbers refer to it.
 
-- **Fix four small gaps in how the helm handles hosts and launches.** New host states must not be allowed to run setup
-  or update by default. Farhelm's own Codex options must keep working when Custom flags contain `--`. Emptying a host's
-  checkout Trash must hold off idle suspend. Importing a configuration file must limit how far it unpacks and refuse
-  impossible host IDs. Items 8, 9, 11 and 15. Plan: `plans/queue/helm-hosts-and-launch-gaps.md`.
-
 - **Refuse a direct agent's permission request when its details were lost.** The user could otherwise be asked to allow
   a command or edit shown with old or missing details. Measure how often agents ask before reporting the tool, since
   some legitimate requests will be refused too. Item 2. Plan: `plans/queue/lost-tool-details.md`.
