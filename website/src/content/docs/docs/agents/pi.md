@@ -29,9 +29,10 @@ Pi's **YOLO** label covers tool actions, not project-level settings and extensio
 controlled separately by the **Approve Pi project resources** switch in **Settings → Agents → Pi** (see
 [Folder trust](/docs/using/start-a-session/#folder-trust)).
 
-On local and remote hosts, the switch is off by default (`--no-approve`). Turning it on passes `--approve` on new
-launches so Pi loads the folder's project settings and extensions without prompting, while leaving Pi's own saved
-configuration untouched. Sandbox and container sessions approve project resources by default.
+On your Mac, remote SSH hosts, and standalone Tensorlake sandboxes added with **Add host**, the switch is off by default
+(`--no-approve`). Turning it on passes `--approve` on new launches so Pi loads the folder's project settings and
+extensions without prompting, while leaving Pi's own saved configuration untouched. Sandbox sessions and container
+sessions approve project resources by default.
 
 Unlike Claude Code, Codex, Muse Code, and Antigravity, Farhelm does not detect Pi's project-resource prompt on screen
 and does not show an inline hint banner in the terminal — enable the switch directly in Settings if you want it.

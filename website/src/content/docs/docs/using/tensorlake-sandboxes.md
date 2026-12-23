@@ -67,9 +67,12 @@ compatible bases, [container sessions](/docs/agents/containerized-sessions/) on 
 **New recipe…** directly inside the **Add host** dialog when adding a Tensorlake sandbox.
 
 A recipe name uses lowercase letters, digits, and hyphens (up to 32 characters, starting with a letter and not ending
-with a hyphen) and cannot be renamed later; to rename one, create a new recipe. You cannot delete a recipe while a host
-still uses it; if deleting a recipe leaves cleanup unfinished, the recipe stays listed naming the providers that still
-need cleanup.
+with a hyphen) and cannot be renamed later; to change a recipe's name, create a new recipe. You can give any recipe an
+optional **Label** and change or clear it whenever you like — the label shows beside the recipe's name in **Settings →
+Recipes**, **Add host**, and the session launcher (and travels in configuration exports), while hosts, launch templates,
+and approvals continue to use the recipe name. Each recipe's page in Settings lists the hosts currently using it; you
+cannot delete a recipe while any host still uses it (a refused Delete names every host in the way), and if deleting a
+recipe leaves cleanup unfinished, the recipe stays listed naming the providers that still need cleanup.
 
 Each recipe holds:
 
@@ -135,16 +138,19 @@ Saving a recipe never starts a snapshot build automatically, because builds spin
 (`farhelm-build-...`) and bill while they run.
 
 In **Settings → Recipes**, each recipe lists your **Tensorlake** account and each eligible container host separately so
-you can see where the recipe is ready, what is blocking it elsewhere, and where cleanup is pending. Click **Build
-snapshot** on a Tensorlake-compatible recipe (or **Rebuild snapshot** once it has one, or **Retry** after a failed or
-interrupted build). Farhelm boots a builder sandbox from your base, verifies the base requirements, installs your Ubuntu
-packages, Claude Code, Codex, and `gh`, takes a filesystem snapshot, and terminates the builder.
+you can see where the recipe is ready, what is blocking it elsewhere, and where cleanup is pending. Create Farhelm's SSH
+key first if you have not already, then click **Build snapshot** on a Tensorlake-compatible recipe (or **Rebuild
+snapshot** once it has one, or **Retry** after a failed or interrupted build). You can also build a missing snapshot
+directly from the session launcher under **New sandbox**. Farhelm boots a builder sandbox from your base, verifies the
+base requirements, installs your Ubuntu packages, Claude Code, Codex, and `gh`, takes a filesystem snapshot, and
+terminates the builder.
 
 Editing a recipe's base or packages does not rebuild on its own — the recipe's **Tensorlake** row warns when the
-snapshot is out of date, or when the recipe's disk size is now smaller than the built snapshot (which prevents new
-sandboxes from starting). Rebuilding replaces the recorded snapshot only after the new build completes, then deletes the
-old snapshot; sandboxes already running from the old snapshot keep running. If a build fails, the previous snapshot
-stays in use and Farhelm cleans up the builder.
+snapshot is out of date, or when the recipe's disk size is now smaller than its built snapshot (the editor shows both
+sizes before you save, and **Add host**, the session launcher, and quick-launch shortcuts explain why the recipe cannot
+be used until you **Rebuild snapshot** or raise the disk size again). Rebuilding replaces the recorded snapshot only
+after the new build completes, then deletes the old snapshot; sandboxes already running from the old snapshot keep
+running. If a build fails, the previous snapshot stays in use and Farhelm cleans up the builder.
 
 **First-use preparation:** The first time you create a host or launch a sandbox session from a built snapshot, Farhelm
 runs a short **Prepare snapshot** step that installs the [supervisor](/docs/how-it-works/the-pieces/) so new sandboxes
@@ -159,8 +165,10 @@ If you want a Tensorlake sandbox you keep around across multiple sessions, open 
 
 Enter a display **Name** for the host in Farhelm (the underlying sandbox in Tensorlake gets a generated
 `farhelm-host-...` name) and select a **Recipe** (or click **New recipe…** to create one inline). Click **Continue** to
-review the size, setup steps, and billing notice, then confirm. Unlike a sandbox session launch, adding a Tensorlake
-host automatically builds the recipe's snapshot first if none exists yet.
+review which setup work can incur charges, the CPU, memory, and disk limits (which do not cap runtime or total cost),
+idle suspension, and who deletes the sandbox, then confirm. Even when confirmations are skipped, **Add host** warns
+before generating a missing SSH key. Unlike a sandbox session launch, adding a Tensorlake host automatically builds the
+recipe's snapshot first if none exists yet.
 
 Once setup finishes, the sandbox appears in your navigation rail and behaves like any remote host. On Tensorlake's Usage
 Credits plan, Tensorlake suspends a Tensorlake sandbox host after 24 hours without a Farhelm connection — for example,
@@ -172,12 +180,15 @@ A **sandbox session** runs in a Tensorlake sandbox created for that session from
 you delete its last session.
 
 To start one, click **+** (New session) to open the session launcher (see
-[Start a session](/docs/using/start-a-session/)), choose **New sandbox** in the host picker, and pick a recipe. The
-recipe must already have a built snapshot — sandbox session launches never start a missing snapshot build, so build it
-first in **Settings → Recipes**.
+[Start a session](/docs/using/start-a-session/)), choose **New sandbox** in the host picker, and pick a recipe. Sandbox
+session launches never start a missing snapshot build automatically; if a recipe has no snapshot yet, click **Build
+snapshot** (or **Retry**) right beside it in the launcher, or build it in **Settings → Recipes**. When a launch may need
+to prepare a recipe's snapshot first (about a minute in a billed temporary sandbox), the launcher notes that up front,
+and the progress message at the bottom of the window shows what it is doing and why while preparing.
 
-Confirm the **Create a sandbox for this session?** prompt (unless **Create Tensorlake sandboxes without asking** is on).
-Farhelm creates a named sandbox (`farhelm-sess-...`), starts the supervisor inside it, delivers your recipe's
+Confirm the **Create a sandbox for this session?** prompt (unless **Create Tensorlake sandboxes without asking** is on),
+which shows the sandbox's CPU, memory, and disk limits, which setup work can incur charges, idle suspension, and
+cleanup. Farhelm creates a named sandbox (`farhelm-sess-...`), starts the supervisor inside it, delivers your recipe's
 credentials and tunnels, and launches the agent. If the launch fails before the session is created, Farhelm attempts to
 delete that newly created sandbox and its snapshots automatically (see
 [When a launch fails](/docs/using/start-a-session/#when-a-launch-fails)).
@@ -197,13 +208,14 @@ A few things work differently for sandbox sessions than for other hosts:
   [launch templates](/docs/using/launch-templates/) targeting a recipe all create a fresh sandbox from the recipe rather
   than copying the old sandbox's disk.
 - **YOLO and folder trust:** New sandbox hosts allow YOLO launches without asking (see
-  [Confirm a YOLO launch](/docs/using/start-a-session/#confirm-a-yolo-launch)), and setup seeds Claude Code's folder
-  trust for the sandbox home folder (see [Folder trust](/docs/using/start-a-session/#folder-trust)).
+  [Confirm a YOLO launch](/docs/using/start-a-session/#confirm-a-yolo-launch)), and sandbox sessions grant folder trust
+  automatically for supported agents (unlike standalone Tensorlake sandboxes added with **Add host**, which follow
+  **Settings → Agents**; see [Folder trust](/docs/using/start-a-session/#folder-trust)).
 - **Agent confinement:** An agent inside a sandbox session can use `farhelm agent` commands only within its own sandbox
   — it cannot list or target other hosts, change templates or hosts, or create another sandbox. An agent on another host
   can request a new sandbox session with `farhelm agent create --recipe <name>`, which always prompts you with an
-  [approval dialog](/docs/using/approve-agent-requests/) naming the recipe and noting that the sandbox bills while
-  running.
+  [approval dialog](/docs/using/approve-agent-requests/) naming the recipe, its CPUs, memory, and disk, and noting that
+  the sandbox bills while running (and may need to prepare a snapshot first using a billed temporary sandbox).
 
 ### Managed checkouts
 

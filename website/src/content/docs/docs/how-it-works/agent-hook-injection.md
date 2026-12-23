@@ -40,9 +40,10 @@ Agents fall into three groups depending on what their CLI supports:
   **Settings → Agents**. Because the files live in the agent's config folder, they stay on disk if you later turn the
   setting off (Settings shows the path to delete) and only answer the agent quietly when you run Grok or Antigravity
   outside Farhelm. These persistent hooks do not carry the `farhelm agent` instructions pointer.
-- <span id="antigravity-acp-needs-no-hooks"></span>**Protocol-native (no hooks needed):**
-  [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) reports its conversation directly over the agent
-  protocol and receives Farhelm's instructions in its system prompt. It needs no hooks and has no hook setup switch.
+- <span id="antigravity-farhelm-needs-no-hooks"></span>**Protocol-native (no hooks needed):**
+  [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) reports its conversation directly over the
+  agent protocol and receives Farhelm's instructions in its system prompt. It needs no hooks and has no hook setup
+  switch.
 
 OpenCode has no conversation hooks in Farhelm, so **Restart** is not offered for OpenCode sessions.
 
@@ -86,7 +87,7 @@ starts, so restart the supervisor on that host after changing them:
   their child processes remain under session ownership.)
 
 - **`FARHELM_AGENT_INSTRUCTIONS=off`** removes the one-line `farhelm agent` pointer and the blocked-agent instruction
-  from every agent — including [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) — while keeping
+  from every agent — including [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) — while keeping
   conversation tracking and **Restart** enabled.
 
 For Grok and Antigravity (terminal mode), you can also turn off hook installation in **Settings → Agents** and remove

@@ -20,7 +20,7 @@ Hovering over a row opens a summary beside the sidebar with the full folder path
 
 A few marks on a row carry details worth knowing:
 
-- **Permission shield.** Green means guarded or an approval mode; an amber slashed shield means YOLO or custom flags. Plain [shell sessions](/docs/agents/shells/) show `$_` or `%_` instead of a shield. Hover the shield to see the launch mode and full command (and, for [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp), the model, effort, and mode requested at launch). For Claude, Grok, Muse, Cursor, and Antigravity (ACP), if Farhelm sees the agent switch to an unrestricted mode during the run, the shield escalates to amber and stays amber until you restart or replace the session. See [Permission modes](/docs/agents/#permission-modes) for what each mode means.
+- **Permission shield.** Green means guarded or an approval mode; an amber slashed shield means YOLO or custom flags. Plain [shell sessions](/docs/agents/shells/) show `$_` or `%_` instead of a shield. Hover the shield to see the launch mode and full command (and, for [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm), the model, effort, and mode requested at launch). For Claude, Grok, Muse, Cursor, and Antigravity (Farhelm), if Farhelm sees the agent switch to an unrestricted mode during the run, the shield escalates to amber and stays amber until you restart or replace the session. See [Permission modes](/docs/agents/#permission-modes) for what each mode means.
 - **Host mark.** Each row carries its host's icon and color (red laptop for your Mac and cloud for remote hosts by default). If a host becomes unreachable, its sessions stay in the list from the [helm](/docs/how-it-works/the-pieces/)'s last-known state with a still grey dot and a label such as `Waiting for supervisor`, rather than disappearing.
 - **Last-active age.** The short time on the right (`2m`, `3h`) is when the agent was last working or started waiting — idle screen redraws do not move it. Hover the age for the full timestamp.
 
@@ -34,11 +34,11 @@ A few marks on a row carry details worth knowing:
 Unselected live rows show a colored dot beside the title; the currently open row uses shapes instead so the status stays legible over the selection highlight:
 
 - **Running** *(pulsing green dot / circle)* — the agent is actively working. The pulse pauses while the Farhelm window is unfocused to save power.
-- **Waiting** *(red dot / triangle)* — the agent is asking a question or waiting for approval in its terminal, or it reported itself blocked with `farhelm agent notify`. Claude, Codex, Muse, and [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) report questions and approvals automatically; terminal Antigravity reports only the folder-trust prompt. Other agents show **Idle** while waiting unless they run `farhelm agent notify`. A blocked mark clears as soon as you switch to the session or type into it.
+- **Waiting** *(red dot / triangle)* — the agent is asking a question or waiting for approval in its terminal, or it reported itself blocked with `farhelm agent notify`. Claude, Codex, Muse, and [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) report questions and approvals automatically; terminal Antigravity reports only the folder-trust prompt. Other agents show **Idle** while waiting unless they run `farhelm agent notify`. A blocked mark clears as soon as you switch to the session or type into it.
 - **Idle** *(blue dot / diamond when unread, grey dot / ring when read)* — the agent is alive and at rest. Opening a session marks it read automatically; new work turns it unread again.
 - **Exited** — the agent process ended, showing its exit code when known or `stopped by user` if you stopped it. Its terminal stays readable.
 - **Interrupted** — the host rebooted while the session was running.
-- **Error** — the agent could not start, or an [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) session could not open or stay connected.
+- **Error** — the agent could not start, or an [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) session could not open or stay connected.
 
 In **Compact** view, ended rows replace the status dot with a distinct icon for stopped, exited, interrupted, or error; hover it for the full wording.
 
@@ -130,8 +130,8 @@ When you step away from your screen, Farhelm can push alerts through [ntfy](http
 
 Under **Enable ntfy alerts**, two switches control what sends:
 
-- **Agent is waiting for an answer** *(on by default)* — sends one alert per waiting spell once a session has waited for 3 seconds. This covers the same agents whose waits Farhelm detects: Claude, Codex, Muse, and [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) for questions and approvals, and terminal Antigravity for folder trust.
-- **Agent is blocked** *(off by default)* — sends an alert whenever an agent runs `farhelm agent notify`. In the **Blocked agents** section right above, **Ask agents to notify when blocked** instructs supported agents (Claude, Codex, Goose, Pi, OMP, Muse, and Antigravity (ACP)) to run that command when they get stuck, and lets you customize what counts as blocked. Telling an agent in conversation not to notify overrides that instruction. Even with ntfy turned off, a blocked report still marks the session as waiting in the sidebar.
+- **Agent is waiting for an answer** *(on by default)* — sends one alert per waiting spell once a session has waited for 3 seconds. This covers the same agents whose waits Farhelm detects: Claude, Codex, Muse, and [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) for questions and approvals, and terminal Antigravity for folder trust.
+- **Agent is blocked** *(off by default)* — sends an alert whenever an agent runs `farhelm agent notify`. In the **Blocked agents** section right above, **Ask agents to notify when blocked** instructs supported agents (Claude, Codex, Goose, Pi, OMP, Muse, and Antigravity (Farhelm)) to run that command when they get stuck, and lets you customize what counts as blocked. Telling an agent in conversation not to notify overrides that instruction. Even with ntfy turned off, a blocked report still marks the session as waiting in the sidebar.
 
 **Grace period** (default 10 seconds; **Off** sends immediately) holds each alert briefly before sending. Switching to the session, typing, clicking, or scrolling inside it, or the session stopping its wait cancels the alert. Leaving the Farhelm window open or focused on its own does not cancel it.
 

@@ -45,9 +45,9 @@ conversation ID to [continue a conversation you know](/docs/using/start-a-sessio
 
 ## Folder trust
 
-On your Mac and remote SSH hosts, **Settings** → **Agents** → **Codex** → **Answer Codex's folder-trust question** is
-off by default. While Codex's folder-trust prompt is on screen and that switch is off, Farhelm shows a hint above the
-terminal.
+On your Mac, remote SSH hosts, and standalone Tensorlake sandboxes added with **Add host**, **Settings** → **Agents** →
+**Codex** → **Answer Codex's folder-trust question** is off by default. While Codex's folder-trust prompt is on screen
+and that switch is off, Farhelm shows a hint above the terminal.
 
 Turning the switch on sends folder trust through Farhelm's temporary per-session profile rather than editing your
 `config.toml`. As when you approve it yourself, trusting a folder lets the repository's hooks, settings, and commands

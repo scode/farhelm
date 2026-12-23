@@ -30,13 +30,13 @@ you start on a named conversation.
 
 ## Folder trust
 
-On your Mac and remote SSH hosts, **Settings** → **Agents** → **Muse Code** → **Answer Muse's workspace-trust question**
-is off by default. While Muse's trust prompt is on screen and that switch is off, Farhelm shows a hint above the
-terminal.
+On your Mac, remote SSH hosts, and standalone Tensorlake sandboxes added with **Add host**, **Settings** → **Agents** →
+**Muse Code** → **Answer Muse's workspace-trust question** is off by default. While Muse's trust prompt is on screen and
+that switch is off, Farhelm shows a hint above the terminal.
 
 Turning the switch on adds `--trust-workspace` to each Muse launch without changing Muse's saved configuration. As when
-you answer Yes yourself, the repository's hooks, settings, and commands can then run. YOLO launches and sandbox or
-container sessions trust the folder automatically. See [Folder trust](/docs/using/start-a-session/#folder-trust) for
+you answer Yes yourself, the repository's hooks, settings, and commands can then run. YOLO launches, sandbox sessions,
+and container sessions trust the folder automatically. See [Folder trust](/docs/using/start-a-session/#folder-trust) for
 details.
 
 ## Restarting a conversation

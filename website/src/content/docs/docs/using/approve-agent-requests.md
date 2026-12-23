@@ -185,9 +185,10 @@ source's disk).
 
 Every request that creates a new sandbox or container always opens its own approval dialog with only **Allow** and
 **Deny**, no matter what permissions the asking host has. The dialog names the recipe and where the new sandbox or
-container will run, and notes that a Tensorlake sandbox bills while it runs. Clicking **Allow** starts the launch
-immediately without a second billing prompt (even when **Create Tensorlake sandboxes without asking** is off), and
-**Deny** creates nothing.
+container will run; for a new Tensorlake sandbox, it also shows the sandbox's CPUs, memory, and disk, and notes that the
+sandbox bills while it runs and that Farhelm may have to prepare a snapshot first using a billed temporary sandbox of up
+to the same size. Clicking **Allow** starts the launch immediately without a second billing prompt (even when **Create
+Tensorlake sandboxes without asking** is off), and **Deny** creates nothing.
 
 After you approve, Farhelm runs the launch with progress shown in the app. The CLI waits up to 30 minutes for the new
 session to come up and prints its ID when ready; if the wait ends while the launch is still running, the launch

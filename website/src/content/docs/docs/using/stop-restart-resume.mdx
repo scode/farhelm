@@ -156,7 +156,8 @@ If you prefer fewer prompts, turn on **Skip session confirmations** under Sessio
 It skips routine confirmations for **Stop**, **Delete**, **Replace**, **Restart**, and closing terminal tabs. Even with
 the switch on, Farhelm still asks before:
 
-- deleting a single session that has open terminal tabs,
+- deleting any session that has open terminal tabs (single or bulk — bulk Delete lists every session being deleted,
+  while bulk Stop still closes tabs without asking),
 - deleting a sandbox or container session,
 - host-wide activity or mixed-selection checks on **Suspend** and **Stop and suspend** (the switch skips only the
   open-tabs trigger there), and
@@ -195,15 +196,15 @@ the reboot, though the agent's conversation on disk did. From there you can:
 If you open an interrupted session and leave it without clicking anything, it stays **Interrupted** until you decide
 what to do with it.
 
-## Restart an Antigravity (ACP) session
+## Restart an Antigravity (Farhelm) session
 
-[Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) is experimental and renders its own transcript and prompt
-editor instead of running inside a terminal, so a few lifecycle details work differently:
+[Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) is experimental and renders its own transcript
+and prompt editor instead of running inside a terminal, so a few lifecycle details work differently:
 
 - **After Stop or exit**: the transcript stays readable in the session view, with a quiet status line replacing the
   prompt editor. Shell tabs still close on **Stop** and stay open across **Restart**, just like any other session.
-- **Conversation tracking**: Antigravity (ACP) reports and resumes its conversation natively over its protocol—no hooks
-  are involved.
+- **Conversation tracking**: Antigravity (Farhelm) reports and resumes its conversation natively over its protocol—no
+  hooks are involved.
 - **What Restart keeps and resets**: plain **Restart** keeps any `/model` or `/effort` choice you made during the run
   (even after a host reboot) as long as the restarted conversation still offers it; otherwise Farhelm warns and keeps
   the agent's own setting. **Restart with…** opens on the session's original launch settings and clears any saved

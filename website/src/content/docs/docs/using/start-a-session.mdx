@@ -47,7 +47,7 @@ Below Destination, the **Agent** tab covers built-in coding agents, registered [
   alt="The Agent tab showing agent choices and the Model field."
 />
 
-Leave **Model** blank to use the agent's own default. Earlier model versions sit under **Older models** in the list, and picking a model that belongs to another agent switches to that agent for you. Some agents — such as [Grok](/docs/agents/grok/) — do not take a model choice. To run Antigravity in Farhelm's experimental transcript and prompt editor instead of its terminal UI, choose [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) from the agent list.
+Leave **Model** blank to use the agent's own default. Earlier model versions sit under **Older models** in the list, and picking a model that belongs to another agent switches to that agent for you. Some agents — such as [Grok](/docs/agents/grok/) — do not take a model choice. To run Antigravity in Farhelm's experimental transcript and prompt editor instead of its terminal UI, choose [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) from the agent list.
 
 <Screenshot
   name="start-a-session/effort-and-permissions"
@@ -147,7 +147,7 @@ Enter the repository as `owner/repo`; repositories you have used before appear a
 - If you supply a session name, Farhelm keeps your spelling as the title and derives the folder name from it (`repo-<slug>`).
 - Cloning a managed-checkout session starts in a fresh clone of the same repository (defaulting to `<title>-clone`), whereas **Replace with** stays in the existing checkout with your changes intact.
 
-When the session starts, Farhelm refreshes its local repository cache, clones the repository using your normal Git credentials on that host (or a configured GitHub token in sandboxes and containers), runs any configured post-clone command, and then starts the agent. On a normal terminal session, those steps run visibly in the terminal so you can follow progress or answer credential prompts. For [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp), which has no terminal, cloning runs non-interactively and reports progress as notices while starting.
+When the session starts, Farhelm refreshes its local repository cache, clones the repository using your normal Git credentials on that host (or a configured GitHub token in sandboxes and containers), runs any configured post-clone command, and then starts the agent. On a normal terminal session, those steps run visibly in the terminal so you can follow progress or answer credential prompts. For [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm), which has no terminal, cloning runs non-interactively and reports progress as notices while starting.
 
 Sessions running in a managed checkout carry a branch icon in the [session list](/docs/using/session-list/). When you delete the last session using a managed checkout on your Mac or a remote host, Farhelm moves that folder to the **trash** so you can clean it up from the session list (see [Stop, restart, and resume](/docs/using/stop-restart-resume/)). In a sandbox or container session, deleting the session removes the checkout permanently.
 
@@ -169,7 +169,7 @@ If you prefer a completely fresh clone every time or want to save disk space, tu
 
 Claude, Codex, Muse, Pi, and standard Antigravity ask whether you trust a folder (or its project settings and extensions) before running hooks or commands from it.
 
-On your Mac and remote hosts, automatic folder trust is **off by default** — you answer the agent's prompt yourself in the terminal, and Farhelm never types into it on your behalf. While an agent's trust question is visible and its switch is off, Farhelm shows a small notice above the terminal linking straight to that agent's setting, with a **Don't show again** option if you prefer answering manually.
+On your Mac, SSH hosts, and standalone Tensorlake sandboxes added with **Add host**, automatic folder trust is **off by default** — you answer the agent's prompt yourself in the terminal, and Farhelm never types into it on your behalf. While an agent's trust question is visible and its switch is off, Farhelm shows a small notice above the terminal linking straight to that agent's setting, with a **Don't show again** option if you prefer answering manually.
 
 To grant trust automatically on new launches for an agent, turn on its switch under **Settings → Agents** (see [Settings](/docs/using/settings/)). That setting applies to **New**, **Clone**, **Restart with**, **Replace with**, and agent-requested launches; plain **Restart** and **Replace** keep the session's original trust choice.
 
@@ -182,7 +182,7 @@ In a [sandbox session](/docs/using/tensorlake-sandboxes/) or [container session]
 A launch can fail either before a session is created or after the host starts it:
 
 - **Refused before creation.** If the folder does not exist, the choices are invalid, the host is unreachable, a Tensorlake sandbox is still suspending, or a suspended host does not wake within 60 seconds, no session is created. If you were waiting, the session launcher reopens with your draft intact and a **Not launched.** warning beside **Launch** (folder errors also highlight the **Folder** field). If you had already switched to another session, a notice lets you reopen that draft with its error — pressing `Cmd+N` or **+** also brings that waiting draft back instead of discarding it.
-- **Failed after creation.** Once the host accepts the launch, the session appears in the sidebar. Its status shows **Error** if the program could not be started (for example, an agent that is not installed on that host or a failed [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) connection), or **Exited** with the exit code if the process started and then quit (including a command launch or wrapper whose shell could not find a program).
+- **Failed after creation.** Once the host accepts the launch, the session appears in the sidebar. Its status shows **Error** if the program could not be started (for example, an agent that is not installed on that host or a failed [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) connection), or **Exited** with the exit code if the process started and then quit (including a command launch or wrapper whose shell could not find a program).
 
 If a managed checkout fails during cloning or the post-clone command, the session remains in the sidebar with its partial output so you can inspect the error and delete it when done.
 
