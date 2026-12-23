@@ -199,7 +199,8 @@ kept with the frame's own handlers is replaced with them, a record keyed by what
 version) counts only for that key, and other state kept across frames is admitted only when a draw at the callback would
 give the same (the slash menu's shown rows and scroll, R-51AQN, where a frame the list scrolled past since only narrows
 the rows counted in view, and where the menu's place in the window, which only a draw can tell, is checked when a row is
-pressed).
+pressed), or, for a link display's wait, when the last frame drawn showed the display whole, with the wait started again
+if the redraw covers or clips it (R-E8249).
 
 The shell tab close chord is such a handler: a press aimed at a tab drawn but not yet shown is refused even while that
 tab's close button is enabled (R-M0DN7).

@@ -16,10 +16,12 @@
 //! then ends with the tunnel hint, which says that a plain click opens the address on this Mac and Cmd-click through a
 //! tunnel ([`super::tunnels`]). A hyperlink's panel keeps its warning and adds the hint after it.
 //!
-//! A click opens the hyperlink only while the panel is fully visible. It records its hitbox and the window's
-//! content area every frame ([`Drawn`]). In both the terminal and a directly integrated agent's transcript,
-//! the user must also have had a chance to see the panel before pressing (R-E8249, R-99F5K). A file link's panel
-//! ([`super::files`]) goes through the same check.
+//! A click opens the hyperlink only while the panel is fully visible. It records its hitbox and the window's content
+//! area every frame ([`Drawn`]). In both the terminal and a directly integrated agent's transcript, the user must also
+//! have had a chance to see the panel like that before pressing (R-E8249, R-99F5K): a panel that was on screen only
+//! clipped or covered has not been seen, and one that gets clipped or covered has to be seen again. A file link's
+//! panel ([`super::files`]) goes through the same check.
+//!
 //! The layer manager draws the panel on top as a non-focusing popover, anchored to a zero-width element
 //! by the pointer.
 
@@ -81,9 +83,12 @@ pub(crate) struct DrawnPanel {
     pub(crate) bounds: Bounds<Pixels>,
     pub(super) area: Bounds<Pixels>,
     hitbox: HitboxId,
-    /// GPUI can paint the panel to dispatch a key, such as the modifier of a Cmd-click, before the user sees it.
-    /// Set on each new panel's first paint and kept across repaints until [`crate::prompt::when_shown`]
-    /// acknowledges that disclosure. A replacement gets its own [`Drawn`] and starts over.
+    /// Whether the user has yet to see this panel whole. GPUI can paint a frame to dispatch a key, such as the modifier
+    /// of a Cmd-click, before showing it, so a panel that looks clear in the last frame drawn may still look covered,
+    /// or be missing, on screen.
+    ///
+    /// Set on a new panel's first paint and again by a frame that clips or covers it; cleared only once a frame in
+    /// which it was whole is shown ([`witnessed`]). A replacement gets its own [`Drawn`] and starts over.
     awaiting_presentation: bool,
 }
 
@@ -93,9 +98,10 @@ pub(crate) struct DrawnPanel {
 pub(crate) enum Hidden {
     NotVisible,
     Covered,
-    /// The panel fits and nothing covers it, but it was painted only in a frame the user hasn't seen. Kept
-    /// apart from `NotVisible` for file links: such a click on one does nothing at all (R-M5XPE), since telling the
-    /// user to enlarge the window would be wrong. A web link still explains its refusal (R-7RPY1).
+    /// The panel fits and nothing covers it, but the user hasn't seen it like that yet: it is new, or it was clipped or
+    /// covered until a frame that has yet to be shown. Kept apart from `NotVisible` for file links: such a click on one
+    /// does nothing at all (R-M5XPE), since telling the user to enlarge the window would be wrong. A web link still
+    /// explains its refusal (R-7RPY1).
     Unpresented,
 }
 
@@ -136,10 +142,11 @@ impl Hidden {
 
 /// The disclosure must fit inside the window's content area and remain uncovered in the last rendered frame, by a
 /// surface that blocks the pointer or a display-only one painted over it (R-PKRA3). Checking the hitbox itself keeps
-/// a retained record from an earlier frame from admitting a click. The panel must have reached the screen too
-/// (R-TS3VJ). A clipped or covered panel is reported as that first, presented or not, because a click on a file link
-/// explains those and stays silent only about a panel the user was about to see, or one that left the window before
-/// they could.
+/// a retained record from an earlier frame from admitting a click. The panel must have reached the screen like that
+/// too (R-TS3VJ, [`witnessed`]). A clipped or covered panel is reported as that first, presented or not, because a click
+/// on a file link explains those and stays silent only about a panel the user was about to see, or one that left the
+/// window before they could.
+///
 /// The owner saves this result at mouse down, before the press can close the panel or end an armed sequence, so a
 /// presentation before mouse up cannot admit an early click.
 pub(crate) fn visibility(drawn: &Drawn, window: &Window, cx: &App) -> Result<(), Hidden> {
@@ -205,29 +212,56 @@ pub(super) fn surface(id: &'static str, window: &Window, cx: &App) -> Stateful<D
 
 /// Witness the whole card, borders included. An absolute child of the card itself would start inside the border.
 /// The parent layer prepaints its blocker first, so the transparent probe only sees later blockers.
-/// The card admits no click until the window has had a chance to present it ([`DrawnPanel::awaiting_presentation`]).
+///
+/// The card admits no click until the window has had a chance to present it whole, and again after any frame that
+/// clipped or covered it ([`DrawnPanel::awaiting_presentation`]).
+///
+/// Whether the card fits is known as it paints. Whether a later surface covers it is not, since the check reads the
+/// last frame GPUI finished ([`crate::layers::pointer_covers`]), so that part is asked at two later points: the shown
+/// callback asks it before it ends the wait, and the next paint asks it to start the wait again. The callback alone
+/// would miss a cover that goes away in a frame drawn before it runs.
+///
+/// NOTE: This relies on the card painting in every frame it is part of. No view that holds one is cached, so the frame
+/// in which a cover goes away always paints the card again, and that paint asks for the callback that ends the wait.
 pub(super) fn witnessed(panel: impl IntoElement, drawn: Drawn) -> impl IntoElement {
     let recorder = canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal).id,
-        move |bounds, hitbox, window, _| {
-            // Ask once on the panel's first paint. Further paints can update the hitbox before the callback
-            // runs, so acknowledge the panel without restoring the geometry from that first frame.
-            let previous = drawn.get();
-            if previous.is_none() {
+        move |bounds, hitbox, window, cx| {
+            let area = crate::desktop::linux_title_bar::content_area(window);
+            // While this frame paints, the last finished one is the frame before it, so the previous paint's hitbox
+            // finds the pointer-blocking surfaces that covered the panel there. The display-only surfaces are recorded
+            // as a frame is prepared, so for those the same check already sees this frame, hence this frame's bounds.
+            // Between them, a cover in any frame starts the wait again by the next paint, and until then the press
+            // itself finds the cover (`visibility`).
+            let awaiting_presentation = !fits(bounds, area)
+                || drawn.get().is_none_or(|last| {
+                    last.awaiting_presentation
+                        || crate::layers::pointer_covers(last.hitbox, bounds, window, cx)
+                            != Some(false)
+                });
+            drawn.set(Some(DrawnPanel {
+                bounds,
+                area,
+                hitbox,
+                awaiting_presentation,
+            }));
+            if awaiting_presentation {
                 let drawn = drawn.clone();
-                crate::prompt::when_shown(window, move |_| {
-                    if let Some(mut panel) = drawn.get() {
-                        panel.awaiting_presentation = false;
-                        drawn.set(Some(panel));
+                // A later paint can come before the callback, so judge the panel as last painted, which is the frame
+                // on screen or about to be.
+                crate::prompt::when_shown(window, move |window, cx| {
+                    if let Some(panel) = drawn.get()
+                        && fits(panel.bounds, panel.area)
+                        && crate::layers::pointer_covers(panel.hitbox, panel.bounds, window, cx)
+                            == Some(false)
+                    {
+                        drawn.set(Some(DrawnPanel {
+                            awaiting_presentation: false,
+                            ..panel
+                        }));
                     }
                 });
             }
-            drawn.set(Some(DrawnPanel {
-                bounds,
-                area: crate::desktop::linux_title_bar::content_area(window),
-                hitbox,
-                awaiting_presentation: previous.is_none_or(|panel| panel.awaiting_presentation),
-            }))
         },
     )
     .absolute()

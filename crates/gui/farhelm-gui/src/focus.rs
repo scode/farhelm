@@ -1894,7 +1894,7 @@ pub fn highlight(item: &FocusHandle, window: &mut Window, cx: &mut App) {
                     shown: shown.clone(),
                 });
             });
-            crate::prompt::when_shown(window, move |_| shown.set(true));
+            crate::prompt::when_shown(window, move |_, _| shown.set(true));
         }
     }
 }

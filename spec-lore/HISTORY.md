@@ -1519,6 +1519,11 @@ retired: R-M5WZD
   screen before a click counts. Until then only the tunnel hint waited, so after a frame drawn early to handle a key a
   click could open a relabelled hyperlink, or download and open a file, before its destination or warning was on screen;
   source: the triage decision on outcome `trailing-osc8-and-file-disclosure-skip-presentation-wait.md`.
+- 2026-12-22 (R-7RPY1, R-M5XPE): the maintainer decided ("Fix all 3 uniformly") that the frame presented must have shown
+  the disclosure whole, and that clipping or covering it starts the wait again. Until then any first presentation
+  counted, so a link whose disclosure had been on screen only under an approval card could open as soon as the card was
+  gone from a frame not yet shown; source: the triage decision on outcome
+  `trailing-tunnel-hint-presentation-clears-while-covered.md`.
 
 ## Notifications and alerts
 

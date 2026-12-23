@@ -7425,7 +7425,7 @@ impl DirectAgentView {
         // A redraw before the first frame is shown asks again for that same frame, which changes nothing.
         if uncovered && rendered.shown_at.get().is_none() {
             let shown = rendered.shown_at.clone();
-            crate::prompt::when_shown(window, move |cx| {
+            crate::prompt::when_shown(window, move |_, cx| {
                 shown.set(Some(cx.background_executor().now()));
             });
         }

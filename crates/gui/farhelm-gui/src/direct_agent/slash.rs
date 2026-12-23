@@ -2035,7 +2035,7 @@ impl SlashMenu {
             *drawn.0.borrow_mut() = Some(frame.clone());
             let (presented, scroll, view) = (presented.clone(), scroll.clone(), view.clone());
             let ask_again = ask_again.clone();
-            prompt::when_shown(window, move |cx| {
+            prompt::when_shown(window, move |_, cx| {
                 // Before the checks below, which can return early: the redraw is owed whatever this frame was. It
                 // happens once per menu, since the redraw finds the list laid out.
                 if let Some(menu) = ask_again {

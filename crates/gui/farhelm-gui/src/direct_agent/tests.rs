@@ -13441,6 +13441,63 @@ impl Harness<'_> {
     }
 }
 
+/// Why: R-99F5K, R-E8249. The hover is what tells the user that a remote session's `localhost` is a port on another
+/// machine. An approval card up when the pointer comes to rest covers it, and that covered frame used to count as
+/// having seen it: once the approval was gone, pressing Cmd drew the display early, and the Cmd-click opened a tunnel
+/// before the display had ever been in full view.
+///
+/// Spec: on a Mac, with tunnel consent given and a real approval card covering part of a remote loopback address's
+/// display in the frame shown, the card goes and the display is drawn whole. A Cmd-click before that frame is shown
+/// asks the helm nothing, opens nothing and says why. Hovered again and shown, the same Cmd-click asks for the tunnel.
+#[gpui::test]
+fn a_display_shown_only_under_an_approval_card_admits_no_click_until_it_is_shown_clear(
+    cx: &mut TestAppContext,
+) {
+    use crate::approvals::region_tests::{push, stop, waiting};
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    h.tunnel_consent(true);
+    h.on_a_mac();
+    h.cx.update(crate::approvals::region::install);
+    let on = h.loopback_reply();
+    push(&mut h.helm, &[stop("cover-fixture", "build-box")], &[]);
+    settle(h.cx);
+    h.rest_on(on);
+    h.answer_tunnel_read(true);
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.hover_visibility(),
+        Err(crate::terminal::disclosure::Hidden::Covered),
+        "the premise: the card covers part of the display in the frame shown"
+    );
+
+    push(&mut h.helm, &[], &["cover-fixture"]);
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(
+        !test_support::drawn(h.cx, "approval-region"),
+        "the premise: the card is gone"
+    );
+    h.assert_early_press_refused(on, cmd());
+
+    let transcript = test_support::bounds(h.cx, super::view::TRANSCRIPT_ID);
+    h.rest_on(gpui::point(
+        transcript.center().x,
+        transcript.bottom() - px(4.),
+    ));
+    h.rest_on(on);
+    test_support::show_next_frame(h.cx);
+    h.click_with(on, cmd());
+    assert_eq!(
+        h.helm
+            .commands()
+            .iter()
+            .map(|command| command.path.as_str())
+            .collect::<Vec<_>>(),
+        ["/api/sessions/s1/tunnels/open"],
+        "once shown clear, a Cmd-click asks for the tunnel"
+    );
+}
+
 // ---- A display-only surface over a link's display ------------------------------------------------------------------
 
 /// The explanation a click on a link whose display another Farhelm surface covers gets, the terminal's own words.

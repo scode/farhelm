@@ -46,9 +46,9 @@ of them can break it. Program hyperlinks and web addresses are in the terminal-l
 
 **When a click counts**
 
-- R-M5XPE: A file transfer needs a press while the disclosure has been presented on screen and is fully visible and
-  uncovered, and a release on the same unchanged link; a redraw that changes the link text, or a cover observed at press
-  or release, blocks it (details in detail).
+- R-M5XPE: A file transfer needs a press while the disclosure is fully visible and uncovered after having been presented
+  on screen that way (re-arming if clipped or covered), and a release on the same unchanged link; a redraw that changes
+  the link text, or clipping or a cover observed at press (or a cover at release), blocks it (details in detail).
 - R-FAJVX: A click on a downloadable file whose disclosure painted but is clipped or covered is refused with an
   explanation of how to move the pointer or enlarge the window.
 - R-Y1J1E: A refused link's explanation may cover the top of an approval card while the pointer stays; the card stays
@@ -258,17 +258,21 @@ enforced_by: review
 ### R-M5XPE: The press and release that authorize a transfer
 
 A click before the disclosure is presented does nothing (unless the painted disclosure was clipped or covered, R-FAJVX).
-To transfer or open the file, the user presses while that hover's disclosure has been presented on screen and is fully
-visible, then releases on the same link before the disclosure is replaced. The link text must stay unchanged from hover.
-The press closes the card. A partial redraw that changes the link text withdraws transfer and opening permission even if
-the terminal library retains its old target. A cover over the disclosure from another Farhelm surface, such as an
-approval card, a tunnel-error notice, or a display-only indicator (quick-launch sequence pill, launch pill,
-keyboard-focus tooltip), blocks the click if observed at press or release.
+To transfer or open the file, the user presses while that hover's disclosure is fully visible and uncovered and has been
+presented on screen that way, then releases on the same link before the disclosure is replaced. The link text must stay
+unchanged from hover. A disclosure drawn clipped or covered starts the wait again: once it is back in full view, a click
+does nothing until a frame showing it whole has been presented. The press closes the card. A partial redraw that changes
+the link text withdraws transfer and opening permission even if the terminal library retains its old target. A cover
+over the disclosure from another Farhelm surface, such as an approval card, a tunnel-error notice, or a display-only
+indicator (quick-launch sequence pill, launch pill, keyboard-focus tooltip), blocks the click if observed at press or
+release.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_before_the_answer_has_painted_stays_silent,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_before_the_panel_is_shown_stays_silent,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_second_click_before_the_panel_is_shown_stays_silent,
+test:crates/gui/farhelm-gui/src/terminal/disclosure/tests.rs::a_panel_first_shown_hidden_waits_for_a_clear_frame,
+test:crates/gui/farhelm-gui/src/terminal/disclosure/tests.rs::a_panel_hidden_for_one_frame_waits_again,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_before_the_file_display_is_shown_stays_silent,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_second_click_before_the_file_display_is_shown_stays_silent,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::an_answer_landing_between_press_and_release_leaves_the_click_silent,

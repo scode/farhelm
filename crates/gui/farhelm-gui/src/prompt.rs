@@ -1044,7 +1044,7 @@ impl<T: Clone + 'static> Render for Prompt<T> {
         // only the wording its own frame drew, since a later reword may have come since.
         if self.drawn_wording != self.wording {
             let (drawn, prompt) = (self.wording, cx.weak_entity());
-            when_shown(window, move |cx| {
+            when_shown(window, move |_, cx| {
                 let _ = prompt.update(cx, |prompt, _| {
                     prompt.drawn_wording = prompt.drawn_wording.max(drawn)
                 });
@@ -1202,14 +1202,17 @@ impl<T: Clone + 'static> Render for Prompt<T> {
 /// handle a key, it goes up right after the callback, with no input dispatched in between, unless the window changed
 /// since that draw: GPUI runs these callbacks before it redraws a dirty window, and the redraw goes up in its place. A
 /// caller that must know the very frame went up checks what it drew against what a draw now would give. A pending
-/// callback asks for that frame. This is the presentation signal for questions, menu focus changes and action
-/// snapshots.
+/// callback asks for that frame. This is the presentation signal for questions, menu focus changes, action snapshots
+/// and link displays.
+///
+/// `shown` gets the window because some of what a frame shows is known only once all of it is drawn: a link display
+/// cannot tell while it paints whether a layer above will cover it (`terminal::disclosure::witnessed`).
 #[allow(
     clippy::disallowed_methods,
     reason = "a one-shot visibility check for user input, with no redraws scheduled over time"
 )]
-pub(crate) fn when_shown(window: &Window, shown: impl FnOnce(&mut App) + 'static) {
-    window.on_next_frame(move |_, cx| shown(cx));
+pub(crate) fn when_shown(window: &Window, shown: impl FnOnce(&mut Window, &mut App) + 'static) {
+    window.on_next_frame(shown);
 }
 
 /// A control's action data for one render. GPUI can draw a dirty window just to dispatch a key, so a handler may
@@ -1260,7 +1263,7 @@ impl<T: PartialEq + 'static, Offer: PartialEq> ActionFrame<T, Offer> {
             shown: Cell::new(false),
         }));
         let drawn = action.clone();
-        when_shown(window, move |_| drawn.0.shown.set(true));
+        when_shown(window, move |_, _| drawn.0.shown.set(true));
         self.0 = Some((action.clone(), offer));
         action
     }
