@@ -20,9 +20,10 @@ these rules add to.
 
 - R-SP12P: The Tensorlake add form associates separate Name and Recipe help with their controls and keeps both
   accessible names exact.
-- R-F21VA: Add host decides whether to ask before creating a sandbox only from Tensorlake's acknowledged
-  `create_without_asking` setting, never the general setup preference, and refreshes the host list after an accepted or
-  ambiguous submission.
+- R-F21VA: Add host skips sandbox confirmation only from Tensorlake's acknowledged `create_without_asking` setting
+  (never the general setup preference), submitting the probed plan as `SetupConsent::Skipped` at its probed saved size
+  without pinning the pre-probe form preview, and refreshes the host list after accepted or ambiguous submission
+  (detail).
 - R-PW287: A Tensorlake rerun keeps the Tensorlake plan kind, consults only that acknowledged setting, and offers no
   answer that writes the general SSH setup preference.
 - R-J6JKN: The centered setup confirmation replaces Add, with the confirmed size below its title and a summary of the
@@ -103,6 +104,11 @@ enforced_by: review
 
 Beyond R-2BNDN (only **Create Tensorlake sandboxes without asking** skips the confirmation), the dialog uses the
 provider’s acknowledged skip decision and refreshes the host list after accepted or ambiguous submission.
+
+When it skips, `TensorlakeForm::planned` submits the probed plan (R-E9DEE) as `SetupConsent::Skipped` without comparing
+`plan.creation.summary.size` with the recipe summary the form showed at Continue. Acting on what was shown (R-DT3YT)
+covers the recipe chosen there, not its size: turning the switch on authorizes creating from that recipe at the saved
+size the probe finds, with no confirmation of the size for each sandbox.
 
 enforced_by: test:add/tensorlake_tests.rs::only_the_tensorlake_setting_sends_the_plan_without_asking,
 test:add/tensorlake_tests.rs::the_ssh_setup_preference_never_sends_a_sandbox_plan, review

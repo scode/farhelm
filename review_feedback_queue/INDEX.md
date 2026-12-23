@@ -83,11 +83,6 @@ consequences.
   sandbox CPU/memory/disk size and conditional billed snapshot preparation that `Allow` authorizes (`R-623VR`,
   `R-VC2HW`; `possible_cover`: `R-GHTWC`; borderline `highest`/`high`).
 
-- [`trailing-add-host-skip-ignores-displayed-size.md`](trailing-add-host-skip-ignores-displayed-size.md) —
-  `TensorlakeForm::planned` (`hosts/add/tensorlake.rs:430-460`) auto-submits `SetupConsent::Skipped` without checking
-  that `plan.creation.resources` matches the recipe summary size displayed when Continue was pressed (`R-DT3YT`,
-  `R-TS3VJ`; borderline `highest`/`high`).
-
 - [`trailing-session-switch-keeps-shell-tab-link-press.md`](trailing-session-switch-keeps-shell-tab-link-press.md) —
   `SessionPane::park` calls `tab_hidden` only on the direct agent's view, so a link press held in a shell tab survives a
   session switch and a later release can open an OSC 8 or tunnel link without a preview, the session-switch counterpart

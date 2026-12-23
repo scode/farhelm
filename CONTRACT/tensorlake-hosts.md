@@ -106,8 +106,10 @@ the environments-sandbox-sessions part.
   Create has initial focus for the requested plan. Only Add offers Back.
 - R-AFB81: **Back** returns to Name and Recipe without creating anything; the next Continue obtains a fresh plan.
 - R-2BNDN: Only **Create Tensorlake sandboxes without asking** skips the sandbox confirmation (setup reruns too); the
-  ordinary host-setup preference neither skips it nor is changed by it. The helm distinguishes an answer from a skip
-  when consuming the offer and rechecks the provider's current skip authorization on Add and rerun.
+  ordinary host-setup preference neither skips it nor is changed by it. On Add, enabling it authorizes creating from the
+  chosen recipe at its probed current saved size without pinning the form's pre-probe preview (detail). The helm
+  distinguishes an answer from a skip when consuming the offer and rechecks the provider's current skip authorization on
+  Add and rerun.
 - R-7QNC4: Cancelling the sandbox confirmation retires the displayed creation offer immediately.
 - R-198J4: A new Tensorlake host appears as soon as its setup run is accepted, before any snapshot or sandbox exists,
   and shows progress in the usual setup view.
@@ -471,11 +473,18 @@ test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::back_reopens_add_
 
 ### R-2BNDN: Only the sandbox switch skips the confirmation
 
+When **Create Tensorlake sandboxes without asking** is on, the user has opted out of confirming each creation. On Add
+host, Continue probes the chosen recipe, which freezes its current saved size in a one-use offer (R-E9DEE). A skip
+submits that offer without comparing it with the recipe size the form showed at Continue, so a recipe edited in between
+creates a sandbox of the size the probe found. A setup rerun keeps the existing host's recorded facts, its size included
+when one was recorded (R-E9DEE, R-Q9K79). A confirmation that is shown stays bound to the offer it displays (R-HW2HV).
+
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::setup_rechecks_skips_before_registration_or_rerun,
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::a_revoked_skip_on_the_offer_requires_an_answer,
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::only_the_tensorlake_setting_sends_the_plan_without_asking,
-test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::the_ssh_setup_preference_never_sends_a_sandbox_plan
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::the_ssh_setup_preference_never_sends_a_sandbox_plan,
+review
 
 ### R-7QNC4: Cancel retires the offer
 

@@ -24,6 +24,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   review had proposed refusing or asking again in that case. In the same answer the maintainer chose to show the size on
   agents' approval cards, where the Allow is the only confirmation; source: triage outcome
   `trailing-launcher-creation-question-reads-live-state.md` (Q10)
+- 2026-12-22 (R-2BNDN): the maintainer chose that "Create Tensorlake sandboxes without asking" authorizes Add host to
+  create from the chosen recipe at the saved size its probe finds, even when that size changed after the form showed it.
+  The trailing review had proposed asking after all in that case; source: triage outcome
+  `trailing-add-host-skip-ignores-displayed-size.md` (Q10)
 - 2026-12-22 (R-ZASES): the maintainer chose to correct the folder-trust help in Settings and to pin what it must
   disclose. A plain-language rewrite had shortened it to say that restarting a session keeps its trust choice and that
   sandbox sessions trust their folder. Restart with and sandboxes created with Add host follow the switch, so both were
