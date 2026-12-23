@@ -71,8 +71,8 @@ pub(super) enum Frame {
     WorkRetry,
     /// The answer is in and the turn is over.
     WorkDone,
-    /// The finished turn with the first reads opened. In the narrow pane they are above what the scene shows, since
-    /// the pane follows the newest rows.
+    /// The finished turn with its work opened. The heading stays where it was clicked, so the narrow pane shows the
+    /// start of the work and not the answer.
     WorkOpen,
     /// A message and an answered permission request divide the work.
     WorkSplit,
@@ -234,12 +234,21 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
                 cx,
             );
         }),
+        // These are about what is inside the work, so they open it as a user who looks for that would.
+        Frame::Commands => open_work(&view, "profile", cx),
+        Frame::Reads => open_work(&view, "upload", cx),
+        Frame::Failure => open_work(&view, "run", cx),
+        Frame::Edit => {
+            open_work(&view, "fix", cx);
+            open_tool(&view, "fix", cx);
+        }
         Frame::VoiceExpanded => {
+            open_work(&view, "wav", cx);
             open_tool(&view, "wav", cx);
             open_line(&view, &recording_line(), cx);
         }
         Frame::VoiceOpen => open_recording(&view, WAV, cx),
-        Frame::WorkOpen => open_first_group(&view, cx),
+        Frame::WorkOpen => open_work(&view, "cat", cx),
         Frame::Sending => {
             editor.set_text_at_end(QUESTION, window, cx);
             view.update(cx, |agent, cx| agent.submit(window, cx));

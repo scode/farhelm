@@ -14,16 +14,20 @@
 //! - Two more thoughts, before the retry and between the subagent calls, check that a thought never divides the work.
 //!   What the reads return is made up.
 //!
-//! The tests below pin what a snapshot, a live stream and a trim leave to work from, and which drawers start open.
-//! They read items and folds, never rows, so they hold however the rows are drawn.
+//! The first tests below pin what a snapshot, a live stream and a trim leave to work from, and which drawers start
+//! open. They read items and folds, never rows, so they hold however the rows are drawn. The ones after them are about
+//! the folded work as the user meets it in the real view: read, clicked, scrolled, copied and squeezed into a narrow
+//! pane. What a heading says and which rows an open group has are tested where they are worked out
+//! ([`crate::direct_agent::transcript`]).
 
 use farhelm_proto::direct_agent::{
     ActiveTurn, DirectAgentOutput as Event, NoticeKind, PermissionOutcome, PermissionRequest,
     StopReason, ToolBody, ToolKind, ToolOutcome,
 };
 
-use super::super::transcript::{Answer, FoldKey, Item, MAX_ITEM_BYTES, ToolCall, Transcript};
-use super::{snapshot, three_way_ask};
+use super::super::transcript::{Answer, Item, MAX_ITEM_BYTES, RowText, ToolCall, Transcript};
+use super::super::view::{DRAWER_ID, NEW_LINES_ID, WORK_HELP, control_id};
+use super::*;
 
 /// The question both answers belong to.
 const QUESTION: &str = "Check the queue again. Is anything still blocked?";
@@ -540,31 +544,109 @@ fn work_keeps_its_place_between_messages_requests_and_errors() {
     assert_eq!(shape(&chat), "PRPSRE");
 }
 
-/// Why: folding the work must not lose a choice the user made about one call in it.
+/// The rows as they read, with a mark for a closed or an open disclosure.
+fn drawn(t: &Transcript) -> Vec<String> {
+    let rows = t.rows();
+    let read = rows.iter().map(|row| {
+        let mark = match &row.drawer {
+            Some(head) if head.open => "▾ ",
+            Some(_) => "▸ ",
+            None => "",
+        };
+        let words = match &row.text {
+            RowText::App(text) | RowText::Host(text) => format!("{}{text}", row.prefix),
+            RowText::Work(summary) => summary.text(),
+            other => format!("{other:?}"),
+        };
+        format!("{mark}{words}")
+    });
+    read.collect()
+}
+
+/// The work headings, in order.
+fn headings(t: &Transcript) -> Vec<String> {
+    let rows = t.rows();
+    let work = rows
+        .iter()
+        .filter(|row| matches!(row.text, RowText::Work(_)));
+    let read = work.map(|row| {
+        let RowText::Work(summary) = &row.text else {
+            unreachable!()
+        };
+        let open = row.drawer.as_ref().is_some_and(|head| head.open);
+        format!("{} {}", if open { "▾" } else { "▸" }, summary.text())
+    });
+    read.collect()
+}
+
+/// Click the heading of the work that call `id` is part of, which is drawn `open`.
+fn toggle_work(t: &mut Transcript, id: &str, open: bool) {
+    let work = t.work_of(id).expect("a call by that ID");
+    t.toggle(&work, open);
+}
+
+/// Why: folding the work must not lose a choice the user made in it, whatever happens to the turn, the connection or
+/// the row around it.
 ///
-/// Spec: with no choice made, the failure and the two calls of no known kind are open once the turn is over. Closing
-/// the failed command and opening a read during the retry outlasts the turn's end and a reattach.
+/// Spec: with no choice made, the failure alone is open. The user opens the work during the retry, closes the failed
+/// command, and opens a read to its last line. All of it reads the same after the turn's end and a reattach. Closing
+/// the work leaves its heading, and opening it again brings back the same rows. In a turn with two groups, opening the
+/// first leaves the second closed, also after a reattach.
 #[test]
-fn a_choice_made_during_the_retry_outlasts_the_turn_and_a_reattach() {
+fn choices_made_during_the_retry_outlast_the_turn_a_reattach_and_the_outer_row() {
     let trace = Trace::answer(ORIGIN, false);
-    let events = trace.until(END);
-    let untouched = replayed(events.clone());
-    assert_eq!(
-        open_calls(&untouched),
-        ["cat", "review-queue", "review-build"]
-    );
+    let mut events = trace.until(END);
+    assert_eq!(open_calls(&replayed(events.clone())), ["cat"]);
+    for event in &mut events {
+        if let Event::ToolCallFinished { id, body, .. } = event
+            && id == "history.md"
+        {
+            let text = (1..=20).map(|line| format!("entry {line}\n")).collect();
+            *body = Some(vec![ToolBody::Text { text }]);
+        }
+    }
     let during = trace.until(23_000).len();
     let mut t = replayed(events[..during].to_vec());
-    assert_eq!(open_calls(&t), ["cat", "tail"], "the failure and its retry");
+    assert_eq!(open_calls(&t), ["cat"], "the failure and not its retry");
+    toggle_work(&mut t, "cat", false);
     toggle(&mut t, "cat");
     toggle(&mut t, "history.md");
+    let read = FoldKey::Tool("history.md".into());
+    t.toggle(&FoldKey::Full(Box::new(read)), false);
     for event in &events[during..] {
         t.apply(event.clone());
     }
-    let chosen = ["history.md", "review-queue", "review-build"];
-    assert_eq!(open_calls(&t), chosen);
+    assert_eq!(open_calls(&t), ["history.md"]);
+    assert_eq!(headings(&t), [format!("▾ {DONE}")]);
+    let inside = drawn(&t);
+    assert!(inside.contains(&"entry 20".to_owned()), "{inside:?}");
+    t.apply(as_snapshot(events));
+    assert_eq!(drawn(&t), inside);
+
+    toggle_work(&mut t, "cat", true);
+    let closed = drawn(&t);
+    assert_eq!(
+        closed[2..5],
+        [
+            QUESTION,
+            &format!("▸ {DONE}"),
+            &inside[inside.len() - (closed.len() - 4)],
+        ]
+    );
+    toggle_work(&mut t, "cat", false);
+    assert_eq!(drawn(&t), inside);
+
+    let trace = Trace::split(ORIGIN);
+    let mut t = Transcript::default();
+    t.apply(trace.snapshot(16_000));
+    toggle_work(&mut t, "cat", false);
+    for event in &trace.until(END)[trace.until(16_000).len()..] {
+        t.apply(event.clone());
+    }
+    let expected = ["▾ 3 reads · 1 command · 1 failed", "▸ 1 command · Turn 48s"];
+    assert_eq!(headings(&t), expected);
     t.apply(trace.snapshot(END));
-    assert_eq!(open_calls(&t), chosen);
+    assert_eq!(headings(&t), expected);
 }
 
 /// Why: a heading may only claim a time or a turn it can still prove. The two ways to lose the oldest history don't
@@ -636,7 +718,7 @@ fn a_trim_and_a_snapshot_cut_leave_different_evidence() {
     kept.apply(prompt(&"x".repeat(4_000)));
     assert_eq!(shape(&kept), "rrrTrrrrrrrrrrxTxrxoTorxTREP");
     assert_eq!(failed(&kept), Some(ToolOutcome::Failed));
-    let chosen = ["history.md", "review-queue", "review-build"];
+    let chosen = ["history.md"];
     assert_eq!(open_calls(&kept), chosen);
 
     let cut_into = |t: &mut Transcript, events: Vec<Event>, turn| {
@@ -656,7 +738,7 @@ fn a_trim_and_a_snapshot_cut_leave_different_evidence() {
     };
     let mut during = cut(running.transcript[start + 1..].to_vec(), running.turn);
     assert_eq!(failed(&during), Some(ToolOutcome::Failed));
-    assert_eq!(open_calls(&during), ["cat", "tail"]);
+    assert_eq!(open_calls(&during), ["cat"]);
     during.apply(end);
     assert_eq!(measured(&during), Some(48));
     assert_eq!(turns(&during), [None, None, None]);
@@ -665,4 +747,581 @@ fn a_trim_and_a_snapshot_cut_leave_different_evidence() {
     cut_into(&mut kept, events[start + 1..].to_vec(), None);
     assert_eq!(failed(&kept), Some(ToolOutcome::Failed));
     assert_eq!(open_calls(&kept), chosen);
+}
+
+// ---- In the view ----------------------------------------------------------------------------------------------------
+
+/// The heading while the failed command is tried again, and once the turn is over.
+const RETRY: &str = "13 reads · 2 commands · 1 failed";
+const DONE: &str = "Worked for 48s · 1 failed command";
+
+/// The example during the retry, below a reply that is taller than the pane.
+fn retry_below_a_long_reply() -> Event {
+    let mut events = vec![long_reply(100)];
+    events.extend(Trace::answer(ORIGIN, false).until(23_000));
+    as_snapshot(events)
+}
+
+impl Harness<'_> {
+    /// Click the one heading that reads `words`, and check that it stays where it is.
+    fn click_work(&mut self, words: &str) {
+        let (row, open) = self.work_row(words);
+        let states = ["collapsed", "expanded"].map(|state| format!("{words}, {state}"));
+        let before = self.row_bounds(&states[usize::from(open)]).top();
+        self.click_drawer(row);
+        assert_eq!(self.work_row(words), (row, !open));
+        let after = self.row_bounds(&states[usize::from(!open)]).top();
+        assert_eq!(after, before, "{words} stayed under the pointer");
+    }
+
+    /// The row of the heading that reads `words`, and whether its work is open.
+    fn work_row(&mut self, words: &str) -> (usize, bool) {
+        let rows = self.rows();
+        let at = rows
+            .iter()
+            .position(|row| matches!(&row.text, RowText::Work(summary) if summary.text() == words));
+        let at = at.unwrap_or_else(|| panic!("no heading reads {words}: {rows:?}"));
+        (at, rows[at].drawer.as_ref().unwrap().open)
+    }
+
+    fn at_bottom(&mut self) -> bool {
+        let (offset, max) = self.scroll();
+        offset == -max
+    }
+}
+
+/// Why: the heading is all that a closed group leaves, so somebody who can't see it needs all of it too: what it
+/// counts, that something failed, and that there is more to open (R-4J7VJ, R-R6TZG).
+///
+/// Spec: the heading is one label that reads its counts and failures and whether the work is open. It says what a
+/// click does. A click opens the work and leaves the focus in the editor. Once the turn is over the same row reads the
+/// turn's time, and it is still open.
+#[gpui::test]
+fn a_heading_names_its_state_counts_and_failures(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let trace = Trace::answer(ORIGIN, false);
+    h.attach(trace.snapshot(23_000));
+    h.choose();
+    let named = |h: &mut Harness<'_>| {
+        let rows = h.rows();
+        let work = rows
+            .iter()
+            .find(|row| matches!(row.text, RowText::Work(_)))
+            .unwrap();
+        h.exposed(&control_id(DRAWER_ID, work.drawer.as_ref().unwrap()))
+            .unwrap()
+    };
+    let label = |words: &str, state| (Some(gpui::Role::Label), Some(format!("{words}, {state}")));
+    assert_eq!(named(&mut h), label(RETRY, "collapsed"));
+    let at = h.row_bounds(&format!("{RETRY}, collapsed")).center();
+    h.rest_on(at);
+    advance(h.cx, crate::layers::HOVER_DELAY);
+    let help =
+        h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx));
+    assert_eq!(help.unwrap().text.as_ref(), WORK_HELP);
+    h.click_work(RETRY);
+    assert!(h.editor_focused());
+    assert_eq!(named(&mut h), label(RETRY, "expanded"));
+    for event in &trace.until(END)[trace.until(23_000).len()..] {
+        h.send(event.clone());
+    }
+    assert_eq!(named(&mut h), label(DONE, "expanded"));
+}
+
+/// Why: the failures are what a user must not miss, and a narrow pane at the largest text has room for little else
+/// (R-F20D9). The real text system measures them (R-VE9DD).
+///
+/// Spec: as the pane gets narrower at the largest text, the heading first says one count for several, then cuts what
+/// the work is, and only then says no more of the failures than how many. Those are in view in full at every width,
+/// down to the pane's 320 px, on one line. What follows them, such as a call that never finished, is the last to be
+/// cut. A copy has the whole heading there, and not a line of what it holds.
+#[test]
+fn a_narrow_heading_keeps_its_failures_and_copies_everything() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let trace = Trace::answer(ORIGIN, false);
+        let mut unfinished = trace.until(44_000);
+        unfinished.push(running_command("late", "make", 1));
+        unfinished.extend(trace.until(END).pop());
+        for (event, words, states) in [
+            (
+                trace.snapshot(23_000),
+                RETRY,
+                &[
+                    ("13 reads · 2 commands", "1 failed"),
+                    ("15 calls", "1 failed"),
+                    ("…", "1 failed"),
+                ][..],
+            ),
+            (
+                trace.snapshot(END),
+                DONE,
+                &[
+                    ("Worked for 48s", "1 failed command"),
+                    ("…", "1 failed command"),
+                    ("Worked for 48s", "1 failed"),
+                    ("…", "1 failed"),
+                ],
+            ),
+            (
+                as_snapshot(unfinished),
+                "Worked for 48s · 1 failed command · 1 unfinished",
+                &[
+                    ("Worked for 48s", "1 failed command"),
+                    ("…", "1 failed command"),
+                    ("Worked for 48s", "1 failed"),
+                    ("…", "1 failed"),
+                ],
+            ),
+        ] {
+            let mut app = cx.new_app();
+            let mut h = harness(&mut app);
+            h.attach(event);
+            h.minimum_pane();
+            h.cx.simulate_resize(gpui::size(px(1600.), px(560.)));
+            h.cx.update(|_, cx| text_size::step(14, cx));
+            settle(h.cx);
+            let size = h.read(|view, _| view.text_size());
+            assert_eq!(size.points(), crate::terminal::TextSize::MAX);
+            let height = h.read(|_, cx| CellMetrics::measure(size, cx).unwrap().line_height());
+            let mut seen = Vec::new();
+            for width in (32..=140).rev() {
+                h.pane.update(h.cx, |pane, cx| {
+                    pane.width = px(width as f32 * 10.);
+                    cx.notify();
+                });
+                settle(h.cx);
+                let frame = test_support::frame(h.cx);
+                let bounds = frame
+                    .iter()
+                    .find(|node| node.label.as_deref() == Some(&format!("{words}, collapsed")))
+                    .expect("the whole heading is named")
+                    .bounds;
+                assert!(bounds.size.height < height * 2., "{width}: {bounds:?}");
+                let texts: Vec<_> = frame
+                    .iter()
+                    .flat_map(|node| &node.texts)
+                    .filter(|text| bounds.contains(&text.bounds.center()))
+                    .collect();
+                let failed = texts
+                    .iter()
+                    .find(|text| text.text.contains("failed"))
+                    .unwrap_or_else(|| panic!("{width}: {texts:?}"));
+                assert!(
+                    failed.visible_bounds.size.width + px(0.5) >= failed.bounds.size.width,
+                    "{width}: {failed:?}"
+                );
+                // What is left beside the disclosure mark, the dots and the failures.
+                let name = texts
+                    .iter()
+                    .find(|text| {
+                        let text = text.text.trim();
+                        text != "▸" && !text.starts_with('·') && !text.contains("failed")
+                    })
+                    .unwrap_or_else(|| panic!("{width}: {texts:?}"));
+                let name = if name.text.ends_with('…') {
+                    "…"
+                } else {
+                    &name.text
+                };
+                let state = (name.to_owned(), failed.text.to_string());
+                if seen.last() != Some(&state) {
+                    seen.push(state);
+                }
+            }
+            let expected: Vec<_> = states
+                .iter()
+                .map(|(name, failed)| ((*name).to_owned(), (*failed).to_owned()))
+                .collect();
+            assert_eq!(seen, expected);
+            let heading = format!("{words}, collapsed");
+            let view = test_support::bounds(h.cx, super::super::view::TRANSCRIPT_ID);
+            let above = view.top() - h.row_bounds(&heading).top();
+            h.wheel(f32::from(above));
+            settle(h.cx);
+            let from = h.row_bounds(&heading).center();
+            super::drag_rows(&mut h, from, from + gpui::point(px(40.), px(0.)));
+            assert_eq!(h.clipboard_text().as_deref(), Some(words));
+            app.quit();
+        }
+    });
+}
+
+/// Why: closing a group takes rows away, so what was above can move under a pointer that never did, and the second
+/// click of a double-click would then open a link nobody aimed at (R-NFHM0, R-Z6HX9).
+///
+/// Spec: with open work of 40 reads at the end of a transcript of links, closing the work, or the group of reads in
+/// it, puts a link under the pointer. It isn't hovered, and a click there opens nothing. Once the pointer moves it is a
+/// link like any other.
+#[gpui::test]
+fn toggling_a_group_holds_back_the_link_it_moves(cx: &mut TestAppContext) {
+    for inner in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let links = (1..=100).map(|n| format!("https://example.com/{n}\n"));
+        let mut events = vec![Event::AssistantTextDelta {
+            observed_at_ms: None,
+            text: links.collect(),
+        }];
+        for n in 0..40 {
+            let id = format!("r{n}");
+            events.extend([running_read(&id), read_finished(&id)]);
+        }
+        h.attach(snapshot(events, None, vec![]));
+        h.open_work();
+        let (work, _) = h.work_row("40 reads");
+        h.click_drawer(work + 1);
+        let name = ["40 reads, expanded", "40 reads"][usize::from(inner)];
+        let view = test_support::bounds(h.cx, super::super::view::TRANSCRIPT_ID);
+        let up = view.top() - h.row_bounds(name).top();
+        h.wheel(f32::from(up));
+        settle(h.cx);
+        let head = h.row_bounds(name);
+        let at = gpui::point(view.left() + px(80.), head.center().y);
+        h.rest_on(at);
+        h.click_at(at);
+        assert!(
+            !h.rows()[work + usize::from(inner)]
+                .drawer
+                .as_ref()
+                .unwrap()
+                .open
+        );
+        let under = h.read(|view, _| (0..100).find(|&row| view.links.on_link(row, at)));
+        let under = under.expect("the premise: a link moved under the pointer");
+        assert!(!h.points_at(under));
+        h.click_at(at);
+        assert_eq!(h.cx.opened_url(), None, "inner: {inner}");
+        let moved = at + gpui::point(px(2.), px(0.));
+        h.rest_on(moved);
+        assert!(h.points_at(under));
+        h.click_at(moved);
+        assert!(h.cx.opened_url().is_some());
+        app.quit();
+    }
+}
+
+/// Why: a user opens the work to read it, and the next output would scroll it out of sight while they do. It has to
+/// stay until they say that they want to see the newest rows, and saying so must not close it (R-Q76YA).
+///
+/// Spec: at the bottom of a long transcript, opening the work leaves its heading where it is. Output that arrives then
+/// moves nothing and is counted. End in the transcript, the pill, a prompt, `/clear` and a scroll down to the bottom
+/// each bring back the newest rows and keep them in view from then on, with the work still open. The pill covers part
+/// of the open heading here, so a click on it must not reach the heading too.
+#[gpui::test]
+fn opening_work_stops_following_until_the_user_goes_to_the_newest_rows(cx: &mut TestAppContext) {
+    type Act = fn(&mut Harness<'_>);
+    let acts: [(&str, Act); 5] = [
+        // The pill is a stop of its own between the editor and the transcript.
+        ("End", |h| keys(h.cx, "shift-tab shift-tab end")),
+        ("the pill", |h| click(h.cx, NEW_LINES_ID)),
+        ("a prompt", |h| h.submit("next")),
+        ("/clear", |h| h.submit("/clear")),
+        ("a scroll", |h| h.wheel(-100_000.)),
+    ];
+    for (name, act) in acts {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(retry_below_a_long_reply());
+        h.choose();
+        assert!(h.at_bottom(), "the premise: it follows");
+        h.click_work(RETRY);
+        let (offset, _) = h.scroll();
+        h.send(long_reply(60));
+        assert_eq!(h.scroll().0, offset, "{name}");
+        assert_eq!(h.pill().as_deref(), Some("↓ 60 new lines"), "{name}");
+        act(&mut h);
+        settle(h.cx);
+        assert!(h.at_bottom(), "{name}");
+        assert_eq!(h.pill(), None, "{name}");
+        h.send(three_line_notice());
+        assert!(h.at_bottom(), "{name} follows again");
+        assert_eq!(h.pill(), None, "{name}");
+        assert!(h.work_row(RETRY).1, "{name} leaves the work open");
+        app.quit();
+    }
+}
+
+/// Why: End in the prompt goes to the end of its line. Someone who writes while they read the work must not lose their
+/// place for it. In the transcript it asks for the newest rows, also when they are all in view already and nothing
+/// moves (R-Q76YA).
+///
+/// Spec: with open work in a transcript that fits the pane, End in the editor changes nothing: a long reply after it
+/// stays below and is counted. End on the transcript's stop makes the view follow such a reply.
+#[gpui::test]
+fn end_in_the_editor_leaves_the_reader_in_the_work(cx: &mut TestAppContext) {
+    for (press, follows) in [("end", false), ("shift-tab end", true)] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(Trace::answer(ORIGIN, false).snapshot(23_000));
+        h.choose();
+        h.click_work(RETRY);
+        assert_eq!(h.scroll().1, px(0.), "the premise: all of it fits");
+        assert!(h.editor_focused());
+        keys(h.cx, press);
+        h.send(long_reply(100));
+        assert!(h.scroll().1 > px(0.), "the premise: it no longer fits");
+        assert_eq!(h.at_bottom(), follows, "{press}");
+        let pill = (!follows).then_some("↓ 100 new lines");
+        assert_eq!(h.pill().as_deref(), pill, "{press}");
+        app.quit();
+    }
+}
+
+/// Why: following stops for the work the user reads. Once they close it, or it is gone, a view that shows the newest
+/// row has to keep showing it as it always did (R-Q76YA).
+///
+/// Spec: in a transcript that fits the pane, a long reply is followed after the user closes the work they opened, and
+/// after a reattach whose snapshot no longer has any of it.
+#[gpui::test]
+fn closing_or_losing_the_work_brings_back_the_bottom_rule(cx: &mut TestAppContext) {
+    for closed in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(Trace::answer(ORIGIN, false).snapshot(23_000));
+        h.click_work(RETRY);
+        assert!(h.read(|view, _| view.transcript().inspecting()));
+        if closed {
+            h.click_work(RETRY);
+        } else {
+            h.fake().drop_proven_link();
+            settle(h.cx);
+            h.attach(snapshot(vec![prompt("Something else")], None, vec![]));
+        }
+        assert!(!h.read(|view, _| view.transcript().inspecting()));
+        h.send(long_reply(100));
+        assert!(h.scroll().1 > px(0.), "the premise: it no longer fits");
+        assert!(h.at_bottom(), "closed: {closed}");
+        assert_eq!(h.pill(), None);
+        app.quit();
+    }
+}
+
+/// Why: a pill over rows the user can see is noise, and one that then keeps counting them is wrong (R-Q76YA). The view
+/// asks for a second frame when the rows turn out not to be in sight. If it ever asks when they are, it redraws
+/// forever, and this test hangs instead of failing.
+///
+/// Spec: with open work in a transcript that fits the pane, three lines that arrive below it and fit too draw no pill.
+/// A long reply after them does, and counts its own rows alone.
+#[gpui::test]
+fn output_in_sight_below_open_work_is_not_new(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(Trace::answer(ORIGIN, false).snapshot(23_000));
+    h.click_work(RETRY);
+    h.send(three_line_notice());
+    assert_eq!(h.scroll().1, px(0.), "the premise: all of it fits");
+    assert_eq!(h.pill(), None);
+    h.send(long_reply(100));
+    assert_eq!(h.scroll().0, px(0.));
+    assert_eq!(h.pill().as_deref(), Some("↓ 100 new lines"));
+}
+
+/// Why: a user opens running work to copy an error out of it, and the agent doesn't wait for them. Each call it starts
+/// rewords the heading above the rows they are selecting, which moves none of them (R-NZ6AQ).
+///
+/// Spec: in open work, a drag over the failed command's output copies it although a call starts before the button is
+/// released. More calls leave it selected. Closing the work doesn't.
+#[gpui::test]
+fn a_selection_in_open_work_outlasts_the_calls_that_reword_its_heading(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(Trace::answer(ORIGIN, false).snapshot(23_000));
+    h.choose();
+    h.click_work(RETRY);
+    let count = |h: &mut Harness<'_>| h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    let from = h.row_bounds("cat: latest.log: No such file or directory");
+    let from = from.center();
+    let to = from + gpui::point(px(40.), px(0.));
+    h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    h.send(running_read("another"));
+    h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    let copied = h.clipboard_text().unwrap();
+    assert!(copied.contains("No such file or directory"), "{copied:?}");
+    h.send(running_command("make", "make", 1));
+    let (heading, _) = h.work_row("14 reads · 3 commands · 1 failed");
+    let writes = count(&mut h);
+    h.copy_key();
+    assert_eq!(count(&mut h), writes + 1);
+    assert_eq!(h.clipboard_text().as_ref(), Some(&copied));
+    h.click_drawer(heading);
+    let writes = count(&mut h);
+    h.copy_key();
+    assert_eq!(count(&mut h), writes);
+}
+
+/// Why: what a heading says can change long after its first call, and then it is no longer the text the user selected
+/// (R-9AFFA, R-NZ6AQ). It also isn't new output.
+///
+/// Spec: a selection from a closed heading to a later row goes when a call in the work fails after the next prompt, and
+/// when the turn ends. The heading then says so. No row is added and no pill shows.
+#[gpui::test]
+fn a_late_failure_changes_the_heading_and_drops_its_selection(cx: &mut TestAppContext) {
+    let late = vec![
+        running_command("c1", "make", 2),
+        prompt("Go on"),
+        long_reply(1),
+    ];
+    let trace = Trace::answer(ORIGIN, false);
+    let ends = trace.until(END).pop().unwrap();
+    for (before, words, last, event, after) in [
+        (
+            snapshot(late, None, vec![]),
+            "1 command",
+            "line 1",
+            call_failed("c1"),
+            "1 command · 1 failed",
+        ),
+        (
+            trace.snapshot(END - 1),
+            "15 reads · 4 commands · 2 tool calls · 1 failed",
+            "The queue entry is out of date. The latest build has all checks passing.",
+            ends,
+            DONE,
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(before);
+        h.choose();
+        let rows = h.rows().len();
+        h.drag_rows(&format!("{words}, collapsed"), last);
+        let copied = h.clipboard_text().unwrap();
+        assert!(copied.starts_with(&format!("{words}\n")), "{copied:?}");
+        let count =
+            |h: &mut Harness<'_>| h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+        let writes = count(&mut h);
+        h.copy_key();
+        assert_ne!(count(&mut h), writes, "the premise: it is still selected");
+        let writes = count(&mut h);
+        h.send(event);
+        assert!(!h.work_row(after).1);
+        assert_eq!(h.rows().len(), rows);
+        assert_eq!(h.pill(), None);
+        h.copy_key();
+        assert_eq!(count(&mut h), writes);
+        app.quit();
+    }
+}
+
+/// Why: a user who scrolled up during a long turn must neither be moved nor be told of new lines each time the heading
+/// far below them counts another call (R-Q76YA). The heading is one row however much is in it.
+///
+/// Spec: scrolled up above the closed work of a running turn, the rest of that turn's work, 31 calls and thoughts in
+/// all, moves nothing and draws no pill. The answer's two rows are the first new lines, and the turn's end adds none.
+#[gpui::test]
+fn live_work_below_a_scrolled_up_reader_is_never_new_output(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(retry_below_a_long_reply());
+    h.choose();
+    keys(h.cx, "shift-pageup");
+    let (offset, _) = h.scroll();
+    let seen = h.first_line_seen();
+    let trace = Trace::answer(ORIGIN, false);
+    let rest = &trace.until(END)[trace.until(23_000).len()..];
+    let answer = rest
+        .iter()
+        .position(|event| matches!(event, Event::AssistantTextDelta { .. }))
+        .unwrap();
+    let (work, answer) = rest.split_at(answer);
+    for event in work {
+        h.send(event.clone());
+        assert_eq!(h.scroll().0, offset);
+        assert_eq!(h.pill(), None);
+    }
+    for event in answer {
+        h.send(event.clone());
+    }
+    assert_eq!(h.first_line_seen(), seen);
+    let rows = h.rows();
+    let (heading, _) = h.work_row(DONE);
+    let new = rows.len() - heading - 1;
+    assert_eq!(h.pill(), Some(format!("↓ {new} new lines")));
+}
+
+/// Why: a long turn trims its oldest items while the user reads its work, has half a sentence in the editor and is
+/// asked for permission. Losing the work they read must not touch any of the rest (R-N40W8, R-9AFFA).
+///
+/// Spec: with the work open, a draft and a dictation in progress, a trim that takes all of the work keeps the draft,
+/// the dictation and the request with its details, and an answer still goes to that request. The heading that is left
+/// is a closed one for what came after.
+#[gpui::test]
+fn a_trim_of_open_work_leaves_the_draft_and_the_request_alone(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(Trace::answer(ORIGIN, false).snapshot(23_000));
+    h.choose();
+    h.type_in("then also");
+    h.click_work(RETRY);
+    h.send(Event::PermissionRequested(permission(ORIGIN + 23_000)));
+    h.present();
+    h.show_recording(Recording::HandsFree);
+    let asked = h.painted().1;
+    let asked = asked.iter().filter(|name| name.contains("events.log"));
+    let asked = asked.count();
+    // The first thought still joins the open work, so it takes enough of them to push that one out as well.
+    for n in 0..12 {
+        h.send(heavy_thought(n));
+        h.send(tagged_reply(n));
+    }
+    assert!(h.read(|view, _| view.transcript().work_of("cat").is_none()));
+    assert!(!h.read(|view, _| view.transcript().inspecting()));
+    let details = h.painted().1;
+    let details = details.iter().filter(|name| name.contains("events.log"));
+    // The open work named the command once itself, as the call it is about.
+    assert_eq!(details.count(), asked - 1);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("then also")
+    );
+    assert!(h.has_element("voice-elapsed"));
+    advance(h.cx, ASK_GUARD);
+    h.click_option(0);
+    assert_eq!(h.sent(), [answered("events", "o-once")]);
+}
+
+/// Why: a table keeps its own place sideways and its heading in view, by row (R-PW8TS). Rows that appear below it when
+/// the user opens the work must not reset either.
+///
+/// Spec: with a wide table panned and scrolled until its heading is pinned, opening the work below it leaves the
+/// heading pinned at the same place and the cells where they were.
+#[gpui::test]
+fn opening_work_leaves_a_panned_table_and_its_pinned_heading_alone(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let columns = |cell: &dyn Fn(usize) -> String| {
+        let cells: Vec<String> = (0..14).map(cell).collect();
+        format!("| {} |\n", cells.join(" | "))
+    };
+    let mut table = columns(&|n| format!("Title {n}")) + &columns(&|_| "---".into());
+    for row in 0..30 {
+        table += &columns(&|n| format!("cell{row}x{n}"));
+    }
+    let mut events = vec![Event::AssistantTextDelta {
+        observed_at_ms: None,
+        text: table,
+    }];
+    events.extend(Trace::answer(ORIGIN, false).until(23_000));
+    h.attach(as_snapshot(events));
+    let place = |h: &mut Harness<'_>, name: &str| {
+        let nodes = test_support::frame(h.cx);
+        let node = nodes
+            .iter()
+            .find(|node| node.label.as_deref() == Some(name));
+        node.unwrap_or_else(|| panic!("nothing is named {name:?}"))
+            .bounds
+    };
+    let cell = "Title 5: cell25x5";
+    let before = place(&mut h, cell).left();
+    let over = place(&mut h, cell).center();
+    h.cx.simulate_event(gpui::ScrollEvent {
+        position: over,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(-60.), px(0.))),
+        ..Default::default()
+    });
+    settle(h.cx);
+    let view = test_support::bounds(h.cx, super::super::view::TRANSCRIPT_ID);
+    let (cells, heading) = (place(&mut h, cell), place(&mut h, "Title 5"));
+    assert!(cells.left() < before, "the premise: it is panned");
+    assert_eq!(heading.top(), view.top(), "the premise: it is pinned");
+    h.click_work(RETRY);
+    assert_eq!(place(&mut h, cell), cells);
+    assert_eq!(place(&mut h, "Title 5"), heading);
 }

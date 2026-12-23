@@ -44,13 +44,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   real pane to the frozen scenes and exercise the live probe shapes with fixtures. Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-antigravity-questions.md`.
 
-- **Fold routine work into one expandable row in the Farhelm interface.** Implement the
-  [work group plan](efforts/direct-agent-experience.md#compact-work-groups) for Antigravity. Match the
-  [approved interactive reference](https://snippets.scode.org/s/farhelm-work-groups/) through submission, retry,
-  inspection and completion. Keep answers and anything needing attention visible. Compare the real pane with the
-  reference at both widths, including after reattachment. Effort: `efforts/direct-agent-experience.md`. Plan:
-  `plans/queue/direct-agent-compact-work-groups.md`.
-
 - **Move total turn time next to the pinned working indicator.** Show `Working (1m 5s)` in the Farhelm interface. Add
   the current tool's elapsed time beside its title after five seconds. No breakdown or new hover. Follow the
   [timing plan](efforts/direct-agent-experience.md#elapsed-time-beside-the-spinner). Effort:
