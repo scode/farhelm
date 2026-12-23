@@ -5857,24 +5857,24 @@ fn native_key(key: &str) -> gpui::NativeKey {
 /// `simulate_event`, which cannot say whether the key reached the editor. GPUI's test window types text only for the
 /// keystrokes it simulates itself, so a test of a key-down sent here reads the result rather than the draft.
 fn keyboard(h: &mut Harness<'_>, key: &'static str, held: bool) -> bool {
+    let event = keyboard_event(key, held);
+    let result = h.cx.update(|window, cx| window.dispatch_event(event, cx));
+    settle(h.cx);
+    result.propagate
+}
+
+/// The key-down [`keyboard`] sends, for a test that has to dispatch it in the same update as something else.
+fn keyboard_event(key: &'static str, held: bool) -> gpui::PlatformInput {
     let keystroke = match gpui::Keystroke::parse(key) {
         Ok(keystroke) => keystroke.with_simulated_ime(),
         Err(error) => panic!("{key} is not a keystroke: {error}"),
     };
-    let native = native_key(&keystroke.key);
-    let result = h.cx.update(|window, cx| {
-        window.dispatch_event(
-            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
-                native_key: Some(native),
-                keystroke,
-                is_held: held,
-                prefer_character_input: false,
-            }),
-            cx,
-        )
-    });
-    settle(h.cx);
-    result.propagate
+    gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+        native_key: Some(native_key(&keystroke.key)),
+        keystroke,
+        is_held: held,
+        prefer_character_input: false,
+    })
 }
 
 /// Why: the guard and the empty-editor rule both pass for a key held since before something else emptied the editor.
@@ -6336,6 +6336,8 @@ enum Cover {
     PinnedInactive,
     /// A shell tab in front. Parking the session hides the surface through the same call.
     Tab,
+    /// An agent approval card waiting for the user, which takes no focus (R-GF2M4).
+    ApprovalCard,
 }
 
 impl Harness<'_> {
@@ -6393,9 +6395,31 @@ impl Harness<'_> {
                     h.choose();
                 })
             }
+            // Only the pushed state, with no approval region installed to draw the card: a waiting card covers the bar
+            // wherever it is drawn, so the state alone has to do it.
+            Cover::ApprovalCard => {
+                self.approvals(&["card"], &[]);
+                Box::new(|h| h.approvals(&[], &["card"]))
+            }
         };
         self.present();
         uncover
+    }
+
+    /// The helm pushes that the approval requests named `waiting` wait and those named `gone` no longer do. The harness
+    /// must have been made with an approvals collection ([`harness_with`]). Shows no frame.
+    fn approvals(&mut self, waiting: &[&str], gone: &[&str]) {
+        use crate::approvals::region_tests::{push, stop};
+        let cards: Vec<_> = waiting.iter().map(|id| stop(id, "build-box")).collect();
+        push(&mut self.helm, &cards, gone);
+        settle(self.cx);
+    }
+
+    /// Whether the waiting request's answer at `index` counts as read ([`DirectAgentView::option_presented`]).
+    fn option_read(&mut self, index: usize) -> bool {
+        let view = self.view.clone();
+        self.cx
+            .update(|window, cx| view.read(cx).option_presented(index, window))
     }
 
     /// With an answerable request back in view and no frame shown since, `key` must do nothing until a whole
@@ -6449,8 +6473,9 @@ fn open_empty_dialog(window: &mut Window, cx: &mut gpui::App) -> crate::layers::
 /// A request that arrives while covered waits there for longer than the guard. `y` must still wait out a whole guard
 /// from the frame that first shows it uncovered.
 fn a_cover_restarts_the_guard(cx: &mut TestAppContext, cover: Cover) {
+    use crate::approvals::region_tests::waiting;
     let mut app = cx.new_app();
-    let mut h = harness(&mut app);
+    let mut h = harness_with(&mut app, vec![waiting(&[])]);
     h.attach(snapshot(
         Vec::new(),
         turn_one(),
@@ -6466,7 +6491,7 @@ fn a_cover_restarts_the_guard(cx: &mut TestAppContext, cover: Cover) {
     app.quit();
 
     let mut app = cx.new_app();
-    let mut h = harness(&mut app);
+    let mut h = harness_with(&mut app, vec![waiting(&[])]);
     h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
     h.choose();
     let uncover = h.cover(cover);
@@ -6580,6 +6605,319 @@ fn the_guard_starts_over_when_the_reconnect_card_goes(cx: &mut TestAppContext) {
     settle(h.cx);
     assert!(h.read(|view, _| view.is_live() && !view.reconnecting()));
     h.answers_only_after_a_new_guard("enter", "o-always");
+}
+
+/// Why: an agent's request to Farhelm puts an approval card over the top of the session without taking focus, so the
+/// editor under it still gets the user's keys. The card could hide the ask bar while the guard ran out underneath, and
+/// the next Enter or `y` approved a request the user could not see (R-N40W8, R-K1HWE).
+///
+/// Spec: [`a_cover_restarts_the_guard`], for a waiting approval card. Then with a second card arriving and the first one
+/// going, the bar still takes no answer however long the user waits, and the guard starts only once the second is gone
+/// too. The cards are clear of the bar in this pane, which changes nothing: any waiting card covers it (R-WSGMQ).
+#[gpui::test]
+fn the_guard_starts_over_when_an_approval_card_goes(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    a_cover_restarts_the_guard(cx, Cover::ApprovalCard);
+
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    h.cx.update(crate::approvals::region::install);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    keyboard(&mut h, "down", false);
+    h.approvals(&["first"], &[]);
+    h.approvals(&["first", "second"], &[]);
+    h.approvals(&["second"], &["first"]);
+    h.present();
+    let card = test_support::bounds(h.cx, "approval-region");
+    assert!(
+        !card.intersects(&test_support::bounds(h.cx, ASK_BAR_ID)),
+        "the premise: the card {card:?} is clear of the bar"
+    );
+    advance(h.cx, ASK_GUARD * 2);
+    keyboard(&mut h, "enter", false);
+    h.click_option(0);
+    assert!(h.sent().is_empty(), "the second card still waits");
+    h.choose();
+    h.approvals(&[], &["second"]);
+    h.answers_only_after_a_new_guard("enter", "o-always");
+}
+
+/// Why: a card can be answered from another window, or expire, before this one draws again. No draw then sees the bar
+/// covered, and the next would find its old guard spent, so the store's change itself has to disarm the bar (R-K1HWE).
+///
+/// Spec: with a request past its guard, an approval card arrives and goes while the surface isn't drawn. Its answers no
+/// longer count as read then, before any draw. `y` must wait out a whole new guard from the next frame shown, and then
+/// answers.
+#[gpui::test]
+fn an_approval_card_that_comes_and_goes_without_a_redraw_still_restarts_the_guard(
+    cx: &mut TestAppContext,
+) {
+    use crate::approvals::region_tests::waiting;
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    advance(h.cx, ASK_GUARD);
+    // Out of the drawn tree without `tab_hidden`, which would disarm the bar itself. GPUI's test window draws whenever
+    // a view asks for it, so this is what stands in for changes that arrive between two frames.
+    h.show(false);
+    assert!(
+        h.option_read(0),
+        "the premise: the answer was shown before the card"
+    );
+    h.approvals(&["card"], &[]);
+    h.approvals(&[], &["card"]);
+    assert!(!h.option_read(0), "the card's coming and going ends that");
+    h.show(true);
+    h.choose();
+    h.answers_only_after_a_new_guard("y", "o-once");
+}
+
+/// Why: GPUI keeps a press until its release, however long the button is held. A press on an answer that a card then
+/// interrupted must not go through once the card is gone and the new guard has passed, since the user began it before
+/// the bar was covered (R-N40W8, R-K1HWE).
+///
+/// Spec: the pointer goes down on the first answer of a request past its guard. An approval card arrives and goes, the
+/// bar is shown again and a whole guard passes. Releasing over the same answer then sends nothing, and a new click
+/// answers. Without a card, the same press held just as long answers on release.
+#[gpui::test]
+fn an_approval_card_cancels_a_press_on_an_answer(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    for covered in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = harness_with(&mut app, vec![waiting(&[])]);
+        h.attach(snapshot(
+            Vec::new(),
+            turn_one(),
+            vec![three_way_ask("r1", None)],
+        ));
+        advance(h.cx, ASK_GUARD);
+        let at = option_node(&test_support::frame(h.cx), 0).bounds.center();
+        h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        if covered {
+            h.approvals(&["card"], &[]);
+            h.approvals(&[], &["card"]);
+        }
+        h.present();
+        advance(h.cx, ASK_GUARD);
+        assert!(
+            option_node(&test_support::frame(h.cx), 0)
+                .bounds
+                .contains(&at),
+            "the premise: the pointer is still over the same answer"
+        );
+        h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        if covered {
+            assert!(h.sent().is_empty(), "the press began before the card");
+            h.click_option(0);
+        }
+        assert_eq!(h.sent(), [answered("r1", "o-once")]);
+        app.quit();
+    }
+}
+
+/// A card reaches the store in the update now running, before the view hears of it or anything draws. A pushed change
+/// through the fake helm settles both first.
+fn approval_card_arrives_now(cx: &mut gpui::App) {
+    use crate::approvals::region_tests::{stop, waiting};
+    use farhelm_helm_client::collections::decode_changes;
+    use farhelm_proto::approvals::PendingApproval;
+    use farhelm_proto::ui_channel::{Collection, CollectionChanges};
+    let changes = decode_changes(CollectionChanges {
+        collection: Collection::Approvals,
+        meta: test_support::meta(&["card"]),
+        upsert: waiting(&[stop("card", "build-box")]).entries,
+        remove: Vec::new(),
+    })
+    .expect("the approval decodes");
+    let store = crate::session::current_store(cx).expect("a UI session is open");
+    store.update(cx, |store, cx| store.apply(&changes, cx));
+    assert!(
+        store
+            .read(cx)
+            .collections()
+            .get::<PendingApproval>("card")
+            .is_some()
+    );
+}
+
+/// Why: a key or click can already be queued when a card arrives, and reaches the bar before the view is told and before
+/// any frame shows the card. The check at the press has to read the store itself (R-K1HWE, R-TS3VJ).
+///
+/// Spec: with a request past its guard, `y` and a click on its first answer send nothing when an approval card enters
+/// the store in the same update, just before them. Without the card each answers.
+#[gpui::test]
+fn a_click_or_key_on_the_frame_before_an_approval_card_draws_answers_nothing(
+    cx: &mut TestAppContext,
+) {
+    use crate::approvals::region_tests::waiting;
+    for (card, click) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut app = cx.new_app();
+        let mut h = harness_with(&mut app, vec![waiting(&[])]);
+        h.attach(snapshot(
+            Vec::new(),
+            turn_one(),
+            vec![three_way_ask("r1", None)],
+        ));
+        h.choose();
+        advance(h.cx, ASK_GUARD);
+        let at = option_node(&test_support::frame(h.cx), 0).bounds.center();
+        h.cx.update(|window, cx| {
+            if card {
+                approval_card_arrives_now(cx);
+            }
+            if click {
+                test_support::click_before_redraw(at, window, cx);
+            } else {
+                window.dispatch_event(keyboard_event("y", false), cx);
+            }
+        });
+        settle(h.cx);
+        let expected = if card {
+            Vec::new()
+        } else {
+            vec![answered("r1", "o-once")]
+        };
+        assert_eq!(h.sent(), expected, "card {card}, click {click}");
+        app.quit();
+    }
+}
+
+/// Why: an answer counts as read only once a frame showed it whole and uncovered, and a frame from before a card came
+/// is no evidence for after it (R-N40W8, R-K1HWE). The guard starts over in the same frames and refuses the same
+/// clicks, so the clicks alone would pass with this check gone. The test asks the view what counts as read too.
+///
+/// Spec: in a pane too short for all the answers, the last one is scrolled into view, shown, and past the guard, and
+/// counts as read. With an approval card waiting it doesn't, however many frames are shown. Once the card goes, the
+/// answer is still in view, so the scroll position was kept, but it counts as read only when the uncovered bar has been
+/// shown, not when it is drawn. A click on it sends nothing until then, nor inside the guard after it, and then answers.
+#[test]
+fn an_approval_card_resets_per_option_visibility() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        use crate::approvals::region_tests::waiting;
+        let mut h = harness_with(cx, vec![waiting(&[])]);
+        h.attach(snapshot(Vec::new(), turn_one(), vec![overflowing_ask()]));
+        h.choose();
+        h.minimum_pane();
+        h.wheel_answers(-10_000.);
+        advance(h.cx, ASK_GUARD);
+        assert!(h.option_read(23), "the premise: the last answer was shown");
+        let uncover = h.cover(Cover::ApprovalCard);
+        advance(h.cx, ASK_GUARD * 2);
+        h.present();
+        assert!(!h.option_read(23), "a frame drawn covered shows no answer");
+        uncover(&mut h);
+        let nodes = test_support::frame(h.cx);
+        let last = option_node(&nodes, 23);
+        assert_eq!(
+            last.bounds, last.visible_bounds,
+            "the scroll position stays"
+        );
+        let at = last.bounds.center();
+        let click = |h: &mut Harness<'_>| {
+            h.cx.update(|window, cx| test_support::click_before_redraw(at, window, cx));
+            settle(h.cx);
+        };
+        advance(h.cx, ASK_GUARD * 2);
+        click(&mut h);
+        assert!(h.sent().is_empty(), "drawn, not yet shown");
+        assert!(!h.option_read(23), "drawn, not yet shown");
+        test_support::show_next_frame(h.cx);
+        assert!(h.option_read(23), "shown uncovered");
+        click(&mut h);
+        assert!(h.sent().is_empty(), "inside the new guard");
+        advance(h.cx, ASK_GUARD);
+        click(&mut h);
+        assert_eq!(h.sent(), [answered("r1", "extra-23")]);
+    });
+}
+
+/// Why: a waiting card usually leaves the ask bar in plain sight and the editor focused, for as long as the user takes
+/// over the card. A bar that still offered its keys and buttons then would look broken, and the keys it named would type
+/// into the editor or walk the prompt history instead (R-K1HWE).
+///
+/// Spec: with a request past its guard, the bar draws its line of keys and its answers take a press. While an approval
+/// card waits the line of keys draws no text and the answers take no press, and the line and the editor under it keep
+/// their places. Once the card goes the bar is as it was.
+#[gpui::test]
+fn the_ask_bar_offers_no_answers_while_an_approval_card_waits(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    use crate::session_list::tests::texts_within;
+
+    /// What the bar offers and where: the painted line of keys, whether the first answer takes a press, and the bounds
+    /// of the line and the editor.
+    fn offered(h: &mut Harness<'_>) -> (String, bool, [gpui::Bounds<gpui::Pixels>; 2]) {
+        let nodes = test_support::frame(h.cx);
+        let keys = texts_within(&nodes, super::view::ASK_KEYS_ID)
+            .into_iter()
+            .map(|text| text.text.to_string())
+            .collect();
+        (
+            keys,
+            option_node(&nodes, 0).flags.click,
+            [
+                node_bounds(&nodes, super::view::ASK_KEYS_ID),
+                node_bounds(&nodes, COMPOSER_ID),
+            ],
+        )
+    }
+
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    h.present();
+    let before = offered(&mut h);
+    assert!(
+        before.0.contains("y allow") && before.1,
+        "the premise: the bar offers its answers: {before:?}"
+    );
+    let uncover = h.cover(Cover::ApprovalCard);
+    assert_eq!(offered(&mut h), (String::new(), false, before.2));
+    uncover(&mut h);
+    h.present();
+    assert_eq!(offered(&mut h), before);
+}
+
+/// Why: the notice that an approval was answered too late stands where the cards do and stays until it is dismissed. It
+/// asks nothing, so counting it would leave the ask bar dead for as long as the user ignores it (R-K1HWE).
+///
+/// Spec: with a request past its guard and no approval waiting, the notice is posted and shown. `y` answers at once.
+#[gpui::test]
+fn a_late_answer_notice_alone_leaves_the_guard_alone(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    h.cx.update(crate::approvals::region::install);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    h.cx.update(|_, cx| {
+        crate::notices::post(crate::notices::Notice::LateAnswer { always: false }, cx);
+    });
+    h.present();
+    assert!(
+        h.has_element("approval-late"),
+        "the premise: the notice is drawn"
+    );
+    keyboard(&mut h, "y", false);
+    assert_eq!(h.sent(), [answered("r1", "o-once")]);
 }
 
 /// Why: a click goes to the controls of the last frame drawn, so one can land on an answer after a dialog opened or the

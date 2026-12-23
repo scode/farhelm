@@ -28,10 +28,6 @@ consequences.
   Stop and suspend question confirms the reworded one, for example one that now also ends shell tabs; only code comments
   accept this.
 
-- [`trailing-approval-card-covers-permission-ask.md`](trailing-approval-card-covers-permission-ask.md) — `ask_uncovered`
-  (`direct_agent/view.rs:3934`) ignores Farhelm's approval cards, so Enter or `y` can approve an agent's request hidden
-  behind a tall card; `R-N40W8`'s list of covers omits the cards (overlap computed from layout constants, not observed).
-
 - [`trailing-permission-option-off-window-counts-shown.md`](trailing-permission-option-off-window-counts-shown.md) —
   `RenderedAsk::whole` (`direct_agent/view.rs:1410`) compares an option only with its list, so with a wide sidebar in a
   small window a key can approve a request whose answers are outside the window (older than the range; elevated from

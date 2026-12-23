@@ -550,5 +550,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the prompt, since a Restart can lose the row that would show the old run got it. This supersedes the 2026-12-22 entry
   on `Sending`, which rested on a refusal that names no prompt: an unrelated warning no longer ends it. Source: plan
   `direct-agent-prompt-ids`.
+- 2026-12-23 (R-K1HWE): the maintainer chose that a waiting agent approval card covers the ask bar wherever the card is
+  drawn, and that a standalone `Notice::LateAnswer` does not (R-N40W8, R-WSGMQ). The bar reads the pushed approvals
+  rather than the approval region's bounds, which would have tied this view to the region's layout and still missed a
+  key pressed before the card's first frame. Source: the planning questions page of the `approval-cards-cover-ask-bar`
+  plan.
 
 retired: R-89Q4W
