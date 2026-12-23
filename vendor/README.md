@@ -1327,7 +1327,6 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | `zoomed-open`            | gpui 45 / 1, gpui_platform_macos 15 / 5                                                   | Restore maximized Mac windows before they appear            |
 | `reduce-motion-observer` | gpui 54 / 0                                                                               | Notify animation drivers when the motion preference changes |
 | `label-value`            | gpui 84 / 0                                                                               | Give a plain label its name as the text screen readers read |
-| `frame-source`           | gpui_platform_macos 12 / 7                                                                | Keep the shared frame timer on macOS 14 and later           |
 
 Each layer was checked against the 0.3.0 source before it was ported, and only what 0.3.0 still lacks is here.
 `capture-alpha` was not carried over. It made screenshot capture use the surface's premultiplied-alpha mode: 0.3.0's
@@ -1430,16 +1429,6 @@ renderer keeps that mode with its pipelines and applies it to every frame it dra
   The basis is the source of the accessibility library and its Linux and macOS adapters; nobody has checked it by
   listening to a screen reader. `tests/driver_record.rs` covers the default and its limits. Drop the layer if upstream
   does the same.
-- **frame-source.** On macOS 14 and later GPUI paces a window with the view's `CADisplayLink`. The layer keeps the older
-  `CVDisplayLink` registry, which GPUI still uses before macOS 14, on every macOS version (a constant in `src/window.rs`
-  skips the new source where a window chooses one). The reason is typing latency. It was measured on the `gpui-pre`
-  0.3.12 crates, where the newer source was `CAMetalDisplayLink`: 55-58 ms median with that and 29-36 ms with
-  `CVDisplayLink`, against 35-37 ms in the old app (the test Mac VM, 60 Hz virtual display, 2026-11-13, three runs per
-  setting). Those numbers say nothing about 0.3.0's `CADisplayLink` path; the layer is carried over because the decision
-  to keep it (R-SKCWW) still stands. The costs: `CVDisplayLink` gives GPUI no frame waker and does not pause between
-  needed frames, so an idle window uses more CPU (0.4% instead of 0.1% on 0.3.12), frame rates do not follow the
-  display's power policy, and 0.3.0's early draw right after a key press, which only the `CADisplayLink` path has, is
-  off. Drop the layer when an upstream GPUI presents frames within one refresh, measured the same way.
 
 Two Linux hunks are carried but never compiled by the workspace: the bridge's capture hook in `src/linux/x11/window.rs`
 and native-key's event conversion in `src/linux/x11/client.rs`. The workspace builds `gpui_platform` without its `x11`
@@ -1456,6 +1445,54 @@ transfer and whether a compositor grants a forwarded activation token were not e
 
 NOTE: The bridge's socket is unauthenticated. Anyone who can connect to it controls the app, including its terminals and
 approval cards. Bridge runs keep it in a private 0700 directory.
+
+### The dropped frame-source layer
+
+The `frame-source` layer is not applied to 0.3.0. Measurements on a Mac with a 60 Hz display and a blind typing test on
+a ProMotion display found too little difference to keep it. Typing latency on ProMotion has not been measured.
+
+On the `gpui-pre` 0.3.12 crates this layer kept GPUI's older `CVDisplayLink` frame source on macOS 14 and later, where
+GPUI had moved to `CAMetalDisplayLink`. That source's default `preferredFrameLatency` of 2 presents each frame about
+three refreshes after the update that drew it. On the test Mac VM (60 Hz virtual display, 2026-11-13, three runs per
+setting) typing took 55-58 ms median with it and 29-36 ms with `CVDisplayLink`, against 35-37 ms in the old app. The
+layer cost some idle CPU (0.4% instead of 0.1%), and with it frame rates did not follow the display's power policy.
+
+0.3.0 no longer has the source the layer avoided. On macOS 14 and later it paces a window with the view's
+`CADisplayLink`, takes each drawable from the layer when it draws, and presents it without a target time. It also draws
+right after a key press that asked for a frame, instead of waiting for the next refresh, unless it has already presented
+in that refresh. From the source, that removes the cause of the delay, and the measurement below agrees. `CVDisplayLink`
+is still there for older systems, so restoring the layer takes a constant that skips the new source. The restored layer
+would also turn off the early draw after a key press, which only the `CADisplayLink` path has. How much that draw helps
+in a terminal was not traced: the typed character comes back from the session later, and may miss it.
+
+NOTE: On 0.3.0 a window can also freeze for up to about a second after slow frames, with or without this layer. GPUI
+takes each drawable on the main thread, and when none is free, macOS's `nextDrawable()` blocks until one is or its
+one-second timeout passes. Upstream moved that call off the main thread on macOS 14 and later in commit `9fa0bf8e`,
+which landed after 0.3.0. The layer changes only what paces the frames, so the same `nextDrawable()` call is there with
+it restored, as it was on 0.3.12.
+
+The two were compared on 2026-12-23 on a virtual Mac (macOS 26, fixed 60 Hz display, two or three runs per setting, the
+same app built with and without the layer):
+
+| Measured                                      | Without the layer | With it    |
+| --------------------------------------------- | ----------------- | ---------- |
+| Typing, quiet terminal, median / p95          | 23 / 35 ms        | 22 / 30 ms |
+| Typing during output, median / p95            | 63 / 72 ms        | 73 / 88 ms |
+| Typing with every core busy, median / p95     | 34 / 46 ms        | 29 / 41 ms |
+| CPU of an idle window in front                | 0.04%             | 0.2-0.4%   |
+| Longest wait for a drawable                   | 15 ms             | 24 ms      |
+| Frame rate with a 20 ms frame every 10 frames | 53 fps            | 57 fps     |
+
+A latency reading can be late by 10 to 15 ms and runs during output varied by more than the difference shown, so typing
+is about the same either way. The builds with the layer spent more time waiting for drawables, not less, and the
+one-second freeze appeared in neither. That does not rule it out at 120 Hz, where a slow frame overruns a refresh
+sooner.
+
+On the same day one person typed in both builds on a MacBook Pro with a ProMotion display (macOS 27), two rounds each,
+without knowing which was which. They leaned towards the build with the layer both times but called the difference too
+small to be sure of, and reported no freeze in either. Resizing, opening Settings and switching apps, which were meant
+to provoke the freeze, were mostly skipped or not confirmed, so its absence is weak evidence. During heavy output the
+main thread waited for drawables 0.3% of the time without the layer and about 1.5% with it.
 
 ### Reproducing the trees
 
@@ -1496,7 +1533,6 @@ git apply --directory=vendor/gpui patches/gpui/zoomed-open/gpui-0.3.0.patch
 git apply --directory=vendor/gpui_platform_macos patches/gpui/zoomed-open/gpui_platform_macos-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/reduce-motion-observer/gpui-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/label-value/gpui-0.3.0.patch
-git apply --directory=vendor/gpui_platform_macos patches/gpui/frame-source/gpui_platform_macos-0.3.0.patch
 ```
 
 - Remove `vendor/gpui-agent/docs/`, `vendor/gpui-agent/scripts/`, `vendor/gpui-agent/patches/` and
