@@ -50,11 +50,6 @@ consequences.
   on a pre-refusal shown frame when the agent restores the seen default before the refusal frame is admitted (borderline
   `highest`/`high`).
 
-- [`trailing-slash-click-reconnect-guard-unpresented.md`](trailing-slash-click-reconnect-guard-unpresented.md) —
-  `#5618`'s reconnect click guard (`DrawnIn::connection`) checks the drawn frame rather than a presented frame, so a
-  key-triggered dirty draw after a reconnect snapshot admits a `/clear` click before the new transcript is presented
-  (retained after `DR1` `DISAGREE`).
-
 - [`trailing-agent-launch-env-card-omits-size-and-prepare.md`](trailing-agent-launch-env-card-omits-size-and-prepare.md)
   — `ApprovalAction::LaunchEnvironment` (`agent_requests.rs:4844-4905`, `approvals/model.rs:502-543`) omits the bound
   sandbox CPU/memory/disk size and conditional billed snapshot preparation that `Allow` authorizes (`R-623VR`,

@@ -16,22 +16,6 @@
   after the refusal and presented on screen, and add a GPUI regression test.
 - Execution: planned in `plans/queue/slash-moved-default-pre-refusal-frame.md`
 
-## trailing-slash-click-reconnect-guard-unpresented.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on `main` (`649b5362`) by source inspection. The reconnect click guard (`DrawnIn::connection` in
-  `slash.rs:1807-1823`, `view.rs:4315-4375`) checks the last drawn frame rather than a presented frame (explicitly
-  citing `R-5NHH8` in a code comment at `view.rs:4340-4342`), so a key-triggered dirty draw after a reconnect snapshot
-  admits a `/clear` click before the reconnected transcript reaches the screen.
-- Decision: Maintainer chose "Fix all 5 slash-menu guards" on Q3 (`fix spec+code` for this item): include connection
-  identity in the presented-frame slash click guard (aligned with `trailing-slash-menu-click-on-unshown-frame.md`) and
-  update `R-51AQN`.
-- Completion criteria: Include `connection` in `Slash::presented` and require the presented frame's connection to match
-  the live view's connection before admitting a slash-menu click, remove the drawn-only `R-5NHH8` comment at
-  `view.rs:4340-4342`, update `R-51AQN` in `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`, and add a GPUI test
-  proving a key-drawn unshown post-reconnect frame does not admit a `/clear` click.
-- Execution: planned in `plans/queue/slash-click-reconnect-presentation.md`
-
 ## trailing-acp-gap-keeps-stale-tool-actions.md
 
 - Outcome: `fix spec+code`
