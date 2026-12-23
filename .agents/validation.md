@@ -1344,6 +1344,11 @@ systemd or SSH substrate ran.
 - `deno test -A scripts/serve-page.ts` — the legacy standalone static server (agent pages use the `interactive-artifact`
   skill): that it answers with `Cache-Control: no-store` and moves past a taken port. Run it, with `deno check` on the
   same file, when the script changes; seconds. Needs Deno, and fetches `jsr:@std/http` the first time.
+- `deno test -A scripts/product-council.ts` — the product council's script: that a member's reply counts only when it
+  answers every question in full, how it compares answers, what a debating member is shown, and which decision records
+  it refuses. Run it, with `deno check` on the same file, when the script changes; seconds, no model runs. It does not
+  launch or resume members. `scripts/product-council.ts check` validates the records in `product-council/decisions/`;
+  run it when one is added or changed.
 - `deno test -A scripts/trailing-review.ts` — the trailing review's script: its scope rules, that a grouping covers every
   in-scope change exactly once, and its edits to the queue index, the checkpoint and the history. Run it, with
   `deno check` on the same file, when the script changes; seconds, no reviewers. It does not run `start`, `turn` or

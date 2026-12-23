@@ -244,7 +244,7 @@ The CI workflow runs ONLY on demand: it has no push or pull-request trigger (rem
 publish them, or as part of landing them, never on the agent's own initiative. Landing is authorized where a flow's own
 file says so: plan landing, approved planning PRs, plan-review follow-ups and abandoned-plan source updates, release fix
 forward, stable changelog/finalization PRs, its screenshot PR once the maintainer confirms release, stable re-cut
-changelog PRs, RC announcements PRs, run-all-tests fixes, the todo flow.
+changelog PRs, RC announcements PRs, run-all-tests fixes, council records, the todo flow.
 
 - Before choosing validation, running any runtime test (Rust, JS, installer, provisioning), creating or updating a PR,
   merging one, or reporting a change to the repository's files as done, read `.agents/test-evidence.md` in full, plus
@@ -324,6 +324,8 @@ Each entry: trigger phrases, the file to read in full before the first action, a
   triage outcomes"): `review_feedback_queue/AGENTS.md`. Fence: triage is persistent; "fix this", "yes", "agreed" during
   it are decisions to record, not permission to edit; execution needs a separate command that names it. A fix of a
   queued item removes the item (or narrows it, if partial) in the same change.
+- **Product council** ("ask the council", "review council decisions"): `product-council/AGENTS.md`. Fence: a missing
+  model stops it.
 - **Trailing code review** ("perform trailing code review"): `review_feedback_queue/AGENTS.md`, "Trailing code review".
   Fence: unattended; see `review_feedback_queue/.agents/trailing-review.md`.
 - **Docs website** (explicit docs tasks, "refresh the docs"): `website/AGENTS.md`. Fence: regular code/spec PRs and
@@ -332,8 +334,7 @@ Each entry: trigger phrases, the file to read in full before the first action, a
   runs and non-docs co-changes start none.
 - **User-facing text review** (any regular PR adding or changing user-visible in-app wording, and once at the end of a
   plan before delivery): `.agents/user-facing-text-review.md`. Fence: hard-coded to `gemini-4-neon` (`high`) via
-  Antigravity (never substitute another model); runs once holistically at plan step 11 rather than per-PR; checks
-  in-application copy only against `website/EDITORIAL_RULES.md`.
+  Antigravity (never substitute another model).
 - **Screenshots, demo video, brand marks** ("refresh the README screenshot", "refresh the demo video", "refresh the docs
   screenshots", anything showing Farhelm's icon or name as a mark): `.agents/docs-media.md`. Fence: only the publish
   scripts push the screenshot refs; never commit captured media on main; never hand-edit the wordmark SVGs.
