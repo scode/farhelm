@@ -1,6 +1,6 @@
 # Make a direct agent turn easy to follow
 
-Status: paused
+Status: open
 
 When I return to a session, I want to see what the agent is doing, who needs me and how long I've been waiting. Start
 with Antigravity (ACP). Once the basic experience works there, add direct Codex support to the same surface. Keep the
@@ -10,7 +10,11 @@ implementation for a separate decision. Child conversation history stays out of 
 See the [direct Codex design](#direct-codex-design-ahead-of-the-ui-refresh) for the proposed integration and the checks
 to repeat after the visual redesign.
 
-Use [the animated turn](https://snippets.scode.org/s/agent-turn/) as the visual target for the direct-agent pane. The
+**Resumed 2026-12-22 for [compact work groups](#compact-work-groups).** Use the
+[approved work group mockup](https://snippets.scode.org/s/farhelm-work-groups/) as the authority for that interaction.
+Keep the combined Mac walkthrough before Codex. This step can proceed now.
+
+For the rest of the pane use [the animated turn](https://snippets.scode.org/s/agent-turn/) as the visual target. The
 decisions here take precedence over the demo. Keep pinned children deferred on Antigravity and omit child history. The
 recording, example agents and timings are illustrative.
 
@@ -47,7 +51,7 @@ Have the reviewers compare the rendered result with the mock and correct discrep
   leading mark and breathing room. Let the reply stand out. Separate exchanges more than adjacent lines within one. Keep
   the monospace grid. Make secondary text quieter through weight, size and spacing while keeping it legible.
 - Pin the [current activity line](#pinned-turn-spinner) above the editor, with plan progress and elapsed time. Keep
-  reply ages and durations visually aligned with what they measure. Keep the frozen duration on a quiet completion row.
+  reply ages and durations visually aligned with what they measure. Put the duration on the work group when available.
   Drop redundant turn dividers and the repeated “turn N done” header. Keep cancellations, refusals, limits and recovery
   states unmistakable.
 - A folded thought or tool gets one visual line even with a long title. Make disclosure obvious. Nest expanded output
@@ -237,7 +241,233 @@ contents, keyboard reach, pointer hit testing and selection. Include wide charac
 controls, malformed rows, shell pipelines and fenced examples. Verify large and sparse replies stay responsive and all
 retained values remain reachable. Record the comparisons and any deliberate differences in the report.
 
+### Compact work groups
+
+**Decision and authority.** Use [One line for the work](https://snippets.scode.org/s/farhelm-work-groups/), its dark
+pane, transitions and “What to match” as the acceptance standard for this change. This supersedes the older animated
+turn, spinner example and earlier default layout decisions wherever they show intermediate work or a completion footer.
+Carry that URL, these exceptions and the comparison requirement into the executable goal and review instructions. The
+approved source is `scode/snippets` revision `f1581a8a9e1604971c8f2ff1a905528e97db8f19`, directory
+`snippets/farhelm-work-groups/` (`index.html` and `demo.js`). Use that revision if the live page changes. At planning
+save the reference frames and source in the plan's evidence space. If unavailable, recover the approved version before
+visual sign-off. Don't redraw the target to fit the implementation.
+
+Match hierarchy, density, placement, transitions and interaction. The player, speed, captions, fixture prose, sample
+clock values and browser mechanics are illustrative. Keep native text metrics, colors, the existing pinned spinner, age
+and accessibility rules (including no age on streaming text), input and safety behavior. The page sets the target for
+the implementation, it doesn't change today's spec by itself. Reconcile the contracts below in the behavior PR. Report
+any further conflict instead of silently choosing the older mock or hiding information.
+
+#### Scope and order
+
+Plan **one Immediate item in one sitting**, one executable plan with a short ordered PR stack. This is a desktop
+projection of the existing stream for Antigravity in the Farhelm interface. The shared view should work for future
+harnesses. No adapter, protocol, durable history, prompt, model instruction, terminal interface, global verbosity
+toggle, child integration or redraw architecture change. No dependency on the rename or the Mac walkthrough. Before
+claiming files check intervening prompt, table, recovery and transcript changes. Order overlapping row or fold work
+rather than developing two replacements for the same layout. In particular, if `direct-agent-prompt-ids` is still
+pending, put this plan after it. Preserve its prompt identity, queue and reconnect handling. Check the landed gap guard
+and lone-CR handling when refreshing the fixtures. Don't make the feature depend on unrelated slash menu work.
+
+1. **Characterize the stream and capture the baseline.** Extend the fake session and real renderer scenes in
+   `crates/gui/farhelm-gui/src/goldens/direct_agent.rs`. Use the same deterministic input for the before and after
+   frames below. Preserve the existing command, approval, voice and table scenes. Pin the retained events, command
+   outcomes, current fold choices and replay equivalence independent of row presentation. No release behavior change.
+   Record which fields survive live trim versus snapshot truncation. Use only retained evidence in the expected rows.
+2. **Isolate the projection.** In `crates/gui/farhelm-gui/src/direct_agent/transcript.rs` build a pure projection from
+   retained items to ranges, contributions, heading values and surviving choices. Test it before turning it on. Keep
+   unwired code test-only in this PR. Use table-driven traces and a bounded deterministic sequence generator. Compare
+   the incremental result after each event against a fresh derivation from equivalent evidence and choices.
+3. **Prepare the row machinery.** Generalize heading positions, length accounting, fold dispatch and anchor mapping to
+   two levels. Exercise nested ranges in tests. Keep production on the old layout and require unchanged goldens, copy,
+   scrolling, focus and unread counts. Update the internal descriptions with the refactor.
+4. **Ship grouping and inspection together.** Connect the projection, both layouts, controls, view and grid, cache,
+   inspection behavior, copy, accessibility and tests. Update specs, affected goldens and changelog with the switch.
+   Never land collapsed output without a working way back into it.
+5. **Verify and correct before delivery.** Run the walkthrough and comparisons below on the combined change. Fix
+   discrepancies within the stack, record evidence and remove the TODO in the PR that delivers the behavior. No
+   intermediate maintainer sign-off. Keep the later Mac walkthrough and the separate CPU work in this effort.
+
+#### Storyboard and supported signals
+
+- [Submit](https://snippets.scode.org/s/farhelm-work-groups/#send). The prompt joins the conversation. Keep Sending,
+  then the running clock above the editor. No empty group for a submission or a turn start. Preserve existing prompt
+  echo, queue, recording, approval, connection and draft behavior.
+- [Working](https://snippets.scode.org/s/farhelm-work-groups/#live). The first thought or tool gets one quiet, initially
+  closed disclosure. Update the same row through mixed kinds, parallel calls, quiet stretches and failures. A thought
+  alone reads `Thinking` while current. With calls, show counts in a fixed order, e.g.
+  `13 reads · 2 commands · 1 failed`. Keep raw thinking previews, paths, output, command metadata and empty tools behind
+  the disclosure. Never duplicate a live command in a second transcript row.
+- [Retry](https://snippets.scode.org/s/farhelm-work-groups/#retry). Append a small amber failure count. Don't turn the
+  outer row red or force it open. Retry is a new call. A later successful call doesn't erase the earlier failure.
+  Inside, show the original failed command in its existing error treatment, open by default. Keep unknown exits neutral.
+  Never infer resolution, task success or process status from a reply, title, output or tool completion.
+- [Subagents](https://snippets.scode.org/s/farhelm-work-groups/#team) and
+  [Thinking](https://snippets.scode.org/s/farhelm-work-groups/#thinking). Keep the existing activity line independent of
+  folds and counts. Follow the [spinner rules](#pinned-turn-spinner) including approvals above other activity and no
+  stale action across uncertainty. Keep supplied plan progress visible. Don't introduce a transcript row per tick. A
+  supported roster stays pinned and separate, even if the parent finishes. **Antigravity today has no such roster or
+  reliable delegation kind.** Its two generic invocations add `2 tool calls`, even when separated by thoughts. No title
+  matching, synthetic children, transcript polling or child history. See
+  [event findings](#subagent-event-contract-findings).
+- [Answer](https://snippets.scode.org/s/farhelm-work-groups/#done). Stream the answer outside the group. Settle on the
+  matching normal turn end, never on first text or silence. Change the same header to
+  `Worked for 48s · 1 failed command`. Keep the disclosure and its state. Use total elapsed turn time once, including
+  approvals, never summed tool time. Keep native span precision and use a compact value (e.g. `1m 03s`). No second
+  completion row. [Clean](https://snippets.scode.org/s/farhelm-work-groups/#clean) omits the suffix.
+  [Plain reply](https://snippets.scode.org/s/farhelm-work-groups/#chat) has neither a work row nor a normal footer. A
+  retained thought is inspectable work even without tools. Use `Thinking details` when no longer current and the usual
+  work duration on settlement if known. Never label turn time as reasoning time. For a normal stop with neither work nor
+  reply keep an explicit quiet completion indication.
+- [Turn failed](https://snippets.scode.org/s/farhelm-work-groups/#failure). Keep counts. Preserve the actual explicit
+  stop row and any known duration for errors, refusals, limits and cancellation. Preserve the agent's real phase, exit,
+  loss notices and recovery actions. Don't manufacture an exit or recommend Restart on every error.
+- [Expanded](https://snippets.scode.org/s/farhelm-work-groups/#open). Reveal the retained detail inline at the group, in
+  order, with one transcript scrollbar. Reuse existing thought previews, read/search groups, individual drawers, links,
+  diffs, durations, line counts, output preview and full-body controls. Follow the mock's inner defaults too. Start
+  running and completed drawers closed, including generic tools and edits. Open confirmed failures, rejected commands
+  and cancelled commands by default for inspection. Leave other cancellations closed. Don't automatically close manually
+  opened output. No extra grouping of repeated empty calls inside this version. Closing and reopening the outer row
+  changes none of the inner choices.
+
+#### What belongs together
+
+Project the flat retained items. Never rewrite or drop the underlying conversation. A group is a maximal uninterrupted
+stretch of thoughts and tool calls, including singletons, unfinished calls, edits and generic calls. Inner exploration
+grouping still follows its narrower rules. Tool update and finish events amend a drawer where it started. They neither
+append work nor move earlier work past an answer or a later prompt.
+
+- End a stretch at every prompt (including steering and recordings), reply block, permission record, notice, loss,
+  Restart separator, turn start or finish, or exit. Keep hidden notices as boundaries. Pending asks live separately from
+  items and stay exactly actionable, including through a trim. Never put an approval, its resolution, a warning, the
+  earlier-history marker or a user-facing error inside work. Keep queued and sending rows separate.
+- Today's ACP reply chunks have no reliable progress phase. Keep **every** reply block in order with its own Markdown,
+  table behavior and age, even short commentary. Never guess from wording, position or another reply following.
+  [ACP evidence](#what-the-transcript-can-show) and the [integration constraints](#constraints-for-every-plan) apply. If
+  a future harness explicitly marks progress, show it live, then fold it in order on normal completion only. Keep it
+  visible on interruption. Preserve each side's explicit choices if joining them would hide inspected detail.
+- One normal complete group takes the turn duration. If text or another boundary splits the work, keep local counts and
+  local failures on each header and add a single explicitly labelled `Turn 48s` to the last group of that turn. Never
+  attach time to another turn, use a segment's span as turn time or repeat a failure on every group. With no reliable
+  association or no valid time keep counts. A late start outside a turn gets no turn time. Never revive a closed turn.
+  Keep separate stops and prompt-only exchanges intelligible.
+- Use structural start/end boundaries and matching turn identity, not the last known thought key. Retain enough identity
+  locally to pair the currently unlabelled start marker with its end. A new start without the expected end leaves the
+  old counts. Don't pair a mismatched finish. Treat a gap as a cut. Invalidate stale activity and turn time on lost
+  continuity, including uncertainty without a visible gap. Don't synthesize a failure for a missing finish or a locally
+  retired call. Preserve the existing omitted-output marker. Counts describe retained calls in that segment only. Mark a
+  cut leading segment `partial` and keep its counts. Never assign an unowned prefix to a later prompt from the
+  snapshot's current turn. Keep a known pinned elapsed time across mere trimming.
+
+#### Expected differences on Antigravity
+
+The reference shows what richer signals buy us. For its exact mid-turn commentary, keep the message outside even after
+completion, split the work there and use generic tool counts without a roster. Compare the one-row target with an ACP
+trace that omits that message. Also stage this split trace. A thought, three reads and a failed command precede some
+unmarked text. A permission decision follows, then a new command and an answer. While the request waits, only the first
+group and text are in history and the exact request stays above the editor. After approval the live second header says
+`1 command`. After a normal end the order is:
+
+```text
+▸ 3 reads · 1 command · 1 failed
+● The build record is newer than the queue.
+  [existing permission decision row]
+▸ 1 command · Turn 48s
+● Nothing is blocked.
+```
+
+Only a retained matching start and an uncut turn with one group qualify for `Worked for`. When a cut removes the start,
+retain counts. If the finish still carries a valid span and the association is certain, use the explicit `Turn` suffix
+on the last known segment. Don't reconstruct missing times on replay. At a normal end with a call still open, add
+`N unfinished` on its own group until a finish or retirement. That describes missing completion, never proof of current
+activity. Don't show it across lost continuity. A late outcome updates the original segment, without restarting the
+clock or changing the stop.
+
+#### Counting and inspection
+
+Use the supervisor's stream identity and typed fields only. Count distinct calls, including a running one, once each.
+Show reads, searches, commands and remaining tool calls in that order, skipping zeroes and using singulars. Map `Read`,
+`Search`, `Execute` directly. Fetch, think tools, edit, move, delete and Other belong to the last bucket. A thought
+delta isn't a tool. Classify by the call, never by parsing shell text. The completed suffix names commands only when all
+failures are commands, otherwise use `1 failed call` or `N failed calls`.
+
+A confirmed Failed outcome contributes once, as would a documented nonzero exit if available. Completed Execute
+currently has no exit field. Refusal and cancellation alone add no failure. Keep their evidence and existing drawer
+defaults, with the permission decision or abnormal stop visible separately. Failed is a subset of total calls. Respect
+existing refusal precedence for drawer state regardless of whether the rejection preceded the start. Exclude a known
+rejection from the failure count even if the harness reports Failed. Reevaluate on a late rejection. If the rejection
+evidence has been lost on replay, use the surviving outcome.
+
+Use a per-run lookup from stream ID to retained call occurrences. Keep every drawer available. Repeated starts of an
+unfinished call share one contribution at its first retained occurrence, using the latest report for status. Recompute
+affected counts on correction, including late failures after the next prompt. Don't double count a repeated finish.
+Partition across Restart. For legacy collisions keep distinct closed-then-reused occurrences, use existing update
+routing and match choices newest first. Don't claim certainty beyond the accepted identity limitations. A stretch
+containing only duplicate reports can say `Tool details` without counting them twice. If the original falls out, the
+first surviving report takes over. A finish without a retained call creates no phantom row.
+
+#### Layout, state and checks
+
+- In `Transcript::layout`, compute outer membership before the existing `stretch` and drawer pass. Reuse that pass
+  within open ranges only. Let the same projection drive counted rows, fold deltas and trim accounting. The current
+  single heading in the item positions needs to distinguish outer heading, inner heading and drawer rows. Skip hidden
+  body layout. Keep membership linear in retained items per rebuild, never scan history per call or spinner tick. In
+  `refresh_rows` compare the derived header including its choice, counts, failure and unfinished state, partial marker
+  and frozen duration. A later item can change the first row even when its first member is unchanged. Don't let timing
+  normalization mask the transition. Test a late failure with no change to that first member.
+- Give the outer fold its own key and occurrence-specific target. Use surviving member choices separate from `groups`,
+  drawer folds and full-body folds. Carry explicit choices onto appended members, through local trim and over snapshot
+  rebuild by matched stream IDs and stable thought keys (turn number, start, ordinal). Local occurrence tokens don't
+  survive replay. Don't transfer a thought choice to an unrelated orphan after a cut. Split at conflicting explicit
+  choices. Prune discarded membership with the bounded model. Preserve choices on reattach in the same view, without
+  introducing persistence across app restarts.
+- Account for both levels in `SinceDraw`, `affected_run`, `refold`, live finish, refusal, trim and replay paths. Track
+  the first surviving visible row and pixel inset, including table headings. If a collapse removes the anchor, keep the
+  reader near the surviving header. Count newly appended visible rows once. Changing a label, opening or closing details
+  and settling a turn add no unread rows. Never charge a replay twice. Invalidate stale hit targets and selection when
+  rows change.
+- **Opening work suspends following.** Hold the clicked header at its current pixel inset where possible, then let the
+  reader scroll freely. In `follow_tail` distinguish inspection from ordinary scrollback. During inspection a layout
+  clamp or short transcript fitting exactly mustn't resume following. Resume on End, the new-lines pill, sending, or
+  deliberate scrolling down to the bottom, even if the group stays open. Closing the inspected group restores ordinary
+  follow rules including bottom clamp. Don't jump from earlier history. Clear stale inspection on group removal. Verify
+  a short group growing past the viewport and a tall group opened at the bottom.
+- In `view.rs` and `grid.rs` use the existing click filter and hover help. As for the inner group, don't add tab stops
+  (R-7Q1B1). Expose expanded state, full counts, failure text and known timing to assistive technology. Preserve editor
+  focus and keyboard scrolling, distinguish a click from selection, and use normal escaped host text for all details.
+  Copy the whole untruncated summary row with displayed timing, never hidden bodies. Keep the amber suffix readable at
+  320 px and maximum text size. Shorten counts to a total first, ellipsize the label next and shorten the suffix to
+  `N failed` if needed. Don't rely on color alone.
+- Reconcile `CONTRACT/direct-agents.md` (R-P2FZ3 and R-3WY57), the GUI direct-agent CONTRACT (R-F20D9) and INTERNALS
+  (R-W4Y0S, R-Q76YA, R-9AFFA, R-NZ6AQ), including summaries and enforcement links. Review the keyboard, accessibility,
+  timing, plan and history rules and existing tests that assume top-level drawers or a normal footer. Exercise the
+  original assertions inside an open group. Keep explicit tests for the new default.
+
+#### Evidence required for completion
+
+1. Compare the paused links above against the actual GPUI renderer before and after at 1020×700 and 320×420 pane sizes
+   (the latter in the minimum window). Include both appearances and a narrow high-zoom check. Exercise a real transition
+   sequence with fake events as well as isolated frames. Show the prompt, activity, answer and editor together. Record
+   the frame locations and supported differences in the report. Passing goldens alone won't do.
+2. Replay the single-answer example with 15 reads in several bursts, thoughts between them, four commands including one
+   failure followed by a retry and unknown exits, and two generic calls. Expect one header, one amber failure, no stray
+   call rows and one frozen time. Repeat with interleaved ACP text and verify every block survives. Check a no-tool
+   answer, thought only, a missing duration, mixed failures, empty tools, edits and each abnormal stop.
+3. At Retry open the work, close the failed drawer, open a read and leave the group open. Finish, reattach, close and
+   reopen. Check every choice. Repeat with nested full output, competing choices, a cut through the first member, a
+   repeated start on either side of a prompt, late finish, lost output, reused legacy IDs and Restart with repeated turn
+   numbers. Compare live, snapshot plus tail and rebuilt rows for the same evidence.
+4. Test permission before start and late rejection, active draft and voice, an approval during a large trim, scrolling
+   above live work, selection and copy, links and a panned sticky table after expansion. Measure the closed path with
+   hundreds of calls and a near-limit transcript against the baseline. Confirm hidden output isn't laid out, idle ticks
+   don't rebuild membership and expansion adds no nested scroll. Leave the
+   [general CPU work](#redraw-cpu-on-long-conversations) separate. Use deterministic tests. Live harness checks still
+   need opt-in.
+
 ### Command folding
+
+These are the earlier defaults. [Compact work groups](#compact-work-groups) supersede the running-open default inside
+the group. Keep these outcome and evidence rules.
 
 **2026-12-22.** In RC.9 a short question left several screens of command output between the prompt and the answer.
 Antigravity can report a completed tool without a documented process exit code. Each such command stayed open with up to
@@ -257,6 +487,9 @@ Update R-F20D9 with the implementation. Compare the Command stage with compact o
 codes followed by a reported failure in the desktop comparison. Only the failure should start expanded.
 
 ### Repeated subagent calls
+
+This earlier proposal concerns detail inside an open group. The outer row counts all retained calls across thoughts.
+Leave the extra grouping of empty calls inside details for later.
 
 **2026-12-22.** A parallel review filled the pane with two runs of ten identical `tool Run invoke_subagent` rows, each
 showing `0:00` and no detail. Keep the thinking update between the runs so you can see when the agent decided to do more
@@ -327,9 +560,10 @@ preserving screen-reader accessibility rather than dropping it behind a naive ca
 
 ### How to judge the result
 
-At planning, save fixed reference frames from Prompt, Thinking, Approval, Voice + approval, Failure, Edit and Reply. Use
-the command folding defaults above. Antigravity shows only available edit details and has no pinned children. Identify
-any required changes to the transcript defaults and startup rules (R-F20D9, R-0STE1) before execution.
+For the original layout, save fixed reference frames from Prompt, Thinking, Approval, Voice + approval, Failure, Edit
+and Reply. Use the command folding defaults above. Antigravity shows only available edit details and has no pinned
+children. Identify any required changes to the transcript defaults and startup rules (R-F20D9, R-0STE1) before
+execution.
 
 Start the layout plan with reproducible scenes in the real desktop renderer using synthetic data. Capture the current
 pane before changing it. Reuse the scenes across plans and for future visual regression checks.
@@ -356,9 +590,9 @@ the remaining live behavior with opt-in as described below.
 - Keep the flat terminal layout, local editor and streaming replies. Show the current operation on the
   [pinned line](#pinned-turn-spinner). Prefer a concrete action over an older progress report. Only say “Thinking” when
   reported. Fall back to “Working” when that is all we know. Show plan progress when supplied.
-- Group consecutive reads and searches and [repeated empty tool calls](#repeated-subagent-calls). Show live command
-  output, apply the [command folding defaults](#command-folding) and show small diffs inline. Keep the command, paths
-  and available details accessible. Respect manual folds, selection, copying and scrolling back through output.
+- Default to [compact work groups](#compact-work-groups). Inside, group consecutive reads and searches. On expansion,
+  show live command output and small diffs inline. Keep the command, paths and available details accessible. Respect
+  manual folds, selection, copying and scrolling back through output.
 - Show reply age by default, with exact local time on hover. Distinguish that from elapsed turn, operation, subagent and
   approval wait times. Freeze durations on completion. Include waits in turn time and count parallel work once. Preserve
   timestamps across reattachment. Omit unavailable times. Never date replayed history by when it was loaded.

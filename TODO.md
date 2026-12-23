@@ -65,6 +65,12 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Fold routine work into one expandable row in the Farhelm interface.** Implement the
+  [work group plan](efforts/direct-agent-experience.md#compact-work-groups) for Antigravity. Match the
+  [approved interactive reference](https://snippets.scode.org/s/farhelm-work-groups/) through submission, retry,
+  inspection and completion. Keep answers and anything needing attention visible. Compare the real pane with the
+  reference at both widths, including after reattachment. Effort: `efforts/direct-agent-experience.md`.
+
 - **Rename Antigravity (ACP) to Antigravity (Farhelm).** Use the new display name throughout the UI and in
   human-readable CLI output. Update the display-name contract and tests. Keep the experimental marking, existing CLI
   selectors, saved launches and ACP behavior intact. Leave Antigravity (TUI) and all other terminal names alone. See
