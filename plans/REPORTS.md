@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`ask-bar-covered-guard`](reports/ask-bar-covered-guard.report.md) landed 2026-12-22 in #5961: Prevent RenderedAsk's 400 ms guard and per-option visibility presentation from arming while non-live, inert, behind a focus-taking layer, in an inactive window, or hidden/parked, and update R-N40W8 and R-K1HWE.
 - [`slash-pick-mouse-down-preserve`](reports/slash-pick-mouse-down-preserve.report.md) landed 2026-12-22 in #5957: Expose Layer::on_dismiss on Popover in layers.rs so only explicit Escape dismisses a slash pick, preserving picks across outside mouse-down switches, and update R-51AQN, R-P8XKC, and R-F8PMQ.
 - [`slash-tab-unseen-moved-default`](reports/slash-tab-unseen-moved-default.report.md) landed 2026-12-22 in #5960: Share the automatic-highlight in_view and moved_default guard helper between DirectAgentView::submit and complete_slash and document Tab parity in R-51AQN.
 - [`layout-lines-keep-lone-cr`](reports/layout-lines-keep-lone-cr.report.md) landed 2026-12-22 in #5962: Fix layout_lines to strip only \r\n or \n while preserving lone EOF \r for escaping, remove transcript.rs's prompt_lines workaround, preserve v0.47 diff_as_drawn compatibility, and align R-BGGMT.
