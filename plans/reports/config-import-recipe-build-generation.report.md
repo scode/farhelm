@@ -79,3 +79,81 @@ an import cannot be made to finish at the right moment.
   of the extended import rule claimed slightly more than the code does. The code was found to do what you decided, and
   nothing needed your decision.
 - **Wording review:** skipped, because no text in the app changed.
+
+### Landing
+
+#### What else landed
+
+This plan was one of five that landed together, in this order: Escape after switching back to an agent session
+(`parked-direct-agent-escape-disarm`, #5992), Delete of a session whose terminal hangs
+(`readoption-placeholder-adopted-process`, #5983), recipe work during a configuration import
+(`config-import-recipe-build-generation`, #5987), old credentials on recipe hosts
+(`recipe-claude-legacy-credential-cleanup`, #5986), and questions and switches that wait until they are on screen
+(`act-on-shown-frame`, #5988, #5991 and #5994).
+
+Two other changes to importing a configuration reached main after this plan was built: a limit on how much a file can
+unpack to (#5969), and what happens to an SSH host that is the importing machine (#5972). Neither affects this one. The
+rebase had conflicts only in the triage records.
+
+#### The landing's review
+
+Two reviewers, each with a part of the rules, checked the rebased change against the specs and for bugs. Another
+reviewer checked how the five plans and the recent changes on main work together. They found one thing to fix. The short
+form of the import rule (R-DRTZS) promised slightly more than the full rule and the code. It left out that an Add host
+offer keeps the recipe it was made with, and it would have covered launches of custom agents in a case the code doesn't.
+I reworded it to match. Nothing in how Farhelm behaves changed.
+
+The executor's report still stands, except that its test runs were made before the rebase. The runs under Checks replace
+them.
+
+#### Leftover
+
+**An Add sandbox offer can outlive an import, and deleting a recipe has a similar short gap.** Both are open points in
+the executor's report, and both existed before. I left them for the executor's reasons: the first changes a deliberate
+behavior, so it is your decision, and the second is a different operation. I recommend one small plan for both, as the
+executor does.
+
+**Starting a custom agent in a new sandbox or container still has a similar gap.** The executor's report says the gap
+when starting a session is fixed. That is true for the recipe, but not for the custom agent. Farhelm reads the custom
+agent just before it notes that no import has happened, so an import that finishes between those two steps goes
+unnoticed, and the session starts with the custom agent as it was before. The reviewers noticed this. I left it because
+the plan covers recipes, API keys and SSH access, and it needs an import to finish within an instant. It fits in the
+same small plan.
+
+#### Checks
+
+Checks run now, on Linux, on the round's five plans together. The code that landed is the same as in commit 908f5e10.
+The commits on main have other IDs. The builds and tests ran just before the landing's fixes, on commit c1be2194, whose
+code is identical: the fixes changed only one rule's short form, one TODO entry and a line break in the triage archive.
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`, in two halves on two boat
+  sandboxes: 4991 passed in all (runs e049850c-5628-4d93-8f7d-091821c12159 and 9e17bf44-257b-4904-a167-011401d67964).
+  The 4 other tests in the suite are ignored by design.
+- The supervisor and protocol library suites, `cargo nextest run --locked -p farhelm-supervisor -p farhelm-proto --lib`,
+  on a boat sandbox: 2567 passed (run b14a1732-2372-45c7-bf3d-48b36a943136). The 13 others are ignored by design.
+- The helm library suite, `cargo nextest run --locked -p farhelm-helm --lib`, on a boat sandbox: 2345 passed (run
+  4099e507-ce37-44cc-9ae5-ad0607f2be39). The 2 others are ignored by design.
+- The end-to-end tests of terminals and of a session's life,
+  `cargo nextest run --locked -p farhelm --test e2e -E 'test(/^(host_terminals|session_lifecycle)::/)'`, on a boat
+  sandbox: 96 passed (run 329ed5be-02d5-46e3-a600-ecdda472fb9c).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed, on a boat sandbox.
+- `python3 scripts/check-gui-goldens.py` for every scene of hosts, questions, confirmations, settings and direct
+  sessions, which compares each with its reference picture: all match (run e3c9c34f-6c71-4b4a-8dd2-50fef361c2e6).
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 scripts/check-agents-md.py` and
+  `python3 -B scripts/test-gui-agent.py` passed.
+
+On the landed version: `python3 -B scripts/todo-picker.py check` and `python3 -B scripts/spec-for check` passed.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's older records are not edited, so they were left alone. This round's entries are clean.
+
+Skipped:
+
+- The reference pictures of other parts of the app, because nothing there is drawn differently.
+- The smoke test that drives the real app. The executor ran it for the questions and switches, and nothing that reached
+  main since then changes how a question is answered.
+- The rest of the end-to-end tests, and the installer and provisioning tests, because nothing they cover changed.
+- Real recipe hosts, the Tensorlake service and a Mac. The landing has none of them.
+- On-demand CI. Landing does not require it.
