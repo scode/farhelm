@@ -2488,7 +2488,7 @@ pub(crate) struct CarriedRun {
 
 /// What [`DirectAgentHandle::close_if`] read of a run at the moment it
 /// decided whether to close it: the status as the session list reads it,
-/// with the core's part taken from the core itself.
+/// with the core's part taken from the core itself while there is one.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ClosingReading {
     pub(crate) status: DirectStatus,
@@ -3181,6 +3181,14 @@ impl DirectAgentHandle {
     ///
     /// The reading's core status is computed from the core itself, not the
     /// published status, which catches up only at the core's next publish.
+    /// Once the core was dropped with its host (gone, or refused for good)
+    /// the published status holds that core's final one ([`retire`]), and
+    /// the reading uses it. Without it, a host refused for good that names
+    /// run B would be taken for the run this session showed, run A, and the
+    /// refusal would leave out that Delete is blocked too (R-KMFRF). The
+    /// link decides ahead of that status whether the agent runs, so an exit
+    /// in it lets no Restart past a refused host or a closed runtime.
+    ///
     /// Work the core starts on its own is covered the same way: a prompt
     /// held behind a `/clear` is released while the task feeds the core the
     /// agent's last reply under this lock, so it is either in the reading
@@ -3203,17 +3211,15 @@ impl DirectAgentHandle {
     ) -> Result<(), Box<ClosingReading>> {
         let mut guard = self.shared.state.lock().expect("direct agent state lock");
         let state = &mut *guard;
-        let published = self.shared.status.borrow().link.clone();
-        let link = if state.closed {
-            published.closed()
-        } else {
-            published
-        };
+        let mut status = self.status();
+        if state.closed {
+            status.link = status.link.closed();
+        }
+        if let Some(core) = &state.core {
+            status.core = Some(core.status());
+        }
         let reading = ClosingReading {
-            status: DirectStatus {
-                link,
-                core: state.core.as_ref().map(Core::status),
-            },
+            status,
             clear_holds_prompts: state.core.as_ref().is_some_and(Core::clear_holds_prompts),
         };
         if !may_close(&reading) {

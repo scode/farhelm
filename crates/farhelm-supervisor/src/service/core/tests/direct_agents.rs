@@ -4942,6 +4942,24 @@ async fn a_restart_refuses_a_prompt_a_clear_holds_from_while_it_settles() {
         .expect("end the session's host");
 }
 
+/// The status of an agent that is ready, between turns and in conversation
+/// `s1`: what the tests of Restart's check at the close build their readings
+/// from, with no host behind it. It names no run.
+fn idle_core_status() -> crate::direct_agent::runtime::CoreStatus {
+    crate::direct_agent::runtime::CoreStatus {
+        run_id: None,
+        phase: crate::direct_agent::driver::DriverPhase::Ready,
+        turn: None,
+        waiting: false,
+        exit: None,
+        error: None,
+        last_activity_ms: 0,
+        conversation: Some("s1".to_string()),
+        yolo_latched: false,
+        ended_before_opening: false,
+    }
+}
+
 /// Why: the check made as a Restart closes the old run decides from one
 /// reading taken under the lock input takes, and words its refusal from the
 /// same reading. A clear's held prompts must refuse there even with consent
@@ -4958,21 +4976,9 @@ async fn a_restart_refuses_a_prompt_a_clear_holds_from_while_it_settles() {
 #[farhelm_testtrace::test]
 fn restart_waits_for_prompts_a_clear_holds_only_while_its_agent_runs() {
     use crate::direct_agent::DirectStatus;
-    use crate::direct_agent::driver::DriverPhase;
-    use crate::direct_agent::runtime::{ClosingReading, CoreStatus, Link};
+    use crate::direct_agent::runtime::{ClosingReading, Link};
     use crate::service::core::direct_agents::{restart_close_refusal, restart_may_close};
-    let core = CoreStatus {
-        run_id: None,
-        phase: DriverPhase::Ready,
-        turn: None,
-        waiting: false,
-        exit: None,
-        error: None,
-        last_activity_ms: 0,
-        conversation: Some("s1".to_string()),
-        yolo_latched: false,
-        ended_before_opening: false,
-    };
+    let core = idle_core_status();
     let reading = |link: Link, clear_holds_prompts: bool| ClosingReading {
         status: DirectStatus {
             link,
@@ -5007,6 +5013,51 @@ fn restart_waits_for_prompts_a_clear_holds_only_while_its_agent_runs() {
         assert!(
             restart_may_close(&reading(Link::Gone, true), consent),
             "an agent that has ended delivers nothing more (consent {consent})"
+        );
+    }
+}
+
+/// Why: when the host at a session's socket can't be read and may hold
+/// another run than the one the session shows, Delete refuses a session that
+/// lists as Error, so "delete the session" alone would send the user in a
+/// circle (R-BQ832, R-KMFRF). Restart's check at the close left that out
+/// once the runtime had dropped the run it showed.
+///
+/// Specified: for a runtime that showed run A and has stopped trying a host
+/// whose state is newer than this build's, the Restart is refused at the
+/// close. The refusal says deletion is blocked when that host names run B,
+/// and not when it names A.
+#[farhelm_testtrace::test]
+fn a_restart_refused_over_another_runs_host_says_delete_is_blocked_too() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::runtime::{Link, Stopped};
+    use crate::service::core::direct_agents::{restart_close_refusal, restart_may_close};
+    use farhelm_proto::FailedRun;
+
+    let run = |id: u8| Some(FailedRun::Id([id; 16]));
+    let mut shown = idle_core_status();
+    shown.run_id = run(1);
+    for (found, blocked) in [(run(1), false), (run(2), true)] {
+        // What a runtime is left with once it dropped its run: no core, and
+        // that core's final status.
+        let runtime = DirectAgentHandle::reporting(DirectStatus {
+            link: Link::Unavailable {
+                reason: "a newer checkpoint".to_string(),
+                stopped: Some(Stopped::NewerCheckpoint),
+                run_id: found,
+            },
+            core: Some(shown.clone()),
+        });
+        let reading = runtime
+            .close_if(|reading| restart_may_close(reading, true))
+            .expect_err("nobody can tell whether that host's agent runs");
+        let refused = restart_close_refusal(&reading, runtime.socket(), true);
+        assert_eq!(refused.kind, ErrorKind::Conflict);
+        assert_eq!(
+            refused.message.contains("deletion is blocked"),
+            blocked,
+            "{}",
+            refused.message
         );
     }
 }
@@ -5429,6 +5480,88 @@ async fn bulk_replace_refuses_an_ended_run_whose_conversation_was_never_recorded
         assert!(entry.direct.is_none(), "the premise: no runtime");
         let checked = sup.check_bulk_replace(&Arc::new(entry), None).await;
         assert_eq!(checked.is_ok(), no_host_left, "{checked:?}");
+    }
+}
+
+/// Why: a session can list as Error for a launch failure recorded while its
+/// run is still going: Stop recorded it before the runtime read the agent's
+/// exit, or a restarted supervisor has output left to take in. Error counts
+/// as ended, so a bulk Replace deleted such a session although its agent
+/// could still name a conversation nobody had recorded (R-M429Y).
+///
+/// Specified: with a launch error recorded beside a run still opening its
+/// conversation, a check is refused as unverifiable, both before creation
+/// with the guard drawn from that row and at teardown with none. Once that
+/// run's exit was read, the row passes both. A run that failed itself passes
+/// both while its process still runs, with the guard naming it, since a
+/// failed run can name no conversation any more (R-N0Z5E).
+#[farhelm_testtrace::test]
+async fn bulk_replace_refuses_a_launch_error_beside_a_run_still_going() {
+    use crate::direct_agent::checkpoint::ExitV1;
+    use crate::direct_agent::driver::DriverPhase;
+    use crate::direct_agent::{DirectStatus, runtime::Link};
+    use farhelm_proto::{DeleteGuard, FailedRun};
+
+    let (_state, sup, live, _host) = direct_fixture().await;
+    let mut starting = live.status().core.expect("a restored core");
+    let run = FailedRun::Id([7; 16]);
+    starting.run_id = Some(run);
+    starting.phase = DriverPhase::Starting;
+    starting.conversation = None;
+    let mut exited = starting.clone();
+    exited.exit = Some(ExitV1 {
+        code: Some(1),
+        signal: None,
+    });
+    let mut failed = starting.clone();
+    failed.error = Some("the agent refused its session".to_string());
+
+    let row = super::host_terminals::host_row("s1", Path::new("unused"));
+    sup.store.insert_session(row, None).await.unwrap();
+    let names_run = DeleteGuard::FailedRun {
+        run,
+        refuse_if_tabs_open: true,
+    };
+    for (what, core, drawn, passes) in [
+        ("still starting", starting, names_run, false),
+        ("exited", exited, DeleteGuard::NothingAlive, true),
+        ("failed itself", failed, names_run, true),
+    ] {
+        let mut entry = entry_with(
+            None,
+            LastOutcome::Error {
+                detail: "the launch never started".to_string(),
+            },
+        );
+        entry.info.agent_kind = AgentKind::AntigravityAcp;
+        entry.snapshot.kind = AgentKind::AntigravityAcp;
+        entry.direct = Some(DirectAgentHandle::reporting(DirectStatus {
+            link: Link::Connected,
+            core: Some(core),
+        }));
+        let entry = Arc::new(entry);
+        let info = crate::service::status::entry_info(&entry);
+        assert!(
+            matches!(info.status, SessionStatus::Error { .. }) && info.bulk_startable(),
+            "premise: {what} lists as ended: {:?}",
+            info.status
+        );
+        let guard = DeleteGuard::for_session(&info);
+        assert_eq!(guard, drawn, "premise: what {what}'s row consents to");
+        for guard in [Some(guard), None] {
+            let checked = sup.check_bulk_replace(&entry, guard).await;
+            if passes {
+                checked.unwrap_or_else(|refused| panic!("{what}, {guard:?}: {refused:?}"));
+                continue;
+            }
+            let refused = checked.expect_err("its agent can still name a conversation");
+            assert_eq!(refused.kind, ErrorKind::Conflict);
+            assert!(
+                refused.message.contains("couldn't verify whether"),
+                "{what}, {guard:?}: {}",
+                refused.message
+            );
+        }
     }
 }
 

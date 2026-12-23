@@ -158,8 +158,8 @@ supervisor use the protocol; they live here because both ends must agree on them
   or (for a non-ended direct Error) the displayed failed run (never both); hello excludes peers lacking the guard (flag
   mapping in detail).
 - R-M429Y: Marked Restart and both halves of marked Replace carry the batch precondition through YOLO answers, refusing
-  changed actions, draining reports before Replace, and enforcing Delete's guard before creation and at deletion (fields
-  and version gate in detail).
+  changed actions. Each half of Replace drains reports, refuses a source that can resume or can't be verified even where
+  Delete's guard allows stopping it, and enforces that guard (fields, unverifiable cases and version gate in detail).
 - R-5T2HF: SessionInfo.last_activity_at is unix seconds of the last observed agent terminal change, or protocol event
   for a directly integrated agent; absent decodes to 0, meaning unknown, never 1970, and a receiver then falls back to
   `created_at` for the displayed age.
@@ -561,10 +561,12 @@ the source on that supervisor and carries its Delete guard. `DeleteSession.bulk_
 again alongside the ordinary guard on that source. Omission means an individual action.
 
 The supervisor checks the marked session is still eligible at dispatch. Before each half of Replace it drains pending
-conversation reports and refuses a resumable or unverifiable source. Before creation the Delete guard must still match
-(a run check whose run has since ended still matches, R-399SH). After creation the original guard limits what Delete can
-stop. A tab closing in the meantime need not leave two sessions. The hello excludes older peers (R-BHMV9) because one
-ignoring these fields could erase a resumable session.
+conversation reports and refuses a resumable or unverifiable source. A directly integrated agent's session listed as
+Error only for a recorded launch error, while its run is still going and hasn't failed, is unverifiable: the agent can
+still name a conversation. It is refused even where the Delete guard allows stopping that run (R-9BG71). Before creation
+the Delete guard must still match (a run check whose run has since ended still matches, R-399SH). After creation the
+original guard limits what Delete can stop. A tab closing in the meantime need not leave two sessions. The hello
+excludes older peers (R-BHMV9) because one ignoring these fields could erase a resumable session.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::bulk_replace_checks_the_live_offer_before_creating,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_forwards_its_source_delete_precondition,
@@ -574,6 +576,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::bulk_re
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::bulk_restart_refuses_a_live_idle_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_that_can_continue_nothing_withdraws_restart_and_keeps_the_capture,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::bulk_replace_refuses_an_ended_run_whose_conversation_was_never_recorded,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::bulk_replace_refuses_a_launch_error_beside_a_run_still_going,
 review
 
 ### R-5T2HF: Last activity
