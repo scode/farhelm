@@ -220,6 +220,35 @@ pub(crate) struct Effects {
     /// update on their existing attachment (`CONTRACT.md`, R-ZE9PQ), so the
     /// runtime need not know which it was.
     pub(crate) queue_removed: bool,
+    /// The agent broke the protocol so that nothing more can safely be said
+    /// to it, and why, for the run's error. The runtime treats its output
+    /// as closed from here on: it writes nothing more, reads nothing more,
+    /// and the session is lost although the agent still runs (R-FW5K0). The
+    /// driver sends nothing in such a step.
+    pub(crate) protocol_broken: Option<String>,
+}
+
+/// Why a driver's session is over, for the notices about what it leaves
+/// unfinished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionEnd {
+    /// The agent is gone, or as good as: it exited, or closed one of its
+    /// protocol streams.
+    AgentEnded,
+    /// The agent broke the protocol ([`Effects::protocol_broken`]) and is
+    /// still at work, perhaps on a command the user approved. Saying it
+    /// ended would tell them that work has stopped.
+    ProtocolBroken,
+}
+
+impl SessionEnd {
+    /// The reason as a clause, to go before or after what was left undone.
+    pub(crate) fn words(self) -> &'static str {
+        match self {
+            SessionEnd::AgentEnded => "the agent ended",
+            SessionEnd::ProtocolBroken => "the agent's session was lost",
+        }
+    }
 }
 
 /// The two ends of replaying a conversation's history into the transcript
@@ -272,12 +301,14 @@ impl Effects {
             rehydrate,
             fresh_transcript,
             queue_removed,
+            protocol_broken,
         } = self;
         outbound.is_empty()
             && events.is_empty()
             && rehydrate.is_none()
             && !fresh_transcript
             && !queue_removed
+            && protocol_broken.is_none()
     }
 
     pub(crate) fn event(&mut self, event: DirectAgentOutput) {
@@ -437,7 +468,7 @@ pub(crate) trait DirectAgentDriver: Send {
     );
     /// The agent's process ended, or its protocol stream did: nothing it
     /// was asked will be answered.
-    fn on_end(&mut self, now_ms: u64, out: &mut Effects);
+    fn on_end(&mut self, why: SessionEnd, now_ms: u64, out: &mut Effects);
     /// A message of `kind` this driver sent was never delivered: the host
     /// discarded it because the agent stopped reading its input, live or
     /// as an adoption found it (R-650Q4). The runtime has already warned

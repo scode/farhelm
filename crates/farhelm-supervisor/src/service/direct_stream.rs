@@ -52,7 +52,10 @@
 //! the attachment goes on: the refusal is about the session's state right
 //! now, not about the viewer. A refused prompt is named by the ID it was
 //! sent with (`DirectAgentOutput::PromptRefused`), so the app can hand back
-//! exactly that prompt. Any other refused input is a warning notice.
+//! exactly that prompt. A refused answer to a question is named by the
+//! question and the submission (`DirectAgentOutput::QuestionResponseRefused`),
+//! so the app can unlock exactly the form that sent it. Any other refused
+//! input is a warning notice.
 //! Refusals are held for the sender up to [`REFUSAL_BACKLOG`]; while that
 //! many wait to be shown, later ones are dropped, whatever their reason
 //! (R-1RGP7).
@@ -60,7 +63,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use farhelm_proto::direct_agent::{DirectAgentInput, DirectAgentOutput, NoticeKind};
+use farhelm_proto::direct_agent::{
+    DirectAgentError, DirectAgentInput, DirectAgentOutput, NoticeKind,
+};
 use farhelm_proto::{ControlMsg, DetachCode, Frame};
 use tokio::sync::{broadcast, mpsc, watch};
 use tracing::warn;
@@ -85,22 +90,67 @@ const REFUSAL_BACKLOG: usize = 16;
 pub(crate) struct Refusal {
     /// Why the runtime refused it, for the user.
     reason: String,
-    /// The prompt it refuses, when the input was one.
-    prompt_id: Option<String>,
+    of: Refused,
+}
+
+/// Which input a [`Refusal`] is about, as the viewer that sent it knows it.
+#[derive(Debug)]
+enum Refused {
+    /// A prompt, by the ID it was sent with.
+    Prompt { prompt_id: String },
+    /// An answer to a question. The question alone would not do: a late
+    /// refusal could then unlock a second attempt that is still on its way.
+    QuestionResponse {
+        request_id: String,
+        submission_id: String,
+    },
+    /// Any other input. None has a name to give.
+    Other,
+}
+
+impl Refused {
+    /// What `input` will be known by if it is refused.
+    fn naming(input: &DirectAgentInput) -> Refused {
+        match input {
+            DirectAgentInput::SendPrompt { prompt_id, .. } => Refused::Prompt {
+                prompt_id: prompt_id.clone(),
+            },
+            DirectAgentInput::RespondQuestion {
+                request_id,
+                submission_id,
+                ..
+            } => Refused::QuestionResponse {
+                request_id: request_id.clone(),
+                submission_id: submission_id.clone(),
+            },
+            DirectAgentInput::CancelTurn
+            | DirectAgentInput::RespondPermission { .. }
+            | DirectAgentInput::SetConfigOption { .. }
+            | DirectAgentInput::SetMode { .. }
+            | DirectAgentInput::NewConversation
+            | DirectAgentInput::RetractQueued { .. } => Refused::Other,
+        }
+    }
 }
 
 impl Refusal {
-    /// What the viewer is told: the prompt by its ID, or a warning that
-    /// names nothing, since no other input has a name to give.
+    /// What the viewer is told: the refused input by its own ID, or a
+    /// warning when it has none.
     fn into_output(self) -> DirectAgentOutput {
-        match self.prompt_id {
-            Some(prompt_id) => DirectAgentOutput::PromptRefused {
-                prompt_id,
-                text: self.reason,
+        let text = self.reason;
+        match self.of {
+            Refused::Prompt { prompt_id } => DirectAgentOutput::PromptRefused { prompt_id, text },
+            Refused::QuestionResponse {
+                request_id,
+                submission_id,
+            } => DirectAgentOutput::QuestionResponseRefused {
+                request_id,
+                submission_id,
+                text,
             },
-            None => DirectAgentOutput::Notice {
+            Refused::Other => DirectAgentOutput::Notice {
                 kind: NoticeKind::Warning,
-                text: self.reason,
+                text,
             },
         }
     }
@@ -279,20 +329,29 @@ impl DirectInput {
     /// send, which ends the attachment; a refusal by the runtime is the
     /// viewer's to see and is not an error here.
     fn send(&self, body: &[u8]) -> Result<(), String> {
-        let input = DirectAgentInput::decode(body).map_err(|error| error.to_string())?;
+        let input = DirectAgentInput::decode(body).map_err(|error| match error {
+            // The reader's own words quote the value it could not take,
+            // which in an answer to a question is what the user typed. This
+            // is logged, so only the place is kept (R-FW5K0).
+            DirectAgentError::Json(error) => format!(
+                "message is malformed at line {} column {}",
+                error.line(),
+                error.column()
+            ),
+            error @ (DirectAgentError::TooLarge { .. } | DirectAgentError::Bound(_)) => {
+                error.to_string()
+            }
+        })?;
         // Taken before the runtime consumes the input: a refusal has only
         // the reason to give.
-        let prompt_id = match &input {
-            DirectAgentInput::SendPrompt { prompt_id, .. } => Some(prompt_id.clone()),
-            _ => None,
-        };
+        let of = Refused::naming(&input);
         if let Err(reason) = self.handle.input(input) {
             // Full means this viewer already has a backlog of refusals
             // waiting to be shown, so this refusal is dropped, whatever
             // its reason (R-1RGP7); closed means the attachment is ending
             // and nobody is left to show it. The input itself was refused
             // either way.
-            let _ = self.refusals.try_send(Refusal { reason, prompt_id });
+            let _ = self.refusals.try_send(Refusal { reason, of });
         }
         Ok(())
     }
@@ -358,7 +417,9 @@ mod tests {
     //! channels are empty.
 
     use farhelm_proto::FrameKind;
-    use farhelm_proto::direct_agent::{DirectAgentPhase, StopReason};
+    use farhelm_proto::direct_agent::{
+        DirectAgentPhase, QuestionAction, QuestionAnswer, QuestionValue, StopReason,
+    };
     use tokio::task::JoinHandle;
 
     use super::*;
@@ -444,7 +505,7 @@ mod tests {
                 .refusals
                 .try_send(Refusal {
                     reason: reason.to_string(),
-                    prompt_id: None,
+                    of: Refused::Other,
                 })
                 .expect("room for a refusal");
         }
@@ -672,6 +733,73 @@ mod tests {
         send(&harness, DirectAgentInput::CancelTurn);
         assert_eq!(harness.read_events(1).await, [warning(reason)]);
         assert!(!harness.task.is_finished());
+    }
+
+    /// Why: while an answer to a question is on its way the app locks the
+    /// form, and only a refusal that names both the form and that attempt
+    /// may unlock it. A plain warning would leave it locked, and one that
+    /// named the form alone could unlock a second attempt still on its way
+    /// (R-HCKBW).
+    ///
+    /// Specified: each refused answer, decline or cancel comes back as one
+    /// refusal carrying its own request and submission IDs and the runtime's
+    /// reason, with no warning beside it, and the attachment stays up.
+    #[tokio::test]
+    async fn a_refused_question_response_names_its_form_and_its_attempt() {
+        let mut harness = Harness::start().await;
+        for (action, submission) in [
+            (QuestionAction::Submit, "try-1"),
+            (QuestionAction::Submit, "try-2"),
+            (QuestionAction::Decline, "try-3"),
+            (QuestionAction::Cancel, "try-4"),
+        ] {
+            let content = match action {
+                QuestionAction::Submit => vec![QuestionAnswer {
+                    field: "f1".to_string(),
+                    value: QuestionValue::Boolean { value: true },
+                }],
+                QuestionAction::Decline | QuestionAction::Cancel => Vec::new(),
+            };
+            let input = DirectAgentInput::RespondQuestion {
+                request_id: "q-1".to_string(),
+                submission_id: submission.to_string(),
+                action,
+                content,
+            };
+            harness
+                .input
+                .send(&input.encode().expect("valid input"))
+                .expect("a refusal is not an error of the attachment");
+            assert_eq!(
+                harness.read_events(1).await,
+                [DirectAgentOutput::QuestionResponseRefused {
+                    request_id: "q-1".to_string(),
+                    submission_id: submission.to_string(),
+                    text: "the agent's host is not adopted yet".to_string(),
+                }]
+            );
+        }
+        assert!(!harness.task.is_finished());
+    }
+
+    /// Why: what ends an attachment over a broken frame is logged and sent
+    /// back, and the JSON reader quotes the value it could not take. In an
+    /// answer to a question that value is what the user typed (R-FW5K0).
+    ///
+    /// Specified: a frame whose value has the wrong type is refused with
+    /// where it broke and without the value.
+    #[tokio::test]
+    async fn a_broken_frame_is_refused_without_quoting_it() {
+        let harness = Harness::start().await;
+        let why = harness
+            .input
+            .send(
+                br#"{"t":"respond_question","request_id":"q-1","submission_id":"s","action":"submit",
+                    "content":[{"field":"f1","value":{"t":"integer","value":"hunter2"}}]}"#,
+            )
+            .expect_err("not a message");
+        assert!(!why.contains("hunter2"), "{why}");
+        assert!(why.contains("malformed") && why.contains("column"), "{why}");
     }
 
     /// Why: writing a whole batch must not make teardown wait for a viewer

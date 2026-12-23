@@ -114,10 +114,11 @@ ordinary warning carries no such meaning.
 
 The phase is where the agent's protocol session stands, whatever protocol it speaks: starting (prompts are held until it
 is ready, though any sent as it becomes ready are relayed before the move is told: R-6A50T), ready, failed (the run
-failed before its conversation could take a prompt, and it takes none) or lost (it opened, then its protocol stream
-ended while the agent still ran). It is the session's state, not its activity: a turn, a permission request or a fresh
-conversation all happen while it is ready. It moves from starting to ready or failed, and from ready to lost or failed;
-which step of which protocol makes each move is the supervisor's (R-ZE9PQ).
+failed before its conversation could take a prompt, and it takes none) or lost (it opened, then could not be kept while
+the agent still ran: its protocol stream ended, or the agent broke the protocol). It is the session's state, not its
+activity: a turn, a permission request or a fresh conversation all happen while it is ready. It moves from starting to
+ready or failed, and from ready to lost or failed; which step of which protocol makes each move is the supervisor's
+(R-ZE9PQ).
 
 A Restart's line between the carried transcript and the new run is an information notice whose text is the stream's
 shared constant (`RESTART_SEPARATOR`), not an event of its own, so a viewer finds where the current run starts by that
@@ -165,9 +166,9 @@ new `id`. A call's start, updates and finish, and a permission request about it,
 comes before its call's start names the `id` that start then joins, and one about a call that already ended names a call
 of its own. Checkpoints keep the minted IDs, their agent IDs and the run's count (R-AE47K).
 
-A question can name the call it belongs to. It then carries the `id` minted for the one tracked call of the current run
-that the agent's own tool call ID matches without ambiguity, and names no call otherwise. The agent's ID never reaches
-the stream with it either.
+A question can name the call it belongs to. It then carries the `id` minted for the one call still running in the
+current run that the agent's own tool call ID matches without ambiguity, and names no call otherwise. The agent's ID
+never reaches the stream with it either.
 
 One exception: calls a supervisor from before checkpoint format 3 wrote. Its transcripts and checkpoints show calls
 under the IDs their agent gave them, so those calls can share an `id` with each other, and one whose agent ID is shaped

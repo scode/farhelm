@@ -10,7 +10,11 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::direct_agent::antigravity::AntigravityAcp;
-use crate::direct_agent::driver::{DirectAgentDriver, DriverPhase, Effects, Rehydrate};
+use crate::direct_agent::driver::{
+    DirectAgentDriver, DriverPhase, Effects, OutboundKind, Rehydrate, SessionEnd,
+};
+
+mod questions;
 
 static ADAPTER: AntigravityAcp = AntigravityAcp;
 
@@ -90,6 +94,11 @@ struct Agent {
     plan: LaunchPlan,
     /// Every message the driver sent, decoded.
     sent: Vec<Value>,
+    /// What each of `sent` was sent as.
+    kinds: Vec<OutboundKind>,
+    /// Why the driver gave up on the protocol, once it did
+    /// (`Effects::protocol_broken`).
+    broken: Option<String>,
     /// Every event the driver produced.
     events: Vec<DirectAgentOutput>,
     rehydrate: Vec<Rehydrate>,
@@ -118,6 +127,8 @@ impl Agent {
             driver: AcpDriver::new(adapter, run_tag, QueuedPromptIds::starting_at_one()),
             plan,
             sent: Vec::new(),
+            kinds: Vec::new(),
+            broken: None,
             events: Vec::new(),
             rehydrate: Vec::new(),
             fresh_transcripts: 0,
@@ -135,7 +146,9 @@ impl Agent {
             );
             self.sent
                 .push(serde_json::from_slice(&message.bytes).expect("the driver sends JSON"));
+            self.kinds.push(message.kind);
         }
+        self.broken = self.broken.take().or(out.protocol_broken);
         self.events.extend(out.events);
         self.rehydrate.extend(out.rehydrate);
         self.fresh_transcripts += usize::from(out.fresh_transcript);
@@ -205,7 +218,8 @@ impl Agent {
 
     fn end(&mut self) {
         let mut out = self.live_step();
-        self.driver.on_end(self.now, &mut out);
+        self.driver
+            .on_end(SessionEnd::AgentEnded, self.now, &mut out);
         self.take(out);
     }
 
@@ -6836,13 +6850,13 @@ fn costly_held_prompt() -> DirectAgentInput {
 /// Specified: the bound leaves room below `MAX_INTENTS` and
 /// `MAX_INTENT_BYTES` for the record to drain into. With a 128-byte
 /// conversation ID made of quotes, a turn made uncertain by a gap, eight
-/// permission requests (about a call started after the gap) whose ids
-/// escape to twice their length, and sixteen held prompts that fill the
-/// queue's byte budget with percent-encoded attachments, a cancel sends the
-/// cancel, eight answers and all sixteen prompts in one step (the most
-/// messages any step sends), within the bound; answering a permission
-/// request that holds those prompts back sends the answer and every prompt,
-/// within the bound too.
+/// permission requests (about a call started after the gap) and eight
+/// forms, whose ids all escape to twice their length, and sixteen held
+/// prompts that fill the queue's byte budget with percent-encoded
+/// attachments, a cancel sends the cancel, sixteen answers and all sixteen
+/// prompts in one step (the most messages any step sends), within the
+/// bound; answering a permission request that holds those prompts back
+/// sends the answer and every prompt, within the bound too.
 #[test]
 fn no_step_sends_more_than_the_declared_bound() {
     use crate::direct_agent::checkpoint::{MAX_INTENT_BYTES, MAX_INTENTS};
@@ -6852,6 +6866,7 @@ fn no_step_sends_more_than_the_declared_bound() {
 
     let conversation = "\"".repeat(MAX_SENT_CONVERSATION_ID);
     let mut agent = Agent::new(plan());
+    agent.driver.state.forms_offered = true;
     agent.open(json!({}), json!({ "sessionId": &conversation }));
     agent.input(prompt("run")).expect("turn 1");
     agent.gap();
@@ -6868,6 +6883,19 @@ fn no_step_sends_more_than_the_declared_bound() {
         agent.driver.view().pending_permissions.len(),
         MAX_PENDING_PERMISSIONS
     );
+    for index in 0..MAX_PENDING_QUESTIONS {
+        let id = format!("{}f{index}", "\"".repeat(DIRECT_AGENT_MAX_ID_BYTES - 2));
+        agent.line(
+            json!({ "jsonrpc": "2.0", "id": id, "method": "elicitation/create", "params": {
+            "sessionId": &conversation, "mode": "form", "message": "Which?",
+            "requestedSchema": { "type": "object",
+                                 "properties": { "a": { "type": "string" } } } } }),
+        );
+    }
+    assert_eq!(
+        agent.driver.view().pending_questions.len(),
+        MAX_PENDING_QUESTIONS
+    );
     for _ in 0..MAX_QUEUED_PROMPTS {
         agent
             .input(costly_held_prompt())
@@ -6883,7 +6911,7 @@ fn no_step_sends_more_than_the_declared_bound() {
     let (messages, bytes) = step_size(&out);
     assert_eq!(
         messages,
-        1 + MAX_PENDING_PERMISSIONS + MAX_QUEUED_PROMPTS,
+        1 + MAX_PENDING_PERMISSIONS + MAX_PENDING_QUESTIONS + MAX_QUEUED_PROMPTS,
         "the premise: the cancel, every answer and every held prompt in one step"
     );
     assert!(messages <= bound.messages, "{messages} messages");

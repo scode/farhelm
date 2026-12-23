@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use agent_host::protocol::{ChildExit, Stream};
 use farhelm_proto::direct_agent::{
-    DirectAgentInput, DirectAgentOutput, DirectAgentPhase, NoticeKind, RESTART_SEPARATOR,
+    DirectAgentInput, DirectAgentOutput, DirectAgentPhase, NoticeKind, PermissionOutcome,
+    RESTART_SEPARATOR,
 };
 use farhelm_proto::{AgentKind, SessionStatus};
 use tokio::sync::broadcast;
@@ -6660,8 +6661,217 @@ fn an_opening_cut_off_by_a_closed_stdout_never_reads_ready() {
     assert_eq!(phase_of(&restored.snapshot()), DirectAgentPhase::Failed);
 }
 
-/// Why: R-8SQ2T's closed protocol stream is the one way a session that
-/// opened stops taking prompts while its agent still runs. A viewer must
+/// Why: an agent that has two requests waiting under one ID can be told
+/// nothing safely, since any answer could settle the other one, a refused
+/// command's approval included (R-FW5K0). Its process still runs and may
+/// keep writing, and a supervisor that adopts it later must not start
+/// talking to it again.
+///
+/// The agent still runs, so neither a notice nor the refusal of later input
+/// may say it ended: a command the user approved could be at work.
+///
+/// Specified: the second request ends the protocol in its own step. The
+/// session is lost, viewers are told the phase before the error, and the
+/// session list reads Error although the agent runs. Nothing is sent, not
+/// even the prompt the record still held unsent, which is said to be lost;
+/// what was waiting is withdrawn and the turn is over. The rest of that
+/// output, later output and lost output are passed over without an answer
+/// or an event, input is refused, and a core restored from its checkpoint is
+/// no different. The agent's exit is still shown, and the error stays.
+#[test]
+fn an_agent_that_reuses_a_waiting_request_id_loses_its_session() {
+    let mut core = ready_core();
+    all_written(&mut core);
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "go".to_string(),
+            attachments: Vec::new(),
+            recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
+        },
+        3,
+    )
+    .expect("prompt");
+    let ask = agent_line(serde_json::json!({
+        "jsonrpc": "2.0", "id": 7, "method": "session/request_permission",
+        "params": { "options": [{ "optionId": "a", "name": "A", "kind": "allow_once" }] },
+    }));
+    stdout(&mut core, &ask, 4);
+    let session_status = |core: &Core| {
+        DirectStatus {
+            link: Link::Connected,
+            core: Some(core.status()),
+            refused_before: false,
+        }
+        .session_status()
+    };
+    assert_eq!(session_status(&core), SessionStatus::Waiting, "premise");
+    assert_eq!(core.intents.len(), 1, "premise: the prompt is still unsent");
+    core.take_fresh();
+
+    let mut rest = agent_says("never shown");
+    rest.push(b'\n');
+    let record = [ask.clone(), rest.clone(), rest[..20].to_vec()].concat();
+    let start = core.offset();
+    stdout(&mut core, &record, 5);
+    assert_eq!(core.offset(), start + record.len() as u64, "all read past");
+    let told: Vec<&str> = core
+        .take_fresh()
+        .iter()
+        .map(|event| match event {
+            DirectAgentOutput::PermissionResolved {
+                outcome: PermissionOutcome::Cancelled,
+                ..
+            } => "withdrawn",
+            DirectAgentOutput::TurnFinished { .. } => "turn over",
+            DirectAgentOutput::PhaseChanged {
+                phase: DirectAgentPhase::SessionLost,
+            } => "lost",
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Error,
+                text,
+            } if text.contains("one request ID") => "error",
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Error,
+                text,
+            } if text == "the agent's session was lost before the turn finished" => {
+                "turn cut short"
+            }
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Warning,
+                text,
+            } if text == "A prompt was not delivered: the agent's session was lost" => {
+                "prompt lost"
+            }
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            "lost",
+            "withdrawn",
+            "turn cut short",
+            "turn over",
+            "prompt lost",
+            "error"
+        ]
+    );
+
+    let restored = from_checkpoint(core.checkpoint_body(), core.offset());
+    for (case, mut core) in [("live", core), ("restored", restored)] {
+        assert!(
+            matches!(session_status(&core), SessionStatus::Error { .. }),
+            "{case}"
+        );
+        assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::SessionLost);
+        assert_eq!(core.intents.len(), 0, "{case}: nothing left to send");
+        core.take_fresh();
+
+        stdout(&mut core, &ask, 6);
+        let at = core.offset();
+        core.on_gap(at, at + 100, 7);
+        assert_eq!(core.offset(), at + 100, "{case}");
+        assert_eq!(
+            core.on_input(DirectAgentInput::CancelTurn, 8),
+            Err("the agent's session was lost".to_string()),
+            "{case}"
+        );
+        assert_eq!(core.take_fresh(), [], "{case}");
+        assert_eq!(core.intents.len(), 0, "{case}");
+
+        core.on_exited(ChildExit::Code(0), 9);
+        assert!(
+            matches!(core.take_fresh()[..], [DirectAgentOutput::Exited { .. }]),
+            "{case}"
+        );
+        assert!(
+            matches!(session_status(&core), SessionStatus::Error { .. }),
+            "{case}: the error outlives the agent"
+        );
+    }
+}
+
+/// Why: an agent can ask for permission before its session is open, so it
+/// can break the protocol there too (R-FW5K0). Viewers must read that as a
+/// start that failed, since "lost" would claim a session that never was
+/// (R-ZE9PQ).
+///
+/// Specified: a request ID used again before the session opens fails the
+/// start with the same error and sends nothing more, not even what opening
+/// the session still had to send. The reply that would have opened it is
+/// passed over. A core restored from its checkpoint reads the same.
+#[test]
+fn a_request_id_reused_before_the_session_opens_fails_the_start() {
+    let mut core = core();
+    core.begin(1);
+    let ask = agent_line(serde_json::json!({
+        "jsonrpc": "2.0", "id": 7, "method": "session/request_permission",
+        "params": { "options": [{ "optionId": "a", "name": "A", "kind": "allow_once" }] },
+    }));
+    stdout(&mut core, &ask, 2);
+    assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::Starting);
+    core.take_fresh();
+
+    stdout(&mut core, &ask, 3);
+    let told = core.take_fresh();
+    assert_eq!(phase_changes(&told), [DirectAgentPhase::Failed]);
+    assert!(
+        told.iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::Notice { kind: NoticeKind::Error, text }
+                if text.contains("one request ID")
+        )),
+        "{told:?}"
+    );
+    let restored = from_checkpoint(core.checkpoint_body(), core.offset());
+    for (case, mut core) in [("live", core), ("restored", restored)] {
+        assert_eq!(core.intents.len(), 0, "{case}: nothing more is sent");
+        core.take_fresh();
+        stdout(&mut core, OPENED, 4);
+        assert_eq!(core.take_fresh(), [], "{case}");
+        assert_eq!(core.intents.len(), 0, "{case}");
+        assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::Failed);
+    }
+}
+
+/// Why: output can be put off while the agent does not read its input
+/// (R-PS4ZX), and is read again from there later. An ID reused in that part
+/// must break the protocol then, not slip past because the request was seen
+/// on another path.
+///
+/// Specified: a second request under a waiting ID in deferred output breaks
+/// nothing while it is deferred, and loses the session as soon as it is read.
+#[test]
+fn a_request_id_reused_in_deferred_output_breaks_the_protocol_when_read() {
+    let mut core = ready_core();
+    let ask = agent_line(serde_json::json!({
+        "jsonrpc": "2.0", "id": 7, "method": "session/request_permission",
+        "params": { "options": [{ "optionId": "a", "name": "A", "kind": "allow_once" }] },
+    }));
+    stdout(&mut core, &ask, 3);
+    let base = core.offset();
+    let output = [flood("r", 4200), ask].concat();
+    stdout(&mut core, &output, 4);
+    assert!(core.deferred(), "premise");
+    let mut read = (core.offset() - base) as usize;
+    assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::Ready);
+
+    while phase_of(&core.snapshot()) == DirectAgentPhase::Ready {
+        all_written(&mut core);
+        core.resume_output();
+        stdout(&mut core, &output[read..], 5);
+        let now_read = (core.offset() - base) as usize;
+        assert!(now_read > read, "the output is read on");
+        read = now_read;
+    }
+    assert_eq!(read, output.len(), "lost only at the reused ID");
+    assert_eq!(phase_of(&core.snapshot()), DirectAgentPhase::SessionLost);
+    assert!(core.intents.is_empty(), "nothing more is sent");
+}
+
+/// Why: a closed protocol stream (R-8SQ2T) is how a session that opened
+/// usually stops taking prompts while its agent still runs. A viewer must
 /// not call that a failed start, which would claim the session never
 /// opened, and must read the same after a re-adoption, so the phase is
 /// derived from checkpointed state rather than remembered.

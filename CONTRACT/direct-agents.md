@@ -326,8 +326,10 @@ that turn instead. After a Restart the new run starts again from `‚óê Starting‚Ä
 
 A `/clear` that opens a fresh conversation (R-BWGME) but fails the run during setup (R-3CZP5) reads as failed in the
 same words, which say that the setup failed rather than naming startup. A failed agent keeps its transcript and takes no
-prompts (R-0HQSX). An agent whose protocol stream ends while its process still runs reads as having lost its connection,
-in red, and is not a failed start. Once the agent exits, the activity line reads `Ended` whatever its startup did.
+prompts (R-0HQSX). An agent that had set up its protocol session reads as having lost its connection, in red, and not as
+a failed start, when its protocol stream ends or Farhelm gives up on the session
+(`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-FW5K0) while its process still runs. Once the agent exits,
+the activity line reads `Ended` whatever its startup did.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_and_gutter_show_the_agent_starting_then_ready,

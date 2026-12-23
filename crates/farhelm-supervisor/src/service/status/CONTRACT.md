@@ -165,16 +165,16 @@ Beyond R-GK71Z (a reader never creates lifecycle state): the supervisor's own ti
 reading per successful capture; replies only map the stored reading. Classification sits below the recorded-error and
 dead-terminal rules, so a reading only chooses among the live statuses of a terminal its terminal host reports alive. A
 directly integrated agent's runtime status goes through the same precedence, with two exceptions: (1) the runtime's own
-failure report (the agent's protocol closed, or its session never opened) ranks just below a recorded launch error and
-above a witnessed exit, which it explains; and (2) once the runtime refuses its host for good (including after it is
-later closed), authoritative Unknown outranks every non-Error outcome (live status, witnessed or durably recorded
-Exited, and Interrupted, with no annotation) and sits below Error (a durable launch error, a runtime failure report not
-yielded to a user Stop, or a cached launch error, R-N0Z5E, R-CF6Z6, R-PR742). A session never opened is also how a
-user's Stop during startup ends the agent, which the runtime cannot see, so that one report yields to a recorded Stop
-and the session is Exited with the stop's annotation (R-158VX); a report the run gave before the Stop ranks as usual. A
-run that fails on a conversation clear, its new conversation unguarded (`crates/farhelm-supervisor/src/direct_agent`,
-R-BWGME), had opened its session: its report is never the never-opened one, so it ranks as usual too. A clear is no
-startup, so the runtime reads idle while it runs, never running.
+failure report (the agent's protocol closed or was given up on, or its session never opened) ranks just below a recorded
+launch error and above a witnessed exit, which it explains; and (2) once the runtime refuses its host for good
+(including after it is later closed), authoritative Unknown outranks every non-Error outcome (live status, witnessed or
+durably recorded Exited, and Interrupted, with no annotation) and sits below Error (a durable launch error, a runtime
+failure report not yielded to a user Stop, or a cached launch error, R-N0Z5E, R-CF6Z6, R-PR742). A session never opened
+is also how a user's Stop during startup ends the agent, which the runtime cannot see, so that one report yields to a
+recorded Stop and the session is Exited with the stop's annotation (R-158VX); a report the run gave before the Stop
+ranks as usual. A run that fails on a conversation clear, its new conversation unguarded
+(`crates/farhelm-supervisor/src/direct_agent`, R-BWGME), had opened its session: its report is never the never-opened
+one, so it ranks as usual too. A clear is no startup, so the runtime reads idle while it runs, never running.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/status.rs::classification_precedence_between_live_probing_and_the_recorded_outcome,

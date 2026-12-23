@@ -2,7 +2,7 @@
 summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity (Farhelm)), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host"]
 implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent","host-operation-waits","hosts-provisioning","session-view"]
-implements_rules = ["R-CH7N8"]
+implements_rules = ["R-CH7N8", "R-07RYQ"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/direct_agent.rs"
@@ -629,10 +629,11 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 **What the user does reaches the agent once**
 
-- R-650Q4: Prompts, permission answers, cancels and conversation clears are checkpointed with their input position
-  before sending, replaying only what the host never accepted; a `/clear`'s discard or a retraction is shown to viewers
-  only once an accepted checkpoint holds it; warn on broken-stdin loss (which fails a start whose agent outlives it by
-  five seconds), uncheckpointed loss after reconnect, and uncheckpointed live-core discards or retractions (detail).
+- R-650Q4: Prompts, permission answers, question responses, cancels and conversation clears are checkpointed with their
+  input position before sending, replaying only what the host never accepted; a `/clear`'s discard or a retraction is
+  shown to viewers only once an accepted checkpoint holds it; warn on broken-stdin loss (which fails a start whose agent
+  outlives it by five seconds), uncheckpointed loss after reconnect, and uncheckpointed live-core discards or
+  retractions (detail).
 - R-2G0T3: Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival
   action and options independent of trimmed history; cancel oversize, unshowable, or lost-tool-state/gap-invalidated
   requests with a notice (an output gap retires pre-gap running calls and engages the persisted lost-tool-state guard
@@ -653,9 +654,15 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   when any setting answer, the user's own included, reports another value or omits the requested choice. A named start
   continues by resume or load or fails (uncontinuable runs capture nothing new and withdraw Restart of that launch;
   unusable or >128 B opening IDs fail; load replay, superseded changes and answer order in detail).
-- R-GB1W8: Unhandled agent updates show once as a dim notice, unhandled agent requests are refused, and non-protocol
-  output is noticed a few times then skipped, though a broken JSON line can make later permission requests be cancelled
-  (R-2G0T3; detail).
+- R-GB1W8: Unhandled agent updates show once as a dim notice, unhandled agent requests are refused (except under a
+  waiting request's ID, R-FW5K0), and non-protocol output is noticed a few times then skipped, though a broken JSON line
+  can make later permission requests be cancelled (R-2G0T3; detail).
+- R-FW5K0: On a connection that was offered ACP forms, hold each form of the open turn for the user and answer its
+  request exactly once, in the agent's own names and types. Refuse a malformed one as invalid, cancel one that comes
+  outside the conversation's open turn, and decline whole, with a warning, one Farhelm cannot show or check as meant or
+  that plainly asks for a credential. On any connection, a request of any kind under the ID of a form or permission
+  request that still waits ends the session's protocol with nothing more sent. Logs and warnings never repeat a form or
+  an answer (reply table and withdrawals in detail).
 - R-3CZP5: Switching to an unrestricted mode latches YOLO for the run (kept across `/clear`); a Guarded launch that
   cannot be guarded fails before the first turn or cleared conversation's first (detail).
 - R-BWGME: `/clear` on a ready run always discards held prompts, reporting their counts once a checkpoint holds the
@@ -674,14 +681,16 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   to retry while a cleared conversation or a queue removal awaits its checkpoint); detach viewers on re-adoption, a host
   refused for good or gone, Restart, or transcript replacement. Phase, queue and turn uncertainty changes are live only.
   The snapshot supplies all three, including lost continuity even without a retained gap. Keep the uncertain turn's
-  start for identity and omit elapsed time through its end. Pass over stdout and gaps after exit (ordering in detail).
+  start for identity and omit elapsed time through its end. Pass over stdout and gaps after the exit, or once the
+  protocol stream closed or was given up on with an Error (ordering in detail).
 - R-HCKBW: Hold the attachments lock from ownership check through delivery; runtime refusals go to that viewer alone
-  without closing, naming the prompt when it was one (bounded backlog, R-1RGP7), non-direct input closes the attachment,
-  and cancel acts at most once per open turn; once a cancel is sent on the open turn its pending and later permission
-  requests are answered cancelled, and a turn that finishes withdraws those still pending; a retraction is taken even
-  while backpressure refuses other input, removes only a prompt still waiting, and is otherwise a silent no-op that
-  never cancels a turn; one attachment's inputs are handled, and the events they cause reach viewers, in the order they
-  arrive (refusals excepted, detail).
+  without closing, naming the prompt or the question and attempt when it was one (bounded backlog, R-1RGP7), non-direct
+  input closes the attachment, and cancel acts at most once per open turn; once a cancel is sent on the open turn its
+  pending and later permission requests and forms are answered cancelled, and a turn that finishes withdraws those still
+  pending; a question takes one response and refuses any other; a retraction is taken even while backpressure refuses
+  other input, removes only a prompt still waiting, and is otherwise a silent no-op that never cancels a turn; one
+  attachment's inputs are handled, and the events they cause reach viewers, in the order they arrive (refusals excepted,
+  detail).
 - R-D4659: (Dormant: R-JWP00) Delivered prompts go immediately to mid-turn-capable open sessions unless held (R-S4ME6,
   R-BWGME), else wait in the runtime's prompt queue (R-ACCKR) unless discarded by `/clear` or retracted, and refuse past
   its bounds or while waiting, ended, backpressured, or unreadable (detail).
@@ -713,11 +722,11 @@ the refusal until it adopts the host or finds it gone.
 
 Error is the product's Error for a directly integrated agent (R-NDD3T, R-158VX): the run could not open its protocol
 session (a failed start, including a startup message lost to a stdin the agent closed while staying alive, R-650Q4) or
-lost it (stdout closing with no exit, R-8SQ2T). Its failure report ranks above the agent's exit (R-BDDCN), so the
-session keeps showing Error, with the message naming the cause, after the process ends. A user's Stop while the session
-was still starting, before any failure, is not a failure, even when stopping the agent breaks its stdin before it is
-reaped within R-650Q4's five seconds: the session is Exited with the stop's annotation (R-158VX, R-BDDCN). A run that
-had already failed keeps its Error after a Stop.
+lost it (stdout closing with no exit, R-8SQ2T, or a request ID used for two waiting requests, R-FW5K0). Its failure
+report ranks above the agent's exit (R-BDDCN), so the session keeps showing Error, with the message naming the cause,
+after the process ends. A user's Stop while the session was still starting, before any failure, is not a failure, even
+when stopping the agent breaks its stdin before it is reaped within R-650Q4's five seconds: the session is Exited with
+the stop's annotation (R-158VX, R-BDDCN). A run that had already failed keeps its Error after a Stop.
 
 The Error's `agent_ended` says whether the runtime knows the agent's process has ended: set when nothing serves the host
 any more (`Link::Gone`) or an open runtime witnessed the exit on a host it has not refused for good, and clear while the
@@ -1020,11 +1029,12 @@ the host reports: a message wholly written is done; one the host never accepted 
 has not yet written is waited on, not sent again, unless the agent's stdin has closed, which loses it with a notice. An
 orderly supervisor stop leaves the host running with its unwritten input (R-4TAK1); a host's own shutdown, at Delete or
 Restart, drops it. A runtime replaced after a lost connection is rebuilt from the stored checkpoint, so what the user
-did that no accepted checkpoint holds yet (a message, or a prompt queued behind a turn) may be gone: each lost message
-or queued prompt gets a warning, one each. If a conversation clear was in flight at the rebuild, the new conversation's
-transcript carries those warnings too (R-BWGME), and a `session/load` replay that takes the transcript's place gives
-them again after it, as it does every warning the run gave before the replay began (R-ACCKR). Like any notice, they are
-lost if the connection is lost again, or the supervisor restarts, before a checkpoint holding them is accepted.
+did that no accepted checkpoint holds yet (a message, a question response included, or a prompt queued behind a turn)
+may be gone: each lost message or queued prompt gets a warning, one each. If a conversation clear was in flight at the
+rebuild, the new conversation's transcript carries those warnings too (R-BWGME), and a `session/load` replay that takes
+the transcript's place gives them again after it, as it does every warning the run gave before the replay began
+(R-ACCKR). Like any notice, they are lost if the connection is lost again, or the supervisor restarts, before a
+checkpoint holding them is accepted.
 
 A removal from the queue at the user's request, a conversation clear's discard (R-BWGME) or a retraction (R-HCKBW),
 sends the agent nothing, so only an accepted checkpoint makes it stick: a runtime rebuilt from an older one still holds
@@ -1261,7 +1271,8 @@ replay takes the carried transcript's place only after the current run's checkou
 was out, is answered cancelled before it, with a warning: the agent could not resume the conversation the request was
 made in, so what it asks about cannot be established. The replay is the earlier run's history, and the tool calls in it
 run nowhere now: a permission request the agent makes while it replays is answered cancelled, with a warning, and once
-the load finishes the run forgets the replayed calls, reporting any left running as cancelled. A later start or
+the load finishes the run forgets the replayed calls, reporting any left running as cancelled. A form (R-FW5K0) is
+answered cancelled during setup, a resume that then fails included, and during a load's replay. A later start or
 permission request under one of their agent IDs names a new call, an update reaches only a call this run started under
 that ID (otherwise it is dropped), and none shows a replayed call's command, paths or diff (R-2G0T3, R-5B6V2). A resume
 or load that fails may pass on another try, so the session's captured conversation is untouched and Restart stays
@@ -1383,13 +1394,20 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_initial_prompt_
 `usage_update` and `session_info_update` are routine updates Farhelm has no use for. They are consumed without a notice
 and without checking their fields. A notice already in a transcript stays.
 
-Output on the protocol stream that is not a protocol message is noticed a few times and otherwise skipped, except that a
-line that starts as a JSON object but does not parse can also make later permission requests be cancelled, as can a tool
-message without a readable call ID, which is noticed once per kind (R-2G0T3). A reply naming a request id but carrying
-neither a result nor an error (a null result is a result) is such output: it answers nothing, so the request it names
-stays pending until a real reply comes, a setup step such as Guarded's mode switch (R-3CZP5) included. A request whose
-id is too long, or not a string or number, is dropped with a warning and no reply, which would copy it (R-PS4ZX); a
-permission request with an overlong option id or kind is answered cancelled, with a notice.
+Output on the protocol stream that is not a protocol message is noticed a few times, quoted except where R-FW5K0 forbids
+it, and otherwise skipped, except that a line that starts as a JSON object but does not parse can also make later
+permission requests be cancelled, as can a tool message without a readable call ID, which is noticed once per kind
+(R-2G0T3). A reply naming a request id but carrying neither a result nor an error (a null result is a result) is such
+output: it answers nothing, so the request it names stays pending until a real reply comes, a setup step such as
+Guarded's mode switch (R-3CZP5) included. A request whose id is too long, or not a string or number, is dropped with a
+warning and no reply, which would copy it (R-PS4ZX); a permission request with an overlong option id or kind is answered
+cancelled, with a notice.
+
+`elicitation/create` is one more unhandled request on a connection that was not offered forms, and R-FW5K0's on one that
+was. `$/cancel_request` is handled on every connection, without a notice or a reply of its own: it takes back the
+waiting form it names (R-FW5K0). One that names anything else, a permission request included, changes nothing.
+
+An unhandled request under the ID of one that still waits gets no refusal. It ends the session's protocol (R-FW5K0).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::updates_map_onto_the_stream_and_unknown_ones_show_once,
@@ -1399,6 +1417,93 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_mode_reply_with_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_mode_reply_with_neither_result_nor_error_confirms_nothing_after_a_clear,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_tool_message_without_an_id_shows_one_notice,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::output_that_is_not_json_keeps_requests_working
+
+### R-FW5K0: Forms the agent asks the user to fill in
+
+A connection takes forms (ACP's `elicitation/create`) only when its `initialize` offered form mode. The offer is made
+once, when the connection opens, and saved with the run, so a running agent keeps what it was told across supervisor
+restarts and updates. URL mode is never offered. No launch offers forms yet.
+
+The first row that fits decides what a request gets:
+
+| The request                                                                                                   | Its answer                | What viewers see |
+| ------------------------------------------------------------------------------------------------------------- | ------------------------- | ---------------- |
+| Comes under the ID of a form or permission request that still waits                                           | None, see below           | The run's error  |
+| Is malformed, or asks for another mode                                                                        | Error -32602              | A warning        |
+| Comes during setup, a load, a clear, after a failed start or with no turn open, or is not this conversation's | `cancel`                  | A warning        |
+| Comes after the open turn was cancelled                                                                       | `cancel`                  | Nothing          |
+| Cannot be shown or checked as meant, asks for a credential, or is past the bounds (R-7KWMV, R-PS4ZX)          | `decline`                 | A warning        |
+| Anything else                                                                                                 | The user's, when it comes | The question     |
+
+A member given twice anywhere in the request makes it malformed, since nothing says which one the agent means. So does a
+part that is missing or of the wrong type, even in a form that would be declined for another field. The schema's own
+`type` and `properties` may be missing, since ACP gives both a default. A list property without `items` could take
+anything, so it is unsupported, not malformed.
+
+A supported form asks for at least one field. A field is free text (with length limits and the formats `date`,
+`date-time`, `email` and `uri`), true or false, an integer or a number (with inclusive limits), one of a list of
+strings, or several of one, each with an optional title, description and default. A keyword Farhelm does not know makes
+the form unsupported, because the user could then send what the agent refuses; ACP's `_meta` is ignored. So do limits
+nothing can meet, a choice listed twice, a field or choice with no name to show, a default the field's own rules refuse,
+and a text default with characters that display would hide or escape (R-07RYQ), which the user would send without having
+seen them. An unsupported form is declined whole. Showing part of it would ask the user something the agent did not.
+
+A free text field that is marked as a password, or whose name or short title is what a credential is called, has the
+form declined. Only names are judged: a longer sentence that mentions a password is ordinary work. A request for a
+secret can be worded past this check, so it does not replace the warning beside the form.
+
+The question reaches viewers with IDs the supervisor made for it, its fields and its choices (R-77XBE). Its own ID is
+minted as a tool call's is, so after lost output it can repeat in the case R-5B6V2 accepts. It names the tool call the
+agent said it comes from only when that call is running now under an ID this run gave it (R-5B6V2). The answer goes out
+once, under the agent's own request ID and in the JSON types and names of its schema. A field the user left alone is
+absent from it, which is not the same as an empty text, false or 0, and a default is only a suggestion until the user
+submits it.
+
+A waiting question is withdrawn, and its request answered `cancel`, when the turn is cancelled or ends, when the agent
+takes the request back (`$/cancel_request`), and when output is lost, with a warning then, since the agent may have
+moved on unseen. The agent ending withdraws it without an answer. A response the runtime already took stands: a later
+cancel or `$/cancel_request` does not touch it.
+
+An answer finds its request by ID alone. So when the agent makes a second request, whatever it asks and whether or not
+the connection was offered forms, under the ID of a form or permission request that still waits, any answer, a refusal
+included, could settle the wrong one, such as a command the user has not approved. The run gives up on the protocol
+instead: it sends nothing more, passes over what the agent still writes, withdraws what was waiting and reads Error
+(R-N0Z5E), its session lost, or failed when it had not opened yet (R-ZE9PQ), as after a closed stdout (R-8SQ2T) but
+without the wait for an exit. Its notices don't say the agent ended, since it may still be at work. Accepted gap: a
+request waits only until its answer is taken, which can be before the agent has read it. If the agent reuses the ID in
+between, the answer under way could settle the new request, and Farhelm does not look for that. Accepted gap: two
+permission requests an earlier supervisor already held under one ID stay held when their run is adopted.
+
+What a form says and what the user answers stay out of logs, warnings and errors sent to the agent. A refusal, which
+only the viewer that answered sees, repeats at most a limit the form set. A form whose line is not valid JSON stays out
+of logs too, so a connection that was offered forms doesn't quote an unreadable line that starts like a message
+(R-GB1W8). Accepted gap: such a form gets no answer, since its ID is as unreadable as the rest, and the agent waits
+until the turn is stopped. The same goes for a form in lost output, a line dropped for passing 4 MiB included (R-2G0T3).
+An answered question is kept in the transcript with its answers.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_form_is_shown_in_order_and_answered_in_the_agents_own_names_and_types,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::declining_and_cancelling_answer_once_without_contents,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_bad_answer_is_refused_and_the_form_still_waits,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_restored_driver_answers_the_form_the_saved_one_held,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_form_names_its_tool_call_only_by_the_streams_own_id,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::forms_are_refused_on_a_connection_not_offered_them,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_malformed_form_is_an_error_to_the_agent,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_form_may_leave_out_what_acp_gives_a_default,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::an_unreadable_form_is_not_quoted,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_form_farhelm_cannot_show_as_meant_is_declined,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_form_that_plainly_asks_for_a_credential_is_declined,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::forms_past_the_count_or_the_shared_size_are_declined,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_form_outside_the_conversations_open_turn_is_cancelled,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::stopping_the_turn_cancels_waiting_and_later_forms,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_form_does_not_outlive_its_turn_or_its_agent,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::the_agent_can_take_back_a_form_but_not_an_answer,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::lost_output_withdraws_the_waiting_forms,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_request_id_used_twice_at_once_breaks_the_protocol,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_agent_that_reuses_a_waiting_request_id_loses_its_session,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_request_id_reused_in_deferred_output_breaks_the_protocol_when_read,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_request_id_reused_before_the_session_opens_fails_the_start,
+test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_broken_frame_is_refused_without_quoting_it
 
 ### R-3CZP5: The YOLO latch and Guarded
 
@@ -1447,10 +1552,10 @@ opened, the run fails unconditionally (R-BWGME), even if an asking mode was repo
 
 If Guarded cannot be established, the run fails before its first turn (R-N0Z5E). The error names the agent's mode when
 known and says that a YOLO launch runs it in that mode. The launch sends neither the initial prompt (R-JE2Q9) nor the
-model and effort. Refuse every later prompt, permission answer and mode or setting change, and answer the agent's
-permission requests cancelled, so nothing the user does reaches the agent. A Restart of a Guarded session is held to the
-same rule. The agent's process stays idle with its host and transcript until Stop, Restart, Replace or Delete ends it,
-as after any failed start.
+model and effort. Refuse every later prompt, permission answer, question response and mode or setting change, and answer
+the agent's permission requests and forms cancelled, so nothing the user does reaches the agent. A Restart of a Guarded
+session is held to the same rule. The agent's process stays idle with its host and transcript until Stop, Restart,
+Replace or Delete ends it, as after any failed start.
 
 Once in an asking mode, losing it during Guarded launch setup fails the run even if the agent switches back before
 answering. This applies while Guarded's own switch, the model or the effort is outstanding. A launch resumed from a
@@ -1627,28 +1732,29 @@ are live only and never enter the transcript. `QuestionResolved` does, and is wh
 The snapshot carries where the agent's protocol session stands (R-MG4R6's phase): starting until the session opens and
 its startup configuration steps finish (a model or effort the agent refuses or does not offer is a warning, not a
 failure, so it does not hold the phase back), ready from then on, failed when the run fails, and lost when a session
-that opened loses its protocol stream while the agent still runs (R-8SQ2T's Error). A run whose stdout has already
-closed before it became ready never moves to ready (staying starting until exit or the grace period fails it, still
-derived from checkpoint state so a re-adopting runtime serves the same phase; an already-ready run keeps its five-second
-grace, R-8SQ2T). Accepted gap: while the run is starting, an unterminated last line on stdout goes unread, so an agent
-whose very last output is a reply without a newline (an error answering the opening, say) fails its start as one that
-ended before its session opened, or, if it keeps running, with the closed-output error (R-8SQ2T), each quoting stderr's
-excerpt rather than its own reply, and a Restart that fails so does not name its conversation (R-A6JEC). A conversation
-clear in progress stays ready, since the agent is not starting again. A clear that fails the run (R-3CZP5) reads failed:
-it fails only once the agent named the new conversation, whose transcript is the only one its viewers then hold, and
-that conversation never took a prompt. The agent's exit is an event of its own and changes the phase only of a run whose
-session never opened, which then failed. Nothing on stdout comes after it: stdout after the exit, which only a
-descendant that kept the pipe or the end of what the agent wrote as it exited can be (agent host R-W8GJX), is passed
-over, neither shown, nor answered, nor counted as the agent's activity, so later stdout never pushes the exit out of a
-snapshot. A gap after the exit shows no output-gap notice, an exception to R-VVYHG: a gap that covers output from before
-the exit comes before the exit in the journal, so it is still shown. Stderr after the exit still feeds a failed run's
-excerpt (R-8SQ2T). Each change reaches the viewers attached at the time as a live phase change, ahead of the events of
-the step that made it, except the move to ready, which comes after them: that step can send a prompt (the launch's
-initial prompt, or one held while the agent started), and a viewer gets the prompt and its turn's start before it reads
-ready, while every later step's events come after the change. A step that detaches the viewers (see above) leaves the
-change to the snapshot they attach again with. It never enters the transcript, so no checkpoint, Restart or later
-snapshot holds one; the phase is derived from what a checkpoint already holds, so a runtime that re-adopts the host
-serves the same phase.
+that opened loses its protocol stream while the agent still runs (R-8SQ2T's Error) or its agent breaks the protocol by
+using one request ID for two waiting requests (R-FW5K0). A run whose stdout has already closed before it became ready
+never moves to ready (staying starting until exit or the grace period fails it, still derived from checkpoint state so a
+re-adopting runtime serves the same phase; an already-ready run keeps its five-second grace, R-8SQ2T). Accepted gap:
+while the run is starting, an unterminated last line on stdout goes unread, so an agent whose very last output is a
+reply without a newline (an error answering the opening, say) fails its start as one that ended before its session
+opened, or, if it keeps running, with the closed-output error (R-8SQ2T), each quoting stderr's excerpt rather than its
+own reply, and a Restart that fails so does not name its conversation (R-A6JEC). A conversation clear in progress stays
+ready, since the agent is not starting again. A clear that fails the run (R-3CZP5) reads failed: it fails only once the
+agent named the new conversation, whose transcript is the only one its viewers then hold, and that conversation never
+took a prompt. The agent's exit is an event of its own and changes the phase only of a run whose session never opened,
+which then failed. Nothing on stdout comes after it: stdout after the exit, which only a descendant that kept the pipe
+or the end of what the agent wrote as it exited can be (agent host R-W8GJX), is passed over, neither shown, nor
+answered, nor counted as the agent's activity, so later stdout never pushes the exit out of a snapshot. A gap after the
+exit, or after the protocol stream closed or was given up on (R-FW5K0) and the run read Error for it, shows no
+output-gap notice, an exception to R-VVYHG: a gap that covers output from before the exit comes before the exit in the
+journal, so it is still shown. Stderr after the exit still feeds a failed run's excerpt (R-8SQ2T). Each change reaches
+the viewers attached at the time as a live phase change, ahead of the events of the step that made it, except the move
+to ready, which comes after them: that step can send a prompt (the launch's initial prompt, or one held while the agent
+started), and a viewer gets the prompt and its turn's start before it reads ready, while every later step's events come
+after the change. A step that detaches the viewers (see above) leaves the change to the snapshot they attach again with.
+It never enters the transcript, so no checkpoint, Restart or later snapshot holds one; the phase is derived from what a
+checkpoint already holds, so a runtime that re-adopts the host serves the same phase.
 
 The snapshot (R-6A50T) must fit the stream's bound (R-7KWMV) with room for recent transcript. While the phase is
 starting or failed, the snapshot reserves a bounded prefix within that bound for the current run's checkout-preparation
@@ -1694,20 +1800,27 @@ cannot answer the winner's permission request.
 A viewer's inputs on one attachment are handled one at a time in the order they arrive, and the events an input the
 runtime takes causes reach viewers in that order: a prompt's `UserPrompt` or the queue update listing it comes ahead of
 anything a later input on that attachment causes, events held back until a checkpoint holds them (R-650Q4) included. A
-refused input causes no event; its refusal, which names the prompt when it was one and is a plain warning otherwise,
-goes to that viewer alone on its own path (`crates/farhelm-supervisor/src/service/direct_stream.rs`), never inside one
-step's events, but in any order relative to the events of other inputs on that attachment, earlier ones included. The
-desktop app reads a prompt still unanswered when a later one of its own is echoed or queued as refused
+refused input causes no event; its refusal, which names the prompt when it was one, the question and the submission when
+it was a response to one (`QuestionResponseRefused`), and is a plain warning otherwise, goes to that viewer alone on its
+own path (`crates/farhelm-supervisor/src/service/direct_stream.rs`), never inside one step's events, but in any order
+relative to the events of other inputs on that attachment, earlier ones included. The desktop app reads a prompt still
+unanswered when a later one of its own is echoed or queued as refused
 (`crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`, R-A70GF), so changing this order changes that rule too.
 
 A cancel names no turn. The runtime applies it to whichever turn is open when it handles the input, which may be a newer
 one than the viewer has seen. Once a cancel has been sent for the open turn, any permission request arriving for it is
 answered cancelled immediately; a second cancel for the same turn sends no second protocol cancel (Antigravity
 (Farhelm): `session/cancel`) and still answers as cancelled any permission request remaining pending (such as from an
-earlier checkpoint). When a turn finishes, any leftover pending permission requests are withdrawn. With no turn open, a
-cancel is accepted and changes nothing: nothing reaches the agent and no warning is raised. The desktop relies on this
-to send an interrupt before it knows whether a turn has started (R-DBDAA). The refusals every other input gets still
-apply: a cancel to an agent that has ended, or that is not reading its input (R-PS4ZX), is refused like any other.
+earlier checkpoint). When a turn finishes, any leftover pending permission requests are withdrawn. Forms the agent asked
+(R-FW5K0) go the same way at a cancel, after it and at the turn's end, but never undo a response already taken. With no
+turn open, a cancel is accepted and changes nothing: nothing reaches the agent and no warning is raised. The desktop
+relies on this to send an interrupt before it knows whether a turn has started (R-DBDAA). The refusals every other input
+gets still apply: a cancel to an agent that has ended, or that is not reading its input (R-PS4ZX), is refused like any
+other.
+
+The first response to a question that the runtime takes settles it. Any later one, from this viewer or another, or one
+to a question that was withdrawn meanwhile, is refused and sends the agent nothing. A response that breaks the
+question's own rules is refused too, and the question keeps waiting.
 
 A retraction (`RetractQueued`, `crates/farhelm-proto/src/direct_agent`) names a waiting prompt by the id the viewer was
 shown (R-ACCKR) and takes it out of the queue, in any phase, sending the agent nothing; its queue update names the id,
@@ -1721,6 +1834,9 @@ get, the update that shows it.
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_input_is_shown_and_a_malformed_one_detaches,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_warning,
+test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_question_response_names_its_form_and_its_attempt,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::declining_and_cancelling_answer_once_without_contents,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::stopping_the_turn_cancels_waiting_and_later_forms,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_cancel_with_no_turn_open_does_nothing_and_a_turn_is_cancelled_once,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_permission_request_after_a_cancel_is_answered_cancelled_at_once,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_turn_that_finishes_withdraws_its_leftover_permission_requests,
