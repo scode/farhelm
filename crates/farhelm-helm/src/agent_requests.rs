@@ -5881,6 +5881,7 @@ mod tests {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             // Matches the `claude` invocation below, as a supervisor's
             // basename recognition would have recorded it.

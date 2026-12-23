@@ -641,11 +641,21 @@ pub(crate) fn check_failed_run(
     expected.check(crate::service::status::entry_info(entry).failed_run())
 }
 
-/// The refusal for a verb (`verb`: "restarted", "stopped") on a session
-/// whose runtime stopped trying its host, naming only what the user can do
-/// about the cause ([`Stopped`]). Delete is named exactly where it ends the
-/// host ([`Stopped::delete_ends_host`]), since Delete refuses a host whose
-/// tag does not read as this session's ([`agent_host_tag_refusal`]):
+/// What the user asked for when [`stopped_direct_refusal`] refuses it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RefusedAction {
+    Stop,
+    Restart,
+    /// A Delete that needs the agent ended, or any Delete of a host that no
+    /// Delete ends.
+    Delete,
+}
+
+/// The refusal for an action on a session whose runtime stopped trying its
+/// host, naming only what the user can do about the cause ([`Stopped`]).
+/// Delete is named exactly where it ends the host
+/// ([`Stopped::delete_ends_host`]), since Delete refuses a host whose tag
+/// does not read as this session's ([`agent_host_tag_refusal`]):
 ///
 /// - a checkpoint a newer Farhelm wrote: updating Farhelm on this host lets
 ///   it adopt the host, or deleting the session ends it;
@@ -657,6 +667,11 @@ pub(crate) fn check_failed_run(
 ///   accepted by teardown can still fail to identify the particular
 ///   agent on an Error row. Qualify the advice in that case.
 ///
+/// Where the refused action is itself a Delete that would end the host, only
+/// its promise that the agent had ended was wrong, so the way out is to
+/// delete again and agree to end an agent that may be running. The session
+/// list asks for that once it shows the authoritative Unknown (R-N0Z5E).
+///
 /// The reason the runtime reported is quoted where it tells the user
 /// something the wording does not (corrupt state, a host this session does
 /// not own). It never suggests restarting Farhelm: the supervisor outlives
@@ -666,7 +681,7 @@ fn stopped_direct_refusal(
     status: &DirectStatus,
     stopped: Stopped,
     reason: &str,
-    verb: &str,
+    action: RefusedAction,
 ) -> String {
     // The cause, and whether updating Farhelm lets a supervisor adopt the
     // host; whether Delete ends it comes from the cause's own predicate, so
@@ -691,20 +706,37 @@ fn stopped_direct_refusal(
             false,
         ),
     };
-    let way_out = match (update_helps, stopped.delete_ends_host()) {
-        (true, true) => "update Farhelm on this host to use it, or delete the session",
-        (true, false) => "update Farhelm on this host to use it",
-        (false, true) => "delete the session to end it",
-        (false, false) => {
-            "Farhelm leaves that host running and neither restarts, stops nor deletes through it"
-        }
+    let verb = match action {
+        RefusedAction::Stop => "stopped",
+        RefusedAction::Restart => "restarted",
+        RefusedAction::Delete => "deleted",
+    };
+    let advice = if action == RefusedAction::Delete && stopped.delete_ends_host() {
+        let way_out = if update_helps {
+            "Update Farhelm on this host to use this session, or delete the session again and \
+             confirm ending the agent"
+        } else {
+            "Delete the session again and confirm ending the agent"
+        };
+        format!("the agent may still be running and nothing was {verb}. {way_out}")
+    } else {
+        let way_out = match (update_helps, stopped.delete_ends_host()) {
+            (true, true) => "update Farhelm on this host to use it, or delete the session",
+            (true, false) => "update Farhelm on this host to use it",
+            (false, true) => "delete the session to end it",
+            (false, false) => {
+                "Farhelm leaves that host running and neither restarts, stops nor deletes through \
+                 it"
+            }
+        };
+        format!("nothing was {verb}; {way_out}")
     };
     let caveat = if stopped.delete_ends_host() && status.run_id().is_none() {
         ". If the session shows Error, deletion is blocked because the failed run can't be identified"
     } else {
         ""
     };
-    format!("{cause}, so nothing was {verb}; {way_out}{caveat}")
+    format!("{cause}, so {advice}{caveat}")
 }
 
 /// Delete's refusal, before anything is torn down, of a direct session
@@ -726,7 +758,7 @@ pub(crate) fn undeletable_direct_host(entry: &SessionEntry) -> Option<super::Req
     (!stopped.delete_ends_host()).then(|| {
         super::RequestError::new(
             super::ErrorKind::Conflict,
-            stopped_direct_refusal(&status, stopped, reason, "deleted"),
+            stopped_direct_refusal(&status, stopped, reason, RefusedAction::Delete),
         )
     })
 }
@@ -788,7 +820,7 @@ pub(super) fn direct_restart_may_stop(
         None => match status.stopped_for_good() {
             Some((stopped, reason)) => Err(RequestError::new(
                 ErrorKind::Conflict,
-                stopped_direct_refusal(status, stopped, reason, "restarted"),
+                stopped_direct_refusal(status, stopped, reason, RefusedAction::Restart),
             )),
             None => Err(RequestError::new(
                 ErrorKind::Conflict,
@@ -1061,8 +1093,25 @@ pub(super) fn continues_none_refusal(captured: Option<&str>) -> String {
 /// ([`direct_restart_may_stop`]).
 pub(crate) fn unreadable_direct_stop_refusal(status: &DirectStatus, socket: &Path) -> String {
     match status.stopped_for_good() {
-        Some((stopped, reason)) => stopped_direct_refusal(status, stopped, reason, "stopped"),
+        Some((stopped, reason)) => {
+            stopped_direct_refusal(status, stopped, reason, RefusedAction::Stop)
+        }
         None => retrying_host_refusal(socket, "this session's", "nothing was stopped"),
+    }
+}
+
+/// What a Delete that needs the agent ended answers when the runtime cannot
+/// tell whether it has, as [`unreadable_direct_stop_refusal`] answers Stop.
+/// Such a host's Delete goes through once the user agrees to end a running
+/// agent, so the permanent refusal says to delete again with that agreement.
+/// A host no Delete ends never gets here: [`undeletable_direct_host`]
+/// refuses it first.
+pub(super) fn unreadable_direct_delete_refusal(status: &DirectStatus, socket: &Path) -> String {
+    match status.stopped_for_good() {
+        Some((stopped, reason)) => {
+            stopped_direct_refusal(status, stopped, reason, RefusedAction::Delete)
+        }
+        None => retrying_host_refusal(socket, "this session's", "nothing was deleted"),
     }
 }
 
@@ -1073,7 +1122,8 @@ pub(crate) fn unreadable_direct_stop_refusal(status: &DirectStatus, socket: &Pat
 /// [`retrying_host_refusal`] answers for Stop, Restart, a Delete that needs
 /// the agent ended and a bulk Replace's precheck, so all four tell the user
 /// the same thing. A runtime that stopped trying for good is left to each
-/// action's own refusal ([`stopped_direct_refusal`] for Stop and Restart).
+/// action's own refusal ([`stopped_direct_refusal`] for Stop, Restart and
+/// Delete).
 pub(crate) fn direct_runtime_retrying(status: &DirectStatus) -> bool {
     status.agent_running().is_none() && status.stopped_for_good().is_none()
 }
@@ -1229,6 +1279,10 @@ fn listed_status(status: &DirectStatus) -> impl PartialEq + use<> {
     let core = status.core.as_ref();
     (
         status.session_status(),
+        // A permanent refusal overrides even a recorded outcome, and tells
+        // the helm to drop what it cached, without changing the word: a
+        // runtime still connecting already reads Unknown.
+        status.refused_for_good(),
         // A durable launch error can gain its identity without a
         // change in the runtime's own status (still Unknown).
         status.run_id(),
@@ -1831,7 +1885,7 @@ impl Supervisor {
                     hints.mark();
                 }
                 // Both end the runtime's task: nothing changes after them.
-                if matches!(status.link, Link::Closed | Link::Gone) {
+                if matches!(status.link, Link::Closed { .. } | Link::Gone) {
                     return;
                 }
             }
@@ -2639,7 +2693,7 @@ impl Supervisor {
             let mut watch = handle.subscribe_status();
             let closed = tokio::time::timeout_at(
                 deadline,
-                watch.wait_for(|status| matches!(status.link, Link::Closed | Link::Gone)),
+                watch.wait_for(|status| matches!(status.link, Link::Closed { .. } | Link::Gone)),
             )
             .await;
             if closed.is_err() {
@@ -4390,19 +4444,21 @@ mod listed_status_tests {
     use crate::direct_agent::checkpoint::ExitV1;
     use crate::direct_agent::driver::DriverPhase;
     use crate::direct_agent::runtime::{CoreStatus, Link, Stopped};
+    use farhelm_proto::SessionStatus;
 
     /// Why: the status watch hints connected helms only when what this
-    /// runtime contributes to the listing changes (R-MQYER), and a durable
-    /// Error takes its `agent_ended` from the runtime's liveness answer, not
-    /// from the runtime's own status. A runtime whose witnessed exit stops
-    /// counting (its host refused for good) changes no status word, so a
-    /// watch comparing only the status would leave the app showing a failed
-    /// agent as ended, and its Delete and Replace unguarded, until the next
-    /// backstop poll.
+    /// runtime contributes to the listing changes (R-MQYER), and an Error
+    /// row takes its `agent_ended` from the runtime's liveness answer, the
+    /// durable record's Error included. A failed runtime whose witnessed exit
+    /// stops counting (its host refused for good) reports the same failure
+    /// as before, so a watch that missed the difference would leave the app
+    /// showing a failed agent as ended, and its Delete and Replace unguarded,
+    /// until the next backstop poll.
     ///
-    /// Specified: two runtime statuses that agree on the listed status, the
-    /// run, the missing host, the YOLO latch and the conversation, and differ
-    /// only in whether the agent is known ended, compare as different.
+    /// Specified: two runtime statuses that agree on the failure, the run,
+    /// the missing host, the YOLO latch and the conversation, and differ only
+    /// in the refusal and so in whether the agent is known ended, compare as
+    /// different.
     #[test]
     fn a_change_in_whether_the_agent_ended_alone_changes_the_listing() {
         let core = CoreStatus {
@@ -4414,7 +4470,7 @@ mod listed_status_tests {
                 code: Some(1),
                 signal: None,
             }),
-            error: None,
+            error: Some("the agent closed its output".into()),
             last_activity_ms: 0,
             conversation: None,
             yolo_latched: false,
@@ -4432,18 +4488,20 @@ mod listed_status_tests {
             },
             core: Some(core),
         };
+        // The Error carries the same answer as its `agent_ended`, so the
+        // premise compares the word and its text.
+        let detail = |status: &DirectStatus| match status.session_status() {
+            SessionStatus::Error { detail, .. } => detail,
+            other => panic!("the premise: a failed agent's Error, got {other:?}"),
+        };
         assert_eq!(
             (
-                witnessed.session_status(),
+                detail(&witnessed),
                 witnessed.run_id(),
                 witnessed.host_missing()
             ),
-            (
-                refused.session_status(),
-                refused.run_id(),
-                refused.host_missing()
-            ),
-            "the premise: the status, the run and the host agree"
+            (detail(&refused), refused.run_id(), refused.host_missing()),
+            "the premise: the failure, the run and the host agree"
         );
         assert_ne!(
             witnessed.agent_running(),
@@ -4451,6 +4509,42 @@ mod listed_status_tests {
             "the premise: only one of them knows the agent ended"
         );
         assert!(listed_status(&witnessed) != listed_status(&refused));
+    }
+
+    /// Why: a restarted supervisor lists a direct agent as Unknown until its
+    /// runtime has read the host, and the helm keeps the status it had
+    /// cached meanwhile. If the runtime then refuses the host for good, the
+    /// row's word is still Unknown but now means it, and only a new listing
+    /// tells the helm to drop the cached `Exited` (R-PR742). Without a hint
+    /// for it the app would offer the refused Delete until the next backstop
+    /// poll (R-MQYER).
+    ///
+    /// Specified: a runtime still connecting and one that refused its host
+    /// for good, neither with a core, compare as different although both
+    /// read Unknown, identify no run and cannot tell whether an agent runs.
+    #[test]
+    fn a_permanent_refusal_alone_changes_the_listing() {
+        let without_core = |link: Link| DirectStatus { link, core: None };
+        let connecting = without_core(Link::Connecting);
+        let refused = without_core(Link::Unavailable {
+            reason: "the host cannot be used".into(),
+            stopped: Some(Stopped::Unusable),
+            run_id: None,
+        });
+        for status in [&connecting, &refused] {
+            assert_eq!(
+                (
+                    status.session_status(),
+                    status.run_id(),
+                    status.agent_running(),
+                    status.host_missing()
+                ),
+                (SessionStatus::Unknown, None, None, false),
+                "the premise: only the refusal differs, {:?}",
+                status.link
+            );
+        }
+        assert!(listed_status(&connecting) != listed_status(&refused));
     }
 
     /// Why: a runtime that loses its host, or finds it unusable, keeps the

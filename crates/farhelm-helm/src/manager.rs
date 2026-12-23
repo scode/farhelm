@@ -82,9 +82,7 @@ use crate::store::{
 use anyhow::Context as _;
 use farhelm_proto::io::VersionSkew;
 use farhelm_proto::ui_channel::ConnectionFailure;
-use farhelm_proto::{
-    ErrorKind, SESSIONS_CHANGED_MIN_GAP, SessionInfo, SessionStatus, WhenStatusUnanswered,
-};
+use farhelm_proto::{ErrorKind, SESSIONS_CHANGED_MIN_GAP, SessionInfo, WhenStatusUnanswered};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1704,7 +1702,8 @@ impl Drop for AbortOnDrop {
 }
 
 /// Keep a host's last in-memory status when a fresh list has no status
-/// evidence for that session yet. Other fields remain from the new list;
+/// evidence for that session yet; an authoritative `Unknown` is evidence and
+/// replaces it. Other fields remain from the new list;
 /// an identity-less host has no durable cache to perform this merge for it.
 fn retain_unknown_list_status(previous: &[SessionInfo], incoming: &mut [crate::store::CachedRow]) {
     let statuses: HashMap<_, _> = previous
@@ -2961,7 +2960,7 @@ impl ConnectionManager {
         if changed {
             self.events.bump();
         }
-        // A status of `Unknown` is the one thing a reply cannot tell this
+        // A provisional `Unknown` is the one thing a reply cannot tell this
         // side anything with (see [`crate::session_cache::merged_status`]): it is declined when
         // something definite is already known, and recorded as the absence
         // of knowledge when nothing is. Either way the answer the caller
@@ -2976,7 +2975,10 @@ impl ConnectionManager {
         // woken drain samples the epoch when it starts, so it starts after
         // the bump and therefore COMMITS, where a pre-seed snapshot would
         // correctly decline and leave the lag exactly where it was.
-        if session.info().status == SessionStatus::Unknown {
+        //
+        // An authoritative `Unknown` needs none of this: it was recorded
+        // above as the answer, and the next listing would only repeat it.
+        if session.info().has_provisional_unknown_status() {
             self.refresh_now(claim.host);
         }
         Ok(())
@@ -9273,7 +9275,8 @@ mod tests {
 
     /// Identity-less hosts keep their previous list only in memory. An
     /// unclassified startup reply must retain its last status there while
-    /// still updating other fields, then yield to a definite observation.
+    /// still updating other fields, then yield to a definite observation,
+    /// which the `Unknown` of a host refused for good is too (R-PR742).
     #[farhelm_testtrace::test]
     fn an_identity_less_refresh_keeps_only_a_provisional_status() {
         let mut old = session("s1", 100);
@@ -9290,8 +9293,16 @@ mod tests {
         let mut definite = incoming.pop().unwrap().into_info();
         definite.status = SessionStatus::Idle;
         incoming.push(crate::store::CachedRow::new(1, definite).unwrap());
-        retain_unknown_list_status(&[old], &mut incoming);
+        retain_unknown_list_status(&[old.clone()], &mut incoming);
         assert_eq!(incoming[0].info().status, SessionStatus::Idle);
+
+        let mut refused = incoming.pop().unwrap().into_info();
+        refused.status = SessionStatus::Unknown;
+        refused.unknown_authoritative = true;
+        incoming.push(crate::store::CachedRow::new(1, refused).unwrap());
+        retain_unknown_list_status(&[old], &mut incoming);
+        assert_eq!(incoming[0].info().status, SessionStatus::Unknown);
+        assert!(incoming[0].info().unknown_authoritative);
     }
 
     /// A row that has LEARNED an identity, met by a peer that reports none,
@@ -10089,6 +10100,7 @@ mod tests {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             parent: None,

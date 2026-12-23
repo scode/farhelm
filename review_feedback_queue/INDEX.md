@@ -26,11 +26,6 @@ consequences.
   permission requests ignore `rawInput` and `_meta` (`direct_agent/acp.rs:3970`), hiding arguments sent only there
   before Allow; retained after `DR3` `DISAGREE` because `R-2G0T3` states what is ignored without stating why.
 
-- [`trailing-exited-unusable-direct-agent-delete-deadlock.md`](trailing-exited-unusable-direct-agent-delete-deadlock.md)
-  — An `Exited` direct-agent session whose host becomes `Stopped::NewerCheckpoint`/`Unusable` keeps listing `Exited`,
-  deadlocking GUI Delete at `core.rs:14724` with a false retry message, stranding single Replace, and letting Uninstall
-  proceed (borderline `highest`/`high`).
-
 - [`trailing-config-bundle-unbounded-snapshot-brick.md`](trailing-config-bundle-unbounded-snapshot-brick.md) — Unbounded
   decoded collections (notably launch_templates omitting TEMPLATE_FIELDS_CAP) can exceed the 64 MiB UI channel frame cap
   and permanently brick the desktop UI, plus decode_templates skips manifest/field invariants (borderline

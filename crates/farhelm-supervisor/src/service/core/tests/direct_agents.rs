@@ -879,9 +879,9 @@ async fn a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone
 /// runtime losing its connection or closing for Restart must never
 /// make the observer infer an exit for an agent that may be running.
 ///
-/// A witnessed exit and its code survive reconnects. A transient loss
-/// still lets a verb rely on that exit. A permanent refusal leaves it
-/// useful only to the observer and the launch's hold wait. Without an
+/// A witnessed exit and its code survive reconnects, and a verb may still
+/// rely on that exit. After a permanent refusal or a close it is evidence of
+/// nothing, and only the launch's hold wait still uses it. Without an
 /// exit, only a connected core or a gone host settles liveness.
 #[farhelm_testtrace::test]
 fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() {
@@ -931,10 +931,17 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
             stopped: Some(Stopped::Foreign),
             run_id: None,
         },
-        exited,
+        exited.clone(),
     );
-    assert_eq!(direct_evidence(&refused), dead);
+    assert_eq!(direct_evidence(&refused), TerminalEvidence::Unattributed);
     assert_eq!(refused.agent_running(), None);
+    for refused in [false, true] {
+        assert_eq!(
+            direct_evidence(&status(Link::Closed { refused }, exited.clone())),
+            TerminalEvidence::Unattributed,
+            "closed, refused before: {refused}"
+        );
+    }
     let state = StateDir::new();
     let socket = socket_passing_the_check(&state);
     let error = direct_restart_may_stop(Some((&refused, &socket)))
@@ -957,7 +964,7 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
             exit_code: None
         })
     );
-    for link in [Link::Connecting, retrying, Link::Closed] {
+    for link in [Link::Connecting, retrying, Link::Closed { refused: false }] {
         assert_eq!(
             direct_evidence(&status(link.clone(), Some(core(None)))),
             TerminalEvidence::Unattributed,
@@ -1056,6 +1063,79 @@ async fn the_hold_wait_waits_for_a_direct_agent_s_mark_or_its_end() {
     );
 }
 
+/// Why: an agent that exited before its hold step left a mark will never
+/// leave one. Its exit says so for that launch even after the runtime
+/// refused the host for good or closed, although it no longer says how the
+/// session stands (R-1PMHJ); a wait that lost it would hold every orderly
+/// stop to the full bound (R-PZH2F).
+///
+/// Specified: with no mark, a tracked direct launch whose runtime witnessed
+/// an exit settles the wait after a permanent refusal and after a close,
+/// the stop's own close included; the same links without an exit leave the
+/// wait running, as premises.
+#[farhelm_testtrace::test]
+async fn the_hold_wait_takes_a_witnessed_exit_whatever_became_of_the_runtime() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::checkpoint::ExitV1;
+    use crate::direct_agent::driver::DriverPhase;
+    use crate::direct_agent::runtime::{CoreStatus, Link, Stopped};
+    let state = StateDir::new();
+    let program = state
+        .path()
+        .join("Farhelm.app/Contents/Versions/9.9.9/farhelm");
+    let sup = Supervisor::new_with_exe(state.path(), program)
+        .await
+        .expect("supervisor");
+    let spec = crate::launch::spec_path_for_launch(state.path(), "s", 0);
+    let core = |exit| CoreStatus {
+        run_id: None,
+        phase: DriverPhase::Ready,
+        turn: None,
+        waiting: false,
+        exit,
+        error: None,
+        last_activity_ms: 0,
+        conversation: None,
+        yolo_latched: false,
+        ended_before_opening: false,
+    };
+    let exit = ExitV1 {
+        code: Some(0),
+        signal: None,
+    };
+    let short = Duration::from_millis(300);
+    for link in [
+        Link::Unavailable {
+            reason: "the host cannot be used".into(),
+            stopped: Some(Stopped::Unusable),
+            run_id: None,
+        },
+        Link::Closed { refused: true },
+        Link::Closed { refused: false },
+    ] {
+        let (status, receiver) = tokio::sync::watch::channel(DirectStatus {
+            link: link.clone(),
+            core: Some(core(None)),
+        });
+        // Closed by the stop, so the close alone settles nothing.
+        let by_stop = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        sup.track_pending_direct_hold("s", 0, &spec, receiver.clone(), Arc::clone(&by_stop));
+        assert!(
+            !sup.wait_for_pending_holds(short).await,
+            "the premise: nothing but an exit settles {link:?}"
+        );
+        status.send_replace(DirectStatus {
+            link: link.clone(),
+            core: Some(core(Some(exit))),
+        });
+        sup.track_pending_direct_hold("s", 0, &spec, receiver, by_stop);
+        assert!(
+            sup.wait_for_pending_holds(WAIT).await,
+            "the witnessed exit settles {link:?}"
+        );
+    }
+}
+
 /// Why: during an orderly stop, a create or Restart that publishes its
 /// runtime after the stop began has that runtime closed at once, leaving its
 /// agent host and window running for the next supervisor
@@ -1084,7 +1164,7 @@ async fn the_hold_wait_still_waits_for_a_runtime_the_stop_closed() {
     let held = crate::session_hold::held_mark_path(&spec);
     std::fs::create_dir_all(spec.parent().unwrap()).expect("launch dir");
     let (_status, closed) = tokio::sync::watch::channel(DirectStatus {
-        link: Link::Closed,
+        link: Link::Closed { refused: false },
         core: None,
     });
 
@@ -5513,7 +5593,7 @@ async fn a_reload_adopts_an_unconfirmed_launch_without_repeating_its_prompt() {
     assert!(said(&answered).contains("echo"), "premise: {answered:?}");
     first.close();
     until(&first, "the first runtime to let go", |status| {
-        status.link == Link::Closed
+        matches!(status.link, Link::Closed { .. })
     })
     .await;
     write_agent_launch_record(&state, &id, 0, &socket);
@@ -6008,7 +6088,7 @@ async fn a_recovered_launch_whose_confirmation_fails_is_confirmed_at_the_next_st
         assert!(row.terminal_address.is_empty(), "{row:?}");
         runtime.close();
         until(&runtime, "the runtime to let go", |status| {
-            status.link == Link::Closed
+            matches!(status.link, Link::Closed { .. })
         })
         .await;
     }
@@ -6166,7 +6246,7 @@ async fn a_retried_create_adopts_its_launch_when_the_confirmation_cannot_be_writ
         assert!(row.terminal_address.is_empty(), "{row:?}");
         runtime.close();
         until(&runtime, "the runtime to let go", |status| {
-            status.link == Link::Closed
+            matches!(status.link, Link::Closed { .. })
         })
         .await;
         db().execute_batch("DROP TRIGGER refuse_address").unwrap();
@@ -6217,7 +6297,7 @@ async fn latched_unconfirmed_host(state: &StateDir, id: &str) -> PathBuf {
     assert!(first.delivered(WAIT).await, "the latch reached the host");
     first.close();
     until(&first, "the first runtime to let go", |status| {
-        status.link == Link::Closed
+        matches!(status.link, Link::Closed { .. })
     })
     .await;
     write_agent_launch_record(state, id, 0, &socket);
@@ -7529,6 +7609,104 @@ async fn an_unconditional_delete_refuses_a_host_its_runtime_found_foreign_before
             assert!(agent_host_ended(&socket).await, "Delete ended the host");
             assert!(!record.exists(), "the record went");
         }
+    }
+}
+
+/// Why: this is the deadlock the authoritative Unknown ends. A session
+/// recorded as ended, whose host a restarted supervisor then refuses for
+/// good, used to list as Exited. The app's Delete for such a row promises
+/// that no agent runs, the supervisor refused it as unreadable "right now",
+/// and nothing ever offered the Delete that would have worked. The refusal
+/// must name that way out (R-0GZCQ), and the listing must lead to it.
+///
+/// Specified, for a session recorded as Exited whose live host a reloaded
+/// supervisor refuses for good, once because a newer Farhelm wrote its
+/// checkpoint and once because it is another launch of this session:
+/// - it lists as an authoritative Unknown, with no annotation;
+/// - a Delete that needs the agent ended is refused with a `Conflict` naming
+///   the cause, saying nothing was deleted, and telling the user to delete
+///   again and confirm ending the agent, never to retry or wait; only the
+///   newer checkpoint also names updating Farhelm. Nothing is torn down;
+/// - the Delete that the listed row itself leads to succeeds and ends the
+///   host.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_refused_host_s_guarded_delete_names_the_delete_that_works() {
+    use crate::direct_agent::runtime::tests::{
+        agent_host_answers, agent_host_ended, agent_host_in,
+    };
+    use crate::direct_agent::runtime::{Link, Stopped};
+    use crate::service::status::entry_info;
+    use farhelm_proto::DeleteGuard;
+
+    let newer = b"FHDA\x00\x09from the future".to_vec();
+    for (generation, checkpoint, cause, reason) in [
+        (1, newer, Stopped::NewerCheckpoint, "newer Farhelm"),
+        (2, launch(None), Stopped::Unusable, "later launch"),
+    ] {
+        let state = StateDir::new();
+        let sup = open_failed_start(&state).await;
+        let socket =
+            agent_host_in(state.path(), "s1", generation, "exec sleep 600", checkpoint).await;
+        let mut row = failed_direct_row(&socket);
+        row.outcome = LastOutcome::Exited {
+            exit_code: Some(0),
+            annotation: Some("stopped by user".into()),
+        };
+        write_agent_launch_record(&state, &row.id, row.generation, &socket);
+        sup.store.insert_session(row, None).await.unwrap();
+        drop(sup);
+
+        let sup = open_failed_start(&state).await;
+        let entry = sup.sessions.lock().await["s1"].clone();
+        let runtime = entry.direct.clone().unwrap();
+        until(&runtime, "the permanent refusal", |status| {
+            matches!(status.link, Link::Unavailable { stopped: Some(why), .. } if why == cause)
+        })
+        .await;
+
+        let shown = entry_info(&entry);
+        assert_eq!(shown.status, SessionStatus::Unknown, "{cause:?}");
+        assert!(shown.unknown_authoritative, "{cause:?}");
+        assert_eq!(shown.annotation, None, "{cause:?}");
+
+        let reply = delete_reply(&sup, "s1", DeleteGuard::NothingAlive).await;
+        let ControlMsg::Error { kind, message, .. } = &reply else {
+            panic!("the guarded Delete is refused: {reply:?}");
+        };
+        assert_eq!(*kind, ErrorKind::Conflict, "{message}");
+        for said in [
+            reason,
+            "nothing was deleted",
+            "may still be running",
+            "elete the session again and confirm ending the agent",
+        ] {
+            assert!(message.contains(said), "{said:?} in {message}");
+        }
+        assert_eq!(
+            message.contains("pdate Farhelm on this host"),
+            cause == Stopped::NewerCheckpoint,
+            "{message}"
+        );
+        for misleading in ["try again", "right now", "restart Farhelm"] {
+            assert!(!message.contains(misleading), "{misleading:?} in {message}");
+        }
+        assert!(sup.store.session("s1").await.unwrap().is_some());
+        assert!(!runtime.is_closed(), "nothing was torn down");
+        assert!(agent_host_answers(&socket).await, "the host is left alone");
+
+        let guard = DeleteGuard::for_session(&shown);
+        assert!(
+            !guard.only_if_agent_ended() && !guard.only_if_nothing_alive(),
+            "the premise: the row's own Delete promises nothing about the agent: {guard:?}"
+        );
+        let reply = delete_reply(&sup, "s1", guard).await;
+        assert!(
+            matches!(reply, ControlMsg::SessionDeleted { .. }),
+            "{cause:?}: {reply:?}"
+        );
+        assert!(sup.store.session("s1").await.unwrap().is_none());
+        assert!(agent_host_ended(&socket).await, "Delete ended the host");
     }
 }
 

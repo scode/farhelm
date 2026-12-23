@@ -29,3 +29,7 @@ retired: R-9Q1JR
   conversation cannot be guarded had opened its session, so its failure report ranks as usual rather than yielding to a
   Stop as the never-opened one does, and the runtime reads idle while a clear runs; source: plan acp-slash-commands,
   PR 2.
+- 2026-12-22 (R-BDDCN): a host refused for good became the second direct-agent exception to the precedence, below Error
+  and above every other outcome, durable ones included; source: the maintainer's triage of
+  `trailing-exited-unusable-direct-agent-delete-deadlock` and planning answers of 2026-12-22 for the
+  `exited-unusable-direct-agent-unknown` plan.

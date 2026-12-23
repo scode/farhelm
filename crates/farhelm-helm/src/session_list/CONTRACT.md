@@ -3,7 +3,7 @@ summary = "The merged multi-host session list and helm-local viewer marks: whole
 depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/store","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/sessions","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-supervisor/src/service/status"]
 implements = ["session-list","session-status-row","destructive-consent","notifications-notices","hosts-ui","session-identity","host-operation-waits","environments-containers","hosts-connection","notifications-alerts"]
-implements_rules = ["R-J62NK","R-AM9XZ","R-655AB"]
+implements_rules = ["R-J62NK","R-AM9XZ","R-655AB","R-K3WPG"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/aggregate.rs"
@@ -127,8 +127,9 @@ to a supervisor.
   disqualified outright (accepted gap).
 - R-2VW0Z: The helm carries `terminal_missing` through its session cache into the app's session row; older cached rows
   decode it as false until refreshed.
-- R-PR742: For an `unknown` reply the helm keeps the prior status it has for that row and replaces the rest of the row;
-  after a disconnect an identity-less host has none to keep.
+- R-PR742: For a provisional `unknown` reply the helm keeps the prior status it has for that row and replaces the rest
+  of the row (an authoritative `unknown` from a permanently refused host replaces any prior status); after a disconnect
+  an identity-less host has none to keep.
 - R-BW23J: A cached row offering Resume that its stored launch's restart-compatibility check refuses (old Grok) is
   served as `not_captured`; the stored row is unchanged.
 - R-66338: Listing and detail rows carry `blocked: bool`, read with the other viewer state; the mark never changes
@@ -371,14 +372,20 @@ enforced_by: review
 enforced_by: test:crates/farhelm-proto/src/lib.rs::session_terminal_missing_defaults_to_false_and_round_trips,
 test:crates/farhelm-helm/src/store.rs::mutation_cache_takes_current_terminal_availability
 
-### R-PR742: The helm keeps the prior status for `unknown`
+### R-PR742: The helm keeps the prior status for a provisional `unknown`
 
 Beyond R-GPJJR (a reloaded live terminal reports provisional `unknown` until fresh status evidence): the helm retains
-the prior status from its per-host cache for an `unknown` reply, if it has one, and replaces the rest of the row as
-usual. Its identity-less in-memory list follows the same rule within a connection. Disconnect clears those rows by the
-identity-less host rule (R-61YQM), so there is no previous status to retain after that supervisor restarts.
+the prior status from its per-host cache for a provisional `unknown` reply, if it has one, and replaces the rest of the
+row as usual. Its identity-less in-memory list follows the same rule within a connection. Disconnect clears those rows
+by the identity-less host rule (R-61YQM), so there is no previous status to retain after that supervisor restarts.
 
-enforced_by: test:crates/farhelm-helm/src/session_cache.rs::unknown_keeps_the_previous_status_and_definite_replaces_it,
+An `unknown` marked authoritative (`crates/farhelm-proto`, R-8F034) is the supervisor's answer for an agent whose host
+it refused for good (`crates/farhelm-supervisor/src/direct_agent`, R-N0Z5E), and no later refresh will better it. It
+replaces a cached `exited` like any definite status would, so the row's Delete asks before ending an agent that may
+still run. (Uninstall reads the live listing, never this cache: R-K8PV2.)
+
+enforced_by: test:crates/farhelm-helm/src/session_cache.rs::only_a_provisional_unknown_keeps_the_previous_status,
+test:crates/farhelm-helm/src/store.rs::an_authoritative_unknown_replaces_a_cached_exit_through_both_writers,
 test:crates/farhelm-helm/src/store.rs::provisional_refresh_keeps_status_until_a_definite_reply,
 test:crates/farhelm-helm/src/manager.rs::an_identity_less_refresh_keeps_only_a_provisional_status,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_reply_carrying_unknown_never_erases_a_known_status

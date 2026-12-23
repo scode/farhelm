@@ -130,10 +130,12 @@ caught up with its host (R-K32D7), is not being kept current, and the re-adoptio
 viewers anyway; a viewer attached meanwhile would hold a snapshot that is already stale. A runtime that finds its host
 unusable for good (a checkpoint it cannot read, a tag that is not its session's) will never read it again, so no
 re-adoption ends those viewers: it drops the core and replaces the channel then. Its published status keeps the core's
-last report, which holds the run's YOLO latch (`CONTRACT.md`, R-3CZP5) and any exit or failure already recorded; the
-link makes the rest read as unknown. A host that is gone sends nothing more either, so the runtime drops the core and
-replaces the channel once its link reads gone, and an attach is refused from then on; a Restart then carries no
-transcript (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-KTME5).
+last report, which holds the run's YOLO latch (`CONTRACT.md`, R-3CZP5), any recorded failure (Error), and any witnessed
+exit for the launch's hold wait (R-PZH2F); the permanent refusal (retained even after the runtime is later closed) makes
+every non-Error status read as authoritative Unknown (`CONTRACT.md`, R-N0Z5E). A host that is gone sends nothing more
+either, so the runtime drops the core and replaces the channel once its link reads gone, and an attach is refused from
+then on; a Restart then carries no transcript (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`,
+R-KTME5).
 
 A conversation clear (R-BWGME) empties the transcript in the step that takes the agent's answer naming the new
 conversation, and replaces the channel once the host has accepted a checkpoint holding that step, so the events the step
@@ -180,22 +182,27 @@ adopted runtime resumes from the host's checkpoint (R-650Q4), so it retries only
 choose a stale run on uncertain evidence, scan agent hosts for a session or repeat its prompt. A supervisor that does
 not own the state directory (a handoff candidate) starts no runtime and contacts no host, since a connection would take
 the host over from the owner's. The evidence maps the runtime's view onto the ordinary liveness answers: an exit the
-agent reported is the agent dead with its host owned, a host nothing serves is absence, a connected runtime with state
-is the agent live, and anything else (connecting, unreadable, closed) is unattributed, which concludes nothing. A
-directly integrated agent with no runtime is unattributed too, unless there is proof that no host is left (R-CF6Z6), so
-observing a launch that recovery has not resolved never records its launch failure as an Error with no address, whose
-host no reload would adopt. Accepted gap: a launch still awaiting confirmation stays unattributed even when the reload
-finds no launch record or finds the host gone, so it lists as Unknown, without its launch failure, until something else
-settles it (a reboot, a keyed retry, Restart or Delete). A reload also follows the launch record of an Error with no
-address and no such proof, only to learn whether a host is left: it adopts nothing, signals nothing and changes no row.
-A retried create reads the same evidence through the launch record (R-M9NRD).
+agent reported while the runtime is not closed and has not refused its host for good is the agent dead with its host
+owned, a host nothing serves is absence, a connected runtime with state is the agent live, and anything else
+(connecting, unreadable, permanently refused, closed) is unattributed, which concludes nothing. A directly integrated
+agent with no runtime is unattributed too, unless there is proof that no host is left (R-CF6Z6), so observing a launch
+that recovery has not resolved never records its launch failure as an Error with no address, whose host no reload would
+adopt. Accepted gap: a launch still awaiting confirmation stays unattributed even when the reload finds no launch record
+or finds the host gone, so it lists as Unknown, without its launch failure, until something else settles it (a reboot, a
+keyed retry, Restart or Delete). A reload also follows the launch record of an Error with no address and no such proof,
+only to learn whether a host is left: it adopts nothing, signals nothing and changes no row. A retried create reads the
+same evidence through the launch record (R-M9NRD).
 
-The observer keeps a witnessed exit and its code across a reconnect. That exit settles the launch's hold wait (R-PZH2F).
-After a permanent refusal the exit says nothing about the host now answering. Stop and Restart still refuse (R-BQ832),
-and the exit cannot satisfy Delete's ended-agent guard (R-JGQCF).
+The observer keeps a witnessed exit and its code across a reconnect. That exit still settles the launch's hold wait
+(R-PZH2F) even after permanent refusal. After a permanent refusal, however, the exit says nothing about the host now
+answering: `direct_evidence` returns `Unattributed`, the session lists authoritative Unknown unless Error applies
+(R-N0Z5E, R-BDDCN), Stop and Restart still refuse (R-BQ832), and guarded Delete refuses with the permanent cause rather
+than letting the exit satisfy its ended-agent guard (R-JGQCF).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_hold_wait_takes_a_witnessed_exit_whatever_became_of_the_runtime,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_host_s_guarded_delete_names_the_delete_that_works,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_launch_record_round_trips_and_refuses_other_formats,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_adopts_an_unconfirmed_launch_without_repeating_its_prompt,

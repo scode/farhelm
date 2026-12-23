@@ -11,8 +11,8 @@
 //!   and retired containerized sessions have their own rules. While recovery shows, the pane drops its terminal set, including
 //!   the tab strip. The top row and details bar stay, so the session's metadata remains visible.
 //! - **Restarted, until the list says so.** The helm's reply to a Restart comes before its list stops saying
-//!   Interrupted: the supervisor's reply carries an Unknown status, which the helm's session cache never lets overwrite
-//!   a definite one, and the real status arrives with the host's next listing, after the reply. So a Restart that
+//!   Interrupted: the supervisor's reply carries a provisional Unknown status, which the helm's session cache never
+//!   lets overwrite a definite one, and the real status arrives with the host's next listing, after the reply. So a Restart that
 //!   publishes a terminal marks its session restarted ([`restart_finished`]), and the card treats it as recovered: it goes
 //!   on the reply and the pane mounts the new terminal. The card's Restart goes with it, so a second click there cannot
 //!   send a second Restart into the gap; the header's Restart stays available meanwhile, as the old header's did. The

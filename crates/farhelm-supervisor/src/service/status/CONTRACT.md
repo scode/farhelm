@@ -2,6 +2,7 @@
 summary = "What a session reads as: the ticker's sampled screens (sample-counted, provisional unknown after reload), a directly integrated agent's runtime status in their place, screen_yolo latch, last_activity_at and last_work_started_at dating, the never-started excerpt, session notifications."
 depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store"]
 implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-omp","harness-grok","terminal-tabs","destructive-consent","harness-shells","hosts-provisioning","direct-agents"]
+implements_rules = ["R-K3WPG"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/notifications.rs"
@@ -46,7 +47,7 @@ maps them onto replies.
 - R-Q4M6Z: Status sampling never sits on the attach or input path.
 - R-BDDCN: The ticker stores one reading per successful capture and replies only map it; a reading chooses only among
   the live statuses of a terminal its host reports alive, below the recorded-error and dead-terminal rules (direct-agent
-  exception in detail).
+  exceptions in detail).
 - R-CF6Z6: A directly integrated agent's listed Error sets `agent_ended` only on authoritative evidence that its agent
   ended, the same way whichever of the runtime's report, the durable record or a cached launch error the Error comes
   from; any doubt, and every grid session's Error, leaves it false and omitted.
@@ -163,19 +164,23 @@ enforced_by: test:crates/farhelm-supervisor/src/service/ticker.rs::a_saturated_s
 Beyond R-GK71Z (a reader never creates lifecycle state): the supervisor's own ticker takes the samples and stores one
 reading per successful capture; replies only map the stored reading. Classification sits below the recorded-error and
 dead-terminal rules, so a reading only chooses among the live statuses of a terminal its terminal host reports alive. A
-directly integrated agent's runtime status goes through the same precedence, with one exception: the runtime's own
+directly integrated agent's runtime status goes through the same precedence, with two exceptions: (1) the runtime's own
 failure report (the agent's protocol closed, or its session never opened) ranks just below a recorded launch error and
-above a witnessed exit, which it explains. A session never opened is also how a user's Stop during startup ends the
-agent, which the runtime cannot see, so that one report yields to a recorded Stop and the session is Exited with the
-stop's annotation (R-158VX); a report the run gave before the Stop ranks as usual. A run that fails on a conversation
-clear, its new conversation unguarded (`crates/farhelm-supervisor/src/direct_agent`, R-BWGME), had opened its session:
-its report is never the never-opened one, so it ranks as usual too. A clear is no startup, so the runtime reads idle
-while it runs, never running.
+above a witnessed exit, which it explains; and (2) once the runtime refuses its host for good (including after it is
+later closed), authoritative Unknown outranks every non-Error outcome (live status, witnessed or durably recorded
+Exited, and Interrupted, with no annotation) and sits below Error (a durable launch error, a runtime failure report not
+yielded to a user Stop, or a cached launch error, R-N0Z5E, R-CF6Z6, R-PR742). A session never opened is also how a
+user's Stop during startup ends the agent, which the runtime cannot see, so that one report yields to a recorded Stop
+and the session is Exited with the stop's annotation (R-158VX); a report the run gave before the Stop ranks as usual. A
+run that fails on a conversation clear, its new conversation unguarded (`crates/farhelm-supervisor/src/direct_agent`,
+R-BWGME), had opened its session: its report is never the never-opened one, so it ranks as usual too. A clear is no
+startup, so the runtime reads idle while it runs, never running.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/status.rs::classification_precedence_between_live_probing_and_the_recorded_outcome,
 test:crates/farhelm-supervisor/src/service/status.rs::a_dead_terminal_is_never_reported_waiting_on_its_last_screen,
-test:crates/farhelm-supervisor/src/service/status.rs::a_direct_agents_failure_report_ranks_below_a_launch_error_and_above_an_exit
+test:crates/farhelm-supervisor/src/service/status.rs::a_direct_agents_failure_report_ranks_below_a_launch_error_and_above_an_exit,
+test:crates/farhelm-supervisor/src/service/status.rs::a_host_refused_for_good_lists_as_an_authoritative_unknown
 
 ### R-CF6Z6: When a direct agent's Error says its agent ended
 
