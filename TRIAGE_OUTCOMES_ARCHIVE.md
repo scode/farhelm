@@ -61031,3 +61031,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kxrmunov`, bookmark
   `plan/config-bundle-snapshot-cap-invariants/01-bundle-snapshot-cap`,
   [#6007](https://github.com/scode/farhelm/pull/6007/changes).
+
+## trailing-acp-overlong-tool-call-dropped.md
+
+- Outcome: `fix spec+code`
+- Assessment: Partly correct on `main` (`649b5362`). The `session/load` >4 MiB response wedge sub-part was already fixed
+  in `#5616` (`00680fbf3`). The primary live-session bug remains: when a `session/update` notification
+  (`tool_call`/`tool_call_update`, e.g., a whole-file diff on a ~2+ MiB file) exceeds `MAX_PARTIAL` (4 MiB),
+  `is_notification_head` returns `true` and `AcpDriver::on_dropped` (`acp.rs:4745-4758`) does nothing, letting a
+  subsequent `session/request_permission` approve with empty or stale details.
+- Decision: Maintainer chose "Fix all 4 with a unified lost-tool-state guard + field-by-field parsing" on Q6
+  (`fix spec+code` for this item): preserve `#5616`'s `session/load` and already-pending-prompt handling while
+  activating the unified lost-tool-state guard when a >4 MiB notification is dropped in a live session, and update
+  `R-2G0T3`.
+- Completion criteria: Update `AcpDriver::on_dropped` (`crates/farhelm-supervisor/src/direct_agent/acp.rs`) so dropping
+  a >4 MiB notification during live operation (`Phase::Ready`, outside `session/load` replay) activates the unified
+  lost-tool-state guard (invalidating kept actions and cancelling follow-up permission requests for calls not freshly
+  established after the drop) while keeping `#5616`'s behavior for `session/load` and already-pending prompts. Update
+  `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-2G0T3`) to state this rule and add unit tests.
+- Execution: Fixed as decided. Change `omprztko`, bookmark
+  `plan/acp-overlong-tool-call-guard/01-acp-overlong-notif-guard`,
+  [#6022](https://github.com/scode/farhelm/pull/6022/changes).

@@ -622,9 +622,11 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   action and options independent of trimmed history; cancel oversize, unshowable, or lost-tool-state/gap-invalidated
   requests with a notice (an output gap retires pre-gap running calls and engages the persisted lost-tool-state guard
   until the agent answers the then-open turn or `/clear` opens a fresh conversation; a stdout line dropped past 4 MiB
-  counts as a gap unless it starts as a notification); a gap in a ready session retires unanswered mode and setting
-  changes with a warning, a switch to a mode that does not ask counting as made (older checkpoints, title mismatch, and
-  post-gap read in detail). Omit optional times before refusing an otherwise admissible request for size.
+  counts as a gap unless it starts as a notification, and a live notification dropped past 4 MiB in a ready session, but
+  not while a conversation clear runs, clears kept actions and engages the lost-tool-state guard alongside its warning);
+  a gap in a ready session retires unanswered mode and setting changes with a warning, a switch to a mode that does not
+  ask counting as made (older checkpoints, title mismatch, and post-gap read in detail). Omit optional times before
+  refusing an otherwise admissible request for size.
 
 **The protocol**
 
@@ -1033,9 +1035,14 @@ running past its 4 MiB bound can be lost output too: it may have been the answer
 (R-BWGME) waits on, which would otherwise never come. Unless its first bytes show a notification (a JSON-RPC message
 with a method and no ID ahead of its payload), it is handled as a gap at that point in the stream, except that the
 transcript shows the warning that a message was ignored rather than a gap. A notification answers and asks nothing, so
-it gets only that warning: an agent's large update, which a `session/load` replays on every Restart, neither fails the
-start nor withdraws a pending request. A whole message that is the first line after lost output is still read, whatever
-it is (an answer a conversation clear waits for, R-BWGME, included), so it is not lost with the partial line before it.
+an agent's large update—which a `session/load` replays on every Restart—neither fails the start, withdraws a pending
+request, retires pending setting changes, nor marks turn continuity uncertain; outside `session/load` replay in a ready
+session, however, it may have carried a `tool_call` or `tool_call_update`, so dropping it clears kept actions on running
+calls and engages the lost-tool-state guard alongside its warning. While the session starts or a conversation clear runs
+(R-BWGME), such a drop only warns. A request made after such a drop can then be about a call the dropped message started
+or changed, and be shown without what the message said. A whole message that is the first line after lost output is
+still read, whatever it is (an answer a conversation clear waits for, R-BWGME, included), so it is not lost with the
+partial line before it.
 
 Keep the exact action with each pending request across checkpoints, independent of transcript trimming. If an older
 checkpoint cannot establish the action, withhold approval and explain why. Every snapshot lists the pending requests
@@ -1078,15 +1085,15 @@ A request whose action cannot be held whole is answered cancelled at once, with 
 or its ID, title, paths or content, given in a form Farhelm cannot read, a path the stream cannot carry, content it
 cannot show (a terminal, an image), more than 512 paths or parts, more than the bounds above, a running call whose
 action was not kept (told apart from one with an earlier report Farhelm could not read or show), or an unestablished
-call while the lost-tool-state guard is active (naming whether an output gap caused the loss). A title, paths or content
-given in a form Farhelm cannot read never counts as left out, though a null does: in a request it cancels the request,
-and in a `tool_call` or `tool_call_update` it leaves the call with no kept action. A request restored without its action
-(one adopted from a format 1 or 2 checkpoint, which kept its title alone, or from a format 3 to 6 one whose open turn is
-marked uncertain, whose details are dropped, R-AE47K) is listed with that title and its refusing options alone, and an
-answer that approves is refused; with no refusing option, all are listed and choosing any of them answers the request
-cancelled, with a warning, so the ask bar never waits on an answer that can only fail. The adoption that restores such a
-request from the older checkpoint adds a warning saying why it can only be refused, or why any answer cancels it, once:
-a later adoption of the state it leaves says nothing again.
+call while the lost-tool-state guard is active (naming whether an output gap or a dropped oversized notification caused
+the loss). A title, paths or content given in a form Farhelm cannot read never counts as left out, though a null does:
+in a request it cancels the request, and in a `tool_call` or `tool_call_update` it leaves the call with no kept action.
+A request restored without its action (one adopted from a format 1 or 2 checkpoint, which kept its title alone, or from
+a format 3 to 6 one whose open turn is marked uncertain, whose details are dropped, R-AE47K) is listed with that title
+and its refusing options alone, and an answer that approves is refused; with no refusing option, all are listed and
+choosing any of them answers the request cancelled, with a warning, so the ask bar never waits on an answer that can
+only fail. The adoption that restores such a request from the older checkpoint adds a warning saying why it can only be
+refused, or why any answer cancels it, once: a later adoption of the state it leaves says nothing again.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_pending_permission_survives_readoption,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_driver_answers_the_request_the_saved_one_held,
@@ -1137,6 +1144,10 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_gap_that_ends_a_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_gap_before_a_clear_is_sent_guards_only_the_old_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_lost_output_guard_survives_a_restore,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::each_kind_of_loss_is_named_in_the_warning,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::after_a_dropped_notification_a_call_needs_its_whole_action_again,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_guard_after_a_dropped_notification_lasts_until_the_turns_answer,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_notification_dropped_during_a_load_guards_nothing,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_request_about_an_overlong_tool_call_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_seven_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_uncertain_turn_counts_as_lost_output,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_uncertain_turn_explains_a_request_without_details_once,

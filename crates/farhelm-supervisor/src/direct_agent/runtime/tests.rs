@@ -5991,8 +5991,8 @@ fn an_overlong_update_during_a_load_only_warns() {
 /// one the agent waits on, though, and must still count as lost (R-2G0T3).
 ///
 /// Specified: ready, with a turn running and a permission request waiting,
-/// an overlong `session/update` warns that a message was ignored and
-/// nothing else, and the request still waits unanswered; an overlong
+/// an overlong `session/update` shows only the warning that a message was
+/// ignored, and the request still waits unanswered; an overlong
 /// request from the agent then withdraws it, answering it cancelled, and
 /// warns that output was lost. Only the latter invalidates the turn's
 /// timing, even though neither produces an output-gap row.
@@ -6056,6 +6056,71 @@ fn an_overlong_update_mid_turn_keeps_the_waiting_question() {
         core.intents.len() > before,
         "the agent is told it was cancelled"
     );
+}
+
+/// Why: a request can lean on the tool call message right before it for what
+/// it would do, and a whole-file diff can make that message too long to
+/// read. The runtime then only warned, so the request showed its short title
+/// and could be allowed with the diff on screen nowhere (R-N40W8, R-2G0T3).
+/// The driver's own tests start from its part of the line; this one covers
+/// the way there from the agent's output.
+///
+/// Specified: mid-turn, an overlong `tool_call` for `t1` warns that a message
+/// was ignored. A request naming `t1` with a title alone is then answered
+/// cancelled at once, never waits, and warns that the message was too long.
+#[test]
+fn a_request_about_an_overlong_tool_call_is_cancelled() {
+    let mut core = ready_core();
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            text: "go".to_string(),
+            attachments: Vec::new(),
+            recordings: Vec::new(),
+        },
+        3,
+    )
+    .expect("a ready session takes a prompt");
+    core.take_fresh();
+    let mut call = serde_json::to_vec(&serde_json::json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": { "sessionId": "s1", "update": {
+            "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Edit big.json",
+            "kind": "edit", "status": "in_progress",
+            "content": [ { "type": "diff", "path": "/work/big.json",
+                           "oldText": "", "newText": "x".repeat(MAX_PARTIAL) } ] } },
+    }))
+    .expect("encodes");
+    call.push(b'\n');
+    stdout(&mut core, &call, 4);
+    let said = warnings(&core.take_fresh());
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("longer than"), "{said:?}");
+
+    let mut request = serde_json::to_vec(&serde_json::json!({
+        "jsonrpc": "2.0", "id": "ask-1", "method": "session/request_permission",
+        "params": { "sessionId": "s1",
+                    "toolCall": { "toolCallId": "t1", "title": "Edit big.json" },
+                    "options": [ { "optionId": "yes", "name": "Yes", "kind": "allow_once" } ] },
+    }))
+    .expect("encodes");
+    request.push(b'\n');
+    stdout(&mut core, &request, 5);
+    assert!(!core.status().waiting, "nothing is asked");
+    let last = core.intents.back().expect("an answer");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&last.bytes).expect("JSON"),
+        serde_json::json!({ "jsonrpc": "2.0", "id": "ask-1",
+                            "result": { "outcome": { "outcome": "cancelled" } } })
+    );
+    let fresh = core.take_fresh();
+    assert!(
+        !fresh
+            .iter()
+            .any(|event| matches!(event, DirectAgentOutput::PermissionRequested(_)))
+    );
+    let said = warnings(&fresh);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("a message too long"), "{said:?}");
 }
 
 /// Why: review of the overlong-reply fix. A piece of stdout that crosses

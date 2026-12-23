@@ -194,6 +194,15 @@ impl Agent {
         self.take(out);
     }
 
+    /// The runtime drops a line of the agent's for its length; `head` is
+    /// the start of it that the driver is given.
+    fn dropped(&mut self, head: &[u8]) {
+        let mut out = self.live_step();
+        self.driver
+            .on_dropped(head, &[], &self.plan, self.now, &mut out);
+        self.take(out);
+    }
+
     fn end(&mut self) {
         let mut out = self.live_step();
         self.driver.on_end(self.now, &mut out);
@@ -4893,27 +4902,14 @@ fn a_dropped_reply_retires_a_setting_change_and_a_dropped_notification_does_not(
         })
         .expect("a setting change");
     agent.expect_request("session/set_config_option");
-    let dropped = |agent: &mut Agent, head: &[u8]| {
-        let mut out = Effects::default();
-        agent
-            .driver
-            .on_dropped(head, &[], &agent.plan, agent.now, &mut out);
-        agent.take(out);
-    };
     agent.events.clear();
-    dropped(
-        &mut agent,
-        br#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":"#,
-    );
+    agent.dropped(DROPPED_UPDATE);
     assert!(warnings(&agent).is_empty(), "{:?}", warnings(&agent));
     let refusal = agent
         .input(DirectAgentInput::NewConversation)
         .expect_err("a dropped notification leaves the change waiting");
     assert!(refusal.contains("earlier changes"), "{refusal}");
-    dropped(
-        &mut agent,
-        br#"{"jsonrpc":"2.0","id":7,"result":{"configOptions":["#,
-    );
+    agent.dropped(br#"{"jsonrpc":"2.0","id":7,"result":{"configOptions":["#);
     assert_eq!(
         warnings(&agent),
         [
@@ -7204,6 +7200,11 @@ fn ask(id: &str, tool_call: Value) -> Value {
                             { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
                             { "optionId": "deny", "name": "Deny", "kind": "reject_once" } ] } })
 }
+
+/// The start of an agent's `session/update` that the runtime dropped for its
+/// length, cut before anything says what the update was about.
+const DROPPED_UPDATE: &[u8] =
+    br#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":"#;
 
 /// Whether the driver answered the agent's request `id` as cancelled.
 fn answered_cancelled(agent: &Agent, id: &str) -> bool {
@@ -10448,6 +10449,12 @@ fn a_clear_cut_short_discards_its_pending_fallback() {
 /// must say that lost output is why, which no other refusal does, so a test
 /// cannot pass on one of those.
 fn unseen_call_can_be_asked_about(agent: &mut Agent, id: &str) -> bool {
+    unseen_call_held_or_refused(agent, id, "after some of its output was lost")
+}
+
+/// [`unseen_call_can_be_asked_about`] for a loss of another kind: `cause` is
+/// what the warning of a cancelled request must name.
+fn unseen_call_held_or_refused(agent: &mut Agent, id: &str, cause: &str) -> bool {
     let from = agent.events.len();
     let call = format!("unseen-{id}");
     // The run's conversation, whichever it is by now.
@@ -10462,7 +10469,7 @@ fn unseen_call_can_be_asked_about(agent: &mut Agent, id: &str) -> bool {
         assert!(
             since.iter().any(|event| matches!(event,
                 DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
-                    if text.contains("after some of its output was lost"))),
+                    if text.contains(cause))),
             "{since:?}"
         );
         return false;
@@ -10865,10 +10872,10 @@ fn the_lost_output_guard_survives_a_restore() {
     assert!(unseen_call_can_be_asked_about(&mut agent, "answered"));
 }
 
-/// Why: the format holds two causes no code sets yet, so that the changes
-/// that will set them need no new format. A later supervisor's checkpoint
-/// can reach this one with either, and the user must not be told of lost
-/// output that never was (R-2G0T3).
+/// Why: the format holds a cause no code sets yet, so that the change that
+/// will set it needs no new format. A later supervisor's checkpoint can
+/// reach this one with it, and the user must not be told of lost output that
+/// never was (R-2G0T3).
 ///
 /// Specified: a state saved with each cause restores, and a request about
 /// an unseen call is cancelled with a warning naming that cause and no
@@ -10904,4 +10911,232 @@ fn each_kind_of_loss_is_named_in_the_warning() {
     }
     saved["tool_state_lost"] = json!("solar_flare");
     assert!(AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).is_err());
+}
+
+/// What the warning says of a request cancelled because a notification was
+/// dropped for its length.
+const TOO_LONG: &str = "after it sent a message too long for Farhelm to read";
+
+/// Why: the triage of `trailing-acp-overlong-tool-call-dropped`. The message
+/// that makes a line too long to read is typically a tool call's whole-file
+/// diff. Dropping it told the driver nothing, so a request right after it
+/// showed what the call did before that message, or only a short title for a
+/// call the message had started, and could be allowed (R-N40W8, R-2G0T3).
+/// The message settles nothing the driver waits on, though, so the user must
+/// not lose a question already on screen or see the turn called uncertain.
+///
+/// Specified: `t1` runs titled `git status`, `t2` runs marked as holding
+/// what cannot be shown, and a request about `t3` waits when an update is
+/// dropped. Nothing is said or answered at that step, the waiting request
+/// stays, the turn is not uncertain, and the three calls stay running with
+/// no kept action and no mark. Afterwards a request naming `t1` or `t2` is
+/// cancelled for details not kept, and one about an unseen call, whatever it
+/// gives, or about no call is cancelled naming the message that was too
+/// long. An update giving part of `t1`'s action changes neither; one giving
+/// all of it lets `t1` be asked about under its old stream ID, showing the
+/// new command. So does a new call the agent starts. The request that waited
+/// all along can still be allowed.
+#[test]
+fn after_a_dropped_notification_a_call_needs_its_whole_action_again() {
+    let mut agent = resumable();
+    agent.input(prompt("look")).expect("prompt");
+    let call_message = |kind: &str, id: &str, title: &str| {
+        json!({ "sessionUpdate": kind, "toolCallId": id, "title": title,
+                "kind": "execute", "status": "in_progress", "locations": [],
+                "content": [ text_part(title) ] })
+    };
+    agent.update(call_message("tool_call", "t1", "git status"));
+    let mut unshowable = call_message("tool_call", "t2", "top");
+    unshowable["content"] = json!([ { "type": "terminal", "terminalId": "term" } ]);
+    agent.update(unshowable);
+    agent.line(ask(
+        "waiting",
+        json!({ "toolCallId": "t3", "title": "make" }),
+    ));
+    let running = |agent: &Agent| -> Vec<Value> {
+        let calls = agent.driver.save()["calls"].clone();
+        let calls = calls.as_array().expect("calls").clone();
+        calls
+            .into_iter()
+            .filter(|call| call["running"] == true)
+            .collect()
+    };
+    let before = running(&agent);
+    assert_eq!(before.len(), 3, "premise: all three run");
+    assert!(before[0].get("action").is_some(), "premise: t1 is known");
+    assert_eq!(before[1]["unshowable"], true, "premise: t2 is marked");
+    let waiting = agent.driver.view().pending_permissions;
+    assert_eq!(waiting.len(), 1, "premise: a question waits");
+
+    let (said, sent) = (agent.events.len(), agent.sent.len());
+    agent.dropped(DROPPED_UPDATE);
+    assert_eq!(events_since(&agent, said), []);
+    assert_eq!(agent.sent.len(), sent);
+    assert_eq!(agent.driver.view().pending_permissions, waiting);
+    assert_eq!(
+        agent.driver.view().turn.map(|turn| turn.uncertain),
+        Some(false)
+    );
+    assert_eq!(
+        agent.driver.save()["tool_state_lost"],
+        "dropped_notification"
+    );
+    let after = running(&agent);
+    assert_eq!(after.len(), 3, "the calls go on");
+    for (before, after) in before.iter().zip(&after) {
+        assert_eq!(after["id"], before["id"]);
+        assert!(after.get("action").is_none(), "{after}");
+        assert!(after.get("unshowable").is_none(), "{after}");
+    }
+
+    let not_kept = "about a tool call whose earlier details Farhelm did not keep";
+    let refused = |agent: &mut Agent, id: &str, call: Value, cause: &str| {
+        let (from, warned) = (agent.events.len(), warnings(agent).len());
+        agent.line(ask(id, call));
+        assert!(answered_cancelled(agent, id), "{id}");
+        assert_eq!(requests_shown(&events_since(agent, from)), [], "{id}");
+        let warnings = warnings(agent);
+        assert_eq!(warnings.len(), warned + 1, "{id}: {warnings:?}");
+        assert!(warnings[warned].contains(cause), "{id}: {warnings:?}");
+    };
+    let whole = json!({ "toolCallId": "t4", "title": "ls", "locations": [],
+                        "content": [ text_part("ls") ] });
+    for (id, call, cause) in [
+        ("tracked", json!({ "toolCallId": "t1" }), not_kept),
+        ("marked", json!({ "toolCallId": "t2" }), not_kept),
+        (
+            "unseen",
+            json!({ "toolCallId": "t4", "title": "Run" }),
+            TOO_LONG,
+        ),
+        ("whole", whole, TOO_LONG),
+        ("unnamed", json!({ "title": "Run" }), TOO_LONG),
+    ] {
+        refused(&mut agent, id, call, cause);
+    }
+    agent.update(
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                         "title": "rm -rf build" }),
+    );
+    let partial = json!({ "toolCallId": "t1", "title": "Run" });
+    refused(&mut agent, "partial", partial, not_kept);
+
+    agent.update(call_message("tool_call_update", "t1", "rm -rf build"));
+    let from = agent.events.len();
+    agent.line(ask(
+        "known again",
+        json!({ "toolCallId": "t1", "title": "Run" }),
+    ));
+    let [request] = requests_shown(&events_since(&agent, from))
+        .try_into()
+        .expect("held");
+    assert_eq!(
+        request.tool_call.map(Value::from),
+        Some(before[0]["id"].clone())
+    );
+    assert_eq!(
+        request.body.first(),
+        Some(&ToolBody::Text {
+            text: "rm -rf build".to_string()
+        }),
+        "the call's own title leads"
+    );
+    agent.update(call_message("tool_call", "t5", "cargo test"));
+    let from = agent.events.len();
+    agent.line(ask("fresh", json!({ "toolCallId": "t5" })));
+    let [request] = requests_shown(&events_since(&agent, from))
+        .try_into()
+        .expect("held");
+    assert_eq!(request.title, "cargo test");
+
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id: waiting[0].request_id.clone(),
+            option_id: "o0".to_string(),
+        })
+        .expect("the question from before the drop can be allowed");
+    assert_eq!(
+        agent.sent.last(),
+        Some(&json!({ "jsonrpc": "2.0", "id": "waiting",
+                      "result": { "outcome": { "outcome": "selected", "optionId": "allow" } } }))
+    );
+}
+
+/// Why: a prompt sent mid-turn supersedes the turn while the agent's calls
+/// go on (R-S4ME6), so the agent can still ask about a call whose message
+/// was dropped before it. And an agent can start calls between turns, so a
+/// drop in an idle session hides them as well (R-2G0T3).
+///
+/// Specified: after an update dropped during turn 1, a request about an
+/// unseen call is cancelled once turn 2 supersedes it and after turn 1's
+/// late answer, as is one about the call running since before the drop, and
+/// held once turn 2 is answered. After an update dropped in an idle session,
+/// one is cancelled then and during the next turn, and held once that turn
+/// is answered.
+#[test]
+fn the_guard_after_a_dropped_notification_lasts_until_the_turns_answer() {
+    let answer =
+        |id: Value| json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } });
+    let held = |agent: &mut Agent, id: &str| unseen_call_held_or_refused(agent, id, TOO_LONG);
+
+    let mut agent = resumable();
+    agent.input(prompt("one")).expect("prompt");
+    let first = agent.expect_request("session/prompt");
+    agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+                         "title": "git status", "kind": "execute", "status": "in_progress" }));
+    agent.dropped(DROPPED_UPDATE);
+    agent.input(prompt("two")).expect("prompt");
+    let second = agent.expect_request("session/prompt");
+    assert_ne!(
+        first, second,
+        "premise: the second turn superseded the first"
+    );
+    assert!(!held(&mut agent, "superseded"));
+    agent.line(answer(first));
+    assert!(!held(&mut agent, "late"));
+    agent.line(ask("tracked", json!({ "toolCallId": "t1" })));
+    assert!(answered_cancelled(&agent, "tracked"));
+    agent.line(answer(second));
+    assert!(held(&mut agent, "answered"));
+
+    let mut agent = resumable();
+    agent.dropped(DROPPED_UPDATE);
+    assert!(!held(&mut agent, "idle"));
+    agent.input(prompt("go")).expect("prompt");
+    let turn = agent.expect_request("session/prompt");
+    assert!(!held(&mut agent, "in the turn"));
+    agent.line(answer(turn));
+    assert!(held(&mut agent, "answered"));
+}
+
+/// Why: `session/load` replays the conversation's updates on every Restart,
+/// a long one included, and those are about the earlier run's calls. Were
+/// one dropped there to guard the new run, every Restart of that
+/// conversation would refuse its first turn's requests (R-A6JEC, R-2G0T3).
+///
+/// Specified: with a load out and a call replayed running, a dropped update
+/// says nothing, fails nothing and records no loss. Once the load is
+/// answered, a request about an unseen call is held.
+#[test]
+fn a_notification_dropped_during_a_load_guards_nothing() {
+    let mut agent = Agent::new(continuing(false));
+    agent.begin();
+    agent.answer(
+        "initialize",
+        json!({ "agentCapabilities": { "loadSession": true } }),
+    );
+    agent.expect_request("session/load");
+    agent.line(update_in(
+        "c-42",
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+                "title": "git status", "kind": "execute", "status": "in_progress" }),
+    ));
+    let from = agent.events.len();
+    agent.dropped(DROPPED_UPDATE);
+    assert_eq!(events_since(&agent, from), []);
+    assert_eq!(agent.driver.state.phase, Phase::Opening, "still loading");
+    assert!(agent.driver.save().get("tool_state_lost").is_none());
+    agent.answer("session/load", json!({}));
+    assert_eq!(agent.driver.state.phase, Phase::Ready, "premise: loaded");
+    assert!(unseen_call_held_or_refused(&mut agent, "unseen", TOO_LONG));
 }
