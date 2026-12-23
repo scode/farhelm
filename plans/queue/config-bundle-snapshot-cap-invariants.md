@@ -419,67 +419,105 @@ checks.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-23 (claim aef4a0).
+### 2026-12-23: answer to a blocked question
 
-### The problem being fixed
+The question, as the executor put it:
 
-Settings can import a configuration file made on another machine. The app gets the whole configuration in one message
-each time it connects to its helm, and it disconnects if that message is over 64 MiB. An imported file could hold more
-than that. The app then could not connect again, even after a restart, until someone edited the database by hand. It
-takes a very large or deliberately crafted file. At triage and on the planning pages you decided to limit what a
-configuration sends to the app to 32 MiB, on import and export, and to limit a few long values.
+> Blocked on 2026-12-23 (claim aef4a0).
+>
+> ### The problem being fixed
+>
+> Settings can import a configuration file made on another machine. The app gets the whole configuration in one message
+> each time it connects to its helm, and it disconnects if that message is over 64 MiB. An imported file could hold more
+> than that. The app then could not connect again, even after a restart, until someone edited the database by hand. It
+> takes a very large or deliberately crafted file. At triage and on the planning pages you decided to limit what a
+> configuration sends to the app to 32 MiB, on import and export, and to limit a few long values.
+>
+> ### Where it stands
+>
+> That is built, tested and pushed as a draft PR (#6007), and nothing about the behavior is open. The code review and
+> the check against the product rules are done, and their findings are fixed. One required step is missing: the review
+> of wording that users see. It may only run on Gemini 4 Neon (high effort) through the Antigravity tool, and that tool
+> is not signed in on the machine this executor runs on. The review's rules forbid using another model instead.
+>
+> The new or changed messages are:
+>
+> - Adding, checking or changing an SSH host, with one of the three values named: "the ssh destination is longer than
+>   4096 bytes", "the remote farhelm path is longer than 4096 bytes" or "the remote state folder is longer than 4096
+>   bytes".
+> - Starting the helm with a file of hosts to set up. A new host in it with a value over the limit stops the start, with
+>   one of those three messages after "applying the ensure-hosts file", the file's path and "checking entry", with the
+>   entry's number. A host that is already set up doesn't stop the start; an overlong path in it gives a warning in the
+>   helm's log. That warning used to cover relative paths only, and now also says "or is longer than 4096 bytes; give
+>   absolute paths no longer than that in the file".
+> - Using or saving a wrapper command: "wrapper prefix is longer than 16 KiB" or "wrapper prefix has more than 256
+>   words". Applying a saved template with one shows, for example: "Template "old" was not applied: its wrapper prefix
+>   has more than 256 words". The older reasons in that message no longer repeat the words "wrapper prefix".
+> - Reasons that a configuration file can't be used. An import shows one after "Could not read" and the file's name, and
+>   an export shows one after "Not exported:", with the extra words described below when the reason isn't size.
+>   - "a remote host's SSH destination, Farhelm path or state folder is longer than 4096 bytes"
+>   - "a wrapper command is longer than 16 KiB or has more than 256 words"
+>   - "the configuration is too large: Farhelm can load at most 32 MiB of hosts, launch templates, recipes and other
+>     settings"
+>   - "the bundle holds a host with an ID Farhelm never assigns" (you approved these words on the planning page)
+>   - "a wrapper command in the bundle is not valid"
+>   - "a launch template in the bundle is not valid"
+>   - "this configuration file's manifest lists a template that already names where it runs"
+> - When an export is refused for a reason other than size, the reason comes after "Not exported: Farhelm could not
+>   import the file again:". It can be one of those above or an older import message.
+> - One reason that only an export shows: "the file would be larger than Farhelm can import".
+>
+> "Bundle" and "manifest" are also in older import messages. They mean the configuration file and the list of contents
+> inside it.
+>
+> ### The question
+>
+> How should this plan get past the missing wording review?
+>
+> - **Run the review where Antigravity is signed in (recommended).** The landing monitor did this for another plan that
+>   stopped at the same point (`guarded-clear-gap-fail-closed`), so nothing has to be waived. It should cover all of
+>   #6007 at commit `3ddaf12d22b5`. The answer then only needs to list the wording changes to make, if any. The cost is
+>   one review run outside this executor.
+> - **Accept the messages as they are, or reword them here.** This needs no review run and no sign-in. The cost is an
+>   exception to a required review, so it needs your own answer, and nobody checks the messages against the written
+>   wording rules unless you do.
+> - **Sign Antigravity in on this executor's machine first.** The next executor there then runs the review itself, and
+>   later plans no longer stop here. The cost is that this fix waits for the sign-in, which needs your account.
+>
+> Once the wording is settled, what remains is to make any wording changes and rerun the affected tests, then write the
+> report and deliver the plan. A draft of the report is in the plan's record.
 
-### Where it stands
+The maintainer's answer:
 
-That is built, tested and pushed as a draft PR (#6007), and nothing about the behavior is open. The code review and the
-check against the product rules are done, and their findings are fixed. One required step is missing: the review of
-wording that users see. It may only run on Gemini 4 Neon (high effort) through the Antigravity tool, and that tool is
-not signed in on the machine this executor runs on. The review's rules forbid using another model instead.
+The landing monitor answered this on the maintainer's behalf, as "Answering blocks" in the landing rules provides. If
+the maintainer later wants something different, that is a follow-up, not a reason to stop the plan.
 
-The new or changed messages are:
+**The required wording review has now run**, on Gemini 4 Neon at high effort through Antigravity, over all of #6007 at
+commit `3ddaf12d22b5`. Nothing was waived. It read every message listed in the question and found five things to change.
+Make these changes:
 
-- Adding, checking or changing an SSH host, with one of the three values named: "the ssh destination is longer than 4096
-  bytes", "the remote farhelm path is longer than 4096 bytes" or "the remote state folder is longer than 4096 bytes".
-- Starting the helm with a file of hosts to set up. A new host in it with a value over the limit stops the start, with
-  one of those three messages after "applying the ensure-hosts file", the file's path and "checking entry", with the
-  entry's number. A host that is already set up doesn't stop the start; an overlong path in it gives a warning in the
-  helm's log. That warning used to cover relative paths only, and now also says "or is longer than 4096 bytes; give
-  absolute paths no longer than that in the file".
-- Using or saving a wrapper command: "wrapper prefix is longer than 16 KiB" or "wrapper prefix has more than 256 words".
-  Applying a saved template with one shows, for example: "Template "old" was not applied: its wrapper prefix has more
-  than 256 words". The older reasons in that message no longer repeat the words "wrapper prefix".
-- Reasons that a configuration file can't be used. An import shows one after "Could not read" and the file's name, and
-  an export shows one after "Not exported:", with the extra words described below when the reason isn't size.
-  - "a remote host's SSH destination, Farhelm path or state folder is longer than 4096 bytes"
-  - "a wrapper command is longer than 16 KiB or has more than 256 words"
-  - "the configuration is too large: Farhelm can load at most 32 MiB of hosts, launch templates, recipes and other
-    settings"
-  - "the bundle holds a host with an ID Farhelm never assigns" (you approved these words on the planning page)
-  - "a wrapper command in the bundle is not valid"
-  - "a launch template in the bundle is not valid"
-  - "this configuration file's manifest lists a template that already names where it runs"
-- When an export is refused for a reason other than size, the reason comes after "Not exported: Farhelm could not import
-  the file again:". It can be one of those above or an older import message.
-- One reason that only an export shows: "the file would be larger than Farhelm can import".
+1. **An export refused for a reason other than size.** The message puts two colons in one sentence, and "import the file
+   again" sounds as if the file had been imported before. Change "Farhelm could not import the file again:" to "Farhelm
+   could not import the resulting file because", followed by the reason. Check that every reason that can follow, the
+   older ones included, reads as the rest of that sentence, and reword one only if it doesn't.
+2. **A configuration over the total limit.** Change it to "the configuration exceeds Farhelm's 32 MiB limit for hosts,
+   launch templates, recipes, and other settings". The old text also put a second colon after "Not exported:" and its
+   counterparts.
+3. **A wrapper that isn't valid.** Change "a wrapper command in the bundle is not valid" to "a wrapper prefix in the
+   bundle is not valid". The app calls this setting **Wrapper prefix** everywhere else.
+4. **A wrapper over its limits.** For the same reason, change it to "a wrapper prefix is longer than 16 KiB or has more
+   than 256 words".
+5. **An overlong value of an SSH host.** Write "SSH destination" and "remote Farhelm path" instead of "ssh destination"
+   and "remote farhelm path". The review also asked for a capital "The" and a final period. Leave those out: when the
+   helm starts with a file of hosts, the same words follow "checking entry" and a colon, and most of the other refusals
+   for host values start in lower case and have no period.
 
-"Bundle" and "manifest" are also in older import messages. They mean the configuration file and the list of contents
-inside it.
+The words "the bundle holds a host with an ID Farhelm never assigns" stay as approved. The review raised nothing about
+them.
 
-### The question
-
-How should this plan get past the missing wording review?
-
-- **Run the review where Antigravity is signed in (recommended).** The landing monitor did this for another plan that
-  stopped at the same point (`guarded-clear-gap-fail-closed`), so nothing has to be waived. It should cover all of #6007
-  at commit `3ddaf12d22b5`. The answer then only needs to list the wording changes to make, if any. The cost is one
-  review run outside this executor.
-- **Accept the messages as they are, or reword them here.** This needs no review run and no sign-in. The cost is an
-  exception to a required review, so it needs your own answer, and nobody checks the messages against the written
-  wording rules unless you do.
-- **Sign Antigravity in on this executor's machine first.** The next executor there then runs the review itself, and
-  later plans no longer stop here. The cost is that this fix waits for the sign-in, which needs your account.
-
-Once the wording is settled, what remains is to make any wording changes and rerun the affected tests, then write the
-report and deliver the plan. A draft of the report is in the plan's record.
+These are changes of wording only, so the wording review doesn't have to run again unless you change other messages.
+Update the tests that check the old texts, and any rule, changelog entry or comment that quotes them, rerun the affected
+tests, then write the report and deliver the plan. In the report, say that the landing monitor ran the wording review
+over the commit above and what was changed after it.
