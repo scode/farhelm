@@ -54,8 +54,8 @@ bulk bar and marks in the session-list part.
 **Bulk actions**
 
 - R-BTHWQ: Bulk Stop and Delete ask once if any target needs confirmation, unless Skip session confirmations is on;
-  environment Delete always asks. Resume never asks. Suspend and Stop and suspend ask once for skips, activity,
-  uncertainty or unskipped tab warnings.
+  environment Delete and bulk Delete of any target with open terminal tabs always ask. Resume never asks. Suspend and
+  Stop and suspend ask once for skips, activity, uncertainty or unskipped tab warnings.
 - R-MVW5B: The bulk question lists one row per target with status, name, full host and what the action will do,
   including Delete's conditional managed-checkout consequence. Environment lifecycle questions group by host,
   distinguishing what stops, what freezes and what is skipped.
@@ -217,12 +217,13 @@ row and bulk Delete; row Replace; header Restart, Replace and Delete; interrupte
 the running-program check of the marked bar's Restart/Replace Replace (the session-list part). Each skipped action runs
 on the first click through the ordinary action path, with consent from the state shown by that render.
 
-Exceptions: an environment session's Delete (R-KZ5JW); a single session's Delete while it has an open terminal tab
-(R-PAD9D, the sessions-delete part); and the questions of R-HXPNJ. For single and bulk Stop and suspend the switch skips
-only the open-tabs trigger.
+Exceptions: an environment session's Delete (R-KZ5JW); any session Delete (single or bulk) while a target has an open
+terminal tab (R-PAD9D, the sessions-delete part); and the questions of R-HXPNJ. For single and bulk Stop and suspend the
+switch skips only the open-tabs trigger.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::skip_session_confirmations_runs_bulk_stop_and_delete_unasked,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::with_confirmations_skipped_one_session_with_tabs_makes_a_bulk_delete_ask_about_all,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::skipped_confirmations_delete_on_the_click_with_the_rows_guard,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::skipped_confirmations_replace_from_the_card_at_once,
@@ -254,8 +255,7 @@ enforced_by: review
 
 Beyond R-CR7XB (what the switch skips): the switch is in Settings' Sessions section, off by default. Its help names
 Stop, Delete, Replace, Restart and tab Close and notes the exclusions: YOLO, host, trash and configuration-import
-questions, deleting a single session with open terminal tabs (R-PAD9D), and deleting a sandbox or container session
-(R-KZ5JW).
+questions, deleting a session with open terminal tabs (R-PAD9D), and deleting a sandbox or container session (R-KZ5JW).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,
@@ -275,7 +275,7 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_switch_save_keeps_a
 ### R-BTHWQ: When bulk actions ask
 
 Bulk Stop and Delete ask once if any target normally asks and **Skip session confirmations** is off. Any environment
-Delete forces a question (R-KZ5JW).
+Delete (R-KZ5JW) or any non-excluded bulk Delete target with an open terminal tab (R-PAD9D) forces a question.
 
 Resume immediately, explaining skips per row. For Suspend and Stop and suspend check eligible hosts in parallel
 (R-0QQ0X). Ask once only for skipped marks, active or uncertain hosts, or tabs Stop would close with the switch off. If
@@ -284,6 +284,8 @@ the user moved on, explain on the rows instead of asking or sending anything req
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::mixed_resume_skips_without_asking,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_late_question_respects_moved_focus,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::skip_session_confirmations_runs_bulk_stop_and_delete_unasked,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::with_confirmations_skipped_one_session_with_tabs_makes_a_bulk_delete_ask_about_all,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_left_out_sessions_tabs_do_not_make_a_bulk_delete_ask,
 review
 
 ### R-MVW5B: The bulk question's rows
@@ -341,6 +343,7 @@ bulk questions reword in place the same way for every target change.
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_reword_replaces_the_failed_run,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_question_narrows_and_closes_without_regaining_hosts,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_changed_target_rewords_the_question_which_never_gains_one,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_delete_question_outlives_the_tab_it_was_asked_about,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::bulk_stop_confirmation_rechecks_the_host_before_reword,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_answer_after_a_reword_acts_on_the_new_value_once_it_is_shown, review

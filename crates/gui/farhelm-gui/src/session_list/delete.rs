@@ -259,23 +259,43 @@ impl SessionList {
     }
 }
 
-/// Whether the drawn Delete requires confirmation, before anything is sent. The header and its shortcut ask even
-/// when the row shows nothing alive, unless the preference skips questions. The row menu can also skip on that
-/// premise. Both always ask for an environment Delete, in either lane, and for a session with open terminal tabs
-/// ([`asks_despite_skipping`]).
+/// Whether the drawn Delete requires confirmation, before anything is sent: [`asks_row`] for one session's own
+/// Delete. The header and its shortcut set `ask_when_nothing_alive`; the row menu does not.
 pub(super) fn asks(target: &menu::Actionable, ask_when_nothing_alive: bool) -> bool {
-    target.environment_delete.is_some()
-        || asks_despite_skipping(&target.row)
-        || (!target.skips_questions
-            && (ask_when_nothing_alive || !shows_nothing_alive(&target.row)))
+    asks_row(
+        &target.row,
+        target.environment_delete.is_some(),
+        target.skips_questions,
+        ask_when_nothing_alive,
+    )
 }
 
-/// Whether a single-session Delete of `row` asks even while **Skip session confirmations** is on: whenever the row
-/// lists an open terminal tab. The maintainer asked for this: macOS's Delete shortcut, ⌘W, is the chord a terminal
-/// emulator closes a tab with, so skipping the question would let one keystroke meant for a tab end the session and
-/// every tab with it. It applies to every single-session entry point (header, its shortcut, row menu) so that they keep
-/// agreeing; a bulk Delete of marked sessions still follows the preference (`super::bulk`). The header's hover help
-/// reads it too, so that it does not promise a Delete without a question.
+/// The one policy for whether a Delete of `row` asks, shared by the single Delete ([`asks`]) and each row of a bulk
+/// Delete (`super::bulk`), so that no way to delete a session can miss the Deletes that always ask (R-PAD9D): an
+/// environment session's (`is_environment`, in either lane) and one with open terminal tabs
+/// ([`asks_despite_skipping`]). Anything else asks only while the preference does not skip questions
+/// (`skips_questions`), and then only when the row shows something alive or the caller asks regardless
+/// (`ask_when_nothing_alive`, the one part that differs by where Delete was pressed).
+///
+/// Every argument must come from the frame the user pressed in, the preference included: the answer decides whether
+/// that press alone is the user's consent (R-MSEN9).
+pub(super) fn asks_row(
+    row: &SessionRow,
+    is_environment: bool,
+    skips_questions: bool,
+    ask_when_nothing_alive: bool,
+) -> bool {
+    is_environment
+        || asks_despite_skipping(row)
+        || (!skips_questions && (ask_when_nothing_alive || !shows_nothing_alive(row)))
+}
+
+/// Whether a Delete of `row` asks even while **Skip session confirmations** is on: whenever the row lists an open
+/// terminal tab. The maintainer asked for this: macOS's Delete shortcut, ⌘W, is the chord a terminal emulator closes a
+/// tab with, so skipping the question would let one keystroke meant for a tab end the session and every tab with it.
+/// It applies to every way to delete a session (header, its shortcut, row menu, and a bulk Delete of marked sessions)
+/// so that they keep agreeing (R-PAD9D). The header's hover help reads it too, so that it does not promise a Delete
+/// without a question.
 ///
 /// A tab can open between the last frame and the press. Even when the question is skipped, [`guard`] uses
 /// the row that supplied this decision, so seeing no tabs still gives the request a tab precondition (R-9BG71).

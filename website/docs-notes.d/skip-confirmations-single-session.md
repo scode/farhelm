@@ -1,8 +1,9 @@
-# Skip session confirmations: the open-tabs question covers single deletes only
+# Skip session confirmations: every Delete of a session with open tabs asks
 
-With the switch on, deleting one session that has open terminal tabs still asks. A bulk Delete of marked sessions does
-not ask about open tabs, so it can close running terminals on the first click. The in-app help had lost the words "a
-single" and has them again.
+With the switch on, a bulk Delete of marked sessions now asks when any of them has open terminal tabs, as deleting one
+session already did. The question lists all the sessions being deleted, not only the ones with tabs. Bulk Stop still
+closes tabs without asking.
 
-Rules: R-0CP42 in `CONTRACT/destructive-consent.md`, R-PAD9D in `CONTRACT/sessions-delete.md`. The Sessions section of
-the Settings page still states the exception for any session with open tabs; "Stop, restart, and resume" has it right.
+Rules: R-PAD9D in `CONTRACT/sessions-delete.md`, R-BTHWQ, R-CR7XB and R-0CP42 in `CONTRACT/destructive-consent.md`.
+"Stop, restart, and resume" (`docs/using/stop-restart-resume.mdx`) still limits the exception to "a single session". The
+Sessions section of the Settings page already states it for any session with open tabs.
