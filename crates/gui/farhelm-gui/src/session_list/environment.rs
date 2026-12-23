@@ -549,8 +549,9 @@ pub(crate) fn read_activity(
 }
 
 /// A single host's answer, shared across revisions of a bulk question. Even idle sessions need
-/// naming when another host triggers the question. Keep the Stop targets too. If one drops out,
-/// its program will freeze along with the others and its Running status counts again.
+/// naming when another host triggers the question. Keep the Stop targets too. If one drops out of
+/// an open question, the reworded question lists it among the sessions that freeze and its Running
+/// status counts again. If one drops out before that, its host is left alone (R-KS7NC).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct HostActivity {
     pub(super) sessions: Rc<[SessionRow]>,

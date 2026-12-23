@@ -271,8 +271,13 @@ impl DrawnEnvAction {
         next
     }
 
-    /// A Stop target that disappears after the question would freeze instead, even though its
-    /// running agent may have been exempt from the warning. Require a new press for that host.
+    /// Leave a host alone once one of the Stop targets in `drawn` is gone (R-KS7NC). The user chose to stop that
+    /// session. Suspending its host for the others would freeze it with its agent and tabs instead, and no question
+    /// may have said so. The host's other rows say that the selection changed, and it takes a new press.
+    ///
+    /// `drawn` is what the user last agreed to: the action pressed, or the open question as last shown. A question
+    /// that reworded itself already shows the shorter list, so confirming it withholds nothing (R-G7ACS). Suspend and
+    /// Resume stop nothing, so they are left as they are.
     fn require_complete_stops(&mut self, drawn: &Self) {
         if self.verb != Verb::StopAndSuspend {
             return;
@@ -416,6 +421,24 @@ impl SessionList {
         });
     }
 
+    /// What `drawn` still authorizes now. Rows that are no longer marked or shown are dropped. Rows that may no longer
+    /// be acted on, the rest of a host that lost a Stop target among them, stay with their reason, so that the caller
+    /// can ask about them and explain them.
+    ///
+    /// The press, the finished activity check and the request all recheck through here. A step missing from one of them
+    /// would let a session drop out unnoticed there, since the next step only sees the already shortened list.
+    fn recheck(
+        &mut self,
+        drawn: &DrawnEnvAction,
+        collections: &Collections,
+        cx: &App,
+    ) -> DrawnEnvAction {
+        let mut action = drawn.checked(collections, Stage::Frozen, cx);
+        self.still_shown(&mut action, collections, cx);
+        action.require_complete_stops(drawn);
+        action
+    }
+
     /// Resume is unconditional once admitted. Freezing an environment needs an unfiltered
     /// listing from each eligible host before the window can decide whether to ask.
     pub(super) fn bulk_environment(
@@ -435,8 +458,7 @@ impl SessionList {
             return;
         }
         let collections = store.read(cx).collections();
-        let mut action = drawn.checked(collections, Stage::Frozen, cx);
-        self.still_shown(&mut action, collections, cx);
+        let mut action = self.recheck(drawn, collections, cx);
         action.exclude_reading(cx);
         if !action.offered() {
             action.explain(None, cx);
@@ -520,8 +542,7 @@ impl SessionList {
             return;
         };
         let collections = store.read(cx).collections();
-        let mut action = drawn.checked(collections, Stage::Frozen, cx);
-        self.still_shown(&mut action, collections, cx);
+        let action = self.recheck(drawn, collections, cx);
         if !action.offered() {
             action.explain(None, cx);
             return;
@@ -583,9 +604,7 @@ impl SessionList {
             return;
         };
         let collections = store.read(cx).collections();
-        let mut action = drawn.checked(collections, Stage::Frozen, cx);
-        self.still_shown(&mut action, collections, cx);
-        action.require_complete_stops(&drawn);
+        let action = self.recheck(&drawn, collections, cx);
         action.explain(None, cx);
         let keys = action
             .rows
@@ -646,7 +665,8 @@ struct Effect {
 }
 
 impl Disclosure {
-    /// Narrowing a Stop can turn a selected session into another session that freezes.
+    /// A Stop target excluded while the question is open turns into another session that freezes, and the reworded
+    /// question has to say so. Before a question opens, losing one withholds its host instead (R-KS7NC).
     /// Recompute the Running exception and the list from the same unfiltered snapshot.
     fn new(action: DrawnEnvAction, activity: &Activity, cx: &App) -> Self {
         let effects = action

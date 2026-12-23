@@ -65,7 +65,9 @@ sessions-lifecycle, and the main pane in session-view.
   and marked menu omit plain Stop when every mark is retired or requires Stop and suspend. Unresolved hosts keep Stop
   visible. Disable and explain any displayed Stop or Delete with no eligible target.
 - R-KS7NC: The bar and combined marked menu offer Stop and suspend, Suspend and Resume for eligible session-owned
-  sandboxes and containers. Each action takes all eligible marked sessions on a host together or none of them.
+  sandboxes and containers. Each action takes all eligible marked sessions on a host together or none of them, and Stop
+  and suspend leaves a host alone when a session it would have stopped drops out before the request (reworded questions:
+  detail).
 - R-6WZNJ: Bulk Pin applies only to unpinned marked rows, Unpin only to pinned ones, and Mark read/unread and
   Mute/Unmute only to rows whose own menus offer them.
 - R-EG5RF: Bulk metadata choices reuse the ordinary writes and row-local errors, and clear the marks once their eligible
@@ -463,8 +465,13 @@ launch rules out the action (R-ETMN8). After a failed host refresh a retained ho
 otherwise available, with activity uncertain for Suspend. Stop and suspend needs current host details.
 
 Check activity once per host before either action that can suspend (R-BTHWQ). Check the marks, host phase and pending
-launches again after the reads and before dispatch. Hold every eligible marked session on a host for the duration of its
-request. If any marked sibling is locally busy, release the holds just taken there and send nothing to that host
+launches again after the reads and before dispatch. For Stop and suspend, compare with the action pressed or, once a
+question is open, the question as last shown. If a session that would have stopped has since been unmarked, hidden,
+deleted, retired or moved to another host, send nothing to its original host. Say that the selection changed on each
+other target there that is still marked and displayed. A row the action already excludes for its own or its host's
+reason shows that reason instead. These rows count as skipped, so the other hosts go on under R-BTHWQ. Confirming a
+reworded question accepts its shorter list (R-G7ACS). Hold every eligible marked session on a host for the duration of
+its request. If any marked sibling is locally busy, release the holds just taken there and send nothing to that host
 (R-87FAP).
 
 Suspend and Resume clear pending work on success or a 504 carry-on reply. Follow host updates for the latter. Report
@@ -476,6 +483,15 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::marked_environment_controls_follow_the_host_phase,
 test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::marked_containers_offer_both_stops,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_failed_registry_still_allows_checked_suspend,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::filtering_a_stop_target_withholds_its_host,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_stop_target_filtered_out_during_the_check_withholds_its_host,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_stop_target_gone_before_the_press_withholds_its_host,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_stop_target_that_retires_or_changes_hosts_withholds_its_host,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_stop_target_unmarked_during_the_check_withholds_its_host,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::unmarking_with_a_click_during_the_check_starts_nothing_elsewhere,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_withheld_host_leaves_the_others_going,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_host_that_loses_its_only_target_asks_nothing,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_deleted_stop_target_only_narrows_an_open_question,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::grouped_stop_holds_siblings_and_settles_each_result,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::only_a_marked_deadline_is_neutral, review
 
