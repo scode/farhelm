@@ -1077,7 +1077,9 @@ def _render_council(key: str, entry: dict) -> str:
 
     Nothing acts on this block (reviewing.md, "The council's opinion"). It comes after the maintainer's own picker so
     that their decision isn't led by it. The `council:` prefix keeps the picker's id apart from plan slugs and
-    `effort:` pickers, so agreeing with the council can never be read as an approval.
+    `effort:` pickers, so agreeing with the council can never be read as an approval. "Skip" lets them say in one click
+    that they'd rather not judge the opinion, for example because they used it without studying it. It counts the same
+    as a blank box: the decision stays unreviewed.
     """
     e = html.escape
     title = '<span class="title">Council\'s opinion (changes nothing)</span>'
@@ -1098,7 +1100,8 @@ def _render_council(key: str, entry: dict) -> str:
         'data-placeholder="What did the council get right or wrong? (optional)">'
         '<span data-value="agree">Agree</span>'
         '<span data-value="partly">Partly</span>'
-        '<span data-value="disagree">Disagree</span></div></div>'
+        '<span data-value="disagree">Disagree</span>'
+        '<span data-value="skip">Skip</span></div></div>'
     )
 
 
@@ -1266,8 +1269,8 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
     )
     council_help = (
         "<p>The boxes marked <strong>Council's opinion</strong> show what the product council would have said. Nothing "
-        "acts on them, or on what you pick there. Your answers are logged to improve the council. Leave one blank to "
-        "skip it.</p>"
+        "acts on them, or on what you pick there. Your answers are logged to improve the council. Pick Skip, or "
+        "leave the box blank, if you'd rather not judge one.</p>"
         if opinions else ""
     )
     parts = [
