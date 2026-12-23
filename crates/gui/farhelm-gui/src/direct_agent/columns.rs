@@ -242,7 +242,17 @@ mod tests {
             }
         }
 
-        let mut cx = crate::test_support::headless().unwrap();
+        // Shaping needs the bundled fonts. Opening a window with the screenshot renderer
+        // would also require a GPU adapter, which the Linux release runner can lack.
+        use std::sync::Arc;
+        let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
+            crate::assets::UI_FONT,
+        ));
+        let mut cx = gpui::HeadlessAppContext::with_asset_source(
+            text_system,
+            Arc::new(crate::assets::Assets),
+        );
+        cx.update(crate::bootstrap::install).unwrap();
         let window = cx
             .open_window(size(px(100.), px(100.)), |_, cx| cx.new(|_| Blank))
             .unwrap();
