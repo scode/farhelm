@@ -310,21 +310,6 @@
   grid-model/terminal/direct-agent tests.
 - Execution: planned in `plans/queue/non-strict-loopback-mac-refusal.md`
 
-## trailing-r-pqbq7-dropped-launch-card-requirements.md
-
-- Outcome: `fix spec`
-- Assessment: Confirmed on `main` (`649b5362`) by spec and git history inspection (`#5463` / `26f15b72e`). Tightening
-  `R-PQBQ7` in `CONTRACT/agent-cli-approvals.md` accidentally dropped the launch-card display obligations for agent
-  choices, full start and resume commands, and showing the conversation ID on prompt and wrapper approvals for a named
-  conversation without moving them into `### R-PQBQ7: The launch card`. Shipped code (`approvals/model.rs`) and unit
-  tests remain intact.
-- Decision: Maintainer chose "Fix both (and pin folder-trust disclosures in spec)" on Q14 (`fix spec` for this item):
-  restore the accidentally dropped launch-card obligations into `R-PQBQ7`.
-- Completion criteria: Restore the dropped obligations (agent choices, full start and resume commands, and showing the
-  escaped full conversation ID on prompt and wrapper approvals for a named launch) in `CONTRACT/agent-cli-approvals.md`
-  (`### R-PQBQ7: The launch card` and its summary as needed) and run `python3 -B scripts/spec-for check`.
-- Execution: planned in `plans/queue/restore-launch-card-spec-requirements.md`
-
 ## trailing-exited-unusable-direct-agent-delete-deadlock.md
 
 - Outcome: `fix spec+code`
