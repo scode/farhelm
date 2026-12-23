@@ -2723,3 +2723,20 @@ to the maintainer before planning it.
   into the brief's "Redraw CPU on long conversations" section so they are addressed together later, and pause here for
   the combined Mac walkthrough with a real Antigravity session before planning a follow-up polish/redraw-CPU pass or
   direct Codex support.
+
+## Review of direct-agent-compact-work-groups
+
+- **Landed PRs:** [#6039](https://github.com/scode/farhelm/pull/6039/changes),
+  [#6043](https://github.com/scode/farhelm/pull/6043/changes),
+  [#6045](https://github.com/scode/farhelm/pull/6045/changes),
+  [#6047](https://github.com/scode/farhelm/pull/6047/changes).
+- **What was learned:** Everything the agent does between two messages is now one closed row, as in the approved mockup.
+  In the executor's test, redrawing a long stretch of finished work went from about half a second to about a millisecond
+  while the row is closed, so what remains of the redraw cost under "Redraw CPU on long conversations" is mostly long
+  answers, large tables and opened work. After a damaged message from the agent the row can be slightly wrong. The
+  maintainer left the row alone and asked for a warning in every turn that lost a possible message, as an Immediate TODO
+  of its own outside this effort.
+- **Decision (2026-12-23):** **Continue** (`Status: open`) with no new steps. Let the questions plan land. The
+  maintainer then starts using these sessions as their daily driver and decides what comes next from that. They want the
+  basic experience in good shape before more agents get this view, since each one is likely to make later changes to the
+  experience more expensive.

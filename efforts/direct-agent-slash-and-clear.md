@@ -248,6 +248,10 @@ centralizing shown-action authorization, and fixing the supervisor's `/clear` co
      (`retracting` / multiple in flight), repeated false lost-input warnings after clear, and `/clear` skipping effort
      after a bare model reply.
 
+**Decided (2026-12-23):** don't wait for the redesign with the lost-tool-detail checks. The maintainer asked for one
+small fix that covers all three causes during `/clear`, and also while a session starts or resumes (an Immediate entry
+in `TODO.md`, from the review of `lost-tool-details`). The Guarded `/clear` output gap is still undecided here.
+
 ## Historical audit trail (14-day window through 2026-12-23)
 
 - **Original model:** `acp-slash-commands`

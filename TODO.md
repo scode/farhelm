@@ -44,6 +44,33 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   real pane to the frozen scenes and exercise the live probe shapes with fixtures. Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-antigravity-questions.md`.
 
+- **Cancel permission requests with possibly outdated details during `/clear`, start and resume too.** In an Antigravity
+  (Farhelm) session, Farhelm cancels a permission request when an earlier message that may have described the command or
+  edit was damaged, over 4 MiB, or forgotten because more than 256 tools were running. None of the three starts that
+  protection while `/clear` is running, or while a session is starting or being resumed, so a later request can still
+  show an outdated command and offer Allow. Cover both in one small change, with one rule for every live conversation.
+  Keep an old conversation that is replayed on resume exempt. Leave updates about tools Farhelm never saw start, and
+  updates sent in the form of a request, as they are. The go-ahead assumes that the fix is as small as the product
+  council judged it to be, so come back if it isn't. It doesn't wait for the redesign in
+  `efforts/direct-agent-slash-and-clear.md`. From plan `lost-tool-details`.
+
+- **Explain why a permission request can't be answered yet.** While a Farhelm approval dialog is open, an Antigravity
+  (Farhelm) permission request takes no answer, but nothing says why, and `y` types into the prompt. Where the line of
+  answer keys was, show a short text such as "Answer the approval above first", and let keys keep typing. Make the
+  dimmed buttons' hover text and spoken name say the same (the hover text still says "Send this answer to the agent"),
+  keeping each option's own name. Also keep the buttons dimmed and the answer keys hidden until the 0.4-second pause is
+  over, whenever a request appears or can be answered again, as Farhelm's own approval dialogs already do for their
+  pause. Look at the result to make sure that new requests don't feel sluggish. From plan
+  `approval-cards-cover-ask-bar`.
+
+- **Always warn when a message from the agent was lost.** Farhelm warns about the first three lines it can't use from an
+  Antigravity (Farhelm) agent and then stays silent for as long as the agent runs. Harmless stray text counts toward the
+  three, so part of an answer can later go missing without a word. Show the warning at least once in every turn that
+  lost a line that may have been a message, however many came before. Keep the limit of three for stray text, and leave
+  the work row, the tool calls and the status line as they are. Do it together with
+  `review_feedback_queue/trailing-broken-line-permission-request-unanswered.md` (a damaged permission request leaves the
+  agent waiting until the user cancels), which changes the same code. From plan `direct-agent-compact-work-groups`.
+
 ## Plan follow-ups
 
 - **Reword the five launcher and template-editor messages that produce nested parentheses or `)'s` with
