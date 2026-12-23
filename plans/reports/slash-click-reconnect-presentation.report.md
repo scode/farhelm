@@ -60,3 +60,72 @@ works as usual.
   filled in afterwards. It also noted the Enter case above, and two optional wording suggestions I left because they
   change no meaning.
 - **User-facing text review:** skipped, because no text in the app changed.
+
+### Landing
+
+#### What else landed
+
+This plan was one of five that landed together, in this order: link previews that count only once seen whole
+(`tunnel-hint-covered-presentation-wait`, #5996), slash menu clicks after a dropped connection comes back
+(`slash-click-reconnect-presentation`, #5999), the slash menu's "Choose again" note
+(`slash-moved-default-pre-refusal-frame`, #5998), Enter after dictating to a terminal (`terminal-dictation-and-links`,
+#5997), and plain text that screen readers can read (`screen-reader-labels`, #6000).
+
+Another fix for clicks in this menu (#5971) reached main after this plan was built. With it, a click also counts only if
+the command stands where the screen shows it. The next plan in this landing (#5998) changes how the menu treats Enter
+and Tab. The three work together: a click needs the command in its place and the reconnected conversation on screen, and
+neither check can keep refusing clicks once the screen has caught up. The rebase had conflicts in the triage records and
+in one rule's text, where I kept both sides.
+
+#### The landing's review
+
+One reviewer checked the rebased change against the specs and for bugs. Four more reviewers checked how the five plans
+and the recent changes on main work together. The first of them didn't read everything it was meant to, so three others
+covered the rest. They found nothing to fix here.
+
+The executor's report still stands, except that its test runs were made before the rebase. The runs under Checks replace
+the passing ones. The runs that show the new tests failing without the fix were not repeated.
+
+#### Leftover
+
+**Enter on `/clear` can still discard the queued prompts of a reconnected conversation that isn't on screen yet.** This
+is the open point in the executor's report, and it was so before. I left it for the executor's reason: your triage
+decision covers clicks only, and this changes what the keyboard does. I recommend one small plan for it, together with
+the open point of the "Choose again" plan (#5998), because both are about Enter in this menu.
+
+#### Checks
+
+Checks run now, on Linux, on the round's five plans together. The code that landed is the same as in commit f70b15ad.
+The commits on main have other IDs. The library suites ran just before the landing's two fixes, on commit 45d0da19. The
+app's code there is identical: the fixes changed one entry in the rule history and the setup check of one reference
+picture. The lint and the reference pictures ran on the landed version.
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`, in two halves on two boat
+  sandboxes: 5006 passed in all (runs 2aaf8c43-ec3c-43d5-bc93-a3a4a37fae40 and a9cde7e1-a636-404f-b8d6-26ece3b525dd).
+  The 4 other tests in the suite are ignored by design.
+- The tests of Farhelm's changes to the GUI library,
+  `cargo test --locked --manifest-path vendor/gpui-pre/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test reduce_motion`,
+  on a boat sandbox: 9 passed (run b7f1d5e8-b765-4528-99a0-a0449670ae4e). The patch file for this round's change to that
+  library matches the checked-in code.
+- The supervisor and protocol library suites, `cargo nextest run --locked -p farhelm-supervisor -p farhelm-proto --lib`,
+  on a boat sandbox: 2567 passed (run f6a9b4ff-a873-474e-ae39-4ffcbed81301). The 13 others are ignored by design.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed, on a boat sandbox.
+- `python3 scripts/check-gui-goldens.py`, which compares every scene of the app with its reference picture: all match
+  (run 1eb699cc-dd57-4a5c-8f55-ff5a2f34ba35). An earlier run of some of the scenes (run
+  edbd34fd-908b-4342-bd95-e713d2338258) failed only on the setup check described in the notes for
+  `screen-reader-labels`, before the landing corrected it.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py` and
+  `python3 -B scripts/test-gui-agent.py` passed on the landed version.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only an older entry in the archive of triage
+decisions. That file's older records are not edited, so it was left alone.
+
+Skipped:
+
+- The helm library suite, the end-to-end tests, the smoke test that drives the real app, and the installer and
+  provisioning tests, because this round changes only the desktop app and its copy of the GUI library.
+- A Mac and a real screen reader. The landing has neither.
+- On-demand CI. Landing does not require it.
