@@ -6020,6 +6020,75 @@ fn a_parked_surfaces_waiting_request_gets_a_new_guard_on_return(cx: &mut TestApp
     );
 }
 
+/// Why: a parked surface usually comes back showing what it showed before, so Escape used to count that as on screen
+/// already. A press on its way during the switch back could stop the turn before the session was visible (R-ATSYP,
+/// R-DBDAA, R-TS3VJ).
+///
+/// Spec: with "first" on its way to a ready agent, which parks a's surface, the user switches to b and back. An Escape
+/// before the returned frame is shown sends nothing. One after it cancels the turn.
+#[gpui::test]
+fn escape_waits_for_a_parked_surface_to_be_shown_again(cx: &mut TestAppContext) {
+    use farhelm_proto::direct_agent::DirectAgentInput;
+
+    let (mut window, agents) = open_direct(cx, &[]);
+    attach_direct(&mut window, &agents, 0);
+    let set = window.set();
+    let view = window
+        .cx
+        .update(|_, cx| set.read(cx).main().direct_agent().cloned())
+        .expect("direct agent");
+    drop(set);
+    choose_direct(&mut window, &view);
+    keys(window.cx, "f i r s t enter");
+    assert_eq!(sent_prompts(&agents, 0), ["first"], "the premise");
+    test_support::show_next_frame(window.cx);
+    let shown = |window: &mut Window<'_>| {
+        window
+            .cx
+            .update(|_, cx| view.read(cx).escape_shows_a_queued_prompt())
+    };
+    assert_eq!(
+        shown(&mut window),
+        Some(false),
+        "the premise: Escape would cancel"
+    );
+
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert!(
+        !drawn(window.cx, crate::direct_agent::view::VIEW_ID),
+        "the premise: b is open and a's surface is parked"
+    );
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    assert_eq!(
+        agents.borrow().len(),
+        1,
+        "the premise: a was parked, not reopened"
+    );
+    assert!(
+        drawn(window.cx, crate::direct_agent::view::VIEW_ID),
+        "the premise: a's surface is back"
+    );
+    assert!(
+        window.cx.update(|window, cx| {
+            let editor = view.read(cx).composer_focus(cx).expect("a's editor");
+            editor.is_focused(window)
+        }),
+        "the premise: Escape reaches a's editor"
+    );
+    assert_eq!(shown(&mut window), None, "drawn again but not shown yet");
+    window.cx.simulate_keystrokes("escape");
+    settle(window.cx);
+    assert_eq!(
+        sent_inputs(&agents, 0),
+        [],
+        "nothing before the frame is shown"
+    );
+    keys(window.cx, "escape");
+    assert_eq!(sent_inputs(&agents, 0), [DirectAgentInput::CancelTurn]);
+}
+
 /// R-CZFGC: reopening reuses the owner, on the same attachment. A pane that made a new surface on return would have
 /// lost the prompt on its way, and a second attach would displace the first. The settle watch the first switch set up
 /// must also stay quiet once the surface is back in view: a late call into the pane would drop the set it now shows.

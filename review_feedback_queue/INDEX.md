@@ -50,10 +50,6 @@ consequences.
   permission requests ignore `rawInput` and `_meta` (`direct_agent/acp.rs:3970`), hiding arguments sent only there
   before Allow; retained after `DR3` `DISAGREE` because `R-2G0T3` states what is ignored without stating why.
 
-- [`trailing-parked-direct-agent-keeps-armed-state.md`](trailing-parked-direct-agent-keeps-armed-state.md) —
-  `SessionPane::park` and `tab_hidden` never clear `escape_frame`, letting Escape cancel/pop unpresented state across
-  session switches (borderline `highest`/`high`).
-
 - [`trailing-exited-unusable-direct-agent-delete-deadlock.md`](trailing-exited-unusable-direct-agent-delete-deadlock.md)
   — An `Exited` direct-agent session whose host becomes `Stopped::NewerCheckpoint`/`Unusable` keeps listing `Exited`,
   deadlocking GUI Delete at `core.rs:14724` with a false retry message, stranding single Replace, and letting Uninstall
@@ -166,7 +162,7 @@ consequences.
 - [`trailing-escape-frame-reuse-across-reconnect-and-overlays.md`](trailing-escape-frame-reuse-across-reconnect-and-overlays.md)
   — `escape_frame` omits `self.connection` and clears on `stream_changed()` / `reconnecting()` / `inert`, letting Escape
   retract an unseen prompt after supervisor-restart ID reuse or cancel an unseen turn behind covering overlays
-  (borderline `high`/`other`; `tab_hidden()`/`park` overlap `trailing-parked-direct-agent-keeps-armed-state.md`).
+  (borderline `high`/`other`; the tab-switch and park half is fixed).
 
 - [`trailing-dropped-line-info-end-off-by-one.md`](trailing-dropped-line-info-end-off-by-one.md) — Off-by-one in
   `Core::dropped_line` passes inclusive `line_start` to `unsent_through` (`<= Info::end`), misclassifying an overlong

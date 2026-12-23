@@ -990,6 +990,41 @@ fn escape_takes_back_only_the_newest_prompt_on_screen(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [retract(2)]);
 }
 
+/// Why: R-ATSYP, R-DBDAA, R-TS3VJ. A surface that comes back from behind a shell tab usually has the same queue it had
+/// before, so Escape used to count it as on screen already, and a press on its way during the switch could take back a
+/// prompt or stop the turn before the user saw the session again.
+///
+/// Spec: with turn 1 running, once with nothing queued and once with the host holding `queued`, and that frame shown,
+/// the surface is hidden and comes back. An Escape before the returned frame is shown sends nothing. After it, Escape
+/// cancels the turn, or takes back `queued`.
+#[gpui::test]
+fn escape_waits_for_a_returning_surface_to_be_shown(cx: &mut TestAppContext) {
+    for (held, expected) in [
+        (&[][..], (DirectAgentInput::CancelTurn, true)),
+        (&["queued"][..], retract(1)),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(holding(snapshot(Vec::new(), turn_one(), Vec::new()), held));
+        h.choose();
+        test_support::show_next_frame(h.cx);
+        let shown = |h: &mut Harness<'_>| h.read(|view, _| view.escape_shows_a_queued_prompt());
+        assert_eq!(shown(&mut h), Some(!held.is_empty()), "the premise");
+
+        let uncover = h.cover(Cover::Tab);
+        uncover(&mut h);
+        assert!(h.editor_focused(), "the premise: Escape reaches the editor");
+        assert_eq!(shown(&mut h), None, "drawn again but not shown yet");
+        // Raw input: the press beats the returned frame.
+        h.cx.simulate_keystrokes("escape");
+        settle(h.cx);
+        assert!(h.sent().is_empty(), "nothing before the frame is shown");
+        keys(h.cx, "escape");
+        assert_eq!(h.sent(), [expected]);
+        app.quit();
+    }
+}
+
 /// Ctrl+C must leave selected text available for copying. With no selection it clears the draft first, so only
 /// a press in an empty editor interrupts the turn.
 #[gpui::test]
