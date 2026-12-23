@@ -98,6 +98,14 @@ constraints and the larger designs that were rejected. Item numbers refer to it.
 
 ## Plan follow-ups
 
+- **Fail a guarded `/clear` on lost output even before the model/effort request is sent.** After a guarded direct-agent
+  `/clear` opens a new conversation and confirms guarded mode, losing agent output in the split second before Farhelm
+  hands the follow-up model or effort request to the agent still lets `/clear` continue and deliver waiting prompts,
+  because `R-BWGME` exempts an unsent setup request. An unsolicited notice in the lost output that the agent left
+  guarded mode would then be missed. Fail the session unconditionally on any lost output after the new conversation
+  opens in a guarded `/clear` (dropping waiting prompts with a warning, matching the rest of `/clear`) and update
+  `R-BWGME` and `R-3CZP5`. From plan `guarded-clear-gap-fail-closed`.
+
 - **Wave 3: session launcher polish.** Remove the permanent `tl sbx ssh keys add` registration command block from the
   session launcher in favor of a Settings/setup link (preserving the registration-failure remedy), restore
   `Save as template` in the launcher footer for sandbox launches saving `(recipe, place)`, and surface Tensorlake
