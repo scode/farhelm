@@ -377,11 +377,14 @@ Before reading the monitor's status, read these in full:
 - `plans/.agents/landing.md` and `plans/.agents/release-help.md` (what the flags `queue status` raises mean, and their
   remedies)
 - `AGENTS.md`, "Talking to the user", "Agent scratch space" and "TODO.md and FLAKES.md" (root)
+- `product-council/AGENTS.md`, `product-council/PRINCIPLES.md`, `product-council/.agents/convening.md` and
+  `product-council/.agents/reviewing.md` (the council's opinion on landed plans with leftovers; not needed for blocked
+  plans alone)
 - the `jjstack` and `interactive-artifact` skills
 
 Fence: do its work in a checkout of its own, never in an executor's or the monitor's (any session may run it, the
 monitoring session included); an unselected report without a comment is left for later, never a follow-up or a
-rejection.
+rejection; nobody acts on the council's opinion or on feedback about it.
 
 ### Hold or unhold a plan ("hold plan X", "unhold plan X", "put X on hold", "take X off hold")
 

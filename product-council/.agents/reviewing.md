@@ -3,6 +3,10 @@
 How the maintainer goes through past council decisions with an agent, and how the principles and the process improve as
 a result. It is a spot check. Nothing waits for it, and most decisions may never be reviewed.
 
+The landed-plan review collects the maintainer's view of its own council decisions on its own page
+(`plans/.agents/reviewing.md`, "The council's opinion"). "Recording the review" and "Improving the principles and the
+process" below apply to those too.
+
 > NOTE: In an unattended run (plan executor, landing monitor, delegate), an instruction here to ask, confirm with, or
 > propose to the maintainer follows `AGENTS.md`, "Unattended runs".
 

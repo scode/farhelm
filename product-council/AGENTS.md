@@ -8,6 +8,9 @@ The council is not part of any flow. Code review triage, landed-plan review or a
 used when the maintainer asks for it, or when a flow's own instructions say to. Nothing here changes who decides in a
 flow whose instructions don't mention it.
 
+The landed-plan review shows the council's opinion on every plan with something left over (`plans/.agents/reviewing.md`,
+"The council's opinion"). There it is only an opinion to be judged: nobody acts on it, however confident it is.
+
 ## Files
 
 - `product-council/PRINCIPLES.md`: what the council weighs. Every member reads it.
@@ -63,7 +66,8 @@ the first, independent answers next to the final ones.
 
 ## What the caller may do with an outcome
 
-- A **confident** decision may be acted on without asking the maintainer, once its record is on main.
+- A **confident** decision may be acted on without asking the maintainer, once its record is on main, unless the flow
+  that asked says otherwise.
 - **Tentative** and **deadlocked** ones go to the maintainer, with the council's recommendation or the competing
   positions.
 - A **reserved** question goes to the maintainer whatever the outcome. The council may still advise on it. A question is
