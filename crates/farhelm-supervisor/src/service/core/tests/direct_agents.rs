@@ -427,7 +427,7 @@ async fn a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed() {
     let (_state, sup, handle, _host) = direct_fixture().await;
     let entry = sup.sessions.lock().await["s1"].clone();
     assert_eq!(
-        crate::service::status::session_status(&entry).0,
+        crate::service::status::session_status_now(&entry).0,
         SessionStatus::Idle
     );
     assert!(!crate::service::status::entry_info(&entry).terminal_missing);
@@ -438,7 +438,7 @@ async fn a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed() {
     })
     .await;
     assert_eq!(
-        crate::service::status::session_status(&entry).0,
+        crate::service::status::session_status_now(&entry).0,
         SessionStatus::Waiting
     );
     let refused = sup
@@ -2290,7 +2290,7 @@ async fn a_reload_leaves_a_direct_agent_unavailable_while_its_socket_directory_i
         let sessions = stored.sup.sessions.lock().await;
         let entry = &sessions[&stored.id];
         assert_eq!(
-            crate::service::status::session_status(entry).0,
+            crate::service::status::session_status_now(entry).0,
             SessionStatus::Unknown
         );
         assert!(
@@ -5205,6 +5205,39 @@ done
             .end_agent_host(&stored.socket, &stored.id)
             .await
             .expect("end the host");
+    }
+}
+
+/// Why: bulk Replace deletes the session it replaces, so a conversation the
+/// agent named just before its host went, which nothing recorded, must stop
+/// it (R-M429Y). The check used to read no conversation once the host had gone.
+///
+/// Specified: an ended run whose last published status names a conversation
+/// the store does not hold is refused; without one, the same run passes.
+#[farhelm_testtrace::test]
+async fn bulk_replace_refuses_an_ended_run_whose_conversation_was_never_recorded() {
+    use crate::direct_agent::{DirectStatus, runtime::Link};
+    let (_state, sup, live, _host) = direct_fixture().await;
+    let mut core = live.status().core.expect("a restored core");
+    core.exit = Some(crate::direct_agent::checkpoint::ExitV1 {
+        code: Some(0),
+        signal: None,
+    });
+    let row = super::host_terminals::host_row("s1", Path::new("unused"));
+    sup.store.insert_session(row, None).await.unwrap();
+    for conversation in [Some("c-9".to_string()), None] {
+        core.conversation = conversation.clone();
+        let ended = DirectAgentHandle::reporting(DirectStatus {
+            link: Link::Gone,
+            core: Some(core.clone()),
+        });
+        // As if the store had failed the commit: the row stays without it.
+        ended.first_commit_attempt("c-9");
+        let mut entry = entry_with(None, LastOutcome::Running);
+        entry.snapshot.kind = AgentKind::AntigravityAcp;
+        entry.direct = Some(ended);
+        let checked = sup.check_bulk_replace(&Arc::new(entry), None).await;
+        assert_eq!(checked.is_err(), conversation.is_some(), "{checked:?}");
     }
 }
 

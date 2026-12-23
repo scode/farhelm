@@ -18,11 +18,6 @@ consequences.
   107/109 (when Codex matches) or after Take over (when both cleanups fail), leaving retired or previous-helm launch
   credentials active (borderline `highest`/`high`).
 
-- [`trailing-bulk-replace-direct-agent-split-lock.md`](trailing-bulk-replace-direct-agent-split-lock.md) —
-  `check_bulk_replace` reads `direct.carried_run()`, `direct.status()`, and `entry_info(entry)` across separate locks,
-  so host adoption or a live conversation update arriving between reads can let bulk Replace delete a resumable
-  direct-agent session.
-
 - [`trailing-readoption-placeholder-drops-adopted-process.md`](trailing-readoption-placeholder-drops-adopted-process.md)
   — `HostTerminal::unavailable_again` and `HostTerminal::gone` unconditionally set `placeholder: true`, causing
   `SessionHosts::end` to discard `adopted_process` and signal or settle whatever now occupies the socket path instead of

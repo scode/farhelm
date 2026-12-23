@@ -60577,3 +60577,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `llvwnqmo`, bookmark
   `plan/guarded-clear-gap-fail-closed/01-guarded-clear-fail-closed`,
   [#5964](https://github.com/scode/farhelm/pull/5964/changes).
+
+## trailing-bulk-replace-direct-agent-split-lock.md
+
+- Outcome: `fix code`
+- Assessment: Partly correct on `main` (`649b5362`). The `replaying` half of Route 1 was already fixed by `#5542`
+  (`981fd19d2`), which finishes journal replay before installing `state.core` and publishing `Link::Connected`. The
+  uncommitted-conversation split-lock TOCTOU remains: `Supervisor::check_bulk_replace`
+  (`crates/farhelm-supervisor/src/service/core.rs:14589-14612`) reads `direct.carried_run()`, `direct.status()`, and
+  `super::status::entry_info(entry)` across three unsynchronized reads, allowing host adoption or an in-flight
+  conversation report between reads to let bulk Replace delete a resumable direct-agent session. This contradicts
+  `crates/farhelm-proto/CONTRACT.md` (`R-M429Y`: "The supervisor checks the marked session is still eligible at
+  dispatch. Before each half of Replace it drains pending conversation reports and refuses a resumable or unverifiable
+  source.").
+- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
+  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-M429Y` states the required behavior directly
+  and taking one atomic snapshot under `shared.state` + `shared.status` follows directly with no design or spec choice.
+  Scope is narrowed to the remaining uncommitted-conversation split-lock race (`replaying` is already gone).
+- Completion criteria: Add a single-lock snapshot helper on `DirectAgentHandle` (locking `shared.state` before reading
+  `shared.status`, without cloning the transcript) returning the status, conversation, and `continues_no_conversation`
+  coherently, and use that single snapshot for both the direct-agent eligibility check and the `entry_info` computation
+  in `check_bulk_replace`. Add a regression test covering an uncommitted conversation read atomically with status. Size
+  gate: block and return to the user if the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`,
+  `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and changelog fragment) exceeds about 100 lines.
+- Execution: Fixed as decided. Change `ozpnkwnr`, bookmark
+  `plan/bulk-replace-direct-agent-snapshot/01-bulk-replace-atomic-snap`,
+  [#5967](https://github.com/scode/farhelm/pull/5967/changes).

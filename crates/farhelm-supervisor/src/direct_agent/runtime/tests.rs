@@ -2547,8 +2547,8 @@ fn a_core_reads_unknown_unless_its_host_is_connected() {
 /// that offer without telling connected helms (R-MQYER).
 ///
 /// Specified: a runtime whose core's agent advertised neither resume nor
-/// load answers that it continues no conversation, and still does once
-/// that core has been dropped for a host refused for good.
+/// load answers that it continues no conversation, and still does, as does
+/// its `reading`, once that core was dropped for a host refused for good.
 #[test]
 fn a_dropped_core_still_says_its_agent_continues_no_conversation() {
     let mut core = core();
@@ -2570,6 +2570,7 @@ fn a_dropped_core_still_says_its_agent_continues_no_conversation() {
     drop_core_and_viewers(&handle.shared);
     assert!(handle.shared.state.lock().expect("state").core.is_none());
     assert!(handle.continues_no_conversation());
+    assert!(handle.reading().continues_none);
 }
 
 /// A core whose agent opened conversation `id` and is ready, for tests
@@ -4828,9 +4829,10 @@ fn an_attach_waits_for_the_cleared_conversation_to_be_saved() {
 /// transcript, which it takes (both judged by
 /// `restart_carry`, whose own test,
 /// `a_restarts_carried_transcript_matches_what_it_resumes`, pins those two
-/// answers); an attach to one gone says the host is gone, and one to a host
-/// that stopped being tried gives that reason, neither saying to attach
-/// again.
+/// answers), and bulk Replace's one `reading` names the same conversation
+/// though the published status names none; an attach to one gone says the
+/// host is gone, and one to a host that stopped being tried gives that
+/// reason, neither saying to attach again.
 #[test]
 fn a_cleared_conversation_lost_with_its_host_lets_restart_go_on() {
     let gated = || {
@@ -4850,10 +4852,12 @@ fn a_cleared_conversation_lost_with_its_host_lets_restart_go_on() {
     let connected = with_link(Link::Connected);
     let carried = connected.carried_run();
     assert_eq!(carried.conversation.as_deref(), Some("s2"));
+    assert_eq!(connected.reading().conversation.as_deref(), Some("s2"));
 
     let gone = with_link(Link::Gone);
     let carried = gone.carried_run();
     assert_eq!(carried.conversation, None);
+    assert_eq!(gone.reading().conversation, None);
     assert!(carried.transcript.is_empty());
     let refusal = gone.attach().expect_err("the host is gone");
     assert!(

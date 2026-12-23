@@ -2151,7 +2151,7 @@ mod tests {
     use super::super::core::{SupervisorSeams, SupervisorTimeouts};
     use super::super::handlers::handle_control;
     use super::super::status::live_status;
-    use super::super::status::session_status;
+    use super::super::status::session_status_now as session_status;
     use super::*;
     use crate::agent_kind::IntegrationSnapshot;
     use crate::store::{LastOutcome, StoredSession, Transition, now_unix};
