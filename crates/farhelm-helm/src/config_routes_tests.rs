@@ -534,6 +534,79 @@ async fn an_import_replaces_the_hosts_the_running_helm_connects_to() {
     );
 }
 
+/// Why: the machine being moved to is often already registered as a remote host on the old one. What the user granted it
+/// there must not land on a row no identity pins, and the question must not announce tunnels the import drops.
+/// Specifies: when the bundle's only SSH host has the identity this helm's own supervisor reported, inspection and import
+/// both count the host but no tunnels, and the imported row has no tunnels.
+#[farhelm_testtrace::test]
+async fn an_import_neither_announces_nor_keeps_tunnels_on_a_host_that_is_this_machine() {
+    let script = || HostScript {
+        identity: Some("the-new-laptop".to_string()),
+        ..HostScript::default()
+    };
+    let (builder, ssh) = FleetBuilder::new()
+        .await
+        .local(HostScript::default())
+        .await
+        .ssh("me@new-laptop.example", script())
+        .await;
+    let source = builder.start().await;
+    source.await_refreshed_as(ssh, "the-new-laptop", 0).await;
+    source
+        .store
+        .conn()
+        .lock()
+        .execute(
+            r#"UPDATE hosts SET tunnels_json = '[{"sandbox_port":8080,"host":"localhost","port":80}]' WHERE id = ?1"#,
+            [ssh],
+        )
+        .unwrap();
+    let (status, bundle) = post(
+        &source,
+        "/api/config/export",
+        "application/json",
+        br#"{"include_credentials":false,"include_ssh_host_tunnels":true}"#.to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // A helm without an identity of its own matches nothing, which shows that the bundle does carry the tunnel.
+    let (unidentified, _) = helm_with_ssh_host("old@destination.example").await;
+    let counts = inspect(&unidentified, &bundle).await.counts;
+    assert_eq!(
+        (counts.ssh_host_tunnels, counts.ssh_hosts_with_tunnels),
+        (1, 1)
+    );
+
+    let harness = FleetBuilder::new()
+        .await
+        .local(script())
+        .await
+        .start()
+        .await;
+    let local = rest_harness::local_id(&harness.store).await;
+    harness.await_refreshed_as(local, "the-new-laptop", 0).await;
+    let inspection = inspect(&harness, &bundle).await;
+    assert_eq!(inspection.counts.ssh_hosts, 1);
+    assert_eq!(inspection.counts.ssh_host_tunnels, 0);
+    assert_eq!(inspection.counts.ssh_hosts_with_tunnels, 0);
+    let (status, body) = import(&harness, &bundle, &inspection.bundle_sha256, false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let result: ConfigImportResult = serde_json::from_str(&body).unwrap();
+    assert_eq!(result.imported, inspection.counts);
+    let tunnels: Option<String> = harness
+        .store
+        .conn()
+        .lock()
+        .query_row(
+            "SELECT tunnels_json FROM hosts WHERE destination = 'me@new-laptop.example'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(tunnels, None);
+}
+
 /// Why: an import that commits but is cut off before its reconciliation would leave the removed hosts' actors
 /// dialing hosts the registry no longer has, so the route is owned (R-97TAW, R-S6GA7): a desktop app that goes away
 /// once the body is sent must not stop it.

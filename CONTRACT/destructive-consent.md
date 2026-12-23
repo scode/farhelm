@@ -362,9 +362,9 @@ whether it includes credentials, and the Farhelm version it was exported from), 
 one, says which unsaved Settings drafts the import would discard, and warns that the import replaces the active
 configuration.
 
-If the bundle includes outbound tunnels for ordinary SSH hosts, the question gives the tunnel and host counts and
-explains that the imported hosts can reach those local services once connected. If it includes none, the question warns
-that importing clears any outbound tunnels configured on this Farhelm's ordinary SSH hosts.
+If the import installs outbound tunnels on ordinary SSH hosts (never one with this machine's identity, R-YQD2C), the
+question counts the tunnels and hosts and explains that those hosts can reach those local services once connected.
+Otherwise it warns that importing clears any outbound tunnels on this Farhelm's ordinary SSH hosts.
 
 The answer authorizes only the file that was inspected: the import request carries that file's SHA-256 digest as
 `expected_sha256`, and the helm refuses a request whose bundle has a different digest before it takes any lock or

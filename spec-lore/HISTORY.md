@@ -14,6 +14,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   or a dimmed view, in an inactive window and behind another tab or session. A key pressed just as the request came into
   view could then approve it unread. The highlighted option stays, since the request is the same; source: triage outcome
   `trailing-ask-bar-guard-arms-while-covered.md`
+- 2026-12-22 (R-D49ES, R-CC2S1): the maintainer chose to clear the permission grants, saved credential choices and
+  outbound tunnels of an imported SSH host whose identity matches the importing machine's. Import already dropped that
+  identity, so they would have gone to whichever machine answered at that destination first. The import question counts
+  only the tunnels that get installed; source: triage outcome
+  `trailing-import-colliding-ssh-host-keeps-grants-and-creds.md`
 - 2026-12-22 (R-ZASES): the maintainer chose to correct the folder-trust help in Settings and to pin what it must
   disclose. A plain-language rewrite had shortened it to say that restarting a session keeps its trust choice and that
   sandbox sessions trust their folder. Restart with and sandboxes created with Add host follow the switch, so both were

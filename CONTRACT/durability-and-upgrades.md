@@ -437,8 +437,10 @@ preferences. The pinned microphone stays on this machine, and import keeps the r
 
 Ordinary SSH host outbound tunnels travel only if the user opts in separately in **Settings → Export & import**, which
 explains what those hosts can reach once connected (R-GTD84). A confirmed import takes the file's validated mappings
-with the SSH hosts. Importing a file that carries none, including an older file without the setting, clears any ordinary
-SSH host outbound tunnels on this helm.
+with non-colliding SSH hosts (an imported SSH host whose identity matches this machine's loses its outbound tunnels
+along with its identity, grants and saved credential choices, R-YQD2C). Importing a file that installs no SSH host
+outbound tunnels, including an older file without the setting or one whose only tunnels belonged to a colliding host,
+clears any ordinary SSH host outbound tunnels on this helm.
 
 Only an import into the same Farhelm version that exported the file is guaranteed to work. A file from another version
 is refused unless the user accepts a blunt warning that importing it may result in undefined behavior; an accepted older
@@ -448,14 +450,17 @@ schema is newer than this Farhelm's is refused without being changed or migrated
 A confirmed import replaces the active helm configuration completely rather than merging: this machine's own host keeps
 its identity, its sessions and its permission grants (a grant judged the installation that made it, R-SFYZQ), an
 automatic remote-host update choice the file leaves unset keeps this machine's saved one (R-4VKET), and every other
-ordinary SSH host is replaced by the file's. While this machine holds an environment host or a recipe with built images
-or unfinished work, the import is refused and names what must go first. An imported SSH host's supervisor still belongs
-to the machine that exported the file, so its row offers Take over (R-QPEP8) before its sessions can be used here.
+ordinary SSH host is replaced by the file's (an imported SSH host whose identity matches this machine's arrives without
+its identity, permission grants, saved credential choices or outbound tunnels, R-YQD2C). While this machine holds an
+environment host or a recipe with built images or unfinished work, the import is refused and names what must go first.
+An imported SSH host's supervisor still belongs to the machine that exported the file, so its row offers Take over
+(R-QPEP8) before its sessions can be used here.
 
 enforced_by: test:crates/farhelm-helm/src/store/config_bundle.rs::an_older_bundle_is_migrated_on_a_temporary_copy,
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_per_install_preferences_and_resets_tunnel_consent,
 test:crates/farhelm-helm/src/store/config_bundle.rs::newer_and_zero_schemas_are_refused_before_confirmation,
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_this_machine_and_replaces_its_remote_hosts,
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_imported_host_claiming_this_machine_arrives_without_its_trust,
 test:crates/farhelm-helm/src/config_routes_tests.rs::a_version_mismatch_imports_only_when_the_request_accepts_it,
 test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_replaces_the_hosts_the_running_helm_connects_to,
 test:crates/farhelm-helm/src/store/config_bundle.rs::ssh_host_tunnels_travel_only_on_their_own_opt_in, review

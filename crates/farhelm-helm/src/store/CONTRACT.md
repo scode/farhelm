@@ -82,7 +82,9 @@ what it holds, and how durable a write is once it returns.
   (detail).
 - R-YQD2C: An import replaces portable configuration, including validated ordinary SSH host outbound tunnels, in one
   transaction, keeping this installation's identity, own host and its grants, and per-install state except tunnel
-  consent, which it resets; environment hosts, recipe artifacts or live work block it (detail).
+  consent, which it resets; an imported SSH host matching this machine's identity arrives unpinned with its permission
+  grants, credential choices and outbound tunnels cleared; environment hosts, recipe artifacts or live work block it
+  (detail).
 
 ## Rules
 
@@ -264,16 +266,19 @@ and overrides, launch templates, custom agents, credentials, recipes, ntfy and T
 repositories. This machine's own row keeps its ID, entry UUID, identity and permission grants (they judged another
 install, R-SFYZQ) and takes the bundle's alias and appearance. An automatic remote update choice the bundle leaves unset
 keeps the destination's (R-6V7AK). Replaced SSH hosts take their dependent rows with them, and groups they empty are
-retired (R-C17C9). Imported SSH hosts get new entry UUIDs and keep their identities, except one equal to this machine's,
-which arrives without one. Host references move to the destination's IDs: checkout overrides follow their host,
-templates bound to the exporting machine's own host are bound to this machine's identity (or the fixed
-`unidentified-local-host` before it has one), and a container place whose host did not travel points at host 0, which no
-registry row ever has, so it stays inapplicable (R-RHA5A). Credentials get new incarnations at revision 1; a bundle
-without credentials clears the destination's. Recipe state starts empty, the checkout revision moves past the
-destination's, tunnel consent is reset, and the waiting-alert cache is updated in the same database call.
+retired (R-C17C9). Imported SSH hosts get new entry UUIDs and keep their identities, except one whose identity equals
+this machine's, which arrives without its identity and with all five permission grants, its saved credential choices
+(NULL, R-KYHFQ), and its outbound tunnels (NULL, R-GRY51) cleared. Host references move to the destination's IDs:
+checkout overrides follow their host, templates bound to the exporting machine's own host are bound to this machine's
+identity (or the fixed `unidentified-local-host` before it has one), and a container place whose host did not travel
+points at host 0, which no registry row ever has, so it stays inapplicable (R-RHA5A). Credentials get new incarnations
+at revision 1; a bundle without credentials clears the destination's. Recipe state starts empty, the checkout revision
+moves past the destination's, tunnel consent is reset, and the waiting-alert cache is updated in the same database call.
 
-Imported ordinary SSH hosts take the bundle's validated tunnel lists (R-GTD84). A bundle without any clears the
-destination's ordinary SSH host tunnels. The counts for inspection and import come from those same lists (R-1Z8ZE).
+Imported ordinary SSH hosts that do not collide with this machine's identity take the bundle's validated tunnel lists
+(R-GTD84); a colliding row installs none. A bundle with no installable SSH host tunnels clears the destination's
+ordinary SSH host tunnels. The counts for inspection and import come from the lists that will actually be installed,
+excluding any cleared on a colliding row (R-1Z8ZE).
 
 Import refuses while the destination has an environment host or a recipe whose state needs cleanup, when the caller
 reports live work, and as busy unless the SSH hosts it would delete are exactly those the caller locked; unused Podman
@@ -288,6 +293,8 @@ test:crates/farhelm-helm/src/store/config_bundle.rs::import_keeps_per_install_pr
 test:crates/farhelm-helm/src/store/config_bundle.rs::import_moves_host_references_onto_the_destination,
 test:crates/farhelm-helm/src/store/config_bundle.rs::local_templates_bind_to_an_unmatchable_host_before_this_machine_has_an_identity,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_imported_host_claiming_this_machine_arrives_without_its_identity,
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_imported_host_claiming_this_machine_arrives_without_its_trust,
+test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_neither_announces_nor_keeps_tunnels_on_a_host_that_is_this_machine,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_without_credentials_clears_them_on_the_destination,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_with_credentials_mints_fresh_incarnations,
 test:crates/farhelm-helm/src/store/config_bundle.rs::grandfathered_templates_and_custom_agents_survive_a_move,
